@@ -19,8 +19,10 @@ import { renderStartupGuardScript } from "./startup-guard";
 
 const exec = promisify(execFile);
 // Exercise real curl and generated shell code against a disposable endpoint.
-// Send Enter only after the retry/summary prompt, reproducing the destructive
-// default without operating a developer's installed client or shell profiles.
+// Answer only once a prompt is on screen. At the outage panel that is Space,
+// the key that starts the client without disconnecting; at a down prompt it is
+// Enter. Nothing here operates a developer's installed client or shell
+// profiles.
 const driver = `import os, select, sys, time
 pid, master = os.forkpty()
 if pid == 0:
@@ -35,8 +37,8 @@ while time.time() < end:
     except OSError: break
     if not chunk: break
     out += chunk
-    if not sent and (b'Press [Enter]' in out or b'(Y/n)' in out):
-        os.write(master, b'\\r')
+    if not sent and (b'Disconnect and start' in out or b'(Y/n)' in out):
+        os.write(master, b' ' if b'Disconnect and start' in out else b'\\r')
         sent = True
 else:
     os.kill(pid, 9)
@@ -53,7 +55,7 @@ test.each<[string, boolean | "timeout"]>([
     ? [["/opt/homebrew/bin/bash", true] as [string, boolean | "timeout"]]
     : []),
 ])(
-  "transport outage preserves installation and next launch reconnects (%s, health=%s)",
+  "transport outage, Space at the panel: installation is preserved and the next launch reconnects (%s, health=%s)",
   async (shell, health) => {
     const home = await mkdtemp(path.join(tmpdir(), "archestra-outage-"));
     const server = createServer((_req, res) => {
@@ -146,7 +148,7 @@ test.each<[string, boolean | "timeout"]>([
         env,
         timeout: 30_000,
       });
-      expect(first.stdout).toContain("connections stay configured");
+      expect(first.stdout).toContain("Disconnect and start Claude Code");
       expect(first.stdout).not.toContain("Disconnected");
       expect(await Promise.all(files.map((f) => readFile(f, "utf8")))).toEqual(
         before,
@@ -166,7 +168,7 @@ test.each<[string, boolean | "timeout"]>([
       });
       expect(next.stdout).toContain("LLM proxy (Anthropic)");
       expect(next.stdout).not.toContain("Failed to connect");
-      expect(next.stdout).not.toContain("Instance unreachable");
+      expect(next.stdout).not.toContain("is unreachable");
       expect(await Promise.all(files.map((f) => readFile(f, "utf8")))).toEqual(
         before,
       );

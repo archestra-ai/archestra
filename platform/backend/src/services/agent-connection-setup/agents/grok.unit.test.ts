@@ -541,7 +541,9 @@ test("TTY startup shows actual phases, pending server admission and native exit 
   ])
     expect(screen.output).toContain(phase);
   expect(screen.output).not.toContain("protected session");
-  expect(screen.output).toContain("LLM proxy routing");
+  // the shared launch check, with the same rows and keys as every client
+  expect(screen.output).toContain("LLM proxy (xAI)");
+  expect(screen.output).toContain("Disconnect Grok from Test Platform");
   expect(screen.output).toContain("\x1b[?1049h");
   expect(screen.output.indexOf("\x1b[?1049l")).toBeLessThan(
     screen.output.indexOf('"native":true'),

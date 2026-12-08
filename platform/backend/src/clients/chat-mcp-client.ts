@@ -23,6 +23,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Tool } from "ai";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import {
   archestraMcpBranding,
   getListedAgentTools,
@@ -868,6 +869,7 @@ export async function getChatMcpTools({
   hookRunCollector,
   kbChunksCollector,
   subagentToolStream,
+  generatedImages,
   taskBridge,
   repeatTracker,
   suppressContentLogging,
@@ -938,6 +940,8 @@ export async function getChatMcpTools({
    * the delegation call that spawned them.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /** Collects images drawn in this run and its subagents (see the executor). */
+  generatedImages?: GeneratedImageSink;
   taskBridge?: ChatTaskBridge;
   /**
    * Per-run repeated-tool-call tracker. Run entrypoints that own a `stopWhen`
@@ -1171,6 +1175,7 @@ export async function getChatMcpTools({
       hookRunCollector,
       kbChunksCollector,
       subagentToolStream,
+      generatedImages,
       taskBridge,
       mcpGwToken,
       suppressContentLogging,

@@ -43,6 +43,7 @@ import type {
   ChatThreadMessage,
   ChatThreadMessageFile,
   DiscoveredChannel,
+  GeneratedImage,
   IncomingChatMessage,
   SkippedAttachment,
   SlackDbConfig,
@@ -1024,6 +1025,29 @@ class SlackProvider implements ChatOpsProvider {
         );
       }
     }
+  }
+
+  async postGeneratedImages(options: {
+    originalMessage: IncomingChatMessage;
+    images: GeneratedImage[];
+  }): Promise<void> {
+    const client = this.client;
+    if (!client || options.images.length === 0) return;
+    const target = new SlackReplyTarget({
+      client,
+      message: options.originalMessage,
+      workspaceId: options.originalMessage.workspaceId ?? this.teamId,
+    });
+    if (!(await target.isAvailable())) return;
+    // One upload shares them all in a single message under the reply.
+    await client.files.uploadV2({
+      channel_id: options.originalMessage.channelId,
+      ...(target.threadTs && { thread_ts: target.threadTs }),
+      file_uploads: options.images.map((image) => ({
+        file: image.data,
+        filename: image.filename,
+      })),
+    });
   }
 
   async uploadFileToThread(options: {

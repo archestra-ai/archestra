@@ -21,7 +21,9 @@ import {
   gatewayLaunchArgsFor,
   type StartupGuardClient,
   type StartupGuardContext,
+  startupGuardDisconnectNotice,
   startupGuardRefreshInstall,
+  startupGuardUnreachableTitle,
   startupGuardUnreachableWarning,
 } from "./startup-guard";
 
@@ -40,11 +42,17 @@ import {
  *   of appended trailing dots (append-only output cannot
  *   flicker), all on the alternate screen so the terminal is clean after
  *   the client exits; an unreachable platform gets the 15s capped-backoff retry
- *   ladder with jitter, status line at 3s, "hang tight" at 10s, and the
- *   session-only skip offer on its own line below the row; Enter/`n` skip
- *   checks while preserving connections. After the whole turn, explicit
+ *   ladder with jitter. After 3s the probing row counts the retries down and
+ *   the outage panel appears below the rows: what is unreachable, what that
+ *   means for the client, and the keys. Enter disconnects the client and
+ *   starts it, and Space starts the client still connected. A key column sits under the rows the whole run, also
+ *   when every check passes: [Space] skips the check, and [D] asks to confirm
+ *   (Enter) before it disconnects the whole client and starts it. After the
+ *   whole turn, explicit
  *   resource-down responses get one "Disconnect … (Y/n)" prompt; transport
- *   failures keep the session-only skip. [C] always allows intentional removal;
+ *   failures keep the outage panel until a key is pressed. Line wrapping is
+ *   off on the alternate screen, so a row wider than the window is cut at the
+ *   edge and still redraws in place;
  * - keeps a skip entry live the whole run: Space — polled between animation
  *   frames and during the retry wait ([Console]::KeyAvailable is naturally
  *   non-blocking here) — ends the pre-loader immediately and lets the client
@@ -76,9 +84,6 @@ export function renderStartupGuardPowerShell(
   client: StartupGuardClient,
 ): string {
   const resources = guardResources(ctx);
-  if (client.proxyCheckLabel)
-    for (const resource of resources)
-      if (resource.kind === "proxy") resource.label = client.proxyCheckLabel;
   if (client.healthProbe)
     for (const resource of resources) {
       resource.downMarker = `"${resource.kind === "proxy" ? "llm" : resource.kind}":"down"`;
@@ -279,11 +284,11 @@ try { Repair-ArchCopilotEnv } catch { }
 
 # Retry budget for the single health request when the platform is
 # unreachable: capped exponential backoff (1,2,4,4...s) + 0-1s jitter, 15s
-# total. The status line appears after 3s, "hang tight" after 10s. When the
-# budget runs out every remote is treated as down.
+# total. After 3s the probing row counts the retries down and the outage
+# panel offers the keys. When the budget runs out every remote is treated as
+# down.
 $RetryTotalSeconds = 15
 $NoticeAfterSeconds = 3
-$HangTightAfterSeconds = 10
 
 # Each check shows ~0.75s of animation — enough to read as a deliberate
 # step, short enough to never feel like waiting. A tick appends one
@@ -350,7 +355,15 @@ function Write-Arch([string]$Text, [string]$Color, [switch]$NoNewline) {
 # the body lands in $Script:HealthBody for per-resource markers.
 $Script:HealthBody = ''
 $Script:HealthState = ''  # 'ok' | 'down' | '' (no health URL)
+# Set once the launch check disconnected the whole client, every removal
+# proven: by Enter in the outage panel, or by [D] and its confirmation.
+$Script:ClientDisconnected = $false
 function Write-ArchUnreachableWarning {
+  if ($Script:ClientDisconnected) {
+    if ($Script:HealthState -eq 'down') { [Console]::Error.WriteLine((ConvertTo-ArchConsole ${psq(`${startupGuardUnreachableTitle(ctx)}.`)})) }
+    [Console]::Error.WriteLine((ConvertTo-ArchConsole ${psq(startupGuardDisconnectNotice(ctx, client))}))
+    return
+  }
   if ($Script:HealthState -eq 'down' -and -not $Script:GuardUninstalled) {
     [Console]::Error.WriteLine((ConvertTo-ArchConsole ${psq(startupGuardUnreachableWarning(ctx, client))}))
   }
@@ -476,6 +489,9 @@ if (-not $Interactive -and -not $ArchDisconnectAll) {
 }
 
 function Clear-ArchLine {
+  # VT erases the whole row. Padding with spaces stops one column short, and
+  # with wrapping off that last column keeps whatever overflowed into it.
+  if ($UseVt) { Write-Host -NoNewline ("\`r$Esc[2K"); return }
   $w = 80; try { $w = [Console]::WindowWidth } catch { }
   Write-Host -NoNewline ("\`r" + (' ' * [Math]::Max($w - 1, 1)) + "\`r")
 }
@@ -543,9 +559,9 @@ function Get-ArchRealExe {
   $found
 }
 
-# The reverse-of-connect commands for one remote, silenced. Shared by the
-# down-prompt disconnect and the reconfigure menu so the two can't drift. The
-# per-kind bodies come straight from the client descriptor's \`windows\` half.
+# The reverse-of-connect commands for one remote, silenced. Shared by every
+# disconnect path so they can't drift. The per-kind bodies come straight from
+# the client descriptor's \`windows\` half.
 function Invoke-ArchDisconnectActions([string]$Kind) {
   $archRealExe = Get-ArchRealExe
   if (-not $archRealExe -and $Kind -ne 'proxy') {
@@ -654,165 +670,80 @@ if ($ArchDisconnectAll) {
   return
 }
 
-# ---- Reconfigure menu -------------------------------------------------
-# Opened with [C] from the prompt under the rows. Every remote is already on
-# screen in a stable block, so the menu just re-decorates those rows in place
-# ([n] label) and reads number keys — no redraw, no layout jump. Pressing a
-# number disconnects that remote (reverse-of-connect, verified, then
-# remembered) and lands its row on the purple check — or on ✗ with its number
-# still live when the removal cannot be proven; Esc or Enter leaves and lets
-# claude start. Removing the last connected remote takes the guard with it,
-# but only when every removal was proven. Rows list every active remote
-# regardless of reachability. VT uses relative cursor moves off the block;
-# legacy consoles use absolute positioning.
-function Move-ArchRowStart([int]$i, [int]$count, [int]$baseTop) {
-  if ($UseVt) { Write-Host -NoNewline ("$Esc[" + ($count - $i) + "A\`r$Esc[2K") }
-  else { try { [Console]::SetCursorPosition(0, $baseTop - $count + $i) } catch { }; Clear-ArchLine }
-}
-function Move-ArchRowEnd([int]$i, [int]$count, [int]$baseTop) {
-  if ($UseVt) { Write-Host -NoNewline ("$Esc[" + ($count - $i) + "B\`r") }
+# The key column under the rows, in the style of the outage panel: one key
+# per line. On VT it is drawn once BEFORE the first probe (cursor at the
+# block's base) and stays on screen the whole run, so both keys are always
+# offered; legacy consoles draw it in the closing tail instead. Its two lines
+# sit one and two lines under the cursor row, and must already exist (a
+# cursor-down move stops at the last window row): the callers make the room.
+function Show-ArchLaunchKeys {
+  $rows = @(
+    @(@('  [Space]', 'Magenta'), @('  Skip this check', '')),
+    @(@('  [D]', 'Magenta'), @(('      Disconnect ${client.label} from ' + $AppName), ''))
+  )
+  $baseTop = 0
+  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '7') }
+  else { try { $baseTop = [Console]::CursorTop } catch { } }
+  for ($i = 0; $i -lt $rows.Count; $i++) {
+    if ($UseVt) { Write-Host -NoNewline ("$Esc[1B\`r$Esc[2K") }
+    else { try { [Console]::SetCursorPosition(0, $baseTop + 1 + $i) } catch { }; Clear-ArchLine }
+    foreach ($part in $rows[$i]) {
+      if ($part[1]) { Write-Arch $part[0] $part[1] -NoNewline }
+      else { Write-Host -NoNewline (ConvertTo-ArchConsole $part[0]) }
+    }
+  }
+  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '8') }
   else { try { [Console]::SetCursorPosition(0, $baseTop) } catch { } }
 }
-function Show-ArchMenuRow([int]$i, [int]$count, [int]$baseTop, $done) {
-  $r = $ActiveRemotes[$i]
-  Move-ArchRowStart $i $count $baseTop
-  if ($done.ContainsKey($r.Kind)) {
-    Write-Arch '✓' Magenta -NoNewline
-    Write-Host -NoNewline (ConvertTo-ArchConsole (' Disconnected ' + $r.Label))
-  } else {
-    Write-Arch ('[' + ($i + 1) + ']') Magenta -NoNewline
-    Write-Host -NoNewline (ConvertTo-ArchConsole (' ' + $r.Label))
-  }
-  Move-ArchRowEnd $i $count $baseTop
-}
-function Disconnect-ArchMenuRow([int]$i, [int]$count, [int]$baseTop) {
-  $r = $ActiveRemotes[$i]
-  Move-ArchRowStart $i $count $baseTop
-  Show-ArchSpinStart ('Disconnecting ' + $r.Label) ''
-  for ($p = 0; $p -lt 2; $p++) { Start-Sleep -Milliseconds $FrameSleepMs; Show-ArchSpinTick }
-  $Script:ArchDisconnectReason = ''
-  $archOk = Invoke-ArchDisconnectActions $r.Kind
-  for ($p = 0; $p -lt 2; $p++) { Start-Sleep -Milliseconds $FrameSleepMs; Show-ArchSpinTick }
-  Clear-ArchLine
-  if (-not $archOk) {
-    # Same contract as Disconnect-ArchRemote: only a removal we can prove
-    # lands the check and the skip-file entry. The row carries the verdict
-    # (the reason line has no room here) and keeps its number for a retry.
-    $Script:ArchDisconnectFailed = $true
-    Write-Arch ('✗ Could not disconnect ' + $r.Label + ' — [' + ($i + 1) + '] to retry') Red -NoNewline
-    Move-ArchRowEnd $i $count $baseTop
-    return $false
-  }
-  Write-Arch '✓' Magenta -NoNewline
-  Write-Host -NoNewline (ConvertTo-ArchConsole (' Disconnected ' + $r.Label))
-  Move-ArchRowEnd $i $count $baseTop
-  Add-ArchDisconnected $r.Kind
-  return $true
-}
-function Show-ArchMenuRowResult([int]$i, [int]$count, [int]$baseTop) {
-  $r = $ActiveRemotes[$i]
-  Move-ArchRowStart $i $count $baseTop
-  if (Test-ArchResourceDown $r) { Write-Arch ('✗ Failed to connect to ' + $r.FailName) Red -NoNewline }
-  else { Write-Arch '✓' Magenta -NoNewline; Write-Host -NoNewline (ConvertTo-ArchConsole (' ' + $r.Label)) }
-  Move-ArchRowEnd $i $count $baseTop
-}
-function Show-ArchMenuFooter([int]$count, [int]$baseTop) {
-  $text = '  Press 1-' + $count + ' to disconnect a resource from ${client.promptName} · [Esc] Done'
-  if ($UseVt) {
-    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K")
-    Write-Arch $text DarkGray -NoNewline
-    Write-Host -NoNewline ("$Esc" + '8')
-  } else {
-    try { [Console]::SetCursorPosition(0, $baseTop + 1) } catch { }
-    Clear-ArchLine; Write-Arch $text DarkGray -NoNewline
-    try { [Console]::SetCursorPosition(0, $baseTop) } catch { }
-  }
-}
-function Clear-ArchMenuFooter([int]$baseTop) {
-  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K$Esc" + '8') }
+function Clear-ArchLaunchKeys {
+  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K$Esc[1B\`r$Esc[2K$Esc" + '8') }
   else {
-    try { [Console]::SetCursorPosition(0, $baseTop + 1) } catch { }
-    Clear-ArchLine
+    $baseTop = 0; try { $baseTop = [Console]::CursorTop } catch { }
+    foreach ($i in 1, 2) {
+      try { [Console]::SetCursorPosition(0, $baseTop + $i) } catch { }
+      Clear-ArchLine
+    }
     try { [Console]::SetCursorPosition(0, $baseTop) } catch { }
   }
 }
-function Invoke-ArchReconfigureMenu {
-  $Script:Dwell = $true
-  $count = $ActiveRemotes.Count
-  $baseTop = 0; try { $baseTop = [Console]::CursorTop } catch { }
-  $done = @{}
-  for ($i = 0; $i -lt $count; $i++) { Show-ArchMenuRow $i $count $baseTop $done }
-  Show-ArchMenuFooter $count $baseTop
+
+# The healthy pass's closing beat: on legacy consoles draw the keys now; on VT
+# they are already on screen. Either way wait ~1.5s for [D] (a press from
+# during the probes was harvested between frames), then clear and ask. Esc at
+# the confirmation comes back here: the keys are drawn again and the beat
+# runs once more.
+function Show-ArchLaunchKeysTail {
+  $drawn = $UseVt
   while ($true) {
-    $k = $null
-    try { $k = [Console]::ReadKey($true) } catch { break }
-    if ($k.Key -eq 'Enter' -or $k.Key -eq 'Escape' -or $k.KeyChar -eq 'q' -or $k.KeyChar -eq 'Q') { break }
-    $d = 0
-    if ([int]::TryParse([string]$k.KeyChar, [ref]$d) -and $d -ge 1 -and $d -le $count) {
-      $r = $ActiveRemotes[$d - 1]
-      if ($done.ContainsKey($r.Kind)) { continue }
-      if (-not (Disconnect-ArchMenuRow ($d - 1) $count $baseTop)) { continue }
-      $done[$r.Kind] = $true
-      ${client.atomicDisconnect ? "foreach ($remote in $ActiveRemotes) { $done[$remote.Kind] = $true }" : ""}
-      if ($done.Count -ge $count -and -not $Script:ArchDisconnectFailed) { Remove-ArchGuard; break }
+    if (-not $drawn) {
+      if (-not $UseVt) {
+        # make the two lines exist, then come back to the line under the block
+        Write-Host ''; Write-Host ''
+        try { [Console]::SetCursorPosition(0, [Console]::CursorTop - 2) } catch { }
+      }
+      Show-ArchLaunchKeys
     }
-  }
-  Clear-ArchMenuFooter $baseTop
-  for ($i = 0; $i -lt $count; $i++) {
-    if ($done.ContainsKey($ActiveRemotes[$i].Kind)) { continue }
-    Show-ArchMenuRowResult $i $count $baseTop
-  }
-}
-
-# The persistent [C] entry. On VT it is drawn once BEFORE the first probe
-# (cursor at the block's base) and stays on screen the whole run; legacy
-# consoles draw it in the closing tail instead. One line below the block.
-function Show-ArchReconfigureHint {
-  $text = '  To skip press [Space] · to reconfigure your ' + $AppName + ' connection press [C]'
-  if ($UseVt) {
-    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K")
-    Write-Arch $text DarkGray -NoNewline
-    Write-Host -NoNewline ("$Esc" + '8')
-  } else {
-    $baseTop = 0; try { $baseTop = [Console]::CursorTop } catch { }
-    try { [Console]::SetCursorPosition(0, $baseTop + 1) } catch { }
-    Clear-ArchLine; Write-Arch $text DarkGray -NoNewline
-    try { [Console]::SetCursorPosition(0, $baseTop) } catch { }
-  }
-}
-function Clear-ArchReconfigureHint {
-  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K$Esc" + '8') }
-  else {
-    $baseTop = 0; try { $baseTop = [Console]::CursorTop } catch { }
-    try { [Console]::SetCursorPosition(0, $baseTop + 1) } catch { }
-    Clear-ArchLine
-    try { [Console]::SetCursorPosition(0, $baseTop) } catch { }
-  }
-}
-
-# The healthy pass's closing beat: on legacy consoles draw the hint now; on VT
-# it is already on screen. Either way wait ~1.5s for [C] (a press from during
-# the probes is buffered and read here), then clear and open the menu on 'c'.
-function Show-ArchReconfigureOffer {
-  if (-not $UseVt) { Show-ArchReconfigureHint }
-  $key = ''
-  if ($null -ne $Script:PendingKey) {
-    # Only [C] is answered here; unrelated input must not select a menu action.
-    if ($Script:PendingKey -eq 'c' -or $Script:PendingKey -eq 'C') {
-      $key = $Script:PendingKey; $Script:PendingKey = $null
+    $drawn = $false
+    $key = ''
+    if ($Script:DisconnectAsked) {
+      $Script:DisconnectAsked = $false
+      $key = 'd'
+    } elseif ($null -eq $Script:PendingKey) {
+      # A key typed ahead during the probes stays for the client: unrelated
+      # input must not select an action here.
+      $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+      while ([DateTime]::UtcNow -lt $deadline) {
+        $key = Read-ArchKey
+        if ($key) { break }
+        Start-Sleep -Milliseconds 40
+      }
+      if ($key -and $key -ne 'd' -and $key -ne 'D') { $Script:PendingKey = $key; $key = '' }
     }
-  } else {
-    $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
-    while ([DateTime]::UtcNow -lt $deadline) {
-      $key = Read-ArchKey
-      if ($key) { break }
-      Start-Sleep -Milliseconds 40
-    }
-    # Preserve unrelated input without treating it as a menu action.
-    if ($key -and $key -ne 'c' -and $key -ne 'C') { $Script:PendingKey = $key; $key = '' }
+    Clear-ArchLaunchKeys
+    if ($key -ne 'd' -and $key -ne 'D') { return }
+    Confirm-ArchDisconnect 0 $ActiveRemotes.Count
+    if ($Script:ConfirmResult -ne 'back') { return }
   }
-  Clear-ArchReconfigureHint
-  if ($key -eq 'c' -or $key -eq 'C') { Invoke-ArchReconfigureMenu }
 }
 
 # Announce from the updated guard, after its checks actually ran.
@@ -834,24 +765,16 @@ function Show-ArchVersionUpdate {
 # silently removes itself too — the Disconnected rows say everything.
 function Show-ArchDownSummaryPrompt($downRemotes) {
   $baseTop = 0; try { $baseTop = [Console]::CursorTop } catch { }
-  $transportOutage = $Script:HealthState -eq 'down' -or -not $HealthUrl
-  if ($transportOutage) {
-    $q = 'Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured. '
-  } elseif ($downRemotes.Count -eq 1) {
+  if ($downRemotes.Count -eq 1) {
     $q = 'Disconnect ' + $downRemotes[0].FailName + ' from ${client.promptName} now? (Y/n) '
   } else {
     $q = 'Disconnect all ' + $downRemotes.Count + ' unreachable resources from ${client.promptName} now? (Y/n) '
   }
-  $hint = '  or press [C] to reconfigure your ' + $AppName + ' connection'
   if ($UseVt) {
-    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K" + $q + "$Esc[1B\`r$Esc[2K")
-    Write-Arch $hint DarkGray -NoNewline
-    Write-Host -NoNewline ("$Esc" + '8')
+    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K" + $q + "$Esc" + '8')
   } else {
     try { [Console]::SetCursorPosition(0, $baseTop + 1) } catch { }
     Clear-ArchLine; Write-Host -NoNewline $q
-    try { [Console]::SetCursorPosition(0, $baseTop + 2) } catch { }
-    Clear-ArchLine; Write-Arch $hint DarkGray -NoNewline
     try { [Console]::SetCursorPosition(0, $baseTop) } catch { }
   }
   $choice = 'n'
@@ -859,23 +782,19 @@ function Show-ArchDownSummaryPrompt($downRemotes) {
     # a key typed ahead during the probes answers this prompt
     $pk = $Script:PendingKey; $Script:PendingKey = $null
     if ($pk -eq "\`r" -or $pk -eq 'y' -or $pk -eq 'Y') { $choice = 'y' }
-    elseif ($pk -eq 'c' -or $pk -eq 'C') { $choice = 'c' }
   } else {
     try {
       $k = [Console]::ReadKey($true)
       if ($k.Key -eq 'Enter' -or $k.KeyChar -eq 'y' -or $k.KeyChar -eq 'Y') { $choice = 'y' }
-      elseif ($k.KeyChar -eq 'c' -or $k.KeyChar -eq 'C') { $choice = 'c' }
     } catch { }
   }
   if ($UseVt) {
-    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K$Esc[1B\`r$Esc[2K$Esc" + '8')
+    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[1B\`r$Esc[2K$Esc" + '8')
   } else {
     try { [Console]::SetCursorPosition(0, $baseTop + 1) } catch { }; Clear-ArchLine
-    try { [Console]::SetCursorPosition(0, $baseTop + 2) } catch { }; Clear-ArchLine
     try { [Console]::SetCursorPosition(0, $baseTop) } catch { }
   }
-  if ($choice -eq 'c') { Invoke-ArchReconfigureMenu; return }
-  if ($choice -eq 'y' -and -not $transportOutage) {
+  if ($choice -eq 'y') {
     $Script:Dwell = $true
     Disconnect-ArchRemotes $downRemotes
     if ($downRemotes.Count -ge $ActiveRemotes.Count -and -not $Script:ArchDisconnectFailed) { Remove-ArchGuard }
@@ -887,72 +806,286 @@ function Show-ArchDownSummaryPrompt($downRemotes) {
   else { Write-Arch ' Skipped — still configured; ${client.promptName} may fail to reach them this session' DarkGray }
 }
 
-# Transport failures offer a session-only skip; explicit removal stays in [C].
-$Script:WaitPromptShown = $false
-function Get-ArchWaitPromptText {
-  return 'Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured. '
+# ---- Outage panel -----------------------------------------------------
+# Shown under the rows when the platform does not answer: what is
+# unreachable, what that means for this client, and the keys. Enter reverses
+# the connect steps and starts the client, and its label says so: no response
+# is not evidence of a deleted or revoked resource, so the disconnect is only
+# ever the answer to that line. The panel sits $Dist rows below the cursor row
+# plus one, so the same code serves the retry wait (cursor on the probing row)
+# and the closing prompt (cursor under the block). Its first lines take the place of the key column
+# (see Show-ArchLaunchKeys), whose keys do not count while it is up.
+#
+# A cursor-down move stops at the last window row, so in a short window every
+# panel line would land on that one row. The panel therefore scrolls the
+# screen first until its rows exist. Call it with the cursor in column 0.
+$OutageTitle = ${psq(startupGuardUnreachableTitle(ctx))}
+# Without model routing the client cannot answer at all. With routing up
+# and the rest down it still answers, minus its tools.
+$Script:OutageProxy = [bool](@($ActiveRemotes | Where-Object { $_.Kind -eq 'proxy' }).Count)
+$Script:OutagePanelShown = $false
+# Rows of the block above the closing prompt: one per remote, or the single
+# line that stands for all of them when nothing answered.
+$Script:OutageRows = $ActiveRemotes.Count
+$Script:OutagePanelDist = 0
+$Script:OutagePanelLines = 0
+$OutagePanelMaxLines = 6
+function Write-ArchOutagePanelLine($Parts) { # (text, color) pairs; '' color = plain
+  $Script:OutagePanelLines++
+  $down = $Script:OutagePanelDist + $Script:OutagePanelLines
+  $top = 0
+  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '7' + "$Esc[" + $down + "B\`r$Esc[2K") }
+  else {
+    try { $top = [Console]::CursorTop; [Console]::SetCursorPosition(0, $top + $down) } catch { }
+    Clear-ArchLine
+  }
+  foreach ($part in $Parts) {
+    if ($part[1]) { Write-Arch $part[0] $part[1] -NoNewline }
+    else { Write-Host -NoNewline (ConvertTo-ArchConsole $part[0]) }
+  }
+  if ($UseVt) { Write-Host -NoNewline ("$Esc" + '8') }
+  else { try { [Console]::SetCursorPosition(0, $top) } catch { } }
 }
-function Show-ArchWaitPrompt {
-  if ($Script:WaitPromptShown) { return }
-  $Script:WaitPromptShown = $true
-  # one blank line below the whole row block (on VT the pending rows are
-  # already on screen beneath the probing one; without VT rows still draw
-  # one at a time, so the prompt sits two lines below the row)
-  if ($UseVt) {
-    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[" + ($ActiveRemotes.Count + 2) + 'B' + "\`r" + "$Esc[2K" + (Get-ArchWaitPromptText) + "$Esc" + '8')
-  } else {
-    try {
-      $x = [Console]::CursorLeft; $y = [Console]::CursorTop
-      Write-Host ''
-      Write-Host ''
-      Write-Host -NoNewline (Get-ArchWaitPromptText)
-      [Console]::SetCursorPosition($x, $y)
-    } catch { }
+# Whatever was typed before the panel first appeared answered nothing the
+# person had read: the start of a prompt meant for the client, most likely. A
+# health request blocks for seconds on a dead route, so such keys can still
+# sit in the console's input queue. Empty it, so an Enter in there never
+# counts as the panel's Enter.
+$Script:OutagePanelSeen = $false
+function Clear-ArchTypedAhead {
+  $Script:PendingKey = $null
+  try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch { }
+}
+# The panel's lines must fit under the rows. In a terminal shorter than the
+# rows plus the whole panel, the move back up stops at the top row and the
+# lines land on each other. A short terminal therefore gets fewer lines: the
+# least needed go first, and the Enter line always shows.
+$Script:OutagePanelRoom = $OutagePanelMaxLines
+function Open-ArchPanel([int]$Dist) {
+  $Script:OutagePanelDist = $Dist
+  $Script:OutagePanelLines = 0
+  $Script:OutagePanelRoom = $OutagePanelMaxLines
+  $height = 0
+  try { $height = [Console]::WindowHeight } catch { }
+  if ($height -gt 0 -and ($height - 1 - $Dist) -lt $Script:OutagePanelRoom) {
+    $Script:OutagePanelRoom = [Math]::Max(1, $height - 1 - $Dist)
+  }
+  $room = $Dist + $Script:OutagePanelRoom
+  for ($i = 0; $i -lt $room; $i++) { Write-Host '' }
+  if ($UseVt) { Write-Host -NoNewline ("$Esc[" + $room + "A\`r") }
+  else { try { [Console]::SetCursorPosition(0, [Console]::CursorTop - $room) } catch { } }
+  # The panel takes the key column's place; a short one would leave part of it.
+  Write-ArchOutagePanelLine @(); Write-ArchOutagePanelLine @()
+  $Script:OutagePanelLines = 0
+}
+# The key that disconnects: shared by the outage panel and the [D]
+# confirmation, and the same for every client. $HintRoom is the room the
+# panel needs to show the hint under it as well.
+function Write-ArchPanelDisconnectKeys([int]$HintRoom) {
+  Write-ArchOutagePanelLine @(@('  [Enter]', 'Magenta'), @('  Disconnect and start ${client.label}', ''))
+  if ($Script:OutagePanelRoom -ge $HintRoom) {
+    Write-ArchOutagePanelLine @(, @('           To connect again later, use the Connect page.', 'DarkGray'))
   }
 }
-function Clear-ArchWaitPrompt {
-  if (-not $Script:WaitPromptShown) { return }
-  $Script:WaitPromptShown = $false
-  if ($UseVt) {
-    Write-Host -NoNewline ("$Esc" + '7' + "$Esc[" + ($ActiveRemotes.Count + 2) + 'B' + "\`r" + "$Esc[2K" + "$Esc" + '8')
+function Show-ArchOutagePanel([int]$Dist) {
+  if (-not $Script:OutagePanelSeen) {
+    $Script:OutagePanelSeen = $true
+    Clear-ArchTypedAhead
+  }
+  Open-ArchPanel $Dist
+  $Script:OutagePanelShown = $true
+  if ($Script:OutagePanelRoom -ge 2) { Write-ArchOutagePanelLine @(, @(('  ' + $OutageTitle), 'White')) }
+  if ($Script:OutagePanelRoom -lt 4) { }
+  elseif ($Script:OutageProxy) {
+    Write-ArchOutagePanelLine @(, @(('  ${client.label} cannot answer until ' + $AppName + ' is reachable again.'), ''))
   } else {
-    try {
-      $x = [Console]::CursorLeft; $y = [Console]::CursorTop
-      $w = 80; try { $w = [Console]::WindowWidth } catch { }
-      [Console]::SetCursorPosition(0, $y + 2)
-      Write-Host -NoNewline (' ' * [Math]::Max($w - 1, 1))
-      [Console]::SetCursorPosition($x, $y)
-    } catch { }
+    Write-ArchOutagePanelLine @(, @(('  ${client.label} cannot use its ' + $AppName + ' tools for now.'), ''))
+  }
+  if ($Script:OutagePanelRoom -ge 5) { Write-ArchOutagePanelLine @() }
+  Write-ArchPanelDisconnectKeys 3
+}
+function Clear-ArchOutagePanel {
+  $Script:OutagePanelShown = $false
+  $count = $Script:OutagePanelLines
+  $Script:OutagePanelLines = 0
+  for ($i = 0; $i -lt $count; $i++) { Write-ArchOutagePanelLine @() }
+  $Script:OutagePanelLines = 0
+}
+
+# Enter: reverse every connect step of this client, each removal verified, as
+# its label says. The person asked for one thing, so the screen answers with
+# one line in place of the rows: the dots grow while every removal runs, then
+# the line lands on a check. Only a removal that failed gets a line of its
+# own. The guard then removes itself, and the exit note says how to connect
+# again. A failed removal keeps the guard, so the next launch offers the
+# disconnect again. $Up is the rows from the cursor up to the first row of
+# the block (legacy consoles without VT keep the rows they already drew).
+function Disconnect-ArchClient([int]$Up) {
+  $Script:Dwell = $true
+  if ($UseVt) {
+    if ($Up -gt 0) { Write-Host -NoNewline ("$Esc[" + $Up + 'A') }
+    Write-Host -NoNewline ("\`r$Esc[J")
+  }
+  ${
+    client.atomicDisconnect
+      ? `# One removal restores this client's whole connection.
+  $archRemotes = @($ActiveRemotes[0])`
+      : "$archRemotes = @($ActiveRemotes)"
+  }
+  Show-ArchSpinStart ('Disconnecting ${client.label} from ' + $AppName) ''
+  for ($pad = 0; $pad -lt 2; $pad++) { Start-Sleep -Milliseconds $FrameSleepMs; Show-ArchSpinTick }
+  $archFailed = @()
+  $archProxyGone = $false
+  foreach ($r in $archRemotes) {
+    $Script:ArchDisconnectReason = ''
+    # Only a removal we could prove is recorded as done (see Disconnect-ArchRemotes).
+    if (Invoke-ArchDisconnectActions $r.Kind) {
+      Add-ArchDisconnected $r.Kind
+      if ($r.Kind -eq 'proxy') { $archProxyGone = $true }
+    } else {
+      $archFailed += @{ Label = $r.Label; Reason = $Script:ArchDisconnectReason }
+    }
+    Show-ArchSpinTick
+  }
+  for ($pad = 0; $pad -lt 2; $pad++) { Start-Sleep -Milliseconds $FrameSleepMs; Show-ArchSpinTick }
+  Clear-ArchLine
+  $Script:ArchDisconnectFailed = ($archFailed.Count -gt 0)
+  foreach ($f in $archFailed) {
+    Write-Arch '✗' Red -NoNewline
+    Write-Host (' Could not disconnect ' + $f.Label)
+    if ($f.Reason) { Write-Arch ('  ' + $f.Reason) DarkYellow }
+  }
+  if (-not $Script:ArchDisconnectFailed) {
+    Write-Arch '✓' Magenta -NoNewline
+    Write-Host (ConvertTo-ArchConsole (' ${client.label} is fully disconnected from ' + $AppName))
+    $Script:ClientDisconnected = $true
+    Remove-ArchGuard
+  }${
+    ctx.proxy && client.windows.proxyDisconnectNote(ctx)
+      ? `
+  if ($archProxyGone) { Write-Arch ${psq(`  ${client.windows.proxyDisconnectNote(ctx)}`)} DarkGray }`
+      : ""
   }
 }
 
-# Skipping health checks changes this launch only and preserves routing.
+# [D]: the instance may be healthy and the launch can go on without it, so one
+# more key stands between the press and the removal. The confirmation takes
+# the place of the key column, in the outage panel's style and with its keys:
+# Enter disconnects the whole client and starts it, and Esc goes back to the
+# key column ($Script:ConfirmResult = 'back': the caller draws the column again
+# and carries on with the launch). Any other key is ignored. Whatever was typed
+# before the confirmation appeared is dropped, so only an Enter pressed at it
+# counts. $Dist is the rows from the cursor down to the line under the block,
+# $Up the rows from the cursor up to the block's first row.
+$Script:DisconnectAsked = $false
+$Script:ConfirmResult = 'done'
+function Confirm-ArchDisconnect([int]$Dist, [int]$Up) {
+  $Script:ConfirmResult = 'done'
+  Clear-ArchTypedAhead
+  Open-ArchPanel $Dist
+  if ($Script:OutagePanelRoom -ge 3) { Write-ArchOutagePanelLine @(, @(('  Disconnect ${client.label} from ' + $AppName + '?'), 'White')) }
+  if ($Script:OutagePanelRoom -ge 5) { Write-ArchOutagePanelLine @() }
+  Write-ArchPanelDisconnectKeys 4
+  if ($Script:OutagePanelRoom -ge 2) { Write-ArchOutagePanelLine @(@('  [Esc]', 'Magenta'), @('    Back', '')) }
+  $choice = ''
+  while (-not $choice) {
+    $k = $null
+    # A read that fails (the console went away) leaves, with nothing removed.
+    try { $k = [Console]::ReadKey($true) } catch { Clear-ArchOutagePanel; return }
+    if ($k.Key -eq 'Enter' -or $k.KeyChar -eq "\`r") { $choice = 'enter' }
+    elseif ($k.Key -eq 'Escape' -or [int]$k.KeyChar -eq 27) { $choice = 'back' }
+  }
+  Clear-ArchOutagePanel
+  if ($choice -eq 'enter') { Disconnect-ArchClient $Up; return }
+  $Script:ConfirmResult = 'back'
+}
+
+# The closing prompt of an outage: the panel stays until a key is pressed.
+# Any key other than Enter starts the client still connected; a read that
+# fails leaves $choice empty, which is not Enter. (An Enter pressed at
+# the panel during the retry wait never gets here: the disconnect runs right
+# after the wait.)
+$Script:OutageDisconnectAsked = $false
+# One line stands for every remote when nothing answered. Call it with the
+# cursor on the first row of the block.
+function Show-ArchOutageRow {
+  Clear-ArchLine
+  if ($UseVt) { Write-Host -NoNewline ("$Esc[J") }
+  Write-Arch ('✗ Failed to connect to ' + $AppName) Red
+  $Script:OutageRows = 1
+}
+function Show-ArchOutagePrompt($downRemotes) {
+  # With per-resource probes (no health URL) only part of the remotes can be down.
+  if (-not $HealthUrl) { $Script:OutageProxy = [bool](@($downRemotes | Where-Object { $_.Kind -eq 'proxy' }).Count) }
+  Show-ArchOutagePanel 0
+  $choice = ''
+  try { $choice = [string][Console]::ReadKey($true).KeyChar } catch { }
+  Clear-ArchOutagePanel
+  # the cursor sits under the rows; the one line takes their place
+  if ($choice -eq "\`r") { Disconnect-ArchClient $Script:OutageRows }
+}
+
+# Space and N change this launch only and preserve routing. Enter counts only
+# once the outage panel is on screen; the disconnect then runs right after
+# this wait (see Clear-ArchTypedAhead for the keys typed before the panel).
 $Script:SkipAll = $false
 $Script:SkipNow = $false
-$Script:OpenMenu = $false
 # A key the probe frames had to consume that belongs to a LATER prompt (a
-# typed-ahead y for the down prompt, the 1 after a [C]). The next prompt
+# typed-ahead y for the down prompt). The next prompt
 # answers it before reading the console again; polling stops the moment it
 # is set, so every later key stays buffered for that prompt.
 $Script:PendingKey = $null
 $Script:FramePolling = $true
 $Script:LastWaitNote = ''
+# Seconds of the retry budget already used: a wait that the [D] confirmation
+# interrupted carries on from there when Esc comes back to it.
+$Script:WaitSpent = 0
+# True = the wait carries on after the confirmation: it goes straight to the
+# retries, so a key is read within a tick instead of after a health request
+# that can block for seconds.
+$Script:WaitResumed = $false
+function Show-ArchLaunchKeysUnderRows {
+  if (-not $UseVt) { return }
+  Write-Host -NoNewline ("$Esc[" + $ActiveRemotes.Count + 'B')
+  Show-ArchLaunchKeys
+  Write-Host -NoNewline ("$Esc[" + $ActiveRemotes.Count + 'A')
+}
+# Back from the [D] confirmation to the retry wait: the first row probes
+# again, with the key column under the rows.
+function Resume-ArchHealthWait {
+  $Script:HealthState = ''
+  $Script:LastWaitNote = ''
+  $Script:WaitResumed = $true
+  Show-ArchSpinStart $ActiveRemotes[0].Label ''
+  Show-ArchLaunchKeysUnderRows
+}
 function Wait-ArchHealth {
-  if (Invoke-ArchHealthFetch) { $Script:HealthState = 'ok'; return }
-  $start = [DateTime]::UtcNow
+  if (-not $Script:WaitResumed -and (Invoke-ArchHealthFetch)) {
+    $Script:HealthState = 'ok'
+    if ($Script:OutagePanelShown) { Clear-ArchOutagePanel; Show-ArchLaunchKeysUnderRows }
+    return
+  }
+  $Script:WaitResumed = $false
+  $start = [DateTime]::UtcNow.AddSeconds(-$Script:WaitSpent)
   $delay = 1
-  $nextAttempt = $start.AddSeconds(1)
-  $lastElapsed = 0
+  $nextAttempt = [DateTime]::UtcNow.AddSeconds(1)
+  $lastElapsed = $Script:WaitSpent
   while ($true) {
     Start-Sleep -Milliseconds 250
     $key = Read-ArchKey
     if ($key -eq 'n' -or $key -eq 'N') { $Script:SkipAll = $true; break }
     if ($key -eq ' ') { $Script:SkipNow = $true; break }
-    if ($key -eq 'c' -or $key -eq 'C') { $Script:OpenMenu = $true; break }
-    if ($key -eq "\`r" -and $Script:WaitPromptShown) { $Script:SkipAll = $true; break }
+    # each key counts only while the line that offers it is on screen
+    if (($key -eq 'd' -or $key -eq 'D') -and -not $Script:OutagePanelShown) { $Script:DisconnectAsked = $true; break }
+    if ($key -eq "\`r" -and $Script:OutagePanelShown) { $Script:OutageDisconnectAsked = $true; break }
     $now = [DateTime]::UtcNow
     if ($now -ge $nextAttempt) {
-      if (Invoke-ArchHealthFetch) { $Script:HealthState = 'ok'; Clear-ArchWaitPrompt; return }
+      if (Invoke-ArchHealthFetch) {
+        $Script:HealthState = 'ok'
+        # the panel took the key column's place; put the keys back
+        if ($Script:OutagePanelShown) { Clear-ArchOutagePanel; Show-ArchLaunchKeysUnderRows }
+        return
+      }
       $delay = [Math]::Min($delay * 2, 4)
       $nextAttempt = $now.AddSeconds($delay + (Get-Random -Minimum 0 -Maximum 2))
     }
@@ -962,11 +1095,11 @@ function Wait-ArchHealth {
     if ($elapsed -lt $lastElapsed) { $elapsed = $lastElapsed }
     $lastElapsed = $elapsed
     if ($elapsed -ge $RetryTotalSeconds) { break }
+    # The row counts the remaining retries down, so the wait has a visible end.
     $waitNote = ''
-    if ($elapsed -ge $HangTightAfterSeconds) {
-      $waitNote = '— trying to connect... ' + $elapsed + 's, few more seconds, hang tight...'
-    } elseif ($elapsed -ge $NoticeAfterSeconds) {
-      $waitNote = '— trying to connect... ' + $elapsed + 's'
+    if ($elapsed -ge $NoticeAfterSeconds) {
+      $waitLeft = $RetryTotalSeconds - $elapsed
+      $waitNote = '· no answer, trying for ' + $waitLeft + ' more ' + $(if ($waitLeft -eq 1) { 'second' } else { 'seconds' })
     }
     # redraw the full line only when its text changed; otherwise just the
     # spinner glyph moves (see Show-ArchSpinTick)
@@ -974,11 +1107,17 @@ function Wait-ArchHealth {
       Show-ArchSpinTick
     } else {
       $Script:LastWaitNote = $waitNote
+      if ($waitNote -and -not $Script:OutagePanelShown) {
+        Clear-ArchLine
+        # on VT the pending rows sit below the probing one; without VT rows
+        # draw one at a time, so only a blank line separates row and panel
+        Show-ArchOutagePanel $(if ($UseVt) { $ActiveRemotes.Count } else { 1 })
+      }
       Show-ArchSpinStart $ActiveRemotes[0].Label $waitNote
-      if ($waitNote) { Show-ArchWaitPrompt }
     }
   }
-  Clear-ArchWaitPrompt
+  $Script:WaitSpent = $lastElapsed
+  Clear-ArchOutagePanel
   $Script:HealthState = 'down'
 }
 
@@ -986,43 +1125,61 @@ function Wait-ArchHealth {
 # way claude itself does. Keep unreachable-instance diagnostics after restoring
 # the normal screen, alongside any later client connection error.
 $Script:AltScreen = $UseVt
+# True while the alternate screen is up, with line wrapping off.
+$Script:ScreenUp = $false
 $Script:Dwell = $false
 function Exit-ArchGuard {
   if ($Script:Dwell) { Start-Sleep -Milliseconds 1200 }
-  if ($Script:AltScreen) { Write-Host -NoNewline ("$Esc[?1049l") }
+  if ($Script:ScreenUp) { Write-Host -NoNewline ("$Esc[?7h$Esc[?1049l"); $Script:ScreenUp = $false }
   Write-ArchUnreachableWarning
 }
+# Line wrapping is off while the alternate screen is up. Rows are redrawn in
+# place with a carriage return, which only reaches the last window row of a
+# wrapped row: one character too many and every redraw left the old text
+# behind and scrolled the block. Unwrapped, a long row is cut at the edge.
 function Show-ArchGuardScreen {
-if ($Script:AltScreen) { Write-Host -NoNewline ("$Esc[?1049h$Esc[H$Esc[2J") }
+if ($Script:AltScreen) { Write-Host -NoNewline ("$Esc[?1049h$Esc[?7l$Esc[H$Esc[2J"); $Script:ScreenUp = $true }
 else { try { Clear-Host } catch { } }
 ${guardHeader(ctx)}
-${client.disconnectNote ? `Write-Host ${psq(client.disconnectNote)}` : ""}
 # Every row is on screen from the start: probed rows keep their glyph, the
 # probing row is bright, and everything still waiting sits dim below it.
 # (Legacy consoles without VT keep the one-row-at-a-time rendering.)
 if ($UseVt) {
   foreach ($r in $ActiveRemotes) { Write-Arch ('  ' + $r.Label) DarkGray }
-  # the [C] entry is drawn before the first probe so it shows the whole run
-  Show-ArchReconfigureHint
+  # the key column is drawn before the first probe so it shows the whole run;
+  # two newlines make its lines exist
+  Write-Host ''; Write-Host ''
+  Write-Host -NoNewline ("$Esc[2A")
+  Show-ArchLaunchKeys
   Write-Host -NoNewline ("$Esc[" + $ActiveRemotes.Count + 'A')
 }
 }
+# Ctrl-C stops the script between any two lines: the finally at the end gives
+# the terminal back (line wrapping and the normal screen), as bash's EXIT trap
+# does. On every other path Exit-ArchGuard has done it already.
+try {
 Show-ArchGuardScreen
 if ($HealthUrl) {
   Show-ArchSpinStart $ActiveRemotes[0].Label ''
-  Wait-ArchHealth
+  # The [D] confirmation opened during the wait is a level below it: Esc there
+  # comes back to the wait, which carries on. Enter there ends the launch check.
+  while ($true) {
+    Wait-ArchHealth
+    if (-not $Script:DisconnectAsked) { break }
+    # [D] while the health request was still out: ask at once, under the
+    # rows. The cursor is on the first of them.
+    $Script:DisconnectAsked = $false
+    Confirm-ArchDisconnect $(if ($UseVt) { $ActiveRemotes.Count } else { 1 }) 0
+    if ($Script:ConfirmResult -ne 'back') {
+      Exit-ArchGuard
+      return
+    }
+    Resume-ArchHealthWait
+  }
 }
 # Space means "get out of the way": end the pre-loader at once, disconnect and
 # remember nothing — the alternate screen closes over the half-drawn rows.
 if ($Script:SkipNow) { Exit-ArchGuard; return }
-if ($Script:OpenMenu) {
-  if ($UseVt) { Write-Host -NoNewline ("$Esc[" + $ActiveRemotes.Count + 'B' + "\`r") }
-  Clear-ArchReconfigureHint
-  Invoke-ArchReconfigureMenu
-  Show-ArchVersionUpdate
-  Exit-ArchGuard
-  return
-}
 if ($Script:SkipAll) {
   Clear-ArchLine
   Write-Arch '○' Yellow -NoNewline
@@ -1031,26 +1188,41 @@ if ($Script:SkipAll) {
   Exit-ArchGuard
   return
 }
-# Health-probe menu/skip/disconnect choices take precedence over a handoff.
+# Enter at the outage panel while the retries ran: disconnect at once. The
+# rows never land as failed first; the cursor is on the first of them.
+if ($Script:OutageDisconnectAsked) {
+  Disconnect-ArchClient 0
+  Exit-ArchGuard
+  return
+}
+# Health-probe skip/disconnect choices take precedence over a handoff.
 if (-not $ArchDisconnectAll) {
   Start-ArchRefreshedGuard
   if ($Script:GuardHandedOff) { return }
   Sync-ArchToolPrefix
 }
 $DownRemotes = @()
-foreach ($r in $ActiveRemotes) {
+$ArchCheckRemotes = $ActiveRemotes
+if ($Script:HealthState -eq 'down') {
+  # Nothing answered, so no remote can be told apart from another: one line
+  # stands for all of them, in place of the rows.
+  Show-ArchOutageRow
+  $DownRemotes = @($ActiveRemotes)
+  $ArchCheckRemotes = @()
+}
+foreach ($r in $ArchCheckRemotes) {
   Show-ArchSpinStart $r.Label ''
   for ($pad = 0; $pad -lt $MinCheckFrames; $pad++) {
     Start-Sleep -Milliseconds $FrameSleepMs
     if ($Script:FramePolling) {
-      # harvest Space/[C] between frames, so skip lands mid-animation and a
-      # [C] pressed here still opens the menu after the turn. Any other key
+      # harvest Space/[D] between frames, so skip lands mid-animation and a
+      # [D] pressed here still asks after the turn. Any other key
       # belongs to a prompt that has not appeared yet — consuming it here
       # would make that prompt hang — so it ends the polling and is kept
       # in PendingKey for the next prompt to answer first.
       $key = Read-ArchKey
       if ($key -eq ' ') { $Script:SkipNow = $true; break }
-      if ($key -eq 'c' -or $key -eq 'C') { $Script:OpenMenu = $true; $Script:FramePolling = $false }
+      if ($key -eq 'd' -or $key -eq 'D') { $Script:DisconnectAsked = $true; $Script:FramePolling = $false }
       elseif ($key) { $Script:PendingKey = $key; $Script:FramePolling = $false }
     }
     Show-ArchSpinTick
@@ -1061,18 +1233,26 @@ foreach ($r in $ActiveRemotes) {
 }
 if ($Script:SkipNow) { Exit-ArchGuard; return }
 if ($DownRemotes.Count -gt 0) {
-  if ($UseVt) { Clear-ArchReconfigureHint }
-  Show-ArchDownSummaryPrompt $DownRemotes
-} elseif ($Script:OpenMenu) {
-  # a [C] harvested between frames — the same menu the closing beat's
-  # buffered read used to catch before the frames consumed the keys
-  Clear-ArchReconfigureHint
-  Invoke-ArchReconfigureMenu
+  if ($UseVt) { Clear-ArchLaunchKeys }
+  # A [D] pressed while the rows ran asks first, as on a healthy launch. Esc
+  # there comes back to the prompt for what is down.
+  $Script:ConfirmResult = 'back'
+  if ($Script:DisconnectAsked) {
+    $Script:DisconnectAsked = $false
+    Confirm-ArchDisconnect 0 $ActiveRemotes.Count
+  }
+  if ($Script:ConfirmResult -ne 'back') { }
+  elseif ($Script:HealthState -eq 'down' -or -not $HealthUrl) { Show-ArchOutagePrompt $DownRemotes }
+  else { Show-ArchDownSummaryPrompt $DownRemotes }
 } else {
-  Show-ArchReconfigureOffer
+  # also answers a [D] harvested between frames
+  Show-ArchLaunchKeysTail
 }
 Show-ArchVersionUpdate
 Exit-ArchGuard
+} finally {
+  if ($Script:ScreenUp) { $Script:Dwell = $false; Exit-ArchGuard }
+}
 return
 `;
 }

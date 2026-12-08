@@ -35,6 +35,7 @@ import {
   SLACK_DEFAULT_CONNECTION_MODE,
   TELEGRAM_LINK_CODE_TTL_MS,
 } from "@/agents/chatops/constants";
+import { readGeneratedImageToken } from "@/agents/chatops/generated-image-links";
 import { isMsTeamsConfigured } from "@/agents/chatops/ms-teams-config";
 import { msTeamsDirectory } from "@/agents/chatops/ms-teams-directory";
 import { resolveMSTeamsUserEmail } from "@/agents/chatops/ms-teams-user";
@@ -65,10 +66,12 @@ import {
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import {
   MS_TEAMS_SIGN_IN_CALLBACK_PATH,
+  MS_TEAMS_GENERATED_IMAGE_PATH,
   MS_TEAMS_SIGN_IN_PATH,
 } from "@/routes/route-paths";
 import { assertMessagingChannelAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { fileStore } from "@/skills-sandbox/file-store";
 import {
   ApiError,
   type ChatOpsConnectionMode,
@@ -837,6 +840,47 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
  * Public: the pending sign-in key and the OAuth state are the proof, and the
  * completion only counts for the Teams user the card was made for.
  */
+/**
+ * An image a model drew, for a Teams message that shows it: Teams fetches an
+ * image from a URL and cannot take its bytes. Public: the signed token names
+ * the one file it serves, its owner and an expiry.
+ */
+const msTeamsGeneratedImageRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  fastify.get(
+    `${MS_TEAMS_GENERATED_IMAGE_PATH}/:token`,
+    {
+      schema: {
+        description: "Serve an image a model drew, for a Teams message",
+        tags: ["ChatOps Webhooks"],
+        params: z.object({ token: z.string().max(1024) }),
+      },
+    },
+    async (request, reply) => {
+      const claims = readGeneratedImageToken(request.params.token);
+      const file = claims
+        ? await fileStore
+            .get({
+              ref: claims.fileId,
+              organizationId: claims.organizationId,
+              userId: claims.userId,
+            })
+            .catch(() => null)
+        : null;
+      if (!file || !file.mimeType.startsWith("image/")) {
+        throw new ApiError(404, "Image not found");
+      }
+      // An image only: never run on this origin, whatever its stored type.
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Length", String(file.data.byteLength))
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Cache-Control", "private, max-age=86400")
+        .send(file.data);
+    },
+  );
+};
+
 const msTeamsSignInRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
     MS_TEAMS_SIGN_IN_PATH,
@@ -946,6 +990,7 @@ const msTeamsSignInRoutes: FastifyPluginAsyncZod = async (fastify) => {
 const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
   await fastify.register(msTeamsWebhookRoutes);
   await fastify.register(msTeamsSignInRoutes);
+  await fastify.register(msTeamsGeneratedImageRoutes);
 
   /**
    * Slack webhook endpoint

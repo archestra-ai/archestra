@@ -27,16 +27,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
-import { useConnectionBaseUrl } from "@/components/virtual-key-connection-base-url";
-import { VirtualKeyConnectionGuide } from "@/components/virtual-key-connection-guide";
 import { useScopedCapabilities, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTime } from "@/lib/utils/date-time";
 import {
   useAllVirtualApiKeys,
   useCreateVirtualApiKey,
+  useHandOffCreatedVirtualKey,
 } from "@/lib/virtual-api-keys.query";
 
 export type VirtualKeyType = NonNullable<
@@ -76,14 +76,13 @@ export function CreateVirtualKeyDialogWithData({
    */
   initialProviderApiKeys?: ProviderApiKeyMappings;
   /**
-   * Hands the created key to the caller, which shows its value itself; the
-   * dialog then closes instead of switching to its own reveal view.
+   * Hands the created key to the caller, which shows its value itself.
+   * Without it, the LLM Proxy page shows the key next.
    */
   onCreated?: (key: CreatedVirtualKey) => void;
 }) {
   const { data: apiKeys = [] } = useLlmProviderApiKeys({ enabled: open });
   const { data: session } = useSession();
-  const connectionBaseUrl = useConnectionBaseUrl();
   const { data: existingKeys } = useAllVirtualApiKeys({
     keyType,
     limit: 100,
@@ -101,7 +100,6 @@ export function CreateVirtualKeyDialogWithData({
       onOpenChange={onOpenChange}
       keyType={keyType}
       parentableKeys={apiKeys}
-      connectionBaseUrl={connectionBaseUrl}
       defaultExpirationSeconds={
         defaultExpirationSeconds === undefined
           ? 30 * 24 * 60 * 60
@@ -128,7 +126,6 @@ export function CreateVirtualKeyDialog({
   onOpenChange,
   keyType,
   parentableKeys,
-  connectionBaseUrl,
   defaultExpirationSeconds,
   currentUser,
   existingKeys,
@@ -140,7 +137,6 @@ export function CreateVirtualKeyDialog({
   onOpenChange: (open: boolean) => void;
   keyType: VirtualKeyType;
   parentableKeys: LlmProviderApiKeyResponse[];
-  connectionBaseUrl: string;
   defaultExpirationSeconds: number | null;
   currentUser: { id: string; name: string | null } | null;
   existingKeys: VirtualKeySummary[];
@@ -149,6 +145,7 @@ export function CreateVirtualKeyDialog({
   targetLabel?: string;
 }) {
   const createMutation = useCreateVirtualApiKey();
+  const showOnLlmProxy = useShowKeyOnLlmProxy();
 
   const { data: capabilities } = useScopedCapabilities();
   const canIncludeFutureProviders =
@@ -172,12 +169,6 @@ export function CreateVirtualKeyDialog({
   const canSetAutoRouters = useCanSetAutoRouters();
   const [labels, setLabels] = useState<ProfileLabel[]>([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
-  const [createdKey, setCreatedKey] = useState<{
-    key: CreatedVirtualKey;
-    hasGrantedRoutes: boolean;
-  } | null>(null);
-  const revealedKey = createdKey?.key;
-  const createdKeyValue = revealedKey?.value ?? null;
 
   // False so a dialog mounted already open is seeded too.
   const prevOpenRef = useRef(false);
@@ -235,7 +226,6 @@ export function CreateVirtualKeyDialog({
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
     if (open && !wasOpen) {
-      setCreatedKey(null);
       setOwnerId(undefined);
       setIncludeFutureProviders(false);
       const initialExpiresAt = computeDefaultExpiresAt(
@@ -295,7 +285,7 @@ export function CreateVirtualKeyDialog({
   }, [open, parentableKeys]);
 
   useEffect(() => {
-    if (!open || createdKeyValue) return;
+    if (!open) return;
     setNewKeyName((currentName) => {
       const shouldUpdate =
         currentName.length === 0 || currentName === generatedNameRef.current;
@@ -309,7 +299,7 @@ export function CreateVirtualKeyDialog({
       }
       return generatedName;
     });
-  }, [createdKeyValue, generatedName, open]);
+  }, [generatedName, open]);
 
   const hasAccess =
     isPassthrough ||
@@ -320,10 +310,7 @@ export function CreateVirtualKeyDialog({
   const canSubmit =
     newKeyName.trim().length > 0 && hasAccess && !createMutation.isPending;
 
-  // Once the key is created the form is replaced by the reveal view, so there
-  // is nothing left to lose — only guard the editable form.
   const isDirty =
-    !createdKeyValue &&
     initialSnapshotRef.current !== null &&
     hasUnsavedChanges(initialSnapshotRef.current, {
       keyType,
@@ -374,22 +361,10 @@ export function CreateVirtualKeyDialog({
             },
       });
       setNewKeyName("");
-      if (result && !result.value) {
-        onOpenChange(false);
-      } else if (result?.value) {
-        if (onCreated) {
-          onCreated(result);
-          onOpenChange(false);
-        } else {
-          setCreatedKey({
-            key: result,
-            hasGrantedRoutes:
-              !isPassthrough &&
-              ((canSetModelPools && modelPoolIds.length > 0) ||
-                (canSetAutoRouters && autoRouterIds.length > 0)),
-          });
-        }
-      }
+      // A key created for another member comes without its value: the owner
+      // copies it from Virtual Keys.
+      if (result?.value) (onCreated ?? showOnLlmProxy)(result);
+      onOpenChange(false);
     } catch {
       // handled by mutation
     }
@@ -410,6 +385,7 @@ export function CreateVirtualKeyDialog({
     providerApiKeyIds,
     newKeyName,
     onCreated,
+    showOnLlmProxy,
     onOpenChange,
     billingTeamId,
     spendCap,
@@ -423,30 +399,21 @@ export function CreateVirtualKeyDialog({
       open={open}
       onOpenChange={onOpenChange}
       initialFocusRef={nameInputRef}
-      title={
-        createdKeyValue
-          ? isPassthrough
-            ? "Passthrough Virtual Key Created"
-            : "Standard Virtual Key Created"
-          : `New ${isPassthrough ? "passthrough key" : "virtual key"}${
-              targetLabel ? ` for ${targetLabel}` : ""
-            }`
-      }
+      title={`New ${isPassthrough ? "passthrough key" : "virtual key"}${
+        targetLabel ? ` for ${targetLabel}` : ""
+      }`}
       description={
-        createdKeyValue
-          ? undefined
-          : isPassthrough
-            ? "It links requests that carry your own provider key to you."
-            : "Requests with this key use the provider keys, model pools and auto routers selected below."
+        isPassthrough
+          ? "It links requests that carry your own provider key to you."
+          : "Requests with this key use the provider keys, model pools and auto routers selected below."
       }
-      size={createdKeyValue ? "large" : "small"}
-      className={createdKeyValue ? "h-auto max-w-4xl" : "sm:max-w-[720px]"}
+      size="small"
+      className="sm:max-w-[720px]"
       isDirty={isDirty}
     >
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (createdKeyValue) return;
           if (canSubmit) void handleCreate();
         }}
         className="flex min-h-0 flex-col"
@@ -455,126 +422,103 @@ export function CreateVirtualKeyDialog({
           className="space-y-6"
           data-testid={E2eTestId.VirtualKeyCreateDialog}
         >
-          {revealedKey && createdKey ? (
-            <VirtualKeyConnectionGuide
-              keyValue={revealedKey.value}
-              keyType={revealedKey.keyType}
-              virtualApiKeyId={revealedKey.id}
-              mappedProviderKeys={revealedKey.providerApiKeys}
-              includeFutureProviders={revealedKey.includeFutureProviders}
-              hasGrantedRoutes={createdKey.hasGrantedRoutes}
-              editKeyHref={`/llm/proxy/virtual-keys?edit=${revealedKey.id}`}
-              onEditKeyNavigate={() => onOpenChange(false)}
-              connectionBaseUrl={connectionBaseUrl}
-              name={revealedKey.name}
-              expiration={formatExpiration(revealedKey.expiresAt)}
-              visibleTo={
-                revealedKey.keyType === "passthrough" ? null : "Only you"
-              }
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div className="space-y-2">
+              <Label htmlFor="virtual-key-name">Name</Label>
+              <Input
+                id="virtual-key-name"
+                ref={nameInputRef}
+                value={newKeyName}
+                onChange={(event) => setNewKeyName(event.target.value)}
+                placeholder={
+                  isPassthrough ? "My passthrough key" : "My virtual key"
+                }
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="virtual-key-expires">Expires</Label>
+              <ExpirySelect
+                id="virtual-key-expires"
+                value={expiresAt}
+                onChange={setExpiresAt}
+              />
+            </div>
+          </div>
+          {!isPassthrough && (
+            <VirtualKeyAccessField
+              providerApiKeys={parentableKeys}
+              value={providerApiKeyIds}
+              onChange={setProviderApiKeyIds}
+              includeFutureProviders={includeFutureProviders}
+              onIncludeFutureProvidersChange={(value) => {
+                setIncludeFutureProviders(value);
+                if (value) setProviderApiKeyIds([]);
+              }}
+              canIncludeFutureProviders={canIncludeFutureProviders}
+              modelPoolIds={modelPoolIds}
+              onModelPoolIdsChange={setModelPoolIds}
+              canSetModelPools={canSetModelPools}
+              autoRouterIds={autoRouterIds}
+              onAutoRouterIdsChange={setAutoRouterIds}
+              canSetAutoRouters={canSetAutoRouters}
             />
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <div className="space-y-2">
-                  <Label htmlFor="virtual-key-name">Name</Label>
-                  <Input
-                    id="virtual-key-name"
-                    ref={nameInputRef}
-                    value={newKeyName}
-                    onChange={(event) => setNewKeyName(event.target.value)}
-                    placeholder={
-                      isPassthrough ? "My passthrough key" : "My virtual key"
-                    }
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="virtual-key-expires">Expires</Label>
-                  <ExpirySelect
-                    id="virtual-key-expires"
-                    value={expiresAt}
-                    onChange={setExpiresAt}
-                  />
-                </div>
-              </div>
-              {!isPassthrough && (
-                <VirtualKeyAccessField
-                  providerApiKeys={parentableKeys}
-                  value={providerApiKeyIds}
-                  onChange={setProviderApiKeyIds}
-                  includeFutureProviders={includeFutureProviders}
-                  onIncludeFutureProvidersChange={(value) => {
-                    setIncludeFutureProviders(value);
-                    if (value) setProviderApiKeyIds([]);
-                  }}
-                  canIncludeFutureProviders={canIncludeFutureProviders}
-                  modelPoolIds={modelPoolIds}
-                  onModelPoolIdsChange={setModelPoolIds}
-                  canSetModelPools={canSetModelPools}
-                  autoRouterIds={autoRouterIds}
-                  onAutoRouterIdsChange={setAutoRouterIds}
-                  canSetAutoRouters={canSetAutoRouters}
-                />
-              )}
-              {canChooseOwner && (
-                <div className="space-y-2">
-                  <Label>Key owner</Label>
-                  <RemoteUserSelect
-                    value={effectiveOwnerId ?? ""}
-                    onValueChange={setOwnerId}
-                    ariaLabel="Key owner"
-                    className="w-full"
-                    pinnedOption={
-                      currentUser
-                        ? {
-                            value: currentUser.id,
-                            label: currentUser.name ?? "You",
-                          }
-                        : undefined
-                    }
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    The owner must belong to the billing team or one of its
-                    child teams.
-                  </p>
-                </div>
-              )}
-              <AdvancedSection keepMounted>
-                <BudgetFields
-                  subject="key"
-                  idPrefix="virtual-key"
-                  layout="inline"
-                  billingTeamId={billingTeamId}
-                  onBillingTeamIdChange={setBillingTeamId}
-                  spendCap={spendCap}
-                  onSpendCapChange={setSpendCap}
-                />
-                {!isPassthrough && !ownerManagesAccess && (
-                  <ResourceAccessSection
-                    resource="llmVirtualKey"
-                    grants={grants}
-                    onGrantsChange={setGrants}
-                  />
-                )}
-                {!isPassthrough && ownerManagesAccess && (
-                  <p className="text-sm text-muted-foreground">
-                    The selected owner controls who can use this key and can
-                    copy it from Virtual Keys after creation.
-                  </p>
-                )}
-                <AdvancedLabelsSection
-                  attributionSource="credential"
-                  ref={labelsRef}
-                  labels={labels}
-                  onLabelsChange={setLabels}
-                />
-              </AdvancedSection>
-            </>
           )}
+          {canChooseOwner && (
+            <div className="space-y-2">
+              <Label>Key owner</Label>
+              <RemoteUserSelect
+                value={effectiveOwnerId ?? ""}
+                onValueChange={setOwnerId}
+                ariaLabel="Key owner"
+                className="w-full"
+                pinnedOption={
+                  currentUser
+                    ? {
+                        value: currentUser.id,
+                        label: currentUser.name ?? "You",
+                      }
+                    : undefined
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                The owner must belong to the billing team or one of its child
+                teams.
+              </p>
+            </div>
+          )}
+          <AdvancedSection keepMounted>
+            <BudgetFields
+              subject="key"
+              idPrefix="virtual-key"
+              layout="inline"
+              billingTeamId={billingTeamId}
+              onBillingTeamIdChange={setBillingTeamId}
+              spendCap={spendCap}
+              onSpendCapChange={setSpendCap}
+            />
+            {!isPassthrough && !ownerManagesAccess && (
+              <ResourceAccessSection
+                resource="llmVirtualKey"
+                grants={grants}
+                onGrantsChange={setGrants}
+              />
+            )}
+            {!isPassthrough && ownerManagesAccess && (
+              <p className="text-sm text-muted-foreground">
+                The selected owner controls who can use this key and can copy it
+                from Virtual Keys after creation.
+              </p>
+            )}
+            <AdvancedLabelsSection
+              attributionSource="credential"
+              ref={labelsRef}
+              labels={labels}
+              onLabelsChange={setLabels}
+            />
+          </AdvancedSection>
         </DialogBody>
-        <DialogStickyFooter
-          className={createdKeyValue ? "mt-0 sm:justify-start" : "mt-0"}
-        >
-          {noProviderKeys && !createdKeyValue && (
+        <DialogStickyFooter className="mt-0">
+          {noProviderKeys && (
             <p className="mr-auto text-xs text-muted-foreground">
               <span>
                 {canSetModelPools
@@ -583,17 +527,13 @@ export function CreateVirtualKeyDialog({
               </span>
             </p>
           )}
-          <DialogCancelButton>
-            {createdKeyValue ? "Close" : "Cancel"}
-          </DialogCancelButton>
-          {!createdKeyValue && (
-            <Button type="submit" disabled={!canSubmit}>
-              {createMutation.isPending && (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              )}
-              <span>Create key</span>
-            </Button>
-          )}
+          <DialogCancelButton>Cancel</DialogCancelButton>
+          <Button type="submit" disabled={!canSubmit}>
+            {createMutation.isPending && (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            )}
+            <span>Create key</span>
+          </Button>
         </DialogStickyFooter>
       </form>
     </FormDialog>
@@ -602,6 +542,21 @@ export function CreateVirtualKeyDialog({
 
 export function formatExpiration(date: Date | string | null): string {
   return formatRelativeTime(date);
+}
+
+/** Opens the LLM Proxy page with the key picked in its Endpoint card. */
+function useShowKeyOnLlmProxy() {
+  const router = useRouter();
+  const handOff = useHandOffCreatedVirtualKey();
+  return useCallback(
+    (key: CreatedVirtualKey) => {
+      handOff(key);
+      router.push(
+        `/llm/proxy?${new URLSearchParams({ [SHOW_KEY_PARAM]: key.id })}`,
+      );
+    },
+    [handOff, router],
+  );
 }
 
 function getGeneratedVirtualKeyName({

@@ -19,29 +19,11 @@ import { policyCallId } from "./call-id";
 /** Incremented when the notice payload structure changes. */
 const NOTICE_VERSION = 1;
 
-/**
- * How a sealed ruling answers its call's result. `unrecorded`: the runtime
- * holds no record of the call, so the result never reaches it. `carried`: the
- * runtime recorded the denial, and the ruling the client could act on
- * replaces the one the runtime answers with.
- */
-const NoticeAnswer = z.enum(["unrecorded", "carried"]);
-export type NoticeAnswer = z.infer<typeof NoticeAnswer>;
-
-/** The proxy's seal on a ruling it answers itself (`notice-seal.ts`), unverified. */
-const NoticeSeal = z.object({
-  answers: NoticeAnswer,
-  mac: z.string().regex(/^[0-9a-f]{64}$/),
-});
-export type NoticeSeal = z.infer<typeof NoticeSeal>;
-
 /** Notice call metadata used to restore the original call on subsequent turns. */
 const NoticeMetadata = z.object({
   v: z.literal(NOTICE_VERSION),
   call_id: z.string().min(1),
   namespace: z.string().min(1).optional(),
-  /** The proxy's seal on a ruling it answers itself (`notice-seal.ts`). */
-  seal: NoticeSeal.optional(),
 });
 
 const FunctionArguments = z.union([
@@ -136,14 +118,6 @@ type AppaNotice = {
   custom?: boolean;
   /** The namespace of the original tool declaration (e.g. in Codex). */
   namespace?: string;
-  /** The proxy's seal on `result`, unverified until checked against a session. */
-  seal?: NoticeSeal;
-};
-
-/** A notice read back from history, as its seal is checked against. */
-type ReadNotice = AppaNotice & {
-  /** The call id the notice records, as written in it. */
-  recordedCallId: string;
 };
 
 export function buildNoticeArguments(
@@ -177,7 +151,6 @@ export function buildNoticeArguments(
       call_id: notice.id,
       ...(notice.custom ? { custom: true } : {}),
       ...(notice.namespace ? { namespace: notice.namespace } : {}),
-      ...(notice.seal ? { seal: notice.seal } : {}),
     },
   };
 }
@@ -186,7 +159,7 @@ export function buildNoticeArguments(
 export function readNotice(params: {
   callId: string;
   arguments: unknown;
-}): ReadNotice | null {
+}): AppaNotice | null {
   const parsed = NoticeArguments.safeParse(
     typeof params.arguments === "string"
       ? parseJson(params.arguments)
@@ -202,13 +175,11 @@ export function readNotice(params: {
   if (!original) return null;
   return {
     id: params.callId,
-    recordedCallId: notice.call_id,
     tool,
     original,
     result: ruling,
     ...(notice.custom ? { custom: true } : {}),
     ...(notice.namespace ? { namespace: notice.namespace } : {}),
-    ...(notice.seal ? { seal: notice.seal } : {}),
   };
 }
 

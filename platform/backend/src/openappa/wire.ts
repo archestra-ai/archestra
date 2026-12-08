@@ -32,7 +32,6 @@ import { stripChildTrajectoryReferences } from "./child-trajectory-reference-for
 import { parseGrokDurableHistory } from "./grok-durable-history";
 import {
   type NoticeOriginalCall,
-  type NoticeSeal,
   readNotice,
   readRemedyExecution,
 } from "./notice";
@@ -136,12 +135,7 @@ export function restoreAppaNotices(params: {
   isNoticeTool: (name: string, namespace?: string) => boolean;
   /** Merely spelled like it: a malformed notice is someone else's call. */
   mayBeNoticeTool: (name: string) => boolean;
-}): {
-  callIds: ReadonlySet<string>;
-  /** The restored notices that carry a seal, by policy call id; unverified. */
-  sealed: ReadonlyMap<string, SealedNotice>;
-  memoryTexts: number;
-} {
+}): { callIds: ReadonlySet<string>; memoryTexts: number } {
   let memoryTexts = 0;
   // Memory jobs serialize earlier tool traffic inside a user text. Restore
   // those notices too, but never let historical IDs exempt live tool results
@@ -168,7 +162,7 @@ export function restoreAppaNotices(params: {
       family: "openai:chatCompletions",
       body: memory,
     });
-    if (restored.callIds.size === 0) continue;
+    if (restored.size === 0) continue;
     for (const message of memory.messages) {
       if (!Array.isArray(message.tool_calls)) continue;
       message.tool_calls = message.tool_calls.map(
@@ -178,16 +172,8 @@ export function restoreAppaNotices(params: {
     site.set(memory.serialize());
     memoryTexts++;
   }
-  return { ...restoreNoticeCalls(params), memoryTexts };
+  return { callIds: restoreNoticeCalls(params), memoryTexts };
 }
-
-/** A restored notice's sealed fields, before the seal is checked. */
-export type SealedNotice = {
-  recordedCallId: string;
-  tool: string;
-  ruling: string;
-  seal: NoticeSeal;
-};
 
 /** Only direct wire calls establish restoration provenance for this request. */
 function restoreNoticeCalls(params: {
@@ -195,12 +181,8 @@ function restoreNoticeCalls(params: {
   body: unknown;
   isNoticeTool: (name: string, namespace?: string) => boolean;
   mayBeNoticeTool: (name: string) => boolean;
-}): {
-  callIds: ReadonlySet<string>;
-  sealed: ReadonlyMap<string, SealedNotice>;
-} {
+}): ReadonlySet<string> {
   const restoredCallIds = new Set<string>();
-  const sealed = new Map<string, SealedNotice>();
   const calls = toolCallSites({
     family: params.family,
     body: params.body,
@@ -221,15 +203,9 @@ function restoreNoticeCalls(params: {
     // session; the notice already records the call and its ruling.
     if (!PROVIDER_TOOL_NAME.test(notice.tool)) continue;
     if (!call.restore(notice.tool, notice.original, notice.namespace)) continue;
-    const id = policyCallId(parseTrajectoryStamp(call.id)?.callId ?? call.id);
-    restoredCallIds.add(id);
-    if (notice.seal)
-      sealed.set(id, {
-        recordedCallId: notice.recordedCallId,
-        tool: notice.tool,
-        ruling: notice.result,
-        seal: notice.seal,
-      });
+    restoredCallIds.add(
+      policyCallId(parseTrajectoryStamp(call.id)?.callId ?? call.id),
+    );
     restoreResult({
       ...params,
       callId: call.id,
@@ -237,7 +213,7 @@ function restoreNoticeCalls(params: {
       custom,
     });
   }
-  return { callIds: restoredCallIds, sealed };
+  return restoredCallIds;
 }
 
 /**

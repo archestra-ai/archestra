@@ -30,6 +30,8 @@ Sync runs both ways between Archestra and your repository:
 
 Self-service lets MCP server editors manage rules for their own servers through APPA Keeper chat without access to the rest of the policy or GitHub even. Each server gets a rules file under `mcp/` by default, included via `mcp/*.toml` in `appa.toml`.
 
+Enable self-service for the deployment with [`ARCHESTRA_OPENAPPA_SELF_SERVICE=enabled`](/docs/reference/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE). Set [`ARCHESTRA_OPENAPPA_SELF_SERVICE_DIRECTORY`](/docs/reference/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE_DIRECTORY) to store server rules files in a folder other than `mcp`. Archestra posts the `Check OpenAPPA Guardrails` pull request check to verify policy validity and author permissions. Set [`ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME`](/docs/reference/configuration#ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME) to rename that check and its imported branch ruleset.
+
 ### Auto-merge
 
-Auto-merge lets the GitHub App merge pull requests opened from APPA Keeper once the author approves the diff in chat and all required pull request checks pass, without granting MCP owners write access to the policy repository.
+Auto-merge lets the GitHub App merge pull requests opened from APPA Keeper once the author approves the diff in chat and all required pull request checks pass, without granting MCP owners write access to the policy repository. Enable auto-merge for the deployment with [`ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE=enabled`](/docs/reference/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE).

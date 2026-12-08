@@ -15,7 +15,10 @@ import {
   VirtualApiKeyModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
-import { makeKeyWithModel } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
+import {
+  makeKeyWithModel,
+  storeClaudeSubscription,
+} from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
 import { resolveAgentRunLimits } from "@/services/agent-runtime/runtime-tiers";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -46,7 +49,6 @@ describe("a person's own account for their runs", () => {
     vi.spyOn(claudeCodeAccountManager, "status").mockResolvedValue({
       state: "connected",
     } as never);
-    vi.spyOn(claudeCodeAccountManager, "hasAccount").mockResolvedValue(true);
     organizationId = (await makeOrganization()).id;
     author = await makeUser();
     await makeMember(author.id, organizationId, { role: "admin" });
@@ -289,6 +291,7 @@ describe("a person's own account for their runs", () => {
     });
     const runtime = claudeCodeRuntime(agent, "subscription");
     const actor = { kind: "user" as const, id: author.id };
+    await storeClaudeSubscription({ organizationId, userId: author.id });
 
     const first = await launch({ agent, runtime, actor });
     await chooseCompanyKey(agent, author.id);
@@ -324,6 +327,7 @@ describe("a person's own account for their runs", () => {
         ...claudeCodeRuntime(agent, "subscription"),
         claudeCode: { authentication: "subscription" as const, model: "haiku" },
       };
+      await storeClaudeSubscription({ organizationId, userId: author.id });
 
       const theirs = await launch({
         agent,

@@ -922,7 +922,8 @@ export function poolFailoverReason(
     explicitHttpStatus(error) ?? classifyTransientUpstreamError(error);
   if (status === undefined) return undefined;
   // Credit exhaustion is not a transient rate limit. Match structured quota
-  // codes and Anthropic's specific balance refusal, never arbitrary 400 text.
+  // codes and Anthropic's specific balance and spend-limit refusals (a plain
+  // 400 that only its message names), never arbitrary 400 text.
   // A subscription that used up its plan's usage is exhausted the same way:
   // ChatGPT says `usage_limit_reached`, and Claude rejects the account's
   // unified limit in a header (a request-rate limit leaves it allowed).
@@ -939,7 +940,7 @@ export function poolFailoverReason(
     (status === 400 &&
       provider === "anthropic" &&
       typeof detail?.message === "string" &&
-      /^your credit balance is too low\b/i.test(detail.message.trim()));
+      ANTHROPIC_EXHAUSTED_BALANCE.test(detail.message.trim()));
   if (creditExhausted)
     return { reason: `credit_exhausted (${status})`, status };
   const failsOver =
@@ -1569,6 +1570,14 @@ function forwardUpstreamRateLimitHeaders(
 }
 
 const RATE_LIMIT_HEADER_PREFIXES = ["anthropic-ratelimit-", "x-ratelimit-"];
+
+/**
+ * How Anthropic opens a 400 that refuses a key with no usage left: out of
+ * credit, or over the usage limit set for it. Matched at the start only, so
+ * a request that quotes the text elsewhere is not one.
+ */
+const ANTHROPIC_EXHAUSTED_BALANCE =
+  /^(?:your credit balance is too low|you have reached your specified api usage limits)\b/i;
 
 /**
  * A provider overload's Retry-After relayed to the client is capped at this.

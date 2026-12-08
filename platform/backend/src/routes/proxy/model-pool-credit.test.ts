@@ -33,6 +33,20 @@ const anthropicCredit = () =>
     undefined,
     new Headers(),
   );
+const anthropicUsageLimit = () =>
+  new AnthropicAPIError(
+    400,
+    {
+      type: "error",
+      error: {
+        type: "api_validation_error",
+        message:
+          "You have reached your specified API usage limits. You will regain access on 2026-08-01 at 00:00 UTC.",
+      },
+    },
+    undefined,
+    new Headers(),
+  );
 
 test("classifies provider credit refusals without broad 400 or rate-limit matches", () => {
   expect(poolFailoverReason(credit(402, {}), "openai")?.reason).toBe(
@@ -46,6 +60,10 @@ test("classifies provider credit refusals without broad 400 or rate-limit matche
       ?.reason,
   ).toBe("credit_exhausted (429)");
   expect(poolFailoverReason(anthropicCredit(), "anthropic")?.reason).toBe(
+    "credit_exhausted (400)",
+  );
+  // A key over the usage limit set for it is refused with a plain 400 too.
+  expect(poolFailoverReason(anthropicUsageLimit(), "anthropic")?.reason).toBe(
     "credit_exhausted (400)",
   );
   expect(poolFailoverReason(anthropicCredit(), "openai")).toBeUndefined();

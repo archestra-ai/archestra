@@ -2,7 +2,6 @@ import {
   and,
   asc,
   count,
-  desc,
   eq,
   getTableColumns,
   gte,
@@ -204,10 +203,7 @@ class AuditLogModel {
         eq(schema.auditLogsTable.impersonatedBy, impersonatorUsers.id),
       )
       .where(and(...conditions))
-      .orderBy(
-        desc(schema.auditLogsTable.createdAt),
-        desc(schema.auditLogsTable.eventSequence),
-      )
+      .orderBy(...AuditLogModel.buildOrderBy("desc"))
       // One more than the page needs: its presence is what answers "is there
       // another page", replacing the count this method no longer runs.
       .limit(limit + 1);
@@ -445,18 +441,27 @@ class AuditLogModel {
 
   /**
    * Two-column sort: created_at tiebroken by event_sequence (a
-   * postgres-assigned bigserial, always monotonic). The matching index covers
-   * both columns, and the cursor's keyset predicate compares the same pair.
+   * postgres-assigned bigserial, always monotonic). The cursor's keyset
+   * predicate compares the same pair.
+   *
+   * The null order is spelled out to match the indexes, which are built
+   * `DESC NULLS LAST`. A plain `DESC` means `NULLS FIRST`, an order no
+   * audit_logs index provides. The planner then has to sort every row that
+   * matches a filter, or it bets on walking the newest events and filtering
+   * them, which reads the whole table when the filter is rare. Both columns
+   * are NOT NULL, so the rows come back in the same order either way.
    */
-  private static buildOrderBy(sortDirection: SortDirection) {
+  private static buildOrderBy(sortDirection: SortDirection): SQL[] {
+    const { createdAt, eventSequence } = schema.auditLogsTable;
     return sortDirection === "asc"
-      ? [
-          asc(schema.auditLogsTable.createdAt),
-          asc(schema.auditLogsTable.eventSequence),
+      ? // The indexes read backwards.
+        [
+          sql`${createdAt} asc nulls first`,
+          sql`${eventSequence} asc nulls first`,
         ]
       : [
-          desc(schema.auditLogsTable.createdAt),
-          desc(schema.auditLogsTable.eventSequence),
+          sql`${createdAt} desc nulls last`,
+          sql`${eventSequence} desc nulls last`,
         ];
   }
   /**

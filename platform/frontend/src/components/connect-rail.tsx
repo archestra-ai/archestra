@@ -11,15 +11,7 @@ import {
   RadioGroupItem,
   radioCardClass,
 } from "@/components/ui/radio-group";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   Tooltip,
   TooltipContent,
@@ -213,14 +205,6 @@ export function CredentialSelect({
   /** Offered when picking nothing is valid. */
   noneLabel?: string;
 }) {
-  const groups: Array<{ heading: string | undefined; items: typeof options }> =
-    [];
-  for (const option of options) {
-    const last = groups.at(-1);
-    if (last && last.heading === option.group) last.items.push(option);
-    else groups.push({ heading: option.group, items: [option] });
-  }
-  const showHeadings = groups.length > 1;
   if (options.length === 0) {
     return canCreate ? (
       <Button onClick={onCreate}>
@@ -230,29 +214,23 @@ export function CredentialSelect({
     ) : null;
   }
   return (
-    <Select
+    <SearchableSelect
+      ariaLabel={label}
+      className="w-64"
       value={value ?? (noneLabel ? NONE_VALUE : "")}
       onValueChange={(next) => onChange(next === NONE_VALUE ? null : next)}
-    >
-      <SelectTrigger aria-label={label} className="w-64">
-        <SelectValue placeholder={`Choose a ${label.toLowerCase()}`} />
-      </SelectTrigger>
-      <SelectContent>
-        {noneLabel && <SelectItem value={NONE_VALUE}>{noneLabel}</SelectItem>}
-        {groups.map((group, index) => (
-          <SelectGroup key={group.heading ?? `group-${index}`}>
-            {showHeadings && group.heading && (
-              <SelectLabel>{group.heading}</SelectLabel>
-            )}
-            {group.items.map((option) => (
-              <SelectItem key={option.id} value={option.id}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        ))}
-      </SelectContent>
-    </Select>
+      placeholder={`Choose a ${label.toLowerCase()}`}
+      searchPlaceholder={`Search ${label.toLowerCase()}s`}
+      emptyMessage={`No matching ${label.toLowerCase()}s.`}
+      pinnedItems={
+        noneLabel ? [{ value: NONE_VALUE, label: noneLabel }] : undefined
+      }
+      items={options.map((option) => ({
+        value: option.id,
+        label: option.label,
+        group: option.group,
+      }))}
+    />
   );
 }
 

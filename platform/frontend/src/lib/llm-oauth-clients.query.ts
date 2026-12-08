@@ -3,6 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  fetchAllPages,
+  wholeListPagination,
+} from "@/lib/utils/fetch-all-pages";
 
 const {
   getLlmOauthClients,
@@ -19,6 +23,11 @@ type LlmOauthClientsQuery = NonNullable<
 type LlmOauthClientsParams = Partial<LlmOauthClientsQuery> & {
   enabled?: boolean;
   toastOnError?: boolean;
+  /**
+   * Read every matching client, page by page, instead of one page: for
+   * pickers, id→name lookups and counts that treat the list as complete.
+   */
+  everyPage?: boolean;
 };
 
 export function useLlmOauthClients(params?: LlmOauthClientsParams) {
@@ -31,12 +40,14 @@ export function useLlmOauthClients(params?: LlmOauthClientsParams) {
   const access = params?.access;
   const sharedWith = params?.sharedWith;
   const owner = params?.owner;
+  const everyPage = params?.everyPage ?? false;
+  const toastOnError = params?.toastOnError ?? true;
 
   return useQuery({
     queryKey: [
       "llm-oauth-clients",
-      limit,
-      offset,
+      everyPage ? "every-page" : limit,
+      everyPage ? 0 : offset,
       search,
       providerApiKeyId,
       grantType,
@@ -44,20 +55,29 @@ export function useLlmOauthClients(params?: LlmOauthClientsParams) {
       { access, sharedWith, owner },
     ],
     queryFn: async () => {
+      const filters = {
+        search: search || undefined,
+        providerApiKeyId: providerApiKeyId || undefined,
+        grantType: grantType || undefined,
+        labels,
+        access,
+        sharedWith,
+        owner,
+      };
+      if (everyPage) {
+        const rows = await fetchAllPages(async (page) => {
+          const { data, error } = await getLlmOauthClients({
+            query: { ...page, ...filters },
+          });
+          throwOnApiError(error, { toastOnError });
+          return { data: data?.data ?? [], total: data?.pagination?.total };
+        });
+        return { data: rows, pagination: wholeListPagination(rows.length) };
+      }
       const { data, error } = await getLlmOauthClients({
-        query: {
-          limit,
-          offset,
-          search: search || undefined,
-          providerApiKeyId: providerApiKeyId || undefined,
-          grantType: grantType || undefined,
-          labels,
-          access,
-          sharedWith,
-          owner,
-        },
+        query: { limit, offset, ...filters },
       });
-      throwOnApiError(error, { toastOnError: params?.toastOnError ?? true });
+      throwOnApiError(error, { toastOnError });
       return (
         data ?? {
           data: [],

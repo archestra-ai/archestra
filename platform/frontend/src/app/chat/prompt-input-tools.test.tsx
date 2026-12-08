@@ -100,7 +100,7 @@ vi.mock("@/lib/chat/chat-placeholder.hook", () => ({
 }));
 
 vi.mock("@/lib/skills/skill.query", () => ({
-  useSkillsPaginated: () => ({ data: undefined, isLoading: false }),
+  useSkillsList: () => ({ data: undefined, isLoading: false }),
 }));
 
 vi.mock("@/lib/organization.query");

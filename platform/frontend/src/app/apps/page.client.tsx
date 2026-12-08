@@ -39,10 +39,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  APPS_FIRST_PAGE,
+  useAllApps,
   useAppLabelKeys,
   useAppLabelValues,
-  useApps,
   useBulkDeleteApps,
 } from "@/lib/app.query";
 import { sortAppsPinnedFirst } from "@/lib/apps/app-sort";
@@ -80,9 +79,8 @@ export default function AppsPage() {
   const parsedLabels = parseLabelsParam(labelsFromUrl);
   const { data: labelKeys } = useAppLabelKeys();
 
-  const { data, isPending, isFetching, isLoadingError, refetch } = useApps(
+  const { data, isPending, isFetching, isLoadingError, refetch } = useAllApps(
     {
-      ...APPS_FIRST_PAGE,
       search: search || undefined,
       scope,
       authorIds,

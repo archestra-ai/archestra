@@ -3,6 +3,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useFeature } from "@/lib/config/config.query";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { throwOnApiError } from "@/lib/utils/api";
+import { API_PAGE_SIZE, fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const {
   getTeams,
@@ -36,38 +37,34 @@ export function useTeams(params?: {
    */
   includeMembers?: boolean;
   /**
-   * Read every page rather than the first: for a list that filters teams
-   * client-side and must not miss one.
+   * Read only the first page of matches. For server-side search results that
+   * show a handful of top hits; every other list reads every team, because
+   * pickers, tables and id→name lookups treat the result as complete.
    */
-  all?: boolean;
+  firstPage?: boolean;
   /** Server-side name filter (case-insensitive substring match). */
   name?: string;
   /** Server-side label filter, serialized as `key:val1|val2;key2:val3`. */
   labels?: string;
 }) {
   const mine = params?.mine ?? false;
+  const firstPage = params?.firstPage ?? false;
   const name = params?.name?.trim() || undefined;
   const labels = params?.labels || undefined;
   return useQuery({
     queryKey: [
       "teams",
       ...(mine ? ["mine"] : []),
-      ...(params?.all ? ["all"] : []),
+      ...(firstPage ? ["first-page"] : []),
       ...(params?.includeRelations === false ? ["metadata"] : []),
       ...(params?.includeMembers === false ? ["without-members"] : []),
       ...(name || labels ? [{ name, labels }] : []),
     ],
     queryFn: async () => {
-      const teams: Team[] = [];
-      // The viewer's own teams decide who may re-authenticate a team
-      // connection, the same rule the server ranks with over every direct
-      // membership, so that list is read to the end, as is any list that asks
-      // for `all`. Other lists keep their first page.
-      for (let offset = 0; ; offset += TEAMS_PAGE_SIZE) {
+      const fetchPage = async (page: { limit: number; offset: number }) => {
         const { data, error } = await getTeams({
           query: {
-            limit: TEAMS_PAGE_SIZE,
-            offset,
+            ...page,
             ...(params?.includeRelations === false
               ? { includeRelations: false }
               : {}),
@@ -80,17 +77,12 @@ export function useTeams(params?: {
           },
         });
         throwOnApiError(error, { toastOnError: false });
-        const page = data?.data ?? [];
-        teams.push(...page);
-        const total = data?.pagination?.total ?? teams.length;
-        if (
-          (!mine && !params?.all) ||
-          page.length < TEAMS_PAGE_SIZE ||
-          teams.length >= total
-        ) {
-          return teams;
-        }
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      };
+      if (firstPage) {
+        return (await fetchPage({ limit: API_PAGE_SIZE, offset: 0 })).data;
       }
+      return fetchAllPages(fetchPage);
     },
     initialData: params?.initialData as Team[] | undefined,
     enabled: params?.enabled,
@@ -251,6 +243,3 @@ export function useTeamsWithVaultFolders(params?: { enabled?: boolean }) {
 }
 
 // SPDX-SnippetEnd
-
-/** The most teams one request returns (the API's page limit). */
-const TEAMS_PAGE_SIZE = 100;

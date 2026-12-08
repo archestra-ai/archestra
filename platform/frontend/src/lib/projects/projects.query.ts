@@ -28,6 +28,7 @@ import {
   handleApiError,
   throwOnApiError,
 } from "@/lib/utils/api";
+import { fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const {
   bulkDeleteProjects,
@@ -81,6 +82,24 @@ export function useProjects(
       throwOnApiError(error, { toastOnError });
       return data;
     },
+  });
+}
+
+/**
+ * Every project the viewer can see, read page by page: for a picker with no
+ * server-side search, which would otherwise stop at the first page.
+ */
+export function useAllProjects(options?: { enabled?: boolean }) {
+  const { data: canReadProjects } = useHasPermissions({ project: ["read"] });
+  return useQuery({
+    queryKey: ["projects", "list", "all"],
+    enabled: (options?.enabled ?? true) && !!canReadProjects,
+    queryFn: () =>
+      fetchAllPages(async (page) => {
+        const { data, error } = await getProjects({ query: page });
+        throwOnApiError(error);
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      }),
   });
 }
 

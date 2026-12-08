@@ -69,7 +69,7 @@ import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
 import { scanText } from "@/lib/sensitive-data";
-import { useSkillsPaginated } from "@/lib/skills/skill.query";
+import { useSkillsList } from "@/lib/skills/skill.query";
 import { dataUrlToBlob } from "@/lib/utils/data-url";
 import { cn } from "@/lib/utils/tailwind";
 import {
@@ -415,18 +415,20 @@ const PromptInputContent = ({
   const isSkillCommandDraft = controller.textInput.value
     .trimStart()
     .startsWith("/");
-  const { data: skillsData } = useSkillsPaginated(
-    { limit: 100, forAgentId: agentId ?? undefined, includeContent: false },
+  // Every skill the agent can load: a command past the first page would
+  // otherwise neither autocomplete nor parse.
+  const { data: skillsData } = useSkillsList(
+    { forAgentId: agentId ?? undefined, includeContent: false },
     {
       enabled: skillSlashCommandsEnabled && !!agentId && isSkillCommandDraft,
     },
   );
   const skillCommands = useMemo<SkillCommand[]>(() => {
-    if (!skillSlashCommandsEnabled || !skillsData?.data) {
+    if (!skillSlashCommandsEnabled || !skillsData) {
       return [];
     }
     return buildSkillCommands(
-      skillsData.data,
+      skillsData,
       externalMcpSkillAttachment
         ? [externalMcpSkillAttachment.commandValue]
         : [],

@@ -356,7 +356,6 @@ function useUsageData(role: Role): UsageData {
   });
   const { data: teams, isPending: teamsPending } = useTeams({
     includeRelations: false,
-    all: true,
     enabled: canReadTeams === true,
   });
   const { data: accounts, isPending: accountsPending } = useServiceAccounts();

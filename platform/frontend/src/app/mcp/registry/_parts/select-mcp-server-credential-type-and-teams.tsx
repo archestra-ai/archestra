@@ -9,6 +9,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { TeamSelect } from "@/components/team-select";
 import { FieldDescription } from "@/components/ui/field-description";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
@@ -454,25 +455,16 @@ export function SelectMcpServerCredentialTypeAndTeams({
 
       {scope === "team" && (
         <div className="space-y-2">
-          <Label>Team</Label>
-          <Select
-            value={selectedTeamId ?? ""}
+          <Label htmlFor="mcp-install-team">Team</Label>
+          <TeamSelect
+            id="mcp-install-team"
+            value={selectedTeamId}
             onValueChange={(value) => setSelectedTeamId(value)}
             disabled={isLoadingTeams || isReinstall}
-          >
-            <SelectTrigger className="w-full">
-              <SelectValue
-                placeholder={isLoadingTeams ? "Loading..." : "Select a team"}
-              />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              {(isReinstall ? (teams ?? []) : availableTeams).map((team) => (
-                <SelectItem key={team.id} value={team.id}>
-                  {team.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            placeholder={isLoadingTeams ? "Loading..." : "Select a team"}
+            teams={isReinstall ? (teams ?? []) : availableTeams}
+            className="w-full"
+          />
         </div>
       )}
     </div>

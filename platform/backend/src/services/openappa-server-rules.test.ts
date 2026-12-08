@@ -2202,6 +2202,10 @@ test("the branch rules read with a token minted before the installation lost the
     head: FIRST,
     files: { [FIRST]: { "appa.toml": RULES } },
   });
+  // A branch without rules: no rule requires the check yet.
+  server.use(
+    http.get(`${REPO}/rules/branches/:branch`, () => HttpResponse.json([])),
+  );
   expect((await syncAndProtect(org.id))?.branchRules).toMatchObject({
     state: "missing",
   });

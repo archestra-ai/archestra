@@ -1,13 +1,18 @@
 "use client";
 
+import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useConnectionBaseUrl } from "@/app/connection/connection-flow.utils";
 import { detectPlatform } from "@/app/connection/platform.utils";
 import { CopyableCode } from "@/components/copyable-code";
 import { StandardDialog } from "@/components/standard-dialog";
+import { Button } from "@/components/ui/button";
+import { copyToClipboard } from "@/lib/clipboard";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { bridgeCommand } from "@/lib/mcp/mcp-bridge-command";
 import { useOrganization } from "@/lib/organization.query";
+import { ROOMS_ON_COMMAND, roomConnectPrompt } from "./rooms.utils";
 
 type HelpDialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 
@@ -53,6 +58,7 @@ export function RoomHowToConnectDialog({
   open,
   onOpenChange,
 }: HelpDialogProps) {
+  const appName = useAppName();
   const { data: organization } = useOrganization();
   const baseUrl = useConnectionBaseUrl(organization?.connectionBaseUrls);
   const [windows, setWindows] = useState(false);
@@ -60,6 +66,17 @@ export function RoomHowToConnectDialog({
   // The address the install command gives the CLI: the connect command takes
   // the same one.
   const origin = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+  const installCommand = bridgeCommand(baseUrl, windows);
+  const connectCommand = `archestra rooms connect --url ${origin}`;
+  const [copied, setCopied] = useState(false);
+  const copyAsPrompt = async () => {
+    await copyToClipboard(
+      roomConnectPrompt(appName, installCommand, connectCommand),
+    );
+    setCopied(true);
+    toast.success("Prompt copied");
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
     <StandardDialog
@@ -68,20 +85,30 @@ export function RoomHowToConnectDialog({
       title="How to connect?"
       description="Once per machine, in a terminal."
       bodyClassName="space-y-3"
+      footer={
+        <Button variant="outline" onClick={copyAsPrompt}>
+          {copied ? <Check /> : <Copy />}
+          {copied ? "Copied" : "Copy as prompt"}
+        </Button>
+      }
     >
       <div className="text-sm font-medium">1. Install the archestra CLI</div>
       <CopyableCode
-        value={bridgeCommand(baseUrl, windows)}
+        value={installCommand}
         toastMessage="Install command copied"
         className="items-start"
       >
         <pre className="font-mono text-xs break-words whitespace-pre-wrap">
-          {bridgeCommand(baseUrl, windows)}
+          {installCommand}
         </pre>
       </CopyableCode>
       <div className="text-sm font-medium">
         2. Turn rooms on for this machine
       </div>
+      <p className="text-sm text-muted-foreground">
+        This adds two lines to the config file of the CLI,{" "}
+        <Code>~/.archestra/config.yaml</Code>.
+      </p>
       <CopyableCode
         value={ROOMS_ON_COMMAND}
         toastMessage="Command copied"
@@ -93,7 +120,7 @@ export function RoomHowToConnectDialog({
       </CopyableCode>
       <div className="text-sm font-medium">3. Connect it to rooms</div>
       <CopyableCode
-        value={`archestra rooms connect --url ${origin}`}
+        value={connectCommand}
         toastMessage="Connect command copied"
       />
       <p className="text-sm text-muted-foreground">
@@ -104,13 +131,6 @@ export function RoomHowToConnectDialog({
     </StandardDialog>
   );
 }
-
-/**
- * Adds the lines that turn rooms on to the config file of the machine. Until
- * they are there, the CLI does not know the word `rooms`.
- */
-const ROOMS_ON_COMMAND = `mkdir -p ~/.archestra && printf 'rooms:\\n  enabled: true\\n' \\
-  >> ~/.archestra/config.yaml`;
 
 function Code({ children }: { children: string }) {
   return (

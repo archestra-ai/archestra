@@ -136,3 +136,39 @@ export function roomThreads<
     .sort((a, b) => a.last - b.last)
     .map(({ last: _, ...thread }) => thread);
 }
+
+/**
+ * Adds the lines that turn rooms on to the config file of the machine. Until
+ * they are there, the CLI does not know the word `rooms`.
+ */
+export const ROOMS_ON_COMMAND = `mkdir -p ~/.archestra && printf 'rooms:\\n  enabled: true\\n' \\
+  >> ~/.archestra/config.yaml`;
+
+/**
+ * What a person pastes into a coding agent so that it connects the machine
+ * for them. The agent must not ask for the API key in the chat: the connect
+ * command reads it from a variable or asks the person in a terminal.
+ */
+export function roomConnectPrompt(
+  appName: string,
+  installCommand: string,
+  connectCommand: string,
+): string {
+  return [
+    `Connect this machine to ${appName} rooms. Run these commands in order.`,
+    "",
+    "1. Install the archestra CLI:",
+    "",
+    installCommand,
+    "",
+    "2. Turn rooms on in the config file of the CLI, ~/.archestra/config.yaml. If the file already has a `rooms:` section, set `enabled: true` in it and do not run this command:",
+    "",
+    ROOMS_ON_COMMAND,
+    "",
+    "3. Connect it to rooms:",
+    "",
+    connectCommand,
+    "",
+    "The last command reads my API key from the ARCHESTRA_API_KEY variable, or asks for it on standard input. If the variable is not set, do not ask me to paste the key here: ask me to run the last command myself in a terminal.",
+  ].join("\n");
+}

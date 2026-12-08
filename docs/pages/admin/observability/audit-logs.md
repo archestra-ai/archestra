@@ -9,8 +9,6 @@ order: 3
 
 Archestra records administrative actions as audit events: sign-ins, permission changes, API key and OAuth client changes, impersonation. You can browse them in [Logs](/docs/insights/logs) under the **Audit** type. To get them into your SIEM, Archestra sends each event as an OpenTelemetry log to a collector you run.
 
-Rejected LLM Proxy credentials are not audit events; find them in [proxy request log events](/docs/admin/observability/tracing#proxy-request-log-events).
-
 ## Connect Your Collector
 
 1. Set these on the backend:

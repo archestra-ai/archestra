@@ -12,6 +12,7 @@ import type {
 } from "@/types";
 import MSTeamsProvider, {
   buildApprovalDecisionCard,
+  splitTeamsReplyText,
 } from "./ms-teams-provider";
 
 /**
@@ -2872,4 +2873,208 @@ test("ordinary prose mentioning agent selection stays ordinary prose", async () 
   expect(message?.text).toBe(
     "Please change which agent handles this conversation later",
   );
+});
+
+describe("MSTeamsProvider follow-ups", () => {
+  const messageIn = (conversationType: string): IncomingChatMessage => ({
+    messageId: "msg-1",
+    channelId: "19:abc@thread.tacv2",
+    workspaceId: null,
+    senderId: "aad-user-1",
+    senderName: "Alice",
+    text: "",
+    rawText: "",
+    timestamp: new Date(),
+    isThreadReply: true,
+    metadata: { conversationType },
+  });
+
+  test("a newer message replaces the sender's run wherever the new run still sees the earlier one", () => {
+    const provider = createProvider();
+    // Chats keep the earlier message in their server-side session.
+    expect(provider.supersedesFollowUpsFor(messageIn("personal"))).toBe(true);
+    expect(provider.supersedesFollowUpsFor(messageIn("groupChat"))).toBe(true);
+    // A channel thread returns it from Graph, so only when Graph is set up.
+    expect(provider.supersedesFollowUpsFor(messageIn("channel"))).toBe(false);
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — Graph stand-in
+    (provider as any).graphClient = {};
+    expect(provider.supersedesFollowUpsFor(messageIn("channel"))).toBe(true);
+  });
+});
+
+describe("MSTeamsProvider long replies", () => {
+  test("splits between paragraphs, then lines, keeping every part under the limit", () => {
+    const paragraph = (char: string) => char.repeat(40);
+    const text = ["a", "b", "c"].map(paragraph).join("\n\n");
+    expect(splitTeamsReplyText(text, 100)).toEqual([
+      `${paragraph("a")}\n\n${paragraph("b")}`,
+      paragraph("c"),
+    ]);
+
+    const lines = `${"x".repeat(60)}\n${"y".repeat(60)}`;
+    expect(splitTeamsReplyText(lines, 100)).toEqual([
+      "x".repeat(60),
+      "y".repeat(60),
+    ]);
+
+    // Measured in bytes: "é" takes two.
+    const parts = splitTeamsReplyText("é".repeat(120), 100);
+    expect(parts.join("")).toBe("é".repeat(120));
+    for (const part of parts) {
+      expect(Buffer.byteLength(part)).toBeLessThanOrEqual(100);
+    }
+  });
+
+  test("sends a reply too big for one message as several, the footer on the last", async () => {
+    const provider = createProvider();
+    const sent: string[] = [];
+    const context = {
+      sendActivity: vi.fn(async (text: string) => {
+        sent.push(text);
+        return { id: `reply-${sent.length}` };
+      }),
+    };
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
+    (provider as any).adapter = {
+      continueConversation: async (
+        _appId: string,
+        _ref: unknown,
+        callback: (context: unknown) => Promise<void>,
+      ) => callback(context),
+    };
+    const paragraph = "word ".repeat(3000).trim();
+
+    const id = await provider.sendReply({
+      originalMessage: {
+        messageId: "msg-1",
+        channelId: "a:dm",
+        workspaceId: null,
+        senderId: "aad-user-1",
+        senderName: "Alice",
+        text: "",
+        rawText: "",
+        timestamp: new Date(),
+        isThreadReply: false,
+        metadata: { conversationReference: { conversation: { id: "a:dm" } } },
+      },
+      text: [paragraph, paragraph].join("\n\n"),
+      footer: "🤖 Helper",
+    });
+
+    expect(id).toBe("reply-1");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatch(/_\(continued below\)_$/);
+    expect(sent[0]).not.toContain("🤖 Helper");
+    expect(sent[1].endsWith("🤖 Helper")).toBe(true);
+  });
+});
+
+describe("MSTeamsProvider rich replies", () => {
+  setupTestCacheManager();
+
+  function withConversation() {
+    const provider = createProvider();
+    const sendActivity = vi.fn(async (_activity: unknown) => ({
+      id: "card-1",
+    }));
+    const updateActivity = vi.fn(async (_activity: unknown) => undefined);
+    const deleteActivity = vi.fn(async (_id: string) => undefined);
+    const continueConversation = vi.fn(
+      async (
+        _appId: string,
+        _ref: unknown,
+        callback: (context: unknown) => Promise<void>,
+      ) => {
+        await callback({ sendActivity, updateActivity, deleteActivity });
+      },
+    );
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
+    (provider as any).adapter = { continueConversation };
+    const message: IncomingChatMessage = {
+      messageId: "msg-1",
+      channelId: "19:abc@thread.tacv2",
+      workspaceId: "team-uuid",
+      threadId: "19:abc@thread.tacv2;messageid=root-1",
+      senderId: "aad-user-1",
+      senderName: "Alice",
+      text: "",
+      rawText: "",
+      timestamp: new Date(),
+      isThreadReply: true,
+      metadata: {
+        conversationReference: { conversation: { id: "19:abc" } },
+        placeholderActivityId: "thinking-1",
+      },
+    };
+    return {
+      provider,
+      message,
+      sendActivity,
+      updateActivity,
+      deleteActivity,
+    };
+  }
+
+  // oxlint-disable-next-line typescript/no-explicit-any -- Adaptive Card JSON
+  const cardOf = (activity: any) => activity.attachments[0].content;
+
+  test("asks a question as a card below the reply and shows the requester's answer", async () => {
+    const { provider, message, sendActivity, deleteActivity } =
+      withConversation();
+    const asker = provider.createQuestionElicitation({ message });
+    expect(asker).toBeDefined();
+
+    const outcome = asker!.elicit({
+      toolName: "archestra__ask_user",
+      message: "Which format?",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          choice: { type: "string", enum: ["Code 128", "QR code"] },
+        },
+      },
+    });
+
+    await vi.waitFor(() => expect(sendActivity).toHaveBeenCalled());
+    // The "Thinking..." placeholder goes, so the answer is posted below.
+    expect(deleteActivity).toHaveBeenCalledWith("thinking-1");
+    expect(message.metadata?.placeholderActivityId).toBeUndefined();
+    const card = cardOf(sendActivity.mock.calls[0][0]);
+    const qrButton = card.body
+      // oxlint-disable-next-line typescript/no-explicit-any -- Adaptive Card JSON
+      .find((item: any) => item.type === "ActionSet")
+      // oxlint-disable-next-line typescript/no-explicit-any -- Adaptive Card JSON
+      .actions.find((action: any) => action.title === "QR code");
+
+    // The click arrives as an ordinary card submit on the webhook.
+    const clickUpdate = vi.fn(async (_activity: unknown) => undefined);
+    const clickContext = {
+      activity: {
+        value: qrButton.data,
+        replyToId: "card-1",
+        from: { id: "user-1", name: "Alice", aadObjectId: "aad-user-1" },
+      },
+      updateActivity: clickUpdate,
+      sendActivity: vi.fn(),
+    };
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — private method
+    await (provider as any).handleQuestionSubmit(
+      clickContext,
+      qrButton.data && {
+        id: qrButton.data.q,
+        index: qrButton.data.i,
+      },
+    );
+
+    await expect(outcome).resolves.toEqual({
+      status: "answered",
+      result: { action: "accept", content: { choice: "QR code" } },
+    });
+    // oxlint-disable-next-line typescript/no-explicit-any -- Activity JSON
+    const updated = clickUpdate.mock.calls[0][0] as any;
+    expect(updated.id).toBe("card-1");
+    expect(JSON.stringify(cardOf(updated))).toContain(
+      "✅ Alice picked **QR code**",
+    );
+  });
 });

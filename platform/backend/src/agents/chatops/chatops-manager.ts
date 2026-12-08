@@ -109,6 +109,7 @@ import {
   getThreadMuteMarker,
   invalidateChannelAnswerAll,
 } from "./channel-activation";
+import { canAskChatOpsQuestions } from "./chatops-question";
 import { compactChatOpsResponse } from "./chatops-response";
 import {
   type ChatOpsSupersededRun,
@@ -1330,7 +1331,7 @@ export class ChatOpsManager {
 
     // "@router list": the agents this person can reach with "Agent > message".
     if (
-      provider.providerId === "slack" &&
+      (provider.providerId === "slack" || provider.providerId === "ms-teams") &&
       !provider.pinnedAgentId &&
       isAgentListCommand(message.text)
     ) {
@@ -1560,7 +1561,7 @@ export class ChatOpsManager {
       }
       contextLines.push(
         `- Thread message ts: ${threadRootTs} (the first message of the thread)`,
-        `- Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). Slack shows it below your reply.`,
+        `- ${replyImagesHint("Slack shows it below your reply.")}`,
       );
       if (message.workspaceId) {
         contextLines.push(`- Workspace ID: ${message.workspaceId}`);
@@ -1569,6 +1570,9 @@ export class ChatOpsManager {
         contextLines.push(`- Message permalink: ${permalink}`);
       }
       systemPrefix = contextLines.join("\n");
+    }
+    if (provider.providerId === "ms-teams") {
+      systemPrefix += `\n${replyImagesHint("Microsoft Teams shows it in your reply.")}`;
     }
     if (!binding.isDm && provider.getChannelDescription) {
       systemPrefix += buildChannelDescriptionBlock(
@@ -2755,9 +2759,10 @@ export class ChatOpsManager {
     // A sender's follow-up message supersedes their still-running turn: the
     // stale reply is dropped and only the follow-up gets answered — with the
     // earlier message in context. Server-side-session providers keep the
-    // superseded turn in the thread's persisted history; Slack returns it from
-    // the thread history the follow-up fetches. Elsewhere the aborted message
-    // would be lost, so those providers keep answering every message.
+    // superseded turn in the thread's persisted history; Slack and MS Teams
+    // channel threads (read through Graph) return it from the thread history
+    // the follow-up fetches. Elsewhere the aborted message would be lost, so
+    // those providers keep answering every message.
     const supersede = followUp
       ? { senderId: followUp.senderId, sequence: followUp.sequence }
       : undefined;
@@ -2837,7 +2842,7 @@ export class ChatOpsManager {
         // The sender answers the agent's choice questions with buttons in
         // their thread; the streamed reply so far ends above the question.
         questionElicitation:
-          sendReply && provider instanceof SlackProvider
+          sendReply && canAskChatOpsQuestions(provider)
             ? provider.createQuestionElicitation({
                 message,
                 abortSignal,
@@ -4216,12 +4221,15 @@ export class ChatOpsManager {
       senderEmail: message.senderEmail,
       isDm,
     });
+    // Slack mrkdwn, or Markdown (MS Teams), where a list needs its own paragraph.
+    const slack = provider.providerId === "slack";
     const text =
       agents.length === 0
         ? "No agents are available for you here."
         : [
-            "*Agents you can use:*",
-            ...agents.map((agent) => `• ${agent.name}`),
+            slack ? "*Agents you can use:*" : "**Agents you can use:**",
+            ...(slack ? [] : [""]),
+            ...agents.map((agent) => `${slack ? "•" : "-"} ${agent.name}`),
             "",
             `Start a message with the agent's name to send it there, for example _${agents[0].name} > what's new?_`,
           ].join("\n");
@@ -4987,7 +4995,9 @@ function supersedesSenderFollowUps(
   message: IncomingChatMessage,
 ): boolean {
   return (
-    provider.providerId === "slack" || usesServerSideSessions(provider, message)
+    provider.providerId === "slack" ||
+    usesServerSideSessions(provider, message) ||
+    provider.supersedesFollowUpsFor?.(message) === true
   );
 }
 
@@ -5207,4 +5217,9 @@ function processedMessageKey(
   return provider.stateScope
     ? `${provider.stateScope}:${message.messageId}`
     : message.messageId;
+}
+
+/** How the agent shows an image where the provider renders reply images. */
+function replyImagesHint(whereShown: string): string {
+  return `Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). ${whereShown}`;
 }

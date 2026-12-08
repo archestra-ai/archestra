@@ -400,6 +400,15 @@ export interface ChatOpsProvider {
   usesServerSideSessionsFor?(message: IncomingChatMessage): boolean;
 
   /**
+   * Whether a sender's newer message in this message's conversation replaces
+   * their still-running turn. Only safe when the new run sees the earlier
+   * message on its own, through thread history or a server-side session;
+   * otherwise that message would be lost. Unset: only server-side sessions
+   * (and Slack, whose thread history always has it) replace.
+   */
+  supersedesFollowUpsFor?(message: IncomingChatMessage): boolean;
+
+  /**
    * How often to re-send the typing indicator while an agent run is in
    * flight. For platforms whose indicator expires on its own (Telegram's
    * lasts ~5s), a heartbeat keeps it visible during long runs. Leave unset

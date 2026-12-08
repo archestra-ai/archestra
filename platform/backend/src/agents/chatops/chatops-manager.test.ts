@@ -2364,6 +2364,33 @@ describe("ChatOpsManager security validation", () => {
     expect(reply).toContain("• Marketing");
     expect(reply).toContain("Marketing > ");
 
+    // MS Teams gets the same list as Markdown.
+    await ChatOpsChannelBindingModel.create({
+      organizationId: org.id,
+      provider: "ms-teams",
+      channelId: "19:list@thread.tacv2",
+      workspaceId: "team-list",
+      agentId: marketing.id,
+    });
+    const teamsSendReply = vi.fn(async () => "reply-id");
+    await manager.processMessage({
+      provider: {
+        ...createMockProvider({ sendReply: teamsSendReply }),
+        providerId: "ms-teams",
+      },
+      message: {
+        ...createMockMessage({ messageId: "teams-list-1", text: "list" }),
+        channelId: "19:list@thread.tacv2",
+        workspaceId: "team-list",
+        senderEmail: user.email,
+      },
+    });
+    expect(execute).not.toHaveBeenCalled();
+    const teamsReply = (
+      teamsSendReply.mock.calls[0] as unknown as [ChatReplyOptions]
+    )[0].text;
+    expect(teamsReply).toContain("**Agents you can use:**\n\n- Marketing");
+
     // An agent's own bot passes "list" to its agent like any message.
     await manager.processMessage({
       provider: { ...router, pinnedAgentId: marketing.id },

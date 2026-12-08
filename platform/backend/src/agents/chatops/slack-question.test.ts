@@ -7,7 +7,6 @@ import {
   createSlackQuestionElicitation,
   handleSlackQuestionAction,
   isSlackQuestionAction,
-  parseChoiceQuestion,
 } from "./slack-question";
 
 // The real cache, stored in this file's test database: clicks find their
@@ -276,41 +275,6 @@ describe("Slack ask_user questions", () => {
       ts: QUESTION_TS,
       text: "This question is no longer open.",
     });
-  });
-});
-
-describe("parseChoiceQuestion", () => {
-  test("reads a single choice with descriptions and ignores the typed answer field", () => {
-    expect(
-      parseChoiceQuestion(
-        singleChoiceSchema([
-          { label: "A", description: "First" },
-          { label: "B" },
-        ]),
-      ),
-    ).toEqual({
-      multiple: false,
-      options: [{ label: "A", description: "First" }, { label: "B" }],
-    });
-  });
-
-  test("reads one boolean per option as several choices", () => {
-    expect(parseChoiceQuestion(multiChoiceSchema(["A", "B"]))).toEqual({
-      multiple: true,
-      options: [{ label: "A" }, { label: "B" }],
-    });
-  });
-
-  test.each([
-    undefined,
-    { type: "object" },
-    { type: "object", properties: { name: { type: "string" } } },
-    {
-      type: "object",
-      properties: { option_0: { type: "string", title: "A" } },
-    },
-  ])("refuses a form it cannot show as choices: %j", (schema) => {
-    expect(parseChoiceQuestion(schema)).toBeNull();
   });
 });
 

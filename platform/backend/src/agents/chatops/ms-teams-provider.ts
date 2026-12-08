@@ -40,6 +40,7 @@ import {
   cacheManager,
   LRUCacheManager,
 } from "@/cache-manager";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import logger from "@/logging";
 import { ChatOpsChannelBindingModel } from "@/models";
 import { mimeFromExtension } from "@/skills-sandbox/mime-sniff";
@@ -71,6 +72,12 @@ import {
   CHATOPS_THREAD_HISTORY,
 } from "./constants";
 import { isMsTeamsConfigured } from "./ms-teams-config";
+import {
+  type AdaptiveCard,
+  answerMsTeamsQuestionSubmit,
+  createMsTeamsQuestionElicitation,
+  parseMsTeamsQuestionSubmit,
+} from "./ms-teams-question";
 import { resolveMSTeamsUserEmail } from "./ms-teams-user";
 import {
   errorMessage,
@@ -116,6 +123,19 @@ class MSTeamsProvider implements ChatOpsProvider {
   usesServerSideSessionsFor(message: IncomingChatMessage): boolean {
     const type = message.metadata?.conversationType;
     return type === "personal" || type === "groupChat";
+  }
+
+  /**
+   * A sender's newer message replaces their running turn wherever the new run
+   * still sees the earlier one: chats keep it in their server-side session,
+   * channel threads return it from Graph.
+   */
+  supersedesFollowUpsFor(message: IncomingChatMessage): boolean {
+    return (
+      this.usesServerSideSessionsFor(message) ||
+      (message.metadata?.conversationType === "channel" &&
+        this.graphClient !== null)
+    );
   }
 
   async initialize(): Promise<void> {
@@ -473,9 +493,10 @@ class MSTeamsProvider implements ChatOpsProvider {
     // The model sometimes signs off with the branding footer itself, having
     // seen it on earlier bot replies replayed as thread history; drop that echo
     // so the reply renders exactly one footer.
-    let replyText = options.footer
+    const body = options.footer
       ? stripDuplicateAgentFooter(options.text, options.footer)
       : options.text;
+    let trailer = "";
     // An even-more-subtle hint (e.g. the one-time mute tip) on its own italic
     // line ABOVE the footer, so the agent footer stays the last line. Italics
     // keep it visually quieter than the footer.
@@ -485,14 +506,21 @@ class MSTeamsProvider implements ChatOpsProvider {
         `[Open conversation](${options.conversationUrl})`,
     ].filter(Boolean);
     if (hints.length > 0) {
-      replyText += `\n\n---\n\n_${hints.join(" · ")}_`;
+      trailer += `\n\n---\n\n_${hints.join(" · ")}_`;
     }
     if (options.footer) {
-      replyText +=
+      trailer +=
         hints.length > 0
           ? `\n\n${options.footer}`
           : `\n\n---\n\n${options.footer}`;
     }
+    // Teams rejects a message over about 28 KB, so a long reply goes out as
+    // several, each but the last saying it continues, the trailer on the last.
+    const parts = splitTeamsReplyText(body).map((part, index, all) =>
+      index < all.length - 1 ? `${part}\n\n_(continued below)_` : part,
+    );
+    parts[parts.length - 1] += trailer;
+    const [replyText, ...moreParts] = parts;
 
     // If a placeholder "Thinking..." message was sent (Teams channels),
     // update it with the actual response instead of sending a new message.
@@ -509,6 +537,7 @@ class MSTeamsProvider implements ChatOpsProvider {
           }),
         );
         delete options.originalMessage.metadata?.placeholderActivityId;
+        for (const part of moreParts) await turnContext.sendActivity(part);
         return placeholderActivityId;
       } catch (error) {
         logger.debug(
@@ -546,6 +575,7 @@ class MSTeamsProvider implements ChatOpsProvider {
               );
               delete options.originalMessage.metadata?.placeholderActivityId;
               messageId = placeholderActivityId;
+              for (const part of moreParts) await context.sendActivity(part);
               return;
             } catch (error) {
               logger.debug(
@@ -556,6 +586,7 @@ class MSTeamsProvider implements ChatOpsProvider {
           }
           const response = await context.sendActivity(replyText);
           messageId = response?.id || "";
+          for (const part of moreParts) await context.sendActivity(part);
         },
       );
     } catch (error) {
@@ -684,6 +715,61 @@ class MSTeamsProvider implements ChatOpsProvider {
         await context.sendActivity(approvalMessage);
       },
     );
+  }
+
+  /**
+   * Show the run's ordinary ask_user questions in the sender's conversation
+   * as an Adaptive Card, answerable only by that sender. The "Thinking..."
+   * placeholder goes first, so the reply that follows the answer is posted
+   * below the question instead of above it.
+   */
+  createQuestionElicitation(params: {
+    message: IncomingChatMessage;
+    abortSignal?: AbortSignal;
+    beforeQuestion?: () => Promise<void>;
+  }): Pick<ChatMcpElicitationBridge, "elicit"> | undefined {
+    const { message } = params;
+    const ref = message.metadata?.conversationReference as
+      | ConversationReference
+      | undefined;
+    if (!this.adapter || !ref || !message.senderId) return undefined;
+    const card = (content: AdaptiveCard) => ({
+      type: ActivityTypes.Message,
+      text: "",
+      attachments: [
+        { contentType: "application/vnd.microsoft.card.adaptive", content },
+      ],
+    });
+    return createMsTeamsQuestionElicitation({
+      requesterId: message.senderId,
+      requesterName: message.senderName,
+      typedReplyAnswers: this.supersedesFollowUpsFor(message),
+      abortSignal: params.abortSignal,
+      beforeQuestion: async () => {
+        await params.beforeQuestion?.();
+        await this.clearTypingStatus(
+          message.channelId,
+          message.threadId ?? message.messageId,
+          message.metadata,
+        );
+      },
+      sendCard: async (content) => {
+        let activityId: string | undefined;
+        await this.continueConversation(ref, async (context) => {
+          activityId = (
+            await context.sendActivity(Activity.fromObject(card(content)))
+          )?.id;
+        });
+        return activityId;
+      },
+      updateCard: async (activityId, content) => {
+        await this.continueConversation(ref, async (context) => {
+          await context.updateActivity(
+            Activity.fromObject({ id: activityId, ...card(content) }),
+          );
+        });
+      },
+    });
   }
 
   async updateApprovalRequest(
@@ -1046,6 +1132,11 @@ class MSTeamsProvider implements ChatOpsProvider {
       ) {
         response.status(200).end();
       }
+      const questionSubmit = parseMsTeamsQuestionSubmit(context.activity.value);
+      if (questionSubmit) {
+        await this.handleQuestionSubmit(context, questionSubmit);
+        return;
+      }
       const approvalPayload = this.parseApprovalDecisionPayload(
         context.activity.value,
       );
@@ -1113,6 +1204,52 @@ class MSTeamsProvider implements ChatOpsProvider {
       originalSenderEmail: value.originalSenderEmail as string | undefined,
       messageId: value.messageId as string | undefined,
     };
+  }
+
+  private async continueConversation(
+    ref: ConversationReference,
+    logic: (context: TurnContext) => Promise<void>,
+  ): Promise<void> {
+    if (!this.adapter) throw new Error("MSTeamsProvider not initialized");
+    await this.adapter.continueConversation(this.config.appId, ref, logic);
+  }
+
+  /** A click on an ask_user question card: answer it, then show the answer. */
+  private async handleQuestionSubmit(
+    context: TurnContext,
+    submit: NonNullable<ReturnType<typeof parseMsTeamsQuestionSubmit>>,
+  ): Promise<void> {
+    const outcome = await answerMsTeamsQuestionSubmit({
+      submit,
+      clickerId:
+        context.activity.from?.aadObjectId || context.activity.from?.id || "",
+      clickerName: context.activity.from?.name || "Someone",
+    });
+    try {
+      const cardActivityId = context.activity.replyToId;
+      if ("card" in outcome && cardActivityId) {
+        await context.updateActivity(
+          Activity.fromObject({
+            id: cardActivityId,
+            type: ActivityTypes.Message,
+            text: "",
+            attachments: [
+              {
+                contentType: "application/vnd.microsoft.card.adaptive",
+                content: outcome.card,
+              },
+            ],
+          }),
+        );
+      } else if ("reply" in outcome) {
+        await context.sendActivity(outcome.reply);
+      }
+    } catch (error) {
+      logger.debug(
+        { error: errorMessage(error) },
+        "[MSTeamsProvider] Could not show a question's answer",
+      );
+    }
   }
 
   private async handleApprovalDecisionSubmission(
@@ -3265,3 +3402,63 @@ const LEGACY_MENU_COMMANDS = new Map([
   ["stop the bot reading your group-chat files", "/sign-out"],
   ["stop the bot reading your files", "/sign-out"],
 ]);
+
+/**
+ * A reply's text in parts that each fit in one Teams message, split between
+ * paragraphs, else between lines, else anywhere. Measured in UTF-8 bytes,
+ * leaving room under Teams' ~28 KB message limit for the activity around it
+ * and the trailer the last part carries.
+ *
+ * @public — exported for tests
+ */
+export function splitTeamsReplyText(
+  text: string,
+  maxBytes = TEAMS_REPLY_PART_MAX_BYTES,
+): string[] {
+  if (byteLength(text) <= maxBytes) return [text];
+  const parts: string[] = [];
+  let current = "";
+  const pieces = text.split(/(\n\n+)/);
+  for (const piece of pieces) {
+    if (byteLength(current + piece) <= maxBytes) {
+      current += piece;
+      continue;
+    }
+    if (current.trim()) parts.push(current.trimEnd());
+    current = "";
+    if (/^\n+$/.test(piece)) continue;
+    if (byteLength(piece) <= maxBytes) {
+      current = piece;
+      continue;
+    }
+    // One paragraph over the limit: by lines, then by characters.
+    for (const line of piece.split("\n")) {
+      const candidate = current ? `${current}\n${line}` : line;
+      if (byteLength(candidate) <= maxBytes) {
+        current = candidate;
+        continue;
+      }
+      if (current) parts.push(current);
+      current = "";
+      let rest = line;
+      while (byteLength(rest) > maxBytes) {
+        let cut = Math.min(rest.length, maxBytes);
+        while (byteLength(rest.slice(0, cut)) > maxBytes) {
+          cut = Math.floor(cut * 0.9);
+        }
+        parts.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      current = rest;
+    }
+  }
+  if (current.trim()) parts.push(current.trimEnd());
+  return parts.length > 0 ? parts : [text];
+}
+
+/** Teams rejects a message over about 28 KB; this leaves room for the rest. */
+const TEAMS_REPLY_PART_MAX_BYTES = 20_000;
+
+function byteLength(text: string): number {
+  return Buffer.byteLength(text, "utf8");
+}

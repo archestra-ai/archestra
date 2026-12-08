@@ -150,11 +150,12 @@ export const ROOMS_ON_COMMAND = `mkdir -p ~/.archestra && printf 'rooms:\\n  ena
  * command reads it from a variable or asks the person in a terminal.
  */
 export function roomConnectPrompt(
+  appName: string,
   installCommand: string,
   connectCommand: string,
 ): string {
   return [
-    "Connect this machine to Archestra rooms. Run these commands in order.",
+    `Connect this machine to ${appName} rooms. Run these commands in order.`,
     "",
     "1. Install the archestra CLI:",
     "",

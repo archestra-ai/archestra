@@ -117,6 +117,7 @@ describe("roomDay", () => {
 describe("roomConnectPrompt", () => {
   test("gives the agent the three commands in order and keeps the API key out of the chat", () => {
     const prompt = roomConnectPrompt(
+      "Acme",
       "curl -fsSL https://archestra.example/api/archestra-cli/install.sh | sh",
       "archestra rooms connect --url https://archestra.example",
     );

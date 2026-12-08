@@ -58,6 +58,7 @@ export function RoomHowToConnectDialog({
   open,
   onOpenChange,
 }: HelpDialogProps) {
+  const appName = useAppName();
   const { data: organization } = useOrganization();
   const baseUrl = useConnectionBaseUrl(organization?.connectionBaseUrls);
   const [windows, setWindows] = useState(false);
@@ -69,7 +70,9 @@ export function RoomHowToConnectDialog({
   const connectCommand = `archestra rooms connect --url ${origin}`;
   const [copied, setCopied] = useState(false);
   const copyAsPrompt = async () => {
-    await copyToClipboard(roomConnectPrompt(installCommand, connectCommand));
+    await copyToClipboard(
+      roomConnectPrompt(appName, installCommand, connectCommand),
+    );
     setCopied(true);
     toast.success("Prompt copied");
     setTimeout(() => setCopied(false), 2000);

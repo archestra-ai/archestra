@@ -4,6 +4,10 @@ import { toast } from "sonner";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  fetchAllPages,
+  wholeListPagination,
+} from "@/lib/utils/fetch-all-pages";
 
 type AllVirtualApiKeysQuery = NonNullable<
   archestraApiTypes.GetAllVirtualApiKeysData["query"]
@@ -11,6 +15,11 @@ type AllVirtualApiKeysQuery = NonNullable<
 type AllVirtualApiKeysParams = Partial<AllVirtualApiKeysQuery> & {
   enabled?: boolean;
   toastOnError?: boolean;
+  /**
+   * Read every matching key, page by page, instead of one page: for pickers,
+   * id→name lookups and counts that treat the list as complete.
+   */
+  everyPage?: boolean;
 };
 
 const {
@@ -169,11 +178,12 @@ export function useAllVirtualApiKeys(params?: AllVirtualApiKeysParams) {
   const sharedWith = params?.sharedWith;
   const owner = params?.owner;
   const toastOnError = params?.toastOnError;
+  const everyPage = params?.everyPage ?? false;
   return useQuery({
     queryKey: [
       "all-virtual-api-keys",
-      limit,
-      offset,
+      everyPage ? "every-page" : limit,
+      everyPage ? 0 : offset,
       search,
       providerApiKeyId,
       keyType,
@@ -181,6 +191,26 @@ export function useAllVirtualApiKeys(params?: AllVirtualApiKeysParams) {
       { labels, access, sharedWith, owner },
     ],
     queryFn: async () => {
+      const filters = {
+        search: search || undefined,
+        providerApiKeyId: providerApiKeyId || undefined,
+        keyType: keyType || undefined,
+        scope: scope || undefined,
+        labels: labels || undefined,
+        access,
+        sharedWith,
+        owner,
+      };
+      if (everyPage) {
+        const rows = await fetchAllPages(async (page) => {
+          const { data, error } = await getAllVirtualApiKeys({
+            query: { ...page, ...filters },
+          });
+          throwOnApiError(error, { toastOnError });
+          return { data: data?.data ?? [], total: data?.pagination?.total };
+        });
+        return { data: rows, pagination: wholeListPagination(rows.length) };
+      }
       const { data, error } = await getAllVirtualApiKeys({
         query: {
           limit,

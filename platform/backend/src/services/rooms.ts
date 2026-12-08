@@ -61,7 +61,7 @@ class RoomsService {
     return room;
   }
 
-  /** Anyone in the room may change its topic, intro and reminder interval. */
+  /** Anyone in the room may change its topic. */
   async update(params: {
     caller: RoomCaller;
     roomId: string;

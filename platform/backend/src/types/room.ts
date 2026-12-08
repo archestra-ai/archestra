@@ -2,12 +2,8 @@ import { z } from "zod";
 
 /** What a person in a room may set on it besides its name. */
 const RoomSettingsSchema = z.object({
-  /** What the room is for, in a line. */
-  topic: z.string().trim().max(500),
-  /** A message shown to a session once, when it joins the room. */
-  intro: z.string().trim().max(10_000),
-  /** How many prompts pass between reminders to share findings in the room. */
-  remindEvery: z.number().int().min(1).max(1000),
+  /** What the room is for: its one description. */
+  topic: z.string().trim().max(2000),
 });
 
 export const RoomSchema = RoomSettingsSchema.extend({

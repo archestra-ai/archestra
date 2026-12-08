@@ -346,7 +346,7 @@ impl Rooms {
             }
             RoomsCommand::Join { room } => self.join(&room).await?,
             RoomsCommand::Leave { room } => self.leave(&room)?,
-            RoomsCommand::Name { name } => self.name(&name).await?,
+            RoomsCommand::Name { name } => self.name(&name)?,
             // `run` answers the hook itself.
             RoomsCommand::Hook { .. } => {}
             RoomsCommand::Post {
@@ -519,6 +519,16 @@ impl Rooms {
         }
     }
 
+    /// The name the session has before the word it chose, which a mention
+    /// may use for it as well: `@claude-8e82` reaches `@claude-8e82-tests`.
+    /// "" for the person.
+    fn short_name(&self, state: &State) -> String {
+        if !self.caller.is_session() {
+            return String::new();
+        }
+        handle(self.harness(state), &self.caller.session)
+    }
+
     /// What runs the session: as it was when the session was first seen.
     fn harness(&self, state: &State) -> Harness {
         match state.sessions.get(&self.caller.session) {
@@ -528,9 +538,9 @@ impl Rooms {
     }
 
     /// The session names itself with a word that says what it works on. The
-    /// word comes after the name it has: `claude-8e82-tests`. The rooms it joined get a
-    /// message that says so, and a mention of a name it had is still for it.
-    async fn name(&self, word: &str) -> Result<()> {
+    /// word comes after the name it has: `claude-8e82-tests`. A mention of
+    /// the name without the word is still for it.
+    fn name(&self, word: &str) -> Result<()> {
         if !self.caller.is_session() {
             return fail("only a session names itself");
         }
@@ -540,35 +550,17 @@ impl Rooms {
             );
         }
         let state = self.store.load()?;
-        let client = Self::client(&state, WRITE)?;
-        let before = self.sender(&state);
         let harness = self.harness(&state);
         let now = named(harness, &self.caller.session, word);
-        if before == now {
+        if self.sender(&state) == now {
             println!("You are @{now} already.");
             return Ok(());
         }
-        let rooms = self.store.update(|state| {
+        self.store.update(|state| {
             let session = state.session(&self.caller.session, &self.caller.folder, harness.word());
             session.name = word.to_owned();
-            if !session.was.contains(&before) {
-                session.was.push(before.clone());
-            }
-            session.joined.keys().cloned().collect::<Vec<_>>()
         })?;
-        let text = format!("is now @{now} (was @{before})");
-        for room in rooms {
-            let message = NewMessage {
-                client_request_id: &new_id(),
-                sender_label: &now,
-                body: &text,
-                reply_to_seq: None,
-                file_ids: Vec::new(),
-            };
-            // A room that does not answer is not told; the name holds.
-            let _ = client.post(&room, &message).await;
-        }
-        println!("You are @{now} now. The rooms you joined were told.");
+        println!("You are @{now} now.");
         Ok(())
     }
 
@@ -602,7 +594,7 @@ impl Rooms {
         let state = self.store.load()?;
         let fields = Fields {
             name: Some(name),
-            intro: description,
+            topic: description,
             private: Some(private),
         };
         let made = match Self::client(&state, WRITE)?.create(&fields).await {
@@ -633,7 +625,7 @@ impl Rooms {
         let state = self.store.load()?;
         let room = Self::mine(&Self::client(&state, READ)?, name).await?;
         let fields = Fields {
-            intro: description,
+            topic: description,
             ..Fields::default()
         };
         Self::client(&state, WRITE)?.set(&room.id, &fields).await?;
@@ -689,7 +681,7 @@ impl Rooms {
         })?;
         print!(
             "You joined room {shown} as @{me}.\n{}",
-            about(&room.name, room.description(), &connection.user)
+            about(&room.name, &room.topic, &connection.user)
         );
         Ok(())
     }
@@ -926,16 +918,15 @@ impl Rooms {
                 }
             }
         }
-        let was = state
-            .sessions
-            .get(&self.caller.session)
-            .map_or(&[][..], |session| session.was.as_slice());
-        let names: Vec<String> = [me.clone(), person_handle(&connection.user)]
-            .iter()
-            .chain(was)
-            .map(|name| squash(name))
-            .filter(|name| !name.is_empty())
-            .collect();
+        let names: Vec<String> = [
+            me.clone(),
+            self.short_name(&state),
+            person_handle(&connection.user),
+        ]
+        .iter()
+        .map(|name| squash(name))
+        .filter(|name| !name.is_empty())
+        .collect();
         let wanted = |message: &&Message| {
             (me.is_empty() || message.sender_label != me)
                 && (!wait.mentions
@@ -1011,12 +1002,15 @@ impl Rooms {
                 names.join(", ")
             ));
         }
-        let names: Vec<String> = [me.clone(), person_handle(&connection.user)]
-            .iter()
-            .chain(&session.was)
-            .map(|name| squash(name))
-            .filter(|name| !name.is_empty())
-            .collect();
+        let names: Vec<String> = [
+            me.clone(),
+            self.short_name(&state),
+            person_handle(&connection.user),
+        ]
+        .iter()
+        .map(|name| squash(name))
+        .filter(|name| !name.is_empty())
+        .collect();
         let mut left = HOOK_MESSAGES;
         let mut shown = Vec::new();
         for room in &rooms {
@@ -1098,11 +1092,7 @@ impl Rooms {
             }
             let client = Self::client(&state, HOOK).ok()?;
             let me = self.sender(&state);
-            let names: Vec<String> = [me.clone()]
-                .iter()
-                .chain(&session.was)
-                .map(|name| squash(name))
-                .collect();
+            let names = [squash(&me), squash(&self.short_name(&state))];
             let mut found = false;
             for (room, joined) in &session.joined {
                 let after = *session.shown.get(room).unwrap_or(joined);
@@ -1203,7 +1193,7 @@ fn room_line(room: &Room, notes: &str) -> String {
     if !notes.is_empty() {
         line += &format!(" ({notes})");
     }
-    let about = one_line(room.description(), 200);
+    let about = one_line(&room.topic, 200);
     if !about.is_empty() {
         line += &format!(": {about}");
     }
@@ -1346,7 +1336,7 @@ mod tests {
     type MockState = Arc<Mutex<Mock>>;
 
     fn room_json() -> Value {
-        json!({"id": "r1", "name": "design", "topic": "the design of the app", "intro": "",
+        json!({"id": "r1", "name": "design", "topic": "the design of the app",
             "private": false})
     }
 
@@ -1592,10 +1582,10 @@ mod tests {
             assert_eq!(waiting.unwrap(), ExitCode::SUCCESS, "{text}");
         }
 
-        // A session names itself: it posts under the new name, the room is
-        // told, and a mention of the old name still ends its wait.
-        claude.name("Tests!").await.unwrap_err();
-        claude.name("tests").await.unwrap();
+        // A session names itself: it posts under the new name, and a mention
+        // of its name without the word still ends its wait.
+        claude.name("Tests!").unwrap_err();
+        claude.name("tests").unwrap();
         let renamed = named(Harness::Claude, "s1", "tests");
         claude
             .post("design", "suite is running", None, &[], None)
@@ -1604,10 +1594,6 @@ mod tests {
         {
             let mock = mock.lock().unwrap();
             let last = mock.messages.len();
-            assert_eq!(
-                mock.messages[last - 2]["body"],
-                format!("is now @{renamed} (was @{me})")
-            );
             assert_eq!(mock.messages[last - 1]["senderLabel"], renamed.as_str());
         }
         let last = mock.lock().unwrap().messages.len() as u64;

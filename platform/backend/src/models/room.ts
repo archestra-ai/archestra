@@ -21,8 +21,6 @@ class RoomModel {
     name: string;
     createdBy: string;
     topic?: string;
-    intro?: string;
-    remindEvery?: number;
     isPrivate?: boolean;
   }) {
     const [room] = await db
@@ -44,8 +42,6 @@ class RoomModel {
     id: string,
     changes: {
       topic?: string;
-      intro?: string;
-      remindEvery?: number;
     },
   ) {
     const [room] = await db
@@ -192,7 +188,5 @@ const roomColumns = {
   id: schema.roomsTable.id,
   name: schema.roomsTable.name,
   topic: schema.roomsTable.topic,
-  intro: schema.roomsTable.intro,
-  remindEvery: schema.roomsTable.remindEvery,
   private: schema.roomsTable.isPrivate,
 };

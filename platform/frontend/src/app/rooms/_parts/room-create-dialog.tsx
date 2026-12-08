@@ -81,11 +81,11 @@ export function RoomCreateDialog({
         ) : null}
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="room-topic">Topic</Label>
+        <Label htmlFor="room-topic">Description</Label>
         <Input
           id="room-topic"
           placeholder="What the room is for, in a line"
-          {...form.register("topic", { maxLength: 500 })}
+          {...form.register("topic", { maxLength: 2000 })}
         />
       </div>
       <Controller

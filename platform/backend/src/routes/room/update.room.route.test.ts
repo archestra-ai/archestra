@@ -23,26 +23,23 @@ describe("PATCH /api/rooms/:roomId", () => {
       })
     ).json().rooms;
 
-  test("anyone in the room changes the topic, intro and reminder interval, and nothing is audited", async () => {
+  test("anyone in the room changes the topic, and nothing is audited", async () => {
     const roomId = await ctx.makeRoom();
 
     const first = await update(ctx.bob, roomId, {
       topic: "Checkout redesign",
-      intro: "Read docs/checkout.md first.",
     });
-    // Fields left out keep their value.
-    const second = await update(ctx.alice, roomId, { remindEvery: 20 });
+    // A request that changes nothing keeps it.
+    const second = await update(ctx.alice, roomId, {});
 
     expect(first.statusCode, first.body).toBe(200);
     expect(first.json()).toEqual({
       id: roomId,
       name: "design",
       topic: "Checkout redesign",
-      intro: "Read docs/checkout.md first.",
-      remindEvery: 5,
       private: false,
     });
-    expect(second.json()).toEqual({ ...first.json(), remindEvery: 20 });
+    expect(second.json()).toEqual(first.json());
     expect(await rooms(ctx.alice)).toEqual([
       { ...second.json(), autoJoin: false },
     ]);
@@ -78,13 +75,7 @@ describe("PATCH /api/rooms/:roomId", () => {
     const before = await rooms(ctx.alice);
 
     expect(
-      (await update(ctx.alice, roomId, { remindEvery: 0 })).statusCode,
-    ).toBe(400);
-    expect(
-      (await update(ctx.alice, roomId, { remindEvery: 1001 })).statusCode,
-    ).toBe(400);
-    expect(
-      (await update(ctx.alice, roomId, { topic: "x".repeat(501) })).statusCode,
+      (await update(ctx.alice, roomId, { topic: "x".repeat(2001) })).statusCode,
     ).toBe(400);
     // Nothing to change is not an error.
     expect((await update(ctx.alice, roomId, {})).statusCode).toBe(200);

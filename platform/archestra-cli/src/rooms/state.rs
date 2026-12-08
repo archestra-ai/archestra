@@ -42,8 +42,6 @@ pub(crate) struct Session {
     pub harness: String,
     /// The word it named itself with; "" until it does.
     pub name: String,
-    /// The names it had before: a mention of one of them is still for it.
-    pub was: Vec<String>,
     /// Room id -> the seq of the message that says it joined.
     pub joined: BTreeMap<String, u64>,
     /// Room id -> the name the room had when the session joined: a

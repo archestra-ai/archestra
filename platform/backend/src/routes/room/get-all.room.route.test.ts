@@ -17,8 +17,6 @@ describe("GET /api/rooms/all", () => {
     expect(response.statusCode, response.body).toBe(200);
     const room = {
       topic: "",
-      intro: "",
-      remindEvery: 5,
       private: false,
       createdByName: "Alice",
     };

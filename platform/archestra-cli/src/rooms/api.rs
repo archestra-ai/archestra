@@ -60,23 +60,9 @@ pub(crate) struct Room {
     pub name: String,
     #[serde(default, deserialize_with = "or_default")]
     pub topic: String,
-    #[serde(default, deserialize_with = "or_default")]
-    pub intro: String,
     /// Only the person who made it reaches it.
     #[serde(default)]
     pub private: bool,
-}
-
-impl Room {
-    /// The one description a room has here: Archestra keeps it as the
-    /// intro, and a room that was given only a topic there shows that.
-    pub(crate) fn description(&self) -> &str {
-        if self.intro.is_empty() {
-            &self.topic
-        } else {
-            &self.intro
-        }
-    }
 }
 
 /// The fields of a room to set, in the body of a request: those given.
@@ -86,7 +72,7 @@ pub(crate) struct Fields<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub intro: Option<&'a str>,
+    pub topic: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub private: Option<bool>,
 }
@@ -411,10 +397,10 @@ mod tests {
     #[test]
     fn a_room_is_read_with_what_it_leaves_out_and_what_is_not_known() {
         let room: Room = serde_json::from_str(
-            r#"{"id":"r1","name":"design","topic":"t","intro":null,"autoJoin":false}"#,
+            r#"{"id":"r1","name":"design","topic":"t","intro":"old","autoJoin":false}"#,
         )
         .unwrap();
         assert!(!room.private);
-        assert_eq!(room.description(), "t");
+        assert_eq!(room.topic, "t");
     }
 }

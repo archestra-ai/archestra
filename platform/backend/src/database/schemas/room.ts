@@ -28,11 +28,17 @@ const roomsTable = pgTable(
      * sees N+1 before N (mirrors `a2a_task.next_event_seq`).
      */
     nextMessageSeq: integer("next_message_seq").notNull().default(1),
-    /** What the room is for, in a line. */
+    /** What the room is for: its one description. */
     topic: text("topic").notNull().default(""),
-    /** A message shown to a session once, when it joins the room. */
+    /**
+     * Unused: a room has one description, its topic. Kept until a later
+     * migration drops the column.
+     */
     intro: text("intro").notNull().default(""),
-    /** How many prompts pass between reminders to share findings here. */
+    /**
+     * Unused: nothing reminds a session to post. Kept until a later
+     * migration drops the column.
+     */
     remindEvery: integer("remind_every").notNull().default(5),
     /**
      * Unused: sessions are no longer told to join a room by themselves. Kept

@@ -125,8 +125,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.UpdateRoom,
         hide: true,
-        description:
-          "Change a room's topic, intro or reminder interval. Anyone in the room may.",
+        description: "Change a room's topic. Anyone in the room may.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: UpdateRoomBodySchema,

@@ -23,8 +23,6 @@ describe("POST /api/rooms", () => {
       id: expect.any(String),
       name: "design",
       topic: "",
-      intro: "",
-      remindEvery: 5,
       private: false,
     });
 
@@ -46,12 +44,8 @@ describe("POST /api/rooms", () => {
     expect(audit.data).toEqual([]);
   });
 
-  test("takes a topic, an intro and a reminder interval, within bounds", async () => {
-    const settings = {
-      topic: "The checkout redesign",
-      intro: "Read docs/checkout.md before you post.",
-      remindEvery: 12,
-    };
+  test("takes a topic, within its length, and leaves out what an older CLI sends besides", async () => {
+    const settings = { topic: "The checkout redesign" };
     const createWith = (name: string, extra: object) =>
       ctx.app.inject({
         method: "POST",
@@ -60,7 +54,11 @@ describe("POST /api/rooms", () => {
         payload: { name, ...extra },
       });
 
-    const created = await createWith("checkout", settings);
+    const created = await createWith("checkout", {
+      ...settings,
+      intro: "Read docs/checkout.md before you post.",
+      remindEvery: 12,
+    });
     const listed = await ctx.app.inject({
       method: "GET",
       url: "/api/rooms",
@@ -77,9 +75,9 @@ describe("POST /api/rooms", () => {
     expect(listed.json().rooms).toEqual([
       { ...created.json(), autoJoin: false },
     ]);
-    expect((await createWith("a", { remindEvery: 0 })).statusCode).toBe(400);
-    expect((await createWith("b", { remindEvery: 1001 })).statusCode).toBe(400);
-    expect((await createWith("c", { remindEvery: 1.5 })).statusCode).toBe(400);
+    expect(
+      (await createWith("a", { topic: "x".repeat(2001) })).statusCode,
+    ).toBe(400);
   });
 
   test("takes a private room and gives it back, and leaves out the auto-join an older CLI sends", async () => {

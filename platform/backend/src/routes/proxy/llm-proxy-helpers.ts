@@ -1302,13 +1302,27 @@ interface UpstreamTransportFailure {
     | "upstream_connection_closed"
     | "upstream_unreachable"
     | "upstream_timeout"
-    | "upstream_overloaded";
+    | "upstream_overloaded"
+    | "upstream_invalid_response";
   message: string;
 }
 
 function classifyUpstreamTransportFailure(
   error: unknown,
 ): UpstreamTransportFailure | undefined {
+  // The provider answered, but its body was empty or cut off: a provider SDK
+  // reading it with Response.json() throws a bare SyntaxError. Not a fault
+  // of ours, and not retried here: the provider may already have done (and
+  // billed) the work.
+  if (isUnparseableUpstreamBody(error)) {
+    return {
+      status: 502,
+      type: "server_error",
+      code: "upstream_invalid_response",
+      message:
+        "The model provider returned an empty or incomplete response. Retry the request.",
+    };
+  }
   const status = classifyTransientUpstreamError(error);
   if (status === undefined || !(error instanceof Error)) return undefined;
   const causes = collectCauseMessages(error);
@@ -1349,6 +1363,18 @@ function classifyUpstreamTransportFailure(
     message:
       "Could not connect to the model provider. Check its credentials and network access, then retry.",
   };
+}
+
+/**
+ * A SyntaxError thrown while fetch's Response.json() parsed a body (undici's
+ * parseJSONFromBytes is on its stack), as opposed to a JSON.parse of our own.
+ */
+function isUnparseableUpstreamBody(error: unknown): boolean {
+  return (
+    error instanceof SyntaxError &&
+    typeof error.stack === "string" &&
+    error.stack.includes("parseJSONFromBytes")
+  );
 }
 
 /** Messages down the `cause` chain, innermost last, without the error's own. */

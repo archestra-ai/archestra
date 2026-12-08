@@ -835,7 +835,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         }
         if (runtimeSpawns.has(withoutTrajectoryStamp(result.id))) {
           const launch = runtimeLaunches.get(withoutTrajectoryStamp(result.id));
-          const content = runtimeLaunchResult(launch);
+          const content = runtimeLaunchResult(
+            launch,
+            runtimeSpawns.get(withoutTrajectoryStamp(result.id))?.delegation ===
+              true,
+          );
           childResultUpdates[result.id] = content;
           if (
             launch?.kind === "failed" ||
@@ -1951,6 +1955,24 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     for (const [id, feedback] of reusedNames) {
       decisionById.set(id, { kind: "deny", feedback });
     }
+    // The proxy refused these calls without asking the runtime, which so holds
+    // no record of them: the result the client sends back is answered with this
+    // ruling, never ruled on as the result of a call that ran. What an earlier
+    // refusal of the same id left goes, or its ruling would answer instead.
+    const proxyRefused = [...blockedTranscriptCalls, ...reusedNames.keys()];
+    for (const id of proxyRefused) {
+      const decision = decisionById.get(id);
+      if (decision?.kind === "deny")
+        await retainUnansweredNotice({
+          session,
+          callId: id,
+          notice: decision.feedback,
+        });
+    }
+    await forgetSupersededRulings(
+      session,
+      proxyRefused.map((callId) => ({ callId, keepsNotice: true })),
+    );
     for (const [id, relay] of relays) {
       if (relay.kind === "deny") {
         decisionById.set(id, { kind: "deny", feedback: relay.feedback });
@@ -3746,7 +3768,7 @@ async function releasedRuntimeSpawns(params: {
   binding: AppaPluginBinding;
   session: OpenAppaSession;
   toolResults: LlmProxyToolResultsContext["toolResults"];
-}): Promise<Map<string, { defersReturn: boolean }>> {
+}): Promise<Map<string, { defersReturn: boolean; delegation: boolean }>> {
   const possible = params.toolResults.filter((answer) => {
     const name = params.binding.identity.canonicalize(
       answer.name,
@@ -3777,7 +3799,15 @@ async function releasedRuntimeSpawns(params: {
             isAgentTool(action))
         );
       })
-      .map(([id, call]) => [id, { defersReturn: call.defersReturn }]),
+      .map(([id, call]) => [
+        id,
+        {
+          defersReturn: call.defersReturn,
+          delegation:
+            (archestraMcpBranding.getToolShortName(call.tool) ?? call.tool) !==
+            TOOL_START_AGENT_RUN_SHORT_NAME,
+        },
+      ]),
   );
 }
 
@@ -3785,11 +3815,15 @@ async function releasedRuntimeSpawns(params: {
  * What the model reads as the result of a runtime launch: what the gateway
  * recorded for the call, in text written here. The result the client sends
  * back is not read, so its form and its text do not matter.
+ *
+ * A call with nothing recorded started no run. For a delegation it also has no
+ * return that crossed, so the agent failed, was stopped or was withheld.
  */
 function runtimeLaunchResult(
   outcome: RuntimeLaunchOutcome | undefined,
+  delegation: boolean,
 ): string {
-  if (!outcome) return "The runtime launch returned no verifiable handle.";
+  if (!outcome) return delegation ? NO_DELEGATION_RESULT : NO_RECORDED_RUN;
   if (outcome.kind === "launched") {
     return JSON.stringify({
       run_id: outcome.session_id,
@@ -3805,6 +3839,11 @@ function runtimeLaunchResult(
     ? `${text} Put this link in your reply text, never inside a question form, so the user can add them, then start the run again: ${outcome.setup_url}`
     : text;
 }
+
+const NO_DELEGATION_RESULT =
+  "This agent did not return an answer. It may have hit an error or been stopped. Try again. If it fails again, tell the user the agent could not complete the task.";
+
+const NO_RECORDED_RUN = "The run did not start. Try starting it again.";
 
 /** One entry for each reason, so a new reason does not compile without text. */
 const RUNTIME_LAUNCH_FAILURE_TEXT: Record<RuntimeLaunchFailureReason, string> =

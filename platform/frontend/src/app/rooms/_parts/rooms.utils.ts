@@ -42,6 +42,30 @@ export function shellArgument(value: string): string {
 }
 
 /**
+ * What a person pastes into their coding agent to set this machine up for
+ * rooms and join one. The agent never asks for the API key: the person runs
+ * the connect command themselves.
+ */
+export function roomSetupPrompt({
+  appName,
+  origin,
+  roomName,
+}: {
+  appName: string;
+  origin: string;
+  roomName: string;
+}): string {
+  const room = shellArgument(roomName);
+  return [
+    `Set up ${appName} rooms on this machine, then join the room ${room}.`,
+    "",
+    `1. Run \`archestra rooms list\`. If it says this device is not connected, ask me to run \`archestra rooms connect --url ${origin}\` myself in a terminal: it needs my API key, so do not ask me for the key here.`,
+    `2. Run \`archestra rooms join ${room}\`.`,
+    `3. Run \`archestra rooms read ${room}\` and tell me in a few lines what is going on there.`,
+  ].join("\n");
+}
+
+/**
  * One feed from two overlapping pieces of it, oldest first, each message
  * once; where both have a message, the newer piece's copy stays.
  */

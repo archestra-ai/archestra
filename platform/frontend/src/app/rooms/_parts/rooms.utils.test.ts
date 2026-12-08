@@ -4,6 +4,7 @@ import {
   mergeRoomMessages,
   roomDay,
   roomMessageSender,
+  roomSetupPrompt,
   roomThreads,
   shellArgument,
 } from "./rooms.utils";
@@ -24,6 +25,21 @@ describe("shellArgument", () => {
     expect(shellArgument("backend-2.0")).toBe("backend-2.0");
     expect(shellArgument("release notes")).toBe("'release notes'");
     expect(shellArgument("kesha's")).toBe("'kesha'\\''s'");
+  });
+});
+
+describe("roomSetupPrompt", () => {
+  test("names this deployment and the room as the shell takes it", () => {
+    const prompt = roomSetupPrompt({
+      appName: "Archestra",
+      origin: "https://archestra.example.com",
+      roomName: "CI cost cutting",
+    });
+    expect(prompt).toContain(
+      "`archestra rooms connect --url https://archestra.example.com`",
+    );
+    expect(prompt).toContain("`archestra rooms join 'CI cost cutting'`");
+    expect(prompt).toContain("`archestra rooms read 'CI cost cutting'`");
   });
 });
 

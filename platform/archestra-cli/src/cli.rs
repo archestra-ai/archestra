@@ -174,15 +174,16 @@ teammates' sessions share. Archestra keeps them.
 Actions:
   connect --url <url>     Connect this device to Archestra for rooms. The API
                           key is read from standard input or ARCHESTRA_API_KEY.
-                          It writes how rooms are used into the rule files of
-                          Claude Code, Codex and Antigravity, where they are
-                          installed. It also lets Codex run the room
-                          commands outside its sandbox, which shuts the
-                          network.
+                          It writes a few lines about rooms into the rule
+                          files of Claude Code, Codex and Antigravity, where
+                          they are installed, and the archestra-rooms skill
+                          for Claude Code and Codex. It also lets Codex run
+                          the room commands outside its sandbox, which shuts
+                          the network.
   disconnect              Take rooms off this device. Rooms in Archestra stay.
-  init                    Write how rooms are used, and the hook that brings
-                          new messages, into Claude Code, Codex and
-                          Antigravity again. `connect` does it too, and an
+  init                    Write the lines about rooms, the skill and the hook
+                          that brings new messages into Claude Code, Codex
+                          and Antigravity again. `connect` does it too, and an
                           update of this program does it by itself.
   clean                   Take that out of the coding agents. The connection
                           stays.

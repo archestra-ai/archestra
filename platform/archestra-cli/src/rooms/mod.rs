@@ -434,7 +434,7 @@ impl Rooms {
             println!("{line}");
         }
         println!(
-            "With each prompt, the sessions of your coding agents get the new messages of the rooms they joined. A session offers you to join a room that fits what you work on."
+            "With each prompt, the sessions of your coding agents get the new messages of the rooms they joined. A session lists the rooms when you start a task, and offers you one that fits what you work on."
         );
     }
 

@@ -1,6 +1,8 @@
 "use client";
 
 import { Lock } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { CopyableCode } from "@/components/copyable-code";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,10 +13,36 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { copyToClipboard } from "@/lib/clipboard";
+import { useAppName } from "@/lib/hooks/use-app-name";
+import { RoomSetupDialog } from "./room-setup-dialog";
 import type { Room } from "./rooms.query";
-import { shellArgument } from "./rooms.utils";
+import { roomSetupPrompt, shellArgument } from "./rooms.utils";
 
 export function RoomCard({ room, onOpen }: { room: Room; onOpen: () => void }) {
+  const appName = useAppName();
+  // The prompt is made on the click, and is null while the dialog is closed.
+  const [setup, setSetup] = useState<{
+    prompt: string;
+    copied: boolean;
+  } | null>(null);
+
+  const setUp = async () => {
+    const prompt = roomSetupPrompt({
+      appName,
+      origin: window.location.origin,
+      roomName: room.name,
+    });
+    let copied = true;
+    try {
+      await copyToClipboard(prompt);
+      toast.success("Setup prompt copied");
+    } catch {
+      copied = false;
+    }
+    setSetup({ prompt, copied });
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -44,12 +72,20 @@ export function RoomCard({ room, onOpen }: { room: Room; onOpen: () => void }) {
             toastMessage="Join command copied"
           />
         </div>
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={setUp}>
+            Set up once
+          </Button>
           <Button variant="outline" size="sm" onClick={onOpen}>
             Open
           </Button>
         </div>
       </CardContent>
+      <RoomSetupDialog
+        prompt={setup?.prompt ?? null}
+        copied={setup?.copied ?? false}
+        onClose={() => setSetup(null)}
+      />
     </Card>
   );
 }

@@ -62,6 +62,7 @@
     "src/routes/llm-provider-models.ts",
     "src/routes/llm-proxy/llm-proxy.routes.ts",
     "src/routes/mcp-app-proxy.ts",
+    "src/routes/mcp-operation-error.ts",
     "src/routes/mcp-proxy.ts",
     "src/routes/mcp-server-agent-usage.ts",
     "src/routes/mcp-server-gateway.utils.ts",

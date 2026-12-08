@@ -1,7 +1,11 @@
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
+import { CHATOPS_NO_REPLY_SENTINEL } from "@/agents/chatops/constants";
 import { buildTaskCompletionNotification } from "@/agents/task-completion-notification";
-import { credentialsNeededMessage } from "@/archestra-mcp-server/helpers";
+import {
+  agentCredentialSetupUrl,
+  credentialsNeededMessage,
+} from "@/archestra-mcp-server/helpers";
 import logger from "@/logging";
 import {
   A2AArtifactModel,
@@ -51,7 +55,12 @@ export async function watchTaskCompletion(params: {
                 taskId: params.taskId,
                 target: params.target,
                 agentName: params.agentName,
-                text: notification,
+                text: withCredentialSetupNotice({
+                  text: notification,
+                  state: task.state,
+                  run: execution,
+                  plainText: params.target.type === "email",
+                }),
               }),
           });
           reportAgentRunCompletionDelivery(params.target.type, "success");
@@ -133,6 +142,108 @@ export async function notifyRunCredentialReconnect(params: {
 }
 
 // === Internal helpers ===
+
+/**
+ * The reply with the setup link for the optional personal credentials the run
+ * started without. Launch recorded them, so the link reaches the person
+ * however the model worded its reply; a reply that already carries that exact
+ * link is left as it is.
+ */
+function withCredentialSetupNotice(params: {
+  text: string;
+  state: string;
+  run: Pick<AgentRunRecord, "agentId" | "unavailableCredentials"> | null;
+  /** Email bodies are plain text: write the address out, not a Markdown link. */
+  plainText: boolean;
+}): string {
+  const { text, run } = params;
+  const unavailable = run?.unavailableCredentials ?? [];
+  // Only a run that got going has a reply to add to; a failed launch never
+  // started without anything.
+  if (
+    !run ||
+    unavailable.length === 0 ||
+    params.state !== "TASK_STATE_COMPLETED"
+  )
+    return text;
+  // A reply the model chose to keep silent stays silent.
+  if (text.includes(CHATOPS_NO_REPLY_SENTINEL)) return text;
+  // Only a reply that brings up a credential gets the notice. An Agent may
+  // declare optional credentials few people set up (a second provider's key,
+  // a reviewer token); a run that never needed one says nothing about it, and
+  // a notice on all its replies would teach people to skip the one that counts.
+  if (!mentionsCredential(text, unavailable)) return text;
+  const url = agentCredentialSetupUrl(
+    run.agentId,
+    unavailable.map(({ key }) => key),
+  );
+  // The exact link, not a longer one whose last key merely starts the same.
+  if (new RegExp(`${escapeRegExp(url)}(?![\\w%-])`).test(text)) return text;
+  const reconnect = unavailable.filter((entry) => entry.reconnect);
+  const add = unavailable.filter((entry) => !entry.reconnect);
+  const lines: string[] = [];
+  if (add.length > 0)
+    lines.push(
+      `This run started without credentials you have not set up yet: ${inertLabels(add, params.plainText)}.`,
+    );
+  if (reconnect.length > 0)
+    lines.push(
+      `Your ${inertLabels(reconnect, params.plainText)} connection no longer works, so this run started without it. Connect it again.`,
+    );
+  const action = add.length === 0 ? "Reconnect" : "Set up credentials";
+  lines.push(
+    params.plainText
+      ? `${action}: ${url} — then send your message again.`
+      : `[${action}](${url}), then send your message again.`,
+  );
+  return [text, ...lines].join("\n\n");
+}
+
+/**
+ * Credential labels as text that renders as nothing but itself. A person who
+ * may only add a personal credential to an Agent still chooses its label, and
+ * the notice goes out in other people's runs as the bot, so a label with
+ * anything beyond words (a dot that could start a domain, a line break, link
+ * syntax) is replaced by its key, an environment variable name.
+ */
+function inertLabels(
+  entries: Array<{ key: string; label: string }>,
+  plainText: boolean,
+): string {
+  return entries
+    .map(({ key, label }) => {
+      const name = SAFE_LABEL.test(label) ? label : key;
+      return plainText ? `"${name}"` : `\`${name}\``;
+    })
+    .join(", ");
+}
+
+/**
+ * Whether the reply talks about a credential: one of the missing ones by key
+ * or label, or a credential or sign-in problem in general ("missing GitHub
+ * credentials", "authentication is unavailable", "no GitHub login").
+ */
+function mentionsCredential(
+  text: string,
+  unavailable: Array<{ key: string; label: string }>,
+): boolean {
+  if (CREDENTIAL_WORDS.test(text)) return true;
+  const lower = text.toLowerCase();
+  return unavailable.some(
+    ({ key, label }) =>
+      new RegExp(`\\b${escapeRegExp(key)}\\b`).test(text) ||
+      (label.trim().length > 0 && lower.includes(label.trim().toLowerCase())),
+  );
+}
+
+const CREDENTIAL_WORDS =
+  /\b(?:credentials?|auth|authenticat\w*|unauthori[sz]ed|re-?auth\w*|login|logged in|sign(?:ed)? in|reconnect\w*)\b/i;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const SAFE_LABEL = /^[\p{L}\p{N}][\p{L}\p{N} _'&+-]{0,79}$/u;
 
 async function artifactText(taskId: string): Promise<string> {
   const artifacts = await A2AArtifactModel.findByTaskId(taskId);

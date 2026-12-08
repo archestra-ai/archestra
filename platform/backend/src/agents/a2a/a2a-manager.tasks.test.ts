@@ -215,6 +215,7 @@ describe("A2AManager full task mode", () => {
       completionTarget: null,
       completionNotificationClaimedAt: null,
       completionNotifiedAt: null,
+      unavailableCredentials: null,
       originLlmSessionId: null,
       logs: null,
       startedAt: new Date(),

@@ -1,1 +1,15 @@
-<!-- TODO: agentic version of git-sync.md -->
+<span id="set-up-git-sync"></span>
+<span id="github"></span>
+<span id="gitlab"></span>
+<span id="when-merged-changes-apply"></span>
+<span id="repository-checks"></span>
+<span id="repository-files"></span>
+<span id="validations-in-git"></span>
+
+## Operational Reference
+
+- **App permissions API:** [`GET /api/openappa/github-sync/app-permissions`](/docs/reference/api/agents#tag/openappa/GET/api/openappa/github-sync/app-permissions) reports the GitHub App's granted and requested permissions (`contents`, `pull_requests`, `checks`, `workflows`). Missing permissions or pending pull requests surface in the **Finish setup** notice on the Git sync card and Guardrails pages.
+- **Initial repository states:** an empty repository or untouched [OpenAPPA template](https://github.com/archestra-ai/openappa-config) receives your current policy, included files, and validations directly (or via a setup pull request if branch rules block direct pushes on GitHub; on GitLab, allow the initial push or use a Maintainer token). A repository that already holds `appa.toml` receives your current policy as a pull request (or merge request on GitLab), and the active policy stays enforced until merged.
+- **Immediate sync triggers:** in addition to the schedule and **Sync now**, sync runs immediately when settings are saved, **Edit** or **Finish setup** opens, a wizard closes with **Done**, an Archestra-opened pull request merges, or Guardrails enforcement turns back on.
+- **Self-service include PR:** if someone closes the pull request that adds `mcp/*.toml` without merging, later syncs do not recreate it automatically; **Finish setup** can open a new one.
+- **Standalone workflow vs. Archestra check:** the standalone `appa` CLI in the validation workflow skips replay when Archestra composes a policy with bundled batteries and relies on Archestra's `Check OpenAPPA Guardrails` check instead. Validation failures do not block merges unless enforced in repository CI.

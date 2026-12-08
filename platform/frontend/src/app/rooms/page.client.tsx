@@ -1,18 +1,19 @@
 "use client";
 
-import { DoorOpen, Plus } from "lucide-react";
+import { DoorOpen, Inbox, Plus } from "lucide-react";
 import { useState } from "react";
-import { CopyableCode } from "@/components/copyable-code";
 import { EmptyState } from "@/components/empty-state";
 import { LoadingState } from "@/components/loading";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { readDocumentBoot } from "@/lib/document-boot";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { notFound, useRouter, useSearchParams } from "@/lib/navigation";
 import { RoomCard } from "./_parts/room-card";
+import { RoomConnectPopover } from "./_parts/room-connect-popover";
 import { RoomCreateDialog } from "./_parts/room-create-dialog";
 import { RoomFeed } from "./_parts/room-feed";
 import { RoomRail, type RoomsView } from "./_parts/room-rail";
@@ -58,10 +59,18 @@ export default function RoomsPage() {
       }
       actionButton={
         rooms.data?.length && !view ? (
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />
-            <span>New room</span>
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => open("waiting")}>
+              <Inbox />
+              <span>Waiting for you</span>
+              {waitingCount > 0 ? <Badge>{waitingCount}</Badge> : null}
+            </Button>
+            <RoomConnectPopover variant="outline" align="end" />
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" />
+              <span>New room</span>
+            </Button>
+          </div>
         ) : null
       }
       fillContent={view !== null}
@@ -75,31 +84,16 @@ export default function RoomsPage() {
           onRetry={() => rooms.refetch()}
         />
       ) : rooms.data?.length && !view ? (
-        <div className="space-y-4">
-          {waitingCount > 0 ? (
-            <div className="flex max-h-80 overflow-hidden rounded-lg border bg-card">
-              <RoomWaitingList
-                onOpen={(roomId, seq) => open({ roomId }, seq)}
-              />
-            </div>
-          ) : null}
-          <div className="max-w-xl space-y-1.5">
-            <div className="text-xs text-muted-foreground">
-              Once on each machine, connect the archestra CLI to this address.
-              It asks for your API key: it reads the key from standard input, or
-              from ARCHESTRA_API_KEY.
-            </div>
-            <CopyableCode
-              value={`archestra rooms connect --url ${window.location.origin}`}
-              toastMessage="Connect command copied"
-            />
-          </div>
+        <div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {rooms.data.map((room) => (
               <RoomCard
                 key={room.id}
                 room={room}
-                onOpen={() => open({ roomId: room.id })}
+                waiting={(waiting.data ?? []).filter(
+                  (message) => message.roomId === room.id,
+                )}
+                onOpen={(seq) => open({ roomId: room.id }, seq)}
               />
             ))}
           </div>

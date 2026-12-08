@@ -77,6 +77,17 @@ export function RoomFeed({
     if (atEndRef.current) scroller.scrollTop = scroller.scrollHeight;
   }, [lastSeq, firstSeq, seq]);
 
+  // A message the person was sent to is one to answer: the box to write in
+  // is set to reply to it, once.
+  const asked = seq === null ? undefined : messages.find((m) => m.seq === seq);
+  const askedRef = useRef(false);
+  useEffect(() => {
+    if (!asked || askedRef.current) return;
+    askedRef.current = true;
+    setReplyTo(asked);
+    inputRef.current?.focus();
+  }, [asked]);
+
   let shownDay: string | null = null;
 
   return (

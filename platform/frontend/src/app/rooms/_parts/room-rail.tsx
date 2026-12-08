@@ -1,14 +1,9 @@
 "use client";
 
-import { Hash, Inbox, Lock, Plus, Terminal } from "lucide-react";
-import { CopyableCode } from "@/components/copyable-code";
+import { Hash, Inbox, Lock, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { RoomConnectPopover } from "./room-connect-popover";
 import { type Room, useRoomsWaiting } from "./rooms.query";
 
 /** What the page shows beside the rail: a room, or the waiting messages. */
@@ -88,25 +83,7 @@ export function RoomRail({
         </div>
       </div>
       <div className="border-t p-2">
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" className="w-full justify-start">
-              <Terminal />
-              <span>Connect the CLI</span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-96 space-y-1.5">
-            <div className="text-xs text-muted-foreground">
-              Once on each machine, connect the archestra CLI to this address.
-              It asks for your API key: it reads the key from standard input, or
-              from ARCHESTRA_API_KEY.
-            </div>
-            <CopyableCode
-              value={`archestra rooms connect --url ${window.location.origin}`}
-              toastMessage="Connect command copied"
-            />
-          </PopoverContent>
-        </Popover>
+        <RoomConnectPopover variant="ghost" className="w-full justify-start" />
       </div>
     </nav>
   );

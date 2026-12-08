@@ -62,6 +62,7 @@ Load these project skills when the task matches their domain:
 - `archestra-dev-migrations` - use for Drizzle schema changes, generated migrations, data migrations, custom migrations, `drizzle-kit check` failures, or migration conflict resolution via its `resolve-conflicts.md` subpage.
 - `archestra-dev-testing` - use to choose the test level, avoid "fluff tests", and write backend unit tests. Read its `references/backend-tests.md` for backend mocking, fixtures, Vitest projects, and performance rules.
 - `archestra-dev-e2e` - use for Playwright e2e tests, API/UI fixtures, WireMock setup, local/CI e2e behavior, and locator guidance.
+- `archestra-dev-chatops-parity` - use when adding or changing a Slack or MS Teams ChatOps feature: the other provider ships in the same PR.
 - `archestra-dev-observability` - use for tracing, metrics, OpenTelemetry, Tempo, Grafana, Prometheus, LLM/MCP spans, or observability label changes.
 - `archestra-dev-rust-napi` - use for Rust core code, NAPI bindings, generated TypeScript bindings, Rust telemetry, and Rust checks.
 - `archestra-dev-override-sweep` - use for sweeping pnpm `overrides` and `minimumReleaseAge` exclusions in `pnpm-workspace.yaml` — unwinding matured CVE pins and removing overrides the dependency graph has made redundant.

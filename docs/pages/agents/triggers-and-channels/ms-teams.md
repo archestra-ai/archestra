@@ -71,6 +71,8 @@ Tell the agent how to behave in one channel. Open the channel's **Settings** and
 
 They come first, before the agent's own instructions. They add to what the agent does, and never remove an ability.
 
+The bot also reads a channel's description from Teams, to know what the channel is about. Anyone who can edit the channel can change it, so it is context, not instructions.
+
 <span id="commands"></span>
 
 ## Commands
@@ -145,6 +147,7 @@ What to know:
 | **"You don't have access to this app"** | Your organization blocks custom apps. Ask your Teams admin to allow them in the [Teams Admin Center](https://admin.teams.microsoft.com/). |
 | **The bot does not answer** | Check that [`ARCHESTRA_CHATOPS_MS_TEAMS_ENABLED=true`](/docs/admin/deployment/configuration#ARCHESTRA_CHATOPS_MS_TEAMS_ENABLED), that Teams can reach your URL, and that the app ID and password are correct. |
 | **"Could not verify your identity"** | Add the `TeamMember.Read.Group` and `ChatMember.Read.Chat` permissions to the app manifest. Then install the app again. |
+| **The agent does not know what a channel is about** | Add the `ChannelSettings.Read.Group` permission to the manifest, so the bot can read channel descriptions. Then install the app again. |
 | **No history in a channel thread, or Answer all messages does nothing** | Add the `ChannelMessage.Read.Group` and `ChatMessage.Read.Chat` permissions to the manifest. Install the app again, and have the team owner approve them. |
 | **Direct messages do not work** | Upload the latest app manifest. Older manifests do not include the `personal` scope. |
 | **The agent says it could not read a file from a channel** | Grant that team's site, or turn on sign-in, as in [Read Files in Channels](#read-files-in-channels). A private or shared channel needs its own site. |

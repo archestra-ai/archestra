@@ -1325,8 +1325,14 @@ describe("ChatOpsManager security validation", () => {
         makeInternalAgent,
       });
 
+      const clearTypingStatus = vi.fn().mockResolvedValue(undefined);
+      mockProvider.clearTypingStatus = clearTypingStatus;
+      const message = createMockMessage({
+        metadata: { placeholderActivityId: "thinking-1" },
+      });
+
       const result = await manager.processMessage({
-        message: createMockMessage(),
+        message,
         provider: mockProvider,
       });
 
@@ -1335,6 +1341,13 @@ describe("ChatOpsManager security validation", () => {
       expect(result.agentResponse).toBe("");
       // Neither the answer nor an "aborted" error reaches the muted thread.
       expect(sendReplySpy).not.toHaveBeenCalled();
+      // The run's own working placeholder (a Teams "Thinking..." message) is
+      // named, so it goes too.
+      expect(
+        clearTypingStatus.mock.calls.some(
+          ([, , metadata]) => metadata?.placeholderActivityId === "thinking-1",
+        ),
+      ).toBe(true);
     });
 
     test("stays silent when the mute aborts the run during the auto-retry leg", async ({
@@ -2363,6 +2376,33 @@ describe("ChatOpsManager security validation", () => {
       .text;
     expect(reply).toContain("• Marketing");
     expect(reply).toContain("Marketing > ");
+
+    // MS Teams gets the same list as Markdown.
+    await ChatOpsChannelBindingModel.create({
+      organizationId: org.id,
+      provider: "ms-teams",
+      channelId: "19:list@thread.tacv2",
+      workspaceId: "team-list",
+      agentId: marketing.id,
+    });
+    const teamsSendReply = vi.fn(async () => "reply-id");
+    await manager.processMessage({
+      provider: {
+        ...createMockProvider({ sendReply: teamsSendReply }),
+        providerId: "ms-teams",
+      },
+      message: {
+        ...createMockMessage({ messageId: "teams-list-1", text: "list" }),
+        channelId: "19:list@thread.tacv2",
+        workspaceId: "team-list",
+        senderEmail: user.email,
+      },
+    });
+    expect(execute).not.toHaveBeenCalled();
+    const teamsReply = (
+      teamsSendReply.mock.calls[0] as unknown as [ChatReplyOptions]
+    )[0].text;
+    expect(teamsReply).toContain("**Agents you can use:**\n\n- Marketing");
 
     // An agent's own bot passes "list" to its agent like any message.
     await manager.processMessage({
@@ -5131,6 +5171,69 @@ describe("ChatOpsManager attachment passthrough", () => {
     );
   });
 
+  test("tells the agent the Teams message's id and link, but not a replayed message's", async ({
+    makeUser,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeInternalAgent,
+  }) => {
+    const executorSpy = vi
+      .spyOn(a2aExecutor, "executeA2AMessage")
+      .mockResolvedValue({
+        text: "ok",
+        messageId: "msg-teams-link",
+        finishReason: "stop",
+        responseUiMessage: {
+          id: "msg-teams-link",
+          role: "assistant",
+          parts: [{ type: "text", text: "ok" }],
+        },
+      });
+    const user = await makeUser({ email: "teams-link@example.com" });
+    const org = await makeOrganization();
+    const team = await makeTeam(org.id, user.id);
+    await makeTeamMember(team.id, user.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
+    await ChatOpsChannelBindingModel.create({
+      organizationId: org.id,
+      provider: "ms-teams",
+      channelId: "test-channel-id",
+      workspaceId: "test-workspace-id",
+      agentId: agent.id,
+    });
+    const mockProvider = createMockProvider({
+      getUserEmail: async () => "teams-link@example.com",
+    });
+    mockProvider.getMessagePermalink = async ({ messageId }) =>
+      `https://teams.example.test/l/message/${messageId}`;
+    const manager = new ChatOpsManager();
+    (
+      manager as unknown as { msTeamsProvider: ChatOpsProvider }
+    ).msTeamsProvider = mockProvider;
+
+    await manager.processMessage({
+      message: createMockMessage({ messageId: "1796725705473" }),
+      provider: mockProvider,
+    });
+    const prompt = executorSpy.mock.calls[0][0].message;
+    expect(prompt).toContain("- Message ID: 1796725705473");
+    expect(prompt).toContain(
+      "- Message link: https://teams.example.test/l/message/1796725705473",
+    );
+
+    // Replayed after an agent was picked: our own id, which links nowhere.
+    await manager.processMessage({
+      message: createMockMessage({ messageId: "f:abc-original" }),
+      provider: mockProvider,
+    });
+    const replayed = executorSpy.mock.calls[1][0].message;
+    expect(replayed).toContain("- Conversation ID: test-channel-id");
+    expect(replayed).not.toContain("Message ID:");
+    expect(replayed).not.toContain("Message link:");
+  });
+
   test("renders a file-only history turn as an attachment line and appends its skip note there", async ({
     makeUser,
     makeOrganization,
@@ -5842,6 +5945,9 @@ describe("ChatOpsManager server-side sessions", () => {
       metadata?: Record<string, unknown>,
     ) => Promise<void>;
     typingRefreshIntervalMs?: number;
+    removeRunPlaceholder?: (
+      metadata?: Record<string, unknown>,
+    ) => Promise<void>;
   }): ChatOpsProvider {
     return {
       providerId: "telegram",
@@ -5870,6 +5976,9 @@ describe("ChatOpsManager server-side sessions", () => {
       discoverChannels: async () => null,
       addApprovalRequestForm: async () => {},
       updateApprovalRequest: async () => {},
+      ...(overrides.removeRunPlaceholder && {
+        removeRunPlaceholder: overrides.removeRunPlaceholder,
+      }),
       ...(overrides.setTypingStatus && {
         setTypingStatus: overrides.setTypingStatus,
       }),
@@ -6209,9 +6318,11 @@ describe("ChatOpsManager server-side sessions", () => {
       });
 
     const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
+    const removeRunPlaceholder = vi.fn().mockResolvedValue(undefined);
     const provider = createSessionProvider({
       getUserEmail: async () => senderEmail,
       sendReply: sendReplySpy,
+      removeRunPlaceholder,
     });
     const manager = new ChatOpsManager();
 
@@ -6251,6 +6362,12 @@ describe("ChatOpsManager server-side sessions", () => {
     expect(firstResult.agentResponse).toBe("");
     expect(sendReplySpy).toHaveBeenCalledTimes(1);
     expect(sendReplySpy.mock.calls[0][0].text).toContain("Second reply");
+    // Its own working placeholder goes (an MS Teams "Thinking..." message
+    // would otherwise stay in the thread); the follow-up's does not.
+    expect(removeRunPlaceholder).toHaveBeenCalledTimes(1);
+    expect(removeRunPlaceholder.mock.calls[0][0]).toMatchObject({
+      telegramMessageId: 100,
+    });
 
     const secondCall = executeSpy.mock.calls[1][0];
     expect(JSON.stringify(secondCall.messages)).toContain("first message");

@@ -221,6 +221,12 @@ export interface ChatOpsReplyStream {
    * agent chose silence, the run failed, or a follow-up superseded it).
    */
   abandon(options: { keepContent: boolean }): Promise<void>;
+  /**
+   * End the streamed message where it is, so what the run writes next starts
+   * a new message below anything posted into the thread meanwhile (a question
+   * the run is waiting on).
+   */
+  startNewMessage?(): Promise<void>;
 }
 
 export interface AddApprovalRequestFormOptions {
@@ -394,6 +400,15 @@ export interface ChatOpsProvider {
   usesServerSideSessionsFor?(message: IncomingChatMessage): boolean;
 
   /**
+   * Whether a sender's newer message in this message's conversation replaces
+   * their still-running turn. Only safe when the new run sees the earlier
+   * message on its own, through thread history or a server-side session;
+   * otherwise that message would be lost. Unset: only server-side sessions
+   * (and Slack, whose thread history always has it) replace.
+   */
+  supersedesFollowUpsFor?(message: IncomingChatMessage): boolean;
+
+  /**
    * How often to re-send the typing indicator while an agent run is in
    * flight. For platforms whose indicator expires on its own (Telegram's
    * lasts ~5s), a heartbeat keeps it visible during long runs. Leave unset
@@ -467,6 +482,15 @@ export interface ChatOpsProvider {
    * @returns The message ID of the sent reply
    */
   sendReply(options: ChatReplyOptions): Promise<string>;
+
+  /**
+   * Show the images a reply links with Markdown image syntax, under the
+   * reply. Optional: providers that render those images inline omit it.
+   */
+  postReplyImages?(options: {
+    originalMessage: IncomingChatMessage;
+    text: string;
+  }): Promise<void>;
 
   /**
    * Upload a file into a channel thread so it renders natively (a playable
@@ -560,6 +584,14 @@ export interface ChatOpsProvider {
   ): Promise<void>;
 
   /**
+   * Remove the working placeholder this message's run posted, leaving any
+   * thread-wide status alone (optional). Called when a newer message
+   * supersedes the run: Slack's status belongs to the thread, so the newer run
+   * keeps it, but an MS Teams "Thinking..." message belongs to one run.
+   */
+  removeRunPlaceholder?(metadata?: Record<string, unknown>): Promise<void>;
+
+  /**
    * Open a reply stream for this message (optional). The stream posts nothing
    * until the run produces content, so opening one is free when the agent ends
    * up silent.
@@ -581,11 +613,15 @@ export interface ChatOpsProvider {
    * (`?thread_ts=`), so the reply link identifies both.
    * @param params.channelId - The channel ID containing the message
    * @param params.messageId - The message ID (Slack ts) to link to
+   * @param params.threadId - The thread root, for providers whose links name it (MS Teams)
+   * @param params.workspaceId - The workspace (MS Teams team), for providers whose links name it
    * @returns Permalink URL, or null if unavailable
    */
   getMessagePermalink?(params: {
     channelId: string;
     messageId: string;
+    threadId?: string;
+    workspaceId?: string | null;
   }): Promise<string | null>;
 
   /**
@@ -622,9 +658,13 @@ export interface ChatOpsProvider {
   /**
    * The description people gave a channel in the chat app (Slack's channel
    * purpose), or null when it has none. Channel members write it, so it is
-   * context for the agent, never instructions.
+   * context for the agent, never instructions. `workspaceId` is the channel's
+   * workspace, for providers that address a channel within it (MS Teams).
    */
-  getChannelDescription?(channelId: string): Promise<string | null>;
+  getChannelDescription?(
+    channelId: string,
+    workspaceId?: string | null,
+  ): Promise<string | null>;
 
   /**
    * Parse an interactive payload (e.g. button click) into a structured selection.

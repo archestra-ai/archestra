@@ -14,7 +14,10 @@ import {
   useEnvironments,
 } from "@/lib/environment.query";
 import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
-import { useDefaultEnvironment } from "@/lib/organization.query";
+import {
+  useDefaultEnvironment,
+  useOrganization,
+} from "@/lib/organization.query";
 import {
   DeploymentStatusDot,
   getDeploymentLabel,
@@ -41,12 +44,20 @@ export function PlaywrightEnvironmentBrowsersSection() {
   const environmentsQuery = useEnvironments(!!canUpdateEnvironments);
   const browsers = browsersQuery.data;
   const environmentList = environmentsQuery.data;
+  const organizationQuery = useOrganization();
   const defaultEnvironment = useDefaultEnvironment();
   const { statuses } = useMcpDeploymentStatuses();
-  // A row needs both lists: without the environments, every row but
-  // Default's would be missing rather than late.
-  const isLoading = browsersQuery.isPending || environmentsQuery.isLoading;
-  const loadFailed = browsersQuery.isError || environmentsQuery.isError;
+  // A row needs all three answers: without the environments, every row but
+  // Default's would be missing; without the organization, Default's policy
+  // reads as Built-in for Default and every environment that inherits it.
+  const isLoading =
+    browsersQuery.isPending ||
+    environmentsQuery.isLoading ||
+    organizationQuery.isPending;
+  const loadFailed =
+    browsersQuery.isError ||
+    environmentsQuery.isError ||
+    organizationQuery.isError;
 
   const rows = useMemo<BrowserRow[]>(() => {
     if (isLoading || loadFailed) return [];

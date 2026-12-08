@@ -29,7 +29,10 @@ vi.mock("@/lib/mcp/mcp-server.query", () => ({
 }));
 
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useDefaultEnvironment } from "@/lib/organization.query";
+import {
+  useDefaultEnvironment,
+  useOrganization,
+} from "@/lib/organization.query";
 import { PlaywrightEnvironmentBrowsersSection } from "./playwright-environment-browsers-section";
 
 const API_ORIGIN = "http://localhost:9000";
@@ -42,6 +45,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 
 beforeEach(() => {
   archestraApiClient.setConfig({ baseUrl: API_ORIGIN });
+  answerOrganization({ isPending: false, isError: false });
   vi.mocked(useDefaultEnvironment).mockReturnValue({
     name: "Production",
     namespace: null,
@@ -169,6 +173,29 @@ describe("PlaywrightEnvironmentBrowsersSection", () => {
     ).toBeNull();
   });
 
+  it("shows no policy until the organization, which holds Default's, has loaded", async () => {
+    answerOrganization({ isPending: true, isError: false });
+    grantEnvironmentUpdate(true);
+    renderSection();
+
+    // Long enough for both list requests to have answered.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(
+      screen.queryByText("qa", { selector: "span.font-medium" }),
+    ).toBeNull();
+    expect(screen.queryByText("Built-in")).toBeNull();
+  });
+
+  it("says the list could not load when the organization fails", async () => {
+    answerOrganization({ isPending: false, isError: true });
+    grantEnvironmentUpdate(true);
+    renderSection();
+
+    expect(await screen.findByText("Couldn't load the browsers")).toBeVisible();
+    expect(screen.queryByText("Built-in")).toBeNull();
+  });
+
   it("shows nothing, and asks the server for nothing, when the viewer cannot change environments", async () => {
     const requests: string[] = [];
     server.events.on("request:start", ({ request }) => {
@@ -184,6 +211,13 @@ describe("PlaywrightEnvironmentBrowsersSection", () => {
     expect(requests).toEqual([]);
   });
 });
+
+/** The organization query's state; Default's policy comes from its answer. */
+function answerOrganization(state: { isPending: boolean; isError: boolean }) {
+  vi.mocked(useOrganization).mockReturnValue(
+    state as unknown as ReturnType<typeof useOrganization>,
+  );
+}
 
 /** Reading environments is not enough: the built-in Member role has it. */
 function grantEnvironmentUpdate(allowed: boolean) {

@@ -8,6 +8,8 @@ import { usePathname } from "@/lib/navigation";
 const PAGE_CONFIG: Record<string, { title: string; description?: string }> = {
   "/llm/proxy": {
     title: "LLM Proxy",
+    description:
+      "Review your LLM Proxy setup, then try it with a ready-to-run request.",
   },
   "/llm/proxy/virtual-keys": {
     title: "Virtual Keys",

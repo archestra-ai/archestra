@@ -44,20 +44,28 @@ export type RefusalAction =
   | { kind: "refuse_unjudged"; retry: RetryHint };
 
 /**
- * A consult of the refused dispatch that gave no answer, as the binding names
- * it beside a missing-fact refusal: for the host's logs, never the model.
+ * A missing fact the runtime decided in this dispatch, never one a receipt
+ * replays: what it refused, and the consults that gave no answer. For the
+ * host's logs, never the model.
  */
-const UnobtainedSchema = z.object({
-  role: z.enum([
-    "authority",
-    "sanitizer",
-    "annotator",
-    "audience_source",
-    "context_provider",
-  ]),
-  external: z.string(),
-  class: z.string(),
-  status: z.number().int().nullable(),
+const MissingFactSchema = z.object({
+  refused: z.enum(["call", "result", "return", "remedy", "other"]),
+  tool: z.string().nullable(),
+  retry: RetryHintSchema,
+  unobtained: z.array(
+    z.object({
+      role: z.enum([
+        "authority",
+        "sanitizer",
+        "annotator",
+        "audience_source",
+        "context_provider",
+      ]),
+      external: z.string(),
+      class: z.string(),
+      status: z.number().int().nullable(),
+    }),
+  ),
 });
 
 /** The refusal fields of a runtime decision, as its wire spells them. */
@@ -65,7 +73,7 @@ export const RefusalOutcomeFields = {
   outcomes: z.array(OutcomeKindSchema).optional(),
   deciding: OutcomeKindSchema.optional(),
   retry: RetryHintSchema.optional(),
-  unobtained: z.array(UnobtainedSchema).optional(),
+  missing_fact: MissingFactSchema.optional(),
 };
 
 /** A decision that admits or answers carries no refusal fields. */
@@ -73,7 +81,6 @@ export const NoRefusalOutcomeFields = {
   outcomes: z.never().optional(),
   deciding: z.never().optional(),
   retry: z.never().optional(),
-  unobtained: z.never().optional(),
 };
 
 /**

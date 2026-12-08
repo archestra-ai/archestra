@@ -42,16 +42,10 @@ impl ConsultBuffer {
         std::mem::take(&mut *self.buffered.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// `response` with the consults this dispatch made that gave no answer, when it
-    /// refuses for a missing fact. The runtime's ruling names no source by design; the
-    /// host's logs need to, to tell which external failed and how. Never stored: a
-    /// missing-fact refusal keeps no receipt.
-    pub(crate) fn naming_unobtained(&self, mut response: Value) -> Value {
-        if response.get("deciding").and_then(Value::as_str) != Some("missing_fact") {
-            return response;
-        }
-        let unobtained: Vec<Value> = self
-            .buffered
+    /// The consults this dispatch made so far that gave no answer, as the host's logs
+    /// name them: which external, in which role, failed how.
+    pub(crate) fn unobtained(&self) -> Vec<Value> {
+        self.buffered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .records
@@ -68,11 +62,7 @@ impl ConsultBuffer {
                     },
                 })),
             })
-            .collect();
-        if let Some(fields) = response.as_object_mut() {
-            fields.insert("unobtained".into(), Value::Array(unobtained));
-        }
-        response
+            .collect()
     }
 }
 
@@ -414,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_fact_refusal_names_the_consults_that_gave_no_answer() {
+    fn the_unobtained_consults_are_those_that_gave_no_answer() {
         let buffer = ConsultBuffer::default();
         buffer.record(record());
         buffer.record(ConsultRecord {
@@ -427,20 +417,17 @@ mod tests {
             outcome: ExternalOutcome::NoAnswer(NoAnswerClass::Timeout),
             ..record()
         });
-        let missing = json!({ "decision": "deny_call", "deciding": "missing_fact" });
         assert_eq!(
-            buffer.naming_unobtained(missing)["unobtained"],
+            json!(buffer.unobtained()),
             json!([
                 { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
                 { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
             ])
         );
-        let remediable = json!({ "decision": "deny_call", "deciding": "consent" });
-        assert_eq!(buffer.naming_unobtained(remediable.clone()), remediable);
         assert_eq!(
             buffer.take().records.len(),
             3,
-            "naming leaves the records to store"
+            "reading leaves the records to store"
         );
     }
 

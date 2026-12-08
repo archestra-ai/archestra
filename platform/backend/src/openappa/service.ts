@@ -722,7 +722,6 @@ async function dispatchWithPrincipal(params: {
     organizationId: session.organization_id,
     sessionId: session.session_id,
     hook: event.event,
-    tool: event.tool,
     toolCallId: event.tool_call_id ?? event.operation_id,
   });
   return decision;
@@ -1243,11 +1242,12 @@ function refusalOutcomeOf(
 }
 
 /**
- * Logs a refusal for a fact the runtime could not obtain. The runtime keeps no
- * record of it, so the same request is judged afresh, and its ruling names no
- * source by design: this line is where an operator learns which external gave
- * no answer and how. An empty `unobtained` means no consult of this dispatch
- * failed, such as a source no external is registered for.
+ * Logs a missing fact the runtime decided in this dispatch: the binding names
+ * one only when it drove the runtime to it, never when a receipt replays it.
+ * The ruling names no source by design, so this line is where an operator
+ * learns which external gave no answer and how. An empty `unobtained` means no
+ * consult of this dispatch failed, such as a source no external is registered
+ * for.
  */
 function logMissingFact(
   decision: NativeDecision,
@@ -1255,41 +1255,14 @@ function logMissingFact(
     organizationId: string;
     sessionId: string;
     hook: unknown;
-    tool?: unknown;
     toolCallId?: unknown;
   },
 ): void {
-  const outcome = refusalOutcomeOf(decision);
-  if (outcome?.kind !== "missing_fact") return;
+  if (!("missing_fact" in decision) || !decision.missing_fact) return;
   logger.warn(
-    {
-      ...context,
-      refused: refusedAct(context.hook),
-      retry: outcome.retry,
-      unobtained: decision.unobtained ?? [],
-    },
+    { ...context, ...decision.missing_fact },
     "OpenAPPA refused unjudged: a fact its check needs was not obtained",
   );
-}
-
-/** What a missing fact refused, by the hook that asked. */
-function refusedAct(
-  hook: unknown,
-): "call" | "result" | "return" | "remedy" | "other" {
-  switch (hook) {
-    case "tool_call":
-      return "call";
-    case "tool_result":
-      return "result";
-    case "remedy":
-      return "remedy";
-    case "child_return":
-    case "child_end":
-    case "child_turn_end":
-      return "return";
-    default:
-      return "other";
-  }
 }
 
 function isOutputDecision(

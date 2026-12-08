@@ -1697,33 +1697,34 @@ describe("APPA feature boundary", () => {
     },
   );
 
-  test("a missing-fact refusal logs which external gave no answer, and only it", async () => {
+  test("a missing fact the runtime decided now is logged with what failed; a replayed one is not", async () => {
     const warn = vi.spyOn(logger, "warn");
-    const unobtained = [
-      {
-        role: "audience_source",
-        external: "github-members",
-        class: "non_success",
-        status: 503,
-      },
-    ];
+    const missingFact = {
+      refused: "call",
+      tool: "read_file",
+      retry: "later",
+      unobtained: [
+        {
+          role: "audience_source",
+          external: "github-members",
+          class: "non_success",
+          status: 503,
+        },
+      ],
+    };
+    const stated = {
+      decision: "deny_call",
+      feedback: "[appa] Blocked",
+      outcomes: ["missing_fact"],
+      deciding: "missing_fact",
+      retry: "later",
+    };
     native.dispatchHook.mockImplementation(async (raw: string) =>
       JSON.stringify(
         JSON.parse(raw).tool === "read_file"
-          ? {
-              decision: "deny_call",
-              feedback: "[appa] Blocked",
-              outcomes: ["missing_fact"],
-              deciding: "missing_fact",
-              retry: "later",
-              unobtained,
-            }
-          : {
-              decision: "deny_call",
-              feedback: "[appa] Blocked",
-              outcomes: ["hard_block"],
-              deciding: "hard_block",
-            },
+          ? { ...stated, missing_fact: missingFact }
+          : // A receipt replays its ruling; the binding names nothing it decided now.
+            stated,
       ),
     );
 
@@ -1731,40 +1732,44 @@ describe("APPA feature boundary", () => {
       session,
       [
         { id: "missing", name: "read_file", arguments: {} },
-        { id: "blocked", name: "write_file", arguments: {} },
+        { id: "replayed", name: "write_file", arguments: {} },
       ],
       { canonicalize: (name) => name },
     );
 
-    const missingFactLogs = warn.mock.calls.filter(
-      ([fields]) =>
-        typeof fields === "object" && fields !== null && "unobtained" in fields,
-    );
-    expect(missingFactLogs.map(([fields]) => fields)).toEqual([
+    expect(missingFactLogs(warn)).toEqual([
       {
         organizationId,
         sessionId: "conversation",
         hook: "tool_call",
-        refused: "call",
-        tool: "read_file",
         toolCallId: "call:missing",
-        retry: "later",
-        unobtained,
+        ...missingFact,
       },
     ]);
   });
 
-  test("a remedy refused for a missing fact is logged as one", async () => {
+  test("a remedy whose annotator gave no answer is logged as a missing fact", async () => {
     const warn = vi.spyOn(logger, "warn");
+    // An unanswered remedy states no refusal outcome; only the binding's note says it.
+    const missingFact = {
+      refused: "remedy",
+      tool: "send_email",
+      retry: "after_repair",
+      unobtained: [
+        {
+          role: "annotator",
+          external: "scan",
+          class: "malformed",
+          status: null,
+        },
+      ],
+    };
     native.executeRemedyByOffer.mockResolvedValueOnce(
       JSON.stringify({
         decision: "mcp_result",
         offer: { status: "known" },
-        outcomes: ["missing_fact"],
-        deciding: "missing_fact",
-        retry: "after_repair",
-        unobtained: [],
-        result: { content: [{ type: "text", text: "[appa] not applied" }] },
+        missing_fact: missingFact,
+        result: { content: [{ type: "text", text: "[appa] Not applied" }] },
       }),
     );
 
@@ -1777,24 +1782,13 @@ describe("APPA feature boundary", () => {
       args: { offer_id: "offer-1" },
     });
 
-    expect(
-      warn.mock.calls
-        .map(([fields]) => fields)
-        .filter(
-          (fields) =>
-            typeof fields === "object" &&
-            fields !== null &&
-            "unobtained" in fields,
-        ),
-    ).toEqual([
+    expect(missingFactLogs(warn)).toEqual([
       {
         organizationId,
         sessionId: "session",
         hook: "remedy",
-        refused: "remedy",
         toolCallId: "client-remedy",
-        retry: "after_repair",
-        unobtained: [],
+        ...missingFact,
       },
     ]);
   });
@@ -5947,3 +5941,13 @@ test.for(["mcp_result", "replace_output"])(
     expect(await startedUnenforced(session)).toBe(false);
   },
 );
+
+/** The fields of the warnings that name a missing fact. */
+function missingFactLogs(warn: { mock: { calls: unknown[][] } }): unknown[] {
+  return warn.mock.calls
+    .map(([fields]) => fields)
+    .filter(
+      (fields) =>
+        typeof fields === "object" && fields !== null && "unobtained" in fields,
+    );
+}

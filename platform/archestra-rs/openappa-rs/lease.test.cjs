@@ -658,6 +658,10 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     assert.equal(failed.decision, 'deny_call', JSON.stringify(failed));
     assert.deepEqual(failed.outcomes, ['missing_fact'], JSON.stringify(failed));
     assert.equal(failed.retry, 'later', JSON.stringify(failed));
+    // For the host's log: what the missing fact refused, and which consult failed.
+    const { unobtained, ...noted } = failed.missing_fact ?? {};
+    assert.deepEqual(noted, { refused: 'call', tool: 'annotated_read', retry: 'later' }, JSON.stringify(failed));
+    assert.deepEqual(unobtained?.map((consult) => consult.role), ['annotator'], JSON.stringify(failed));
     assert.deepEqual(await receipts(session), [], 'an operational fault did not complete a verdict');
     const recovered = await run(request);
     assert.equal(recovered.decision, 'allow_call', JSON.stringify(recovered));
@@ -721,11 +725,13 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     assert.deepEqual((await resultReceipts(session)).sort(), [...resultsBefore, 'redirect:1=complete'].sort());
     assert.deepEqual(await liveLeases(session), []);
     // The offer status is the remedy request's own field, not part of the answer.
-    const { offer: _status, ...answer } = refused;
+    // The missing fact is named only by the dispatch that decided it.
+    const { offer: _status, missing_fact: missingFact, ...answer } = refused;
+    assert.equal(missingFact?.refused, 'remedy', JSON.stringify(refused));
     assert.deepEqual(
       await run({ ...session, event: 'tool_result', tool_call_id: 'redirect:1', output: 'anything', outcome: 'success' }),
       answer,
-      'the client\'s report of the remedy replays its answer',
+      'the client\'s report of the remedy replays its answer, naming no missing fact anew',
     );
 
     await expectRedirected(session, await remedy(session, { tool_call_id: 'redirect:2', arguments: { offer_id: offer } }));

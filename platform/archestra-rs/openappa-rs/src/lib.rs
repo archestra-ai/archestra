@@ -19,6 +19,7 @@ mod labels;
 mod lease;
 mod lines;
 mod metrics;
+mod missing_facts;
 mod operations;
 #[cfg_attr(test, allow(dead_code))]
 mod peer;
@@ -43,6 +44,7 @@ use crate::{
         ExecutionOutcome, HookEventKind, Input, OfferOwner, RulingInput, open_calls, required,
         validate,
     },
+    missing_facts::{Refused, missing_fact_retry},
     operations::{
         CompletedOperation, OperationState, ResultClaim, YellArguments, cancellation_operation,
         cancelled_call, claim_operation, claim_result, expected_actor, finish_operation,
@@ -75,8 +77,8 @@ use appa_runtime::{
     hooks,
 };
 use appa_runtime_api::{
-    Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, ProposedCall, Ruling,
-    SessionSettings, SpawnKind, SpawnRef, ToolOutcome, TrajectoryId,
+    Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, ProposedCall, RetryHint,
+    Ruling, SessionSettings, SpawnKind, SpawnRef, ToolOutcome, TrajectoryId,
 };
 use futures_util::FutureExt;
 use napi_derive::napi;
@@ -108,6 +110,8 @@ struct State {
     reporting: Option<ReportingOptions>,
     /// The policy revision this state's runtime is pinned to; `None` before a pin.
     served: Option<u64>,
+    /// Where a dispatch notes a missing fact the runtime decided in it; `None` outside one.
+    missing_facts: Option<Arc<missing_facts::MissingFacts>>,
 }
 
 /// A state whose store is one pooled connection of its own, for a short read.
@@ -328,6 +332,24 @@ fn judged(decision: &HookDecision) -> bool {
     )
 }
 
+/// What a missing fact refuses when the runtime decides it for an operation of `event`.
+fn refused_by(event: HookEventKind) -> Refused {
+    match event {
+        HookEventKind::ToolCall => Refused::Call,
+        HookEventKind::ChildReturn | HookEventKind::ChildEnd | HookEventKind::ChildTurnEnd => {
+            Refused::Return
+        }
+        HookEventKind::SessionStart
+        | HookEventKind::ToolResult
+        | HookEventKind::CancelCall
+        | HookEventKind::Remedy
+        | HookEventKind::Yell
+        | HookEventKind::Prompt
+        | HookEventKind::TurnEnd
+        | HookEventKind::ChildAddress => Refused::Other,
+    }
+}
+
 async fn initialized() -> napi::Result<State> {
     state_mutex()
         .lock()
@@ -352,6 +374,13 @@ enum Routed {
 }
 
 impl State {
+    /// Notes a missing fact the runtime just decided, for this dispatch's host log.
+    fn note_missing_fact(&self, refused: Refused, tool: Option<&str>, retry: Option<RetryHint>) {
+        if let Some(facts) = &self.missing_facts {
+            facts.note(refused, tool, retry);
+        }
+    }
+
     /// The root a dispatch for `input` decides in, and the family it belongs to: the one
     /// that root follows, or the one a fork's parent follows. Otherwise a new root opens
     /// on the line the deployment's settings give this session.
@@ -611,8 +640,10 @@ impl State {
         let key = SessionKey::of(&input);
         let sql = Sql(&self.store);
         let consults = Arc::new(consults::ConsultBuffer::default());
+        let missing_facts = Arc::new(missing_facts::MissingFacts::default());
         let recording = State {
             runtime: Arc::new(self.runtime.transcribing(consults.clone())),
+            missing_facts: Some(missing_facts.clone()),
             ..self.clone()
         };
         let attribution = consults::Attribution {
@@ -631,7 +662,7 @@ impl State {
         let result = recording
             .dispatch_in_family(input, root.clone(), key, &family)
             .await
-            .map(|response| consults.naming_unobtained(response));
+            .map(|response| missing_facts.naming(response, &consults));
         consults::store(&sql, attribution, &consults);
         if result.is_ok() && labels::log_moved(began, lease::log_end(&sql, &root).ok()) {
             self.record_label(&sql, observation);
@@ -1007,6 +1038,7 @@ impl State {
             )
             .await;
             require_decision(&gate)?;
+            self.note_missing_fact(Refused::Remedy, None, missing_fact_retry(&gate));
             if !matches!(gate, HookDecision::PassControl) {
                 let text = match &gate {
                     HookDecision::DenyCall { feedback, .. } => feedback.clone(),
@@ -1062,12 +1094,21 @@ impl State {
                 spelling: recorded.spelling,
                 dispatch: recorded.dispatch,
             };
-            let unanswered = matches!(
-                outcome,
+            let unanswered = match &outcome {
                 RemedyOutcome::Refused {
-                    reason: RemedyRefusal::Unanswered { .. }
-                }
+                    reason: RemedyRefusal::Unanswered { class, .. },
+                } => Some(*class),
+                _ => None,
+            };
+            self.note_missing_fact(
+                Refused::Remedy,
+                owner.tool.as_deref(),
+                unanswered.map(|class| match class.is_transient() {
+                    true => RetryHint::Later,
+                    false => RetryHint::AfterRepair,
+                }),
             );
+            let unanswered = unanswered.is_some();
             let response = render_remedy_outcome(
                 outcome,
                 &RemedyAct {
@@ -1237,6 +1278,11 @@ impl State {
                 presentation_options(&input),
             )
             .await;
+            self.note_missing_fact(
+                refused_by(input.event),
+                input.tool.as_deref(),
+                missing_fact_retry(&outcome.decision),
+            );
             (
                 self.decided(
                     &actor,
@@ -1488,6 +1534,14 @@ impl State {
         )
         .await;
         let decision = outcome.decision;
+        self.note_missing_fact(
+            match call.spawn {
+                true => Refused::Return,
+                false => Refused::Result,
+            },
+            Some(&call.tool),
+            missing_fact_retry(&decision),
+        );
         if cancelled && !matches!(decision, HookDecision::Ack) {
             // Only the runtime's own refusal text is named: any other answer carries output.
             let answered = match &decision {
@@ -1640,6 +1694,11 @@ impl State {
             result_presentation_options(input, &call),
         )
         .await;
+        self.note_missing_fact(
+            Refused::Call,
+            Some(&call.tool),
+            missing_fact_retry(&outcome.decision),
+        );
         let decision = self.decided(
             actor,
             &operation.operation_id,

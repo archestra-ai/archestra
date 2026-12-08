@@ -654,25 +654,9 @@ impl Rooms {
             return Ok(());
         }
         let harness = self.harness(&state);
-        let folder = session.map_or(self.caller.folder.as_str(), |session| &session.folder);
-        let folder = Path::new(folder)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let text = format!("joined ({}, {folder})", harness.name());
-        let request = new_id();
-        let seq = client
-            .post(
-                &room.id,
-                &NewMessage {
-                    client_request_id: &request,
-                    sender_label: &me,
-                    body: &text,
-                    reply_to_seq: None,
-                    file_ids: Vec::new(),
-                },
-            )
-            .await?;
+        // The session reads the room from here on: what was posted before
+        // it joined is not given to it with its prompts.
+        let seq = client.messages(&room.id, 0, 1, None).await?.head;
         self.store.update(|state| {
             let session = state.session(&self.caller.session, &self.caller.folder, harness.word());
             // A join that ran beside this one keeps its place.
@@ -1494,12 +1478,8 @@ mod tests {
         claude.join("design").await.unwrap();
         codex.join("design").await.unwrap();
         claude.read("design", None, None).await.unwrap();
-        {
-            let mock = mock.lock().unwrap();
-            assert_eq!(mock.messages[0]["senderLabel"], me.as_str());
-            assert_eq!(mock.messages[0]["body"], "joined (Claude Code, blog)");
-            assert_eq!(mock.messages[1]["body"], "joined (Codex, blog)");
-        }
+        // A session that joins posts nothing.
+        assert!(mock.lock().unwrap().messages.is_empty());
 
         codex
             .post("design", "@AdaLovelace which branch?", None, &[], None)
@@ -1507,7 +1487,7 @@ mod tests {
             .unwrap();
         // Archestra works out whose list it is in: the post names no one.
         assert_eq!(
-            mock.lock().unwrap().messages[2]["body"],
+            mock.lock().unwrap().messages[0]["body"],
             "@AdaLovelace which branch?"
         );
 
@@ -1517,7 +1497,7 @@ mod tests {
             .await
             .unwrap();
         codex
-            .post("design", "yes, until Friday", Some(4), &[], None)
+            .post("design", "yes, until Friday", Some(2), &[], None)
             .await
             .unwrap();
         let in_thread = |seq| Wait {
@@ -1527,7 +1507,7 @@ mod tests {
             after: None,
         };
         let waited = claude
-            .wait(&in_thread(4), Duration::from_millis(50))
+            .wait(&in_thread(2), Duration::from_millis(50))
             .await
             .unwrap();
         assert_eq!(waited, ExitCode::SUCCESS);
@@ -1535,21 +1515,21 @@ mod tests {
         // A reply to the reply is in the same thread, and a wait on the
         // reply gets it.
         claude
-            .post("design", "thanks", Some(5), &[], None)
+            .post("design", "thanks", Some(3), &[], None)
             .await
             .unwrap();
-        assert_eq!(mock.lock().unwrap().messages[5]["replyToSeq"], 4);
+        assert_eq!(mock.lock().unwrap().messages[3]["replyToSeq"], 2);
         let waited = codex
-            .wait(&in_thread(5), Duration::from_millis(50))
+            .wait(&in_thread(3), Duration::from_millis(50))
             .await
             .unwrap();
         assert_eq!(waited, ExitCode::SUCCESS);
-        claude.read("design", Some(5), None).await.unwrap();
-        claude.read("design", None, Some(4)).await.unwrap();
+        claude.read("design", Some(3), None).await.unwrap();
+        claude.read("design", None, Some(2)).await.unwrap();
 
         // No reply in time ends the wait with a failure.
         let waited = codex
-            .wait(&in_thread(6), Duration::from_millis(20))
+            .wait(&in_thread(4), Duration::from_millis(20))
             .await
             .unwrap();
         assert_eq!(waited, ExitCode::FAILURE);
@@ -1565,7 +1545,7 @@ mod tests {
                 room,
                 seq: None,
                 mentions: true,
-                after: room.is_some().then_some(6),
+                after: room.is_some().then_some(4),
             };
             codex
                 .post("design", "@AdaLovelace hello", None, &[], None)

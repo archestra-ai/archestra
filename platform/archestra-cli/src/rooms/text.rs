@@ -21,15 +21,6 @@ impl Harness {
         }
     }
 
-    /// The name as people read it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Antigravity => "Antigravity",
-        }
-    }
-
     pub fn from_word(word: &str) -> Self {
         match word {
             "codex" => Self::Codex,

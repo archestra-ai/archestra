@@ -662,7 +662,8 @@ impl State {
         let result = recording
             .dispatch_in_family(input, root.clone(), key, &family)
             .await
-            .map(|response| missing_facts.naming(response, &consults));
+            .map(|response| missing_facts.naming(response, &consults))
+            .map_err(|failure| missing_facts.naming_failure(failure, &consults));
         consults::store(&sql, attribution, &consults);
         if result.is_ok() && labels::log_moved(began, lease::log_end(&sql, &root).ok()) {
             self.record_label(&sql, observation);

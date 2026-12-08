@@ -58,23 +58,44 @@ impl MissingFacts {
     /// `response` with the noted missing fact and the consults that gave no answer, for
     /// the host to log. Never stored: it is added after every receipt is written.
     pub(crate) fn naming(&self, mut response: Value, consults: &ConsultBuffer) -> Value {
+        if let (Some(named), Some(fields)) = (self.take(consults), response.as_object_mut()) {
+            fields.insert("missing_fact".into(), named);
+        }
+        response
+    }
+
+    /// `failure` with the noted missing fact in its `details`. The runtime decided it
+    /// before the dispatch failed, and a retry answers from the stored decision
+    /// without deciding it again, so this is the one place the host can learn of it.
+    pub(crate) fn naming_failure(
+        &self,
+        failure: napi::Error,
+        consults: &ConsultBuffer,
+    ) -> napi::Error {
+        let Some(named) = self.take(consults) else {
+            return failure;
+        };
+        match serde_json::from_str::<Value>(&failure.reason) {
+            Ok(Value::Object(mut body)) => {
+                body.insert("details".into(), json!({ "missing_fact": named }));
+                napi::Error::new(failure.status, Value::Object(body).to_string())
+            }
+            _ => failure,
+        }
+    }
+
+    fn take(&self, consults: &ConsultBuffer) -> Option<Value> {
         let noted = self
             .noted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let (Some(noted), Some(fields)) = (noted, response.as_object_mut()) {
-            fields.insert(
-                "missing_fact".into(),
-                json!({
-                    "refused": noted.refused,
-                    "tool": noted.tool,
-                    "retry": noted.retry,
-                    "unobtained": consults.unobtained(),
-                }),
-            );
-        }
-        response
+            .take()?;
+        Some(json!({
+            "refused": noted.refused,
+            "tool": noted.tool,
+            "retry": noted.retry,
+            "unobtained": consults.unobtained(),
+        }))
     }
 }
 
@@ -118,6 +139,31 @@ mod tests {
             facts.naming(response.clone(), &consults),
             response,
             "a note names one response"
+        );
+    }
+
+    #[test]
+    fn a_failed_dispatch_still_names_its_fresh_missing_fact() {
+        let consults = ConsultBuffer::default();
+        let facts = MissingFacts::default();
+        let failure = || crate::errors::storage("the processed result was not written");
+        let body = |error: &napi::Error| serde_json::from_str::<Value>(&error.reason).unwrap();
+        assert_eq!(
+            body(&facts.naming_failure(failure(), &consults)),
+            body(&failure()),
+            "a failure that decided no missing fact names none"
+        );
+
+        let missing = HookDecision::Block {
+            reason: "no answer".into(),
+            outcomes: Some(Outcomes::MissingFact(RetryHint::Later)),
+        };
+        facts.note(Refused::Remedy, None, missing_fact_retry(&missing));
+        let named = body(&facts.naming_failure(failure(), &consults));
+        assert_eq!(named["code"], "storage");
+        assert_eq!(
+            named["details"]["missing_fact"],
+            json!({ "refused": "remedy", "tool": null, "retry": "later", "unobtained": [] })
         );
     }
 }

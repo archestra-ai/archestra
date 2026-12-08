@@ -48,7 +48,7 @@ export type RefusalAction =
  * replays: what it refused, and the consults that gave no answer. For the
  * host's logs, never the model.
  */
-const MissingFactSchema = z.object({
+export const MissingFactSchema = z.object({
   refused: z.enum(["call", "result", "return", "remedy", "other"]),
   tool: z.string().nullable(),
   retry: RetryHintSchema,

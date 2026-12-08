@@ -1793,6 +1793,46 @@ describe("APPA feature boundary", () => {
     ]);
   });
 
+  test("a missing fact decided by a dispatch that then failed is still logged", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const missingFact = {
+      refused: "remedy",
+      tool: null,
+      retry: "later",
+      unobtained: [
+        { role: "annotator", external: "scan", class: "timeout", status: null },
+      ],
+    };
+    // As the loader recovers a binding failure: the processed result was not
+    // written after the runtime decided, and a retry answers from the receipt.
+    const failure = Object.assign(new Error("result write failed"), {
+      code: "storage",
+      details: { missing_fact: missingFact },
+    });
+    native.executeRemedyByOffer.mockRejectedValueOnce(failure);
+
+    await expect(
+      executeRemedyByOffer({
+        presenter: "attended",
+        organizationId,
+        sessionId: "session",
+        toolCallId: "client-remedy",
+        originalArguments: '{"offer_id":"offer-1"}',
+        args: { offer_id: "offer-1" },
+      }),
+    ).rejects.toThrow();
+
+    expect(missingFactLogs(warn)).toEqual([
+      {
+        organizationId,
+        sessionId: "session",
+        hook: "remedy",
+        toolCallId: "client-remedy",
+        ...missingFact,
+      },
+    ]);
+  });
+
   const denial = { decision: "deny_call", feedback: "[appa] Blocked" };
   test.each([
     { ...denial, outcomes: ["missing_fact"], deciding: "missing_fact" },

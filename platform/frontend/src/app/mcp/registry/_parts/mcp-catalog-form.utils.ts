@@ -753,9 +753,12 @@ export function transformExternalCatalogToFormValues(
                 ]
                   .filter(Boolean)
                   .join(": "),
-                default: Array.isArray(userConfigEntry.default)
-                  ? undefined
-                  : userConfigEntry.default,
+                // A secret has no default.
+                default:
+                  userConfigEntry.sensitive ||
+                  Array.isArray(userConfigEntry.default)
+                    ? undefined
+                    : userConfigEntry.default,
                 mounted: (
                   userConfigEntry as typeof userConfigEntry & {
                     mounted?: boolean;
@@ -789,7 +792,10 @@ export function transformExternalCatalogToFormValues(
             description: [config.title, config.description]
               .filter(Boolean)
               .join(": "),
-            default: Array.isArray(config.default) ? undefined : config.default,
+            default:
+              config.sensitive || Array.isArray(config.default)
+                ? undefined
+                : config.default,
             mounted: (config as typeof config & { mounted?: boolean }).mounted,
           }))
       : [];

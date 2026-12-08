@@ -122,6 +122,12 @@ export async function extractLocalConfigSecrets(params: {
   let rotated = recovering;
 
   for (const envVar of localConfig?.environment ?? []) {
+    if (envVar.type === "secret") {
+      // A secret has no default, and one each installer enters keeps no
+      // value here: either would be stored in plain text on the entry.
+      delete envVar.default;
+      if (envVar.promptOnInstallation) delete envVar.value;
+    }
     if (envVar.credentialId) {
       delete envVar.value;
       continue;

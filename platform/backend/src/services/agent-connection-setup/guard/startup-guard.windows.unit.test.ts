@@ -7,6 +7,10 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import {
+  createServer as createHttpServer,
+  type Server as HttpServer,
+} from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +21,7 @@ import {
   STARTUP_GUARD_INSTALL,
 } from "@archestra/shared/consts";
 import { afterEach, describe, expect, test } from "vitest";
+import { renderTerminalScreen } from "@/test/terminal-screen";
 import {
   CLAUDE_CODE_GUARD_CLIENT,
   CODEX_GUARD_CLIENT,
@@ -850,7 +855,7 @@ answered = 0
 pid, master = os.forkpty()
 if pid == 0:
     os.execvp("pwsh", ["pwsh", "-NoLogo", "-NoProfile", "-File", guard])
-fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 82, 0, 0))
+fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", int(sys.argv[4]), 82, 0, 0))
 if keys:
     os.write(master, keys.encode())
 out = b""
@@ -884,7 +889,16 @@ describe.skipIf(!powershellAvailable)(
   "PowerShell outage panel (requires pwsh)",
   () => {
     const roots: string[] = [];
+    const servers: HttpServer[] = [];
     afterEach(async () => {
+      await Promise.all(
+        servers
+          .splice(0)
+          .map(
+            (server) =>
+              new Promise<void>((resolve) => server.close(() => resolve())),
+          ),
+      );
       await Promise.all(
         roots
           .splice(0)
@@ -905,6 +919,10 @@ describe.skipIf(!powershellAvailable)(
       steps?: [string, string][];
       /** Keep the retry wait, with the panel from its first second. */
       retries?: boolean;
+      /** The terminal's height (24 when unset). */
+      rows?: number;
+      /** Answer every health request with this body instead of refusing it. */
+      healthBody?: string;
     }) {
       const root = await mkdtemp(path.join(tmpdir(), "archestra-outage-ps-"));
       roots.push(root);
@@ -917,7 +935,22 @@ describe.skipIf(!powershellAvailable)(
       await mkdir(bin);
       await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n");
       await chmod(path.join(bin, "claude"), 0o755);
-      const origin = `http://127.0.0.1:${await closedPort()}`;
+      let origin = `http://127.0.0.1:${await closedPort()}`;
+      if (params.healthBody !== undefined) {
+        const body = params.healthBody;
+        const server = createHttpServer((_req, res) => {
+          res.setHeader("Content-Type", "application/json");
+          res.end(body);
+        });
+        await new Promise<void>((resolve) =>
+          server.listen(0, "127.0.0.1", resolve),
+        );
+        servers.push(server);
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw new Error("missing port");
+        origin = `http://127.0.0.1:${address.port}`;
+      }
       await writeFile(
         settingsFile,
         JSON.stringify({
@@ -943,7 +976,14 @@ describe.skipIf(!powershellAvailable)(
       ];
       const { stdout } = await execFileAsync(
         "python3",
-        ["-c", OUTAGE_PTY_DRIVER, guard, params.keys, JSON.stringify(steps)],
+        [
+          "-c",
+          OUTAGE_PTY_DRIVER,
+          guard,
+          params.keys,
+          JSON.stringify(steps),
+          String(params.rows ?? 24),
+        ],
         {
           env: {
             ...process.env,
@@ -1029,6 +1069,45 @@ describe.skipIf(!powershellAvailable)(
       expect(output).not.toContain("Disconnected");
       expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("vk-secret");
       expect(await readFile(guard, "utf8")).toContain("Show-ArchOutagePanel");
+    }, 60_000);
+
+    // In a terminal shorter than the rows plus the whole panel, the panel's
+    // lines used to land on each other, and the hint covered the Enter line.
+    test("in an 8-row terminal the outage panel shows its Enter line and no key column", async () => {
+      const { output } = await runOutage({
+        keys: "",
+        retries: true,
+        rows: 8,
+        steps: [["use the Connect page.", " "]],
+      });
+      const hintAt = output.indexOf("use the Connect page.");
+      const screen = renderTerminalScreen(
+        output.slice(0, output.indexOf("\x1b8", hintAt) + 2),
+        8,
+      ).join("\n");
+      expect(screen).toContain("[Enter]  Disconnect and start Claude Code");
+      expect(screen).toContain("Skills marketplace (acme-skills)");
+      expect(screen).toContain("Archestra is unreachable at");
+      expect(screen).not.toContain("[D]");
+    }, 60_000);
+
+    // The gateway is down and model routing is up: the rows end in the prompt
+    // for what is down. [D] pressed while they land still asks first.
+    test("[D] while the rows land, with a resource down, asks first; Enter disconnects the whole client", async () => {
+      const { output, guard, settings } = await runOutage({
+        keys: "",
+        healthBody: '{"mcp":"down","llm":"ok"}',
+        steps: [
+          ["✓", "d"],
+          ["Disconnect Claude Code from Archestra?", "\r"],
+        ],
+      });
+      expect(output).not.toContain("(Y/n)");
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(settings.env.ANTHROPIC_BASE_URL).toBeUndefined();
+      await expect(readFile(guard, "utf8")).rejects.toThrow();
     }, 60_000);
   },
 );

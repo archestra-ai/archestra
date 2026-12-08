@@ -1191,8 +1191,15 @@ drop_typed_ahead() {
   if stty -icanon min 0 time 0 </dev/tty 2>/dev/null; then
     dd bs=4096 count=1 </dev/tty >/dev/null 2>&1 || true
   fi
-  stty "$drop_tty" </dev/tty 2>/dev/null || true
+  restore_tty "$drop_tty"
   return 0
+}
+# Put the terminal back as stty -g saved it. Some stty builds (uutils, the
+# default on newer Ubuntu) print a -g string they cannot read back: line mode
+# then comes back by name, as the launch check runs in it. Without that, the
+# client and the shell after it would start with line editing off.
+restore_tty() {
+  stty "$1" </dev/tty 2>/dev/null || stty icanon min 1 time 0 </dev/tty 2>/dev/null || true
 }
 # An arrow or function key sends Esc and more bytes in one go (Esc [ D for
 # Left); a lone Esc is just Esc. Call it after reading an Esc: it takes the
@@ -1217,26 +1224,46 @@ escape_sequence_read() {
       done
       ;;
   esac
-  stty "$esc_tty" </dev/tty 2>/dev/null || true
+  restore_tty "$esc_tty"
   [ "$esc_seq" = "1" ]
 }
 outage_panel_line() { # $1 text, already colored
   OUTAGE_PANEL_LINES=$((OUTAGE_PANEL_LINES + 1))
   printf '\\033[s\\033[%dB\\r\\033[2K%s\\033[u' "$((OUTAGE_PANEL_DIST + OUTAGE_PANEL_LINES))" "$1"
 }
+# The panel's lines must fit under the rows. In a terminal shorter than the
+# rows plus the whole panel, the move back up stops at the top row and the
+# lines land on each other. A short terminal therefore gets fewer lines: the
+# least needed go first, and the Enter line always shows.
+OUTAGE_PANEL_ROOM=$OUTAGE_PANEL_MAX_LINES
+panel_fits() { [ "$OUTAGE_PANEL_ROOM" -ge "$1" ]; } # $1 lines the panel needs
 open_panel() { # $1 rows between the cursor and the line under the block
   OUTAGE_PANEL_DIST=$1
   OUTAGE_PANEL_LINES=0
-  outage_room=$(($1 + OUTAGE_PANEL_MAX_LINES))
+  OUTAGE_PANEL_ROOM=$OUTAGE_PANEL_MAX_LINES
+  outage_size=$(stty size </dev/tty 2>/dev/null) || outage_size=''
+  outage_height=\${outage_size%% *}
+  case "$outage_height" in ''|*[!0-9]*) outage_height=0 ;; esac
+  if [ "$outage_height" -gt 0 ] && [ $((outage_height - 1 - $1)) -lt "$OUTAGE_PANEL_ROOM" ]; then
+    OUTAGE_PANEL_ROOM=$((outage_height - 1 - $1))
+    [ "$OUTAGE_PANEL_ROOM" -lt 1 ] && OUTAGE_PANEL_ROOM=1
+  fi
+  outage_room=$(($1 + OUTAGE_PANEL_ROOM))
   outage_i=0
   while [ "$outage_i" -lt "$outage_room" ]; do printf '\\n'; outage_i=$((outage_i + 1)); done
   printf '\\033[%dA\\r' "$outage_room"
+  # the panel takes the key column's place; a short one would leave part of it
+  clear_launch_keys "$1"
 }
 # The key that disconnects: shared by the outage panel and the [D]
-# confirmation, and the same for every client.
+# confirmation, and the same for every client. $1 is the room the panel
+# needs to show the hint under it as well.
 panel_disconnect_keys() {
   outage_panel_line "  \${C_ACCENT}[Enter]$C_RESET  Disconnect and start ${client.label}"
-  outage_panel_line "           \${C_DIM}To connect again later, use the Connect page.$C_RESET"
+  if panel_fits "$1"; then
+    outage_panel_line "           \${C_DIM}To connect again later, use the Connect page.$C_RESET"
+  fi
+  return 0
 }
 draw_outage_panel() { # $1 rows between the cursor and the line under the block
   if [ "$OUTAGE_PANEL_SEEN" = "0" ]; then
@@ -1245,14 +1272,16 @@ draw_outage_panel() { # $1 rows between the cursor and the line under the block
   fi
   open_panel "$1"
   OUTAGE_PANEL_SHOWN=1
-  outage_panel_line "  $C_LOGO$OUTAGE_TITLE$C_RESET"
-  if [ "$OUTAGE_PROXY" = "1" ]; then
+  if panel_fits 2; then outage_panel_line "  $C_LOGO$OUTAGE_TITLE$C_RESET"; fi
+  if ! panel_fits 4; then
+    :
+  elif [ "$OUTAGE_PROXY" = "1" ]; then
     outage_panel_line "  ${client.label} cannot answer until $APP_NAME is reachable again."
   else
     outage_panel_line "  ${client.label} cannot use its $APP_NAME tools for now."
   fi
-  outage_panel_line ''
-  panel_disconnect_keys
+  if panel_fits 5; then outage_panel_line ''; fi
+  panel_disconnect_keys 3
   return 0
 }
 clear_outage_panel() {
@@ -1330,10 +1359,10 @@ confirm_disconnect() {
   CONFIRM_RESULT=done
   drop_typed_ahead
   open_panel "$1"
-  outage_panel_line "  \${C_LOGO}Disconnect ${client.label} from $APP_NAME?$C_RESET"
-  outage_panel_line ''
-  panel_disconnect_keys
-  outage_panel_line "  \${C_ACCENT}[Esc]$C_RESET    Back"
+  if panel_fits 3; then outage_panel_line "  \${C_LOGO}Disconnect ${client.label} from $APP_NAME?$C_RESET"; fi
+  if panel_fits 5; then outage_panel_line ''; fi
+  panel_disconnect_keys 4
+  if panel_fits 2; then outage_panel_line "  \${C_ACCENT}[Esc]$C_RESET    Back"; fi
   while :; do
     # Enter reads as an empty key. A read that fails (the terminal went
     # away) must not look like one: it leaves, with nothing removed.
@@ -1601,7 +1630,16 @@ if [ "$SKIP_NOW" = "1" ]; then
 fi
 if [ "$DOWN_COUNT" -gt 0 ]; then
   clear_launch_keys
-  if [ "$HEALTH_STATE" = "down" ] || [ -z "$HEALTH_URL" ]; then
+  # A [D] pressed while the rows ran asks first, as on a healthy launch. Esc
+  # there comes back to the prompt for what is down.
+  CONFIRM_RESULT=back
+  if [ "$DISCONNECT_ASKED" = "1" ]; then
+    DISCONNECT_ASKED=0
+    confirm_disconnect 0
+  fi
+  if [ "$CONFIRM_RESULT" != "back" ]; then
+    :
+  elif [ "$HEALTH_STATE" = "down" ] || [ -z "$HEALTH_URL" ]; then
     prompt_outage
   else
     prompt_down_all

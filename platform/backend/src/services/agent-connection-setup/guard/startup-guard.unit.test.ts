@@ -19,6 +19,7 @@ import {
   STARTUP_GUARD_INSTALL,
 } from "@archestra/shared/consts";
 import { describe, expect, test } from "vitest";
+import { renderTerminalScreen } from "@/test/terminal-screen";
 import type { SetupScriptContext } from "../index";
 import {
   CLAUDE_CODE_GUARD_CLIENT,
@@ -246,15 +247,19 @@ const CONFIRM_TITLE = "Disconnect Claude Code from Archestra?";
 const KEY_COLUMN_LINE = "Skip this check";
 // No `import pty`: the driver is saved as pty.py, and would import itself and
 // play the whole scenario twice.
-const PTY_DRIVER = `import json, os, select, sys, time
+const PTY_DRIVER = `import fcntl, json, os, select, struct, sys, termios, time
 guard = sys.argv[1]
 keys = sys.argv[2]
 steps = [(marker.encode(), typed) for marker, typed in json.loads(sys.argv[3])]
 strict = sys.argv[4] == "1"
+rows = int(sys.argv[5])
 seen = 0
 pid, master = os.forkpty()
 if pid == 0:
     os.execvp("bash", ["bash", guard])
+# 0 leaves the size unset, which the launch check reads as unknown
+if rows:
+    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, 100, 0, 0))
 if keys:
     os.write(master, keys.encode())
 out = b""
@@ -296,6 +301,8 @@ async function runGuardInteractive(params: {
   keysAtOutagePanel?: string;
   /** Screens to answer in order: [text on that screen, keys typed at it]. */
   steps?: [string, string][];
+  /** The terminal's height; unset, the launch check does not know it. */
+  rows?: number;
 }): Promise<{ output: string; guardHome: GuardHome }> {
   const guardHome = await makeGuardHome(params);
   return { output: await runPtyDriver(guardHome, params), guardHome };
@@ -308,6 +315,7 @@ async function runPtyDriver(
     keys: string;
     keysAtOutagePanel?: string;
     steps?: [string, string][];
+    rows?: number;
   },
 ): Promise<string> {
   const driver = path.join(guardHome.dir, "pty.py");
@@ -325,6 +333,7 @@ async function runPtyDriver(
       params.keys,
       JSON.stringify(steps),
       params.steps ? "1" : "0",
+      String(params.rows ?? 0),
     ],
     { env: guardHome.env, timeout: 60_000 },
   );
@@ -1383,7 +1392,123 @@ describe("renderStartupGuardScript", () => {
       );
       expect(existsSync(guardHome.guardFile)).toBe(false);
     });
+
+    // The gateway is down and model routing is up: the rows end in the prompt
+    // for what is down. [D] is pressed once the first row has landed, so the
+    // health request has answered and only the rows can take it.
+    const PARTIAL_OUTAGE_BODY = '{"mcp":"down","llm":"ok"}';
+
+    test("[D] while the rows land, with a resource down, still asks first; Enter disconnects the whole client", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        curlBody: PARTIAL_OUTAGE_BODY,
+        keys: "",
+        steps: [
+          ["✓", "d"],
+          [CONFIRM_TITLE, "\r"],
+        ],
+      });
+      expect(output).not.toContain("(Y/n)");
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(existsSync(guardHome.guardFile)).toBe(false);
+    });
+
+    test("[D] while the rows land, with a resource down, then Esc: back to the prompt for what is down", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        curlBody: PARTIAL_OUTAGE_BODY,
+        keys: "",
+        steps: [
+          ["✓", "d"],
+          [CONFIRM_TITLE, "\x1b"],
+          ["(Y/n)", "n"],
+        ],
+      });
+      expect(output.lastIndexOf("(Y/n)")).toBeGreaterThan(
+        output.lastIndexOf(CONFIRM_TITLE),
+      );
+      expect(output).not.toContain("fully disconnected");
+      expect(existsSync(guardHome.guardFile)).toBe(true);
+    });
   });
+
+  // Some stty builds (uutils, the default on newer Ubuntu) print a -g string
+  // they cannot read back. Dropping typed-ahead keys turns line mode off for a
+  // moment; it must come back, or the client starts with line editing off.
+  test("a stty that cannot read back its own -g string still gets line mode back before the client starts", async () => {
+    const guardHome = await makeGuardHome({
+      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT).replace(
+        "RETRY_TOTAL_SECONDS=15",
+        "RETRY_TOTAL_SECONDS=0",
+      ),
+      curlExitCode: 7,
+    });
+    const { stdout: realStty } = await execFileAsync("sh", [
+      "-c",
+      "command -v stty",
+    ]);
+    const bin = path.join(guardHome.dir, "bin");
+    await writeFile(
+      path.join(bin, "stty"),
+      `#!/bin/sh\ncase "$1" in *:*) exit 1 ;; esac\nexec ${realStty.trim()} "$@"\n`,
+      { mode: 0o755 },
+    );
+    // The shell wrapper starts the client once the launch check is done: read
+    // the terminal's mode at that point.
+    const launch = path.join(guardHome.dir, "launch.sh");
+    await writeFile(
+      launch,
+      `bash ${JSON.stringify(guardHome.guardFile)}\n${realStty.trim()} -a </dev/tty | tr ' ;' '\\n\\n' | grep -x -e icanon -e -icanon >> "$HOME/tty-mode.log"\n`,
+    );
+    await runPtyDriver(
+      { ...guardHome, guardFile: launch },
+      { keys: "", steps: [[OUTAGE_PANEL_ENTER_LINE, " "]] },
+    );
+    expect(
+      (
+        await readFile(path.join(guardHome.home, "tty-mode.log"), "utf8")
+      ).trim(),
+    ).toBe("icanon");
+  });
+
+  // The panel's lines are placed under the rows. In a terminal shorter than
+  // the rows plus the whole panel they used to land on each other, and the
+  // hint covered the Enter line. A short terminal gets fewer lines instead.
+  test.each([8, 6])(
+    "in a %i-row terminal the outage panel shows its Enter line and no key column",
+    async (rows) => {
+      const { output } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT)
+          .replace("RETRY_TOTAL_SECONDS=15", "RETRY_TOTAL_SECONDS=4")
+          .replace("NOTICE_AFTER_SECONDS=3", "NOTICE_AFTER_SECONDS=1"),
+        curlExitCode: 7,
+        keys: "",
+        rows,
+        steps: [["Failed to connect to Archestra", " "]],
+      });
+      // the screen once the first panel is fully drawn, during the retries
+      const landed = output.indexOf("Failed to connect to Archestra");
+      const enterAt = output.indexOf(OUTAGE_PANEL_ENTER_LINE);
+      const hintAt = output.indexOf("use the Connect page.", enterAt);
+      const lastLine = hintAt >= 0 && hintAt < landed ? hintAt : enterAt;
+      expect(enterAt).toBeGreaterThan(-1);
+      const screen = renderTerminalScreen(
+        output.slice(0, output.indexOf("\x1b[u", lastLine) + 3),
+        rows,
+      );
+      expect(screen.join("\n")).toContain(
+        "[Enter]  Disconnect and start Claude Code",
+      );
+      // the rows above the panel stay where they were, and so does its title
+      expect(screen.join("\n")).toContain("Skills marketplace (acme-skills)");
+      expect(screen.join("\n")).toContain("Archestra is unreachable at");
+      expect(screen.join("\n")).not.toContain("[D]");
+    },
+  );
 });
 
 describe("copilot guard repair of Copilot's provider variables", () => {

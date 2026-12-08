@@ -856,19 +856,36 @@ function Clear-ArchTypedAhead {
   $Script:PendingKey = $null
   try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch { }
 }
+# The panel's lines must fit under the rows. In a terminal shorter than the
+# rows plus the whole panel, the move back up stops at the top row and the
+# lines land on each other. A short terminal therefore gets fewer lines: the
+# least needed go first, and the Enter line always shows.
+$Script:OutagePanelRoom = $OutagePanelMaxLines
 function Open-ArchPanel([int]$Dist) {
   $Script:OutagePanelDist = $Dist
   $Script:OutagePanelLines = 0
-  $room = $Dist + $OutagePanelMaxLines
+  $Script:OutagePanelRoom = $OutagePanelMaxLines
+  $height = 0
+  try { $height = [Console]::WindowHeight } catch { }
+  if ($height -gt 0 -and ($height - 1 - $Dist) -lt $Script:OutagePanelRoom) {
+    $Script:OutagePanelRoom = [Math]::Max(1, $height - 1 - $Dist)
+  }
+  $room = $Dist + $Script:OutagePanelRoom
   for ($i = 0; $i -lt $room; $i++) { Write-Host '' }
   if ($UseVt) { Write-Host -NoNewline ("$Esc[" + $room + "A\`r") }
   else { try { [Console]::SetCursorPosition(0, [Console]::CursorTop - $room) } catch { } }
+  # The panel takes the key column's place; a short one would leave part of it.
+  Write-ArchOutagePanelLine @(); Write-ArchOutagePanelLine @()
+  $Script:OutagePanelLines = 0
 }
 # The key that disconnects: shared by the outage panel and the [D]
-# confirmation, and the same for every client.
-function Write-ArchPanelDisconnectKeys {
+# confirmation, and the same for every client. $HintRoom is the room the
+# panel needs to show the hint under it as well.
+function Write-ArchPanelDisconnectKeys([int]$HintRoom) {
   Write-ArchOutagePanelLine @(@('  [Enter]', 'Magenta'), @('  Disconnect and start ${client.label}', ''))
-  Write-ArchOutagePanelLine @(, @('           To connect again later, use the Connect page.', 'DarkGray'))
+  if ($Script:OutagePanelRoom -ge $HintRoom) {
+    Write-ArchOutagePanelLine @(, @('           To connect again later, use the Connect page.', 'DarkGray'))
+  }
 }
 function Show-ArchOutagePanel([int]$Dist) {
   if (-not $Script:OutagePanelSeen) {
@@ -877,14 +894,15 @@ function Show-ArchOutagePanel([int]$Dist) {
   }
   Open-ArchPanel $Dist
   $Script:OutagePanelShown = $true
-  Write-ArchOutagePanelLine @(, @(('  ' + $OutageTitle), 'White'))
-  if ($Script:OutageProxy) {
+  if ($Script:OutagePanelRoom -ge 2) { Write-ArchOutagePanelLine @(, @(('  ' + $OutageTitle), 'White')) }
+  if ($Script:OutagePanelRoom -lt 4) { }
+  elseif ($Script:OutageProxy) {
     Write-ArchOutagePanelLine @(, @(('  ${client.label} cannot answer until ' + $AppName + ' is reachable again.'), ''))
   } else {
     Write-ArchOutagePanelLine @(, @(('  ${client.label} cannot use its ' + $AppName + ' tools for now.'), ''))
   }
-  Write-ArchOutagePanelLine @()
-  Write-ArchPanelDisconnectKeys
+  if ($Script:OutagePanelRoom -ge 5) { Write-ArchOutagePanelLine @() }
+  Write-ArchPanelDisconnectKeys 3
 }
 function Clear-ArchOutagePanel {
   $Script:OutagePanelShown = $false
@@ -965,10 +983,10 @@ function Confirm-ArchDisconnect([int]$Dist, [int]$Up) {
   $Script:ConfirmResult = 'done'
   Clear-ArchTypedAhead
   Open-ArchPanel $Dist
-  Write-ArchOutagePanelLine @(, @(('  Disconnect ${client.label} from ' + $AppName + '?'), 'White'))
-  Write-ArchOutagePanelLine @()
-  Write-ArchPanelDisconnectKeys
-  Write-ArchOutagePanelLine @(@('  [Esc]', 'Magenta'), @('    Back', ''))
+  if ($Script:OutagePanelRoom -ge 3) { Write-ArchOutagePanelLine @(, @(('  Disconnect ${client.label} from ' + $AppName + '?'), 'White')) }
+  if ($Script:OutagePanelRoom -ge 5) { Write-ArchOutagePanelLine @() }
+  Write-ArchPanelDisconnectKeys 4
+  if ($Script:OutagePanelRoom -ge 2) { Write-ArchOutagePanelLine @(@('  [Esc]', 'Magenta'), @('    Back', '')) }
   $choice = ''
   while (-not $choice) {
     $k = $null
@@ -1216,7 +1234,15 @@ foreach ($r in $ArchCheckRemotes) {
 if ($Script:SkipNow) { Exit-ArchGuard; return }
 if ($DownRemotes.Count -gt 0) {
   if ($UseVt) { Clear-ArchLaunchKeys }
-  if ($Script:HealthState -eq 'down' -or -not $HealthUrl) { Show-ArchOutagePrompt $DownRemotes }
+  # A [D] pressed while the rows ran asks first, as on a healthy launch. Esc
+  # there comes back to the prompt for what is down.
+  $Script:ConfirmResult = 'back'
+  if ($Script:DisconnectAsked) {
+    $Script:DisconnectAsked = $false
+    Confirm-ArchDisconnect 0 $ActiveRemotes.Count
+  }
+  if ($Script:ConfirmResult -ne 'back') { }
+  elseif ($Script:HealthState -eq 'down' -or -not $HealthUrl) { Show-ArchOutagePrompt $DownRemotes }
   else { Show-ArchDownSummaryPrompt $DownRemotes }
 } else {
   # also answers a [D] harvested between frames

@@ -637,7 +637,34 @@ describe("protected runtime protocol", () => {
     });
 
     expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
-      "The runtime launch returned no verifiable handle.",
+      "No run was recorded for this launch, so there is no run ID to check. Start the run again.",
+    );
+  });
+
+  test("tells the model a delegated agent ended without a result", async ({
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const { plugin, context } = await releasedLaunch(
+      org.id,
+      undefined,
+      "Agent",
+    );
+
+    const outcome = await plugin.onToolResults({
+      ...context,
+      toolResults: [
+        {
+          id: "runtime-call",
+          name: "agent__research",
+          content: "The AI provider is experiencing issues.",
+          isError: true,
+        },
+      ],
+    });
+
+    expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
+      "The agent ended without a result. It failed, was stopped, or gave no final answer that could be returned, so none of its output is available. Delegate the task again to retry.",
     );
   });
 

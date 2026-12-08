@@ -161,6 +161,7 @@ import type {
   McpServer,
   McpToolAssignment,
   ResourceVisibilityScope,
+  SelectSecret,
   ToolOwner,
 } from "@/types";
 import { agentOwner } from "@/types";
@@ -2583,6 +2584,7 @@ class McpClient {
     encryptedChatContent,
     startedAt,
     serverLookup,
+    prefetchedSecrets,
   }: {
     targetMcpServerId: string;
     toolCall: CommonToolCall;
@@ -2591,6 +2593,8 @@ class McpClient {
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
     serverLookup?: ListingServerLookup;
+    /** Secrets a listing already read together, by secret id. */
+    prefetchedSecrets?: ReadonlyMap<string, SelectSecret>;
   }): Promise<
     | {
         secrets: Record<string, unknown>;
@@ -2637,7 +2641,10 @@ class McpClient {
       this.secretsCache.delete(targetMcpServerId);
     }
 
-    const result = await this.fetchSecretsForLoadedMcpServer(mcpServer);
+    const result = await this.fetchSecretsForLoadedMcpServer(
+      mcpServer,
+      prefetchedSecrets,
+    );
 
     this.secretsCache.set(targetMcpServerId, {
       secrets: result.secrets,
@@ -2647,17 +2654,22 @@ class McpClient {
     return { ...result, oauthRefreshErrorRecorded };
   }
 
-  private async fetchSecretsForLoadedMcpServer(mcpServer: {
-    id: string;
-    secretId: string | null;
-  }): Promise<{
+  private async fetchSecretsForLoadedMcpServer(
+    mcpServer: {
+      id: string;
+      secretId: string | null;
+    },
+    prefetchedSecrets?: ReadonlyMap<string, SelectSecret>,
+  ): Promise<{
     secrets: Record<string, unknown>;
     secretId?: string;
     serverState: CachedServerState;
   }> {
     const serverState = this.toCachedServerState(mcpServer);
     if (mcpServer.secretId) {
-      const secret = await secretManager().getSecret(mcpServer.secretId);
+      const secret =
+        prefetchedSecrets?.get(mcpServer.secretId) ??
+        (await secretManager().getSecret(mcpServer.secretId));
       if (secret?.secret) {
         logger.info(
           {
@@ -2674,6 +2686,37 @@ class McpClient {
       }
     }
     return { secrets: {}, serverState };
+  }
+
+  /**
+   * Read in one query the secrets of the listed servers whose cached secrets
+   * are missing or stale, instead of one query per server. A secret missing
+   * here is read on its own by getSecretsForMcpServer, as before.
+   */
+  private async prefetchListingSecrets(
+    targets: ReadonlyArray<{ catalogId: string; targetMcpServerId: string }>,
+    serverLookup: ListingServerLookup,
+  ): Promise<ReadonlyMap<string, SelectSecret>> {
+    const secretIds = new Set<string>();
+    for (const { catalogId, targetMcpServerId } of targets) {
+      // Browser installations are owner-specific and resolved separately.
+      if (isPlaywrightCatalogItem(catalogId)) continue;
+      const secretId = serverLookup.byId.get(targetMcpServerId)?.secretId;
+      if (!secretId) continue;
+      if (this.secretsCache.get(targetMcpServerId)?.secretId === secretId)
+        continue;
+      secretIds.add(secretId);
+    }
+    if (secretIds.size < 2) return new Map();
+    try {
+      return await secretManager().getSecrets([...secretIds]);
+    } catch (error) {
+      logger.warn(
+        { error },
+        "getClientsForAgent: batched secret read failed, reading each server's secrets on its own",
+      );
+      return new Map();
+    }
   }
 
   // Determines the target MCP server ID for a local catalog item
@@ -6264,6 +6307,13 @@ class McpClient {
       pinnedServers,
     );
     const clients: PassiveMcpClient[] = [];
+    const targets: Array<{
+      catalogId: string;
+      tool: McpToolAssignment;
+      catalogItem: InternalMcpCatalog;
+      targetMcpServerId: string;
+      enterpriseTransportCredential: ResolvedEnterpriseTransportCredential | null;
+    }> = [];
 
     for (const [catalogId, tool] of toolsByCatalogId) {
       try {
@@ -6322,6 +6372,34 @@ class McpClient {
           continue;
         }
 
+        targets.push({
+          catalogId,
+          tool,
+          catalogItem,
+          targetMcpServerId,
+          enterpriseTransportCredential,
+        });
+      } catch (error) {
+        logger.warn(
+          { agentId, catalogId, error },
+          "getClientsForAgent: failed to connect to upstream server, skipping",
+        );
+      }
+    }
+
+    const prefetchedSecrets = await this.prefetchListingSecrets(
+      targets,
+      serverLookup,
+    );
+
+    for (const {
+      catalogId,
+      tool,
+      catalogItem,
+      targetMcpServerId,
+      enterpriseTransportCredential,
+    } of targets) {
+      try {
         const secretResult = await this.getSecretsForMcpServer({
           targetMcpServerId,
           toolCall: { id: "list-op", name: tool.toolName, arguments: {} },
@@ -6330,6 +6408,7 @@ class McpClient {
           serverLookup: isPlaywrightCatalogItem(catalogId)
             ? undefined
             : serverLookup,
+          prefetchedSecrets,
         });
         if ("error" in secretResult) continue;
 

@@ -9,6 +9,7 @@ import {
   type InstallerClientId,
 } from "@archestra/shared/connection-setup";
 import type { z } from "zod";
+import { mutationCaller } from "@/auth/mutation-caller";
 import {
   getPermissionsForUserContext,
   isGlobalAdmin,
@@ -623,6 +624,19 @@ export async function updateSecuritySettings(params: {
     throw new ApiError(
       403,
       "Only administrators can change the built-in browser setting",
+    );
+  }
+  // Clearing the label unlocks every object that carries it, so it takes more
+  // than the settings permission a non-admin role may hold: an administrator,
+  // or the service account that manages those objects as code.
+  if (
+    body.iacManagedLabel !== undefined &&
+    mutationCaller.current() !== "service_account" &&
+    !(await isGlobalAdmin(userId, organizationId))
+  ) {
+    throw new ApiError(
+      403,
+      "Only administrators can change the IaC-managed label",
     );
   }
   const organization =

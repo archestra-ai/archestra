@@ -31,6 +31,7 @@ import {
   topResourcePermissionPreset,
 } from "@archestra/shared";
 import { roleActionResourceFor } from "@archestra/shared/access-control";
+import { assertPermissionPolicyWritable } from "@/auth/iac-managed-lock";
 import type { RequestLookups } from "@/auth/request-lookups";
 import { SERVICE_ACCOUNT_USER_ID_PREFIX } from "@/auth/service-account-user-id";
 import { getPermissionsForUserContext } from "@/auth/utils";
@@ -819,6 +820,7 @@ export class ResourcePermissions {
       )
         throw new ApiError(400, "Personal MCP gateways cannot be shared");
     }
+    await assertPermissionPolicyWritable(params);
     const effective = await ResourcePermissions.getEffective(params);
     // A grants change can move an MCP server between personal and shared.
     // Sharing a personal server can put its name next to a shared server

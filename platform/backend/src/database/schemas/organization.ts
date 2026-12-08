@@ -1,6 +1,7 @@
 import type {
   ContextualRetrievalMode,
   KnowledgeConnectorOverrides,
+  IacManagedLabel,
   McpRuntimeTierSettings,
   MessagingChannelOverrides,
   ModelProviderOverrides,
@@ -599,6 +600,13 @@ const organizationsTable = pgTable("organization", {
   newAppsLockedByDefault: boolean("new_apps_locked_by_default")
     .notNull()
     .default(false),
+
+  /**
+   * Objects carrying this label can only be changed by service accounts
+   * (infrastructure as code such as Terraform or Crossplane); every other
+   * caller is refused. NULL = off.
+   */
+  iacManagedLabel: jsonb("iac_managed_label").$type<IacManagedLabel>(),
 
   /**
    * Legacy preset column (feature removed) — retained inert. Held a validation

@@ -28,6 +28,7 @@ import type { useProfilesPaginated } from "@/lib/agent.query";
 import { useFeature } from "@/lib/config/config.query";
 import { ACTION_LABEL, notYoursToChange } from "@/lib/design/resource-lexicon";
 import { useAgentRunBlock } from "@/lib/hooks/use-agent-run-block";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 
 type Agent = NonNullable<
@@ -70,7 +71,7 @@ type AgentActionsProps = {
 
 export function AgentActions({
   agent,
-  canModify,
+  canModify: canModifyByAccess,
   onEdit,
   onView,
   onDelete,
@@ -84,6 +85,12 @@ export function AgentActions({
   variant = "row",
 }: AgentActionsProps) {
   const admin = useIsGlobalAdmin();
+  // An agent managed as code changes only through that code, whatever the
+  // caller's grants; the reason replaces "not yours" on every refusal.
+  const lockedReason = useIacManagedLockReason(agent.labels);
+  const canModify = canModifyByAccess && !lockedReason;
+  const refusalReason =
+    lockedReason ?? notYoursToChange({ resource: "agent", scope: agent.scope });
   const isBuiltIn = Boolean(agent.builtIn);
   const isDeleted = Boolean(agent.deletedAt);
   const agentRuntimeEnabled = useFeature("agentRuntime") === true;
@@ -123,10 +130,7 @@ export function AgentActions({
             label: ACTION_LABEL.restore,
             permissions: deleteAction.permissions,
             disabled: !canModify,
-            disabledTooltip: notYoursToChange({
-              resource: "agent",
-              scope: agent.scope,
-            }),
+            disabledTooltip: refusalReason,
             onClick: () => onRestore(agent.id),
           },
         ]}
@@ -154,10 +158,7 @@ export function AgentActions({
           // renders every field disabled.
           permissions: editAction.permissions,
           disabled: !canModify && !isBuiltIn,
-          disabledTooltip: notYoursToChange({
-            resource: "agent",
-            scope: agent.scope,
-          }),
+          disabledTooltip: refusalReason,
           onClick: () => onEdit(agent),
           testId: `${E2eTestId.EditAgentButton}-${agent.name}`,
         }
@@ -255,7 +256,7 @@ export function AgentActions({
       disabled: isBuiltIn || !canModify,
       disabledTooltip: isBuiltIn
         ? "Built-in agents cannot be deleted"
-        : notYoursToChange({ resource: "agent", scope: agent.scope }),
+        : refusalReason,
       variant: "destructive",
       onClick: () => onDelete(agent.id),
       testId: `${E2eTestId.DeleteAgentButton}-${agent.name}`,

@@ -39,6 +39,7 @@ import {
   getServerOauthLifetimeSeconds,
   LONGEST_STANDING_ADMIN,
 } from "./_parts/auth-settings-form";
+import { IacManagedLabelSection } from "./_parts/iac-managed-label-section";
 import { OAuthTokenLifetimeSection } from "./_parts/oauth-token-lifetime-section";
 import { SessionLifetimeSection } from "./_parts/session-lifetime-section";
 
@@ -264,6 +265,8 @@ export default function AuthSettingsPage() {
               />
             }
           />
+
+          <IacManagedLabelSection />
 
           {/* Single save bar: every dirty auth field lands in one PATCH. */}
           <SettingsSaveBar

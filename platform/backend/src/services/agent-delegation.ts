@@ -2,6 +2,7 @@ import {
   getAgentTypePermissionChecker,
   requireAgentModifyPermission,
 } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import { withDbTransaction } from "@/database";
 import { AgentModel, AgentToolModel, AgentVersionModel } from "@/models";
@@ -28,6 +29,11 @@ export async function createAgentDelegation(params: {
     action: "update",
     checker,
     agentType: agent.agentType,
+  });
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "agent",
+    ids: [agent.id],
   });
   if (agent.agentType === "llm_proxy")
     throw new ApiError(400, "LLM proxies cannot have subagents");

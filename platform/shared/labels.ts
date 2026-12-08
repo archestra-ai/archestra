@@ -47,3 +47,24 @@ export function parseLabelsParam(
   }
   return Object.keys(result).length > 0 ? result : undefined;
 }
+
+/**
+ * The organization's IaC-managed label (Settings → Auth). An object that
+ * carries it can only be changed by a service account, the identity that
+ * infrastructure as code (Terraform, Crossplane) signs in with.
+ */
+export interface IacManagedLabel {
+  key: string;
+  value: string;
+}
+
+/** Whether `labels` include the organization's IaC-managed label. */
+export function hasIacManagedLabel(
+  labels: ReadonlyArray<{ key: string; value: string }> | null | undefined,
+  managed: IacManagedLabel | null | undefined,
+): boolean {
+  if (!managed || !labels) return false;
+  return labels.some(
+    (label) => label.key === managed.key && label.value === managed.value,
+  );
+}

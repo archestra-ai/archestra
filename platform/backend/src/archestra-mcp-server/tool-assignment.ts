@@ -9,6 +9,7 @@ import {
   getAgentTypePermissionChecker,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import logger from "@/logging";
 import { AgentModel, AgentToolModel, AgentVersionModel } from "@/models";
@@ -378,6 +379,11 @@ async function handleBulkRemoveTool(params: {
           action: "update",
           checker,
           agentType: target.agentType,
+        });
+        await assertNotManaged({
+          organizationId,
+          kind: "agent",
+          ids: [removal.agentId],
         });
 
         // Auto-tool mode: deleting an assignment row is a no-op (dynamic access

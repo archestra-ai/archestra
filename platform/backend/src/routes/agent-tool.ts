@@ -11,6 +11,7 @@ import {
   hasAnyAgentTypeReadPermission,
   requireAgentModifyPermission,
 } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { dropHiddenTools } from "@/auth/permission-gated";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import db from "@/database";
@@ -171,6 +172,11 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
         action: "update",
         checker,
         agentType: agent.agentType,
+      });
+      await assertNotManaged({
+        organizationId: agent.organizationId,
+        kind: "agent",
+        ids: [agent.id],
       });
 
       const result = await assignToolToAgent({
@@ -498,6 +504,11 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
         checker,
         agentType: agent.agentType,
       });
+      await assertNotManaged({
+        organizationId: agent.organizationId,
+        kind: "agent",
+        ids: [agent.id],
+      });
 
       const success = await AgentToolModel.delete({ agentId, toolId });
 
@@ -597,6 +608,11 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
           action: "update",
           checker,
           agentType: agentForPerm.agentType,
+        });
+        await assertNotManaged({
+          organizationId: agentForPerm.organizationId,
+          kind: "agent",
+          ids: [agentForPerm.id],
         });
       }
 
@@ -721,6 +737,11 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
         checker: syncChecker,
         agentType: agent.agentType,
       });
+      await assertNotManaged({
+        organizationId: agent.organizationId,
+        kind: "agent",
+        ids: [agent.id],
+      });
 
       // Delegations allowed for agent, mcp_gateway, and profile (not llm_proxy)
       if (agent.agentType === "llm_proxy") {
@@ -833,6 +854,11 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
         action: "update",
         checker: delChecker,
         agentType: agent.agentType,
+      });
+      await assertNotManaged({
+        organizationId: agent.organizationId,
+        kind: "agent",
+        ids: [agent.id],
       });
 
       // Delegations allowed for agent, mcp_gateway, and profile (not llm_proxy)

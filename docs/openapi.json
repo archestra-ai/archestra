@@ -173198,6 +173198,25 @@
                         },
                         "newAppsLockedByDefault": {
                           "type": "boolean"
+                        },
+                        "iacManagedLabel": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "value": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "value"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -173293,7 +173312,8 @@
                         "skillToolsEnabled",
                         "mcpIdleHibernationEnabled",
                         "newAppsDisabledByDefault",
-                        "newAppsLockedByDefault"
+                        "newAppsLockedByDefault",
+                        "iacManagedLabel"
                       ],
                       "additionalProperties": false
                     },
@@ -516355,6 +516375,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -516450,7 +516489,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -518191,6 +518231,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -518286,7 +518345,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -518945,6 +519005,24 @@
                   },
                   "newAppsLockedByDefault": {
                     "type": "boolean"
+                  },
+                  "iacManagedLabel": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "value"
+                    ]
                   },
                   "allowToolAutoAssignment": {
                     "type": "boolean"
@@ -519751,6 +519829,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -519846,7 +519943,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -520919,6 +521017,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -521014,7 +521131,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -522084,6 +522202,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -522179,7 +522316,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -524733,6 +524871,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -524828,7 +524985,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -526033,6 +526191,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -526128,7 +526305,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -527407,6 +527585,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -527502,7 +527699,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -528641,6 +528839,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -528736,7 +528953,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -529825,6 +530043,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -529920,7 +530157,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -531035,6 +531273,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -531130,7 +531387,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -532182,6 +532440,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -532277,7 +532554,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -534533,6 +534811,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -534628,7 +534925,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }

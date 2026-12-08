@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME_ID,
   type KnowledgeConnectorOverrides,
   MEMBER_ROLE_NAME,
+  type IacManagedLabel,
   type MessagingChannelOverrides,
   type ModelProviderOverrides,
   type OrganizationCustomFont,
@@ -681,6 +682,20 @@ class OrganizationModel {
   }
 
   /**
+   * The organization's IaC-managed label, or null when the lock is off.
+   * Read straight from the row: only writes consult it, and a cached value
+   * could still let a write through after an administrator sets the label.
+   */
+  static async getIacManagedLabel(id: string): Promise<IacManagedLabel | null> {
+    const [organization] = await db
+      .select({ label: schema.organizationsTable.iacManagedLabel })
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, id))
+      .limit(1);
+    return organization?.label ?? null;
+  }
+
+  /**
    * Whether LLM proxy requests may run without a platform credential. Read
    * straight from the row: it gates the proxy hot path, so it stays a single
    * primary-key lookup rather than a cache entry that every patch must evict.
@@ -998,6 +1013,7 @@ class OrganizationModel {
       allowUnauthenticatedLlmProxyRequests:
         org.allowUnauthenticatedLlmProxyRequests,
       keepMediaInLogs: org.keepMediaInLogs,
+      iacManagedLabel: org.iacManagedLabel,
       allowToolAutoAssignment: org.allowToolAutoAssignment,
       agentRuntimeTiers: org.agentRuntimeTiers,
       mcpRuntimeTiers: org.mcpRuntimeTiers,

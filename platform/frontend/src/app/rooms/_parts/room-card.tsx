@@ -1,108 +1,117 @@
 "use client";
 
-import { Lock } from "lucide-react";
+import { Lock, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
-import { CopyableCode } from "@/components/copyable-code";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { copyToClipboard } from "@/lib/clipboard";
-import { useAppName } from "@/lib/hooks/use-app-name";
-import { RoomSetupDialog } from "./room-setup-dialog";
-import type { Room } from "./rooms.query";
-import { roomSetupPrompt, shellArgument } from "./rooms.utils";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { RoomEditDialog } from "./room-edit-dialog";
+import { RoomSeatDialog } from "./room-seat-dialog";
+import { type Room, useDeleteRoom } from "./rooms.query";
 
+/**
+ * A room on the Rooms page: its name, how many of its messages wait for the
+ * person, and what it is for. A click anywhere on it opens the room.
+ */
 export function RoomCard({
   room,
   waiting,
   onOpen,
 }: {
   room: Room;
-  /** The messages of this room that wait for the person. */
-  waiting: { seq: number }[];
-  /** Open the room, at a message when one is given. */
-  onOpen: (seq?: number) => void;
+  /** How many messages of this room wait for the person. */
+  waiting: number;
+  onOpen: () => void;
 }) {
-  const appName = useAppName();
-  // The prompt is made on the click, and is null while the dialog is closed.
-  const [setup, setSetup] = useState<{
-    prompt: string;
-    copied: boolean;
-  } | null>(null);
-
-  const setUp = async () => {
-    const prompt = roomSetupPrompt({
-      appName,
-      origin: window.location.origin,
-      roomName: room.name,
-    });
-    let copied = true;
-    try {
-      await copyToClipboard(prompt);
-      toast.success("Setup prompt copied");
-    } catch {
-      copied = false;
-    }
-    setSetup({ prompt, copied });
+  const [dialog, setDialog] = useState<"edit" | "seat" | "delete" | null>(null);
+  const deleteRoom = useDeleteRoom();
+  const close = (open: boolean) => {
+    if (!open) setDialog(null);
   };
 
   return (
-    <Card className="h-full">
-      <CardHeader>
-        <CardTitle className="flex min-h-6 items-center gap-2">
-          <span className="min-w-0 break-words">{room.name}</span>
-          {waiting.length > 0 ? (
-            <Badge
-              className="ml-auto shrink-0"
-              aria-label={`${waiting.length} waiting for you`}
-            >
-              {waiting.length}
-            </Badge>
-          ) : null}
+    <>
+      <Card className="relative h-full gap-2 p-5 transition-colors hover:bg-accent/40">
+        <div className="flex min-h-7 items-center gap-2">
+          {/* The button covers the card, so the whole card opens the room. */}
+          <UnstyledButton
+            className="min-w-0 break-words text-left font-semibold after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50"
+            onClick={onOpen}
+          >
+            {room.name}
+          </UnstyledButton>
           {room.private ? (
             <Badge variant="secondary">
               <Lock />
               <span>Only me</span>
             </Badge>
           ) : null}
-        </CardTitle>
-        {room.topic ? <CardDescription>{room.topic}</CardDescription> : null}
-      </CardHeader>
-      <CardContent className="mt-auto space-y-3">
-        <div className="space-y-1.5">
-          <div className="text-xs text-muted-foreground">
-            A session joins with this command.
-          </div>
-          <CopyableCode
-            value={`archestra rooms join ${shellArgument(room.name)}`}
-            toastMessage="Join command copied"
-          />
+          {waiting > 0 ? (
+            <Badge aria-label={`${waiting} waiting for you`}>{waiting}</Badge>
+          ) : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="relative z-10 ml-auto shrink-0"
+                aria-label={`Actions for ${room.name}`}
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setDialog("edit")}>
+                Edit
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDialog("seat")}>
+                Seat a session
+              </DropdownMenuItem>
+              {room.mine ? (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => setDialog("delete")}
+                >
+                  Delete
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={setUp}>
-            Set up once
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onOpen(waiting[0]?.seq)}
-          >
-            Open
-          </Button>
-        </div>
-      </CardContent>
-      <RoomSetupDialog
-        prompt={setup?.prompt ?? null}
-        copied={setup?.copied ?? false}
-        onClose={() => setSetup(null)}
+        {room.topic ? (
+          <p className="break-words text-foreground/80">{room.topic}</p>
+        ) : null}
+      </Card>
+      <RoomEditDialog
+        room={room}
+        open={dialog === "edit"}
+        onOpenChange={close}
       />
-    </Card>
+      <RoomSeatDialog
+        room={room}
+        open={dialog === "seat"}
+        onOpenChange={close}
+      />
+      <DeleteConfirmDialog
+        open={dialog === "delete"}
+        onOpenChange={close}
+        title={`Delete room "${room.name}"?`}
+        description="The room, its messages and its files are deleted for everyone. Sessions that joined it get nothing more from it. This cannot be undone."
+        confirmLabel="Delete room"
+        isPending={deleteRoom.isPending}
+        onConfirm={async () => {
+          await deleteRoom.mutateAsync(room.id);
+          setDialog(null);
+        }}
+      />
+    </>
   );
 }

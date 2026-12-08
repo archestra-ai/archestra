@@ -42,6 +42,7 @@ class RoomModel {
     id: string,
     changes: {
       topic?: string;
+      isPrivate?: false;
     },
   ) {
     const [room] = await db
@@ -88,7 +89,11 @@ class RoomModel {
     userId: string;
   }) {
     return db
-      .select({ ...roomColumns, createdByName: schema.usersTable.name })
+      .select({
+        ...roomColumns,
+        createdBy: schema.roomsTable.createdBy,
+        createdByName: schema.usersTable.name,
+      })
       .from(schema.roomsTable)
       .leftJoin(
         schema.usersTable,
@@ -101,6 +106,28 @@ class RoomModel {
         ),
       )
       .orderBy(asc(schema.roomsTable.name));
+  }
+
+  /**
+   * Delete a room the user made, with its messages and files. False when
+   * the room is not theirs or does not exist.
+   */
+  static async deleteByCreator(params: {
+    roomId: string;
+    organizationId: string;
+    userId: string;
+  }): Promise<boolean> {
+    const deleted = await db
+      .delete(schema.roomsTable)
+      .where(
+        and(
+          eq(schema.roomsTable.id, params.roomId),
+          eq(schema.roomsTable.organizationId, params.organizationId),
+          eq(schema.roomsTable.createdBy, params.userId),
+        ),
+      )
+      .returning({ id: schema.roomsTable.id });
+    return deleted.length > 0;
   }
 
   /**

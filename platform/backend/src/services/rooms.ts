@@ -61,17 +61,44 @@ class RoomsService {
     return room;
   }
 
-  /** Anyone in the room may change its topic. */
+  /**
+   * Anyone in the room may change its topic, and open it to everyone when it
+   * is private: only the person who made a private room is in it.
+   */
   async update(params: {
     caller: RoomCaller;
     roomId: string;
     changes: UpdateRoomBody;
   }): Promise<Room> {
     const { nextMessageSeq: _, ...room } = await this.requireRoom(params);
-    if (Object.keys(params.changes).length === 0) return room;
-    const updated = await RoomModel.update(room.id, params.changes);
+    const { private: isPrivate, ...settings } = params.changes;
+    const changes = {
+      ...settings,
+      ...(isPrivate === false ? { isPrivate } : {}),
+    };
+    if (Object.keys(changes).length === 0) return room;
+    const updated = await RoomModel.update(room.id, changes);
     if (!updated) throw new ApiError(404, "Room not found");
     return updated;
+  }
+
+  /**
+   * Delete a room with its messages and files. Only the person who made it
+   * may: to anyone else in the room that is forbidden, and a room the caller
+   * is not in answers as one that does not exist.
+   */
+  async delete(params: { caller: RoomCaller; roomId: string }): Promise<void> {
+    const room = await this.requireRoom(params);
+    const deleted = await RoomModel.deleteByCreator({
+      roomId: room.id,
+      ...params.caller,
+    });
+    if (!deleted) {
+      throw new ApiError(
+        403,
+        "Only the person who made the room can delete it",
+      );
+    }
   }
 
   /** The rooms the caller is in, and who the caller is. */
@@ -82,7 +109,7 @@ class RoomsService {
     const rooms = await RoomModel.findAllForUser(params.caller);
     return {
       me: params.me,
-      rooms: rooms.map(({ createdByName: _, ...room }) => ({
+      rooms: rooms.map(({ createdByName: _, createdBy: __, ...room }) => ({
         ...room,
         autoJoin: false as const,
       })),
@@ -91,7 +118,13 @@ class RoomsService {
 
   /** The same rooms, each with the name of who made it. */
   async listAll(params: { caller: RoomCaller }): Promise<RoomDirectory> {
-    return { rooms: await RoomModel.findAllForUser(params.caller) };
+    const rooms = await RoomModel.findAllForUser(params.caller);
+    return {
+      rooms: rooms.map(({ createdBy, ...room }) => ({
+        ...room,
+        mine: createdBy === params.caller.userId,
+      })),
+    };
   }
 
   /**

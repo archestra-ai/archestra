@@ -1,17 +1,14 @@
 "use client";
 
-import { Hash, Inbox, Lock, Plus } from "lucide-react";
+import { Hash, Lock, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RoomConnectPopover } from "./room-connect-popover";
 import { type Room, useRoomsWaiting } from "./rooms.query";
 
-/** What the page shows beside the rail: a room, or the waiting messages. */
-export type RoomsView = { roomId: string } | "waiting";
-
 /**
- * The list the person picks from: the messages waiting for them, then their
- * rooms.
+ * The rooms the person picks from, each with how many of its messages wait
+ * for them.
  */
 export function RoomRail({
   rooms,
@@ -20,12 +17,12 @@ export function RoomRail({
   onCreate,
 }: {
   rooms: Room[];
-  view: RoomsView | null;
-  onSelect: (view: RoomsView) => void;
+  /** The id of the open room. */
+  view: string;
+  onSelect: (roomId: string) => void;
   onCreate: () => void;
 }) {
   const waiting = useRoomsWaiting({ enabled: true });
-  const waitingCount = waiting.data?.length ?? 0;
 
   return (
     <nav
@@ -33,21 +30,6 @@ export function RoomRail({
       className="flex shrink-0 flex-col border-b max-md:max-h-56 md:w-60 md:border-r md:border-b-0"
     >
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2">
-        <Button
-          variant={view === "waiting" ? "secondary" : "ghost"}
-          size="sm"
-          className="w-full justify-start"
-          aria-current={view === "waiting" ? "page" : undefined}
-          onClick={() => onSelect("waiting")}
-        >
-          <Inbox />
-          <span>Waiting for you</span>
-          {waitingCount > 0 ? (
-            <Badge variant="secondary" className="ml-auto">
-              {waitingCount}
-            </Badge>
-          ) : null}
-        </Button>
         <div className="space-y-1">
           <div className="flex items-center justify-between pl-2.5 text-sm text-muted-foreground">
             <span>Rooms</span>
@@ -61,8 +43,10 @@ export function RoomRail({
             </Button>
           </div>
           {rooms.map((room) => {
-            const selected =
-              view !== null && view !== "waiting" && view.roomId === room.id;
+            const selected = view === room.id;
+            const count = (waiting.data ?? []).filter(
+              (message) => message.roomId === room.id,
+            ).length;
             return (
               <Button
                 key={room.id}
@@ -70,13 +54,20 @@ export function RoomRail({
                 size="sm"
                 className="w-full justify-start"
                 aria-current={selected ? "page" : undefined}
-                onClick={() => onSelect({ roomId: room.id })}
+                onClick={() => onSelect(room.id)}
               >
                 <Hash className="text-muted-foreground" />
                 <span className="min-w-0 truncate">{room.name}</span>
-                {room.private ? (
-                  <Lock className="ml-auto text-muted-foreground" />
-                ) : null}
+                <span className="ml-auto flex items-center gap-1.5">
+                  {count > 0 ? (
+                    <Badge aria-label={`${count} waiting for you`}>
+                      {count}
+                    </Badge>
+                  ) : null}
+                  {room.private ? (
+                    <Lock className="text-muted-foreground" />
+                  ) : null}
+                </span>
               </Button>
             );
           })}

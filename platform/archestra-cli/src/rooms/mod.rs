@@ -180,6 +180,33 @@ pub(crate) fn enabled_in(home: &Path) -> bool {
         .is_some_and(|config| config.rooms.enabled)
 }
 
+/// Turns rooms on for this device, for `archestra rooms connect`: it adds
+/// `rooms: {enabled: true}` to the config file, and keeps what else is in it.
+/// A file that says rooms are off is the user's word, and is left alone.
+fn turn_on(home: &Path) -> Result<()> {
+    if enabled_in(home) {
+        return Ok(());
+    }
+    let path = crate::layout::device_config_path(home);
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    if text.lines().any(|line| line.starts_with("rooms:")) {
+        return fail(format!(
+            "rooms are turned off for this device in {}: set `rooms: {{enabled: true}}` there, then connect again",
+            path.display()
+        ));
+    }
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let gap = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    fs::write(&path, format!("{text}{gap}rooms:\n  enabled: true\n"))?;
+    Ok(())
+}
+
 /// Takes the rooms off this device, for `archestra uninstall`: the rule
 /// text in the files of the coding agents, and the folder with
 /// the connection. `false`: there was nothing. Rooms in Archestra stay.
@@ -406,6 +433,7 @@ impl Rooms {
         if user.trim().is_empty() {
             return fail("Archestra did not say who the key belongs to; nothing was changed");
         }
+        turn_on(&self.home)?;
         let connection = Connection { url, key, user };
         self.store.update(|state| {
             let same = state
@@ -502,7 +530,8 @@ impl Rooms {
             return Ok(());
         }
         fail(format!(
-            "this session is in no room {name:?}: join with `archestra rooms join {name}`"
+            "this session is in no room {name:?}: join with `archestra rooms join {}`",
+            shell_word(name)
         ))
     }
 
@@ -612,7 +641,7 @@ impl Rooms {
         println!(
             "Room {} is made; {who}. A session joins it with `archestra rooms join {}`.",
             one_line(&made.name, 100),
-            one_line(&made.name, 100)
+            shell_word(&one_line(&made.name, 100))
         );
         Ok(())
     }
@@ -1156,6 +1185,20 @@ fn about(room: &str, description: &str, user: &str) -> String {
     out
 }
 
+/// A name as one word of a shell command: in single quotes unless it is
+/// plain.
+fn shell_word(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+    if plain {
+        name.to_owned()
+    } else {
+        format!("'{}'", name.replace('\'', "'\\''"))
+    }
+}
+
 fn no_room(name: &str) -> RoomsError {
     RoomsError::Message(format!(
         "no room {name:?}; `archestra rooms list` shows the rooms"
@@ -1427,6 +1470,32 @@ mod tests {
         }
         turn_rooms_on(home.path());
         assert!(enabled_in(home.path()));
+    }
+
+    /// Connect turns rooms on: it keeps what the file holds, and leaves a
+    /// file that says rooms are off as it is.
+    #[test]
+    fn connect_turns_rooms_on_unless_the_config_file_says_off() {
+        let home = tempfile::tempdir().unwrap();
+        let config = crate::layout::device_config_path(home.path());
+        turn_on(home.path()).unwrap();
+        assert!(enabled_in(home.path()));
+
+        fs::write(&config, "other: 1").unwrap();
+        turn_on(home.path()).unwrap();
+        assert!(enabled_in(home.path()));
+        assert!(
+            fs::read_to_string(&config)
+                .unwrap()
+                .starts_with("other: 1\n")
+        );
+
+        fs::write(&config, "rooms:\n  enabled: false\n").unwrap();
+        turn_on(home.path()).unwrap_err();
+        assert!(!enabled_in(home.path()));
+
+        assert_eq!(shell_word("design"), "design");
+        assert_eq!(shell_word("flaky e2e"), "'flaky e2e'");
     }
 
     /// A device that is connected to the mock, and the commands of one

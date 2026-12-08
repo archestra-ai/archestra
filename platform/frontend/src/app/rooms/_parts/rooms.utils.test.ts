@@ -4,7 +4,7 @@ import {
   mergeRoomMessages,
   roomDay,
   roomMessageSender,
-  roomSetupPrompt,
+  roomSeatPrompts,
   roomThreads,
   shellArgument,
 } from "./rooms.utils";
@@ -28,18 +28,21 @@ describe("shellArgument", () => {
   });
 });
 
-describe("roomSetupPrompt", () => {
-  test("names this deployment and the room as the shell takes it", () => {
-    const prompt = roomSetupPrompt({
+describe("roomSeatPrompts", () => {
+  test("each prompt joins the room as the shell takes its name", () => {
+    const prompts = roomSeatPrompts({
       appName: "Archestra",
-      origin: "https://archestra.example.com",
       roomName: "CI cost cutting",
     });
-    expect(prompt).toContain(
-      "`archestra rooms connect --url https://archestra.example.com`",
-    );
-    expect(prompt).toContain("`archestra rooms join 'CI cost cutting'`");
-    expect(prompt).toContain("`archestra rooms read 'CI cost cutting'`");
+    expect(prompts.map((prompt) => prompt.id)).toEqual([
+      "session",
+      "project",
+      "machine",
+    ]);
+    for (const { prompt } of prompts) {
+      expect(prompt).toContain("`archestra rooms join 'CI cost cutting'`");
+    }
+    expect(prompts[2].prompt).toContain("~/.claude/CLAUDE.md");
   });
 });
 

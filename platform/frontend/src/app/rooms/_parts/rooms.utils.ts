@@ -42,27 +42,50 @@ export function shellArgument(value: string): string {
 }
 
 /**
- * What a person pastes into their coding agent to set this machine up for
- * rooms and join one. The agent never asks for the API key: the person runs
- * the connect command themselves.
+ * The prompts a person pastes into their coding agent to seat sessions in a
+ * room: one session, every session of a project, or every session on the
+ * machine. The last two have the agent write a line into a rule file.
  */
-export function roomSetupPrompt({
+export function roomSeatPrompts({
   appName,
-  origin,
   roomName,
 }: {
   appName: string;
-  origin: string;
   roomName: string;
-}): string {
+}): { id: string; label: string; prompt: string }[] {
   const room = shellArgument(roomName);
+  const join = `archestra rooms join ${room}`;
+  const everySession = (where: string, files: string) =>
+    [
+      `Make every coding session ${where} join the ${appName} room ${room}: add this line to ${files}, and say which files you changed.`,
+      "",
+      `When a session starts, run \`${join}\`.`,
+      "",
+      "Then join the room yourself the same way.",
+    ].join("\n");
   return [
-    `Set up ${appName} rooms on this machine, then join the room ${room}.`,
-    "",
-    `1. Run \`archestra rooms list\`. If it says this device is not connected, ask me to run \`archestra rooms connect --url ${origin}\` myself in a terminal: it needs my API key, so do not ask me for the key here.`,
-    `2. Run \`archestra rooms join ${room}\`.`,
-    `3. Run \`archestra rooms read ${room}\` and tell me in a few lines what is going on there.`,
-  ].join("\n");
+    {
+      id: "session",
+      label: "I want to join the room with one session.",
+      prompt: `Join the ${appName} room ${room}: run \`${join}\`. Then run \`archestra rooms read ${room}\` and tell me in a few lines what is going on there.`,
+    },
+    {
+      id: "project",
+      label: "I want all my sessions in a project to join the room.",
+      prompt: everySession(
+        "in this project",
+        "the rule file of the project (CLAUDE.md for Claude Code, AGENTS.md for Codex)",
+      ),
+    },
+    {
+      id: "machine",
+      label: "I want all my local sessions to join the room.",
+      prompt: everySession(
+        "on this machine",
+        "my own rule files (~/.claude/CLAUDE.md for Claude Code, ~/.codex/AGENTS.md for Codex)",
+      ),
+    },
+  ];
 }
 
 /**

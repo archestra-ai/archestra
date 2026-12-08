@@ -14,6 +14,8 @@ export type Room = {
   private: boolean;
   /** Who made the room; null when that person is gone. */
   createdByName: string | null;
+  /** The person made the room: only they may delete it. */
+  mine: boolean;
 };
 
 export type RoomMessage = {
@@ -77,7 +79,7 @@ export function useCreateRoom() {
       private?: boolean;
     }) => {
       const { data, error } = await archestraApiClient.post<{
-        200: Omit<Room, "createdByName">;
+        200: Omit<Room, "createdByName" | "mine">;
       }>({
         url: "/api/rooms",
         body,
@@ -259,13 +261,25 @@ export function useRoomsWaiting({ enabled }: { enabled: boolean }) {
   });
 }
 
-export function useCloseRoomAsk() {
+/** Change a room's description, or open a private room to everyone. */
+export function useUpdateRoom() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (params: { roomId: string; seq: number }) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: RoomMessage;
-      }>({ url: `/api/rooms/${params.roomId}/messages/${params.seq}/close` });
+    mutationFn: async ({
+      roomId,
+      ...body
+    }: {
+      roomId: string;
+      topic?: string;
+      private?: false;
+    }) => {
+      const { data, error } = await archestraApiClient.patch<{
+        200: Omit<Room, "createdByName" | "mine">;
+      }>({
+        url: `/api/rooms/${roomId}`,
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
       if (error) {
         handleApiError(error);
         throw toApiError(error);
@@ -273,7 +287,28 @@ export function useCloseRoomAsk() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roomKeys.waiting });
+      toast.success("Room saved");
+      queryClient.invalidateQueries({ queryKey: roomKeys.all });
+    },
+  });
+}
+
+/** Delete a room with its messages and files. */
+export function useDeleteRoom() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (roomId: string) => {
+      const { error } = await archestraApiClient.delete<{
+        200: { success: boolean };
+      }>({ url: `/api/rooms/${roomId}` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+    },
+    onSuccess: () => {
+      toast.success("Room deleted");
+      queryClient.invalidateQueries({ queryKey: roomKeys.all });
     },
   });
 }

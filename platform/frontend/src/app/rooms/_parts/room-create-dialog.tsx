@@ -96,8 +96,7 @@ export function RoomCreateDialog({
             <div>
               <Label htmlFor="room-only-me">Only me</Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Nobody else sees the room. This cannot be changed after the room
-                is created.
+                Nobody else sees the room. You can open it to everyone later.
               </p>
             </div>
             <Switch

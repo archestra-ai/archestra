@@ -62,12 +62,22 @@ describe("PATCH /api/rooms/:roomId", () => {
       private: true,
     });
 
-    expect(changed.statusCode, changed.body).toBe(200);
-    expect(changed.json()).toMatchObject({
-      topic: "Checkout redesign",
+    expect(changed.statusCode, changed.body).toBe(400);
+    expect((await rooms(ctx.alice))[0]).toMatchObject({
+      topic: "",
       private: false,
     });
-    expect((await rooms(ctx.alice))[0]).toMatchObject({ private: false });
+  });
+
+  test("the person who made a private room opens it to everyone", async () => {
+    const roomId = await ctx.makeRoom({ private: true });
+    expect(await rooms(ctx.bob)).toEqual([]);
+
+    const opened = await update(ctx.alice, roomId, { private: false });
+
+    expect(opened.statusCode, opened.body).toBe(200);
+    expect(opened.json()).toMatchObject({ private: false });
+    expect(await rooms(ctx.bob)).toHaveLength(1);
   });
 
   test("refuses values out of bounds and changes nothing", async () => {

@@ -3,7 +3,11 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import { roomsService } from "@/services/rooms";
-import { ApiError, constructResponseSchema } from "@/types";
+import {
+  ApiError,
+  constructResponseSchema,
+  DeleteObjectResponseSchema,
+} from "@/types";
 import {
   CreateRoomBodySchema,
   ListRoomMessagesQuerySchema,
@@ -125,7 +129,8 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.UpdateRoom,
         hide: true,
-        description: "Change a room's topic. Anyone in the room may.",
+        description:
+          "Change a room's topic, or open a private room to everyone. Anyone in the room may.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: UpdateRoomBodySchema,
@@ -140,6 +145,28 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
           changes: request.body,
         }),
       ),
+  );
+
+  fastify.delete(
+    "/api/rooms/:roomId",
+    {
+      schema: {
+        operationId: RouteId.DeleteRoom,
+        hide: true,
+        description:
+          "Delete a room with its messages and files. Only the person who made it may.",
+        tags: ["Rooms"],
+        params: RoomParamsSchema,
+        response: constructResponseSchema(DeleteObjectResponseSchema),
+      },
+    },
+    async (request, reply) => {
+      await roomsService.delete({
+        caller: callerOf(request),
+        roomId: request.params.roomId,
+      });
+      return reply.send({ success: true });
+    },
   );
 
   fastify.post(

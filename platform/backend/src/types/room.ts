@@ -34,17 +34,25 @@ export const RoomDirectorySchema = z.object({
     RoomSchema.extend({
       /** Who made the room; null when that person is gone. */
       createdByName: z.string().nullable(),
+      /** The caller made the room: only they may delete it. */
+      mine: z.boolean(),
     }),
   ),
 });
 
 export const CreateRoomBodySchema = RoomSettingsSchema.partial().extend({
   name: z.string().trim().min(1).max(100),
-  /** Set when the room is made, and not changed after. */
+  /** Set when the room is made. Later it can only be opened to everyone. */
   private: z.boolean().optional(),
 });
 
-export const UpdateRoomBodySchema = RoomSettingsSchema.partial();
+export const UpdateRoomBodySchema = RoomSettingsSchema.partial().extend({
+  /**
+   * Only `false`: a private room is opened to everyone in the organization.
+   * A room that everyone is in is never made private.
+   */
+  private: z.literal(false).optional(),
+});
 
 export const RoomFileSchema = z.object({
   id: z.string().uuid(),

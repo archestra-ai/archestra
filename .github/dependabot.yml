@@ -84,10 +84,13 @@ updates:
     cooldown:
       default-days: 7
 
-  # Base images of the release images. A release scan holds a release on any
-  # fixable critical/high CVE, so bases are checked daily; the organization's
-  # 7-day cooldown still applies. Each supported release line gets its own
-  # entries; keep them equal to .github/backport-targets.json
+  # Base images of the release images. Checked weekly: dhi.io rebuilds a tag
+  # whenever an OS package changes, so a daily check opened a digest-only PR
+  # almost every day on every line. dhi.io gives Dependabot no publish date,
+  # so the cooldown below does not apply to its images. When a release scan
+  # holds a release on a fixable CVE in a base, run "Check for updates" for
+  # that entry instead of waiting for the week. Each supported release line
+  # gets its own entries; keep them equal to .github/backport-targets.json
   # (test_base_image_pins.py enforces it). New majors, and minors outside Node,
   # stay deliberate.
   - package-ecosystem: docker
@@ -99,7 +102,7 @@ updates:
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
     schedule:
-      interval: daily
+      interval: weekly
     groups:
       base-images:
         patterns:
@@ -138,7 +141,7 @@ updates:
     directories:
       - platform/docker_images/sandbox_base
     schedule:
-      interval: daily
+      interval: weekly
     groups:
       sandbox-base-images:
         patterns:
@@ -180,7 +183,7 @@ updates:
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
     schedule:
-      interval: daily
+      interval: weekly
     groups:
       base-images:
         patterns:
@@ -221,7 +224,7 @@ updates:
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
     schedule:
-      interval: daily
+      interval: weekly
     groups:
       base-images:
         patterns:
@@ -259,7 +262,7 @@ updates:
     directories:
       - platform/docker_images/sandbox_base
     schedule:
-      interval: daily
+      interval: weekly
     groups:
       sandbox-base-images:
         patterns:
@@ -297,7 +300,7 @@ updates:
     directories:
       - platform/docker_images/sandbox_base
     schedule:
-      interval: daily
+      interval: weekly
     groups:
       sandbox-base-images:
         patterns:

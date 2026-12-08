@@ -2,6 +2,7 @@ import "./app/globals.css";
 import { DEFAULT_THEME_ID } from "@archestra/shared";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
+import { reportRouteError } from "@/app/_parts/route-error-page";
 import config from "@/lib/config/config";
 import { errorReporting } from "@/lib/error-reporting";
 import { staleBuildReload } from "@/lib/stale-build-reload";
@@ -33,5 +34,7 @@ const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 
 createAppRouter().then((router) => {
-  createRoot(root).render(<RouterProvider router={router} />);
+  createRoot(root).render(
+    <RouterProvider router={router} onError={reportRouteError} />,
+  );
 });

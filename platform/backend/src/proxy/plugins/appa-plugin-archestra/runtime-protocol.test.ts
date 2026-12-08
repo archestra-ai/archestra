@@ -1252,6 +1252,23 @@ describe("protected runtime protocol", () => {
     expect(
       processed.mock.calls.at(-1)?.[0].classifySpawnResult?.(podReported),
     ).toBe("pending");
+
+    // 4. An in-process subagent returns by its spawn call as a runtime does
+    //    (runtimeSessionId === session.session_id), but it is no run: its
+    //    answer cannot cross while its launch is open, so the launch settles.
+    const subagentCtx = request(org.id, true);
+    const subagentTrusted = subagentCtx.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    delete subagentTrusted.agentRuntimeRun;
+    await plugin.onSessionInit(subagentCtx);
+    await plugin.onToolResults({
+      ...subagentCtx,
+      toolResults: [podReported],
+    });
+    expect(
+      processed.mock.calls.at(-1)?.[0].classifySpawnResult?.(podReported),
+    ).toBe("detached");
   });
 });
 
@@ -1339,7 +1356,11 @@ function request(organizationId: string, runtime = false) {
     profileId: "profile",
     enforcement: "active",
     ...(runtime
-      ? { runtimeSessionId: session.session_id, runtimeTaskId: "task-one" }
+      ? {
+          runtimeSessionId: session.session_id,
+          runtimeTaskId: "task-one",
+          agentRuntimeRun: true as const,
+        }
       : {}),
     claims: { sessionId: "workspace" },
     toolIdentity: {

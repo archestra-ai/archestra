@@ -9,6 +9,7 @@ import {
   ModelModel,
   SecretModel,
 } from "@/models";
+import ClaudeCodeAccountModel from "@/models/claude-code-account";
 import type { AgentRuntime, User } from "@/types";
 import routes from "./agent-runtime.routes";
 
@@ -99,6 +100,29 @@ export async function makeKeyWithModel(params: {
     }));
   await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [model.id]);
   return { key, model };
+}
+
+/** A Claude subscription the person connected, as a finished sign-in stores it. */
+export async function storeClaudeSubscription(owner: {
+  organizationId: string;
+  userId: string;
+}) {
+  const flowId = crypto.randomUUID();
+  await ClaudeCodeAccountModel.startFlow({ owner, flow: { flowId } });
+  await ClaudeCodeAccountModel.complete({
+    owner,
+    flowId,
+    secretId: (
+      await SecretModel.create({
+        name: "runtime-account-test-claude",
+        secret: { value: "claude-subscription-token" },
+      })
+    ).id,
+    metadata: {
+      models: [],
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+  });
 }
 
 /**

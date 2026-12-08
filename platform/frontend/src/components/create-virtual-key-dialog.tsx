@@ -48,6 +48,12 @@ export type CreatedVirtualKey =
   archestraApiTypes.CreateVirtualApiKeyResponses["200"];
 
 /**
+ * The LLM Proxy page's query parameter naming a key just created there or
+ * elsewhere: its Endpoint card picks the key and shows a request with it.
+ */
+export const SHOW_KEY_PARAM = "key";
+
+/**
  * Self-contained variant for resource connection surfaces: gathers the option
  * data the form needs.
  */

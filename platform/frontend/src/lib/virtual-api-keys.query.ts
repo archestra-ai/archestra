@@ -1,5 +1,6 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { toast } from "sonner";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import { toBulkOutcome } from "@/lib/bulk-action";
@@ -12,6 +13,7 @@ type AllVirtualApiKeysParams = Partial<AllVirtualApiKeysQuery> & {
   enabled?: boolean;
   toastOnError?: boolean;
 };
+type CreatedVirtualKey = archestraApiTypes.CreateVirtualApiKeyResponses["200"];
 
 const {
   getAllVirtualApiKeys,
@@ -91,6 +93,38 @@ export function useCreateVirtualApiKey() {
       queryClient.invalidateQueries({ queryKey: ["model-pools"] });
       queryClient.invalidateQueries({ queryKey: ["auto-routing"] });
     },
+  });
+}
+
+/**
+ * Keeps a key just created, with its value, for the page that shows it next.
+ * The value route reveals a key only to its author, so an admin who creates a
+ * key for someone else can copy it only from what creation returned.
+ */
+export function useHandOffCreatedVirtualKey() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (key: CreatedVirtualKey) =>
+      queryClient.setQueryData(handedOffKeyQueryKey(key.id), key),
+    [queryClient],
+  );
+}
+
+/**
+ * The key handed off under `id`, with its value; for any other key, the stored
+ * key without it.
+ */
+export function useHandedOffVirtualKey(id: string | null) {
+  return useQuery({
+    queryKey: handedOffKeyQueryKey(id),
+    queryFn: async (): Promise<CreatedVirtualKey | null> => {
+      if (!id) return null;
+      const { data, error } = await getVirtualApiKey({ path: { id } });
+      throwOnApiError(error, { allowNotFound: true, toastOnError: false });
+      return data ?? null;
+    },
+    enabled: !!id,
+    staleTime: Number.POSITIVE_INFINITY,
   });
 }
 
@@ -247,4 +281,11 @@ export function useVirtualKey(id: string | undefined) {
     },
     enabled: !!id,
   });
+}
+
+// === Internal helpers
+
+/** Outside the "virtual-api-keys" prefix, so a key mutation never refetches it. */
+function handedOffKeyQueryKey(id: string | null) {
+  return ["virtual-key-handoff", id] as const;
 }

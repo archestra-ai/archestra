@@ -1,6 +1,12 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -21,10 +27,12 @@ import {
   useFeature,
   useProviderBaseUrls,
 } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
+import { useHandOffCreatedVirtualKey } from "@/lib/virtual-api-keys.query";
 import LlmProxyPage from "./page";
 
 // Keep a missing MSW handler away from the developer's running backend.
@@ -40,6 +48,7 @@ Element.prototype.releasePointerCapture = vi.fn();
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/config/config.query");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn() }));
 
 const ANTHROPIC_KEY = {
@@ -95,6 +104,7 @@ let providerKeys: unknown[] = [];
 let standardKeys: unknown[] = [];
 let passthroughKeys: unknown[] = [];
 let standardTotal: number | undefined;
+const replace = vi.fn();
 
 const server = setupServer(
   http.get(`${API_ORIGIN}/api/llm-proxy`, () =>
@@ -147,7 +157,10 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: "bypass" });
   archestraApiClient.setConfig({ baseUrl: API_ORIGIN });
 });
-afterEach(() => server.resetHandlers());
+afterEach(() => {
+  server.resetHandlers();
+  vi.unstubAllGlobals();
+});
 afterAll(() => server.close());
 
 beforeEach(() => {
@@ -175,12 +188,36 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useProviderBaseUrls>);
   vi.mocked(useFeature).mockReturnValue(true);
   vi.mocked(useEnterpriseFeature).mockReturnValue(false);
+  vi.mocked(useRouter).mockReturnValue({ replace } as unknown as ReturnType<
+    typeof useRouter
+  >);
+  vi.mocked(usePathname).mockReturnValue("/llm/proxy");
+  vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams());
 });
 
-function renderPage() {
+function renderPage({
+  query = "",
+  handedOff,
+}: {
+  /** The page's query string. */
+  query?: string;
+  /** A key its create dialog handed over, value included. */
+  handedOff?: Record<string, unknown>;
+} = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams(query));
+  if (handedOff) {
+    const { result } = renderHook(() => useHandOffCreatedVirtualKey(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    });
+    result.current(handedOff as never);
+  }
   return render(
     <QueryClientProvider client={queryClient}>
       <LlmProxyPage />
@@ -519,6 +556,122 @@ describe("LLM Proxy dashboard, new organization", () => {
 });
 
 describe("LLM Proxy dashboard endpoint", () => {
+  it("picks a key just created for someone else and copies it with the value creation returned", async () => {
+    // The card follows its own size; report one.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly onResize: () => void) {}
+        observe() {
+          this.onResize();
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([
+          linkedModel("claude-a", "anthropic", ANTHROPIC_KEY.id),
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage({
+      query: "key=vk-new",
+      handedOff: {
+        ...JUDGE_KEY,
+        id: "vk-new",
+        name: "Deploy bot",
+        // Created for another member: the value route would refuse this
+        // viewer, so only the handed-over value can fill the request.
+        authorId: "user-2",
+        value: "arch_new_secret",
+        providerApiKeys: [
+          {
+            provider: "anthropic",
+            providerApiKeyId: ANTHROPIC_KEY.id,
+            providerApiKeyName: ANTHROPIC_KEY.name,
+          },
+        ],
+      },
+    });
+
+    // The card starts over on the key, so look the picker up again.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Virtual key" }),
+      ).toHaveTextContent("Deploy bot"),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "API format" }),
+    ).toHaveTextContent("Unified Model API");
+    const url = await screen.findByText(
+      /\/v1\/unified-model\/chat\/completions \\/,
+    );
+    expect(url.closest("pre")).not.toHaveTextContent("arch_new_secret");
+    await user.click(screen.getByRole("button", { name: /^Copy$/ }));
+    await waitFor(() =>
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        expect.stringContaining("Authorization: Bearer arch_new_secret"),
+      ),
+    );
+    // Shown once: the address drops the key, and the card comes into view.
+    expect(replace).toHaveBeenCalledWith("/llm/proxy", { scroll: false });
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
+      card("Endpoint"),
+    );
+  });
+
+  it("starts a passthrough key just created on a provider's own API", async () => {
+    passthroughKeys = [];
+    renderPage({
+      query: "key=vk-laptop",
+      handedOff: {
+        ...JUDGE_KEY,
+        id: "vk-laptop",
+        name: "Laptop",
+        keyType: "passthrough",
+        value: "arch_laptop",
+        providerApiKeys: [],
+      },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Authentication" }),
+      ).toHaveTextContent("Passthrough"),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "API format" }),
+    ).toHaveTextContent("Anthropic");
+    expect(
+      screen.getByRole("combobox", { name: "Passthrough key" }),
+    ).toHaveTextContent("Laptop");
+  });
+
+  it("opens a key named in the address on the provider API it maps", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-virtual-keys/vk-judge`, () =>
+        HttpResponse.json(JUDGE_KEY),
+      ),
+    );
+    renderPage({ query: "key=vk-judge&tab=keep" });
+
+    // The key maps only a provider the Unified Model API does not serve.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "API format" }),
+      ).toHaveTextContent("Jev"),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Virtual key" }),
+    ).toHaveTextContent("Judge pipeline");
+    expect(replace).toHaveBeenCalledWith("/llm/proxy?tab=keep", {
+      scroll: false,
+    });
+  });
+
   it("asks for a pool the key calls before any one model", async () => {
     standardKeys = [
       {

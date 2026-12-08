@@ -201,6 +201,19 @@ describe("the readiness of an Agent Runtime agent follows one rule on every runt
         llmApiKeyId: null,
         modelId: null,
       });
+      // A connection of another provider does not serve the default, so the
+      // default still has to fit.
+      const otherProvider = await makeKeyWithModel({
+        organizationId: organization.id,
+        ...runtimeCase.fits,
+      });
+      const otherConnectionSet = await makeAgent({
+        organizationId: organization.id,
+        authorId: person.id,
+        agentType: "agent",
+        llmApiKeyId: otherProvider.key.id,
+        modelId: null,
+      });
 
       const locks: AccountLock[] = [OWN_ACCOUNT_ONLY, null];
       for (const lock of locks) {
@@ -209,6 +222,9 @@ describe("the readiness of an Agent Runtime agent follows one rule on every runt
         ).resolves.toBe(true);
         await expect(
           ready({ runtimeCase, agent: nothingSet, person, lock }),
+        ).resolves.toBe(false);
+        await expect(
+          ready({ runtimeCase, agent: otherConnectionSet, person, lock }),
         ).resolves.toBe(false);
       }
     },

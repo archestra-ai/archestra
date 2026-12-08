@@ -56,9 +56,16 @@ test.each<[string, boolean | "timeout"]>([
   "transport outage preserves installation and next launch reconnects (%s, health=%s)",
   async (shell, health) => {
     const home = await mkdtemp(path.join(tmpdir(), "archestra-outage-"));
+    // The endpoint keeps its port for the whole test and drops every
+    // connection while the outage lasts. A port that is closed for the outage
+    // can go to another test's server, which then answers the probe.
+    let outage = true;
     const server = createServer((_req, res) => {
       res.setHeader("Content-Type", "application/json");
       res.end('{"llm":"ok","mcp":"ok"}');
+    });
+    server.on("connection", (socket) => {
+      if (outage) socket.destroy();
     });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
@@ -66,9 +73,7 @@ test.each<[string, boolean | "timeout"]>([
     const address = server.address();
     if (!address || typeof address === "string")
       throw new Error("missing port");
-    const port = address.port;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    const origin = `http://127.0.0.1:${port}`;
+    const origin = `http://127.0.0.1:${address.port}`;
     const guard = path.join(
       home,
       STARTUP_GUARD_INSTALL["claude-code"].scriptRelpath,
@@ -157,9 +162,7 @@ test.each<[string, boolean | "timeout"]>([
         ),
       ).rejects.toThrow();
       await expect(readFile(path.join(home, "removals"))).rejects.toThrow();
-      await new Promise<void>((resolve) =>
-        server.listen(port, "127.0.0.1", resolve),
-      );
+      outage = false;
       const next = await exec("python3", ["-c", driver, shell, guard], {
         env,
         timeout: 30_000,

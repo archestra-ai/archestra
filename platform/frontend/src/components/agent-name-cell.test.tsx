@@ -34,7 +34,9 @@ describe("AgentNameCell", () => {
   });
 
   it("shows the Built-in badge only for built-in agents", () => {
-    const { rerender } = render(<AgentNameCell name="Built-in Agent" builtIn />);
+    const { rerender } = render(
+      <AgentNameCell name="Built-in Agent" builtIn />,
+    );
 
     expect(screen.getByText("Built-in")).toBeInTheDocument();
 

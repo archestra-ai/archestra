@@ -10,6 +10,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
+import { toast } from "sonner";
 import {
   afterAll,
   afterEach,
@@ -27,6 +28,7 @@ import { CONNECT_CLIENTS } from "../clients";
 import { AfterConnectSubscriptions } from "./after-connect-subscriptions";
 
 vi.mock("@/lib/hooks/use-app-name");
+vi.mock("sonner");
 
 const origin = "http://localhost:9000";
 const claudeUrl = `${origin}/api/agent-runtime/claude-code/account`;
@@ -213,6 +215,8 @@ test("a vendor's card offers Retry, not Connect, while the keys cannot be read",
   expect(
     within(card).queryByRole("button", { name: "Connect" }),
   ).not.toBeInTheDocument();
+  // The card says so itself; no toast says it again.
+  expect(toast.error).not.toHaveBeenCalled();
 
   await user.click(within(card).getByRole("button", { name: "Retry" }));
   expect(await within(card).findByText("Not connected")).toBeVisible();

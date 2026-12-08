@@ -59,8 +59,16 @@ Audit records identify the action and its outcome; the attribute table below lis
 
 - Snapshots, names, emails, raw request URLs, user agents, prompts and responses are excluded. Actor and resource IDs and IP addresses can still identify people; restrict destination access and retention. Some events, including service-account events, have no actor ID.
 - To name who acted, set [`ARCHESTRA_AUDIT_LOG_OTEL_INCLUDE_ACTOR_IDENTITY`](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_INCLUDE_ACTOR_IDENTITY). Records then carry the actor's email and display name, never the resource's name or other free text.
-- Export runs independently of application log levels and trace sampling. Active trace context may accompany a record; it is optional, and the associated trace may not have been retained. Audit export does not add LLM request or MCP tool-call payloads.
-- Delivery uses an in-memory batch and is best-effort. Outages, full queues or abrupt shutdown can lose exports. Enabling export does not replay earlier events or guarantee that every action produced an audit row.
+- Export runs independently of application log levels and trace sampling, and records carry no trace context. Audit export does not add LLM request or MCP tool-call payloads.
+
+Delivery is at least once:
+
+- Each event is saved before it is sent. A background task sends saved events, oldest first, about every 15 seconds, and marks them delivered only once the collector accepts them.
+- A collector outage, a refused batch or a backend restart delays events instead of losing them. They are sent once the collector accepts them again.
+- An event can arrive twice if the backend stops between the collector accepting it and marking it delivered. Deduplicate by deployment and `log.record.uid`. To tell deployments apart, set `OTEL_RESOURCE_ATTRIBUTES`, for example `deployment.environment.name=production`; records carry it as resource attributes.
+- Only events recorded while export is enabled and has an endpoint are sent. Enabling export does not replay earlier events; [retrieve those through the API](#retrieve-events-through-the-api). Export does not guarantee that every action produced an audit row: watch [`audit_write_failures_total`](/docs/admin/observability/metrics/platform#audit_write_failures_total) for that.
+- With [audit retention](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_RETENTION_DAYS), undelivered events stay past retention until the collector accepts them. If you turn export off, they are deleted with other expired events and the backend logs a warning.
+- To alert on delivery, use [`audit_export_oldest_pending_age_seconds`](/docs/admin/observability/metrics/platform#audit_export_oldest_pending_age_seconds) and [`audit_export_failed_batches_total`](/docs/admin/observability/metrics/platform#audit_export_failed_batches_total).
 
 Collector transforms can use these attribute keys:
 
@@ -81,4 +89,4 @@ Use [`GET /api/audit-logs`](/docs/reference/api/operations#tag/audit-log/GET/api
 
 Authenticate with a dedicated [service account](/docs/reference/api#service-accounts) whose role has [`auditLog:read`](/docs/reference/permissions#auditLog:read) and [`auditLog:admin`](/docs/reference/permissions#auditLog:admin) for organization-wide collection. Pass `pagination.nextCursor` as the next request's `cursor` until `pagination.hasNext` is false. Pages are newest first; use `limit=100` for 100 events per page (the default is 20).
 
-A scheduled collector needs persistent checkpoints, overlapping date windows, retries and deduplication by deployment and event ID. API responses can contain more sensitive fields than the OTLP export, including snapshots; apply your own allowlist before forwarding them.
+Use the API for events recorded before export was enabled. A scheduled collector needs persistent checkpoints, overlapping date windows, retries and deduplication by deployment and event ID. API responses can contain more sensitive fields than the OTLP export, including snapshots; apply your own allowlist before forwarding them.

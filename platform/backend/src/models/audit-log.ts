@@ -64,11 +64,63 @@ class AuditLogModel {
   static async create(input: InsertAuditLog): Promise<AuditLog> {
     const [row] = await db
       .insert(schema.auditLogsTable)
-      .values(input)
+      .values({ ...input, exportPending: auditLogExporter.isActive() })
       .returning();
-    auditLogExporter.export(row);
     captureAuditProductEvents(row);
     return row;
+  }
+
+  /** Rows queued for OTLP export, oldest first. */
+  static async findExportPending(limit: number): Promise<AuditLog[]> {
+    return db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.exportPending, true))
+      .orderBy(asc(schema.auditLogsTable.eventSequence))
+      .limit(limit);
+  }
+
+  /** Clears the export mark once the destination accepted these rows. */
+  static async markExported(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await db
+      .update(schema.auditLogsTable)
+      .set({ exportPending: false })
+      .where(inArray(schema.auditLogsTable.id, ids));
+  }
+
+  /** How many rows await export, and when the oldest was written. */
+  static async getExportBacklog(): Promise<{
+    pending: number;
+    oldestCreatedAt: Date | null;
+  }> {
+    const [row] = await db
+      .select({
+        pending: count(),
+        oldestCreatedAt: sql<Date | null>`min(${schema.auditLogsTable.createdAt})`,
+      })
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.exportPending, true));
+    return {
+      pending: row?.pending ?? 0,
+      oldestCreatedAt: row?.oldestCreatedAt
+        ? new Date(row.oldestCreatedAt)
+        : null,
+    };
+  }
+
+  /** Rows older than `before` that were queued for export but never sent. */
+  static async countExportPendingOlderThan(before: Date): Promise<number> {
+    const [row] = await db
+      .select({ pending: count() })
+      .from(schema.auditLogsTable)
+      .where(
+        and(
+          eq(schema.auditLogsTable.exportPending, true),
+          lt(schema.auditLogsTable.createdAt, before),
+        ),
+      );
+    return row?.pending ?? 0;
   }
 
   static async findById(
@@ -364,10 +416,24 @@ class AuditLogModel {
    * organizations. Used by the retention sweep so it can run as a single
    * query instead of N round-trips per org.
    */
-  static async deleteAllOlderThan(before: Date): Promise<number> {
+  /**
+   * Deletes rows older than `before`. With `keepExportPending`, rows still
+   * queued for export stay until the exporter delivers them.
+   */
+  static async deleteAllOlderThan(
+    before: Date,
+    opts?: { keepExportPending?: boolean },
+  ): Promise<number> {
     const deleted = await db
       .delete(schema.auditLogsTable)
-      .where(lt(schema.auditLogsTable.createdAt, before))
+      .where(
+        and(
+          lt(schema.auditLogsTable.createdAt, before),
+          opts?.keepExportPending
+            ? eq(schema.auditLogsTable.exportPending, false)
+            : undefined,
+        ),
+      )
       .returning({ id: schema.auditLogsTable.id });
     return deleted.length;
   }

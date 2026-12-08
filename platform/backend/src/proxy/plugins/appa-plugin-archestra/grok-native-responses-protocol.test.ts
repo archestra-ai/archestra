@@ -2827,9 +2827,22 @@ for (const [background, chat] of [
                   item.content?.map((part) => part.text ?? "") ?? [],
               )
               .join("\n");
-        const offerId = ruling
-          ?.split("  - Take no return when")[1]
-          ?.match(/offer_id["\s:]+([a-zA-Z0-9_-]+)/)?.[1];
+        // The block's structured offers, as the runtime recorded them.
+        const refusals = new Client({ connectionString: databaseUrl });
+        await refusals.connect();
+        let offerId: string | undefined;
+        try {
+          const refused = await refusals.query(
+            "SELECT decision FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+            [organizationId, session.session_id, "call:void-spawn"],
+          );
+          const offers: Array<{ offer_id: string; returns?: unknown }> =
+            refused.rows[0]?.decision?.offers ?? [];
+          offerId = offers.find((offer) => offer.returns === "void")?.offer_id;
+        } finally {
+          await refusals.end();
+        }
+        expect(ruling, blocked.body).toBeTruthy();
         expect(offerId, blocked.body).toBeTruthy();
         expect(notice, blocked.body).toBeTruthy();
         rootHistory.push(notice, {
@@ -2976,7 +2989,7 @@ for (const [background, chat] of [
           ).toEqual([]);
           const forwarded = JSON.stringify(providerBodies.at(-1));
           expect(forwarded).not.toContain("Client placeholder");
-          expect(forwarded).toContain("This call starts a subagent");
+          expect(forwarded).toContain(String(offerId));
         }
         voidHistory.push({
           role: "assistant",
@@ -3066,9 +3079,23 @@ for (const [background, chat] of [
             (item: { name?: string }) => item.name === "spawn_subagent",
           ),
         ).toBe(false);
-        expect(JSON.stringify(outputOf(stillProtected))).toContain(
-          "has not declared what its return may carry",
-        );
+        // Held for its own return declaration, which the block offers.
+        const held = new Client({ connectionString: databaseUrl });
+        await held.connect();
+        try {
+          const refused = await held.query(
+            "SELECT decision FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+            [organizationId, session.session_id, "call:new-undeclared-spawn"],
+          );
+          expect(refused.rows[0]?.decision).toMatchObject({
+            decision: "deny_call",
+            offers: expect.arrayContaining([
+              expect.objectContaining({ returns: "void" }),
+            ]),
+          });
+        } finally {
+          await held.end();
+        }
       }
     },
     60000,

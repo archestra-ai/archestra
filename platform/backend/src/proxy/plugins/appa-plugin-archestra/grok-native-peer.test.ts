@@ -357,9 +357,11 @@ context_control = true
         operation_id: "call:declare-void",
       });
       expect(blocked.decision, JSON.stringify(blocked)).toBe("deny_call");
-      const voidOffer = blocked.feedback
-        ?.split("  - Take no return when")[1]
-        ?.match(/offer_id["\s:]+([a-zA-Z0-9_-]+)/)?.[1];
+      const offers: Array<{ offer_id: string; returns?: unknown }> =
+        blocked.offers ?? [];
+      const voidOffer = offers.find(
+        (offer) => offer.returns === "void",
+      )?.offer_id;
       expect(voidOffer, JSON.stringify(blocked)).toBeTruthy();
       const args = {
         offer_id: voidOffer,

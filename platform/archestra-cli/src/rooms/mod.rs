@@ -512,7 +512,9 @@ impl Rooms {
             return String::new();
         }
         match state.sessions.get(&self.caller.session) {
-            Some(session) if !session.name.is_empty() => named(&session.name, &self.caller.session),
+            Some(session) if !session.name.is_empty() => {
+                named(self.harness(state), &self.caller.session, &session.name)
+            }
             _ => handle(self.harness(state), &self.caller.session),
         }
     }
@@ -525,8 +527,8 @@ impl Rooms {
         }
     }
 
-    /// The session names itself with a word that says what it works on. Its
-    /// name is that word and the tag of its id. The rooms it joined get a
+    /// The session names itself with a word that says what it works on. The
+    /// word comes after the name it has: `claude-8e82-tests`. The rooms it joined get a
     /// message that says so, and a mention of a name it had is still for it.
     async fn name(&self, word: &str) -> Result<()> {
         if !self.caller.is_session() {
@@ -540,12 +542,12 @@ impl Rooms {
         let state = self.store.load()?;
         let client = Self::client(&state, WRITE)?;
         let before = self.sender(&state);
-        let now = named(word, &self.caller.session);
+        let harness = self.harness(&state);
+        let now = named(harness, &self.caller.session, word);
         if before == now {
             println!("You are @{now} already.");
             return Ok(());
         }
-        let harness = self.harness(&state);
         let rooms = self.store.update(|state| {
             let session = state.session(&self.caller.session, &self.caller.folder, harness.word());
             session.name = word.to_owned();
@@ -1594,7 +1596,7 @@ mod tests {
         // told, and a mention of the old name still ends its wait.
         claude.name("Tests!").await.unwrap_err();
         claude.name("tests").await.unwrap();
-        let renamed = named("tests", "s1");
+        let renamed = named(Harness::Claude, "s1", "tests");
         claude
             .post("design", "suite is running", None, &[], None)
             .await

@@ -150,7 +150,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PostRoomMessage,
         hide: true,
         description:
-          "Post a message to a room. It waits for the first person in the room it mentions as @Name, or else for the person who wrote the message it replies to. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
+          "Post a message to a room. It waits for the first person in the room it mentions as @Name. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: PostRoomMessageBodySchema,

@@ -274,7 +274,6 @@ function selectMessages() {
       roomId: schema.roomMessagesTable.roomId,
       roomName: schema.roomsTable.name,
       seq: schema.roomMessagesTable.seq,
-      userId: schema.roomMessagesTable.userId,
       userName: schema.usersTable.name,
       senderLabel: schema.roomMessagesTable.senderLabel,
       body: schema.roomMessagesTable.body,

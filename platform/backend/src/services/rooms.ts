@@ -131,7 +131,6 @@ class RoomsService {
             posterId: caller.userId,
             senderLabel: message.senderLabel,
             body: message.body,
-            parent,
           }),
       fileIds: [...new Set(message.fileIds ?? [])],
     };
@@ -361,19 +360,16 @@ class RoomsService {
   /**
    * The person a message waits for when it does not name one: the first
    * person in the room it mentions as `@Name` (the name without white space,
-   * compared without case), or else the person who wrote the message it
-   * replies to. A name several people have is passed over. Never the poster
-   * themselves; a session, which posts with a label, may ask its own person.
+   * compared without case). A name several people have is passed over. Never
+   * the poster themselves; a session, which posts with a label, may ask its
+   * own person.
    */
   private async findAskedPerson(params: {
     roomId: string;
     posterId: string;
     senderLabel: string;
     body: string;
-    parent: RoomMessageRow | null;
   }): Promise<string | null> {
-    const own = (userId: string) =>
-      params.senderLabel === "" && userId === params.posterId;
     const mentions = roomMentions(params.body);
     const people = await RoomModel.findPeopleByHandles({
       roomId: params.roomId,
@@ -381,12 +377,10 @@ class RoomsService {
     });
     for (const mention of mentions) {
       const named = people.filter((person) => person.handle === mention);
-      if (named.length === 1 && !own(named[0].id)) return named[0].id;
+      const own = params.senderLabel === "" && named[0]?.id === params.posterId;
+      if (named.length === 1 && !own) return named[0].id;
     }
-    const { parent } = params;
-    return parent && parent.senderLabel === "" && !own(parent.userId)
-      ? parent.userId
-      : null;
+    return null;
   }
 
   /**

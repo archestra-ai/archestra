@@ -47,8 +47,7 @@ pub(crate) struct FileRef {
     pub size: u64,
 }
 
-/// A message that is in the list of a person: it mentions them, or it
-/// replies to a message of theirs.
+/// A message that is in the list of a person: it mentions them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Ask {
@@ -93,13 +92,14 @@ where
 /// from the whole session id, such as `claude-8e82`. The session does not
 /// choose it, and it never changes for an id.
 pub(crate) fn handle(harness: Harness, session: &str) -> String {
-    named(harness.word(), session)
+    format!("{}-{}", harness.word(), tag(session))
 }
 
-/// The name of a session that named itself: the word it chose and the tag
-/// of its id, which keeps two sessions with one word apart.
-pub(crate) fn named(word: &str, session: &str) -> String {
-    format!("{word}-{}", tag(session))
+/// The name of a session that named itself: the name it had, and after it
+/// the word it chose, such as `claude-8e82-tests`. Only the word changes
+/// when it names itself again.
+pub(crate) fn named(harness: Harness, session: &str, word: &str) -> String {
+    format!("{}-{word}", handle(harness, session))
 }
 
 /// A word a session may name itself with: a letter, then letters, digits

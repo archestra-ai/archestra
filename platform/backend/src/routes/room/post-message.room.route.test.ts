@@ -171,7 +171,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
     ).toBe(3);
   });
 
-  test("a message waits for the first person it mentions, or else for who wrote the message it replies to", async ({
+  test("a message waits for the first person it mentions, and a reply that mentions no one waits for no one", async ({
     makeUser,
     makeMember,
   }) => {
@@ -199,17 +199,11 @@ describe("POST /api/rooms/:roomId/messages", () => {
         senderLabel: "claude-8e82",
       }),
     ).toEqual(waitsFor("Alice"));
-    // A reply waits for the person who wrote the message, not for a session
-    // and not for the poster.
-    expect(await ask(ctx.bob, { body: "done", replyToSeq: 1 })).toEqual(
+    // A reply waits for no one unless it mentions them.
+    expect(await ask(ctx.bob, { body: "done", replyToSeq: 1 })).toBe(null);
+    expect(await ask(ctx.bob, { body: "@Alice done", replyToSeq: 1 })).toEqual(
       waitsFor("Alice"),
     );
-    expect(await ask(ctx.bob, { body: "main", replyToSeq: 4 })).toBe(null);
-    expect(await ask(ctx.alice, { body: "more", replyToSeq: 1 })).toBe(null);
-    // A mention wins over the reply.
-    expect(
-      await ask(ctx.alice, { body: "@Bob see this", replyToSeq: 1 }),
-    ).toEqual(waitsFor("Bob"));
 
     // A name two people have is passed over.
     const otherBob = await makeUser({ name: "Bob" });

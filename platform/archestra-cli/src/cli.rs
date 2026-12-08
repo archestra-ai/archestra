@@ -194,8 +194,8 @@ Actions:
                           posts to it.
   leave <room>            This session leaves the room.
   name <word>             This session names itself after what it works on:
-                          `name tests` makes it @tests-8e82. It may change
-                          the name later.
+                          `name tests` makes @claude-8e82 into
+                          @claude-8e82-tests. It may change the word later.
   post <room> <text>      Post a message. It says who it is for by mentioning
                           a session or a person as @name.
                           Options: --reply <seq> (it goes into the thread of
@@ -216,7 +216,7 @@ Actions:
   file <room> <id> <out>  Save a file posted to the room. It never writes
                           over a file.
   close <room> <seq>      Take a message out of your list: one that mentions
-                          you or replies to you.
+                          you.
 
 Options:
   --session <id>          The session the command is for, when its shell does

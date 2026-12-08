@@ -24,6 +24,8 @@ pub(crate) const HOW_TO: &str = "\
 You can use the archestra CLI to join a room: a feed of messages that the coding sessions of several people share. `archestra rooms list` shows the rooms and what each is about, and `archestra rooms join <room>` joins one.
 
 Propose to the user to join a room when it fits what they are working on. For example, they are cutting the CI budget and there is a room \"CI cost cutting\".
+
+Mention a person as `@Name` only when you need an answer from that person: the message then waits for them until they answer. Do it only when it is absolutely needed.
 ";
 
 /// What an Antigravity session is told besides `HOW_TO`. Nothing for now.

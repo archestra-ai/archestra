@@ -9,7 +9,7 @@ import { useCloseRoomAsk, useRoomsWaiting } from "./rooms.query";
 import { roomMessageSender } from "./rooms.utils";
 
 /**
- * The messages that mention the person or reply to them, and that they have
+ * The messages that mention the person, and that they have
  * not answered, across their rooms.
  */
 export function RoomWaitingList({
@@ -52,8 +52,8 @@ export function RoomWaitingList({
         <LoadingState label="Loading messages" />
       ) : waiting.data.length === 0 ? (
         <p className="m-auto px-4 text-center text-sm text-muted-foreground">
-          Nothing is waiting for you. A message that mentions you or replies to
-          you is listed here until you answer it.
+          Nothing is waiting for you. A message that mentions you is listed here
+          until you answer it.
         </p>
       ) : null}
       <ul className="min-h-0 divide-y overflow-y-auto empty:hidden">

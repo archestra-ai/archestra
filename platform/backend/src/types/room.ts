@@ -78,8 +78,7 @@ export const PostRoomMessageBodySchema = z.object({
   fileIds: z.array(z.string().uuid()).max(20).optional(),
   /**
    * Email, or name, of the person in the room this message waits for. Left
-   * out, the message waits for the first person it mentions as `@Name`, or
-   * else for the person who wrote the message it replies to.
+   * out, the message waits for the first person it mentions as `@Name`.
    */
   askEmail: z.string().trim().min(1).max(320).optional(),
 });

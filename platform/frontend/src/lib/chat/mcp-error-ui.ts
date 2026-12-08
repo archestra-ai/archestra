@@ -241,13 +241,16 @@ export function resolveToolAuthState(params: {
 }
 
 /**
- * Auth state of a `tools/call` result proxied for an MCP App. Reads the
+ * Auth state of a `tools/call` result proxied for an MCP App, from the
  * structured `archestraError` the gateway attaches (`_meta` /
- * `structuredContent`) and falls back to parsing the result's text blocks, so
- * the host can show its credential notice outside the iframe even when the app
- * itself only prints the error prose. Every credential refusal counts,
- * including one the user cannot fix themselves (the notice then says who can);
- * any other error is null.
+ * `structuredContent`), so the host can show its credential notice outside
+ * the iframe even when the app itself only prints the error. Every credential
+ * refusal counts, including one the user cannot fix themselves (the notice
+ * then says who can); any other error is null.
+ *
+ * Only the structured error: the platform strips that field from upstream
+ * results, but the result's text comes from the app's own server, which
+ * could otherwise name another connection's link and have the host open it.
  */
 export function resolveMcpAppToolCallAuthState(
   result: unknown,
@@ -255,29 +258,10 @@ export function resolveMcpAppToolCallAuthState(
   if (typeof result !== "object" || result === null) {
     return null;
   }
-
-  const envelope = result as { isError?: unknown; content?: unknown };
-  if (envelope.isError !== true) {
+  if ((result as { isError?: unknown }).isError !== true) {
     return null;
   }
-
-  const errorText = Array.isArray(envelope.content)
-    ? envelope.content
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            typeof block === "object" &&
-            block !== null &&
-            (block as { type?: unknown }).type === "text" &&
-            typeof (block as { text?: unknown }).text === "string",
-        )
-        .map((block) => block.text)
-        .join("\n")
-    : "";
-
-  return resolveToolAuthState({
-    errorText: errorText || undefined,
-    rawOutput: result,
-  });
+  return resolveToolAuthState({ rawOutput: result });
 }
 
 export function resolveAssistantTextAuthState(

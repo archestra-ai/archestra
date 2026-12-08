@@ -5534,7 +5534,9 @@ class McpClient {
    * When the server refuses the install's credential, the result carries the
    * same structured error as the agent path, so the app's host can offer
    * re-authentication. A thrown refusal would reach the app as a bare
-   * JSON-RPC error without a link.
+   * JSON-RPC error without a link. Any other result loses the fields only the
+   * platform may set, as on the agent path, so the server cannot forge a
+   * refusal for another connection.
    */
   async callToolForServer(params: {
     caller: GatedCaller;
@@ -5576,14 +5578,13 @@ class McpClient {
         result as Parameters<typeof isAuthRelatedToolResult>[0],
       )
     ) {
-      return (
-        (await this.buildServerScopedAuthErrorResult({
-          caller,
-          mcpServerId,
-        })) ?? result
-      );
+      const authErrorResult = await this.buildServerScopedAuthErrorResult({
+        caller,
+        mcpServerId,
+      });
+      if (authErrorResult) return authErrorResult;
     }
-    return result;
+    return withoutReservedPlatformMeta(result);
   }
 
   /**
@@ -6909,6 +6910,26 @@ function isAuthRelatedError(errorMessage: string): boolean {
     lower.includes("invalid credentials") ||
     lower.includes("credentials expired")
   );
+}
+
+/**
+ * An upstream tool result without the metadata only the platform sets
+ * (`archestraError` and the other reserved keys), as `createSuccessResult`
+ * does on the agent path.
+ */
+function withoutReservedPlatformMeta<
+  T extends {
+    _meta?: Record<string, unknown>;
+    structuredContent?: Record<string, unknown>;
+  },
+>(result: T): T {
+  return {
+    ...result,
+    ...(result._meta && { _meta: stripReservedPlatformMeta(result._meta) }),
+    ...(result.structuredContent && {
+      structuredContent: stripReservedPlatformMeta(result.structuredContent),
+    }),
+  };
 }
 
 /** Whether a thrown upstream error means the server refused the credential. */

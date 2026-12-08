@@ -1712,6 +1712,8 @@ describe("McpAppSection owned-app panel chrome", () => {
 
 describe("McpAppRuntime auth banner recovery", () => {
   const AUTH_URL = "http://localhost:3000/mcp/registry?install=cat_test";
+  const REAUTH_URL =
+    "http://localhost:3000/mcp/registry?reauth=cat_test&server=srv_test";
   type CapturedBridge = {
     onopenlink: ((params: { url: string }) => Promise<unknown>) | null;
     oncalltool:
@@ -1843,23 +1845,32 @@ describe("McpAppRuntime auth banner recovery", () => {
   it("reloads the app once new credentials are saved, and closes the notice", async () => {
     const onReload = vi.fn();
     const bridge = await renderRuntime({ onReload });
-    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
-    expect(setUpButton()).toBeInTheDocument();
+    await settleToolCall(0, authExpiredResult(), callTool(bridge, "search"));
 
+    await userEvent.click(reauthButton() as HTMLElement);
+    expect(
+      installOrchestrator.triggerReauthByCatalogIdAndServerId,
+    ).toHaveBeenCalledWith("cat_test", "srv_test");
+    expect(onReload).not.toHaveBeenCalled();
+
+    // The registry dialog reports the saved credentials.
     act(() => installOrchestrator.options?.onReauthenticated?.());
 
     expect(onReload).toHaveBeenCalledOnce();
-    expect(setUpButton()).not.toBeInTheDocument();
+    expect(reauthButton()).not.toBeInTheDocument();
   });
 
   it("reloads the app for credentials saved from its own link after Dismiss", async () => {
     const onReload = vi.fn();
     const bridge = await renderRuntime({ onReload });
-    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+    await settleToolCall(0, authExpiredResult(), callTool(bridge, "search"));
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await act(async () => {
-      await bridge.onopenlink?.({ url: AUTH_URL });
+      await bridge.onopenlink?.({ url: REAUTH_URL });
     });
+    expect(
+      installOrchestrator.triggerReauthByCatalogIdAndServerId,
+    ).toHaveBeenCalledWith("cat_test", "srv_test");
 
     act(() => installOrchestrator.options?.onReauthenticated?.());
 
@@ -2001,6 +2012,10 @@ describe("McpAppRuntime auth banner recovery", () => {
     return screen.queryByRole("button", { name: "Set up credentials" });
   }
 
+  function reauthButton() {
+    return screen.queryByRole("button", { name: "Re-authenticate" });
+  }
+
   async function renderRuntime(options?: {
     onReload?: () => void;
   }): Promise<CapturedBridge> {
@@ -2077,6 +2092,24 @@ describe("McpAppRuntime auth banner recovery", () => {
           catalogId: "cat_test",
           action: "install_mcp_credentials",
           actionUrl: AUTH_URL,
+        },
+      },
+    };
+  }
+
+  // The caller's own connection whose stored credential was refused.
+  function authExpiredResult() {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "Expired / Invalid Authentication" }],
+      _meta: {
+        archestraError: {
+          type: "auth_expired",
+          message: "Expired / Invalid Authentication",
+          catalogName: "Test catalog",
+          catalogId: "cat_test",
+          serverId: "srv_test",
+          reauthUrl: REAUTH_URL,
         },
       },
     };

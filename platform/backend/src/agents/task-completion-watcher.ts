@@ -172,7 +172,8 @@ function withCredentialSetupNotice(params: {
     run.agentId,
     unavailable.map(({ key }) => key),
   );
-  if (text.includes(url)) return text;
+  // The exact link, not a longer one whose last key merely starts the same.
+  if (new RegExp(`${escapeRegExp(url)}(?![\\w%-])`).test(text)) return text;
   const reconnect = unavailable.filter((entry) => entry.reconnect);
   const add = unavailable.filter((entry) => !entry.reconnect);
   const lines: string[] = [];
@@ -196,20 +197,27 @@ function withCredentialSetupNotice(params: {
 /**
  * Credential labels as text that renders as nothing but itself. A person who
  * may only add a personal credential to an Agent still chooses its label, and
- * the notice goes out in other people's runs as the bot: in a code span (or,
- * in plain text, without link syntax) a label cannot turn into a link.
+ * the notice goes out in other people's runs as the bot, so a label with
+ * anything beyond words (a dot that could start a domain, a line break, link
+ * syntax) is replaced by its key, an environment variable name.
  */
 function inertLabels(
-  entries: Array<{ label: string }>,
+  entries: Array<{ key: string; label: string }>,
   plainText: boolean,
 ): string {
   return entries
-    .map(({ label }) => {
-      const plain = label.replace(/[`[\]()<>]/g, "").trim();
-      return plainText ? `"${plain}"` : `\`${plain}\``;
+    .map(({ key, label }) => {
+      const name = SAFE_LABEL.test(label) ? label : key;
+      return plainText ? `"${name}"` : `\`${name}\``;
     })
     .join(", ");
 }
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const SAFE_LABEL = /^[\p{L}\p{N}][\p{L}\p{N} _'&+-]{0,79}$/u;
 
 async function artifactText(taskId: string): Promise<string> {
   const artifacts = await A2AArtifactModel.findByTaskId(taskId);

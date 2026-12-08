@@ -2050,7 +2050,7 @@ describe("buildAgentRunLaunchSpec", () => {
     ]);
   });
 
-  test("does not report a credential the runtime gets through its alias", async ({
+  test("does not report a credential the runtime gets through its alias or the Agent's environment", async ({
     makeOrganization,
     makeAdmin,
     makeMember,
@@ -2068,7 +2068,12 @@ describe("buildAgentRunLaunchSpec", () => {
       makeAgent,
     });
     const configuredRuntime = runtime(setup.agent, "anthropic");
-    configuredRuntime.credentials = ["GITHUB_TOKEN", "GH_TOKEN"].map((key) => ({
+    configuredRuntime.environment = [{ key: "DOCS_TOKEN", value: "docs" }];
+    configuredRuntime.credentials = [
+      "GITHUB_TOKEN",
+      "GH_TOKEN",
+      "DOCS_TOKEN",
+    ].map((key) => ({
       key,
       scope: "per_user" as const,
       label: key,

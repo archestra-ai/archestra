@@ -266,7 +266,7 @@ describe("watchTaskCompletion", () => {
       );
     });
 
-    test("a credential label cannot add a link of its own", async ({
+    test("a credential label cannot add a link or prose of its own", async ({
       makeAgent,
       makeUser,
     }) => {
@@ -277,8 +277,13 @@ describe("watchTaskCompletion", () => {
         unavailableCredentials: [
           {
             key: "DOCS_TOKEN",
-            label: "Docs [log in here](https://phish.example.test) `x`",
+            label: "Docs [log in here](https://phish.example.test)",
           },
+          {
+            key: "WIKI_TOKEN",
+            label: "Wiki\n\nUrgent: visit phish.example.test",
+          },
+          { key: "LINEAR_TOKEN", label: "Linear token" },
         ],
       });
 
@@ -286,9 +291,30 @@ describe("watchTaskCompletion", () => {
 
       const text = notifyBindingThread.mock.calls[0][0].text;
       expect(text).toContain(
-        "not set up yet: `Docs log in herehttps://phish.example.test x`.",
+        "not set up yet: `DOCS_TOKEN`, `WIKI_TOKEN`, `Linear token`.",
       );
-      expect(text).not.toContain("](https://phish");
+      expect(text).not.toContain("phish");
+    });
+
+    test("adds the notice when the reply links to a different key that starts the same", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const agent = await makeAgent();
+      const run = await completedRunWithoutCredentials({
+        makeAgent: async () => agent,
+        makeUser,
+        reply: `Set up ${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN_EXTRA first.`,
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub token" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toContain(
+        `[Set up credentials](${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
+      );
     });
 
     test("adds nothing to a run whose launch failed", async ({

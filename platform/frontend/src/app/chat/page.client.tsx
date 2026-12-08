@@ -199,7 +199,7 @@ import {
 } from "@/lib/llm-provider-api-keys.query";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { organizationKeys, useOrganization } from "@/lib/organization.query";
+import { useOrganization } from "@/lib/organization.query";
 import { useProject, useProjectFiles } from "@/lib/projects/projects.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { useScheduleTriggerRun } from "@/lib/schedule-trigger.query";
@@ -215,6 +215,7 @@ import {
   resolvePreferredModelForProvider,
 } from "./chat-initial-state";
 import { composerMorph } from "./composer-morph";
+import { rereadAfterFirstKey } from "./first-key-reread";
 import {
   AppsPanelContent,
   BrowserPanel,
@@ -3227,13 +3228,9 @@ export function ChatPageContent({
   const handleFirstKeyAdded = useCallback(() => {
     setFirstKeyAdded(true);
     setIsRereadingAfterFirstKey(true);
-    // A failed read keeps the cached data, and the step decides on that.
-    void Promise.all([
-      queryClient.refetchQueries({ queryKey: organizationKeys.details() }),
-      queryClient.refetchQueries({
-        queryKey: ["available-llm-provider-api-keys"],
-      }),
-    ]).finally(() => setIsRereadingAfterFirstKey(false));
+    void rereadAfterFirstKey(queryClient).finally(() =>
+      setIsRereadingAfterFirstKey(false),
+    );
   }, [queryClient]);
   const finishFirstRunOnboarding = useCallback(() => {
     setFirstKeyAdded(false);

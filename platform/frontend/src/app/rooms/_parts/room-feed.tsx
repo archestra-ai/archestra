@@ -2,16 +2,10 @@
 
 import { Hash, Lock, Paperclip } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CopyableCode } from "@/components/copyable-code";
 import { LoadingState } from "@/components/loading";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { formatDate } from "@/lib/utils/date-time";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
@@ -23,12 +17,7 @@ import {
   useEarlierRoomMessages,
   useRoomMessages,
 } from "./rooms.query";
-import {
-  roomDay,
-  roomMessageSender,
-  roomThreads,
-  shellArgument,
-} from "./rooms.utils";
+import { roomDay, roomMessageSender, roomThreads } from "./rooms.utils";
 
 /** A room's header, its messages and the box to write one. */
 export function RoomFeed({
@@ -224,22 +213,6 @@ function RoomHeader({ room }: { room: Room }) {
           </p>
         ) : null}
       </div>
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="sm">
-            Join command
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-96 space-y-1.5">
-          <div className="text-xs text-muted-foreground">
-            A session joins with this command.
-          </div>
-          <CopyableCode
-            value={`archestra rooms join ${shellArgument(room.name)}`}
-            toastMessage="Join command copied"
-          />
-        </PopoverContent>
-      </Popover>
     </div>
   );
 }

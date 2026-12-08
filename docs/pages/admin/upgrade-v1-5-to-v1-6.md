@@ -32,6 +32,7 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 
 - **Code sandbox pods** are unprivileged, so their namespace can enforce the `baseline` Pod Security level instead of `privileged`. Each namespace that runs sandboxes gets a snapshot store with a 20 GiB `ReadWriteOnce` volume ([`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE)); make sure the cluster can provision it.
 - **No `kubectl` in the `-slim` image.** Run cluster commands from outside the platform pods.
+- **RBAC.** With the default `archestra.orchestrator.kubernetes.rbac.create: true`, the chart updates the platform's Role for you. If you manage the Role yourself, add `create` on `persistentvolumeclaims` and `update` on `configmaps/finalizers` before you upgrade.
 
 ## Before You Upgrade
 

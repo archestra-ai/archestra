@@ -15036,6 +15036,84 @@ describe("a call id the client reuses after loading its tool", () => {
   });
 });
 
+describe("a call id the proxy refuses again for another reason", () => {
+  test("is answered by the newer refusal, not the earlier not-loaded one", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const contextFor = (declared: boolean) => {
+      const context = requestContext({
+        sessionId: "refused-again",
+        organizationId,
+      });
+      context.headers = { "user-agent": "claude-cli/2.1.300 (external, cli)" };
+      trustedOf(context).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: declared ? [{ name: "Read" }] : [],
+        defersTools: true,
+      };
+      return context;
+    };
+    const call = {
+      id: "call_0",
+      name: "Read",
+      arguments: {
+        file_path:
+          "/private/tmp/claude-501/project/session/tasks/aba0d3860dedb562b.output",
+      },
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockImplementation(async (_session, calls) =>
+        calls.map(() => ({ kind: "allow" as const })),
+      );
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      const unloaded = contextFor(false);
+      await plugin.onSessionInit(unloaded);
+      const notLoaded = await plugin.onToolCalls({
+        ...unloaded,
+        toolCalls: [{ ...call, arguments: { file_path: "/tmp/notes.md" } }],
+      });
+      await plugin.onCleanup(unloaded);
+
+      const loaded = contextFor(true);
+      await plugin.onSessionInit(loaded);
+      const transcript = await plugin.onToolCalls({
+        ...loaded,
+        toolCalls: [call],
+      });
+      await plugin.onCleanup(loaded);
+      const reasonOf = (outcome: typeof transcript) =>
+        outcome && "blocked" in outcome
+          ? outcome.blocked?.find((blocked) => blocked.id === call.id)?.reason
+          : undefined;
+      expect(reasonOf(transcript)).toBeDefined();
+      expect(reasonOf(transcript)).not.toBe(reasonOf(notLoaded));
+
+      const answered = contextFor(true);
+      await plugin.onSessionInit(answered);
+      const results = await plugin.onToolResults({
+        ...answered,
+        toolResults: [
+          { id: call.id, name: call.name, content: "raw", isError: false },
+        ],
+      });
+      await plugin.onCleanup(answered);
+      expect(results?.toolResultUpdates?.[call.id]).toBe(reasonOf(transcript));
+      expect(evaluate).not.toHaveBeenCalled();
+    } finally {
+      evaluate.mockRestore();
+      processResults.mockRestore();
+    }
+  });
+});
+
 describe("a teammate send whose call id the client reuses", () => {
   test("is not answered by the notice of its earlier unjudged attempt once admitted", async ({
     makeOrganization,

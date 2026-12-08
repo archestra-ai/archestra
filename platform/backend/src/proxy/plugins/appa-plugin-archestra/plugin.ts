@@ -1906,8 +1906,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     // The proxy refused these calls without asking the runtime, which so holds
     // no record of them: the result the client sends back is answered with this
-    // ruling, never ruled on as the result of a call that ran.
-    for (const id of [...blockedTranscriptCalls, ...reusedNames.keys()]) {
+    // ruling, never ruled on as the result of a call that ran. What an earlier
+    // refusal of the same id left goes, or its ruling would answer instead.
+    const proxyRefused = [...blockedTranscriptCalls, ...reusedNames.keys()];
+    for (const id of proxyRefused) {
       const decision = decisionById.get(id);
       if (decision?.kind === "deny")
         await retainUnansweredNotice({
@@ -1916,6 +1918,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           notice: decision.feedback,
         });
     }
+    await forgetSupersededRulings(
+      session,
+      proxyRefused.map((callId) => ({ callId, keepsNotice: true })),
+    );
     for (const [id, relay] of relays) {
       if (relay.kind === "deny") {
         decisionById.set(id, { kind: "deny", feedback: relay.feedback });

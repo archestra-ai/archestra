@@ -730,6 +730,22 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         ),
       );
       expect(second.statusCode, second.body).toBe(200);
+      // The provider reads, for that call, the ruling the notice carried.
+      const forwardedResult = (
+        h.providerRequests.at(-1) as {
+          messages: { content: unknown }[];
+        }
+      ).messages
+        .flatMap((message) =>
+          Array.isArray(message.content) ? message.content : [],
+        )
+        .find(
+          (block: { type?: string; tool_use_id?: string }) =>
+            block.type === "tool_result" && block.tool_use_id === notice.id,
+        );
+      expect(JSON.stringify(forwardedResult?.content)).toContain(
+        JSON.stringify(notice.input.ruling).slice(1, -1),
+      );
       const forwarded = JSON.stringify(h.providerRequests);
       expect(forwarded).not.toContain("RAW CHILD TRANSCRIPT BYTES");
       expect(forwarded).not.toContain("no record of releasing a call");

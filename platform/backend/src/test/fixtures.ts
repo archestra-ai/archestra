@@ -201,6 +201,7 @@ async function makeOrganization(
       | "defaultMemberRole"
       | "defaultNetworkPolicy"
       | "skillMarketplaceAnonymousAccess"
+      | "agentRuntimeTiers"
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

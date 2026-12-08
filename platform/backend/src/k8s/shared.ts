@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
 import * as k8s from "@kubernetes/client-node";
 import config from "@/config";
+import {
+  usesBuiltinSandboxController,
+  withBuiltinSandboxes,
+} from "@/k8s/agent-runtime/builtin-sandbox-controller";
 import logger from "@/logging";
 import { ensureStringIsRfc1123Compliant } from "./deployment-names";
 
@@ -153,9 +157,15 @@ export function createK8sClients(
   kubeConfig: k8s.KubeConfig,
   resolvedNamespace: string,
 ): K8sClients {
+  const coreApi = withK8sRequestTimeout(
+    kubeConfig.makeApiClient(k8s.CoreV1Api),
+  );
+  const customObjectsApi = withK8sRequestTimeout(
+    kubeConfig.makeApiClient(k8s.CustomObjectsApi),
+  );
   return {
     kubeConfig,
-    coreApi: withK8sRequestTimeout(kubeConfig.makeApiClient(k8s.CoreV1Api)),
+    coreApi,
     appsApi: withK8sRequestTimeout(kubeConfig.makeApiClient(k8s.AppsV1Api)),
     batchApi: withK8sRequestTimeout(kubeConfig.makeApiClient(k8s.BatchV1Api)),
     authApi: withK8sRequestTimeout(
@@ -167,9 +177,10 @@ export function createK8sClients(
     networkingApi: withK8sRequestTimeout(
       kubeConfig.makeApiClient(k8s.NetworkingV1Api),
     ),
-    customObjectsApi: withK8sRequestTimeout(
-      kubeConfig.makeApiClient(k8s.CustomObjectsApi),
-    ),
+    // Without the Agent Sandbox controller the platform serves its kinds itself.
+    customObjectsApi: usesBuiltinSandboxController()
+      ? withBuiltinSandboxes(customObjectsApi, coreApi)
+      : customObjectsApi,
     attach: new k8s.Attach(kubeConfig),
     exec: new k8s.Exec(kubeConfig),
     log: new k8s.Log(kubeConfig),

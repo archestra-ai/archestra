@@ -17,7 +17,22 @@ SPEC.loader.exec_module(stable_line)
 
 REPO = "o/r"
 CONFIG = Path(__file__).resolve().parents[1] / "release-please" / "release-please-config.json"
-DEPENDABOT = (Path(__file__).resolve().parents[1] / "dependabot.yml").read_text()
+_SET_LINE_SPEC = importlib.util.spec_from_file_location("set_release_line", SCRIPT.with_name("set-release-line.py"))
+set_release_line = importlib.util.module_from_spec(_SET_LINE_SPEC)
+_SET_LINE_SPEC.loader.exec_module(set_release_line)
+
+
+def one_line_dependabot():
+    """The repository's dependabot.yml with release/1.4, the line this file's
+    world supports, as its only release line, whatever lines the real file has
+    right now (two between a stable cut and its X.Y.0)."""
+    github = Path(__file__).resolve().parents[1]
+    line = json.loads((github / "backport-targets.json").read_text())["branches"][0]
+    text = set_release_line.move((github / "dependabot.yml").read_text(), line)[0]
+    return set_release_line.move(text, "release/1.4")[0]
+
+
+DEPENDABOT = one_line_dependabot()
 
 # A `gh` that answers from a JSON world file and logs each call. `api` GETs read
 # world[path]; PUT/PATCH replace it; POST git/refs creates the ref; other writes
@@ -254,7 +269,16 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(fake.writes(), [])
         self.assertIn("[ ] create release/1.5 at platform-v1.5.0-rc.44", result.stdout)
         self.assertIn("has not passed Supply Chain Policy", result.stdout)
+        self.assertIn("turns off ruleset 2 (release/1.5 merge queue) for the branch creation only", result.stdout)
         self.assertIn("remove draft: true", result.stdout)
+
+    def test_a_merge_queue_ruleset_left_off_blocks(self):
+        state = world()
+        state[api("rulesets/2")]["enforcement"] = "disabled"
+        result = FakeGitHub(self, state).run("plan", "--rc-tag", "platform-v1.5.0-rc.44")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ruleset 2 (release/1.5 merge queue) is disabled", result.stdout)
+        self.assertNotIn("to mergeQueue", result.stdout)
 
     def test_missing_queue_ruleset_blocks_with_the_infra_change(self):
         state = world()
@@ -316,14 +340,18 @@ class CutTest(unittest.TestCase):
         writes = fake.writes()
         flags = [
             next(r for r in body["rules"] if r["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"]
-            for method, path, body in writes if method == "PUT"
+            for method, path, body in writes if method == "PUT" and path == api("rulesets/10")
         ]
         self.assertEqual(flags, [True, False])
+        queue = [body["enforcement"] for method, path, body in writes if method == "PUT" and path == api("rulesets/2")]
+        self.assertEqual(queue, ["disabled", "active"])
         order = [(method, path) for method, path, _ in writes]
-        self.assertLess(order.index(("PUT", api("rulesets/10"))), order.index(("POST", api("git/refs"))))
-        self.assertEqual(writes[1][2], {"ref": "refs/heads/release/1.5", "sha": "rc"})
-        self.assertEqual(writes[2][0], "PUT")
+        create = order.index(("POST", api("git/refs")))
+        self.assertEqual(order[:create], [("PUT", api("rulesets/10")), ("PUT", api("rulesets/2"))])
+        self.assertEqual(order[create + 1:create + 3], [("PUT", api("rulesets/10")), ("PUT", api("rulesets/2"))])
+        self.assertEqual(writes[create][2], {"ref": "refs/heads/release/1.5", "sha": "rc"})
         self.assertEqual(fake.state()[api("rulesets/10")]["rules"], core_ruleset()["rules"])
+        self.assertEqual(fake.state()[api("rulesets/2")]["enforcement"], "active")
 
         [label] = [body for method, path, body in writes if path == api("labels")]
         self.assertEqual((label["name"], label["color"]), ("backport release/1.5", "0e8a16"))
@@ -337,6 +365,8 @@ class CutTest(unittest.TestCase):
         })
         self.assertEqual(stable_line.release_as(stable[stable_line.CONFIG_PATH]), "1.5.0")
         self.assertEqual(stable_line.release_as(main[stable_line.CONFIG_PATH]), "1.6.0-rc.1")
+        self.assertEqual(json.loads(main[stable_line.TARGETS_PATH]), {"branches": ["release/1.4", "release/1.5"]})
+        self.assertEqual(main[stable_line.TARGETS_PATH], '{\n  "branches": ["release/1.4", "release/1.5"]\n}\n')
         dependabot = main[stable_line.DEPENDABOT_PATH]
         self.assertEqual(dependabot.count("target-branch: release/1.5"), DEPENDABOT.count("target-branch: release/1.4"))
         self.assertEqual(dependabot.count("target-branch: release/1.4"), DEPENDABOT.count("target-branch: release/1.4"))
@@ -355,7 +385,8 @@ class CutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Repository rule violations", result.stderr)
         self.assertEqual(fake.state()[api("rulesets/10")]["rules"], core_ruleset()["rules"])
-        self.assertEqual([m for m, _, _ in fake.writes()], ["PUT", "POST", "PUT"])
+        self.assertEqual(fake.state()[api("rulesets/2")]["enforcement"], "active")
+        self.assertEqual([m for m, _, _ in fake.writes()], ["PUT", "PUT", "POST", "PUT", "PUT"])
 
     def test_every_exempted_ruleset_is_restored_even_when_one_restore_fails(self):
         state = world()
@@ -371,7 +402,10 @@ class CutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("rulesets did not restore: 10", result.stderr)
         self.assertIn("re-apply the infra Terraform", result.stderr)
-        puts = [(path, body["rules"][1]["parameters"]["do_not_enforce_on_create"]) for m, path, body in fake.writes() if m == "PUT"]
+        puts = [
+            (path, body["rules"][1]["parameters"]["do_not_enforce_on_create"])
+            for m, path, body in fake.writes() if m == "PUT" and path != api("rulesets/2")
+        ]
         self.assertEqual(puts, [
             (api("rulesets/10"), True), (api("rulesets/11"), True),
             (api("rulesets/10"), False), (api("rulesets/11"), False),
@@ -393,6 +427,25 @@ class CutTest(unittest.TestCase):
         self.assertIn("#9 is open", result.stdout)
         self.assertEqual(fake.writes(), [])
         self.assertEqual([call for call in fake.calls() if call["args"][0] == "pr"], [])
+
+    def test_backport_targets_name_the_supported_line_and_then_the_line_being_cut(self):
+        cases = {
+            '["release/1.4", "release/1.5"]': None,
+            '["release/1.4", "release/1.6"]': "must name the one supported release/X.Y line",
+            '["release/1.3", "release/1.4", "release/1.5"]': "must name the one supported release/X.Y line",
+            "[]": "must name the one supported release/X.Y line",
+        }
+        for branches, expected in cases.items():
+            with self.subTest(branches):
+                state = world()
+                state[contents(".github/backport-targets.json", "main")] = f'{{"branches": {branches}}}'
+                result = FakeGitHub(self, state).run("plan", "--rc-tag", "platform-v1.5.0-rc.44")
+                if expected is None:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("1.5.0 on release/1.5 after release/1.4", result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(expected, result.stderr)
 
     def test_a_pull_request_with_other_changes_is_not_reused(self):
         state = world()
@@ -422,6 +475,7 @@ class CutTest(unittest.TestCase):
                 stable_line.CONFIG_PATH: stable_line.release_as_config(main_config, "1.6.0-rc.1"),
                 stable_line.DEPENDABOT_PATH: stable_line.set_release_line().add_line(
                     DEPENDABOT, "release/1.4", "release/1.5"),
+                stable_line.TARGETS_PATH: '{\n  "branches": ["release/1.4", "release/1.5"]\n}\n',
             }),
         }
         for number, (head, base, files) in expected.items():

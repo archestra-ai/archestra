@@ -214,7 +214,86 @@ updates:
   - package-ecosystem: docker
     registries:
       - dhi
+    target-branch: release/1.5
+    directories:
+      - platform
+      - platform/docker_images/agent
+      - platform/docker_images/mcp_server
+      - platform/docker_images/p4_shim
+    schedule:
+      interval: daily
+    groups:
+      base-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+      - dependency-name: "python"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "golang"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "rust"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "*uv"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "dotnet"
+        update-types:
+          - version-update:semver-minor
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    registries:
+      - dhi
     target-branch: release/1.4
+    directories:
+      - platform/docker_images/sandbox_base
+    schedule:
+      interval: daily
+    groups:
+      sandbox-base-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+      - dependency-name: "python"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "golang"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "rust"
+        update-types:
+          - version-update:semver-minor
+      - dependency-name: "dotnet"
+        update-types:
+          - version-update:semver-minor
+      # The uv base must equal DEFAULT_BASE_IMAGE in sandbox-core's dagger.rs
+      # (check:sandbox-base), so it is bumped by hand together with that constant.
+      - dependency-name: "*uv"
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    registries:
+      - dhi
+    target-branch: release/1.5
     directories:
       - platform/docker_images/sandbox_base
     schedule:
@@ -277,6 +356,29 @@ updates:
     cooldown:
       default-days: 7
 
+  - package-ecosystem: npm
+    target-branch: release/1.5
+    directory: platform
+    schedule:
+      interval: weekly
+    groups:
+      platform-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - patch
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: cargo
     target-branch: release/1.4
     directory: platform/archestra-rs
@@ -300,8 +402,54 @@ updates:
     cooldown:
       default-days: 7
 
+  - package-ecosystem: cargo
+    target-branch: release/1.5
+    directory: platform/archestra-rs
+    schedule:
+      interval: weekly
+    groups:
+      rust-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - patch
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: gomod
     target-branch: release/1.4
+    directory: platform/docker/dagger-dockercompat
+    schedule:
+      interval: weekly
+    groups:
+      go-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - patch
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: gomod
+    target-branch: release/1.5
     directory: platform/docker/dagger-dockercompat
     schedule:
       interval: weekly

@@ -16,10 +16,12 @@ import {
   availableAutoRouterNames,
   resolveAutoModel,
 } from "@/auto-routing/router";
+import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { getProviderConfiguredBaseUrl } from "@/config";
 import logger from "@/logging";
 import {
+  AgentRunModel,
   ManagedOauthClientModel as LlmOauthClientModel,
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
@@ -30,7 +32,6 @@ import {
   OAuthClientModel,
   VirtualApiKeyModel,
 } from "@/models";
-import AgentTeamModel from "@/models/agent-team";
 import AutoRouterModel from "@/models/auto-router";
 import { getLlmProxyRequestTelemetry } from "@/observability/llm-proxy-request";
 import {
@@ -46,7 +47,6 @@ import {
 } from "@/services/azure-model-capabilities";
 import { resolveOauthClientProviderMappings } from "@/services/oauth-client-providers";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
-import { ResourcePermissions } from "@/services/resource-permissions";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import type { GatewayAgent, LLMProvider } from "@/types";
 import {
@@ -114,6 +114,7 @@ import {
   parseImageEditRequest,
 } from "../image-edit-handler";
 import {
+  assertMayUseAgent,
   assertUserNotSoftDeleted,
   resolveAgent,
   validateVirtualApiKeyToken,
@@ -149,6 +150,7 @@ import {
   resolveModelRoute,
 } from "../model-router-resolver";
 import { rejectUnsupportedProxyFileReferences } from "../provider-file-handler";
+import { getRunId } from "../utils/headers/run-id";
 import { registerMediaMultipartParser } from "../utils/media-multipart";
 import { decodeSignedToolCallId } from "../utils/tool-call-ids";
 import {
@@ -853,17 +855,58 @@ async function routeChatCompletion(
     family: "openai:chatCompletions",
     body: routedBody,
   });
-  const provider = getOpenAiChatProviderForResolution({
-    provider: resolution.provider,
-    body: routedBody,
-  });
-  await applyModelRouterAuthOverride({
+  const selectedKey = await applyModelRouterAuthOverride({
     request,
     auth: routedAuth,
     resolution,
   });
+  const provider = getOpenAiChatProviderForResolution({
+    provider: resolution.provider,
+    body: routedBody,
+    // Agent Runtime harnesses that speak Chat Completions (Grok Build,
+    // Kimi Code, Hermes, OpenClaw, the Copilot CLI) send no cache markers,
+    // so a Claude model behind them would bill every request of the loop
+    // uncached. An Anthropic-compatible endpoint serving another model
+    // rejects the markers, so it gets none.
+    addCacheBreakpoints:
+      isAnthropicNativeEndpoint({
+        provider: resolution.provider,
+        model: resolution.modelId,
+        baseUrl: selectedKey.baseUrl,
+      }) && (await isAgentRuntimeRunRequest({ request, auth })),
+  });
 
   return handleModelRouterProvider(provider, request, reply);
+}
+
+/**
+ * Whether a request is one an Agent Runtime run makes: it is authenticated
+ * with a virtual key minted for a run, which only a run's launch creates.
+ * The key alone proves it, as it does for the run's runtime identity. Every
+ * maintained harness also sends `X-Archestra-Run-Id`; its presence only
+ * spares other traffic the lookup, and its value is not compared: a later
+ * turn in a retained workspace can still send an earlier turn's id.
+ */
+async function isAgentRuntimeRunRequest(params: {
+  request: FastifyRequest;
+  auth: ModelRouterAuth;
+}): Promise<boolean> {
+  if (params.auth.authMethod !== "virtual_key") return false;
+  if (!getRunId(params.request.headers)) return false;
+  try {
+    // One row or several: the key belongs to a run either way.
+    return (
+      (await AgentRunModel.findByVirtualApiKeyId(params.auth.virtualKeyId)) !==
+      null
+    );
+  } catch (error) {
+    // Caching only saves cost: the request goes out as it would otherwise.
+    logger.warn(
+      { error },
+      "[ModelRouterProxy] Could not check whether the request is an Agent Runtime run's",
+    );
+    return false;
+  }
 }
 
 async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
@@ -970,6 +1013,14 @@ async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
   const provider = getOpenAiChatProviderForResolution({
     provider: resolution.provider,
     body: routedChatBody,
+    // OpenClaw can speak Responses: the same breakpoints as on Chat
+    // Completions, for the same reason.
+    addCacheBreakpoints:
+      isAnthropicNativeEndpoint({
+        provider: resolution.provider,
+        model: resolution.modelId,
+        baseUrl: selectedKey.baseUrl,
+      }) && (await isAgentRuntimeRunRequest({ request, auth })),
   });
   await applyModelRouterAuthOverride({
     request,
@@ -1160,6 +1211,7 @@ function assertModelServesChatCompletions(
 function getOpenAiChatProviderForResolution(params: {
   provider: SupportedProvider;
   body: OpenAi.Types.ChatCompletionsRequest;
+  addCacheBreakpoints?: boolean;
 }): ModelRouterProvider {
   const provider = openAiWireProviders[params.provider];
   if (provider) {
@@ -1170,6 +1222,7 @@ function getOpenAiChatProviderForResolution(params: {
     return getTranslatedModelRouterProvider({
       provider: params.provider,
       body: params.body,
+      addCacheBreakpoints: params.addCacheBreakpoints,
     });
   }
 
@@ -1211,10 +1264,13 @@ function scrubClientWireBeforeTranslation(params: {
 function getTranslatedModelRouterProvider(params: {
   provider: TranslatedModelRouterProvider;
   body: OpenAi.Types.ChatCompletionsRequest;
+  addCacheBreakpoints?: boolean;
 }): ModelRouterProvider {
   switch (params.provider) {
     case "anthropic": {
-      const { anthropicBody, openaiContext } = openaiToAnthropic(params.body);
+      const { anthropicBody, openaiContext } = openaiToAnthropic(params.body, {
+        addCacheBreakpoints: params.addCacheBreakpoints,
+      });
       return {
         kind: "anthropic",
         body: anthropicBody,
@@ -1406,32 +1462,6 @@ export async function ensureModelRouterAgentAccess(params: {
       "Unified Model API virtual key cannot access this Agent.",
     );
   }
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  if (
-    params.auth.serviceAccountId &&
-    !(params.agent.agentType === "llm_proxy" && params.agent.isDefault)
-  ) {
-    const userId = serviceAccountUserId(params.auth.serviceAccountId);
-    if (
-      !(await AgentTeamModel.userHasAgentAccess({
-        userId,
-        agentId: params.agent.id,
-        agentAccessContext: params.agent,
-        action: "use",
-        isAgentAdmin: await ResourcePermissions.allows({
-          userId,
-          organizationId: params.agent.organizationId,
-          resource: "agent",
-          scope: "*",
-          action: "update",
-        }),
-      }))
-    )
-      throw new ApiError(403, "Service account cannot access this Agent.");
-  }
-  // SPDX-SnippetEnd
   if (params.auth.authMethod === "oauth_user") {
     const member = await MemberModel.getByUserId(
       params.auth.userId,
@@ -1441,6 +1471,23 @@ export async function ensureModelRouterAgentAccess(params: {
       throw new ApiError(403, "OAuth user cannot access this Agent.");
     }
   }
+  // An OAuth client without a service account, and a key Archestra minted
+  // with no owner, name no one to check.
+  const userId = modelRouterAgentUserId(params.auth);
+  if (userId) await assertMayUseAgent({ agent: params.agent, userId });
+}
+
+/** Whose agent access a Unified Model API credential carries, if anyone's. */
+function modelRouterAgentUserId(auth: ModelRouterAuth): string | undefined {
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (auth.serviceAccountId) return serviceAccountUserId(auth.serviceAccountId);
+  // SPDX-SnippetEnd
+  if (auth.authMethod === "oauth_user") return auth.userId;
+  if (auth.authMethod === "virtual_key")
+    return auth.virtualKeyAuthorId ?? undefined;
+  return undefined;
 }
 
 async function getModelRouterAuth(

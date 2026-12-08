@@ -10,6 +10,11 @@ import {
 import config from "@/config";
 import logger from "@/logging";
 import * as metrics from "@/observability/metrics";
+import { podSandboxBackend } from "./pod-backend";
+import {
+  type NativeSandboxErrorCode,
+  SandboxRuntimeError,
+} from "./sandbox-runtime-error";
 
 // lazy-load the native addon: importing this module for codegen / openapi
 // generation, or running with the runtime disabled, must not require the
@@ -28,27 +33,7 @@ export type SandboxRuntimeStatus =
   | "error"
   | "stopped";
 
-export class SandboxRuntimeError extends Error {
-  readonly code: NativeSandboxErrorCode;
-  constructor(
-    message: string,
-    code: NativeSandboxErrorCode = "ARCHESTRA_INTERNAL",
-  ) {
-    super(message);
-    this.name = "SandboxRuntimeError";
-    this.code = code;
-  }
-}
-
-type NativeSandboxErrorCode =
-  | "ARCHESTRA_ARTIFACT_NOT_FOUND"
-  | "ARCHESTRA_ARTIFACT_TOO_LARGE"
-  | "ARCHESTRA_COMMAND_FAILED"
-  | "ARCHESTRA_ENGINE_UNREACHABLE"
-  | "ARCHESTRA_INTERNAL"
-  | "ARCHESTRA_INVALID_INPUT"
-  | "ARCHESTRA_SANDBOX_HISTORY_LIMIT"
-  | "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED";
+export { SandboxRuntimeError };
 
 interface SandboxLimits {
   outputBytesLimit: number;
@@ -87,6 +72,12 @@ interface RunCommandParams extends SandboxLimits {
    * replayed: the native layer mints a fresh id, so the command always runs.
    */
   commandId?: string;
+  /**
+   * Names the sandbox this run continues. The pod backend keeps one pod per
+   * key and applies only the replay entries it is missing; without a key the
+   * run gets a pod of its own. The Dagger backend ignores it.
+   */
+  sandboxKey?: string;
 }
 
 interface RunCommandResult {
@@ -115,6 +106,8 @@ interface ReadArtifactParams extends SandboxLimits {
    * on (else the replay bypasses the environment's egress policy).
    */
   environment?: EnvironmentTarget;
+  /** See {@link RunCommandParams.sandboxKey}. */
+  sandboxKey?: string;
 }
 
 interface ReadArtifactResult {
@@ -149,6 +142,11 @@ class SandboxRuntimeService {
 
   get isEnabled(): boolean {
     return config.daggerRuntime.enabled;
+  }
+
+  /** Pods carry their own timeouts and need neither the addon nor an engine. */
+  private get usesPods(): boolean {
+    return config.daggerRuntime.backend === "pod";
   }
 
   get isReady(): boolean {
@@ -190,6 +188,19 @@ class SandboxRuntimeService {
 
   async runCommand(params: RunCommandParams): Promise<RunCommandResult> {
     await this.ensureReady();
+    if (this.usesPods) {
+      await this.acquire();
+      try {
+        return await podSandboxBackend.run({
+          ...params,
+          replayEntries: params.replayEntries ?? [],
+        });
+      } catch (error) {
+        throw this.normalizeError(error);
+      } finally {
+        this.release();
+      }
+    }
     const { runSandbox } = await loadNative();
     await this.acquire();
     try {
@@ -217,6 +228,19 @@ class SandboxRuntimeService {
 
   async readArtifact(params: ReadArtifactParams): Promise<ReadArtifactResult> {
     await this.ensureReady();
+    if (this.usesPods) {
+      await this.acquire();
+      try {
+        return await podSandboxBackend.readArtifact({
+          ...params,
+          replayEntries: params.replayEntries ?? [],
+        });
+      } catch (error) {
+        throw this.normalizeError(error);
+      } finally {
+        this.release();
+      }
+    }
     const { readArtifact } = await loadNative();
     await this.acquire();
     try {
@@ -255,6 +279,7 @@ class SandboxRuntimeService {
   async shutdown(): Promise<void> {
     if (this.status === "disabled") return;
     this.setStatus("stopped");
+    podSandboxBackend.shutdown();
     this.drainWaiters(
       new SandboxRuntimeError(
         "the sandbox runtime is shutting down",
@@ -319,9 +344,28 @@ class SandboxRuntimeService {
       this.setStatus("disabled");
       return;
     }
-    this.applyDaggerEnv();
     this.lastInitAttemptAt = Date.now();
     this.setStatus("initializing");
+
+    if (this.usesPods) {
+      try {
+        await podSandboxBackend.check();
+        if ((this.status as SandboxRuntimeStatus) === "stopped") return;
+        this.setStatus("ready");
+        logger.debug("[SandboxRuntime] ready — sandboxes run as pods");
+      } catch (error) {
+        if ((this.status as SandboxRuntimeStatus) !== "stopped") {
+          this.setStatus("error");
+        }
+        logger.error(
+          { err: error },
+          "[SandboxRuntime] the Kubernetes API is unreachable — sandbox execution unavailable",
+        );
+        throw error;
+      }
+      return;
+    }
+    this.applyDaggerEnv();
 
     // Per-organization mode (no explicit runner host): there is no process-
     // default engine to warm, so there is no session to health-check. Still load

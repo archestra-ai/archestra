@@ -15,8 +15,8 @@ describe("room files", () => {
       headers: ctx.as(user),
     });
 
-  test("a file posted with a message comes back byte for byte to another member", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("a file posted with a message comes back byte for byte to another person in the room", async () => {
+    const roomId = await ctx.makeRoom();
     const data = Buffer.from([0, 255, 10, 13, 0, 128, 7]);
 
     const uploaded = await ctx.upload(ctx.alice, roomId, {
@@ -48,8 +48,8 @@ describe("room files", () => {
     );
   });
 
-  test("an unattached file is readable only by its uploader, an attached one by the members", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("an unattached file is readable only by its uploader, an attached one by everyone in the room", async () => {
+    const roomId = await ctx.makeRoom();
     const file = (
       await ctx.upload(ctx.alice, roomId, {
         name: "draft.txt",
@@ -57,10 +57,10 @@ describe("room files", () => {
       })
     ).json();
 
-    const byOtherMember = await download(ctx.bob, roomId, file.id);
+    const byAnother = await download(ctx.bob, roomId, file.id);
     const missingFile = await download(ctx.bob, roomId, randomUUID());
-    expect(byOtherMember.statusCode).toBe(404);
-    expect(byOtherMember.json()).toEqual(missingFile.json());
+    expect(byAnother.statusCode).toBe(404);
+    expect(byAnother.json()).toEqual(missingFile.json());
     expect((await download(ctx.alice, roomId, file.id)).statusCode).toBe(200);
 
     await ctx.post(ctx.alice, roomId, { body: "here", fileIds: [file.id] });
@@ -68,8 +68,8 @@ describe("room files", () => {
     expect((await download(ctx.bob, roomId, file.id)).statusCode).toBe(200);
   });
 
-  test("a non-member cannot upload to a room or fetch its files, in any room they name", async () => {
-    const roomId = await ctx.makeRoom();
+  test("nobody else can upload to a private room or fetch its files, in any room they name", async () => {
+    const roomId = await ctx.makeRoom({ private: true });
     const bobsRoom = (
       await ctx.app.inject({
         method: "POST",
@@ -100,7 +100,7 @@ describe("room files", () => {
   });
 
   test("a message attaches only the poster's own unattached files of that room", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     const alices = (
       await ctx.upload(ctx.alice, roomId, {
         name: "a.txt",

@@ -39,7 +39,7 @@ const AGENT_RUN_FAILURE_CODES = {
   "pod.image_pull": { retriable: false },
   /** The pod failed for another reason. */
   "pod.failed": { retriable: false },
-  /** The pod was replaced while the turn ran; the turn is never replayed. */
+  /** The pod was replaced or stopped from outside while the turn ran; the turn is never replayed. */
   "turn.interrupted": { retriable: true },
   /** The terminal recording stopped, so the turn was stopped. */
   "turn.recording_failed": { retriable: true },
@@ -49,6 +49,12 @@ const AGENT_RUN_FAILURE_CODES = {
   "turn.exit_status": { retriable: false },
   /** The run reached its maximum LLM cost (`maxCostUsd`). */
   "budget.exceeded": { retriable: false },
+  /**
+   * The model provider's API key ran out of credit or reached its provider
+   * spend limit, or the subscription used up its plan's usage. The same Agent
+   * fails again until it refills, so a pool moves to another Agent at once.
+   */
+  "provider.quota_exhausted": { retriable: false },
   /** The Agent's image or privilege setting changed under a retained workspace. */
   "run.settings_changed": { retriable: false },
   /** The retained workspace cannot take this turn (owner, retention, state). */

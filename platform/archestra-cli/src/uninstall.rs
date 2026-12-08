@@ -51,6 +51,11 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             path: layout::bridge_dir(&home),
             source,
         })?;
+    // The rooms, where a `rooms connect` put them on this device: what it
+    // wrote into the files of the coding agents, and the connection.
+    if let Err(error) = crate::rooms::remove_from_device(&home) {
+        eprintln!("archestra: the files of the rooms were left as they are: {error}");
+    }
     let program = remove_program(&home).map_err(|source| UninstallError::Program {
         path: layout::program_path(&home),
         source,

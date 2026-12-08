@@ -6,7 +6,7 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 **Publish an RC**
 
-1. Merge the open `chore(main): release platform X.Y.0-rc.N` PR once its checks pass.
+1. Wait until the open `chore(main): release platform X.Y.0-rc.N` PR lists the latest `main` commits, then merge it once its checks pass. Avoid merging to `main` while it sits in the queue (see **Troubleshooting**).
 2. Ask a second Engineering member to approve the publisher run.
 
 **Ship a stable fix**
@@ -18,7 +18,7 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 **Cut a new stable line** (a repository admin, usually with an agent running the `managing-archestra-releases` skill; `1.5` as the example)
 
 1. In archestra-ai/infra, add `"1.5"` to `mergeQueue` in `github/org/archestra-release-lines.json` and merge it.
-2. Publish the RC that becomes `1.5.0` (see **Publish an RC**).
+2. Publish the RC that becomes `1.5.0` (see **Publish an RC**). The cut waits for it: `plan` and `cut` refuse an RC that is not published yet.
 3. Preview, then cut:
    ```bash
    python3 .github/scripts/stable-line.py plan --rc-tag platform-v1.5.0-rc.N
@@ -67,6 +67,7 @@ If a breaking commit makes Release Please propose a new major version during an 
 ### Backport Targets And Recovery
 
 - `.github/backport-targets.json` lists the branches that accept automatic backports. The automation reads it from the default branch, including for manual retries. Keep the release-line `docker` entries in `.github/dependabot.yml` on the same branches; `test_base_image_pins.py` fails until they agree. The nightly release image scan follows the list on its own.
+- A new line is enabled once the cut's `main` pull request merges (it adds the line after the supported one), not when `X.Y.0` publishes. Backports merged before `X.Y.0` publishes ship in `X.Y.1`: Release Please opens no new release PR on the line while its `release-as: X.Y.0` is set, and `Previous Release Published` holds the `X.Y.1` release PR until `X.Y.0` is out. A `backport release/X.Y` label added before the line is enabled stays: the five-minute schedule opens its backport once it is. Do not open those backports by hand.
 - Only merged PRs from branches in this repository that target the default branch are eligible. Fork PRs are not, including through retries.
 - Retry with **Open Backport PRs → Run workflow**: the merged main PR number and, optionally, one target. An existing backport PR (open or closed) is not duplicated or reopened, and an existing backport branch is never force-pushed or reset; investigate an unexpected one instead of deleting it.
 - Remove the request label to abandon a backport.
@@ -89,7 +90,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
 
 **Before cut day**
 
-1. [ ] In archestra-ai/infra, add `"1.5"` to `mergeQueue`, merge, and wait for its Terraform apply. A ruleset for a branch that does not exist yet applies once the branch is created.
+1. [ ] In archestra-ai/infra, add `"1.5"` to `mergeQueue`, merge, and wait for its Terraform apply. `plan` checks it is in place; GitHub also applies it to creating the branch, so `cut` turns it off for that one call.
 2. [ ] Pick the RC to ship. It must be published and contain `stable-line.py` (`plan` rejects an older one, because Release Finalize runs the new line's own copy of the script). To ship the commits in main's open release PR, merge and publish it first; then cut from that RC.
 
 **Cut**
@@ -103,10 +104,10 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
    ```bash
    python3 .github/scripts/stable-line.py cut --rc-tag platform-v1.5.0-rc.N
    ```
-   - Creates `release/1.5` at the RC's commit and the `backport release/1.5` label. When the RC commit lacks a check the `release/*` ruleset requires (`main` names it `Supply-Chain Policy`, the ruleset requires `Supply Chain Policy`), it sets that ruleset's `do_not_enforce_on_create` for the creation only, then restores and reads it back, even when creation fails.
+   - Creates `release/1.5` at the RC's commit and the `backport release/1.5` label. When the RC commit lacks a check the `release/*` ruleset requires, it sets that ruleset's `do_not_enforce_on_create` for the creation only. Every check that ruleset requires must also be required on `main` (infra's Terraform plan fails otherwise): a line cut from `main` only runs `main`'s jobs, and a check it never reports blocks every pull request into the line. GitHub also refuses to create a branch that an active merge queue rule covers, so it sets the `release/1.5` merge queue ruleset to `disabled` for the creation too. It restores and reads back both, even when creation fails.
    - Creating the branch starts a **Release Please** run on it that fails its release policy check, because the branch still has main's RC configuration. That is expected and changes nothing.
    - Opens a PR to `release/1.5` (branch `automation/stable-cut-1.5`) with the **Stable cut** settings below and a new `platform/release-line.json` recording the cut. The file is under `platform/`, so Release Please opens the `1.5.0` release PR once it merges.
-   - Opens a PR to `main` (branch `automation/release-as-1.6.0-rc.1`) with the **Next RC** `release-as`, and a copy of each `release/1.4` Dependabot entry for `release/1.5`. Release Please renames main's open release PR to `1.6.0-rc.1`. **Do not merge main's release PR until this PR merges**: as another `1.5.0-rc` it would ship main commits that `release/1.5` lacks.
+   - Opens a PR to `main` (branch `automation/release-as-1.6.0-rc.1`) with the **Next RC** `release-as`, a copy of each `release/1.4` Dependabot entry for `release/1.5`, and `release/1.5` added to `.github/backport-targets.json` after `release/1.4`, so `backport release/1.5` works as soon as it merges. Release Please renames main's open release PR to `1.6.0-rc.1`. **Do not merge main's release PR until this PR merges**: as another `1.5.0-rc` it would ship main commits that `release/1.5` lacks.
    - Both PRs are set to auto-merge. They change release configuration, so they need a Core reviewer's approval (ruleset "CI and release paths need a second approval").
    - Rerunning `cut` resumes: it keeps what exists and stops on anything it did not make. If it reports that a ruleset did not restore, dispatch the infra **Terraform apply** workflow for `github/org` before anything else.
 6. [ ] Until `1.5.0` publishes, automatic backports still target only `release/1.4`. Recreate every still-required `release/1.4` fix that merged after the cut as a `cherry-pick -x` PR to `release/1.5` from `backport/release-1.5/pr-<main PR>`, so `handoff` recognizes it.
@@ -128,7 +129,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
 
 - Before publishing `1.5.0`, **Release Finalize** adds an "Upgrading from 1.4" header to its GitHub release: the upgrade guide link, the `1.5.0` RCs up to the cut, and a comparison with the newest published `1.4.Z`. If that fails, the release publishes without it; edit the release by hand.
 - **Release Finalize** opens the PR removing the consumed `release-as` on `release/1.5` (patches continue at `1.5.1`), and does the same on `main` once `1.6.0-rc.1` publishes, which resumes rolling RCs.
-- **Move Release Line** opens the PR on `main` that moves backports, the nightly image scan, and client-version updates to `release/1.5`, and removes the `release/1.4` Dependabot entries.
+- **Move Release Line** opens the PR on `main` that leaves `release/1.5` alone in `.github/backport-targets.json` (backports, the nightly image scan, client-version updates) and removes the `release/1.4` Dependabot entries.
 - archestra.ai serves `/docs/v1.5` at the next `main` commit after the branch exists.
 
 ### Write The Upgrade Guide
@@ -196,6 +197,7 @@ See [migration upgrade checks](../backend/src/database/migrations/README.md) for
 ## Troubleshooting
 
 - **Build failure:** use **Re-run all jobs** on the same run (or the Release Gate message's *Retry*), never **Re-run failed jobs**: digests and candidate selections are per-attempt artifacts, so a partial re-run fails with `Incomplete release digest set`. A full re-run promotes the same queue-scanned archives again without rebuilding, while that scan is under 24 hours old.
+- **Release PR dropped from the queue, or Release Please fails with `Error updating ref heads/release-please--…`:** Release Please cannot push to a release PR's branch while that PR waits in the merge queue. A commit landing on the branch meanwhile fails that Release Please run and leaves the queued PR stale, and the queue then drops it. Take the PR out of the queue if it is still there, re-run the failed Release Please run (all jobs), confirm the PR now sits on the branch head and lists the new commits, then queue it again.
 - **No release PR after a change outside `platform/`:** Release Please logs `No commits for path: platform, skipping`. Merge a small change under `platform/` to the branch.
 - **Qualification fails before merging:** fix the candidate first. If a failed build already created an unpublished draft, abandon it as below.
 - **Abandon an unpublished candidate** (explicit authorization required):

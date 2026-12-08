@@ -2,7 +2,6 @@
 title: Custom Images
 description: Run your own coding agent image in Agent Runtime
 order: 3
-beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->

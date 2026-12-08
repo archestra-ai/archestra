@@ -154,11 +154,14 @@ function rewriteFor(
   context: ContentEncryptionContext,
 ): unknown | undefined {
   if (value === null || value === undefined) return undefined;
+  // Rows stay in the database, so log columns are compressed like new ones.
   if (!isContentEnvelope(value)) {
-    return encryptContentValue(value, context);
+    return encryptContentValue(value, context, { compress: true });
   }
   if (isContentUnderPreviousKey(value, context)) {
-    return encryptContentValue(decryptContentValue(value, context), context);
+    return encryptContentValue(decryptContentValue(value, context), context, {
+      compress: true,
+    });
   }
   return undefined;
 }

@@ -9,7 +9,7 @@ import {
   LoaderCircle,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { SetupStepper } from "@/components/git/git-setup-chrome";
 import { ClickPath } from "@/components/github-app-setup/click-path";
 import { openGithubWindow } from "@/components/github-app-setup/github-app-window";
@@ -97,8 +97,8 @@ export function SelfServiceSetupDialog({
   const chosen = folder.trim().replace(/^\/+|\/+$/g, "");
   const folderValid = isSelfServiceFolder(chosen);
   const grants = useAppaGithubAppGrants(open);
-  const ready =
-    !!grants.data && missingAppPermissions(grants.data).length === 0;
+  const ready = appReady(grants.data);
+  const repo = useAppaGithubSync().data?.source?.repo;
   const policyFile = policyPath.slice(policyPath.lastIndexOf("/") + 1);
   const header = headerFor(step, appName, grants.data?.name ?? null);
   return (
@@ -169,6 +169,7 @@ export function SelfServiceSetupDialog({
       {step === "app" ? (
         <GithubAppPermissionsStep
           grants={grants.data ?? null}
+          repo={repo}
           loading={grants.isPending}
           error={grants.isError ? grants.error.message : undefined}
           checking={grants.isFetching}
@@ -256,14 +257,33 @@ export type AppPermission = keyof typeof APP_PERMISSION_LABELS;
 /**
  * The permissions the App lacks, as GitHub reports them now. Every wizard
  * step and the Git sync card read this one list, so none calls an App fine
- * that another finds lacking.
+ * that another finds lacking. Without access to the policy repository
+ * GitHub refuses every permission, so none is named: the access is what
+ * the App lacks ({@link appLacksRepositoryAccess}).
  */
 export function missingAppPermissions(
   grants: Grants | null | undefined,
 ): AppPermission[] {
+  if (appLacksRepositoryAccess(grants)) return [];
   return (grants?.permissions ?? [])
     .filter((permission) => !permission.granted)
     .map((permission) => permission.name);
+}
+
+/** The App's installation does not include the policy repository. */
+export function appLacksRepositoryAccess(
+  grants: Grants | null | undefined,
+): boolean {
+  return grants?.repositoryAccess === false;
+}
+
+/** GitHub grants the App everything Git sync needs, on the policy repository. */
+export function appReady(grants: Grants | null | undefined): boolean {
+  return (
+    !!grants &&
+    !appLacksRepositoryAccess(grants) &&
+    missingAppPermissions(grants).length === 0
+  );
 }
 
 /**
@@ -274,6 +294,7 @@ export function missingAppPermissions(
 export function unaskedAppPermissions(
   grants: Grants | null | undefined,
 ): AppPermission[] {
+  if (appLacksRepositoryAccess(grants)) return [];
   return (grants?.permissions ?? [])
     .filter(
       (permission) => !permission.granted && permission.requested !== true,
@@ -289,23 +310,56 @@ export function appPermissionList(names: readonly AppPermission[]): string {
     : (labels[0] ?? "");
 }
 
-/** Where a permission is granted on the App's settings page on GitHub. */
-function permissionPath(name: AppPermission) {
+/**
+ * Where the App's settings page on GitHub grants the permissions it lacks:
+ * one pass for all of them, each set to Read and write, then one save. The
+ * names go alphabetically, the order GitHub lists them in.
+ */
+function permissionsPath(names: readonly AppPermission[]) {
+  const alphabetical = [...names].sort((a, b) =>
+    APP_PERMISSION_LABELS[a].localeCompare(APP_PERMISSION_LABELS[b], "en"),
+  );
   return [
     "Repository permissions",
-    APP_PERMISSION_LABELS[name],
+    { key: "permissions", label: <PermissionNames names={alphabetical} /> },
     "Read and write",
+    "Save changes",
   ];
+}
+
+/** "Contents, Pull requests and Checks", each name as GitHub shows it. */
+function PermissionNames({ names }: { names: readonly AppPermission[] }) {
+  return names.map((name, index) => (
+    <Fragment key={name}>
+      {index > 0 ? (
+        <span>{index === names.length - 1 ? " and " : ", "}</span>
+      ) : null}
+      <span className="font-medium text-foreground">
+        {APP_PERMISSION_LABELS[name]}
+      </span>
+    </Fragment>
+  ));
 }
 /** Where the App's installation accepts permissions its settings now ask for. */
 const ACCEPT_PATH = ["Review request", "Accept new permissions"];
 
 /**
+ * Where the App's installation adds a repository it may act on. An
+ * installation without the repository already takes only selected ones, so
+ * the path starts at the picker.
+ */
+function repositoryAccessPath(repo: string) {
+  return ["Select repositories", { key: "repository", label: repo }, "Save"];
+}
+
+/**
  * The App's permissions: whether GitHub grants every one Git sync asks for,
- * and where to grant the rest.
+ * and where to grant the rest. An App without access to the policy
+ * repository is shown that instead: granting permissions cannot fix it.
  */
 export function GithubAppPermissionsStep({
   grants,
+  repo,
   loading,
   error,
   checking,
@@ -314,6 +368,8 @@ export function GithubAppPermissionsStep({
   checkedAt,
 }: {
   grants: Grants | null;
+  /** The policy repository, `owner/name`. */
+  repo?: string | null;
   loading: boolean;
   error?: string;
   checking: boolean;
@@ -343,72 +399,60 @@ export function GithubAppPermissionsStep({
   // the first step is done and the second is the one that waits.
   const unasked = unaskedAppPermissions(grants);
   const asked = missing.length > 0 && unasked.length === 0;
+  const noAccess = appLacksRepositoryAccess(grants);
   // One string with the time GitHub last answered, so a check that changes
   // nothing still shows that it ran.
-  const waiting = `${asked ? "Waiting for approval" : "Missing"}: ${appPermissionList(missing)}${
-    checkedAt
-      ? ` · checked ${formatRelativeTimeFromNow(new Date(checkedAt).toISOString()).toLowerCase()}`
-      : "."
-  }`;
+  const checked = checkedAt
+    ? ` · checked ${formatRelativeTimeFromNow(new Date(checkedAt).toISOString()).toLowerCase()}`
+    : ".";
+  const waiting = noAccess
+    ? `No access to ${repo ?? "the policy repository"}${checked}`
+    : `${asked ? "Waiting for approval" : "Missing"}: ${appPermissionList(missing)}${checked}`;
   return (
-    // One box: the two steps, then what GitHub reports and the button that
+    // One box: the steps, then what GitHub reports and the button that
     // reads it again, beside the rows it updates.
     <div className="overflow-hidden rounded-lg border bg-card">
       <ol>
-        <ManifestRow
-          index={1}
-          title={`Add permissions to the ${grants.name} App`}
-          hint={
-            <>
-              {unasked.map((name) => (
-                <ClickPath
-                  key={name}
-                  className="block"
-                  steps={permissionPath(name)}
+        {noAccess ? (
+          <ManifestRow
+            index={1}
+            title={`Give the ${grants.name} App access to the policy repository`}
+            hint={
+              <ClickPath
+                steps={repositoryAccessPath(repo ?? "your policy repository")}
+              />
+            }
+            inlineAction
+            waiting={false}
+            error={error}
+            onCheckAgain={onCheckAgain}
+            result={null}
+            done={false}
+            action={
+              grants.installationUrl ? (
+                <GitHubConnectButton
+                  label="Configure"
+                  onClick={() =>
+                    openGithubWindow(
+                      grants.installationUrl ?? "",
+                      GITHUB_WINDOW,
+                    )
+                  }
                 />
-              ))}
-              <ClickPath className="block" steps={["Save changes"]} />
-            </>
-          }
-          inlineAction
-          waiting={false}
-          error={error}
-          onCheckAgain={onCheckAgain}
-          result={null}
-          done={ready || asked}
-          action={
-            <GitHubConnectButton
-              label="Update App"
-              onClick={() =>
-                openGithubWindow(grants.settingsUrl, GITHUB_WINDOW)
-              }
-            />
-          }
-        />
-        <ManifestRow
-          index={2}
-          title="Accept the updated permissions"
-          hint={<ClickPath steps={ACCEPT_PATH} />}
-          inlineAction
-          waiting={false}
-          onCheckAgain={onCheckAgain}
-          result={null}
-          done={ready}
-          action={
-            grants.installationUrl ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  openGithubWindow(grants.installationUrl ?? "", GITHUB_WINDOW)
-                }
-              >
-                <span>Approve the request</span>
-              </Button>
-            ) : null
-          }
-        />
+              ) : null
+            }
+          />
+        ) : null}
+        {noAccess ? null : (
+          <PermissionRows
+            grants={grants}
+            unasked={unasked}
+            asked={asked}
+            ready={ready}
+            error={error}
+            onCheckAgain={onCheckAgain}
+          />
+        )}
       </ol>
       <div className="flex items-center justify-between gap-3 border-t bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
         {ready ? (
@@ -432,6 +476,69 @@ export function GithubAppPermissionsStep({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** The two steps that give the App a permission: ask for it, then accept it. */
+function PermissionRows({
+  grants,
+  unasked,
+  asked,
+  ready,
+  error,
+  onCheckAgain,
+}: {
+  grants: Grants;
+  unasked: AppPermission[];
+  asked: boolean;
+  ready: boolean;
+  error?: string;
+  onCheckAgain: () => void;
+}) {
+  return (
+    <>
+      <ManifestRow
+        index={1}
+        title={`Add permissions to the ${grants.name} App`}
+        hint={<ClickPath steps={permissionsPath(unasked)} />}
+        inlineAction
+        waiting={false}
+        error={error}
+        onCheckAgain={onCheckAgain}
+        result={null}
+        done={ready || asked}
+        action={
+          <GitHubConnectButton
+            label="Update App"
+            onClick={() => openGithubWindow(grants.settingsUrl, GITHUB_WINDOW)}
+          />
+        }
+      />
+      <ManifestRow
+        index={2}
+        title="Accept the updated permissions"
+        hint={<ClickPath steps={ACCEPT_PATH} />}
+        inlineAction
+        waiting={false}
+        onCheckAgain={onCheckAgain}
+        result={null}
+        done={ready}
+        action={
+          grants.installationUrl ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                openGithubWindow(grants.installationUrl ?? "", GITHUB_WINDOW)
+              }
+            >
+              <span>Approve the request</span>
+            </Button>
+          ) : null
+        }
+      />
+    </>
   );
 }
 
@@ -773,6 +880,7 @@ function SourceRows() {
   // What GitHub grants the App now: the one reading every row goes by.
   const grants = useAppaGithubAppGrants(app);
   const missing = missingAppPermissions(grants.data);
+  const noAccess = appLacksRepositoryAccess(grants.data);
   const update = useUpdateAppaGithubSync({ quiet: true });
   const syncing = useAppaGithubSyncing();
   const protection = useAppaRepositoryProtection(
@@ -811,7 +919,8 @@ function SourceRows() {
   const grantActions = grants.data ? (
     <span className="mt-2 block space-y-2">
       {unasked.length > 0 ? (
-        <span className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        // Like the approval below: the button, and beside it one path.
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Button
             type="button"
             variant="outline"
@@ -823,16 +932,7 @@ function SourceRows() {
             <span>Update App</span>
             <ExternalLink aria-hidden />
           </Button>
-          <span className="space-y-0.5 text-xs">
-            {unasked.map((name) => (
-              <ClickPath
-                key={name}
-                className="block"
-                steps={permissionPath(name)}
-              />
-            ))}
-            <ClickPath className="block" steps={["Save changes"]} />
-          </span>
+          <ClickPath className="text-xs" steps={permissionsPath(unasked)} />
         </span>
       ) : null}
       {grants.data.installationUrl ? (
@@ -856,10 +956,11 @@ function SourceRows() {
       ) : null}
     </span>
   ) : null;
-  // A refusal is explained while the permissions row names what is missing,
-  // and held until GitHub has said what the App holds: no sentence shows
-  // first only to give way to that row.
-  const explained = (app && grants.isPending) || missing.length > 0;
+  // A refusal is explained while the App's row names what is missing (a
+  // permission, or access to the repository), and held until GitHub has
+  // said what the App holds: no sentence shows first only to give way to
+  // that row.
+  const explained = (app && grants.isPending) || noAccess || missing.length > 0;
   const syncFailure = shownFailure(source, source.lastSyncError, explained);
   const filesFailure = shownFailure(source, files?.detail, explained);
   const checkDetail = status.check?.detail;
@@ -900,7 +1001,42 @@ function SourceRows() {
           </span>
         )}
       </ProgressRow>
-      {grants.data ? (
+      {grants.data && noAccess ? (
+        <ProgressRow state="action">
+          <span className="block">
+            <span className="block">
+              The {grants.data.name} App has no access to {source.repo}.
+            </span>
+            {grants.data.installationUrl ? (
+              <span className="mt-2 flex flex-wrap items-start gap-x-3 gap-y-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() =>
+                    openGithubWindow(
+                      grants.data?.installationUrl ?? "",
+                      GITHUB_WINDOW,
+                    )
+                  }
+                >
+                  <span>Configure</span>
+                  <ExternalLink aria-hidden />
+                </Button>
+                <ClickPath
+                  className="text-xs"
+                  steps={repositoryAccessPath(source.repo)}
+                />
+              </span>
+            ) : (
+              <ClickPath
+                className="mt-2 block text-xs"
+                steps={repositoryAccessPath(source.repo)}
+              />
+            )}
+          </span>
+        </ProgressRow>
+      ) : grants.data ? (
         <ProgressRow state={missing.length > 0 ? "action" : "done"}>
           {missing.length > 0 ? (
             <span className="block">
@@ -940,7 +1076,9 @@ function SourceRows() {
             // The permissions row above says what the App lacks, if anything.
             <span>
               The {status.check.name} check is not posted
-              {missing.length > 0 ? (
+              {noAccess ? (
+                <span>: it waits for the App's access to the repository.</span>
+              ) : missing.length > 0 ? (
                 <span>: it waits for the App's permissions.</span>
               ) : checkFailure ? (
                 <span>: {checkFailure}</span>

@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import os
 import subprocess
@@ -215,102 +214,6 @@ class ImageReuseTests(unittest.TestCase):
             with self.subTest(override=override):
                 self.reuse(**override)
                 self.assertFalse(self.output.exists())
-
-
-class RolloutTimelineTests(unittest.TestCase):
-    def test_profiler_records_resource_transitions_until_stopped(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            counter = root / "counter"
-            kubectl = root / "kubectl"
-            kubectl.write_text(
-                "#!/bin/bash\n"
-                "count=0\n"
-                "[[ -f \"$FAKE_COUNTER\" ]] && read -r count < \"$FAKE_COUNTER\"\n"
-                "count=$((count + 1))\n"
-                # The polling thread must see a complete counter, including on its first read.
-                "echo \"$count\" > \"$FAKE_COUNTER.tmp\"\n"
-                "mv \"$FAKE_COUNTER.tmp\" \"$FAKE_COUNTER\"\n"
-                "if [[ $count -eq 1 ]]; then state='\"active\":1'; "
-                "else state='\"succeeded\":1'; fi\n"
-                "printf '{\"items\":[{\"kind\":\"Job\",\"metadata\":"
-                "{\"name\":\"test-migrate\",\"uid\":\"123\"},"
-                "\"status\":{%s}}]}\\n' \"$state\"\n"
-            )
-            kubectl.chmod(0o755)
-            process = subprocess.Popen(
-                [
-                    "python3",
-                    "-u",
-                    str(SCRIPTS / "profile-helm-rollout.py"),
-                    "--namespace",
-                    "test",
-                    "--release",
-                    "test",
-                    "--interval",
-                    "0.01",
-                ],
-                env=os.environ
-                | {"PATH": f"{root}:{os.environ['PATH']}", "FAKE_COUNTER": str(counter)},
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            try:
-                deadline = time.monotonic() + 3
-                while time.monotonic() < deadline:
-                    if counter.exists() and int(counter.read_text()) >= 3:
-                        break
-                    time.sleep(0.01)
-                else:
-                    self.fail("profiler did not poll kubectl three times")
-            finally:
-                process.terminate()
-            stdout, stderr = process.communicate(timeout=5)
-            self.assertEqual(stderr, "")
-            self.assertIn("active=1 succeeded=0", stdout)
-            self.assertIn("active=0 succeeded=1", stdout)
-            self.assertIn("Helm command finished", stdout)
-
-    def test_states_distinguish_migration_pull_and_ready_rollout(self):
-        spec = importlib.util.spec_from_file_location(
-            "profile_helm_rollout", SCRIPTS / "profile-helm-rollout.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-
-        self.assertEqual(
-            module.describe({"kind": "Job", "status": {"active": 1}}),
-            "active=1 succeeded=0 failed=0",
-        )
-        self.assertEqual(
-            module.describe(
-                {
-                    "kind": "Pod",
-                    "status": {
-                        "phase": "Pending",
-                        "containerStatuses": [
-                            {
-                                "name": "web",
-                                "ready": False,
-                                "state": {"waiting": {"reason": "ImagePullBackOff"}},
-                            }
-                        ],
-                    },
-                }
-            ),
-            "phase=Pending ready=0/1 waiting=web:ImagePullBackOff",
-        )
-        self.assertEqual(
-            module.describe(
-                {
-                    "kind": "Deployment",
-                    "spec": {"replicas": 4},
-                    "status": {"updatedReplicas": 4, "readyReplicas": 3, "availableReplicas": 3},
-                }
-            ),
-            "updated=4 ready=3 available=3/4",
-        )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,21 @@
-import { and, asc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  max,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
+import { roomHasUser } from "./room";
 
 /**
  * Thrown inside the append transaction to roll it back when the files named
@@ -150,17 +165,27 @@ class RoomMessageModel {
     return message;
   }
 
-  /** The room's messages after a seq, oldest first. */
+  /**
+   * The room's messages after a seq, oldest first. With `thread`, only the
+   * message that starts that thread and the replies to it.
+   */
   static async findAfter(params: {
     roomId: string;
     after: number;
     limit: number;
+    thread?: number;
   }) {
     return selectMessages()
       .where(
         and(
           eq(schema.roomMessagesTable.roomId, params.roomId),
           gt(schema.roomMessagesTable.seq, params.after),
+          params.thread === undefined
+            ? undefined
+            : or(
+                eq(schema.roomMessagesTable.seq, params.thread),
+                eq(schema.roomMessagesTable.replyToSeq, params.thread),
+              ),
         ),
       )
       .orderBy(asc(schema.roomMessagesTable.seq))
@@ -168,8 +193,47 @@ class RoomMessageModel {
   }
 
   /**
+   * The room's threads, the one with the newest message first: for each, the
+   * seq of the message that starts it, how many replies it has, and the seq
+   * of its last message. With `before`, only threads whose last message is
+   * before that seq.
+   */
+  static async findThreads(params: {
+    roomId: string;
+    before?: number;
+    limit: number;
+  }) {
+    const start = sql<number>`coalesce(${schema.roomMessagesTable.replyToSeq}, ${schema.roomMessagesTable.seq})`;
+    const lastSeq = max(schema.roomMessagesTable.seq);
+    return db
+      .select({
+        start,
+        replies: count(schema.roomMessagesTable.replyToSeq),
+        lastSeq: sql<number>`${lastSeq}`,
+      })
+      .from(schema.roomMessagesTable)
+      .where(eq(schema.roomMessagesTable.roomId, params.roomId))
+      .groupBy(start)
+      .having(
+        params.before === undefined ? undefined : lt(lastSeq, params.before),
+      )
+      .orderBy(desc(lastSeq))
+      .limit(params.limit);
+  }
+
+  static async findBySeqs(params: { roomId: string; seqs: number[] }) {
+    if (params.seqs.length === 0) return [];
+    return selectMessages().where(
+      and(
+        eq(schema.roomMessagesTable.roomId, params.roomId),
+        inArray(schema.roomMessagesTable.seq, params.seqs),
+      ),
+    );
+  }
+
+  /**
    * The messages still waiting for this user, in the organization's rooms the
-   * user is a member of: oldest first, at most `limit`.
+   * user is in: oldest first, at most `limit`.
    */
   static async findOpenAsksFor(params: {
     organizationId: string;
@@ -177,16 +241,10 @@ class RoomMessageModel {
     limit: number;
   }) {
     return selectMessages()
-      .innerJoin(
-        schema.roomMembersTable,
-        and(
-          eq(schema.roomMembersTable.roomId, schema.roomMessagesTable.roomId),
-          eq(schema.roomMembersTable.userId, params.userId),
-        ),
-      )
       .where(
         and(
           eq(schema.roomsTable.organizationId, params.organizationId),
+          roomHasUser(params.userId),
           eq(schema.roomMessagesTable.askUserId, params.userId),
           isNull(schema.roomMessagesTable.askClosedAt),
         ),
@@ -206,7 +264,7 @@ export default RoomMessageModel;
 const askedUsersTable = alias(schema.usersTable, "asked_user");
 
 /**
- * A message with its room and the names of its sender and of the member it
+ * A message with its room and the names of its sender and of the person it
  * waits for.
  */
 function selectMessages() {

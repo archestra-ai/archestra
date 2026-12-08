@@ -499,6 +499,7 @@ describe("McpClient", () => {
         caller: { kind: "caller" },
         catalogItem: catalog,
         mcpServerId: server.id,
+        mcpServerName: "inspected-server",
         secrets: {},
         method: "tools/call",
         toolName: "browser_navigate",
@@ -940,6 +941,7 @@ describe("McpClient", () => {
         serverUrl: "https://internal.example.com/mcp",
       },
       mcpServerId,
+      mcpServerName: "inspected-server",
       secrets: {},
       method: "tools/list",
       enterpriseTransportCredential: {
@@ -991,6 +993,7 @@ describe("McpClient", () => {
         serverUrl: "https://internal.example.com/mcp",
       },
       mcpServerId,
+      mcpServerName: "inspected-server",
       secrets: {},
       method: "tools/list",
     });
@@ -1015,6 +1018,7 @@ describe("McpClient", () => {
           serverUrl: "https://internal.example.com/mcp",
         },
         mcpServerId,
+        mcpServerName: "inspected-server",
         secrets: {},
         method: "tools/list",
       }),
@@ -3225,6 +3229,131 @@ describe("McpClient", () => {
         });
 
         expect(atWake).toEqual({ active: 1, persisted: 1 });
+      });
+
+      describe("inspecting a hibernated server", () => {
+        const inspectLocal = async (abortSignal?: AbortSignal) => {
+          const catalogItem =
+            await InternalMcpCatalogModel.findById(localCatalogId);
+          if (!catalogItem) throw new Error("expected catalog item");
+          return mcpClient.inspectServer({
+            caller: { kind: "caller" },
+            catalogItem,
+            mcpServerId: localMcpServerId,
+            mcpServerName: "local-streamable-http-server",
+            secrets: {},
+            method: "tools/list",
+            abortSignal,
+          });
+        };
+
+        test("re-enters a wake that lost a race, then lists the tools", async () => {
+          mockUsesStreamableHttp.mockResolvedValue(true);
+          mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
+          mockConnect.mockResolvedValue(undefined);
+          mockClose.mockResolvedValue(undefined);
+          mockListTools.mockResolvedValueOnce({ tools: [{ name: "probe" }] });
+          const { McpServerWakeError } =
+            await import("@/k8s/mcp-server-runtime");
+          mockEnsureAwake
+            .mockRejectedValueOnce(
+              new McpServerWakeError("local-streamable-http-server"),
+            )
+            .mockResolvedValue(undefined);
+
+          const result = await inspectLocal();
+
+          expect(result).toEqual({ tools: [{ name: "probe" }] });
+          expect(mockEnsureAwake.mock.calls.length).toBeGreaterThanOrEqual(2);
+          expect(mockEnsureAwake.mock.invocationCallOrder[0]).toBeLessThan(
+            mockConnect.mock.invocationCallOrder[0],
+          );
+        });
+
+        test("keeps knocking while a woken pod's port still refuses connections", async () => {
+          mockUsesStreamableHttp.mockResolvedValue(true);
+          mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
+          mockClose.mockResolvedValue(undefined);
+          mockConnect
+            .mockRejectedValueOnce(
+              new TypeError("fetch failed", {
+                cause: Object.assign(new Error("connect ECONNREFUSED"), {
+                  code: "ECONNREFUSED",
+                }),
+              }),
+            )
+            .mockResolvedValue(undefined);
+          mockListTools.mockResolvedValueOnce({ tools: [{ name: "probe" }] });
+
+          const result = await inspectLocal();
+
+          expect(result).toEqual({ tools: [{ name: "probe" }] });
+          expect(mockConnect).toHaveBeenCalledTimes(2);
+          expect(mockListTools).toHaveBeenCalledTimes(1);
+        });
+
+        test("holds demand from the wake through the inspection, waking once", async () => {
+          mockUsesStreamableHttp.mockResolvedValue(true);
+          mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
+          mockConnect.mockResolvedValue(undefined);
+          mockClose.mockResolvedValue(undefined);
+          let activeWhileListing: number | undefined;
+          mockListTools.mockImplementationOnce(async () => {
+            activeWhileListing =
+              mcpActiveUseTracker.getActiveUseCount(localMcpServerId);
+            return { tools: [] };
+          });
+
+          await inspectLocal();
+
+          expect(activeWhileListing).toBe(1);
+          expect(mockEnsureAwake).toHaveBeenCalledTimes(1);
+        });
+
+        test("stops knocking on a refusing pod once the caller has gone", async () => {
+          mockUsesStreamableHttp.mockResolvedValue(true);
+          mockGetHttpEndpointUrl.mockReturnValue("http://localhost:30123/mcp");
+          mockClose.mockResolvedValue(undefined);
+          const gone = new AbortController();
+          mockConnect.mockImplementation(async () => {
+            gone.abort();
+            throw new TypeError("fetch failed", {
+              cause: Object.assign(new Error("connect ECONNREFUSED"), {
+                code: "ECONNREFUSED",
+              }),
+            });
+          });
+
+          await expect(inspectLocal(gone.signal)).rejects.toThrow();
+          expect(mockConnect).toHaveBeenCalledTimes(1);
+          expect(mockCallTool).not.toHaveBeenCalled();
+        });
+
+        test("does not connect to a server that cannot start", async () => {
+          const { McpServerDeploymentFailedError } =
+            await import("@/k8s/mcp-server-runtime");
+          mockEnsureAwake.mockRejectedValue(
+            new McpServerDeploymentFailedError(
+              "Deployment orbit failed: ImagePullBackOff",
+            ),
+          );
+
+          await expect(inspectLocal()).rejects.toThrow("ImagePullBackOff");
+          expect(mockConnect).not.toHaveBeenCalled();
+          expect(mockListTools).not.toHaveBeenCalled();
+        });
+
+        test("stops waiting for the wake once the caller has gone", async () => {
+          mockEnsureAwake.mockImplementation(() => new Promise(() => {}));
+          const gone = new AbortController();
+
+          const inspection = inspectLocal(gone.signal);
+          await vi.waitFor(() => expect(mockEnsureAwake).toHaveBeenCalled());
+          gone.abort();
+
+          await expect(inspection).rejects.toThrow();
+          expect(mockConnect).not.toHaveBeenCalled();
+        });
       });
 
       test("redacts an encrypted chat call's arguments when the wake fails", async () => {

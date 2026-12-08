@@ -131,7 +131,7 @@ class Backporter:
             if target not in self.targets:
                 # Stay quiet when someone already opened the backport by hand.
                 if not self.find_backport(number, target):
-                    self.report(number, target, "This branch is not enabled in .github/backport-targets.json. No backport was created; open one by hand if this release needs the change.")
+                    self.report(number, target, self.disabled_target_message(target))
                 continue
             # Once the agent owns the status comment, it reports there; rewriting
             # the comment or starting another agent would undo its progress.
@@ -205,6 +205,20 @@ class Backporter:
             finally:
                 self.git("worktree", "remove", "--force", str(worktree))
 
+    def disabled_target_message(self, target):
+        # A cut line newer than every enabled one has no published X.Y.0 yet:
+        # Move Release Line enables it after publication, and the poll then
+        # picks up this label on its own.
+        upcoming = (self.targets and all(line_version(target) > line_version(enabled) for enabled in self.targets)
+                    and self.git("ls-remote", "--exit-code", "--heads", "origin", target, check=False).returncode == 0)
+        if upcoming:
+            version = target.removeprefix("release/")
+            return (f"This branch gets backports once `platform-v{version}.0` is published and "
+                    "Move Release Line enables it in .github/backport-targets.json. Keep the label: "
+                    "the backport opens on its own then, so there is no need to open one by hand.")
+        return ("This branch is not enabled in .github/backport-targets.json. No backport was created; "
+                "open one by hand if this release needs the change.")
+
     def find_backport(self, number, target):
         branch = backport_branch(number, target)
         query = urlencode({"state": "all", "head": f"{self.repo.split('/')[0]}:{branch}", "base": target})
@@ -255,6 +269,11 @@ class Backporter:
 
 def status_marker(number, target):
     return f"<!-- archestra-backport:{number}:{target} -->"
+
+
+def line_version(target):
+    major, minor = target.removeprefix("release/").split(".")
+    return int(major), int(minor)
 
 
 def backport_branch(number, target):

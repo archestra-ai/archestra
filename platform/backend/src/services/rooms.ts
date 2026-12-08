@@ -1,8 +1,6 @@
-import { randomBytes } from "node:crypto";
 import config from "@/config";
 import RoomModel from "@/models/room";
 import RoomFileModel from "@/models/room-file";
-import RoomMemberModel from "@/models/room-member";
 import RoomMessageModel, {
   RoomFilesNotAttachableError,
 } from "@/models/room-message";
@@ -17,6 +15,7 @@ import type {
   RoomList,
   RoomMessage,
   RoomMessagePage,
+  RoomThreadList,
   RoomWaitingList,
   UpdateRoomBody,
 } from "@/types/room";
@@ -30,9 +29,11 @@ type RoomMessageRow = NonNullable<
 
 /**
  * Rooms: feeds of messages and files that sessions of several people share.
- * Every person of the organization sees every room and its invite code. What
- * is in a room is for its members only: to anyone else its messages and files
- * answer exactly as those of a room that does not exist.
+ * Every person of the organization is in every room, with no step to join
+ * it: they read it, post to it, change its settings and use its files. A
+ * private room is the exception: only the person who made it is in it, and
+ * to anyone else it, its messages and its files answer exactly as those of a
+ * room that does not exist.
  */
 class RoomsService {
   /** Turned on per deployment. */
@@ -44,11 +45,12 @@ class RoomsService {
     caller: RoomCaller;
     room: CreateRoomBody;
   }): Promise<Room> {
+    const { private: isPrivate, ...settings } = params.room;
     const room = await RoomModel.create({
-      ...params.room,
+      ...settings,
+      isPrivate,
       organizationId: params.caller.organizationId,
       createdBy: params.caller.userId,
-      inviteCode: randomBytes(INVITE_CODE_BYTES).toString("base64url"),
     });
     if (!room) {
       throw new ApiError(
@@ -59,7 +61,10 @@ class RoomsService {
     return room;
   }
 
-  /** Any member may change the room's topic, intro and reminder interval. */
+  /**
+   * Anyone in the room may change its topic, intro, reminder interval and
+   * auto-join.
+   */
   async update(params: {
     caller: RoomCaller;
     roomId: string;
@@ -72,56 +77,36 @@ class RoomsService {
     return updated;
   }
 
+  /**
+   * The rooms the caller is in, each with the names of the people in it:
+   * every person of the organization, or only who made a private room.
+   */
   async list(params: {
     caller: RoomCaller;
     me: RoomList["me"];
   }): Promise<RoomList> {
-    const rooms = await RoomModel.findAllForMember(params.caller);
-    const members = await RoomMemberModel.findNamesByRoomIds(
-      rooms.map((room) => room.id),
-    );
+    const rooms = await RoomModel.findAllForUser(params.caller);
+    const everyone = rooms.some((room) => !room.private)
+      ? await RoomModel.findOrganizationPeopleNames(
+          params.caller.organizationId,
+        )
+      : [];
     return {
       me: params.me,
-      rooms: rooms.map((room) => ({
+      rooms: rooms.map(({ createdByName, ...room }) => ({
         ...room,
-        members: members
-          .filter((member) => member.roomId === room.id)
-          .map((member) => member.name),
+        members: !room.private
+          ? everyone
+          : createdByName === null
+            ? []
+            : [createdByName],
       })),
     };
   }
 
-  /**
-   * Every room of the organization, with its invite code: any person of the
-   * organization may seat their sessions in any room.
-   */
+  /** The same rooms, each with the name of who made it. */
   async listAll(params: { caller: RoomCaller }): Promise<RoomDirectory> {
-    return {
-      rooms: await RoomModel.findAllForOrganization(
-        params.caller.organizationId,
-      ),
-    };
-  }
-
-  /**
-   * Become a member of the room an invite code opens. Joining again changes
-   * nothing. A code of another organization's room answers as an unknown one.
-   */
-  async join(params: {
-    caller: RoomCaller;
-    inviteCode: string;
-  }): Promise<Room> {
-    const room = await RoomModel.findByInviteCode({
-      organizationId: params.caller.organizationId,
-      inviteCode: params.inviteCode,
-    });
-    if (!room) throw new ApiError(404, "Room not found");
-
-    await RoomMemberModel.add({
-      roomId: room.id,
-      userId: params.caller.userId,
-    });
-    return room;
+    return { rooms: await RoomModel.findAllForUser(params.caller) };
   }
 
   /**
@@ -143,23 +128,26 @@ class RoomsService {
       replyToSeq: message.replyToSeq ?? null,
       clientRequestId: message.clientRequestId,
       askUserId: message.askEmail
-        ? await this.resolveAskedMember(room.id, message.askEmail)
+        ? await this.resolveAskedPerson(room.id, message.askEmail)
         : null,
       fileIds: [...new Set(message.fileIds ?? [])],
     };
 
-    const first = await this.findFirstPost(request);
-    if (first) return first;
-
-    if (
-      request.replyToSeq !== null &&
-      !(await RoomMessageModel.findBySeq({
+    // A reply goes into the thread of the message it answers: a reply to a
+    // reply is kept as a reply to the message that starts that thread.
+    if (request.replyToSeq !== null) {
+      const parent = await RoomMessageModel.findBySeq({
         roomId: room.id,
         seq: request.replyToSeq,
-      }))
-    ) {
-      throw new ApiError(400, "The message to reply to does not exist");
+      });
+      if (!parent) {
+        throw new ApiError(400, "The message to reply to does not exist");
+      }
+      request.replyToSeq = parent.replyToSeq ?? parent.seq;
     }
+
+    const first = await this.findFirstPost(request);
+    if (first) return first;
 
     let appended: { seq: number } | null;
     try {
@@ -191,18 +179,49 @@ class RoomsService {
     roomId: string;
     after: number;
     limit: number;
+    thread?: number;
   }): Promise<RoomMessagePage> {
     const room = await this.requireRoom(params);
     const rows = await RoomMessageModel.findAfter({
       roomId: room.id,
       after: params.after,
       limit: params.limit,
+      thread: params.thread,
     });
     return {
       messages: await this.withFiles(rows),
       // The room row was read first: a message that committed since is in
       // the page already, and the head must not trail it.
       head: Math.max(room.nextMessageSeq - 1, rows.at(-1)?.seq ?? 0),
+    };
+  }
+
+  /** The room's threads, the one with the newest message first. */
+  async listThreads(params: {
+    caller: RoomCaller;
+    roomId: string;
+    before?: number;
+    limit: number;
+  }): Promise<RoomThreadList> {
+    const room = await this.requireRoom(params);
+    const threads = await RoomMessageModel.findThreads({
+      roomId: room.id,
+      before: params.before,
+      limit: params.limit,
+    });
+    const starts = await this.withFiles(
+      await RoomMessageModel.findBySeqs({
+        roomId: room.id,
+        seqs: threads.map((thread) => thread.start),
+      }),
+    );
+    return {
+      threads: threads.flatMap((thread) => {
+        const message = starts.find((start) => start.seq === thread.start);
+        return message
+          ? [{ message, replies: thread.replies, lastSeq: thread.lastSeq }]
+          : [];
+      }),
     };
   }
 
@@ -222,7 +241,7 @@ class RoomsService {
     };
   }
 
-  /** Close a message's ask. Only the member it waits for may. */
+  /** Close a message's ask. Only the person it waits for may. */
   async closeAsk(params: {
     caller: RoomCaller;
     roomId: string;
@@ -299,11 +318,12 @@ class RoomsService {
   }
 
   /**
-   * The room, for one of its members. A room that does not exist, one of
-   * another organization and one the caller is not in all answer the same.
+   * The room, for someone who is in it. A room that does not exist, one of
+   * another organization and a private one someone else made all answer the
+   * same.
    */
   private async requireRoom(params: { caller: RoomCaller; roomId: string }) {
-    const room = await RoomModel.findForMember({
+    const room = await RoomModel.findForUser({
       roomId: params.roomId,
       ...params.caller,
     });
@@ -320,29 +340,32 @@ class RoomsService {
     return message;
   }
 
-  /** The member an ask names: by email, or by a name only one member has. */
-  private async resolveAskedMember(
+  /**
+   * The person in the room an ask names: by email, or by a name only one of
+   * them has.
+   */
+  private async resolveAskedPerson(
     roomId: string,
     emailOrName: string,
   ): Promise<string> {
-    const members = await RoomMemberModel.findByEmailOrName({
+    const people = await RoomModel.findPeopleByEmailOrName({
       roomId,
       emailOrName,
     });
-    const byEmail = members.find(
-      (member) => member.email.toLowerCase() === emailOrName.toLowerCase(),
+    const byEmail = people.find(
+      (person) => person.email.toLowerCase() === emailOrName.toLowerCase(),
     );
     if (byEmail) return byEmail.id;
-    if (members.length === 0) {
-      throw new ApiError(404, `No member of this room is "${emailOrName}"`);
+    if (people.length === 0) {
+      throw new ApiError(404, `No one in this room is "${emailOrName}"`);
     }
-    if (members.length > 1) {
+    if (people.length > 1) {
       throw new ApiError(
         409,
-        `Several members of this room are named "${emailOrName}"; use an email`,
+        `Several people in this room are named "${emailOrName}"; use an email`,
       );
     }
-    return members[0].id;
+    return people[0].id;
   }
 
   /**
@@ -411,9 +434,6 @@ class RoomsService {
 export const roomsService = new RoomsService();
 
 // === internal ===
-
-/** 192 random bits: an invite code cannot be guessed. */
-const INVITE_CODE_BYTES = 24;
 
 /** How many waiting messages one answer lists. */
 const WAITING_MESSAGES_MAX = 200;

@@ -42,7 +42,6 @@ import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
   AppModel,
-  ClusterLeaseHeldError,
   EnvironmentModel,
   InternalMcpCatalogModel,
   McpCatalogLabelModel,
@@ -61,6 +60,7 @@ import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import type { RegistryInstallRow } from "@/models/mcp-server";
 import { resourceAccessSelection } from "@/models/resource-permission-subject";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { toMcpOperationApiError } from "@/routes/mcp-operation-error";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
 import { CredentialAccess } from "@/services/credential-access";
 import { preflightMcpCredentials } from "@/services/credentials";
@@ -1164,6 +1164,9 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // hardcoded admin flag would skip the personal/team scope checks and let
       // any member clone someone else's item to harvest those values, so pass
       // the caller's real privilege instead.
+      // Its stored secrets are copied only for someone who may edit the
+      // source; anyone else who can merely see it gets a clone without them.
+      let inheritSecrets = true;
       if (restBody.clonedFrom) {
         const cloneSource = await InternalMcpCatalogModel.findById(
           restBody.clonedFrom,
@@ -1177,6 +1180,13 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         if (!cloneSource) {
           throw new ApiError(400, "Clone source catalog item not found");
         }
+        inheritSecrets = await ResourcePermissions.allows({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          resource: "mcpRegistry",
+          scope: cloneSource.id,
+          action: "update",
+        });
       }
 
       const catalogItem = await withCatalogTeamFkErrorMapped(() =>
@@ -1188,6 +1198,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
             organizationId: request.organizationId,
             authorId: request.user.id,
             initialPermissionGrants: initialGrants ?? [],
+            inheritSecrets,
           },
         ),
       );
@@ -1243,6 +1254,9 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: request.user.id,
         isAdmin,
         organizationId: request.organizationId,
+        // Stored secret values never leave the server: the edit form shows a
+        // placeholder, and a blank field on save keeps the stored value.
+        expandSecrets: false,
         // Hidden runtime variants are never listed. API clients still open
         // one through an install's catalogId; the registry's pages do not.
         rootOnly: request.query.listedOnly === true,
@@ -2097,71 +2111,6 @@ async function reinstallApprovedImage(
     catalogItem,
     broadcastMcpInstallationStatus,
   );
-}
-
-/**
- * Error names thrown by the MCP client/runtime for a user's server being
- * unreachable, not ready, or failing to deploy. Matched by name so this route
- * module doesn't import the runtime's error classes.
- */
-const MCP_RUNTIME_FAILURE_ERROR_NAMES = new Set([
-  "McpServerNotReadyError",
-  "McpServerConnectionTimeoutError",
-  "McpServerUnreachableError",
-  "McpServerDeploymentFailedError",
-  "McpServerReadinessTimeoutError",
-]);
-
-/**
- * Map a failed install/restart operation to the ApiError surfaced to the
- * caller. MCP-runtime failures (the user's server unreachable, its container
- * crashing) are upstream faults → 502; Kubernetes control-plane throttling is
- * transient → retryable 503 with a readable message (instead of the raw
- * "HTTP-Code: 429" client error); another replica still holding the
- * deployment's transition lease after the wait is a conflict → 409; anything
- * else stays a 500.
- */
-function toMcpOperationApiError(reason: unknown): ApiError {
-  const message = reason instanceof Error ? reason.message : "Unknown error";
-  if (reason instanceof ClusterLeaseHeldError) {
-    return new ApiError(
-      409,
-      "Another change to this MCP server's deployment is still in progress. Retry when it finishes.",
-    );
-  }
-  if (
-    reason instanceof Error &&
-    reason.name === "McpServerReadinessTimeoutError"
-  ) {
-    return new ApiError(
-      502,
-      "MCP server did not become ready. Check its deployment status and pod logs, then retry.",
-    );
-  }
-  if (
-    reason instanceof Error &&
-    MCP_RUNTIME_FAILURE_ERROR_NAMES.has(reason.name)
-  ) {
-    return new ApiError(502, message);
-  }
-  if (isK8sApiThrottlingError(reason)) {
-    return new ApiError(
-      503,
-      "The Kubernetes API is temporarily throttling requests. Please retry in a moment.",
-    );
-  }
-  return new ApiError(500, message);
-}
-
-/**
- * The Kubernetes client reports API-server throttling as an ApiException with
- * `code: 429` and an "HTTP-Code: 429" message (e.g. while etcd/storage is
- * re-initializing during control-plane churn).
- */
-function isK8sApiThrottlingError(reason: unknown): boolean {
-  if (!(reason instanceof Error)) return false;
-  const code = (reason as { code?: unknown }).code;
-  return code === 429 || /^HTTP-Code: 429\b/.test(reason.message);
 }
 
 /**

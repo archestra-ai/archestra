@@ -1,7 +1,11 @@
 import { parseLabelsParam, RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { EnvironmentLabelModel, EnvironmentModel } from "@/models";
+import {
+  EnvironmentLabelModel,
+  EnvironmentModel,
+  PlaywrightRuntimeModel,
+} from "@/models";
 import {
   deleteEnvironment,
   listEnvironments,
@@ -20,6 +24,7 @@ import {
   DeleteEnvironmentQuerySchema,
   GetEnvironmentQuerySchema,
   EnvironmentListSchema,
+  EnvironmentPlaywrightBrowserSchema,
   EnvironmentResourceDefaultsSchema,
   ReadEnvironmentSchema,
   SelectEnvironmentSchema,
@@ -70,6 +75,28 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }),
       );
     },
+  );
+
+  fastify.get(
+    "/api/environments/playwright-browsers",
+    {
+      schema: {
+        operationId: RouteId.ListEnvironmentPlaywrightBrowsers,
+        // Read by the Playwright page in the registry; not in the API
+        // reference.
+        hide: true,
+        description:
+          "List the built-in Playwright browser of each environment, Default included.",
+        tags: ["Organization"],
+        response: constructResponseSchema(
+          z.array(EnvironmentPlaywrightBrowserSchema),
+        ),
+      },
+    },
+    async ({ organizationId }, reply) =>
+      reply.send(
+        await PlaywrightRuntimeModel.listByEnvironment(organizationId),
+      ),
   );
 
   fastify.get(

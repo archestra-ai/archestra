@@ -435,6 +435,8 @@ export function credentialsNeededMessage(params: {
   missing: Array<{ key: string; label: string; reconnect?: boolean }>;
   /** The run is already going: say it picks up the new value on its own. */
   duringRun?: boolean;
+  /** The run went ahead without them: say so, and how to use them next time. */
+  startedWithout?: boolean;
 }): string {
   const labels = (entries: typeof params.missing) =>
     entries.map((entry) => entry.label).join(", ");
@@ -443,13 +445,17 @@ export function credentialsNeededMessage(params: {
   const lines: string[] = [];
   if (add.length > 0)
     lines.push(
-      `This agent runs in its own runtime, which needs credentials you have not set up yet: ${labels(add)}.`,
+      params.startedWithout
+        ? `This run started without credentials you have not set up yet: ${labels(add)}.`
+        : `This agent runs in its own runtime, which needs credentials you have not set up yet: ${labels(add)}.`,
     );
   if (reconnect.length > 0)
     lines.push(
       params.duringRun
         ? `Your ${labels(reconnect)} connection stopped working during this run, so connect it again.`
-        : `Your ${labels(reconnect)} connection no longer works (for example, the GitHub App changed), so connect it again.`,
+        : params.startedWithout
+          ? `Your ${labels(reconnect)} connection no longer works, so this run started without it. Connect it again.`
+          : `Your ${labels(reconnect)} connection no longer works (for example, the GitHub App changed), so connect it again.`,
     );
   const url = agentCredentialSetupUrl(
     params.agentId,

@@ -1,5 +1,6 @@
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
+import { CHATOPS_NO_REPLY_SENTINEL } from "@/agents/chatops/constants";
 import { buildTaskCompletionNotification } from "@/agents/task-completion-notification";
 import { credentialsNeededMessage } from "@/archestra-mcp-server/helpers";
 import logger from "@/logging";
@@ -51,7 +52,7 @@ export async function watchTaskCompletion(params: {
                 taskId: params.taskId,
                 target: params.target,
                 agentName: params.agentName,
-                text: notification,
+                text: withCredentialSetupNotice(notification, execution),
               }),
           });
           reportAgentRunCompletionDelivery(params.target.type, "success");
@@ -133,6 +134,29 @@ export async function notifyRunCredentialReconnect(params: {
 }
 
 // === Internal helpers ===
+
+/**
+ * The reply with the setup link for the optional personal credentials the run
+ * started without. Launch recorded them, so the link reaches the person
+ * however the model worded its reply; a reply that already links to the
+ * Agent's credential setup is left as it is.
+ */
+function withCredentialSetupNotice(
+  text: string,
+  run: Pick<AgentRunRecord, "agentId" | "unavailableCredentials"> | null,
+): string {
+  const unavailable = run?.unavailableCredentials ?? [];
+  if (!run || unavailable.length === 0) return text;
+  // A reply the model chose to keep silent stays silent.
+  if (text.includes(CHATOPS_NO_REPLY_SENTINEL)) return text;
+  if (text.includes(`/agents/${run.agentId}?setup=credentials`)) return text;
+  const notice = credentialsNeededMessage({
+    agentId: run.agentId,
+    missing: unavailable,
+    startedWithout: true,
+  });
+  return `${text}\n\n${notice}`;
+}
 
 async function artifactText(taskId: string): Promise<string> {
   const artifacts = await A2AArtifactModel.findByTaskId(taskId);

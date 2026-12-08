@@ -12,6 +12,7 @@ import { CredentialAccess } from "@/services/credential-access";
 import { CredentialResolutionBatch } from "@/services/credentials";
 import { GitHubReconnectRequiredError } from "@/services/github-user-connection";
 import type {
+  AgentRunUnavailableCredential,
   AgentRuntimeCredentialDeclaration,
   MissingAgentRuntimeCredential,
   ResolvedAgentRuntime,
@@ -33,6 +34,11 @@ type AgentRuntimeCredentialResolution = {
   renewableCredentials: Record<string, RenewableCredential>;
   missing: MissingAgentRuntimeCredential[];
   misconfigured: MissingAgentRuntimeCredential[];
+  /**
+   * Optional personal credentials the invoking person has not set up, or must
+   * connect again. The run starts without them; its reply links to setup.
+   */
+  unavailable: AgentRunUnavailableCredential[];
 };
 
 /**
@@ -78,6 +84,7 @@ export async function resolveAgentRuntimeCredentials(params: {
   const renewableCredentials: Record<string, RenewableCredential> = {};
   const missing: MissingAgentRuntimeCredential[] = [];
   const misconfigured: MissingAgentRuntimeCredential[] = [];
+  const unavailable: AgentRunUnavailableCredential[] = [];
 
   if (shared.length > 0) {
     const bag = await readSharedBag(params.runtime.secretId);
@@ -135,6 +142,7 @@ export async function resolveAgentRuntimeCredentials(params: {
         renewableCredentials,
         missing,
         misconfigured,
+        unavailable,
       };
     }
     const legacyDeclarations = perUser.filter(
@@ -165,6 +173,12 @@ export async function resolveAgentRuntimeCredentials(params: {
       if (credential === RECONNECT) {
         if (declaration.required) {
           missing.push({ ...toMissing(declaration), reconnect: true });
+        } else {
+          unavailable.push({
+            key: declaration.key,
+            label: declaration.label,
+            reconnect: true,
+          });
         }
         continue;
       }
@@ -183,6 +197,8 @@ export async function resolveAgentRuntimeCredentials(params: {
         env[declaration.key] = value;
       } else if (declaration.required) {
         missing.push(toMissing(declaration));
+      } else {
+        unavailable.push({ key: declaration.key, label: declaration.label });
       }
     }
   }
@@ -200,7 +216,7 @@ export async function resolveAgentRuntimeCredentials(params: {
     }
   }
 
-  return { env, renewableCredentials, missing, misconfigured };
+  return { env, renewableCredentials, missing, misconfigured, unavailable };
 }
 
 /**

@@ -1992,6 +1992,64 @@ describe("buildAgentRunLaunchSpec", () => {
     });
   });
 
+  test("reports the optional personal credentials the run starts without", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "anthropic",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "anthropic");
+    configuredRuntime.credentials = [
+      {
+        key: "GITHUB_TOKEN",
+        scope: "per_user",
+        label: "GitHub token",
+        required: false,
+      },
+      {
+        key: "LINEAR_TOKEN",
+        scope: "per_user",
+        label: "Linear token",
+        required: false,
+      },
+      {
+        key: "SENTRY_TOKEN",
+        scope: "per_user",
+        label: "Sentry token",
+        required: false,
+      },
+    ];
+    await UserCredentialModel.upsert({
+      organizationId: setup.agent.organizationId,
+      userId: setup.user.id,
+      agentId: setup.agent.id,
+      key: "LINEAR_TOKEN",
+      value: "linear-token",
+    });
+
+    const { spec, unavailableCredentials } = await buildAgentRunLaunchSpec({
+      ...launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+      // A value handed over for this run is one the run has.
+      ephemeralCredentials: { SENTRY_TOKEN: "sentry-token" },
+    });
+
+    expect(spec.secretEnv.GITHUB_TOKEN).toBeUndefined();
+    expect(unavailableCredentials).toEqual([
+      { key: "GITHUB_TOKEN", label: "GitHub token" },
+    ]);
+  });
+
   test("does not inject a Claude subscription token into a custom runtime", async ({
     makeOrganization,
     makeAdmin,

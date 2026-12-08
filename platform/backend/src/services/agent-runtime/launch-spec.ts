@@ -41,6 +41,7 @@ import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
 import type {
   AgentRunInput,
+  AgentRunUnavailableCredential,
   AgentRuntimeAccountLock,
   EffectiveNetworkPolicy,
   ResolvedAgentRuntime,
@@ -155,6 +156,8 @@ export async function buildAgentRunLaunchSpec(params: {
    */
   boundLlm: { llmApiKeyId: string; modelId: string | null } | null;
   llmUsage: AgentRunLlmUsage;
+  /** Optional personal credentials the run starts without. */
+  unavailableCredentials: AgentRunUnavailableCredential[];
 }> {
   const platformBaseUrl = config.agentRuntime.platformBaseUrl.replace(
     /\/+$/,
@@ -581,6 +584,7 @@ export async function buildAgentRunLaunchSpec(params: {
   };
 
   return {
+    unavailableCredentials: credentials.unavailable,
     virtualApiKeyId: virtualKey?.virtualKey.id ?? null,
     gatewayTokenId: accountToken?.id ?? null,
     boundLlm: bound.providerApiKeyId

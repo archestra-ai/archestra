@@ -17,10 +17,14 @@ vi.mock("@/agents/incoming-email", () => ({
 }));
 
 import { CHATOPS_NO_REPLY_SENTINEL } from "@/agents/chatops/constants";
+import config from "@/config";
 import { A2AContextModel, A2ATaskModel, AgentRunModel } from "@/models";
 import { agentRuntimeFailureReason } from "@/services/agent-runtime/failure-reason";
 import { describe, expect, test } from "@/test";
-import type { AgentRunCompletionTarget } from "@/types";
+import type {
+  AgentRunCompletionTarget,
+  AgentRunUnavailableCredential,
+} from "@/types";
 import {
   notifyRunCredentialReconnect,
   watchTaskCompletion,
@@ -151,6 +155,119 @@ describe("watchTaskCompletion", () => {
     expect(
       (await AgentRunModel.findByTaskId(task.id))?.completionNotifiedAt,
     ).toEqual(expect.any(Date));
+  });
+
+  describe("a run that started without optional personal credentials", () => {
+    test("adds the setup link to the reply whatever the model wrote", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply:
+          "Blocked — the fix is committed locally, but this runtime has no GitHub credential.",
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub token" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      const text = notifyBindingThread.mock.calls[0][0].text;
+      expect(text).toBe(
+        [
+          "Blocked — the fix is committed locally, but this runtime has no GitHub credential.",
+          "This run started without credentials you have not set up yet: GitHub token.",
+          `[Set up credentials](${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
+        ].join("\n\n"),
+      );
+    });
+
+    test("asks to reconnect a connection that stopped working, by email too", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply: "Done.",
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub", reconnect: true },
+        ],
+        target: {
+          type: "email",
+          providerId: "microsoft-graph",
+          originalMessageId: "message-1",
+          fromAddress: "agent@example.com",
+          toAddress: "person@example.com",
+          subject: null,
+        },
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread).not.toHaveBeenCalled();
+      const body = sendEmailReply.mock.calls[0][0].body;
+      expect(body).toContain(
+        "Your GitHub connection no longer works, so this run started without it.",
+      );
+      expect(body).toContain(
+        `[Reconnect](${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN)`,
+      );
+    });
+
+    test("leaves a reply that already links to the setup unchanged", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const agent = await makeAgent();
+      const reply = `Blocked — connect GitHub at ${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN and say "retry".`;
+      const run = await completedRunWithoutCredentials({
+        makeAgent: async () => agent,
+        makeUser,
+        reply,
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub token" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toBe(reply);
+    });
+
+    test("keeps a silent reply silent", async ({ makeAgent, makeUser }) => {
+      const silence = `Not for me. ${CHATOPS_NO_REPLY_SENTINEL}`;
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply: silence,
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub token" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toBe(silence);
+    });
+
+    test("adds nothing when the run had every credential", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply: "Done.",
+        unavailableCredentials: null,
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toBe("Done.");
+    });
   });
 
   test("delivers silent completion to the provider so it can clear its status", async ({
@@ -397,3 +514,72 @@ describe("notifyRunCredentialReconnect", () => {
     expect(notifyBindingThread).not.toHaveBeenCalled();
   });
 });
+
+// === Internal helpers ===
+
+async function completedRunWithoutCredentials(params: {
+  makeAgent: () => Promise<{
+    id: string;
+    name: string;
+    organizationId: string;
+  }>;
+  makeUser: () => Promise<{ id: string }>;
+  reply: string;
+  unavailableCredentials: AgentRunUnavailableCredential[] | null;
+  target?: AgentRunCompletionTarget;
+}) {
+  notifyBindingThread.mockClear();
+  sendEmailReply.mockClear();
+  const user = await params.makeUser();
+  const agent = await params.makeAgent();
+  const context = await A2AContextModel.create({
+    actorKind: "user",
+    actorId: user.id,
+  });
+  const task = await A2ATaskModel.createForRun({
+    contextId: context.id,
+    agentId: agent.id,
+  });
+  const target: AgentRunCompletionTarget = params.target ?? {
+    type: "chatops",
+    bindingId: crypto.randomUUID(),
+    threadId: "slack-thread",
+  };
+  await AgentRunModel.create({
+    organizationId: agent.organizationId,
+    taskId: task.id,
+    agentId: agent.id,
+    actorKind: "user",
+    actorId: user.id,
+    actorUserId: user.id,
+    workloadName: `runner-${task.id}`,
+    backend: "kubernetes",
+    runtimeScope: "archestra-dev",
+    completionTarget: target,
+    unavailableCredentials: params.unavailableCredentials,
+  });
+  await A2ATaskModel.completeRun({
+    taskId: task.id,
+    agentMessage: {
+      id: crypto.randomUUID(),
+      contextId: context.id,
+      role: "ROLE_AGENT",
+      parts: [{ text: params.reply }],
+      content: {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        parts: [{ type: "text", text: params.reply }],
+      },
+    },
+    artifact: {
+      id: crypto.randomUUID(),
+      name: "agent-response",
+      parts: [{ text: params.reply }],
+    },
+    eventPayloads: [],
+  });
+  return {
+    agentId: agent.id,
+    notification: { taskId: task.id, target, agentName: agent.name },
+  };
+}

@@ -8,11 +8,13 @@ import {
 import { count, eq, type SQL, sql } from "drizzle-orm";
 import config from "@/config";
 import db, { schema, withDbTransaction } from "@/database";
-import type {
-  AclEntry,
-  InsertKbChunk,
-  KbChunk,
-  KbDocumentMetadataFilter,
+import {
+  type AclEntry,
+  type InsertKbChunk,
+  KB_DOCUMENT_CREATED_TIME_KEYS,
+  KB_DOCUMENT_MODIFIED_TIME_KEYS,
+  type KbChunk,
+  type KbDocumentMetadataFilter,
 } from "@/types";
 import KbDocumentAccessModel from "./kb-document-access";
 import type { GrantPrincipal } from "./resource-permission-subject";
@@ -411,6 +413,48 @@ class KbChunkModel {
   }
 
   /**
+   * The newest documents that match `queryText`, one chunk each (the first
+   * matching one), newest first. For queries that ask for the latest item:
+   * among a long series of near-identical documents (daily meeting notes) the
+   * newest is often not the best text match, so the relevance-ranked lanes can
+   * miss it entirely.
+   *
+   * A document is dated by when the source created it, then when the source
+   * last modified it, then when it was first synced, to the second. The
+   * query service orders the final results more precisely (a date in the
+   * title wins there); this only has to bring the right documents in.
+   *
+   * Matching is AND-only, like the first pass of {@link fullTextSearch}, and
+   * shares its filters verbatim (ACL, soft-deleted connector, environment,
+   * metadata filter).
+   */
+  static async findRecentMatches(params: {
+    connectorIds: string[];
+    queryText: string;
+    languages?: TextSearchLanguage[];
+    userAcl: AclEntry[];
+    grantPrincipals?: GrantPrincipal[] | null;
+    bypassAcl?: boolean;
+    environmentId?: string | null;
+    metadataFilter?: KbDocumentMetadataFilter;
+    limit?: number;
+  }): Promise<VectorSearchResult[]> {
+    const { connectorIds, queryText, userAcl, bypassAcl = false } = params;
+    if (connectorIds.length === 0) return [];
+    if (!bypassAcl && userAcl.length === 0) return [];
+    if (!queryText.trim()) return [];
+
+    return KbChunkModel.runFullTextStatement({
+      ...params,
+      grantPrincipals: bypassAcl
+        ? null
+        : await KbDocumentAccessModel.principalsFor(params),
+      tsQueryText: queryText,
+      order: "recent",
+    });
+  }
+
+  /**
    * Fetch the chunks surrounding a set of search hits, for context expansion.
    *
    * Re-applies the full ACL, environment, and soft-delete filters rather than
@@ -642,6 +686,12 @@ class KbChunkModel {
     /** Narrows to documents whose metadata satisfies the predicate. */
     metadataFilter?: KbDocumentMetadataFilter;
     limit?: number;
+    /**
+     * `relevance` (the default) ranks the matched set by score. `recent`
+     * returns its newest documents instead, one chunk each (see
+     * {@link findRecentMatches}).
+     */
+    order?: "relevance" | "recent";
   }): Promise<VectorSearchResult[]> {
     const {
       connectorIds,
@@ -653,6 +703,7 @@ class KbChunkModel {
       environmentId,
       metadataFilter,
       limit = 10,
+      order = "relevance",
     } = params;
     const ids = sql.join(
       connectorIds.map((id) => sql`${id}`),
@@ -737,15 +788,18 @@ class KbChunkModel {
         ${bypassAcl ? sql`` : sql`AND ${KbDocumentAccessModel.condition({ userAcl, grantPrincipals: await KbDocumentAccessModel.principalsFor(params), documentId: sql`d.id`, connectorId: sql`d.connector_id`, organizationId: sql`d.organization_id`, acl: sql`c.acl` })}`}
     `;
 
-    const statement = bm25
-      ? KbChunkModel.buildSqlBm25Statement({
-          matchedSet,
-          scoreExpression,
-          lexemeText: params.lexemeText ?? tsQueryText,
-          limit,
-          tuning: bm25,
-        })
-      : sql`
+    const statement =
+      order === "recent"
+        ? KbChunkModel.buildRecentStatement({ matchedSet, limit })
+        : bm25
+          ? KbChunkModel.buildSqlBm25Statement({
+              matchedSet,
+              scoreExpression,
+              lexemeText: params.lexemeText ?? tsQueryText,
+              limit,
+              tuning: bm25,
+            })
+          : sql`
       SELECT
         c.id, c.content, c.chunk_index AS "chunkIndex", c.document_id AS "documentId",
         c.parent_index AS "parentIndex",
@@ -760,6 +814,48 @@ class KbChunkModel {
     const rows = await executeWithSearchTimeout(statement);
 
     return rows.rows as unknown as VectorSearchResult[];
+  }
+
+  /**
+   * The newest documents in a matched set, one chunk each. Dates are compared
+   * as text, to the second (`YYYY-MM-DDTHH:MM:SS`, time-zone offsets
+   * ignored), so a malformed metadata value can never fail the statement the
+   * way a timestamp cast would; values that do not start with a date are
+   * skipped.
+   */
+  private static buildRecentStatement(params: {
+    matchedSet: SQL;
+    limit: number;
+  }): SQL {
+    // Computed in the outer query, once per document rather than once per
+    // matched chunk.
+    const datePrefix = (key: string) =>
+      sql`CASE WHEN metadata->>${key} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(metadata->>${key}, 19) END`;
+    const documentDate = sql`COALESCE(${sql.join(
+      [...KB_DOCUMENT_CREATED_TIME_KEYS, ...KB_DOCUMENT_MODIFIED_TIME_KEYS].map(
+        datePrefix,
+      ),
+      sql`, `,
+    )}, to_char(synced_at, 'YYYY-MM-DD"T"HH24:MI:SS'))`;
+
+    return sql`
+      SELECT
+        id, content, "chunkIndex", "documentId", "parentIndex", "sourceId",
+        title, "sourceUrl", metadata, "connectorType", score
+      FROM (
+        SELECT DISTINCT ON (c.document_id)
+          c.id, c.content, c.chunk_index AS "chunkIndex", c.document_id AS "documentId",
+          c.parent_index AS "parentIndex",
+          d.source_id AS "sourceId", d.title, d.source_url AS "sourceUrl", d.metadata,
+          kbc.connector_type AS "connectorType",
+          0::float8 AS score,
+          d.created_at AS synced_at
+        ${params.matchedSet}
+        ORDER BY c.document_id, c.chunk_index
+      ) per_document
+      ORDER BY ${documentDate} DESC, synced_at DESC
+      LIMIT ${params.limit}
+    `;
   }
 
   /**

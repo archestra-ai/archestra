@@ -8,6 +8,7 @@ import { z } from "zod";
 import logger from "@/logging";
 import type { VectorSearchResult } from "@/models/kb-chunk";
 import { repairStructuredOutputText } from "@/utils/structured-output-repair";
+import { documentDate } from "./document-date";
 import {
   getProviderChatInteractionType,
   withKbObservability,
@@ -22,8 +23,20 @@ async function rerank(params: {
   organizationId: string;
   /** The one connector this query is scoped to, or null when it spans several. */
   connectorId?: string | null;
+  /**
+   * The query asks for the single most recent item ("our last daily
+   * meeting"), as flagged by query expansion. Only then does the document
+   * date order the best-scoring passages; otherwise ranking is untouched.
+   */
+  orderByRecency?: boolean;
 }): Promise<VectorSearchResult[]> {
-  const { queryText, chunks, organizationId, connectorId = null } = params;
+  const {
+    queryText,
+    chunks,
+    organizationId,
+    connectorId = null,
+    orderByRecency = false,
+  } = params;
 
   if (chunks.length === 0) {
     return [];
@@ -118,14 +131,16 @@ ${RERANKER_OUTPUT_CONTRACT}`;
       .map((chunk, idx) => ({ chunk, score: scoreMap.get(idx) ?? 0 }))
       .sort((a, b) => b.score - a.score);
 
-    const filtered = reranked.filter(
+    const kept = reranked.filter(
       (r) => r.score >= RERANKER_MIN_RELEVANCE_SCORE,
     );
+    const filtered = orderByRecency ? orderNewestFirst(kept) : kept;
 
     logger.info(
       {
         chunkCount: chunks.length,
         filteredOut: reranked.length - filtered.length,
+        orderByRecency,
         minRelevanceScore: RERANKER_MIN_RELEVANCE_SCORE,
         scores: reranked.map(({ score }) => score),
       },
@@ -158,6 +173,38 @@ ${RERANKER_OUTPUT_CONTRACT}`;
 export default rerank;
 
 // ===== Internal helpers =====
+
+/**
+ * How far below the top score (0-10) a passage may score and still be ordered
+ * by date. The relevance floor is low, so ordering every survivor by date
+ * would let a recent document that barely mentions the topic beat the real
+ * answer; only the passages scoring close to the best compete on recency.
+ */
+const RECENCY_SCORE_BAND = 2;
+
+/**
+ * Puts the newest of the best-scoring passages first, for a query that asks
+ * for the single most recent item. Undated passages follow the dated ones, and
+ * passages outside the band keep their score order after them. The sort is
+ * stable, so ties keep their relevance order.
+ */
+function orderNewestFirst(
+  scored: Array<{ chunk: VectorSearchResult; score: number }>,
+): Array<{ chunk: VectorSearchResult; score: number }> {
+  if (scored.length === 0) return scored;
+  const now = new Date();
+  const bandFloor = scored[0].score - RECENCY_SCORE_BAND;
+  const head = scored.filter((r) => r.score >= bandFloor);
+  const tail = scored.filter((r) => r.score < bandFloor);
+  const dated = head.map((r) => ({ r, date: documentDate(r.chunk, now) }));
+  dated.sort((a, b) => {
+    if (a.date === b.date) return 0;
+    if (a.date === null) return 1;
+    if (b.date === null) return -1;
+    return b.date - a.date;
+  });
+  return [...dated.map(({ r }) => r), ...tail];
+}
 
 /**
  * Rerank through the provider's native rerank API (Cohere Rerank, directly or

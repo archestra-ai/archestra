@@ -929,6 +929,32 @@ export interface ConnectorContentTruncation {
   originalContentHash: string;
 }
 
+/**
+ * Document `metadata` keys under which connectors store when the source
+ * created the document (Google Drive, Notion, OneDrive/SharePoint, Jira).
+ * Retrieval reads them to date a document for "latest item" queries.
+ */
+export const KB_DOCUMENT_CREATED_TIME_KEYS = [
+  "createdTime",
+  "createdDateTime",
+  "created",
+] as const;
+
+/**
+ * Document `metadata` keys under which connectors store when the source last
+ * modified the document. Retrieval reads them only after the creation keys, so
+ * editing an old document never makes it the latest.
+ */
+export const KB_DOCUMENT_MODIFIED_TIME_KEYS = [
+  "modifiedTime",
+  "lastModifiedDateTime",
+  "lastEditedTime",
+  "lastModifiedDate",
+  "clientModified",
+  "serverModified",
+  "updated",
+] as const;
+
 export interface ConnectorDocument {
   id: string;
   title: string;

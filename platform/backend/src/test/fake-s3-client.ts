@@ -43,6 +43,11 @@ export class FakeS3Client {
     return this.objects.get(key)?.body.toString("utf8");
   }
 
+  /** The stored body of an object, as bytes, if it exists. */
+  readBytes(key: string): Buffer | undefined {
+    return this.objects.get(key)?.body;
+  }
+
   /** Every stored key, sorted. */
   keys(): string[] {
     return [...this.objects.keys()].sort();

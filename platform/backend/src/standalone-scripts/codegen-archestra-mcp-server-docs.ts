@@ -63,11 +63,13 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   mcp_gateways: 12,
   tool_assignment: 13,
   openappa: 14,
-  limits: 15,
-  logs: 16,
-  teams: 17,
-  permissions: 18,
-  plugins: 19,
+  organization: 15,
+  llm: 16,
+  limits: 17,
+  logs: 18,
+  teams: 19,
+  permissions: 20,
+  plugins: 21,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
@@ -410,6 +412,8 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   "MCP Gateways": { slug: "knowledge-and-mcp", title: "Knowledge and MCP" },
   "Tool Assignment": { slug: "knowledge-and-mcp", title: "Knowledge and MCP" },
   Guardrails: { slug: "guardrails", title: "Guardrails" },
+  Organization: { slug: "organization", title: "Organization" },
+  "LLM Configuration": { slug: "organization", title: "Organization" },
   Limits: { slug: "organization", title: "Organization" },
   Logs: { slug: "organization", title: "Organization" },
   Teams: { slug: "organization", title: "Organization" },
@@ -569,13 +573,9 @@ export function formatToolPermission(
     return "None";
   }
 
-  // No role holds this action, or (for plugins) individual plugin access comes
-  // solely from per-plugin grants rather than the role action.
+  // No role holds this action: it is granted on the individual item.
   const resource = roleActionResourceFor(permission.resource);
-  if (
-    !allAvailableActions[resource]?.includes(permission.action as never) ||
-    (resource === "plugin" && permission.action !== "create")
-  ) {
+  if (!allAvailableActions[resource]?.includes(permission.action as never)) {
     const item = perItemNoun(resource);
     return `\`${permission.action}\` on the ${item} (granted per item)`;
   }

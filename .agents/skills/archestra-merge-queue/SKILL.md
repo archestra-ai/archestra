@@ -48,10 +48,10 @@ allow queue entry but do not validate the combined merge-group commit.
    separately before enqueue: the wrapper already runs it once. Builds, backend
    suites, Rust checks, browser suites and codegen stay in queue CI. Use the
    wrapper once on the finished revision, not on intermediate commits or pushes.
-   With the dev VM (`ARCHESTRA_DEV_MODE=2`), run
-   `platform/scripts/dev-vm-enqueue.py <PR-number> --repo <repository>` from the
-   checkout instead: the same guards, with the preflight run in the VM and `gh`
-   on the Mac.
+   With the dev VM (`IS_DEV_VM_USED` set), run
+   `platform/scripts/dev-vm-enqueue.sh <PR-number> --repo <repository>` from
+   the checkout instead: the same guards, with the preflight run in the dev VM
+   and `gh` on the Mac.
    Fix failures and rerun after changes. Direct GitHub queueing can bypass this
    local command; GitHub does not enforce its preflight result for admission.
    Wait for required PR checks and reviews before invoking it; it stops if GitHub
@@ -143,7 +143,8 @@ Do not equate a completed workflow or an empty queue with a merged PR.
 
 Once the merge is confirmed, tear down what you created for this PR in the
 same turn (enqueue or repair worktrees, their dev stack, the local branch),
-following `archestra-dev-resource-cleanup`. Keep them while the PR is still
+following `archestra-dev-resource-cleanup`, without asking the user to
+confirm. Keep them while the PR is still
 open or queued, and after a blocker that needs another attempt.
 
 For a blocker or user cancellation, report the PR/head and queue SHA, relevant

@@ -159,6 +159,19 @@ export const RouteId = {
   CreateDevFeedbackReply: "createDevFeedbackReply",
   ResolveDevFeedbackComment: "resolveDevFeedbackComment",
 
+  // Room Routes
+  CreateRoom: "createRoom",
+  GetRooms: "getRooms",
+  UpdateRoom: "updateRoom",
+  GetRoomsWaiting: "getRoomsWaiting",
+  GetAllRooms: "getAllRooms",
+  PostRoomMessage: "postRoomMessage",
+  GetRoomMessages: "getRoomMessages",
+  GetRoomThreads: "getRoomThreads",
+  CloseRoomMessageAsk: "closeRoomMessageAsk",
+  UploadRoomFile: "uploadRoomFile",
+  GetRoomFile: "getRoomFile",
+
   // Config Routes
   GetConfig: "getConfig",
   GetBootstrap: "getBootstrap",
@@ -804,6 +817,7 @@ export const RouteId = {
   // Org-level deployment environments
   ListEnvironments: "listEnvironments",
   GetEnvironment: "getEnvironment",
+  ListEnvironmentPlaywrightBrowsers: "listEnvironmentPlaywrightBrowsers",
   GetEnvironmentLabelValues: "environmentLabelValues",
   GetEnvironmentLabelKeys: "environmentLabelKeys",
   CreateEnvironment: "createEnvironment",
@@ -837,6 +851,10 @@ export const RouteId = {
   UpdateBlobProvider: "updateBlobProvider",
   DeleteBlobProvider: "deleteBlobProvider",
   TestBlobProvider: "testBlobProvider",
+
+  // Log archive (old LLM and MCP log content moved to a blob provider)
+  GetLogArchive: "getLogArchive",
+  UpdateLogArchive: "updateLogArchive",
 
   // Scheduled cost exports to blob providers
   ListCostExports: "listCostExports",
@@ -1106,6 +1124,7 @@ export const RouteId = {
   UpdateOpenAppaYell: "updateOpenAppaYell",
   GetOpenappaExternalConsults: "getOpenappaExternalConsults",
   GetOpenappaGuardrailEvents: "getOpenappaGuardrailEvents",
+  GetOpenappaExternalConsultSources: "getOpenappaExternalConsultSources",
   GetOpenappaExternalConsult: "getOpenappaExternalConsult",
   GetOpenappaLabelChanges: "getOpenappaLabelChanges",
   GetOpenappaCoverageEntities: "getOpenappaCoverageEntities",

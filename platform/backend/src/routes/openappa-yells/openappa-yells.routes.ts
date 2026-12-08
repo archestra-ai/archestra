@@ -34,6 +34,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       reply.send(
         await listOpenAppaYells({
           ...request.query,
+          filterUserId: request.query.userId,
           organizationId: request.organizationId,
           userId: request.user.id,
         }),

@@ -22,6 +22,7 @@ import contextlib
 import http.client
 import json
 import os
+import random
 import sys
 import threading
 import time
@@ -35,6 +36,13 @@ CATALOG_FILE = os.environ["ARCHESTRA_GROK_GATEWAY_CATALOG"]
 SERVER = "archestra"
 DISPATCHER_TOOLS = {"search_tool", "use_tool"}
 UPSTREAM_TIMEOUT_SECONDS = 600
+# Grok Build retries a refused model request once and then fails the whole
+# turn. The proxy refuses before doing any work when an organization's
+# per-minute quota is used up (429) or while a platform replica drains for a
+# rollout (503), and it says when to come back; the adapter waits and resends
+# for up to this long before Grok sees the refusal.
+RETRY_BUDGET_SECONDS = float(os.environ.get("ARCHESTRA_GROK_LLM_RETRY_BUDGET_SECONDS", "300"))
+MAX_RETRY_WAIT_SECONDS = 60.0
 # Headers that describe one hop, never the message.
 HOP_HEADERS = {"host", "content-length", "accept-encoding", "connection", "transfer-encoding", "content-encoding", "keep-alive"}
 # Grok reads a response's media type and a 429's Retry-After. The adapter
@@ -256,6 +264,42 @@ class Rewriter:
         return {field: template[field] for field in ("id", "object", "created", "model") if field in template}
 
 
+def refusal_retry_after(status: int, retry_after: str | None, data: bytes) -> float | None:
+    """Seconds the proxy asked to wait (0 when it named none) before resending a
+    request it refused without running, or None when resending cannot help.
+
+    Only the proxy's own refusals qualify: a quota the next window refills (not
+    a request too large for any window, nor a spend limit) and a replica that is
+    draining or cannot read its quota. A provider's own 429 goes to Grok as before.
+    """
+    try:
+        error = json.loads(data).get("error")
+    except (ValueError, AttributeError):
+        error = None
+    error = error if isinstance(error, dict) else {}
+    throughput = error.get("type") == "archestra_throughput_error"
+    if status == 429:
+        quota = error.get("quota") if isinstance(error.get("quota"), dict) else {}
+        if not throughput or error.get("code") != "archestra_quota_exceeded" or quota.get("oversized"):
+            return None
+    elif status != 503 or not (throughput or retry_after is not None):
+        return None
+    try:
+        return max(0.0, float(retry_after)) if retry_after is not None else 0.0
+    except ValueError:
+        return 0.0
+
+
+def retry_wait(hint: float | None, attempt: int, deadline: float) -> float | None:
+    """How long to wait before the next attempt, or None once the budget is spent."""
+    wait = hint if hint else min(2.0**attempt, 30.0)
+    # Runs share one organization quota: spread their retries over a second.
+    wait = min(wait, MAX_RETRY_WAIT_SECONDS) + random.uniform(0, 1)
+    if time.monotonic() + wait > deadline:
+        return None
+    return wait
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
@@ -309,15 +353,51 @@ class Handler(BaseHTTPRequestHandler):
         # (the Agent's model route) goes back in front of it.
         path = UPSTREAM.path.rstrip("/") + self.path
         connection_class = http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
-        try:
+        deadline = time.monotonic() + RETRY_BUDGET_SECONDS
+        attempt = 0
+        while True:
             connection = connection_class(UPSTREAM.hostname, UPSTREAM.port, timeout=UPSTREAM_TIMEOUT_SECONDS)
-            connection.request(self.command, path, body=body, headers=headers)
-            response = connection.getresponse()
-        except (OSError, http.client.HTTPException) as error:
-            self.reply(502, {"error": {"message": f"The LLM proxy did not answer: {type(error).__name__}: {error}", "type": "archestra_upstream_unavailable"}})
-            return
+            try:
+                connection.request(self.command, path, body=body, headers=headers)
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException) as error:
+                connection.close()
+                wait = retry_wait(None, attempt, deadline)
+                if wait is None:
+                    self.reply(502, {"error": {"message": f"The LLM proxy did not answer: {type(error).__name__}: {error}", "type": "archestra_upstream_unavailable"}})
+                    return
+                print(f"archestra: the LLM proxy did not answer ({type(error).__name__}); retrying in {wait:.1f}s", file=sys.stderr, flush=True)
+                time.sleep(wait)
+                attempt += 1
+                continue
+            refused = None
+            if response.status in (429, 503):
+                try:
+                    refused = response.read()
+                except (OSError, http.client.HTTPException):
+                    refused = b""
+                hint = refusal_retry_after(response.status, response.getheader("Retry-After"), refused)
+                wait = retry_wait(hint, attempt, deadline) if hint is not None else None
+                if wait is not None:
+                    connection.close()
+                    print(f"archestra: the LLM proxy refused the request before running it (HTTP {response.status}); retrying in {wait:.1f}s", file=sys.stderr, flush=True)
+                    time.sleep(wait)
+                    attempt += 1
+                    continue
+            break
         try:
             content_type = response.getheader("Content-Type") or "application/octet-stream"
+            if refused is not None:
+                # A refusal past the retry budget, already read: relay it as is.
+                self.send_response(response.status)
+                for name in FORWARDED_RESPONSE_HEADERS:
+                    value = response.getheader(name)
+                    if value is not None:
+                        self.send_header(name, value.replace("\r", "").replace("\n", ""))
+                self.end_headers()
+                self.wfile.write(refused)
+                self.wfile.flush()
+                return
             streaming = rewriter is not None and "text/event-stream" in content_type
             self.send_response(response.status)
             for name in FORWARDED_RESPONSE_HEADERS:

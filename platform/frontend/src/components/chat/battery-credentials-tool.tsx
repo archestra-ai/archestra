@@ -3,7 +3,6 @@
 import {
   type BatteryCredentialRequest,
   BatteryCredentialRequestSchema,
-  DEFAULT_CREDENTIAL_GRANTS,
 } from "@archestra/shared";
 import {
   BatteryCharging,
@@ -72,8 +71,9 @@ export function BatteryCredentialsTool({
   const options = all.filter(
     (entry) => entry.allowOrganization && entry.organizationConfigured,
   );
-  // A new token is an organization secret named for its variable, shared as
-  // the Settings form would share it, and made only once its value is given.
+  // A new token is an organization secret named for its variable, kept to
+  // its creator as the Settings form would keep it, and made only once its
+  // value is given.
   const createToken = ({ battery, name }: Adding) =>
     create.mutateAsync({
       key: slugifyCredentialKey(name),
@@ -88,10 +88,6 @@ export function BatteryCredentialsTool({
       icon: null,
       allowPersonal: false,
       allowOrganization: true,
-      initialGrants: DEFAULT_CREDENTIAL_GRANTS.map(({ subject, actions }) => ({
-        subject,
-        actions,
-      })),
     });
   const battery = request.batteries[index] ?? request.batteries[0];
   const total = request.batteries.length;

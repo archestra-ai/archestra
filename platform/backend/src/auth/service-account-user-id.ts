@@ -24,6 +24,13 @@ export const personUserId = (
 export const serviceAccountUserId = (serviceAccountId: string): string =>
   `${SERVICE_ACCOUNT_USER_ID_PREFIX}${serviceAccountId}`;
 
+/**
+ * The address a service account acts under: it has no mailbox, and the audit
+ * log stores this as the actor's email.
+ */
+export const serviceAccountEmail = (serviceAccountId: string): string =>
+  `${serviceAccountId}@service-account.local`;
+
 /** The service account behind a synthetic user id, or null for anyone else. */
 export const serviceAccountIdFromUserId = (userId: string): string | null =>
   isServiceAccountUserId(userId)

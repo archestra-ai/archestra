@@ -41,6 +41,11 @@ import {
   readsPastSessions,
 } from "./fit";
 import { activeSourceVersion, DEFAULT_SCORER_MODEL } from "./signals";
+import {
+  DECISION_PROVIDERS,
+  DEFAULT_DECISION_PROVIDER,
+  isDecisionProvider,
+} from "./signals/decision-providers";
 import { scorerState } from "./signals/jev-session";
 import { sharedLongContextThreshold, TIER_NAMES } from "./tiers";
 
@@ -56,9 +61,6 @@ const TIER_KEY_FIELDS = {
   smart: "smartApiKeyId",
 } as const;
 
-/** The provider whose models score sessions today; a router's decision key is one of its keys. */
-const DECISIONS_PROVIDER = "jev";
-
 /** The organization's switch and what its routers may be built from. */
 export async function getAutoRoutingState(
   organizationId: string,
@@ -71,15 +73,12 @@ export async function getAutoRoutingState(
   return {
     enabled: organization?.autoRoutingEnabled ?? false,
     eligibleApiKeyIds,
-    decisionProviders: [
-      {
-        provider: DECISIONS_PROVIDER,
-        models: JEV_MODELS,
-        apiKeys: keys
-          .filter((key) => key.provider === DECISIONS_PROVIDER)
-          .map((key) => ({ id: key.id, name: key.name })),
-      },
-    ],
+    decisionProviders: DECISION_PROVIDERS.map((provider) => ({
+      provider,
+      apiKeys: keys
+        .filter((key) => key.provider === provider)
+        .map((key) => ({ id: key.id, name: key.name })),
+    })),
     defaultDecisionModel: DEFAULT_SCORER_MODEL,
   };
 }
@@ -401,21 +400,22 @@ async function assertValidTiers(
 }
 
 /**
- * A router's decision model is one the decisions provider offers, and its own
- * key is that provider's, shared with the whole organization. An unknown
- * model would be stored and then fail every session's scoring.
+ * A router's decision model is one its key serves with the `decisions` output
+ * (as model sync marks them), and the key is shared with the whole
+ * organization; without a key, a Jev model on the organization's primary key.
+ * An unknown model would be stored and then fail every session's scoring.
  */
 async function assertValidDecisionModel(
   organizationId: string,
   { apiKeyId, model }: { apiKeyId: string | null; model: string },
 ): Promise<void> {
-  if (!JEV_MODELS.some((offered) => offered.id === model)) {
-    throw new ApiError(
-      400,
-      `"${model}" is not a decision model. Pick one of: ${JEV_MODELS.map((offered) => offered.id).join(", ")}.`,
+  if (apiKeyId === null) {
+    assertOffered(
+      model,
+      JEV_MODELS.map((offered) => offered.id),
     );
+    return;
   }
-  if (apiKeyId === null) return;
   const [key, organizationWide] = await Promise.all([
     LlmProviderApiKeyModel.findById(apiKeyId),
     LlmProviderApiKeyModel.findOrganizationWideKeyIds(organizationId),
@@ -423,7 +423,7 @@ async function assertValidDecisionModel(
   if (!key || key.organizationId !== organizationId) {
     throw new ApiError(400, "The decision model's key was not found.");
   }
-  if (key.provider !== DECISIONS_PROVIDER) {
+  if (!isDecisionProvider(key.provider)) {
     throw new ApiError(
       400,
       `The key "${key.name}" is not a decision-model key. Pick a key of a provider that offers decision models.`,
@@ -433,6 +433,30 @@ async function assertValidDecisionModel(
     throw new ApiError(
       400,
       `The decision model's key "${key.name}" is not shared with the whole organization.`,
+    );
+  }
+  const synced = await LlmProviderApiKeyModelLinkModel.findDecisionModelIds(
+    key.id,
+  );
+  // Jev's catalog is fixed, so a Jev key offers it before its first sync.
+  const offered =
+    key.provider === "jev"
+      ? [...new Set([...JEV_MODELS.map((jev) => jev.id), ...synced])]
+      : synced;
+  if (offered.length === 0) {
+    throw new ApiError(
+      400,
+      `The key "${key.name}" serves no decision model. Sync its models, or pick another key.`,
+    );
+  }
+  assertOffered(model, offered);
+}
+
+function assertOffered(model: string, offered: string[]): void {
+  if (!offered.includes(model)) {
+    throw new ApiError(
+      400,
+      `"${model}" is not a decision model. Pick one of: ${offered.join(", ")}.`,
     );
   }
 }
@@ -505,7 +529,7 @@ async function describeContext(
       AutoRouterModel.findVirtualApiKeyIds(routers.map((router) => router.id)),
       LlmProviderApiKeyModel.findOrganizationWideKey(
         organizationId,
-        DECISIONS_PROVIDER,
+        DEFAULT_DECISION_PROVIDER,
       ),
     ]);
   return {

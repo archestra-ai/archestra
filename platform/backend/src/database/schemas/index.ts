@@ -54,6 +54,7 @@ export { default as a2aRemoteAgentUsersTable } from "./a2a-remote-agent-user";
 export { default as a2aTasksTable } from "./a2a-task";
 export { default as a2aTaskApprovalRequestsTable } from "./a2a-task-approval-request";
 export { default as a2aTaskEventsTable } from "./a2a-task-event";
+export { default as a2aTaskFilesTable } from "./a2a-task-file";
 export { default as accountsTable } from "./account";
 export { default as agentsTable } from "./agent";
 export { default as agentActivationSkillRulesTable } from "./agent-activation-skill-rule";
@@ -209,6 +210,10 @@ export {
   llmUsageRollupStateTable,
   mcpToolCallHourlyTable,
 } from "./llm-usage-hourly";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveTable } from "./log-archive.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
+export { default as logArchiveLocationsTable } from "./log-archive-location.ee";
 export { default as mcpCatalogLabelsTable } from "./mcp-catalog-label";
 export { default as mcpCatalogSkillsTable } from "./mcp-catalog-skill";
 export { default as mcpCatalogTeamsTable } from "./mcp-catalog-team";
@@ -273,6 +278,10 @@ export { default as projectPinsTable } from "./project-pin";
 export { default as proxyProviderFilesTable } from "./proxy-provider-file";
 export { default as resourceNameClaimsTable } from "./resource-name-claim";
 export { default as resourcePermissionPoliciesTable } from "./resource-permission-policy";
+export { default as roomsTable } from "./room";
+export { default as roomFilesTable } from "./room-file";
+export { default as roomMembersTable } from "./room-member";
+export { default as roomMessagesTable } from "./room-message";
 export { default as routingBackfillsTable } from "./routing-backfill";
 export { default as routingDecisionsTable } from "./routing-decision";
 export { default as routingHistoryScoresTable } from "./routing-history-score";

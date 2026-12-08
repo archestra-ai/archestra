@@ -7,6 +7,7 @@ import { throwOnApiError } from "@/lib/utils/api";
 
 const {
   getOpenappaExternalConsult,
+  getOpenappaExternalConsultSources,
   getOpenappaExternalConsults,
   getOpenappaGuardrailEvents,
 } = archestraApiSdk;
@@ -56,7 +57,15 @@ export type GuardrailEvent =
   archestraApiTypes.GetOpenappaGuardrailEventsResponses["200"]["data"][number];
 export type GuardrailEventFilters = Pick<
   GuardrailEventsQuery,
-  "type" | "search" | "outcome" | "yellStatus" | "from" | "to"
+  | "type"
+  | "search"
+  | "externalName"
+  | "outcome"
+  | "yellStatus"
+  | "from"
+  | "to"
+  | "agentId"
+  | "userId"
 >;
 
 /**
@@ -91,6 +100,22 @@ export function useGuardrailEvents({
   });
 }
 const GUARDRAIL_EVENTS_QUERY_KEY = ["openappa-yells", "guardrail-events"];
+
+export type ExternalConsultSource =
+  archestraApiTypes.GetOpenappaExternalConsultSourcesResponses["200"]["data"][number];
+
+/** The externals the viewer's consults asked: the log's source filter choices. */
+export function useExternalConsultSources() {
+  return useQuery({
+    queryKey: [...EXTERNAL_CONSULTS_QUERY_KEY, "sources"],
+    queryFn: async () => {
+      const response = await getOpenappaExternalConsultSources();
+      // The filter simply offers no sources; the table reports its own errors.
+      throwOnApiError(response.error, { toastOnError: false });
+      return response.data?.data ?? [];
+    },
+  });
+}
 
 /**
  * One consult, with the LLM session and tool call it belongs to when those

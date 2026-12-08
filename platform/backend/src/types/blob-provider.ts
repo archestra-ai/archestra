@@ -257,9 +257,20 @@ export const PublicBlobProviderSchema = SelectBlobProviderSchema.omit({
       costExports: z
         .array(z.string())
         .describe("Names of the cost exports that write to this provider."),
+      logArchive: z
+        .boolean()
+        .describe("Whether the log archive writes old log content here."),
+      archivedLogs: z
+        .object({
+          interactions: z.number().int(),
+          mcpToolCalls: z.number().int(),
+        })
+        .describe(
+          "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.",
+        ),
     })
     .describe(
-      "What writes to this provider. A provider in use cannot be deleted.",
+      "What writes to this provider. Deleting a provider in use moves its users to another provider.",
     ),
 });
 

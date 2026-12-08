@@ -28,6 +28,7 @@ import {
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
 import {
   describePdfEmptyText,
   describePdfExtractionWarning,
@@ -554,20 +555,11 @@ export class GoogleDriveConnector extends BaseConnector {
     }
 
     const syncFrom = checkpoint.lastSyncedAt ?? params.startTime?.toISOString();
-    const safetyBufferedSyncFrom = syncFrom
-      ? subtractSafetyBuffer(syncFrom)
-      : undefined;
 
     const drive = this.getDriveClient({
       config: parsed,
       credentials: params.credentials,
     });
-
-    // Track the highest modifiedTime seen across all yielded batches
-    // so the checkpoint only advances monotonically.
-    const progress = {
-      maxLastModified: checkpoint.lastSyncedAt as string | undefined,
-    };
 
     this.log.debug(
       {
@@ -584,14 +576,64 @@ export class GoogleDriveConnector extends BaseConnector {
       "Starting Google Drive sync",
     );
 
-    yield* this.syncAsIdentity({
-      drive,
-      config: parsed,
-      progress,
-      syncFrom: safetyBufferedSyncFrom,
-      batchSize,
-      imageMimeTypes,
+    // Each configured drive (or the folder walk) is its own listing under one
+    // cursor, which moves only once all of them are ingested; see
+    // runGroupedPass. A drive listing ascends by modifiedTime, so a resumed
+    // pass continues it from its last file; a folder walk has no such order
+    // and is walked again from the committed cursor.
+    const groups: GdrivePassGroup[] = parsed.folderId
+      ? [{ key: `folder:${parsed.folderId}`, driveId: undefined }]
+      : (parsed.driveIds && parsed.driveIds.length > 0
+          ? parsed.driveIds
+          : [parsed.driveId]
+        ).map((driveId) => ({ key: `drive:${driveId ?? ""}`, driveId }));
+
+    yield* runGroupedPass({
+      type: "gdrive",
+      checkpoint: { ...checkpoint, lastSyncedAt: syncFrom },
+      groups,
+      syncGroup: (group, { updatedAfter }) =>
+        this.syncPassGroup({
+          drive,
+          config: parsed.folderId
+            ? parsed
+            : { ...parsed, driveId: group.driveId, driveIds: undefined },
+          syncFrom: updatedAfter,
+          batchSize,
+          imageMimeTypes,
+        }),
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
     });
+  }
+
+  /**
+   * One group of a non-domain pass. `syncAsIdentity` tracks the newest
+   * modifiedTime it has seen; for a single drive listing, which ascends by
+   * modifiedTime, that is where a resumed pass picks the listing up again.
+   */
+  private async *syncPassGroup(params: {
+    drive: drive_v3.Drive;
+    config: GoogleDriveConfig;
+    syncFrom: string | undefined;
+    batchSize: number;
+    imageMimeTypes: ReadonlySet<string>;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const progress = { maxLastModified: undefined as string | undefined };
+    for await (const {
+      checkpoint: _checkpoint,
+      hasMore: _hasMore,
+      ...batch
+    } of this.syncAsIdentity({ ...params, progress })) {
+      yield {
+        ...batch,
+        lastItemUpdatedAt: params.config.folderId
+          ? undefined
+          : progress.maxLastModified,
+      };
+    }
   }
 
   // ===== Private methods =====
@@ -798,6 +840,24 @@ export class GoogleDriveConnector extends BaseConnector {
 
       let current = await advance();
       let failure = current.error;
+      let outcomeRecorded = false;
+      // Settles the target's full-crawl status. It must happen before the
+      // checkpoint that counts the target as finished is yielded: a run that
+      // stops right after that batch would otherwise resume past a target
+      // that failed, without listing it for a full crawl.
+      const recordOutcome = () => {
+        if (outcomeRecorded) return;
+        outcomeRecorded = true;
+        if (failure) {
+          markUnreadable(target, "identity_read_failed");
+          this.log.warn(
+            { target: target.key, error: extractErrorMessage(failure) },
+            "Skipping a domain target that could not be read",
+          );
+        } else {
+          needsFullCrawl.delete(target.key);
+        }
+      };
 
       // Peek one batch ahead so the LAST batch of a target is the one that
       // records it as finished. Marking it earlier would let an interruption
@@ -807,6 +867,7 @@ export class GoogleDriveConnector extends BaseConnector {
         const next = await advance();
         failure ??= next.error;
         if (!next.batch) {
+          recordOutcome();
           completed = index + 1;
           targetsSinceYield = 0;
         }
@@ -826,15 +887,7 @@ export class GoogleDriveConnector extends BaseConnector {
         targetsSinceYield++;
       }
 
-      if (failure) {
-        markUnreadable(target, "identity_read_failed");
-        this.log.warn(
-          { target: target.key, error: extractErrorMessage(failure) },
-          "Skipping a domain target that could not be read",
-        );
-      } else {
-        needsFullCrawl.delete(target.key);
-      }
+      recordOutcome();
 
       // Long stretches of empty accounts yield nothing, so progress would
       // never reach the database. Checkpoint periodically on its own.
@@ -864,7 +917,8 @@ export class GoogleDriveConnector extends BaseConnector {
     // Close the pass: clear its per-target progress and move the cursor to
     // when the pass began. Targets that could not be read stay listed, so the
     // next pass crawls them in full instead of asking only for changes since a
-    // cursor that skipped over them.
+    // cursor that skipped over them. That includes targets an earlier run of
+    // this same pass could not read, not just the ones this run tried.
     yield {
       documents: [],
       failures: this.flushFailures(),
@@ -872,8 +926,8 @@ export class GoogleDriveConnector extends BaseConnector {
       checkpoint: {
         type: "gdrive",
         lastSyncedAt: passStartedAt,
-        ...(unreadable.length > 0
-          ? { domainFullCrawlTargets: unreadable }
+        ...(needsFullCrawl.size > 0
+          ? { domainFullCrawlTargets: [...needsFullCrawl] }
           : {}),
       },
       hasMore: false,
@@ -1829,6 +1883,8 @@ function claimFile(
   if (dedupe.size >= MAX_TRACKED_FILE_IDS) return;
   dedupe.add(fileId);
 }
+
+type GdrivePassGroup = { key: string; driveId: string | undefined };
 
 /**
  * Identifies the exact target list a progress count was recorded against, so

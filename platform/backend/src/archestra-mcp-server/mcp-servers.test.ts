@@ -16,10 +16,12 @@ import {
   EnvironmentModel,
   EnvironmentResourceDefaultModel,
   InternalMcpCatalogModel,
+  McpServerModel,
   OrganizationModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
+import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, test } from "@/test";
 import { createRestrictedEnvironment } from "@/test/environments";
 import type { Agent } from "@/types";
@@ -705,8 +707,9 @@ spec:
       });
       const catalog = await makeInternalMcpCatalog({
         organizationId,
-
         serverType: "local",
+        // A valid local config, so the edit reaches the deployment gate.
+        localConfig: { command: "node" },
       });
       const result = await executeArchestraTool(
         operation === "create" ? CREATE_TOOL : EDIT_TOOL,
@@ -738,6 +741,55 @@ spec:
       ).toBeFalsy();
     },
   );
+
+  test("create_mcp_server holds static values to the environment's regex, as the route does", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const { context, organizationId } = await makeContext(ADMIN_ROLE_NAME, {
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    });
+    const staging = await createEnvironment({
+      organizationId,
+      data: {
+        name: "staging",
+        validationRegex: "^(?!.*(prod|production)).*$",
+      },
+    });
+
+    const result = await executeArchestraTool(
+      CREATE_TOOL,
+      {
+        name: "Regex Checked Server",
+        serverType: "local",
+        command: "node",
+        environmentId: staging.id,
+        environment: [
+          {
+            key: "HOST",
+            type: "plain_text",
+            value: "prod-host",
+            promptOnInstallation: false,
+          },
+        ],
+      },
+      context,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("staging");
+    expect(
+      await InternalMcpCatalogModel.findRootByNameInOrg({
+        name: "Regex Checked Server",
+        organizationId,
+      }),
+    ).toBeFalsy();
+  });
 
   test("an admin can set deployment YAML through edit_mcp_config", async ({
     makeAgent,
@@ -844,6 +896,68 @@ describe("deploy_mcp_server", () => {
     );
 
     expect(result.isError).toBe(false);
+  });
+
+  test("refuses to add tools to another organization's agent, as the install route does", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const foreign = await makeAgent({
+      organizationId: (await makeOrganization()).id,
+    });
+    const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+
+    const result = await executeArchestraTool(
+      DEPLOY_TOOL,
+      { catalogId: catalog.id, scope: "personal", agentIds: [foreign.id] },
+      {
+        agent: { id: agent.id, name: agent.name },
+        userId: user.id,
+        organizationId: org.id,
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Agent not found");
+    expect(await McpServerModel.findByCatalogId(catalog.id)).toEqual([]);
+  });
+
+  test("refuses an app catalog, as the install route does", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      serverType: "app",
+    });
+
+    const result = await executeArchestraTool(
+      DEPLOY_TOOL,
+      { catalogId: catalog.id, scope: "personal" },
+      {
+        agent: { id: agent.id, name: agent.name },
+        userId: user.id,
+        organizationId: org.id,
+      },
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("Apps API");
+    expect(await McpServerModel.findByCatalogId(catalog.id)).toEqual([]);
   });
 
   test("personal install: non-admin with create succeeds", async ({

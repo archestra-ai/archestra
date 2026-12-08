@@ -113,9 +113,12 @@ export function OAuthClientEditPage({
           {fromList ? "Back to OAuth clients" : "Back to OAuth client"}
         </PageBackLink>
       ),
+      breadcrumb: client
+        ? [{ label: client.name, href: detailHref }, { label: "Edit" }]
+        : undefined,
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, client, returnHref, fromList]);
+  }, [setPageHeader, client, returnHref, fromList, detailHref]);
 
   // The list page's Create button would otherwise stay in the header.
   useEffect(() => {

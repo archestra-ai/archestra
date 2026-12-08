@@ -138,7 +138,7 @@ export function RoleStartFrom({
 
       {mode === "blank" && (
         <p className="px-1 text-sm text-muted-foreground">
-          You pick every permission on the next step.
+          You pick every permission under Permissions.
         </p>
       )}
 

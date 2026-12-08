@@ -149,8 +149,67 @@ export const SelectEnvironmentSchema = createSelectSchema(
   trustedImageRegistries: TrustedImageRegistriesSchema.nullable(),
 });
 
+export const EnvironmentDependentKindSchema = z.enum([
+  "agent",
+  "mcpGateway",
+  "mcpServer",
+  "app",
+  "skill",
+  "knowledgeConnector",
+]);
+export type EnvironmentDependentKind = z.infer<
+  typeof EnvironmentDependentKindSchema
+>;
+
+export const EnvironmentDependentBlockedCodeSchema = z.enum([
+  /** It connects to a host the destination's egress policy blocks. */
+  "egress",
+  /** A config value fails the destination's validation rule. */
+  "configRule",
+  /** The destination already has an MCP server with this name. */
+  "nameTaken",
+  /** The caller may not deploy this kind of object to the destination. */
+  "permission",
+]);
+export type EnvironmentDependentBlockedCode = z.infer<
+  typeof EnvironmentDependentBlockedCodeSchema
+>;
+
+export const EnvironmentDependentSchema = z.object({
+  kind: EnvironmentDependentKindSchema,
+  /** Null, with a generic name, when the caller may not read the object. */
+  id: z.string().uuid().nullable(),
+  name: z.string(),
+  canReassign: z.boolean(),
+  /**
+   * With a `targetEnvironmentId`, why that environment would refuse this
+   * object (its egress policy, config rule, a name already taken there, or
+   * the caller's deploy permission). Null when it can move.
+   */
+  blockedReason: z.string().nullable(),
+  /** The kind of refusal, for summarizing several at once. */
+  blockedCode: EnvironmentDependentBlockedCodeSchema.nullable(),
+});
+export type EnvironmentDependent = z.infer<typeof EnvironmentDependentSchema>;
+
 export const ReadEnvironmentSchema = SelectEnvironmentSchema.extend({
   labels: z.array(LabelWithDetailsSchema),
+  dependents: z.array(EnvironmentDependentSchema),
+  /** Usage limits set on this environment; deleted with it, not moved. */
+  usageLimitCount: z.number().int().nonnegative(),
+});
+
+const TargetEnvironmentIdSchema = z
+  .union([z.string().uuid(), z.literal("default")])
+  .optional();
+
+export const GetEnvironmentQuerySchema = z.object({
+  /** Check each dependent against this destination; "default" for Default. */
+  targetEnvironmentId: TargetEnvironmentIdSchema,
+});
+
+export const DeleteEnvironmentQuerySchema = z.object({
+  targetEnvironmentId: TargetEnvironmentIdSchema,
 });
 
 /**
@@ -167,6 +226,11 @@ export const EnvironmentWithAssignedCountSchema =
     labels: z.array(LabelWithDetailsSchema),
     canDeploy: z.boolean(),
     deployKinds: z.array(EnvironmentDeployKindSchema),
+    builtIn: z
+      .boolean()
+      .describe(
+        "Seeded and run by the platform (the SRE agent's environment); it can't be deleted.",
+      ),
   });
 
 /**
@@ -202,6 +266,12 @@ export const EnvironmentListSchema = z.object({
   environments: z.array(EnvironmentWithAssignedCountSchema),
   defaultAssignedCatalogCount: z.number().int().nonnegative(),
   resourceDefaults: EnvironmentResourceDefaultsSchema,
+});
+
+/** The built-in browser of one environment; `null` stands for Default. */
+export const EnvironmentPlaywrightBrowserSchema = z.object({
+  environmentId: z.string().nullable(),
+  serverId: z.string().nullable(),
 });
 
 export const KubernetesNamespaceSchema = z
@@ -277,14 +347,20 @@ export type K8sCapabilities = z.infer<typeof K8sCapabilitiesSchema>;
 
 // === Internal helpers ===
 
+/** A host name, optionally behind `*.` for every subdomain. */
+const NETWORK_POLICY_DOMAIN_PATTERN =
+  /^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+// A refine rather than a regex: the pattern repeats a group, which OpenAI
+// refuses in a tool schema, and the environment tools take this schema.
 function createNetworkPolicyDomainSchema() {
   return z
     .string()
     .trim()
     .min(1)
     .max(253)
-    .regex(
-      /^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i,
+    .refine(
+      (domain) => NETWORK_POLICY_DOMAIN_PATTERN.test(domain),
       "Must be a domain such as api.example.com or *.example.com",
     )
     .transform((domain) => domain.toLowerCase());

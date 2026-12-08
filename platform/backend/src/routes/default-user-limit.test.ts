@@ -68,6 +68,60 @@ describe("default-user-limit routes", () => {
       expect(response.statusCode).toBe(409);
     });
 
+    test("answers 409, not 500, when another request creates the org-wide default after the check", async () => {
+      // A second request commits its default after this request's check,
+      // right before its insert.
+      const create = EnvironmentDefaultUserLimitModel.create.bind(
+        EnvironmentDefaultUserLimitModel,
+      );
+      vi.spyOn(
+        EnvironmentDefaultUserLimitModel,
+        "create",
+      ).mockImplementationOnce(async (params) => {
+        await create(params);
+        return create(params);
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/default-user-limits",
+        payload: { limitValue: 500 },
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.message).toContain(
+        "organization-wide default user limit already exists",
+      );
+    });
+
+    test("answers 409, not 500, when another request creates the environment's default after the check", async () => {
+      const environment = await EnvironmentModel.create({
+        organizationId,
+        name: "staging",
+      });
+      const create = EnvironmentDefaultUserLimitModel.create.bind(
+        EnvironmentDefaultUserLimitModel,
+      );
+      vi.spyOn(
+        EnvironmentDefaultUserLimitModel,
+        "create",
+      ).mockImplementationOnce(async (params) => {
+        await create(params);
+        return create(params);
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/default-user-limits",
+        payload: { environmentId: environment.id, limitValue: 500 },
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.message).toContain(
+        "already exists for this environment",
+      );
+    });
+
     test("creates a per-environment default user limit", async () => {
       const environment = await EnvironmentModel.create({
         organizationId,

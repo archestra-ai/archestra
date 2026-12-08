@@ -478,6 +478,7 @@ const READINESS_WAIT_MS = 3000;
 
 export async function executeYell(params: {
   session: OpenAppaSession;
+  agentId?: string;
   toolCallId: string;
   args: { message: string; with_trajectory: boolean };
   /** The authenticated host saw this call without a proxy reporting receipt. */
@@ -494,6 +495,7 @@ export async function executeYell(params: {
     params.session.session_id,
   );
   const record = await OpenAppaYellModel.record({
+    agentId: params.agentId,
     organizationId: params.session.organization_id,
     callerId: params.session.caller_id ?? "unknown",
     sessionId: params.session.session_id,

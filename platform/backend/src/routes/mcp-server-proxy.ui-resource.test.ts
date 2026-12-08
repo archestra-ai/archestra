@@ -7,7 +7,8 @@ import {
 } from "fastify-type-provider-zod";
 import { vi } from "vitest";
 import mcpClient from "@/clients/mcp-client";
-import { afterEach, describe, expect, test } from "@/test";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { afterEach, describe, expect, mustExist, test } from "@/test";
 import { ApiError } from "@/types";
 import mcpServerProxyRoutes from "./mcp-server-proxy";
 
@@ -244,7 +245,7 @@ describe("external UI server served as an MCP App (POST /api/mcp/server/:id)", (
     expect(readSpy).not.toHaveBeenCalled();
   });
 
-  test("tools/call is delegated to the installed server's own runtime", async ({
+  test("tools/call uses the installed runtime while the caller can use the Registry entry", async ({
     makeUser,
     makeOrganization,
     makeMember,
@@ -254,9 +255,10 @@ describe("external UI server served as an MCP App (POST /api/mcp/server/:id)", (
   }) => {
     const org = await makeOrganization();
     const user = await makeUser();
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(user.id, org.id, { role: "member" });
     const catalog = await makeInternalMcpCatalog({
       organizationId: org.id,
+      access: { users: [user.id], preset: "use" },
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
     });
@@ -273,12 +275,14 @@ describe("external UI server served as an MCP App (POST /api/mcp/server/:id)", (
 
     app = await buildApp(user.id, org.id);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/mcp/server/${server.id}`,
-      headers: JSON_RPC_HEADERS,
-      payload: rpc("tools/call", { name: "show_clock", arguments: {} }),
-    });
+    const call = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/mcp/server/${server.id}`,
+        headers: JSON_RPC_HEADERS,
+        payload: rpc("tools/call", { name: "show_clock", arguments: {} }),
+      });
+    const res = await call();
 
     expect(res.statusCode).toBe(200);
     expect(res.json().result.content[0].text).toBe("12:00");
@@ -288,6 +292,21 @@ describe("external UI server served as an MCP App (POST /api/mcp/server/:id)", (
       name: "show_clock",
       arguments: {},
     });
+
+    const key = {
+      organizationId: org.id,
+      resource: "mcpRegistry" as const,
+      scope: catalog.id,
+    };
+    const policy = mustExist(await ResourcePermissionPolicyModel.find(key));
+    const updated = await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: policy.revision,
+      grants: [{ subject: { type: "user", id: user.id }, actions: ["read"] }],
+    });
+    expect(updated).not.toBeNull();
+    expect((await call()).statusCode).toBe(403);
+    expect(callSpy).toHaveBeenCalledTimes(1);
   });
 
   test("initialize advertises the MCP Apps extension capability to the host", async ({

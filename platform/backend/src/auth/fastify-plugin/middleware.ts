@@ -8,6 +8,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasPermission } from "@/auth";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { requestScope } from "@/auth/request-scope";
+import { serviceAccountEmail } from "@/auth/service-account-user-id";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
@@ -763,7 +764,7 @@ export class Authnz {
     request.user = {
       id: `service-account:${serviceAccount.id}`,
       name: serviceAccount.name,
-      email: `${serviceAccount.id}@service-account.local`,
+      email: serviceAccountEmail(serviceAccount.id),
       emailVerified: true,
       image: null,
       createdAt: serviceAccount.createdAt,

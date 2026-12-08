@@ -1,7 +1,14 @@
 "use client";
 
 import { Circle, MessageSquarePlus, Settings, Square, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -53,6 +60,7 @@ export function DevFeedbackOverlay() {
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const layoutTick = useLayoutTick(active);
+  const container = useOverlayContainer();
   const { data: setup } = useDevFeedbackSetup();
   const configured = setup?.configured ?? false;
   const { data: canConfigure } = useHasPermissions({
@@ -204,7 +212,7 @@ export function DevFeedbackOverlay() {
   );
 
   return createPortal(
-    <div data-dev-feedback-root="" data-layout-tick={layoutTick}>
+    <div data-layout-tick={layoutTick}>
       {active && hoverRect && !draft && (
         <div
           className="pointer-events-none fixed z-[2147483000] rounded-sm border-2 border-blue-600 bg-blue-600/5"
@@ -243,6 +251,7 @@ export function DevFeedbackOverlay() {
             draft={draft}
             route={route}
             clip={clip}
+            agentName={setup?.agentName ?? null}
             onDone={({ clipAttached }) => {
               setDraft(null);
               if (clipAttached) setClip(null);
@@ -329,7 +338,7 @@ export function DevFeedbackOverlay() {
         </Button>
       </div>
     </div>,
-    document.body,
+    container,
   );
 }
 
@@ -337,6 +346,69 @@ export function DevFeedbackOverlay() {
 
 /** A clip stops on its own after this long. */
 const MAX_CLIP_MS = 60_000;
+
+/**
+ * Events that end at the overlay's container. Dialogs, popovers and menus
+ * close on a pointer down or focus outside them, and the page has its own
+ * keyboard shortcuts; none of them should react to the overlay.
+ */
+const OVERLAY_ONLY_EVENTS = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "click",
+  "touchstart",
+  "touchend",
+  "focusin",
+  "focusout",
+  "keydown",
+  "keyup",
+];
+
+/**
+ * The overlay's own portal container, so that commenting on an open dialog,
+ * popover or menu leaves it open. React listens for the overlay's events on
+ * this container first, then the events stop here before the page's
+ * document listeners see them.
+ */
+function useOverlayContainer(): HTMLElement {
+  const [container] = useState(() => {
+    const element = document.createElement("div");
+    element.dataset.devFeedbackRoot = "";
+    // Modal dialogs and menus turn pointer events off on the body.
+    element.style.pointerEvents = "auto";
+    return element;
+  });
+  useLayoutEffect(() => {
+    const stop = (event: Event) => event.stopPropagation();
+    // A dialog's focus trap pulls focus back when it leaves the dialog, so
+    // focus moving from the page into the overlay stops before the page.
+    const onFocusOut = (event: FocusEvent) => {
+      const { target, relatedTarget } = event;
+      if (
+        relatedTarget instanceof Node &&
+        container.contains(relatedTarget) &&
+        !(target instanceof Node && container.contains(target))
+      ) {
+        event.stopPropagation();
+      }
+    };
+    document.body.append(container);
+    for (const type of OVERLAY_ONLY_EVENTS) {
+      container.addEventListener(type, stop);
+    }
+    document.addEventListener("focusout", onFocusOut, true);
+    return () => {
+      for (const type of OVERLAY_ONLY_EVENTS) {
+        container.removeEventListener(type, stop);
+      }
+      document.removeEventListener("focusout", onFocusOut, true);
+      container.remove();
+    };
+  }, [container]);
+  return container;
+}
 
 function RecordingBar(props: { since: number; onStop: () => void }) {
   const [now, setNow] = useState(() => Date.now());
@@ -429,8 +501,12 @@ function usePickElement(params: {
       const element = pageElementAt(event.clientX, event.clientY);
       if (element) onPick(element, { x: event.clientX, y: event.clientY });
     };
+    // Ahead of the page's own Escape handling, so Esc leaves comment mode
+    // without also closing the dialog or popover being commented on.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onEscape();
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onEscape();
     };
 
     const swallowed = ["pointerdown", "mousedown", "pointerup", "mouseup"];
@@ -438,7 +514,7 @@ function usePickElement(params: {
     document.addEventListener("click", onClick, true);
     for (const type of swallowed)
       document.addEventListener(type, swallow, true);
-    document.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     document.documentElement.style.cursor = "crosshair";
     return () => {
       document.removeEventListener("pointermove", onMove, true);
@@ -446,7 +522,7 @@ function usePickElement(params: {
       for (const type of swallowed) {
         document.removeEventListener(type, swallow, true);
       }
-      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.documentElement.style.cursor = "";
       onHover(null);
     };

@@ -75,6 +75,7 @@ import {
   type ToolNameResolution,
 } from "./utils/gateway-tool-names";
 import type { SessionSource } from "./utils/headers/session-id";
+import { extractReasoningEffort } from "./utils/reasoning-effort";
 
 /**
  * Convert a resolved user object to the SpanUserInfo shape used by tracing.
@@ -732,6 +733,10 @@ export function buildInteractionRecord(params: {
     sessionId: params.sessionId,
     sessionSource: params.sessionSource,
     source: params.source,
+    reasoningEffort: extractReasoningEffort(
+      params.providerType,
+      params.processedRequest ?? params.request,
+    ),
     type: params.providerType,
     request: params.request as InteractionRequest,
     processedRequest: params.processedRequest as InteractionRequest,
@@ -917,17 +922,25 @@ export function poolFailoverReason(
     explicitHttpStatus(error) ?? classifyTransientUpstreamError(error);
   if (status === undefined) return undefined;
   // Credit exhaustion is not a transient rate limit. Match structured quota
-  // codes and Anthropic's specific balance refusal, never arbitrary 400 text.
+  // codes and Anthropic's specific balance and spend-limit refusals (a plain
+  // 400 that only its message names), never arbitrary 400 text.
+  // A subscription that used up its plan's usage is exhausted the same way:
+  // ChatGPT says `usage_limit_reached`, and Claude rejects the account's
+  // unified limit in a header (a request-rate limit leaves it allowed).
   const payload = asRecord(asRecord(error)?.error);
   const detail = asRecord(payload?.error) ?? payload;
   const codes = [detail?.code, detail?.type, asRecord(error)?.code];
   const creditExhausted =
     status === 402 ||
-    (status === 429 && codes.includes("insufficient_quota")) ||
+    (status === 429 &&
+      (codes.includes("insufficient_quota") ||
+        codes.includes("usage_limit_reached") ||
+        upstreamHeader(error, "anthropic-ratelimit-unified-status") ===
+          "rejected")) ||
     (status === 400 &&
       provider === "anthropic" &&
       typeof detail?.message === "string" &&
-      /^your credit balance is too low\b/i.test(detail.message.trim()));
+      ANTHROPIC_EXHAUSTED_BALANCE.test(detail.message.trim()));
   if (creditExhausted)
     return { reason: `credit_exhausted (${status})`, status };
   const failsOver =
@@ -1156,7 +1169,10 @@ export function handleError(
   if (!reply.raw.headersSent) {
     const retryAfter = extractRetryAfterHeader(error);
     if (retryAfter !== undefined) {
-      reply.header("retry-after", retryAfter);
+      reply.header(
+        "retry-after",
+        isUpstreamOverload ? capOverloadRetryAfter(retryAfter) : retryAfter,
+      );
     }
     forwardUpstreamRateLimitHeaders(error, reply);
   }
@@ -1294,13 +1310,27 @@ interface UpstreamTransportFailure {
     | "upstream_connection_closed"
     | "upstream_unreachable"
     | "upstream_timeout"
-    | "upstream_overloaded";
+    | "upstream_overloaded"
+    | "upstream_invalid_response";
   message: string;
 }
 
 function classifyUpstreamTransportFailure(
   error: unknown,
 ): UpstreamTransportFailure | undefined {
+  // The provider answered, but its body was empty or cut off: a provider SDK
+  // reading it with Response.json() throws a bare SyntaxError. Not a fault
+  // of ours, and not retried here: the provider may already have done (and
+  // billed) the work.
+  if (isUnparseableUpstreamBody(error)) {
+    return {
+      status: 502,
+      type: "server_error",
+      code: "upstream_invalid_response",
+      message:
+        "The model provider returned an empty or incomplete response. Retry the request.",
+    };
+  }
   const status = classifyTransientUpstreamError(error);
   if (status === undefined || !(error instanceof Error)) return undefined;
   const causes = collectCauseMessages(error);
@@ -1341,6 +1371,18 @@ function classifyUpstreamTransportFailure(
     message:
       "Could not connect to the model provider. Check its credentials and network access, then retry.",
   };
+}
+
+/**
+ * A SyntaxError thrown while fetch's Response.json() parsed a body (undici's
+ * parseJSONFromBytes is on its stack), as opposed to a JSON.parse of our own.
+ */
+function isUnparseableUpstreamBody(error: unknown): boolean {
+  return (
+    error instanceof SyntaxError &&
+    typeof error.stack === "string" &&
+    error.stack.includes("parseJSONFromBytes")
+  );
 }
 
 /** Messages down the `cause` chain, innermost last, without the error's own. */
@@ -1554,6 +1596,45 @@ function forwardUpstreamRateLimitHeaders(
 }
 
 const RATE_LIMIT_HEADER_PREFIXES = ["anthropic-ratelimit-", "x-ratelimit-"];
+
+/**
+ * How Anthropic opens a 400 that refuses a key with no usage left: out of
+ * credit, or over the usage limit set for it. Matched at the start only, so
+ * a request that quotes the text elsewhere is not one.
+ */
+const ANTHROPIC_EXHAUSTED_BALANCE =
+  /^(?:your credit balance is too low|you have reached your specified api usage limits)\b/i;
+
+/**
+ * A provider overload's Retry-After relayed to the client is capped at this.
+ * OpenAI's `server_is_overloaded` asks for 300 s or more, and clients such as
+ * Codex honor it verbatim, parking an agent run for five minutes on one
+ * overloaded request. Overloads usually clear within seconds; a sooner retry
+ * either succeeds or fails cheaply and backs off again. Rate limits (429) keep
+ * the provider's value, because retrying them sooner only spends quota.
+ */
+const MAX_OVERLOAD_RETRY_AFTER_SECONDS = 10;
+
+/** Caps a valid Retry-After (seconds or HTTP date) for a provider overload. */
+function capOverloadRetryAfter(retryAfter: string): string {
+  const seconds = /^\d+$/.test(retryAfter)
+    ? Number(retryAfter)
+    : Math.max(0, Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000));
+  return String(Math.min(seconds, MAX_OVERLOAD_RETRY_AFTER_SECONDS));
+}
+
+/** A response header the upstream error carries, lowercased name. */
+function upstreamHeader(error: unknown, name: string): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const headers = (error as Error & { headers?: unknown }).headers;
+  const value =
+    headers instanceof Headers
+      ? headers.get(name)
+      : headers && typeof headers === "object"
+        ? (headers as Record<string, unknown>)[name]
+        : undefined;
+  return typeof value === "string" ? value.trim().toLowerCase() : undefined;
+}
 
 /**
  * Read a valid Retry-After value from current or legacy SDK error headers.

@@ -76,9 +76,18 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
           {fromList ? "Back to roles" : "Back to role"}
         </PageBackLink>
       ),
+      breadcrumb: role
+        ? [
+            {
+              label: <span className="capitalize">{role.name}</span>,
+              href: `/settings/roles/${roleId}`,
+            },
+            { label: "Edit" },
+          ]
+        : undefined,
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, role, returnHref, fromList]);
+  }, [setPageHeader, role, roleId, returnHref, fromList]);
 
   // The list page's Create button would otherwise stay in the header.
   useEffect(() => {

@@ -616,7 +616,7 @@ describe("provider-specific proxy GET /models (virtual-key-aware)", () => {
 
     const response = await app.inject({
       method: "GET",
-      url: `/v1/github-copilot/${randomUUID()}/models`,
+      url: "/v1/github-copilot/models",
       headers: { authorization: `Bearer ${value}` },
     });
 

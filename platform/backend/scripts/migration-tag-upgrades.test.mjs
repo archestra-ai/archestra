@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -234,6 +235,12 @@ test("from-scratch install and every released stable upgrade converge", async (t
 });
 
 function latestStableTags() {
+  // A newer stable line is a downgrade from this checkout, which is not a
+  // supported path, so only this checkout's line and older ones are sources.
+  const ownLine = /^(\d+\.\d+)\./.exec(
+    JSON.parse(readFileSync(path.join(repoRoot, "platform/package.json"), "utf8"))
+      .version,
+  )[1];
   const branches = git([
     "for-each-ref",
     "--format=%(refname:short)",
@@ -241,7 +248,8 @@ function latestStableTags() {
   ])
     .split("\n")
     .map((ref) => /^origin\/release\/(\d+\.\d+)$/.exec(ref)?.[1])
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((line) => compareVersions(line, ownLine) <= 0);
   const tags = [];
   for (const line of branches) {
     const candidates = git(["tag", "--list", `platform-v${line}.*`])

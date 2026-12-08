@@ -1019,8 +1019,18 @@ class TeamModel {
   /**
    * Get all team IDs a user can access through direct membership. Membership
    * in a child team inherits resource access from every ancestor team.
+   *
+   * Access checks call this once per resource they look at, so a read
+   * request's scope reads it once (see `requestScope`).
    */
   static async getUserTeamIds(userId: string): Promise<string[]> {
+    const teamIds = await requestScope.memo(`team-ids\0${userId}`, () =>
+      TeamModel.loadUserTeamIds(userId),
+    );
+    return [...teamIds];
+  }
+
+  private static async loadUserTeamIds(userId: string): Promise<string[]> {
     logger.debug({ userId }, "TeamModel.getUserTeamIds: fetching team IDs");
     const teamMemberships = await db
       .select({

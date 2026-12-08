@@ -49,6 +49,7 @@ import { openappaActor } from "@/openappa/actor";
 import { kubernetesAgentRuntimeBackendDriver as backend } from "@/services/agent-runtime/backends/kubernetes";
 import { runtimeOpenAppaSession } from "@/services/agent-runtime/runtime-identity";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { shareForTest } from "@/test/sharing";
 import { type Agent, ApiError } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
@@ -1077,7 +1078,32 @@ describe("run tools", () => {
     ]);
   });
 
-  test("get_agent_run resolves the current turn from the run ID, also for an admin", async ({
+  test("cancel_agent_run is for the run's owner only, as the cancel route is", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const task = await seedChatopsTask({
+      actorUserId: actorId,
+      withTarget: false,
+    });
+    const admin = await makeUser();
+    await makeMember(admin.id, organizationId, { role: "admin" });
+
+    const result = await executeArchestraTool(
+      TOOL_CANCEL_AGENT_RUN_FULL_NAME,
+      { run_id: task.id },
+      { ...context, userId: admin.id },
+    );
+
+    expect(result.content).toEqual([
+      { type: "text", text: "Error: Run not found" },
+    ]);
+    expect((await A2ATaskModel.findById(task.id))?.state).not.toBe(
+      "TASK_STATE_CANCELED",
+    );
+  });
+
+  test("get_agent_run resolves the current turn from the run ID, also for a viewer it is shared with", async ({
     makeUser,
     makeMember,
   }) => {
@@ -1129,9 +1155,27 @@ describe("run tools", () => {
       run_url: expect.stringMatching(new RegExp(`/chat/runs/${first.id}$`)),
     });
 
+    // As on GET /api/agent-runs/:taskId, an administrator reads another
+    // person's run only once it is shared with them.
     const admin = await makeUser();
     await makeMember(admin.id, organizationId, { role: "admin" });
     await A2ATaskModel.updateState(first.id, "TASK_STATE_COMPLETED");
+    const unshared = await executeArchestraTool(
+      TOOL_GET_AGENT_RUN_FULL_NAME,
+      { run_id: first.id },
+      { ...context, userId: admin.id },
+    );
+    expect(unshared.content).toEqual([
+      { type: "text", text: "Error: Run not found" },
+    ]);
+    await shareForTest({
+      resource: "agentRun",
+      scope: next.id,
+      organizationId,
+      visibility: "user",
+      teamIds: [],
+      userIds: [admin.id],
+    });
     const asAdmin = await executeArchestraTool(
       TOOL_GET_AGENT_RUN_FULL_NAME,
       { run_id: first.id },

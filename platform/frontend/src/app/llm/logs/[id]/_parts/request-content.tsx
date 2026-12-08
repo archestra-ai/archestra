@@ -218,6 +218,19 @@ function ConversationView({
     };
   }, [record]);
 
+  // Content that is not here (archived to a deleted provider, never stored,
+  // sealed in an encrypted chat) says why, not that nothing was captured.
+  if (isEncryptedChatUnavailableContent(record.request)) {
+    return (
+      <div className="px-4 py-6">
+        <EncryptedChatContentUnavailable
+          value={record.request}
+          className="mt-0"
+        />
+      </div>
+    );
+  }
+
   if (thread.messages.length === 0) {
     return (
       <div className="flex min-h-full flex-col items-center justify-center px-6 py-10 text-center">

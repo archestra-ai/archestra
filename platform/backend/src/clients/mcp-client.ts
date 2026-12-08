@@ -66,19 +66,11 @@ import config from "@/config";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { browserStorageSync } from "@/features/browser-stream/services/browser-storage-sync";
 import {
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  McpServerDeploymentFailedError,
-  // SPDX-SnippetEnd
   McpServerRuntimeManager,
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   McpServerWakeError,
-  McpServerWakePendingError,
-  wakeResponseBudgetMs,
-  withDeadline,
   // SPDX-SnippetEnd
 } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
@@ -139,6 +131,17 @@ import {
   type McpOAuthContext,
   McpOAuthOutboundError,
 } from "@/services/mcp-oauth-fetch";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+import {
+  CONSOLE_WAKE_BUDGET_MS,
+  describeWakeFailure,
+  runWhileAwake,
+  waitForMcpServerWake,
+} from "@/services/mcp-server-wake.ee";
+// SPDX-SnippetEnd
 import { mcpToolListChangedSync } from "@/services/mcp-tools-list-changed";
 import {
   classifyThrownRefreshError,
@@ -158,6 +161,7 @@ import type {
   McpServer,
   McpToolAssignment,
   ResourceVisibilityScope,
+  SelectSecret,
   ToolOwner,
 } from "@/types";
 import { agentOwner } from "@/types";
@@ -2580,6 +2584,7 @@ class McpClient {
     encryptedChatContent,
     startedAt,
     serverLookup,
+    prefetchedSecrets,
   }: {
     targetMcpServerId: string;
     toolCall: CommonToolCall;
@@ -2588,6 +2593,8 @@ class McpClient {
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
     serverLookup?: ListingServerLookup;
+    /** Secrets a listing already read together, by secret id. */
+    prefetchedSecrets?: ReadonlyMap<string, SelectSecret>;
   }): Promise<
     | {
         secrets: Record<string, unknown>;
@@ -2634,7 +2641,10 @@ class McpClient {
       this.secretsCache.delete(targetMcpServerId);
     }
 
-    const result = await this.fetchSecretsForLoadedMcpServer(mcpServer);
+    const result = await this.fetchSecretsForLoadedMcpServer(
+      mcpServer,
+      prefetchedSecrets,
+    );
 
     this.secretsCache.set(targetMcpServerId, {
       secrets: result.secrets,
@@ -2644,17 +2654,22 @@ class McpClient {
     return { ...result, oauthRefreshErrorRecorded };
   }
 
-  private async fetchSecretsForLoadedMcpServer(mcpServer: {
-    id: string;
-    secretId: string | null;
-  }): Promise<{
+  private async fetchSecretsForLoadedMcpServer(
+    mcpServer: {
+      id: string;
+      secretId: string | null;
+    },
+    prefetchedSecrets?: ReadonlyMap<string, SelectSecret>,
+  ): Promise<{
     secrets: Record<string, unknown>;
     secretId?: string;
     serverState: CachedServerState;
   }> {
     const serverState = this.toCachedServerState(mcpServer);
     if (mcpServer.secretId) {
-      const secret = await secretManager().getSecret(mcpServer.secretId);
+      const secret =
+        prefetchedSecrets?.get(mcpServer.secretId) ??
+        (await secretManager().getSecret(mcpServer.secretId));
       if (secret?.secret) {
         logger.info(
           {
@@ -2671,6 +2686,37 @@ class McpClient {
       }
     }
     return { secrets: {}, serverState };
+  }
+
+  /**
+   * Read in one query the secrets of the listed servers whose cached secrets
+   * are missing or stale, instead of one query per server. A secret missing
+   * here is read on its own by getSecretsForMcpServer, as before.
+   */
+  private async prefetchListingSecrets(
+    targets: ReadonlyArray<{ catalogId: string; targetMcpServerId: string }>,
+    serverLookup: ListingServerLookup,
+  ): Promise<ReadonlyMap<string, SelectSecret>> {
+    const secretIds = new Set<string>();
+    for (const { catalogId, targetMcpServerId } of targets) {
+      // Browser installations are owner-specific and resolved separately.
+      if (isPlaywrightCatalogItem(catalogId)) continue;
+      const secretId = serverLookup.byId.get(targetMcpServerId)?.secretId;
+      if (!secretId) continue;
+      if (this.secretsCache.get(targetMcpServerId)?.secretId === secretId)
+        continue;
+      secretIds.add(secretId);
+    }
+    if (secretIds.size < 2) return new Map();
+    try {
+      return await secretManager().getSecrets([...secretIds]);
+    } catch (error) {
+      logger.warn(
+        { error },
+        "getClientsForAgent: batched secret read failed, reading each server's secrets on its own",
+      );
+      return new Map();
+    }
   }
 
   // Determines the target MCP server ID for a local catalog item
@@ -5141,6 +5187,10 @@ class McpClient {
      * the same upstream as a tool call, so it must present the same credential.
      */
     enterpriseTransportCredential?: ResolvedEnterpriseTransportCredential;
+    /** Shown in a failed wake's message, as the Shell tab names it. */
+    mcpServerName: string;
+    /** Ends a wake the caller no longer waits for (the request went away). */
+    abortSignal?: AbortSignal;
   }): Promise<unknown> {
     const {
       catalogItem,
@@ -5167,13 +5217,24 @@ class McpClient {
       const client = new Client(buildMcpClientInfo("archestra-inspector"), {
         capabilities: {},
       });
+      // The person may have left during a wake; send nothing on their behalf.
+      throwIfInspectionAborted(params.abortSignal);
 
       try {
-        await this.raceWithTimeout(
-          client.connect(transport),
-          30000,
-          new McpServerConnectionTimeoutError(),
-        );
+        try {
+          await this.raceWithTimeout(
+            client.connect(transport),
+            30000,
+            new McpServerConnectionTimeoutError(),
+          );
+        } catch (error) {
+          // Nothing reached the server yet, so trying again cannot repeat a
+          // tool call.
+          if (collectErrorCodes(error).some(isConnectionErrno)) {
+            throw new InspectionUnreachableError(error);
+          }
+          throw error;
+        }
 
         if (method === "tools/list") {
           return await this.raceWithTimeout(
@@ -5186,6 +5247,7 @@ class McpClient {
         if (!params.toolName) {
           throw new Error("toolName is required for tools/call");
         }
+        throwIfInspectionAborted(params.abortSignal);
         return await this.raceWithTimeout(
           client.callTool(
             {
@@ -5227,22 +5289,51 @@ class McpClient {
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
     if (catalogItem.serverType === "local") {
-      if (
+      const hasCredentialEnvironment = Boolean(
         catalogItem.localConfig?.environment?.some(
           (entry) => entry.credentialId,
-        )
-      )
-        return McpServerRuntimeManager.withFreshCredentials(
-          mcpServerId,
-          inspectWithStaleSessionRetry,
-        );
-      return mcpActiveUseTracker.trackActiveUse(mcpServerId, async () => {
-        await McpServerRuntimeManager.ensureAwake(mcpServerId);
-        return inspectWithStaleSessionRetry();
+        ),
+      );
+      // A woken pod can pass readiness a moment before its port accepts
+      // connections (its Service's endpoints catch up just after), so keep
+      // knocking for a short while before calling the server unreachable.
+      const inspectOnceReachable = async (): Promise<unknown> => {
+        const deadlineAt = Date.now() + INSPECT_CONNECT_GRACE_MS;
+        for (;;) {
+          try {
+            return await inspectWithStaleSessionRetry();
+          } catch (error) {
+            if (!(error instanceof InspectionUnreachableError)) throw error;
+            if (
+              params.abortSignal?.aborted ||
+              Date.now() + INSPECT_CONNECT_RETRY_DELAY_MS >= deadlineAt
+            ) {
+              throw error.cause;
+            }
+            await sleepUnlessAborted(
+              INSPECT_CONNECT_RETRY_DELAY_MS,
+              params.abortSignal,
+            );
+          }
+        }
+      };
+      // Wake a hibernated server the way the Shell tab does (retried within
+      // the console's budget, abortable, renewable credentials refreshed),
+      // then inspect it inside the same demand scope, so it cannot go back to
+      // sleep between the wake and the inspection.
+      return runWhileAwake({
+        mcpServerId,
+        mcpServerName: params.mcpServerName,
+        hasCredentialEnvironment,
+        abortSignal: params.abortSignal,
+        budgetMs: CONSOLE_WAKE_BUDGET_MS,
+        run: inspectOnceReachable,
       });
     }
     // SPDX-SnippetEnd
-    return inspectWithStaleSessionRetry();
+    return inspectWithStaleSessionRetry().catch((error) => {
+      throw error instanceof InspectionUnreachableError ? error.cause : error;
+    });
   }
 
   /**
@@ -6216,6 +6307,13 @@ class McpClient {
       pinnedServers,
     );
     const clients: PassiveMcpClient[] = [];
+    const targets: Array<{
+      catalogId: string;
+      tool: McpToolAssignment;
+      catalogItem: InternalMcpCatalog;
+      targetMcpServerId: string;
+      enterpriseTransportCredential: ResolvedEnterpriseTransportCredential | null;
+    }> = [];
 
     for (const [catalogId, tool] of toolsByCatalogId) {
       try {
@@ -6274,6 +6372,34 @@ class McpClient {
           continue;
         }
 
+        targets.push({
+          catalogId,
+          tool,
+          catalogItem,
+          targetMcpServerId,
+          enterpriseTransportCredential,
+        });
+      } catch (error) {
+        logger.warn(
+          { agentId, catalogId, error },
+          "getClientsForAgent: failed to connect to upstream server, skipping",
+        );
+      }
+    }
+
+    const prefetchedSecrets = await this.prefetchListingSecrets(
+      targets,
+      serverLookup,
+    );
+
+    for (const {
+      catalogId,
+      tool,
+      catalogItem,
+      targetMcpServerId,
+      enterpriseTransportCredential,
+    } of targets) {
+      try {
         const secretResult = await this.getSecretsForMcpServer({
           targetMcpServerId,
           toolCall: { id: "list-op", name: tool.toolName, arguments: {} },
@@ -6282,6 +6408,7 @@ class McpClient {
           serverLookup: isPlaywrightCatalogItem(catalogId)
             ? undefined
             : serverLookup,
+          prefetchedSecrets,
         });
         if ("error" in secretResult) continue;
 
@@ -6788,130 +6915,6 @@ function makeSyntheticResourceToolName(uri: string): string {
   return `read_resource_${slug || "resource"}`.slice(0, 128);
 }
 
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-/**
- * Pause between wake attempts. The wake's own readiness polls run on a 2 s
- * cadence, so a shorter beat here only re-reads cluster truth and the lease
- * table; 1 s keeps a raced attempt from spinning while still resolving the
- * common "the other transition just finished" case on the next beat.
- */
-const WAKE_RETRY_DELAY_MS = 1_000;
-
-/**
- * Hold the tool call while the MCP server behind it wakes, up to the reply
- * budget ({@link wakeResponseBudgetMs}).
- *
- * A single `ensureAwake` can lose a race it is allowed to lose — its
- * completeWake superseded by a concurrent transition, a hibernating sweep
- * still holding the transition gate — and reports that as a retryable
- * `McpServerWakeError`. Those races settle in seconds. Handing them straight
- * to the caller as "retry shortly" answers turned an in-progress hibernation
- * into a failed tool call for any client that does not retry, so this loop IS
- * that retry: it re-enters the wake until the server is up or the budget is
- * spent, and only then answers. What still surfaces immediately: an abort,
- * and failures a retry cannot help (a deployment that cannot start). A wake
- * that ran to a verdict — no capacity, a pull that has not succeeded — keeps
- * its budget too, because those conditions clear; the verdict is remembered
- * so the budget expires into that reason instead of a generic "still
- * starting up".
- */
-async function waitForMcpServerWake(params: {
-  mcpServerId: string;
-  mcpServerName: string;
-  abortSignal?: AbortSignal;
-}): Promise<void> {
-  const { abortSignal } = params;
-  if (abortSignal?.aborted) {
-    throw abortSignal.reason instanceof Error
-      ? abortSignal.reason
-      : new Error("The tool call was aborted before the wake");
-  }
-  const budgetMs = wakeResponseBudgetMs();
-  const deadlineAt = Date.now() + budgetMs;
-  // The most recent reason a wake came back with, kept so the wait can end in
-  // that reason rather than the generic "still starting up". Held as the
-  // REASON, not the wake's own error: a wake is single-flighted per physical
-  // deployment, so its error names whichever install loaded that deployment,
-  // which for a multitenant sibling is someone else. Re-addressing it here
-  // keeps one install's name out of another install's answer.
-  let verdict: {
-    detail: string | undefined;
-    suffix: string | undefined;
-  } | null = null;
-  const verdictForCaller = () =>
-    verdict === null
-      ? null
-      : new McpServerWakeError(params.mcpServerName, {
-          concluded: true,
-          detail: verdict.detail,
-          suffix: verdict.suffix,
-        });
-
-  for (;;) {
-    const attempt = withDeadline(
-      McpServerRuntimeManager.ensureAwake(params.mcpServerId),
-      Math.max(1, deadlineAt - Date.now()),
-      () =>
-        verdictForCaller() ??
-        new McpServerWakePendingError(params.mcpServerName, budgetMs),
-    );
-    try {
-      await raceWithAbort(attempt, abortSignal);
-      return;
-    } catch (error) {
-      // McpServerWakePendingError is the budget itself running out — it is a
-      // McpServerWakeError subclass, so it must be excluded before the
-      // retryable check or exhaustion would loop one extra beat.
-      if (
-        abortSignal?.aborted ||
-        error instanceof McpServerWakePendingError ||
-        !(error instanceof McpServerWakeError)
-      ) {
-        throw error;
-      }
-      // The wake did not lose a race — it ran to the end of its readiness
-      // budget and came back with a verdict about the cluster (no capacity to
-      // place the pod, an image that has not pulled). Keep it: whichever way
-      // this call ends, the answer should name that reason rather than the
-      // generic "still starting up", which is how a full cluster reached
-      // callers with nothing they could act on.
-      //
-      // Keeping it is all we do. A verdict describes a condition that can
-      // clear — capacity frees, a pull succeeds — so the caller's remaining
-      // budget is still worth spending on another attempt that might return
-      // a woken server instead of any error at all. Only the budget itself
-      // ends the wait, and by then `lastVerdict` is what it expires into.
-      if (error.concluded) {
-        verdict = { detail: error.detail, suffix: error.suffix };
-      }
-      // Too little budget left for another attempt to observe anything new:
-      // answer with this attempt's own reason, which is already
-      // retryable-shaped and names more than a generic "still pending" would.
-      //
-      // Deliberately NOT the remembered verdict, even though it often reads
-      // better. This error is what the cluster just said; the verdict is what
-      // it said on an earlier attempt, and the two disagree exactly when the
-      // condition has moved on — capacity freed and the wake then lost a
-      // transition race. Answering "no free capacity" there would describe a
-      // cluster state that has demonstrably cleared. The verdict is for the
-      // case with no fresher answer to give: the budget running out below.
-      if (deadlineAt - Date.now() <= WAKE_RETRY_DELAY_MS) {
-        throw error;
-      }
-      logger.debug(
-        { err: error, mcpServerId: params.mcpServerId },
-        "MCP server wake attempt lost a retryable race; re-entering the wake within the reply budget",
-      );
-      await raceWithAbort(
-        new Promise((resolve) => setTimeout(resolve, WAKE_RETRY_DELAY_MS)),
-        abortSignal,
-      );
-    }
-  }
-}
-
 /**
  * Run an upstream request that may outlive the synchronous tool-call timeout
  * (a background task waits up to the task TTL) while checking that the MCP
@@ -7022,61 +7025,44 @@ function isSdkConnectionClosedError(
     : error.message === SDK_CONNECTION_CLOSED_MESSAGE;
 }
 
-const SDK_CONNECTION_CLOSED_MESSAGE = `MCP error ${ErrorCode.ConnectionClosed}: Connection closed`;
+/** How long an inspection keeps retrying a local server that refuses to connect. */
+const INSPECT_CONNECT_GRACE_MS = 20_000;
+const INSPECT_CONNECT_RETRY_DELAY_MS = 1_000;
 
-/** Race `work` against the tool call's abort signal, if there is one. */
-async function raceWithAbort<T>(
-  work: Promise<T>,
+function throwIfInspectionAborted(abortSignal: AbortSignal | undefined) {
+  if (abortSignal?.aborted) throw new Error("The inspection was cancelled");
+}
+
+function sleepUnlessAborted(
+  ms: number,
   abortSignal: AbortSignal | undefined,
-): Promise<T> {
-  if (!abortSignal) return work;
-
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      reject(
-        abortSignal.reason instanceof Error
-          ? abortSignal.reason
-          : new Error("The tool call was aborted during the wake"),
-      );
-    };
-    if (abortSignal.aborted) {
-      onAbort();
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(new Error("The inspection was cancelled"));
       return;
     }
-    abortSignal.addEventListener("abort", onAbort, { once: true });
-  });
-
-  try {
-    return await Promise.race([work, aborted]);
-  } finally {
-    if (onAbort) abortSignal.removeEventListener("abort", onAbort);
-  }
-}
-
-function describeWakeFailure(
-  error: unknown,
-  mcpServerName: string,
-): { agentMessage: string; unexpected: boolean } {
-  if (error instanceof McpServerWakeError) {
-    return { agentMessage: error.message, unexpected: false };
-  }
-  if (error instanceof McpServerDeploymentFailedError) {
-    return {
-      agentMessage: `MCP server ${mcpServerName} cannot start, and retrying will not help until its image or configuration is fixed - edit or reinstall it from the registry. ${deploymentFailureCause(error.message)}`,
-      unexpected: false,
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("The inspection was cancelled"));
     };
-  }
-  return {
-    agentMessage: `MCP server ${mcpServerName} could not be woken from idle hibernation: the platform failed to complete the wake. This is not a problem with the tool call - retrying may work, and an administrator can see the full failure in the platform logs.`,
-    unexpected: true,
-  };
+    const timer = setTimeout(() => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
-function deploymentFailureCause(message: string): string {
-  return message.replace(/^Deployment \S+ failed: /, "");
+/** An inspection could not open its connection; nothing reached the server. */
+class InspectionUnreachableError extends Error {
+  constructor(readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "InspectionUnreachableError";
+  }
 }
-// SPDX-SnippetEnd
+
+const SDK_CONNECTION_CLOSED_MESSAGE = `MCP error ${ErrorCode.ConnectionClosed}: Connection closed`;
 
 /**
  * Whether the server answered a request and said it does not serve it, as

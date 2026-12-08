@@ -32,6 +32,8 @@ export interface DocumentPublicEnv {
   sentryEnvironment?: string;
   enterpriseLicenseActivated: boolean;
   fullWhiteLabeling: boolean;
+  /** Present, and true, only where the deployment turns rooms on. */
+  roomsEnabled?: true;
 }
 
 /**

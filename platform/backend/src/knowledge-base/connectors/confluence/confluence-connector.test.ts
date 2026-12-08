@@ -529,40 +529,46 @@ describe("ConfluenceConnector", () => {
       expect(callArgs.limit).toBe(10);
     });
 
+    /**
+     * Server/DC content search over a live listing: honours start/limit and
+     * links a next page while one exists. `afterRequest` may edit the listing
+     * between requests, as users editing pages mid-sync do.
+     */
+    function serveServerListing(
+      listing: ReturnType<typeof makePage>[],
+      afterRequest?: (requestIndex: number) => void,
+    ) {
+      let requestIndex = 0;
+      mockSendRequest.mockImplementation(
+        async (request: { params: { start: number; limit: number } }) => {
+          const { start, limit } = request.params;
+          const results = listing.slice(start, start + limit);
+          const response = {
+            results,
+            size: results.length,
+            _links:
+              start + limit < listing.length
+                ? { next: `/rest/api/content/search?start=${start + limit}` }
+                : {},
+          };
+          afterRequest?.(requestIndex++);
+          return response;
+        },
+      );
+    }
+
+    const serverConfig = {
+      confluenceUrl: "https://confluence.mycompany.com",
+      isCloud: false,
+      spaceKeys: ["DEV"],
+    };
+
     test("Server/DC uses offset-based pagination via sendRequest", async () => {
-      const serverConfig = {
-        confluenceUrl: "https://confluence.mycompany.com",
-        isCloud: false,
-        spaceKeys: ["DEV"],
-      };
-
-      const page1 = Array.from({ length: 50 }, (_, i) =>
-        makePage(`${i + 1}`, `Page ${i + 1}`),
+      serveServerListing(
+        Array.from({ length: 101 }, (_, i) =>
+          makePage(`${i + 1}`, `Page ${i + 1}`),
+        ),
       );
-      const page2 = Array.from({ length: 50 }, (_, i) =>
-        makePage(`${i + 51}`, `Page ${i + 51}`),
-      );
-      const page3 = [makePage("101", "Page 101")];
-
-      mockSendRequest
-        .mockResolvedValueOnce({
-          results: page1,
-          size: 50,
-          _links: {
-            next: "/rest/api/content/search?limit=50&start=50&cql=...",
-          },
-        })
-        .mockResolvedValueOnce({
-          results: page2,
-          size: 50,
-          _links: {
-            next: "/rest/api/content/search?limit=50&start=100&cql=...",
-          },
-        })
-        .mockResolvedValueOnce({
-          results: page3,
-          size: 1,
-        });
 
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
@@ -573,22 +579,45 @@ describe("ConfluenceConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(3);
-      expect(batches[0].documents).toHaveLength(50);
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[1].documents).toHaveLength(50);
-      expect(batches[1].hasMore).toBe(true);
-      expect(batches[2].documents).toHaveLength(1);
-      expect(batches[2].hasMore).toBe(false);
-
-      // Verify start offset increments correctly
-      expect(mockSendRequest).toHaveBeenCalledTimes(3);
-      expect(mockSendRequest.mock.calls[0][0].params.start).toBe(0);
-      expect(mockSendRequest.mock.calls[1][0].params.start).toBe(50);
-      expect(mockSendRequest.mock.calls[2][0].params.start).toBe(100);
+      expect(batches.map((b) => b.hasMore)).toEqual([true, true, false]);
+      // Each page after the first re-reads the last 10 of the one before;
+      // every page is ingested exactly once.
+      const ids = batches.flatMap((b) => b.documents.map((d) => d.id));
+      expect(ids).toHaveLength(101);
+      expect(new Set(ids).size).toBe(101);
+      expect(
+        mockSendRequest.mock.calls.map(([request]) => request.params.start),
+      ).toEqual([0, 40, 80]);
 
       // Should NOT use searchContentByCQL for Server/DC
       expect(mockSearchContentByCQL).not.toHaveBeenCalled();
+    });
+
+    test("Server/DC: a page edited mid-sync does not make the next request skip one", async () => {
+      // ORDER BY lastModified: editing a page already read moves it to the
+      // end, and every later page shifts one place left.
+      const listing = Array.from({ length: 60 }, (_, i) =>
+        makePage(`${i + 1}`, `Page ${i + 1}`),
+      );
+      serveServerListing(listing, (requestIndex) => {
+        if (requestIndex !== 0) return;
+        const [edited] = listing.splice(4, 1);
+        listing.push({
+          ...edited,
+          version: { when: "2024-01-16T10:00:00.000Z" },
+        });
+      });
+
+      const ids: string[] = [];
+      for await (const batch of connector.sync({
+        config: serverConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        ids.push(...batch.documents.map((d) => d.id));
+      }
+
+      expect(new Set(ids).size).toBe(60);
     });
 
     test("Server/DC stops when _links.next is absent", async () => {

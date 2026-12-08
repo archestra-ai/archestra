@@ -934,7 +934,7 @@ describe("team tool execution", () => {
     );
     expect(result.isError).toBe(true);
     expect((result.content[0] as any).text).toContain(
-      "manage this team's Team Sync",
+      "manage Team Sync for this team",
     );
   });
 
@@ -964,6 +964,43 @@ describe("team tool execution", () => {
       },
     };
   }
+
+  test("a team admin (org member) can rename their own team but not move it, as on the route", async ({
+    makeTeam,
+    makeUser,
+    makeMember,
+    makeTeamMember,
+  }) => {
+    const team = await makeTeam(organizationId, adminUserId);
+    const parent = await makeTeam(organizationId, adminUserId);
+    const { context } = await makeTeamAdminContext({
+      teamId: team.id,
+      email: "teamadmin-edit@test.com",
+      makeUser,
+      makeMember,
+      makeTeamMember,
+    });
+
+    const renamed = await executeArchestraTool(
+      toolName("edit_team"),
+      { id: team.id, name: "Renamed by its admin" },
+      context,
+    );
+    const moved = await executeArchestraTool(
+      toolName("edit_team"),
+      { id: team.id, parent_id: parent.id },
+      context,
+    );
+
+    expect(renamed.isError, JSON.stringify(renamed.content)).toBe(false);
+    expect((await TeamModel.findById(team.id))?.name).toBe(
+      "Renamed by its admin",
+    );
+    expect(moved.isError).toBe(true);
+    expect((moved.content[0] as any).text).toContain(
+      "organization team management permission",
+    );
+  });
 
   test("a team admin (org member) can add a member to their own team", async ({
     makeTeam,

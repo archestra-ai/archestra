@@ -548,12 +548,14 @@ WORKDIR /app
 # and the full image starts as root (see the archestra user below).
 USER root
 
-ARG VERSION=dev
 ARG TARGETARCH
+# refresh-os-packages.yml moves this date every week. A new value changes the
+# cache key of every RUN below, so the package installs resolve against the
+# distribution's current index instead of a cached layer's old versions.
+ARG OS_PACKAGES_REFRESHED=2026-12-06
 
 ENV NODE_ENV=production
 
-ENV ARCHESTRA_VERSION=${VERSION}
 # The server's own address inside the container: one server answers the web
 # app and the API on port 3000.
 #
@@ -633,7 +635,7 @@ RUN apk --no-cache upgrade && \
 
 # kubectl: the Dagger CLI reaches the code sandbox's engine through its
 # kube-pod:// connection, which runs kubectl exec.
-COPY --from=kubectl-builder /kubectl-binary /usr/local/bin/kubectl
+COPY --link --from=kubectl-builder /kubectl-binary /usr/local/bin/kubectl
 RUN chmod +x /usr/local/bin/kubectl
 # TODO: Once KinD releases a version compiled with Go >= 1.25.11, remove the kind-builder stage
 # at the top of this file and restore the pre-built binary download below for faster builds.
@@ -657,7 +659,7 @@ RUN chmod +x /usr/local/bin/kubectl
 # to the Dagger Engine; its npm postinstall download is blocked by
 # ignore-scripts, so the binary is pinned and built from source above.
 # keep DAGGER_VERSION in sync with dagger-sdk in archestra-rs/sandbox-core/Cargo.toml.
-COPY --from=dagger-builder /dagger-binary /usr/local/bin/dagger
+COPY --link --from=dagger-builder /dagger-binary /usr/local/bin/dagger
 RUN chmod +x /usr/local/bin/dagger
 # point the SDK at the baked-in CLI so it never downloads one at runtime.
 ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
@@ -701,13 +703,13 @@ RUN chmod +x /app/backend/scripts/start-production.sh
 # from here (ARCHESTRA_KNOWLEDGE_BASE_MFILES_VAF_ADD_ON_PACKAGE_DIR), keeping
 # the connector-beta gating and rate limits — which is why it lives outside
 # the ungated static frontend/public tree.
-COPY --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
+COPY --link --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 
 # The released binaries of the archestra program and manifest.json with their
 # version, as pinned by archestra-cli/release.lock.json (the
 # archestra-cli-release stage above). The backend serves them to the users'
 # computers from this directory. It is empty while the lock pins no release.
-COPY --from=archestra-cli-release /out/ ./archestra-cli/
+COPY --link --from=archestra-cli-release /out/ ./archestra-cli/
 
 # The built frontend, which the backend serves from ../frontend/dist.
 #
@@ -727,6 +729,13 @@ COPY --from=builder /app/frontend/dist ./frontend/dist
 COPY --from=builder /app/frontend/dist/assets /static-assets-source/
 
 RUN chmod +x /docker-entrypoint.sh
+
+# VERSION is declared last, as in builder-base: a build arg joins the cache key
+# of every RUN after it, and each staging commit and merge group has a new one.
+# Declared at the top, it rebuilt every layer of this stage, and each push
+# uploaded the unchanged ones again (about 0.5 GB of a 0.8 GB image).
+ARG VERSION=dev
+ENV ARCHESTRA_VERSION=${VERSION}
 
 # Expose ports
 EXPOSE 3000 9050 9000
@@ -766,12 +775,10 @@ RUN apk add --no-cache pax-utils && \
     ROOTFS=/rootfs BASE=/tmp/base sh /tmp/build-slim-rootfs.sh
 
 FROM runtime-base-distroless AS unified-slim
-ARG VERSION=dev
 COPY --from=slim-rootfs /rootfs/ /
 # The runtime stage's environment, which a new base does not inherit. Keep the
 # two lists equal (.github/scripts/test_platform_dockerfile.py checks it).
 ENV NODE_ENV=production
-ENV ARCHESTRA_VERSION=${VERSION}
 ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:3000"
 ENV ARCHESTRA_DEPRECATED_API_PORT="9000"
 ENV ARCHESTRA_API_BASE_URL=""
@@ -783,6 +790,9 @@ ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
 ENV ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS="620000"
 ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/cloud-database-ca-bundle.pem"
 ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
+# Last, in the runtime stage's order (see there).
+ARG VERSION=dev
+ENV ARCHESTRA_VERSION=${VERSION}
 WORKDIR /app
 VOLUME /app/data
 EXPOSE 3000 9050 9000
@@ -818,14 +828,14 @@ EXPOSE 5432
 # The quickstart's embedded KinD cluster: the docker CLI drives the host's
 # Docker through the mounted socket. Built with Go 1.26.9 for the October 2026
 # stdlib security fixes.
-COPY --from=docker-cli-builder /docker-binary /usr/local/bin/docker
-COPY --from=kind-builder /kind-binary /usr/local/bin/kind
+COPY --link --from=docker-cli-builder /docker-binary /usr/local/bin/docker
+COPY --link --from=kind-builder /kind-binary /usr/local/bin/kind
 RUN chmod +x /usr/local/bin/kind /usr/local/bin/docker
 # Dagger Engine manifest applied into the embedded KinD cluster; backs the
 # skill sandbox / code runtime (archestra__run_command and friends). Real
 # deployments provision engines in code instead — the quickstart runs this one
 # and points the backend at it through ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST.
-COPY docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
+COPY --link docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
 # Upstream Agent Sandbox controller, applied into the embedded KinD cluster in
 # quickstart mode: every Agent Runtime run is one of its Sandbox resources. Real deployments install it themselves;
 # keep this version in step with the Agent Runtime prerequisites in
@@ -850,7 +860,10 @@ RUN attempt=1; \
 # from the registry on every run (KinD recreates its node each boot and its
 # containerd cannot see the host Docker image cache) — see docker-entrypoint.sh
 # and the commit that introduced the tar (#5275).
-COPY --from=dagger-engine-image /dagger-engine.tar /app/dagger-engine.tar
+# --link (here and on the other tool and binary COPYs): the layer holds only
+# the copied file, so it keeps its digest when the app layers below change, and
+# a push skips it. Without it, each build uploaded this 389 MB tar again.
+COPY --link --from=dagger-engine-image /dagger-engine.tar /app/dagger-engine.tar
 RUN apk del --no-cache apk-tools && \
     test -s /lib/apk/db/installed && \
     ! test -e /usr/bin/curl && ! test -e /sbin/apk

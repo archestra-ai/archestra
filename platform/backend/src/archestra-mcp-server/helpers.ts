@@ -6,16 +6,12 @@ import {
 } from "@archestra/shared";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
+import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import config from "@/config";
 import logger from "@/logging";
-import {
-  AgentModel,
-  AgentToolModel,
-  InternalMcpCatalogModel,
-  McpServerModel,
-  ToolModel,
-} from "@/models";
-import { assignToolToAgent } from "@/services/agent-tool-assignment";
+import { createAgentDelegation } from "@/services/agent-delegation";
+import { bulkAssignTools } from "@/services/agent-tool-bulk-assignment";
+import { ApiError } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
 import { levenshtein } from "@/utils/levenshtein";
 import type { ArchestraContext } from "./types";
@@ -94,88 +90,88 @@ type ArchestraToolDefinitionInput<
   TSchema extends ZodType = ZodType,
 > = Omit<ArchestraToolDefinition<ShortName, TSchema>, "invoke">;
 
-export async function assignToolAssignments(
-  agentId: string,
-  assignments: ToolAssignmentInput[],
-): Promise<ToolAssignmentResult[]> {
-  const results: ToolAssignmentResult[] = [];
-  const preFetchedData = await buildAgentToolAssignmentPrefetch({
-    agentId,
-    assignments,
-  });
-
-  for (const assignment of assignments) {
-    try {
-      const result = await assignToolToAgent({
+/**
+ * Assign tools to an agent through the bulk-assign route's path, and report
+ * each tool's outcome.
+ */
+export async function assignToolAssignments(params: {
+  agentId: string;
+  assignments: ToolAssignmentInput[];
+  userId: string;
+  organizationId: string;
+}): Promise<ToolAssignmentResult[]> {
+  const { agentId, assignments, userId, organizationId } = params;
+  let result: Awaited<ReturnType<typeof bulkAssignTools>>;
+  try {
+    result = await bulkAssignTools({
+      assignments: assignments.map((assignment) => ({
         agentId,
         toolId: assignment.toolId,
         resolveAtCallTime: assignment.resolveAtCallTime,
         mcpServerId: assignment.mcpServerId,
-        preFetchedData,
-      });
-
-      if (result === null || result === "updated") {
-        results.push({ toolId: assignment.toolId, status: "success" });
-        continue;
-      }
-
-      if (result === "duplicate") {
-        results.push({ toolId: assignment.toolId, status: "duplicate" });
-        continue;
-      }
-
-      results.push({
-        toolId: assignment.toolId,
-        status: "error",
-        error: result.error.message,
-      });
-    } catch (error) {
-      logger.error(
-        { err: error, toolId: assignment.toolId },
-        "Error assigning tool to agent",
-      );
-      results.push({
-        toolId: assignment.toolId,
-        status: "error",
-        error: error instanceof Error ? error.message : "Unknown error",
-      });
-    }
+      })),
+      userId,
+      organizationId,
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return assignments.map((assignment) => ({
+      toolId: assignment.toolId,
+      status: "error",
+      error: error.message,
+    }));
   }
-
-  return results;
+  clearChatMcpClient(agentId);
+  return [
+    ...result.succeeded.map(({ toolId }) => ({ toolId, status: "success" })),
+    ...result.duplicates.map(({ toolId }) => ({ toolId, status: "duplicate" })),
+    ...result.failed.map(({ toolId, error }) => ({
+      toolId,
+      status: "error",
+      error,
+    })),
+  ];
 }
 
-export async function assignSubAgentDelegations(
-  agentId: string,
-  subAgentIds: string[],
-): Promise<SubAgentResult[]> {
+/**
+ * Add sub-agent delegations through the delegation route's service, which
+ * checks both agents' organization, the caller's access and the target type.
+ */
+export async function assignSubAgentDelegations(params: {
+  agentId: string;
+  subAgentIds: string[];
+  userId: string;
+  organizationId: string;
+}): Promise<SubAgentResult[]> {
+  const { agentId, subAgentIds, userId, organizationId } = params;
   const results: SubAgentResult[] = [];
   for (const subAgentId of subAgentIds) {
+    if (subAgentId === agentId) {
+      results.push({ id: subAgentId, status: "self_delegation_blocked" });
+      continue;
+    }
     try {
-      const targetAgent = await AgentModel.findById(subAgentId);
-      if (!targetAgent) {
-        results.push({ id: subAgentId, status: "not_found" });
-        continue;
-      }
-      if (targetAgent.agentType !== "agent") {
-        results.push({ id: subAgentId, status: "invalid_target" });
-        continue;
-      }
-      if (subAgentId === agentId) {
-        results.push({ id: subAgentId, status: "self_delegation_blocked" });
-        continue;
-      }
-      await AgentToolModel.assignDelegation({
-        agentId: agentId,
+      await createAgentDelegation({
+        agentId,
         targetAgentId: subAgentId,
+        userId,
+        organizationId,
       });
       results.push({ id: subAgentId, status: "success" });
     } catch (error) {
-      logger.error(
-        { err: error, subAgentId },
-        "Error assigning sub-agent delegation",
-      );
-      results.push({ id: subAgentId, status: "error" });
+      if (!(error instanceof ApiError)) {
+        logger.error(
+          { err: error, subAgentId },
+          "Error assigning sub-agent delegation",
+        );
+        results.push({ id: subAgentId, status: "error" });
+      } else if (error.statusCode === 404) {
+        results.push({ id: subAgentId, status: "not_found" });
+      } else if (error.statusCode === 400) {
+        results.push({ id: subAgentId, status: "invalid_target" });
+      } else {
+        results.push({ id: subAgentId, status: "forbidden" });
+      }
     }
   }
   return results;
@@ -487,52 +483,6 @@ export function catchError(error: unknown, action: string): CallToolResult {
 }
 
 // === Internal helpers ===
-
-async function buildAgentToolAssignmentPrefetch(params: {
-  agentId: string;
-  assignments: ToolAssignmentInput[];
-}) {
-  const { agentId, assignments } = params;
-  const uniqueToolIds = [
-    ...new Set(assignments.map((assignment) => assignment.toolId)),
-  ];
-  const tools = await ToolModel.getByIds(uniqueToolIds);
-  const toolsMap = new Map(tools.map((tool) => [tool.id, tool]));
-
-  const uniqueCatalogIds = [
-    ...new Set(
-      tools
-        .map((tool) => tool.catalogId)
-        .filter((catalogId): catalogId is string => catalogId != null),
-    ),
-  ];
-  const catalogItemsMap =
-    uniqueCatalogIds.length > 0
-      ? await InternalMcpCatalogModel.getByIds(uniqueCatalogIds)
-      : new Map();
-
-  const uniqueMcpServerIds = [
-    ...new Set(
-      assignments
-        .map((assignment) => assignment.mcpServerId)
-        .filter((id): id is string => id != null),
-    ),
-  ];
-  const mcpServersBasicMap = new Map();
-  if (uniqueMcpServerIds.length > 0) {
-    const servers = await McpServerModel.findByIdsBasic(uniqueMcpServerIds);
-    for (const server of servers) {
-      mcpServersBasicMap.set(server.id, server);
-    }
-  }
-
-  return {
-    existingAgentIds: new Set([agentId]),
-    toolsMap,
-    catalogItemsMap,
-    mcpServersBasicMap,
-  };
-}
 
 export function formatZodError(error: ZodError): string {
   return error.issues.map(formatZodIssue).join("; ");

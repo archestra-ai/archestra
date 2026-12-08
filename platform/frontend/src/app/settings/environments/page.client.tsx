@@ -19,6 +19,9 @@ export default function EnvironmentsPageClient() {
   const { data: canEdit } = useHasPermissions({
     environment: ["update"],
   });
+  const { data: canDelete } = useHasPermissions({
+    environment: ["delete"],
+  });
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -72,5 +75,10 @@ export default function EnvironmentsPageClient() {
     return () => setActionButton(null);
   }, [setActionButton, openCreate, openResourceDefaults, hasEnvironments]);
 
-  return <EnvironmentsSection canEdit={canEdit ?? false} />;
+  return (
+    <EnvironmentsSection
+      canEdit={canEdit ?? false}
+      canDelete={canDelete ?? false}
+    />
+  );
 }

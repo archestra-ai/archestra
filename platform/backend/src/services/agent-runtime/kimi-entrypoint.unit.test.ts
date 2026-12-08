@@ -1220,6 +1220,71 @@ describe("Kimi Code terminal starter", () => {
       }
     },
   );
+
+  test.each([
+    // A new session connects its MCP servers only once the task is sent;
+    // the prompt hook then holds the task until the catalog is in.
+    { record: undefined, submits: true },
+    // A resumed session connected at start and its catalog failed.
+    { record: { state: "failed" }, submits: false },
+  ])(
+    "sends the task once the input box shows (gateway record: $record.state)",
+    async ({ record, submits }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = path.join(root, "runtime");
+        const shims = path.join(root, "shims");
+        await mkdir(runtime);
+        await mkdir(shims);
+        if (record)
+          await writeFile(
+            path.join(runtime, "kimi-gateway-state.json"),
+            JSON.stringify(record),
+          );
+        await writeFile(
+          path.join(shims, "tmux"),
+          `#!/bin/sh\nprintf '%s\\n' "$*" >> "${runtime}/tmux.log"\n[ "$1" = load-buffer ] && cat > /dev/null\n[ "$1" = capture-pane ] && printf '%s\\n' '│ > '\nexit 0\n`,
+        );
+        await writeFile(path.join(shims, "kimi"), "#!/bin/sh\nsleep 2\n");
+        await chmod(path.join(shims, "tmux"), 0o755);
+        await chmod(path.join(shims, "kimi"), 0o755);
+        const result = await exec(
+          "python3",
+          [path.join(IMAGE_BIN, "archestra-kimi-tui-start"), "kimi"],
+          {
+            env: {
+              PATH: `${shims}${path.delimiter}${process.env.PATH}`,
+              TMUX_PANE: "%1",
+              ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+              ARCHESTRA_AGENT_RUNTIME_MODE: "one_shot",
+              ARCHESTRA_AGENT_RUNTIME_TASK: "Do the task",
+            },
+          },
+        ).then(
+          () => ({ code: 0 }),
+          (error) => error,
+        );
+        const calls = (
+          await readFile(path.join(runtime, "tmux.log"), "utf8").catch(() => "")
+        )
+          .split("\n")
+          .filter(Boolean);
+        expect(calls.some((call) => call.startsWith("paste-buffer"))).toBe(
+          submits,
+        );
+        if (submits) {
+          expect(result.code).toBe(0);
+        } else {
+          expect(result.code).toBe(78);
+          expect(
+            await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
+          ).toBe(GATEWAY_FAILURE);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 // =============================================================================

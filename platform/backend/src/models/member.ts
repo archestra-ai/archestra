@@ -164,7 +164,7 @@ class MemberModel {
    * The organization's longest-standing active admin other than `excludeUserId`.
    * Receives a departing member's shared resources when nobody else is named.
    * `role` can hold several comma-separated roles; better-auth's `owner` role
-   * counts as admin.
+   * counts as admin while no custom role has taken the name.
    */
   static async findLongestStandingAdmin(params: {
     organizationId: string;
@@ -181,7 +181,26 @@ class MemberModel {
           eq(members.organizationId, params.organizationId),
           ne(members.userId, params.excludeUserId),
           isNull(users.softDeleted),
-          sql`string_to_array(${members.role}, ',') && ARRAY[${ADMIN_ROLE_NAME}, ${OWNER_ROLE_NAME}]::text[]`,
+          or(
+            sql`${ADMIN_ROLE_NAME} = ANY(string_to_array(${members.role}, ','))`,
+            and(
+              sql`${OWNER_ROLE_NAME} = ANY(string_to_array(${members.role}, ','))`,
+              notExists(
+                db
+                  .select({ id: schema.organizationRolesTable.id })
+                  .from(schema.organizationRolesTable)
+                  .where(
+                    and(
+                      eq(
+                        schema.organizationRolesTable.organizationId,
+                        params.organizationId,
+                      ),
+                      eq(schema.organizationRolesTable.role, OWNER_ROLE_NAME),
+                    ),
+                  ),
+              ),
+            ),
+          ),
         ),
       )
       .orderBy(members.createdAt, members.id)

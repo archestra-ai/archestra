@@ -82,6 +82,53 @@ test("credential tools create, list, update, and delete definitions without expo
   expect(after.isError).toBe(true);
 });
 
+test("a member without credential:create adds a credential just for them, but not an organization one, as on the route", async ({
+  makeAgent,
+  makeMember,
+  makeOrganization,
+  makeUser,
+  seedAndAssignArchestraTools,
+}) => {
+  const organization = await makeOrganization();
+  const user = await makeUser();
+  await makeMember(user.id, organization.id, { role: "member" });
+  const agent = await makeAgent({
+    organizationId: organization.id,
+    authorId: user.id,
+  });
+  await seedAndAssignArchestraTools(agent.id);
+  const context: ArchestraContext = {
+    agent: { id: agent.id, name: agent.name },
+    agentId: agent.id,
+    organizationId: organization.id,
+    userId: user.id,
+  };
+  const create = (args: Record<string, unknown>) =>
+    executeArchestraTool(
+      getArchestraToolFullName("create_runtime_credential"),
+      { kind: "secret", ...args },
+      context,
+    );
+
+  const personal = await create({
+    key: "my-token",
+    name: "My token",
+    allowPersonal: true,
+    allowOrganization: false,
+  });
+  const shared = await create({
+    key: "team-token",
+    name: "Team token",
+    allowPersonal: false,
+    allowOrganization: true,
+  });
+
+  expect(personal.isError, JSON.stringify(personal.content)).toBeFalsy();
+  expect(personal.structuredContent).toMatchObject({ name: "My token" });
+  expect(shared.isError).toBe(true);
+  expect(JSON.stringify(shared.content)).toContain("credential:create");
+});
+
 test("request_battery_credentials resolves each battery's setup for the card", async ({
   makeMember,
   makeOrganization,

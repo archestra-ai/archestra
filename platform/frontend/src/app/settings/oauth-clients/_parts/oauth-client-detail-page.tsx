@@ -137,6 +137,7 @@ export function OAuthClientDetailPage({
       backLink: (
         <PageBackLink href={LIST_HREF}>Back to OAuth clients</PageBackLink>
       ),
+      breadcrumb: client ? [{ label: client.name }] : undefined,
       tabs: hasFederationTab
         ? DETAIL_TABS.map((tab) => ({
             label: tab.label,

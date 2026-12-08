@@ -709,6 +709,28 @@ export const SHOTS: Shot[] = [
     prepare: showGuardrailsEnforced,
   },
   {
+    asset: "automated_screenshots/agents-guardrails-clients_supported-clients",
+    route: () => "/connection",
+    viewport: { width: 1440, height: 670 },
+    prepare: async (page) => {
+      const response = await page.request.put("/api/guardrails-deployment", {
+        data: { enabled: true },
+        headers: { Origin: new URL(page.url()).origin },
+      });
+      expect(response.ok()).toBe(true);
+      expect(await response.json()).toMatchObject({
+        enabled: true,
+        active: true,
+      });
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Pick your agent", exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText("Enforced", { exact: true })).toBeVisible();
+      await page.waitForLoadState("networkidle");
+    },
+  },
+  {
     asset: "automated_screenshots/platform-openappa_batteries",
     route: () => "/openappa/batteries",
   },

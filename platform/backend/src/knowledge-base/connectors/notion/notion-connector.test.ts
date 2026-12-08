@@ -660,9 +660,8 @@ describe("NotionConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
-      expect(batches[0].hasMore).toBe(true); // more databases to go
-      expect(batches[1].hasMore).toBe(false); // last database done
+      // One batch per database, then the batch that closes the pass.
+      expect(batches.map((b) => b.hasMore)).toEqual([true, true, false]);
       expect(batches[0].documents[0].id).toBe("page-a");
       expect(batches[1].documents[0].id).toBe("page-b");
 
@@ -670,6 +669,58 @@ describe("NotionConnector", () => {
       const thirdUrl = (fetchMock.mock.calls[2] as unknown[])[0] as string;
       expect(firstUrl).toContain("/databases/db-1/query");
       expect(thirdUrl).toContain("/databases/db-2/query");
+    });
+
+    it("a continuation does not skip a database the interrupted run had not reached", async () => {
+      const connector = new NotionConnector();
+      const fetchMock = vi.spyOn(
+        connector as unknown as {
+          fetchWithRetry: (...args: unknown[]) => unknown;
+        },
+        "fetchWithRetry",
+      );
+      fetchMock.mockResolvedValueOnce(
+        makeDatabaseQueryResponse([
+          makePage("page-a", "DB A Page", {
+            lastEditedTime: "2026-06-01T00:00:00.000Z",
+          }),
+        ]),
+      );
+      fetchMock.mockResolvedValueOnce(makeBlocksResponse(["Content A"]));
+
+      // Run 1 stops after db-1's batch (time budget or crash).
+      const first = connector.sync({
+        config: { databaseIds: ["db-1", "db-2"] },
+        credentials,
+        checkpoint: {
+          type: "notion",
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+      const db1Batch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(db1Batch.hasMore).toBe(true);
+
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(makeDatabaseQueryResponse([]));
+      for await (const _ of connector.sync({
+        config: { databaseIds: ["db-1", "db-2"] },
+        credentials,
+        checkpoint: db1Batch.checkpoint,
+      })) {
+        // drain
+      }
+
+      const db2Query = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes("/databases/db-2/query"),
+      );
+      const body = JSON.parse(
+        String((db2Query?.[1] as { body?: string } | undefined)?.body),
+      );
+      // db-2 is still read from the committed cursor, not from db-1's newest page.
+      expect(
+        new Date(body.filter.last_edited_time.after).getTime(),
+      ).toBeLessThanOrEqual(new Date("2026-01-01T00:00:00.000Z").getTime());
     });
 
     it("paginates within a database using cursor", async () => {
@@ -703,7 +754,8 @@ describe("NotionConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // Two pages, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents[0].id).toBe("page-1");
       expect(batches[1].documents[0].id).toBe("page-2");
 
@@ -767,7 +819,8 @@ describe("NotionConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The pages, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].title).toBe("Page AAA");
       expect(batches[0].documents[0].content).toContain("Content AAA");

@@ -8,6 +8,9 @@ import AgentModel from "@/models/agent";
 import { beforeEach, describe, expect, test } from "@/test";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
+
 describe("built-in tool argument logging", () => {
   let context: ArchestraContext;
   let stdout: string[];

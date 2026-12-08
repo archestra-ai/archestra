@@ -234,6 +234,12 @@ if [ "${ARCHESTRA_CODE_RUNTIME_ENABLED:-}" = "true" ]; then
       ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX
   fi
 
+fi
+
+# Pod sandboxes are plain pods the backend creates through the kubeconfig
+# above: no engine to reach, so no Dagger CLI.
+if [ "${ARCHESTRA_CODE_RUNTIME_ENABLED:-}" = "true" ] && \
+   [ "${ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES:-}" != "true" ]; then
   # the Dagger SDK shells out to the `dagger` CLI to open engine sessions
   # even when the runner host is set. prod bakes the binary into the image
   # (see ../Dockerfile), so for local dev we mirror that by bootstrapping one

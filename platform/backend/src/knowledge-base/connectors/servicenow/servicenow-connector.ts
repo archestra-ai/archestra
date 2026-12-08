@@ -13,13 +13,13 @@ import type {
 } from "@/types";
 import { ServiceNowConfigSchema } from "@/types";
 import { stripHtmlTags } from "@/utils/strip-html";
-import {
-  BaseConnector,
-  buildCheckpoint,
-  extractErrorMessage,
-} from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
+import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const DEFAULT_BATCH_SIZE = 50;
+/** Records re-read at the start of each page; see readOverlappingPages. */
+const PAGE_OVERLAP = 10;
 const DEFAULT_INITIAL_SYNC_MONTHS = 6;
 
 export class ServiceNowConnector extends BaseConnector {
@@ -187,32 +187,65 @@ export class ServiceNowConnector extends BaseConnector {
       "Starting sync",
     );
 
-    for (let entityIdx = 0; entityIdx < entities.length; entityIdx++) {
-      const entity = entities[entityIdx];
-      const isLastEntity = entityIdx === entities.length - 1;
-      const query = buildQuery({
-        config: parsed,
-        checkpoint,
-        startTime: params.startTime,
-        useStatesAndGroups: entity.useStatesAndGroups,
-        extraQuery: entity.extraQuery,
-      });
+    // Each table is its own listing under one cursor, which moves only once
+    // every table is ingested; see runGroupedPass. A table lists ascending by
+    // sys_updated_on, so a resumed pass continues it from its last record.
+    yield* runGroupedPass({
+      type: "servicenow",
+      checkpoint,
+      groups: entities.map((entity) => ({ key: entity.table, entity })),
+      syncGroup: ({ entity }, { updatedAfter }) =>
+        this.syncTable({
+          config: parsed,
+          entity,
+          updatedAfter,
+          startTime: params.startTime,
+          batchSize,
+          headers,
+        }),
+      flush: () => ({
+        failures: this.flushFailures(),
+        skipped: this.flushSkipped(),
+      }),
+    });
+  }
 
-      let offset = entityIdx === 0 ? (checkpoint.lastOffset ?? 0) : 0;
-      let pageHasMore = true;
-      let batchIndex = 0;
+  /** One table's records updated after the lower bound, oldest first. */
+  private async *syncTable(params: {
+    config: ServiceNowConfig;
+    entity: EntityDef;
+    updatedAfter: string | undefined;
+    startTime: Date | undefined;
+    batchSize: number;
+    headers: HeadersInit;
+  }): AsyncGenerator<GroupedPassBatch> {
+    const { config, entity, batchSize, headers } = params;
+    const query = buildQuery({
+      config,
+      checkpoint: { type: "servicenow", lastSyncedAt: params.updatedAfter },
+      startTime: params.startTime,
+      useStatesAndGroups: entity.useStatesAndGroups,
+      extraQuery: entity.extraQuery,
+    });
 
-      while (pageHasMore) {
+    let batchIndex = 0;
+
+    // A record edited while the table is paged moves to the end of the
+    // listing, shifting the rest left; readOverlappingPages keeps that shift
+    // from skipping one. The edited record is read again at the end.
+    const pages = readOverlappingPages({
+      overlap: Math.min(PAGE_OVERLAP, Math.floor(batchSize / 2)),
+      keyOf: (record: ServiceNowRecord) =>
+        `${record.sys_id?.value}@${record.sys_updated_on?.value ?? ""}`,
+      fetchPage: async (offset) => {
         await this.rateLimit();
-
+        this.log.debug(
+          { table: entity.table, batchIndex, offset },
+          "Fetching batch",
+        );
         try {
-          this.log.debug(
-            { table: entity.table, batchIndex, offset },
-            "Fetching batch",
-          );
-
           const url = this.joinUrl(
-            parsed.instanceUrl,
+            config.instanceUrl,
             `/api/now/table/${entity.table}?sysparm_query=${encodeURIComponent(query)}&sysparm_fields=${entity.fields}&sysparm_limit=${batchSize}&sysparm_offset=${offset}&sysparm_display_value=all`,
           );
 
@@ -229,46 +262,7 @@ export class ServiceNowConnector extends BaseConnector {
             result: ServiceNowRecord[];
           };
           const records = data.result ?? [];
-          const documents: ConnectorDocument[] = [];
-
-          for (const record of records) {
-            documents.push(
-              recordToDocument(record, parsed.instanceUrl, entity.table),
-            );
-          }
-
-          offset += records.length;
-          pageHasMore = records.length >= batchSize;
-
-          const lastRecord = records[records.length - 1];
-          const lastUpdatedAt = lastRecord?.sys_updated_on?.value;
-          const hasMore = pageHasMore || !isLastEntity;
-
-          this.log.debug(
-            {
-              table: entity.table,
-              batchIndex,
-              recordCount: records.length,
-              documentCount: documents.length,
-              hasMore,
-            },
-            "Batch fetched",
-          );
-
-          batchIndex++;
-          yield {
-            documents,
-            failures: this.flushFailures(),
-            checkpoint: buildCheckpoint({
-              type: "servicenow",
-              itemUpdatedAt: lastUpdatedAt,
-              previousLastSyncedAt: checkpoint.lastSyncedAt,
-              extra: {
-                lastOffset: hasMore ? offset : undefined,
-              },
-            }),
-            hasMore,
-          };
+          return { items: records, hasMore: records.length >= batchSize };
         } catch (error) {
           this.log.error(
             {
@@ -280,7 +274,33 @@ export class ServiceNowConnector extends BaseConnector {
           );
           throw error;
         }
-      }
+      },
+    });
+
+    for await (const { page, fresh, hasMore } of pages) {
+      const documents: ConnectorDocument[] = fresh.map((record) =>
+        recordToDocument(record, config.instanceUrl, entity.table),
+      );
+
+      this.log.debug(
+        {
+          table: entity.table,
+          batchIndex,
+          recordCount: page.length,
+          documentCount: documents.length,
+          hasMore,
+        },
+        "Batch fetched",
+      );
+
+      batchIndex++;
+      yield {
+        documents,
+        failures: this.flushFailures(),
+        lastItemUpdatedAt: parseServiceNowDate(
+          page.at(-1)?.sys_updated_on?.value,
+        ),
+      };
     }
   }
 
@@ -1660,11 +1680,20 @@ function buildQuery(params: {
     syncFrom = cutoff.toISOString();
   }
   const snDate = formatServiceNowDate(syncFrom);
-  clauses.push(`sys_created_on>${snDate}`);
+  // Updated, not created: an edit to an older record must re-sync it.
+  clauses.push(`sys_updated_on>${snDate}`);
 
-  clauses.push("ORDERBYsys_created_on");
+  clauses.push("ORDERBYsys_updated_on");
+  clauses.push("ORDERBYsys_id");
 
   return clauses.join("^");
+}
+
+/** ServiceNow's `YYYY-MM-DD HH:mm:ss` field value (UTC) as an ISO string. */
+function parseServiceNowDate(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const parsed = new Date(`${value.replace(" ", "T")}Z`);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
 
 function formatServiceNowDate(isoDate: string): string {

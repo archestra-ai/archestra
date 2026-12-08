@@ -13,14 +13,12 @@ import {
 } from "@/auth";
 import { dropHiddenTools } from "@/auth/permission-gated";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
-import db, { type Transaction } from "@/database";
+import db from "@/database";
 import {
   AgentModel,
   AgentTeamModel,
   AgentToolModel,
   AgentVersionModel,
-  InternalMcpCatalogModel,
-  McpServerModel,
   ToolModel,
 } from "@/models";
 import { createAgentDelegation } from "@/services/agent-delegation";
@@ -29,9 +27,14 @@ import {
   type ToolAssignmentError,
   validateAssignment,
 } from "@/services/agent-tool-assignment";
+import {
+  assertCanModifyAgents,
+  bulkAssignTools,
+  inferEnterpriseManagedCredentialMode,
+  prepareToolAssignments,
+  writeToolAssignments,
+} from "@/services/agent-tool-bulk-assignment";
 import { filterToolsByCallerCatalogAccess } from "@/services/caller-catalog-access";
-import type { PrefetchedMcpServer } from "@/services/mcp-server-assignability";
-import type { InternalMcpCatalog, Tool, ToolOwnerContext } from "@/types";
 import {
   AgentToolAssignmentBodySchema,
   AgentToolFilterSchema,
@@ -236,42 +239,18 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { assignments } = request.body;
-
-      const { existingAgentIds, ownerContextsByAgentId } =
-        await assertCanModifyAgents({
-          request,
-          agentIds: [...new Set(assignments.map((a) => a.agentId))],
-        });
-
-      const { validated, failed } = await prepareToolAssignments({
-        assignments,
-        existingAgentIds,
-        ownerContextsByAgentId,
-      });
-      const { succeeded, duplicates } = await writeToolAssignments({
-        validated,
+      const result = await bulkAssignTools({
+        assignments: request.body.assignments,
+        userId: request.user.id,
         organizationId: request.organizationId,
       });
-
       // Clear chat MCP client cache for all affected agents
-      const affectedAgentIds = new Set([
-        ...succeeded.map((s) => s.agentId),
-        ...duplicates.map((d) => d.agentId),
-      ]);
-      for (const agentId of affectedAgentIds) {
+      for (const agentId of new Set(
+        [...result.succeeded, ...result.duplicates].map((s) => s.agentId),
+      )) {
         clearChatMcpClient(agentId);
       }
-
-      // Fork a config version once per agent whose tool surface actually
-      // changed. This bulk path uses AgentToolModel directly (not the
-      // assignToolToAgent service), so it forks here rather than inheriting the
-      // service's fork; duplicates changed nothing and are skipped.
-      await AgentVersionModel.forkAgentsBestEffort(
-        succeeded.map((s) => s.agentId),
-      );
-
-      return reply.send({ succeeded, failed, duplicates });
+      return reply.send(result);
     },
   );
 
@@ -333,7 +312,8 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const { existingAgentIds, ownerContextsByAgentId } =
         await assertCanModifyAgents({
-          request,
+          userId: request.user.id,
+          organizationId: request.organizationId,
           agentIds: [
             ...new Set([
               ...assignments.map((a) => a.agentId),
@@ -504,7 +484,7 @@ const agentToolRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async ({ params: { agentId, toolId }, user, organizationId }, reply) => {
       // Check agent-type-specific modify permission based on scope
       const agent = await AgentModel.findById(agentId);
-      if (!agent) {
+      if (!agent || agent.organizationId !== organizationId) {
         throw new ApiError(404, "Agent tool not found");
       }
       const checker = await getAgentTypePermissionChecker({
@@ -1061,31 +1041,6 @@ export async function getAgentDelegationsForUser(params: {
   return AgentToolModel.getDelegationTargets(agentId, userId, admin);
 }
 
-function normalizeBulkAssignmentCredentialResolutionMode(params: {
-  assignment: z.infer<typeof BulkAgentToolAssignmentSchema>;
-  toolsMap: Map<string, Tool>;
-  catalogItemsMap: Map<string, InternalMcpCatalog>;
-}): z.infer<typeof BulkAgentToolAssignmentSchema> {
-  const { assignment, toolsMap, catalogItemsMap } = params;
-  if (assignment.credentialResolutionMode || !assignment.resolveAtCallTime) {
-    return assignment;
-  }
-
-  const tool = toolsMap.get(assignment.toolId);
-  const catalogItem = tool?.catalogId
-    ? catalogItemsMap.get(tool.catalogId)
-    : null;
-
-  if (!catalogItem?.enterpriseManagedConfig) {
-    return assignment;
-  }
-
-  return {
-    ...assignment,
-    credentialResolutionMode: "enterprise_managed",
-  };
-}
-
 /**
  * Per-agent assignment snapshot for the bulk-update audit record, used for both
  * the before and after side.
@@ -1117,210 +1072,4 @@ async function buildBulkToolUpdateAuditSnapshot(
       ]),
     ),
   };
-}
-
-/**
- * Resolve the agents a bulk body names, dropping any the caller may not modify,
- * and return the ids that survived.
- *
- * The organization is a tenant fence, and it is load-bearing: agent ids arrive
- * straight from the request body, and the scope checks below cannot catch a
- * foreign-org agent on their own, because `requireAgentModifyPermission`
- * short-circuits for an admin and "admin" means admin of the CALLER's org.
- * Fencing here drops foreign agents from the map, so they become
- * indistinguishable from ids that do not exist.
- */
-async function assertCanModifyAgents(params: {
-  request: { user: { id: string }; organizationId: string };
-  agentIds: string[];
-}): Promise<{
-  existingAgentIds: Set<string>;
-  /**
-   * The same rows, reshaped for assignment validation. Returned rather than
-   * re-derived because the permission check already read every field
-   * `ToolOwnerContext` needs; without this, validating a statically-bound
-   * assignment re-reads its agent — once per assignment, not once per agent.
-   */
-  ownerContextsByAgentId: Map<string, ToolOwnerContext>;
-}> {
-  const { request, agentIds } = params;
-
-  const [agentsForPermCheck, checker] = await Promise.all([
-    AgentModel.findByIdsForPermissionCheck(agentIds, request.organizationId),
-    getAgentTypePermissionChecker({
-      userId: request.user.id,
-      organizationId: request.organizationId,
-    }),
-  ]);
-
-  for (const [agentId, agent] of agentsForPermCheck) {
-    checker.require(agent.agentType, { action: "update", scope: agentId });
-    requireAgentModifyPermission({
-      agentId,
-      action: "update",
-      checker,
-      agentType: agent.agentType,
-    });
-  }
-
-  return {
-    existingAgentIds: new Set(agentsForPermCheck.keys()),
-    ownerContextsByAgentId: new Map(
-      [...agentsForPermCheck].map(([agentId, agent]) => [
-        agentId,
-        {
-          // The caller's org is the right value here only because the lookup
-          // above was fenced on it — every row in the map is in this tenant.
-          organizationId: request.organizationId,
-          scope: agent.scope,
-          authorId: agent.authorId,
-          teamIds: agent.teamIds,
-        },
-      ]),
-    ),
-  };
-}
-
-/**
- * Batch-load everything assignment validation needs and split the request into
- * assignments that may be written and those that cannot.
- *
- * Performs no writes, and reads nothing from `agent_tools` — only agents,
- * tools, catalogs, and MCP servers. That is what lets the bulk-update route run
- * this before it deletes anything: the verdict cannot change based on whether
- * the removals in the same request have been applied yet.
- */
-async function prepareToolAssignments(params: {
-  assignments: z.infer<typeof BulkAgentToolAssignmentSchema>[];
-  existingAgentIds: Set<string>;
-  ownerContextsByAgentId: Map<string, ToolOwnerContext>;
-}): Promise<{
-  validated: z.infer<typeof BulkAgentToolAssignmentSchema>[];
-  failed: { agentId: string; toolId: string; error: string }[];
-}> {
-  const { assignments, existingAgentIds, ownerContextsByAgentId } = params;
-
-  const uniqueToolIds = [...new Set(assignments.map((a) => a.toolId))];
-  const tools = await ToolModel.getByIds(uniqueToolIds);
-  const toolsMap = new Map(tools.map((tool) => [tool.id, tool]));
-
-  const uniqueCatalogIds = [
-    ...new Set(
-      tools.filter((t) => t.catalogId).map((t) => t.catalogId as string),
-    ),
-  ];
-  const catalogItemsMap =
-    uniqueCatalogIds.length > 0
-      ? await InternalMcpCatalogModel.getByIds(uniqueCatalogIds)
-      : new Map<string, InternalMcpCatalog>();
-
-  const uniqueMcpServerIds = [
-    ...new Set(
-      assignments
-        .map((a) => a.mcpServerId)
-        .filter((id): id is string => id != null),
-    ),
-  ];
-  const mcpServersBasicMap = new Map<string, PrefetchedMcpServer>();
-  if (uniqueMcpServerIds.length > 0) {
-    const servers = await McpServerModel.findByIdsBasic(uniqueMcpServerIds);
-    for (const s of servers) {
-      mcpServersBasicMap.set(s.id, s);
-    }
-  }
-
-  const preFetchedData = {
-    existingAgentIds,
-    ownerContextsByAgentId,
-    toolsMap,
-    catalogItemsMap,
-    mcpServersBasicMap,
-  };
-
-  const validated: typeof assignments = [];
-  const failed: { agentId: string; toolId: string; error: string }[] = [];
-
-  for (const assignment of assignments) {
-    const normalizedAssignment =
-      normalizeBulkAssignmentCredentialResolutionMode({
-        assignment,
-        toolsMap,
-        catalogItemsMap,
-      });
-    const validationError = await validateAssignment({
-      agentId: normalizedAssignment.agentId,
-      toolId: normalizedAssignment.toolId,
-      mcpServerId: normalizedAssignment.mcpServerId,
-      preFetchedData,
-      resolveAtCallTime: normalizedAssignment.resolveAtCallTime,
-      credentialResolutionMode: normalizedAssignment.credentialResolutionMode,
-    });
-    if (validationError) {
-      failed.push({
-        agentId: assignment.agentId,
-        toolId: assignment.toolId,
-        error: validationError.error.message,
-      });
-    } else {
-      validated.push(normalizedAssignment);
-    }
-  }
-
-  return { validated, failed };
-}
-
-/**
- * Write validated assignments, splitting the model's per-row status into the
- * two buckets the API reports: anything that changed a row is `succeeded`,
- * anything that already matched is `duplicates` (which changed nothing and so
- * must not trigger a config-version fork).
- */
-async function writeToolAssignments(params: {
-  validated: z.infer<typeof BulkAgentToolAssignmentSchema>[];
-  organizationId: string;
-  tx?: Transaction;
-}): Promise<{
-  succeeded: { agentId: string; toolId: string }[];
-  duplicates: { agentId: string; toolId: string }[];
-}> {
-  const bulkResults = await AgentToolModel.bulkCreateOrUpdateCredentials(
-    params.validated,
-    params.organizationId,
-    params.tx,
-  );
-
-  const succeeded: { agentId: string; toolId: string }[] = [];
-  const duplicates: { agentId: string; toolId: string }[] = [];
-
-  for (const result of bulkResults) {
-    if (result.status === "created" || result.status === "updated") {
-      succeeded.push({ agentId: result.agentId, toolId: result.toolId });
-    } else {
-      duplicates.push({ agentId: result.agentId, toolId: result.toolId });
-    }
-  }
-
-  return { succeeded, duplicates };
-}
-
-async function inferEnterpriseManagedCredentialMode(params: {
-  toolId: string;
-  resolveAtCallTime?: boolean;
-}): Promise<"enterprise_managed" | undefined> {
-  if (!params.resolveAtCallTime) {
-    return undefined;
-  }
-
-  const tool = await ToolModel.findById(params.toolId);
-  if (!tool?.catalogId) {
-    return undefined;
-  }
-
-  const catalogItem = await InternalMcpCatalogModel.findById(tool.catalogId, {
-    expandSecrets: false,
-  });
-
-  return catalogItem?.enterpriseManagedConfig
-    ? ("enterprise_managed" as const)
-    : undefined;
 }

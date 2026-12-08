@@ -1,6 +1,6 @@
 ---
 name: archestra-dev-backend
-description: Use when adding or changing Archestra backend routes, models, services, API request/response schemas, endpoint permissions, or OpenAPI/codegen for the generated API client.
+description: Use when adding or changing Archestra backend routes, models, services, API request/response schemas, endpoint permissions, built-in archestra__* MCP tools and their parity with the REST API, or OpenAPI/codegen for the generated API client.
 ---
 
 # Archestra Backend Development
@@ -12,7 +12,7 @@ Use this skill before changing files under `platform/backend/` (except unit test
 1. Add a `RouteId` entry in `platform/shared/routes.ts` and set it as the route schema's `operationId`.
 2. Add the route handler (see Route layout and Route conventions below).
 3. Add the endpoint to `requiredEndpointPermissionsMap` in `platform/shared/access-control.ts` (see The 403 footgun).
-4. Check the MCP-tool mirror (see below).
+4. Add or update the mirrored `archestra__*` tool, with the same authorization (see MCP-tool mirror).
 5. Run codegen, then validation (see Codegen and Validation).
 
 ## Route layout
@@ -55,8 +55,37 @@ call services, and use joins rather than calling other models.
 
 ## MCP-tool mirror
 
-- When an endpoint's request/response schema changes, check for a mirrored `archestra__*` tool in `backend/src/archestra-mcp-server/` and update its `inputSchema` and handler in sync.
-- New tools need a `TOOL_PERMISSIONS` entry in `backend/src/archestra-mcp-server/rbac.ts` — that one IS compile-enforced (`Record<ArchestraToolShortName, ...>`).
+An agent manages a deployment through the built-in `archestra__*` tools in `backend/src/archestra-mcp-server/`, so the tools must be able to do what the REST API does, under the same rules. Treat the tool as part of the endpoint, not as a follow-up.
+
+**Parity: every endpoint change includes its tool.**
+
+- Adding an endpoint: add a tool for it in the same change, in the module for its domain (`teams.ts`, `limits.ts`, `resource-permissions.ts`, ...). Leave one out only for a reason on this list, and say which in the PR:
+  - it returns or accepts a secret value (a token, an API key, a client secret): ask before exposing it, since a tool result lands in a model's context and a transcript;
+  - it serves a browser flow (OAuth redirects, uploads, streaming, onboarding) or a machine caller (webhooks, callbacks, SCIM, proxy routes);
+  - it exists only for the UI (option lists, counts, page-specific aggregates) and a tool already returns the same data.
+- Changing an endpoint's request or response schema, or its authorization: find the mirrored tool and change its `schema`, `outputSchema`, handler and description with it.
+- Removing an endpoint: remove its tool.
+
+**Authorization: one decision, made in one place.**
+
+- The tool's `TOOL_PERMISSIONS` entry in `rbac.ts` is the endpoint's `requiredEndpointPermissionsMap` entry: the same resource and action, and `null` where the route has `{}`. The map is compile-enforced (`Record<ArchestraToolShortName, ...>`); the equality is not, so check it.
+- Checks the route makes beyond its permission (grants on the object, ownership, a no-escalation rule, an enterprise gate, a lockout guard) belong in a service function. The route and the tool both call it with the caller's `userId` and `organizationId`. Never write the check a second time in the tool: the copies drift, and the tool becomes a way around the route.
+- When the route still has that logic inline, move it into a service first, then call the service from both. `resource-permissions.ts` (tools) and `routes/resource-permission/` over `services/resource-permissions.ts` are the shape to copy.
+- A tool needs a principal: return an error when the context has no `userId`, unless the route itself serves credentials without a user.
+
+**Same contract, same trail.**
+
+- Reuse the route's Zod schemas for the tool's `schema` and `outputSchema` instead of restating them, and add `.describe()` text an agent can act on.
+- Turn an `ApiError` from the service into `errorResult(error.message)`, so the agent reads the same reason the API returns.
+- A mutating tool is audited like its route: add a `TOOL_AUDIT_SPECS` entry in `audit.ts` with the route's `resourceType`, action and `fetchById` from `AUDITABLE_ROUTES`. The MCP surface bypasses the HTTP audit hook, so without the entry the change leaves no row.
+- Test the tool through `executeArchestraTool`: the allowed path, each refusal the route has, and the audit row.
+
+**Registration.**
+
+- Short name constant, `ARCHESTRA_TOOL_SHORT_NAMES` and `ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME` in `shared/archestra-mcp-server.ts`; the module's `toolEntries` and `tools` in `archestra-mcp-server/index.ts`.
+- Every tool is listed in `backend/src/test/tool-route-twins.ts`: in `TOOL_ROUTE_TWINS` with the `RouteId`s it mirrors, or in `TOOL_ONLY` with the reason it has no route. `route-twins.test.ts` fails on an unlisted tool, on a tool whose permission disagrees with its route, and on a mutating tool with neither an audit spec nor a reason in `UNAUDITED_MUTATING_TOOLS`.
+- Every tool is named by a rule in the Archestra guardrails battery, `marketplace/batteries/archestra/appa.toml` in `archestra-ai/OpenAPPA`: a read is labelled `delta = { audience = ["internal"] }`, a write `requires = { trust = "trusted" }`. Add the rule there first, then move the `rev` pins in `archestra-rs/openappa-rs/Cargo.toml` to it; `openappa/archestra-tool-rules.test.ts` fails on a tool no rule names.
+- A new group also needs an entry in `ARCHESTRA_TOOL_GROUPS`, and in `docsGroupOrder` and the page map of `standalone-scripts/codegen-archestra-mcp-server-docs.ts`. A tool whose real rule is finer than its `TOOL_PERMISSIONS` entry gets a `toolAccessNotes` line there.
 - Adding a built-in tool or changing its name, description, or `inputSchema` stales its `search_tools` ranking text in `backend/src/archestra-mcp-server/search-texts.generated.json`. Nothing in CI catches it, so refresh the entry in the same change. From `platform/`, run `pnpm --dir backend codegen:tool-search-texts --list-stale <defs.json>`. It writes only the stale definitions, each with its hash. Write a `{ shortName: { definitionHash, searchText } }` file for them that follows `TOOL_SEARCH_TEXT_SYSTEM_PROMPT` in `search-text.ts`, then run `... --apply <texts.json>`. It refuses an entry whose definition changed since it was listed. With `ANTHROPIC_API_KEY` set, running it with no flags generates the texts instead. Config loading needs some `DATABASE_URL`, but the script never connects.
 
 ## Codegen

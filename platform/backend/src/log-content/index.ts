@@ -114,8 +114,9 @@ export function withoutToolCallMedia(
  * What a Logs page needs to show a tool call's status and identity: whether
  * it failed, Archestra's category for the failure, and whose credential it ran
  * as. Error messages are left out because they routinely quote the arguments.
+ * The log archive keeps the same outcome on the rows it moves.
  */
-function toolResultOutcome(
+export function toolResultOutcome(
   result: unknown,
 ): Omit<LogContentNotStored, "__redacted"> {
   if (typeof result !== "object" || result === null) return {};

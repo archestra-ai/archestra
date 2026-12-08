@@ -3,10 +3,7 @@
 import type { CostExportSchedule } from "@archestra/shared";
 import { AlertTriangle, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
-import {
-  BlobProviderLogo,
-  blobProviderLocation,
-} from "@/components/blob-provider-logo";
+import { BlobProviderSelect } from "@/components/blob-provider-select";
 import { FormDialog } from "@/components/form-dialog";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
@@ -24,7 +21,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { CostExport } from "@/lib/cost-export.query";
@@ -134,41 +130,17 @@ export function CostExportDialog({
                 </PermissionButton>
               </div>
             ) : (
-              <SearchableSelect
+              <BlobProviderSelect
                 id={`${id}-provider`}
                 ariaLabel="Destination"
                 className="w-full"
-                showSearch={providers.length > 6}
+                providers={providers}
                 disabled={form.providersLoading}
                 placeholder={
                   form.providersLoading ? "Loading…" : "Pick a blob provider"
                 }
                 value={values.blobProviderId}
                 onValueChange={(value) => set({ blobProviderId: value })}
-                items={providers.map((p) => {
-                  const location = blobProviderLocation(p).uri;
-                  return {
-                    value: p.id,
-                    label: p.name,
-                    content: (
-                      <span className="flex min-w-0 items-center gap-2">
-                        <BlobProviderLogo type={p.type} />
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate">{p.name}</span>
-                          <span className="truncate font-mono text-xs text-muted-foreground">
-                            {location}
-                          </span>
-                        </span>
-                      </span>
-                    ),
-                    selectedContent: (
-                      <span className="flex min-w-0 items-center gap-2">
-                        <BlobProviderLogo type={p.type} />
-                        <span className="truncate">{p.name}</span>
-                      </span>
-                    ),
-                  };
-                })}
               />
             )}
           </Field>

@@ -17,11 +17,12 @@ is not there to remove, with an error this script reads as done, so a run
 that repeats the last one changes nothing.
 
 `select` prints the pull requests to update as JSON, with `gh` and the job's
-own token. `react` reads that JSON and calls Slack as the Kesha Great Success
+own token, for each repository Issue Fixer works in (REPOSITORIES; both are
+public, so the job's token reads them). `react` reads that JSON and calls Slack as the Kesha Great Success
 app. Only a pull request's number, state and timestamp ever reach Slack: its
 title and text are never read past the one comment.
 
-Environment: GITHUB_REPOSITORY, GH_TOKEN (select); SLACK_BOT_TOKEN,
+Environment: GH_TOKEN (select); SLACK_BOT_TOKEN,
 SLACK_CHANNEL, PULL_REQUESTS (react).
 """
 
@@ -34,6 +35,9 @@ import sys
 import urllib.parse
 import urllib.request
 
+# The repositories whose issues Issue Triage and Issue Fixer take
+# (archestra-ai/infra, archestra/agents.tf, local.issue_triage).
+REPOSITORIES = ["archestra-ai/archestra", "archestra-ai/OpenAPPA"]
 # The GitHub App whose installation token Issue Fixer pushes and opens with.
 AUTHOR = "archestra-lobster-env[bot]"
 BRANCH = re.compile(r"automation/issue-fixer/[1-9][0-9]{0,8}")
@@ -75,6 +79,25 @@ def select(pulls, repository, now):
     return selected
 
 
+def select_all(list_pulls, now):
+    """select() over every repository, each pull request tagged with its repository."""
+    return [
+        {"repository": repository, **pull}
+        for repository in REPOSITORIES
+        for pull in select(list_pulls(repository), repository, now)
+    ]
+
+
+def list_pulls(repository):
+    listed = subprocess.run(
+        ["gh", "api", f"repos/{repository}/pulls?state=all&sort=updated&direction=desc&per_page=100"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return json.loads(listed)
+
+
 def slack(method, token, **fields):
     request = urllib.request.Request(
         SLACK + method,
@@ -100,13 +123,7 @@ def react(pulls, token, channel, call=slack):
 
 def main(argv, env):
     if argv[1:] == ["select"]:
-        listed = subprocess.run(
-            ["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/pulls?state=all&sort=updated&direction=desc&per_page=100"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-        print(json.dumps(select(json.loads(listed), env["GITHUB_REPOSITORY"], datetime.now(timezone.utc))))
+        print(json.dumps(select_all(list_pulls, datetime.now(timezone.utc))))
     elif argv[1:] == ["react"]:
         pulls = json.loads(env.get("PULL_REQUESTS") or "[]")
         for pull in pulls:
@@ -118,7 +135,7 @@ def main(argv, env):
             raise Failure("Set the ISSUE_FIXER_SLACK_CHANNEL_ID repository variable to the #approvals channel ID.")
         errors = react(pulls, env["SLACK_BOT_TOKEN"], env["SLACK_CHANNEL"])
         for pull in pulls:
-            print(f"#{pull['number']}: {pull['state']}")
+            print(f"{pull.get('repository', '')}#{pull['number']}: {pull['state']}")
         if errors:
             raise Failure("; ".join(errors))
     else:

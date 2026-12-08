@@ -119,7 +119,7 @@ test("compare stored requests with full snapshots and compression", async ({
           }),
         ),
       );
-      const warm = await InteractionDeltaManager.reconstructRow(row);
+      const warm = await InteractionDeltaManager.reconstructRow(row, "throw");
       if (
         !isDeepStrictEqual(warm.request, request) ||
         !isDeepStrictEqual(warm.processedRequest, request)
@@ -133,7 +133,7 @@ test("compare stored requests with full snapshots and compression", async ({
     let appended: (typeof requests)[number] | null = null;
     for (let i = 0; i < rows.length; i++) {
       InteractionDeltaManager.reset();
-      const cold = await InteractionDeltaManager.reconstructRow(rows[i]);
+      const cold = await InteractionDeltaManager.reconstructRow(rows[i], "throw");
       if (
         !isDeepStrictEqual(cold.request, requests[i]) ||
         !isDeepStrictEqual(cold.processedRequest, requests[i])
@@ -171,10 +171,10 @@ test("compare stored requests with full snapshots and compression", async ({
     for (let i = 0; i < 7; i++) {
       InteractionDeltaManager.reset();
       const started = process.hrtime.bigint();
-      await InteractionDeltaManager.reconstructRow(tip);
+      await InteractionDeltaManager.reconstructRow(tip, "throw");
       coldReadMs.push(msSince(started));
       const warmStarted = process.hrtime.bigint();
-      await InteractionDeltaManager.reconstructRow(tip);
+      await InteractionDeltaManager.reconstructRow(tip, "throw");
       warmReadMs.push(msSince(warmStarted));
     }
 
@@ -493,7 +493,7 @@ async function runClaudeShapedScenario(params: {
           }),
         ),
       );
-      const warm = await InteractionDeltaManager.reconstructRow(row);
+      const warm = await InteractionDeltaManager.reconstructRow(row, "throw");
       if (
         !isDeepStrictEqual(warm.request, request) ||
         !isDeepStrictEqual(warm.processedRequest, request)
@@ -511,6 +511,7 @@ async function runClaudeShapedScenario(params: {
       InteractionDeltaManager.reset();
       const cold = await InteractionDeltaManager.reconstructRow(
         run.rows[index],
+        "throw",
       );
       coldCheckedRows++;
       if (
@@ -530,10 +531,10 @@ async function runClaudeShapedScenario(params: {
   for (let i = 0; i < 7; i++) {
     InteractionDeltaManager.reset();
     const started = process.hrtime.bigint();
-    await InteractionDeltaManager.reconstructRow(tip);
+    await InteractionDeltaManager.reconstructRow(tip, "throw");
     coldReadMs.push(msSince(started));
     const warmStarted = process.hrtime.bigint();
-    await InteractionDeltaManager.reconstructRow(tip);
+    await InteractionDeltaManager.reconstructRow(tip, "throw");
     warmReadMs.push(msSince(warmStarted));
   }
 
@@ -1232,7 +1233,7 @@ async function measureContentEncryptionAtRest(params: {
 
     let warmMismatches = 0;
     for (const [index, row] of rows.entries()) {
-      const warm = await InteractionDeltaManager.reconstructRow(row);
+      const warm = await InteractionDeltaManager.reconstructRow(row, "throw");
       if (
         !isDeepStrictEqual(warm.request, params.requests[index]) ||
         !isDeepStrictEqual(warm.processedRequest, params.requests[index])
@@ -1243,7 +1244,7 @@ async function measureContentEncryptionAtRest(params: {
     let coldMismatches = 0;
     for (const [index, row] of rows.entries()) {
       InteractionDeltaManager.reset();
-      const cold = await InteractionDeltaManager.reconstructRow(row);
+      const cold = await InteractionDeltaManager.reconstructRow(row, "throw");
       if (
         !isDeepStrictEqual(cold.request, params.requests[index]) ||
         !isDeepStrictEqual(cold.processedRequest, params.requests[index])
@@ -1259,10 +1260,10 @@ async function measureContentEncryptionAtRest(params: {
     for (let i = 0; i < 7; i++) {
       InteractionDeltaManager.reset();
       const started = process.hrtime.bigint();
-      await InteractionDeltaManager.reconstructRow(tip);
+      await InteractionDeltaManager.reconstructRow(tip, "throw");
       coldReadMs.push(msSince(started));
       const warmStarted = process.hrtime.bigint();
-      await InteractionDeltaManager.reconstructRow(tip);
+      await InteractionDeltaManager.reconstructRow(tip, "throw");
       warmReadMs.push(msSince(warmStarted));
     }
 

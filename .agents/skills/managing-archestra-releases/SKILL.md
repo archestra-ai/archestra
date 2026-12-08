@@ -15,7 +15,7 @@ This is an execution skill, not only a guide. Use `git`, `gh`, and the GitHub AP
 - **RC (`main`):** Merging a release PR on `main` automatically publishes a release candidate (`X.Y.0-rc.N`). It moves only `archestra/platform:latest`; companion and agent images keep `latest` on the stable line.
 - **Stable (`release/X.Y`):** Merging a release PR on `release/X.Y` builds stable artifacts. After all builds succeed, the workflow automatically publishes the release and updates the companion and agent images' `latest`. It moves `archestra/platform:latest` only when no newer release is published.
 
-Both channels publish only after a second Engineering member (not whoever merged or started it) approves it in archestra-ai/release-publisher's `stable-release` environment; the release run waits up to 6 hours for it, and an expired wait is retried by re-running the run's failed jobs. Finish qualification before merging a release PR. Starting a new stable branch adds configuration steps and uses the same stable publication pipeline.
+Both channels publish only after a second Engineering member (not whoever merged or started it) approves its archestra-ai/release-publisher run in the `stable-release` environment. The Release Please run hands the request over and ends; the publisher run waits (up to GitHub's 30 days), and Release Finalize publishes the GitHub release after it succeeds. Finish qualification before merging a release PR. Starting a new stable branch adds configuration steps and uses the same stable publication pipeline.
 
 ## Backporting Fixes
 
@@ -24,7 +24,7 @@ Both channels publish only after a second Engineering member (not whoever merged
 3. Monitor the resulting backport PRs and their checks — including the cross-track migration compatibility check and the released-tag upgrade replay. Review the release-specific diff before queueing them under the user's merge authorization.
 4. On conflicts, use the manual `cherry-pick -x` procedure in `platform/dev/RELEASE.md`. Include only necessary fixes; no features, refactors, or schema changes. Never merge `main` into release or candidate branches. A migration backport is only permissible under the prefix rule in `platform/dev/RELEASE.md` (the stable branch's migration history must remain a prefix of main's, matched by SQL content); forward repairs on `main` recover already-shipped gaps and are never a planned backport path.
 5. Retry API failures through **Open Backport PRs** workflow dispatch. Existing PRs are not duplicated or reopened, and existing branches are not overwritten. Investigate an unexpected existing branch instead of deleting it.
-6. During stable cutover, `stable-line.py cut` creates the `backport release/X.Y` label. `cut` also adds `release/X.Y` Dependabot entries on `main`, and **Move Release Line** opens the PR that moves `.github/backport-targets.json` and drops the previous line's Dependabot entries once `X.Y.0` publishes. The automation's source of truth is the default branch.
+6. During stable cutover, `stable-line.py cut` creates the `backport release/X.Y` label. `cut`'s `main` PR also adds `release/X.Y` to `.github/backport-targets.json` and its Dependabot entries, so backports start once it merges, before `X.Y.0` publishes (they ship in `X.Y.1`). **Move Release Line** drops the previous line from both once `X.Y.0` publishes. The automation's source of truth is the default branch.
 
 ## Cutting A New Stable Line End To End
 

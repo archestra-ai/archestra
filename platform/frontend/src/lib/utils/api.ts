@@ -108,6 +108,10 @@ export function getApiRefusal(
  * side of the wire, so an expected "sign in first" on a page opened while
  * logged out was filed as an application error.
  *
+ * The same holds for an upstream that refused or failed: the backend relays
+ * it as a 502/504, typed `unknown_api_error`, and drops it from its own
+ * reporting too.
+ *
  * They are still toasted and logged: the user needs to see them, they just are
  * not defects to triage.
  */
@@ -118,6 +122,19 @@ const NON_REPORTABLE_API_ERROR_TYPES = new Set([
   "api_validation_error",
   "api_conflict_error",
   "api_payload_too_large_error",
+  "unknown_api_error",
+]);
+
+/**
+ * Refusals the backend leaves out of its own exception reporting, so they are
+ * not filed from this side either:
+ * - a replica that is shutting down refuses new requests on purpose; the next
+ *   request reaches another replica;
+ * - a full database disk is the operator's capacity to fix, not a defect.
+ */
+const NON_REPORTABLE_API_ERROR_INTERNAL_CODES = new Set([
+  "server_draining",
+  "database_storage_full",
 ]);
 
 export function handleApiError(
@@ -159,10 +176,13 @@ export function handleApiError(
     toast.error(message, { duration: 12000, id: message });
   }
 
-  if (
-    errorType === undefined ||
-    !NON_REPORTABLE_API_ERROR_TYPES.has(errorType)
-  ) {
+  const internalCode = getApiErrorInternalCode(error);
+  const isExpected =
+    (errorType !== undefined &&
+      NON_REPORTABLE_API_ERROR_TYPES.has(errorType)) ||
+    (internalCode !== undefined &&
+      NON_REPORTABLE_API_ERROR_INTERNAL_CODES.has(internalCode));
+  if (!isExpected) {
     errorReporting.captureException(sentryError, {
       extra: { originalError: error },
     });

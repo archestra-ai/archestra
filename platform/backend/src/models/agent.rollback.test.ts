@@ -88,6 +88,44 @@ describe("AgentModel", () => {
       expect(listed?.llmProviderRequiresPerUserCredential).toBe(true);
     });
 
+    test("a pinned organization GitHub App Copilot key is shared: the flag is false", async ({
+      makeOrganization,
+      makeAgent,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await makeOrganization();
+      const appKey = await makeLlmProviderApiKey(org.id, null, {
+        name: "Enterprise Copilot",
+        provider: "github-copilot",
+      });
+      await db
+        .update(schema.llmProviderApiKeysTable)
+        .set({ credentialKind: "github_app" })
+        .where(eq(schema.llmProviderApiKeysTable.id, appKey.id));
+      const copilotModel = await ModelModel.create({
+        externalId: "github-copilot/gpt-4.1",
+        provider: "github-copilot",
+        modelId: "gpt-4.1",
+        inputModalities: null,
+        outputModalities: null,
+      });
+      const agent = await makeAgent({
+        name: "Enterprise Copilot Agent",
+        organizationId: org.id,
+        llmApiKeyId: appKey.id,
+        modelId: copilotModel.id,
+      });
+
+      const fetched = await AgentModel.findById(agent.id);
+      expect(fetched?.resolvedLlmProvider).toBe("github-copilot");
+      expect(fetched?.llmProviderRequiresPerUserCredential).toBe(false);
+
+      const listed = (await AgentModel.findAll()).find(
+        (a) => a.id === agent.id,
+      );
+      expect(listed?.llmProviderRequiresPerUserCredential).toBe(false);
+    });
+
     test("falls back to the pinned model's provider with the flag false", async ({
       makeOrganization,
       makeAgent,

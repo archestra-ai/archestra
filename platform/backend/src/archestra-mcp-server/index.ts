@@ -13,6 +13,8 @@ import {
   SELF_FORK_TOOL_NAME,
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_CANCEL_AGENT_RUN_SHORT_NAME,
+  TOOL_COPY_FILE_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_AGENT_RUN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -21,6 +23,7 @@ import {
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
+  TOOL_SAVE_FILE_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
   TOOL_STEER_AGENT_RUN_SHORT_NAME,
@@ -28,6 +31,8 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
 import config from "@/config";
+import logger from "@/logging";
+import A2ATaskFileModel from "@/models/a2a/task-file";
 import AgentModel from "@/models/agent";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
@@ -64,6 +69,10 @@ import {
 } from "./app-llm";
 import { toolEntries as appToolEntries, tools as appTools } from "./apps";
 import { captureToolAuditBefore, recordToolAudit } from "./audit";
+import {
+  toolEntries as auditLogToolEntries,
+  tools as auditLogTools,
+} from "./audit-logs";
 import { archestraMcpBranding } from "./branding";
 import { toolEntries as chatToolEntries, tools as chatTools } from "./chat";
 import {
@@ -77,6 +86,10 @@ import {
 } from "./delegation";
 import { isArchestraToolAvailableToAgent } from "./dynamic-tools";
 import {
+  toolEntries as environmentToolEntries,
+  tools as environmentTools,
+} from "./environments";
+import {
   type ArchestraRuntimeToolEntry,
   errorResult,
   formatZodError,
@@ -89,10 +102,22 @@ import {
   tools as identityTools,
 } from "./identity";
 import {
+  toolEntries as identityProviderToolEntries,
+  tools as identityProviderTools,
+} from "./identity-providers";
+import {
   toolEntries as knowledgeManagementToolEntries,
   tools as knowledgeManagementTools,
 } from "./knowledge-management";
 import { toolEntries as limitToolEntries, tools as limitTools } from "./limits";
+import {
+  toolEntries as llmModelToolEntries,
+  tools as llmModelTools,
+} from "./llm-models";
+import {
+  toolEntries as providerKeyToolEntries,
+  tools as providerKeyTools,
+} from "./llm-provider-keys";
 import { toolEntries as logToolEntries, tools as logTools } from "./logs";
 import {
   toolEntries as mcpGatewayToolEntries,
@@ -103,10 +128,30 @@ import {
   tools as mcpServerTools,
 } from "./mcp-servers";
 import {
+  toolEntries as memberToolEntries,
+  tools as memberTools,
+} from "./members";
+import {
+  toolEntries as modelPoolToolEntries,
+  tools as modelPoolTools,
+} from "./model-pools";
+import {
+  toolEntries as oauthClientToolEntries,
+  tools as oauthClientTools,
+} from "./oauth-clients";
+import {
   isOpenappaTool,
   toolEntries as openappaToolEntries,
   tools as openappaTools,
 } from "./openappa";
+import {
+  toolEntries as organizationSettingsToolEntries,
+  tools as organizationSettingsTools,
+} from "./organization-settings";
+import {
+  toolEntries as ownershipToolEntries,
+  tools as ownershipTools,
+} from "./ownership";
 import {
   toolEntries as pluginToolEntries,
   tools as pluginTools,
@@ -120,6 +165,7 @@ import {
   toolEntries as resourcePermissionToolEntries,
   tools as resourcePermissionTools,
 } from "./resource-permissions";
+import { toolEntries as roleToolEntries, tools as roleTools } from "./roles";
 import {
   repairEnvelopedToolArgs,
   toolEntries as runToolEntries,
@@ -137,6 +183,10 @@ import {
   toolEntries as searchToolEntries,
   tools as searchToolTools,
 } from "./search-tools";
+import {
+  toolEntries as serviceAccountToolEntries,
+  tools as serviceAccountTools,
+} from "./service-accounts";
 import { handleSkillDelegation } from "./skill-delegation";
 import { toolEntries as skillToolEntries, tools as skillTools } from "./skills";
 import { toolEntries as taskToolEntries, tools as taskTools } from "./tasks";
@@ -149,6 +199,10 @@ import {
 } from "./tool-assignment";
 import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
+import {
+  toolEntries as virtualKeyToolEntries,
+  tools as virtualKeyTools,
+} from "./virtual-keys";
 
 export { archestraMcpBranding } from "./branding";
 export {
@@ -209,8 +263,21 @@ function getToolEntries(): Partial<
       ...mcpServerToolEntries,
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
+      ...ownershipToolEntries,
+      ...organizationSettingsToolEntries,
+      ...identityProviderToolEntries,
+      ...oauthClientToolEntries,
+      ...memberToolEntries,
+      ...roleToolEntries,
+      ...serviceAccountToolEntries,
       ...limitToolEntries,
+      ...auditLogToolEntries,
+      ...environmentToolEntries,
       ...logToolEntries,
+      ...llmModelToolEntries,
+      ...providerKeyToolEntries,
+      ...virtualKeyToolEntries,
+      ...modelPoolToolEntries,
       ...toolAssignmentToolEntries,
       ...knowledgeManagementToolEntries,
       ...chatToolEntries,
@@ -249,8 +316,21 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...mcpServerTools,
       ...teamTools,
       ...resourcePermissionTools,
+      ...ownershipTools,
+      ...organizationSettingsTools,
+      ...identityProviderTools,
+      ...oauthClientTools,
+      ...memberTools,
+      ...roleTools,
+      ...serviceAccountTools,
       ...limitTools,
+      ...auditLogTools,
+      ...environmentTools,
       ...logTools,
+      ...llmModelTools,
+      ...providerKeyTools,
+      ...virtualKeyTools,
+      ...modelPoolTools,
       ...toolAssignmentTools,
       ...knowledgeManagementTools,
       ...chatTools,
@@ -513,6 +593,12 @@ export async function executeArchestraTool(
         finalResult = validatedResult.value;
       }
     }
+
+    await recordA2ATaskFile({
+      toolName: resolvedToolName,
+      result: finalResult,
+      context,
+    });
 
     if (auditCapture) {
       trackBackgroundWork(
@@ -1033,5 +1119,48 @@ function inputSchemaSkeleton(
     return toolParamsSkeleton(z.toJSONSchema(schema, { io: "input" }));
   } catch {
     return null;
+  }
+}
+
+/** Built-ins whose successful result names a file the run just wrote. */
+const FILE_PRODUCING_SHORT_NAMES: ReadonlySet<string> = new Set([
+  TOOL_SAVE_FILE_SHORT_NAME,
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
+  TOOL_COPY_FILE_SHORT_NAME,
+]);
+
+/**
+ * Link a file the run just wrote to the A2A task the run belongs to, so the
+ * task's response artifact delivers it as a file part. Only the dispatcher
+ * sees every write — a direct call, a `run_tool` dispatch, a delegated child
+ * sharing the parent's run id — and the result's `fileId` is stripped before
+ * the model's message records it. A copy into an open app's namespace is the
+ * app's, not an output. A failure to record never fails the write.
+ */
+async function recordA2ATaskFile(params: {
+  toolName: string;
+  result: CallToolResult;
+  context: ArchestraContext;
+}): Promise<void> {
+  const { result, context } = params;
+  if (!context.runId || result.isError) return;
+  const shortName = getArchestraToolShortName(params.toolName);
+  if (!shortName || !FILE_PRODUCING_SHORT_NAMES.has(shortName)) return;
+  const output = result.structuredContent as
+    | { fileId?: unknown; destination?: unknown }
+    | undefined;
+  if (typeof output?.fileId !== "string" || output.destination === "app") {
+    return;
+  }
+  try {
+    await A2ATaskFileModel.recordForTask({
+      taskId: context.runId,
+      fileId: output.fileId,
+    });
+  } catch (error) {
+    logger.warn(
+      { error, runId: context.runId, fileId: output.fileId },
+      "[ArchestraMcpServer] Failed to link a produced file to its A2A task",
+    );
   }
 }

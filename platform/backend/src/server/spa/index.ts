@@ -63,6 +63,9 @@ export async function registerSpa(
       pattern,
       { config: { publicFrontendRoute: true }, schema: { hide: true } },
       async (request, reply) => {
+        if (pattern === "/rooms" && !config.rooms.enabled) {
+          return sendNotFound(fastify, frontend, request, reply);
+        }
         if (forwardTo) {
           return reply.code(307).redirect(`${forwardTo}${queryOf(request)}`);
         }

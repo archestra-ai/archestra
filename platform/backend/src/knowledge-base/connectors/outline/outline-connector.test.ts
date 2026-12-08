@@ -243,27 +243,48 @@ describe("OutlineConnector", () => {
       expect(connDoc.updatedAt).toEqual(new Date("2024-06-01T12:00:00.000Z"));
     });
 
-    it("paginates across multiple pages", async () => {
-      const connector = new OutlineConnector();
-      const page1 = Array.from({ length: 25 }, (_, i) =>
-        makeDocument(`doc-${i}`, `Doc ${i}`, {
-          updatedAt: new Date(Date.now() - i * 1000).toISOString(),
-        }),
-      );
-      const page2 = [makeDocument("doc-25", "Doc 25")];
-
-      const mockFetch = vi
-        .spyOn(connector as unknown as SpyTarget, "fetchWithRetry")
-        .mockResolvedValueOnce(
-          makeListResponse(page1, { hasNextPath: true, limit: 25 }),
-        )
-        .mockResolvedValueOnce(
-          makeListResponse(page2, { hasNextPath: false, limit: 25 }),
-        );
+    /**
+     * documents.list over a live listing: honours offset/limit and links a
+     * next page while one exists. `afterRequest` may change the listing
+     * between requests, as deleting or archiving documents mid-sync does.
+     */
+    function serveListing(
+      connector: OutlineConnector,
+      listing: ReturnType<typeof makeDocument>[],
+      afterRequest?: (requestIndex: number) => void,
+    ) {
+      let requestIndex = 0;
       vi.spyOn(
         connector as unknown as SpyTarget,
         "rateLimit",
       ).mockResolvedValue(undefined);
+      return vi
+        .spyOn(connector as unknown as SpyTarget, "fetchWithRetry")
+        .mockImplementation(async (_url: unknown, init: unknown) => {
+          const { offset, limit } = JSON.parse(
+            String((init as { body: string }).body),
+          ) as { offset: number; limit: number };
+          const page = listing.slice(offset, offset + limit);
+          const response = makeListResponse(page, {
+            hasNextPath: offset + limit < listing.length,
+            offset,
+            limit,
+          });
+          afterRequest?.(requestIndex++);
+          return response;
+        });
+    }
+
+    it("paginates across multiple pages", async () => {
+      const connector = new OutlineConnector();
+      const mockFetch = serveListing(
+        connector,
+        Array.from({ length: 26 }, (_, i) =>
+          makeDocument(`doc-${i}`, `Doc ${i}`, {
+            updatedAt: new Date(Date.now() - i * 1000).toISOString(),
+          }),
+        ),
+      );
 
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
@@ -274,10 +295,34 @@ describe("OutlineConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[1].hasMore).toBe(false);
+      expect(batches.map((b) => b.hasMore)).toEqual([true, false]);
+      // The second page re-reads the last 5 of the first; each document is
+      // ingested once.
+      expect(batches[1].documents.map((d) => d.id)).toEqual(["doc-25"]);
       expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("a document deleted mid-sync does not make the next page skip one", async () => {
+      const connector = new OutlineConnector();
+      const listing = Array.from({ length: 30 }, (_, i) =>
+        makeDocument(`doc-${i}`, `Doc ${i}`),
+      );
+      serveListing(connector, listing, (requestIndex) => {
+        // Deleting a document already listed shifts the rest one place left.
+        if (requestIndex === 0) listing.splice(3, 1);
+      });
+
+      const ids: string[] = [];
+      for await (const batch of connector.sync({
+        config: baseConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        ids.push(...batch.documents.map((d) => d.id));
+      }
+
+      expect(ids).toContain("doc-25");
+      expect(new Set(ids).size).toBe(30);
     });
 
     it("filters out documents older than or equal to the checkpoint", async () => {
@@ -916,17 +961,7 @@ describe("OutlineConnector", () => {
         makeDocument("p2-1", "P2 1", { collectionId: "col-1" }),
       ];
 
-      vi.spyOn(connector as unknown as SpyTarget, "fetchWithRetry")
-        .mockResolvedValueOnce(
-          makeListResponse(page1, { hasNextPath: true, limit: 25 }),
-        )
-        .mockResolvedValueOnce(
-          makeListResponse(page2, { hasNextPath: false, limit: 25 }),
-        );
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "rateLimit",
-      ).mockResolvedValue(undefined);
+      serveListing(connector, [...page1, ...page2]);
 
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({

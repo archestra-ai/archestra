@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { NetworkPolicyFields } from "@/components/network-policy-fields";
@@ -244,7 +245,7 @@ describe("EnvironmentsSection filters", () => {
   });
 
   test("searches the visible name and namespace fields", () => {
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     fireEvent.change(
       screen.getByRole("textbox", {
@@ -260,7 +261,7 @@ describe("EnvironmentsSection filters", () => {
   });
 
   test("filters inherited policies by their effective egress mode", () => {
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     fireEvent.change(
       screen.getByRole("combobox", { name: "Filter by network egress" }),
@@ -286,7 +287,7 @@ describe("EnvironmentsSection filters", () => {
       >,
     );
 
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(replace).toHaveBeenCalledWith("/settings/environments", {
@@ -306,7 +307,7 @@ describe("EnvironmentsSection filters", () => {
       return false;
     });
 
-    render(<EnvironmentsSection canEdit />);
+    render(<EnvironmentsSection canEdit canDelete />);
 
     expect(
       screen.getByRole("link", { name: /Learn more/ }),
@@ -338,6 +339,32 @@ describe("EnvironmentsSection filters", () => {
       screen.getByLabelText("Trusted image registries"),
     ).toBeInTheDocument();
   });
+});
+
+describe("environment editor links", () => {
+  test.each(["edit=public&section=egress", "edit=default&section=egress"])(
+    "a link to an egress policy (%s) opens the editor on that section",
+    (search) => {
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams(search) as unknown as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <EnvironmentsSection canEdit canDelete />
+        </QueryClientProvider>,
+      );
+      const dialog = within(screen.getByRole("dialog"));
+
+      expect(
+        dialog.getByText(
+          "Configure outbound network access for workloads in this environment.",
+        ),
+      ).toBeVisible();
+      expect(dialog.getByPlaceholderText("e.g. Production")).not.toBeVisible();
+    },
+  );
 });
 
 describe("NetworkPolicyFields", () => {

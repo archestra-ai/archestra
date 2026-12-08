@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gte,
   ilike,
   inArray,
   isNotNull,
@@ -222,6 +223,34 @@ class AgentRunModel {
           ]
         : [],
     );
+  }
+
+  /**
+   * How many turns in a workspace started since `since` and failed with one
+   * of `codes`: the loop guard for continuing lost turns automatically.
+   */
+  static async countFailedTurns(params: {
+    workloadName: string;
+    codes: readonly string[];
+    since: Date;
+  }): Promise<number> {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.agentRunsTable)
+      .innerJoin(
+        schema.a2aTasksTable,
+        eq(schema.agentRunsTable.taskId, schema.a2aTasksTable.id),
+      )
+      .where(
+        and(
+          eq(schema.agentRunsTable.workloadName, params.workloadName),
+          gte(schema.agentRunsTable.startedAt, params.since),
+          inArray(sql`${schema.a2aTasksTable.failure}->>'code'`, [
+            ...params.codes,
+          ]),
+        ),
+      );
+    return row?.count ?? 0;
   }
 
   static async findByTaskId(taskId: string): Promise<AgentRunRecord | null> {
@@ -663,6 +692,14 @@ class AgentRunModel {
           eq(schema.chatopsChannelBindingsTable.channelId, params.channelId),
           sql`${schema.agentRunsTable.completionTarget}->>'type' = 'chatops'`,
           sql`${schema.agentRunsTable.completionTarget}->>'threadId' = ${params.threadId}`,
+          or(
+            sql`${schema.agentRunsTable.completionTarget}->>'originatingTaskId' = ${schema.agentRunsTable.taskId}::text`,
+            eq(
+              schema.agentRunsTable.agentId,
+              params.pinnedAgentId ??
+                schema.chatopsChannelBindingsTable.agentId,
+            ),
+          ),
           params.pinnedAgentId
             ? sql`${schema.agentRunsTable.completionTarget}->>'pinnedAgentId' = ${params.pinnedAgentId}`
             : sql`${schema.agentRunsTable.completionTarget}->>'pinnedAgentId' IS NULL`,

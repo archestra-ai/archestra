@@ -207,6 +207,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         unapprovableBlockMode: "refuse",
         annotatorModelId: null,
         annotatorLlmApiKeyId: null,
+        reviewSummaryModelId: null,
+        reviewSummaryLlmApiKeyId: null,
       });
 
       const response = await h.post(continuation("msg_made_elsewhere"));
@@ -1615,6 +1617,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             unapprovableBlockMode: "refuse",
             annotatorModelId: null,
             annotatorLlmApiKeyId: null,
+            reviewSummaryModelId: null,
+            reviewSummaryLlmApiKeyId: null,
           };
         }
         return realGet();

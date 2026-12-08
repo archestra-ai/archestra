@@ -168,14 +168,14 @@ export function BlobProviderDialog({
           </Field>
 
           <Field {...field("name", "Name")}>
-            <Input {...text("name")} placeholder="FinOps exports" autoFocus />
+            <Input {...text("name")} placeholder="Company bucket" autoFocus />
           </Field>
 
           {/* Where the objects go. */}
           {isS3 && (
             <div className="grid gap-4 sm:grid-cols-[1fr_11rem]">
               <Field {...field("bucket", "Bucket")}>
-                <Input {...text("bucket")} placeholder="my-finops-bucket" />
+                <Input {...text("bucket")} placeholder="my-bucket" />
               </Field>
               <Field {...field("region", "Region")}>
                 <Input {...text("region")} placeholder="us-east-1" />
@@ -184,7 +184,7 @@ export function BlobProviderDialog({
           )}
           {values.type === "gcs" && (
             <Field {...field("bucket", "Bucket")}>
-              <Input {...text("bucket")} placeholder="my-finops-bucket" />
+              <Input {...text("bucket")} placeholder="my-bucket" />
             </Field>
           )}
           {isAzure && (

@@ -50,7 +50,7 @@ export const roleDescriptions: Record<PredefinedRoleName, string> = {
   admin:
     "Full access to all resources including user management, roles, and platform settings",
   platform_admin:
-    "Runs the platform — everything an admin can do, except reading other users' logs, reading the audit log, and impersonating users",
+    "Runs the platform — everything an admin can do, except reading other users' logs, reading the audit log, impersonating users, and setting up or editing identity providers",
   editor:
     "Full access to core resources, but cannot change organization settings or manage users, roles, or identity providers",
   member:

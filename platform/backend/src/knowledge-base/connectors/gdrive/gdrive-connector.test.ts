@@ -339,7 +339,8 @@ describe("GoogleDriveConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(1);
+      // The files, then the batch that closes the pass.
+      expect(batches).toHaveLength(2);
       expect(batches[0].documents).toHaveLength(2);
       expect(batches[0].documents[0].title).toBe("readme.md");
       expect(batches[0].documents[0].content).toContain("# Hello World");
@@ -686,11 +687,13 @@ describe("GoogleDriveConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // Two pages, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
       expect(batches[0].documents[0].title).toBe("file1.txt");
       expect(batches[0].hasMore).toBe(true);
       expect(batches[1].documents[0].title).toBe("file2.txt");
-      expect(batches[1].hasMore).toBe(false);
+      expect(batches[1].hasMore).toBe(true);
+      expect(batches[2].hasMore).toBe(false);
     });
 
     it("applies incremental sync filter via modifiedTime query", async () => {
@@ -788,7 +791,7 @@ describe("GoogleDriveConnector", () => {
       );
     });
 
-    it("sets checkpoint from last file modifiedTime", async () => {
+    it("commits the time the pass began once it finishes", async () => {
       resetMocks();
       const connector = new GoogleDriveConnector();
 
@@ -814,18 +817,27 @@ describe("GoogleDriveConnector", () => {
           data: Buffer.from("Second").buffer,
         });
 
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2024-04-01T12:00:00.000Z"));
       const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
+      try {
+        for await (const batch of connector.sync({
+          config: {},
+          credentials,
+          checkpoint: null,
+        })) {
+          batches.push(batch);
+        }
+      } finally {
+        vi.useRealTimers();
       }
 
-      const cp = batches[0].checkpoint as Record<string, unknown>;
-      expect(cp.type).toBe("gdrive");
-      expect(cp.lastSyncedAt).toBe("2024-03-01T00:00:00.000Z");
+      // The pass commits the time it began, so files modified while it ran
+      // stay in scope for the next one.
+      expect(batches.at(-1)?.checkpoint).toEqual({
+        type: "gdrive",
+        lastSyncedAt: "2024-04-01T12:00:00.000Z",
+      });
     });
 
     it("preserves previous checkpoint when batch is empty", async () => {
@@ -1648,15 +1660,22 @@ describe("GoogleDriveConnector", () => {
         batches.push(batch);
       }
 
-      expect(batches).toHaveLength(2);
+      // Two pages, then the batch that closes the pass.
+      expect(batches).toHaveLength(3);
 
-      // First batch: checkpoint should be the newer timestamp
+      // Mid-pass, the listing's resume point is the newest file seen.
       const cp1 = batches[0].checkpoint as Record<string, unknown>;
-      expect(cp1.lastSyncedAt).toBe(newerTimestamp);
+      expect(cp1.passGroupUpdatedAfter).toBe(newerTimestamp);
 
-      // Second batch: checkpoint should NOT regress to older timestamp
-      const cp2 = batches[1].checkpoint as Record<string, unknown>;
-      expect(cp2.lastSyncedAt).toBe(newerTimestamp);
+      // The committed cursor never moves backwards.
+      const committed = batches.map((b) =>
+        new Date(
+          String((b.checkpoint as Record<string, unknown>).lastSyncedAt ?? 0),
+        ).getTime(),
+      );
+      for (let i = 1; i < committed.length; i++) {
+        expect(committed[i]).toBeGreaterThanOrEqual(committed[i - 1]);
+      }
     });
   });
 
@@ -1835,6 +1854,63 @@ describe("GoogleDriveConnector", () => {
       expect(callB.corpora).toBe("drive");
       expect(callB.includeItemsFromAllDrives).toBe(true);
       expect(callB.supportsAllDrives).toBe(true);
+    });
+
+    it("a continuation does not skip a drive the interrupted run had not reached", async () => {
+      resetMocks();
+      const connector = new GoogleDriveConnector();
+      mockFilesList.mockResolvedValueOnce({
+        data: {
+          files: [
+            makeDriveFile("fA", "driveA-file.txt", {
+              modifiedTime: "2026-06-01T00:00:00.000Z",
+            }),
+          ],
+          nextPageToken: "drive-a-page-2",
+        },
+      });
+      // Drive A's second page (read ahead before the first page is yielded).
+      mockFilesList.mockResolvedValueOnce({
+        data: { files: [], nextPageToken: undefined },
+      });
+      mockFilesGet.mockResolvedValueOnce({
+        data: Buffer.from("Drive A content").buffer,
+      });
+
+      // Run 1 stops after drive A's first page (time budget or crash).
+      const config = { driveIds: ["shared-drive-A", "shared-drive-B"] };
+      const first = connector.sync({
+        config,
+        credentials,
+        checkpoint: {
+          type: "gdrive",
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+      const driveABatch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+      expect(driveABatch.hasMore).toBe(true);
+
+      mockFilesList.mockReset();
+      mockFilesList.mockResolvedValue({
+        data: { files: [], nextPageToken: undefined },
+      });
+      for await (const _ of connector.sync({
+        config,
+        credentials,
+        checkpoint: driveABatch.checkpoint,
+      })) {
+        // drain
+      }
+
+      const driveBCall = mockFilesList.mock.calls
+        .map(([params]) => params as { driveId?: string; q?: string })
+        .find((params) => params.driveId === "shared-drive-B");
+      // Drive B is still read from the committed cursor (minus the overlap),
+      // not from drive A's newest file.
+      expect(driveBCall?.q).toContain(
+        "modifiedTime >= '2025-12-31T23:55:00.000Z'",
+      );
     });
 
     it("falls back to My Drive when driveIds is empty", async () => {
@@ -2462,6 +2538,79 @@ describe("GoogleDriveConnector", () => {
       // pass — an incremental query would never revisit what it missed.
       const final = batches.at(-1)?.checkpoint as Record<string, unknown>;
       expect(final.lastSyncedAt).toEqual(expect.any(String));
+      expect(final.domainFullCrawlTargets).toEqual(["user:ada@example.com"]);
+    });
+
+    it("lists a target that fails after its first page for a full crawl before counting it as finished", async () => {
+      resetMocks();
+      mockDrivesList.mockResolvedValue({ data: { drives: [] } });
+      mockDirectoryUsersList.mockResolvedValue({
+        data: { users: [{ primaryEmail: "ada@example.com" }] },
+      });
+      mockFilesList
+        .mockResolvedValueOnce({
+          data: {
+            files: [makeDriveFile("f-ada", "notes.txt")],
+            nextPageToken: "page-2",
+          },
+        })
+        .mockRejectedValueOnce(new Error("rate limited"));
+      mockFilesGet.mockResolvedValue({ data: Buffer.from("ada").buffer });
+
+      const batches = await drainDomainSync({
+        type: "gdrive",
+        lastSyncedAt: "2026-01-01T00:00:00.000Z",
+      });
+
+      // The batch that counts ada as finished is the one a stopped run
+      // resumes after, so it must already queue ada for a full crawl.
+      const finishing = batches.find(
+        (b) =>
+          (b.checkpoint as Record<string, unknown>).domainTargetsCompleted ===
+          1,
+      );
+      expect(
+        (finishing?.checkpoint as Record<string, unknown> | undefined)
+          ?.domainFullCrawlTargets,
+      ).toEqual(["user:ada@example.com"]);
+    });
+
+    it("keeps a target an earlier run of the pass could not read when the pass closes", async () => {
+      resetMocks();
+      mockDrivesList.mockResolvedValue({ data: { drives: [] } });
+      mockDirectoryUsersList.mockResolvedValue({
+        data: {
+          users: [
+            { primaryEmail: "ada@example.com" },
+            { primaryEmail: "grace@example.com" },
+          ],
+        },
+      });
+      mockFilesList
+        .mockRejectedValueOnce(new Error("User does not have Drive enabled"))
+        .mockResolvedValue({
+          data: { files: [makeDriveFile("f-grace", "notes.txt")] },
+        });
+      mockFilesGet.mockResolvedValue({ data: Buffer.from("grace").buffer });
+
+      // Run 1 stops after grace's batch, before the pass closes.
+      const first = new GoogleDriveConnector().sync({
+        config: domainConfig,
+        credentials: serviceAccountCredentials,
+        checkpoint: {
+          type: "gdrive",
+          lastSyncedAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+      const graceBatch = (await first.next()).value as ConnectorSyncBatch;
+      await first.return(undefined);
+
+      // Run 2 has nothing left to walk and closes the pass.
+      const batches = await drainDomainSync(
+        graceBatch.checkpoint as Record<string, unknown>,
+      );
+      const final = batches.at(-1)?.checkpoint as Record<string, unknown>;
+      expect(batches.at(-1)?.hasMore).toBe(false);
       expect(final.domainFullCrawlTargets).toEqual(["user:ada@example.com"]);
     });
 

@@ -97,6 +97,11 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
     intervalSeconds: 86400,
     payload: {},
   },
+  // Enterprise log archive: moves old LLM and MCP log content to each
+  // organization's blob provider, a bounded batch per run. A fast no-op until
+  // ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS is set and an organization picks a
+  // provider; a missed tick only delays the archive.
+  { taskType: "log_archive", intervalSeconds: 300, payload: {} },
   // Recomposes every organization's effective guardrails policy from its root
   // and installed batteries. Every edit already recomposes inline; this is the
   // backstop for a recompose lost to a crash after the edit committed. A no-op

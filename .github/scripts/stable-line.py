@@ -264,6 +264,11 @@ class Plan:
     # Repository rulesets whose required checks the RC commit has not passed:
     # creating the branch needs their do_not_enforce_on_create exemption.
     exemptions: list = field(default_factory=list)
+    # The new branch's merge queue rulesets: GitHub refuses to create a branch
+    # that an active merge queue rule covers, so cut turns them off for the
+    # creation only.
+    queue_rulesets: list = field(default_factory=list)
+    paused_queues: list = field(default_factory=list)
     label_done: bool = False
     config_done: bool = False
     next_rc_done: bool = False
@@ -311,9 +316,18 @@ def build_plan(gh, rc_tag):
     if not match:
         raise CutError(f"{rc_tag} is not a release candidate tag such as platform-v1.5.0-rc.44")
     line = (int(match[1]), int(match[2]))
+    # The supported line, and the line being cut once cut's main pull request
+    # has added it (Move Release Line drops the older one at X.Y.0).
     targets = json.loads(gh.file(TARGETS_PATH, "main"))["branches"]
-    if len(targets) != 1 or not re.fullmatch(r"release/\d+\.\d+", targets[0]):
-        raise CutError(f"{TARGETS_PATH} on main must name exactly one release/X.Y line, not {targets}")
+    new_line = f"release/{line_name(line)}"
+    if (
+        len(targets) not in (1, 2) or len(targets) == 2 and targets[1] != new_line
+        or not re.fullmatch(r"release/\d+\.\d+", targets[0])
+    ):
+        raise CutError(
+            f"{TARGETS_PATH} on main must name the one supported release/X.Y line "
+            f"(and {new_line} once its cut has started), not {targets}"
+        )
     previous = parse_line(targets[0].removeprefix("release/"))
     plan = Plan(rc_tag, line, previous, f"{line[0]}.{line[1] + 1}.0-rc.1")
     if line == previous:
@@ -358,9 +372,19 @@ def check_queue(gh, plan):
         if queue_rule(r) and r["enforcement"] == "active"
         and r["conditions"]["ref_name"]["include"] == [f"refs/heads/{plan.branch}"]
     ]
+    left_off = [
+        r for r in rulesets
+        if queue_rule(r) and r["enforcement"] != "active"
+        and r["conditions"]["ref_name"]["include"] == [f"refs/heads/{plan.branch}"]
+    ]
     if len(main) != 1:
         raise CutError(f"expected one merge queue ruleset on main, found {len(main)}")
-    if not exact:
+    if not exact and left_off:
+        plan.blockers.append(
+            f"ruleset {left_off[0]['id']} ({plan.branch} merge queue) is {left_off[0]['enforcement']}: "
+            "an earlier cut did not put it back; re-apply the infra Terraform that manages it, then rerun"
+        )
+    elif not exact:
         plan.blockers.append(
             f"no active merge queue ruleset for {plan.branch}: in {INFRA_LINES} add "
             f'"{line_name(plan.line)}" to mergeQueue, merge, and wait for Terraform apply'
@@ -368,6 +392,7 @@ def check_queue(gh, plan):
     elif queue_rule(exact[0])["parameters"] != queue_rule(main[0])["parameters"]:
         plan.blockers.append(f"the {plan.branch} merge queue settings differ from main's")
     else:
+        plan.queue_rulesets = [r["id"] for r in exact]
         plan.step(True, f"{plan.branch} merge queue ruleset is in place")
 
 
@@ -379,6 +404,12 @@ def check_branch(gh, plan):
         else:
             plan.blockers.append(f"{plan.branch} exists but does not contain {plan.rc_tag}")
         return
+    plan.paused_queues = list(plan.queue_rulesets)
+    for rid in plan.paused_queues:
+        plan.notes.append(
+            f"GitHub refuses to create a branch that a merge queue rule covers: cut turns off ruleset {rid} "
+            f"({plan.branch} merge queue) for the branch creation only, then restores it"
+        )
     check_runs = gh.pages(f"commits/{plan.rc_commit}/check-runs", key="check_runs")
     statuses = gh.pages(f"commits/{plan.rc_commit}/statuses")
     for rule in gh.pages(f"rules/branches/{quote(plan.branch, safe='')}"):
@@ -436,8 +467,14 @@ def next_line_dependabot(gh, plan):
         raise CutError(f"{DEPENDABOT_PATH} on main: {error}") from error
 
 
+def next_line_targets(plan):
+    """backport-targets.json with the new line after the supported one, so backports
+    start once the cut's main pull request merges, not when X.Y.0 publishes."""
+    return f'{{\n  "branches": {json.dumps([f"release/{line_name(plan.previous)}", plan.branch])}\n}}\n'
+
+
 def check_next_rc(gh, plan):
-    title = f"start {plan.next_rc} on main and point Dependabot at {plan.branch} too"
+    title = f"start {plan.next_rc} on main and point backports and Dependabot at {plan.branch} too"
     manifest = json.loads(gh.file(MANIFEST_PATH, "main"))["platform"]
     override = release_as(gh.file(CONFIG_PATH, "main"))
     plan.next_rc_done = manifest.startswith(f"{plan.line[0]}.{plan.line[1] + 1}.") or override == plan.next_rc
@@ -502,13 +539,17 @@ def cut(gh, plan):
             f"`{plan.branch}` is cut from `{plan.rc_tag}`, so main's next release candidate is "
             f"`{plan.next_rc}`. Release Please renames the open release candidate PR. Release "
             f"Finalize removes `release-as` once `{plan.next_rc}` publishes.\n\n"
-            f"Dependabot also updates `{plan.branch}`, with the same entries as `release/{line_name(plan.previous)}`, "
-            f"so `{plan.version}` gets the fixes the current line gets. Move Release Line removes the "
-            f"`release/{line_name(plan.previous)}` entries once `{plan.version}` publishes. Made by "
+            f"Backports and Dependabot also target `{plan.branch}`, alongside `release/{line_name(plan.previous)}`: "
+            f"`{plan.label}` opens backport pull requests once this merges, and Dependabot gets the same "
+            f"entries as `release/{line_name(plan.previous)}`. Fixes merged to `{plan.branch}` before "
+            f"`{plan.version}` publishes ship in `{line_name(plan.line)}.1`: Release Please opens no new release PR "
+            f"while `release-as: {plan.version}` is set. Move Release Line removes "
+            f"`release/{line_name(plan.previous)}` from both once `{plan.version}` publishes. Made by "
             "`.github/scripts/stable-line.py cut`.",
             {
                 CONFIG_PATH: release_as_config(gh.file(CONFIG_PATH, "main"), plan.next_rc),
                 DEPENDABOT_PATH: next_line_dependabot(gh, plan),
+                TARGETS_PATH: next_line_targets(plan),
             },
         )
         print(f"main {plan.next_rc}: {pull['html_url']}")
@@ -519,10 +560,14 @@ def cut(gh, plan):
 
 
 def create_branch(gh, plan):
-    originals = {rid: gh.api(f"rulesets/{rid}") for rid in plan.exemptions}
+    ids = list(dict.fromkeys([*plan.exemptions, *plan.paused_queues]))
+    originals = {rid: gh.api(f"rulesets/{rid}") for rid in ids}
     try:
-        for ruleset in originals.values():
-            gh.api(f"rulesets/{ruleset['id']}", exempt_creation(ruleset, True), method="PUT")
+        for rid, ruleset in originals.items():
+            payload = exempt_creation(ruleset, rid in plan.exemptions)
+            if rid in plan.paused_queues:
+                payload["enforcement"] = "disabled"
+            gh.api(f"rulesets/{rid}", payload, method="PUT")
         gh.api("git/refs", {"ref": f"refs/heads/{plan.branch}", "sha": plan.rc_commit}, method="POST")
     finally:
         restore(gh, originals.values())
@@ -530,7 +575,8 @@ def create_branch(gh, plan):
 
 
 def restore(gh, rulesets):
-    """Put every ruleset back as it was, then read each back; report all that failed."""
+    """Put every ruleset back as it was (checks enforced on creation, enforcement
+    as before), then read each back; report all that failed."""
     failed = []
     for ruleset in rulesets:
         try:

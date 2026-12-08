@@ -15,7 +15,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/* \
  && cargo install --git https://github.com/arsenyinfo/nitpicker.git \
-      --rev 3530f2e0a2c2678f892f43b938a4f2516d94e8b9 \
+      --rev bdd883e16d2b9ef7d2dce2a9f9a502f9d265a1b6 \
       nitpicker --locked --features otel
 
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).
@@ -44,6 +44,10 @@ RUN apt-get update \
 
 FROM dhi.io/node:24.22.3-debian13-dev@sha256:50fc8dd8255049096c6e23aada41ef8e7ffc0e1a7ba067a8c2300389e8e5c527 AS agent-base
 ARG TARGETARCH
+# refresh-os-packages.yml moves this date every week. A new value changes the
+# cache key of every RUN below, so the package installs resolve against the
+# distribution's current index instead of a cached layer's old versions.
+ARG OS_PACKAGES_REFRESHED=2026-12-06
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \
@@ -51,23 +55,42 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
-# Keep already-installed hardened packages; libssl-dev still pulls in its
-# matching fixed OpenSSL libraries, and the version checks below enforce them.
+# Keep already-installed hardened packages, except OpenSSL: the base ships
+# 3.5.9-1~deb13u1+dhi2 and DHI's mirror has nothing newer, while
+# CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
+# 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
+# source package to it, and let the version checks below enforce the floor.
+# FFmpeg resolves to Debian's 7:7.1.6-0+deb13u1 (trixie-security), newer than
+# DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
-      libsasl2-2 libsasl2-modules-db libssl-dev libssl3t64 \
-      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+      libsasl2-2 libsasl2-modules-db \
+      openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+ && apt-get install -y --no-install-recommends \
+      libssl-dev libssl3t64 openssl openssl-provider-legacy \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
- && for package in openssl libssl3t64 libssl-dev; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.9-1~deb13u1' || exit 1; \
+ && for package in openssl libssl3t64 libssl-dev openssl-provider-legacy; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1' || exit 1; \
     done \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
- && rm -rf /var/lib/apt/lists/*
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "ffmpeg" { print $2 }' | sort -u > /tmp/ffmpeg-versions \
+ && test -s /tmp/ffmpeg-versions \
+ && while read -r version; do \
+      dpkg --compare-versions "$version" ge '7:7.1.6-0+deb13u1' || exit 1; \
+    done < /tmp/ffmpeg-versions \
+ && rm /tmp/ffmpeg-versions \
+ && rm -rf /var/lib/apt/lists/* \
+ && for record in /var/lib/dpkg/status.d/*; do \
+      package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \
+      [ -n "$package" ] || continue; \
+      version=$(sed -n 's/^Version: //p' "$record" | head -n 1); \
+      [ "$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" = "$version" ] || rm -f "$record"; \
+    done
 
 # A local PostgreSQL with pgvector for projects that need a database. Debian's
 # own postgresql-common enables the PGDG repository: Debian's pgvector
@@ -229,12 +252,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.331 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.332 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.331","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.332","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -298,8 +321,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.4 \
- && hermes_commit=8fc0374447313e276f6b9a2764bfc750190c966a \
+    hermes_version=0.23.5 \
+ && hermes_commit=a428f5344f777ccafe389c79d5b09384abef1437 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -423,14 +446,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=503284cea97aa1826ab4cd3adb1d183dc0099dcc9950528152f1e1624ec9bf39 ;; \
-      arm64) grok_arch=arm64; checksum=e155b24769b7b97d147da0cdc50fffa9de0d8697e8aae7bff7e2d8b9bc4afbe1 ;; \
+      amd64) grok_arch=x64; checksum=819fba30ac93c0fcfdbf2028ee584d5e802db609445925731f9395e6a59b8fa3 ;; \
+      arm64) grok_arch=arm64; checksum=a5366925a625d7bb03d4bee5822ab3023c05585dcbca17db4469a3a9d36baa50 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.93" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.93.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.95" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.95.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -458,8 +481,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.3)" kimi-code.tgz \
- && echo "0de9ab0fb7e4c4043941543d4c73ec8adbbbf0dfd555a06b35a6d60ecb657aac69657f1eb9cae5f7fffdda5cd53097dac40cfcdc80ccd51fc8f6368f090b07d6  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.8.1)" kimi-code.tgz \
+ && echo "bfae2d77b22f669e0a77b2d3343b3f2af4d3ff84044642cda76a99a498580cec9be99c100d08257a8deabd329b020ee79166635b1fd934b86e85ed80f962d9ab  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -469,8 +492,7 @@ RUN apt-get update \
 RUN --network=none \
     --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
     python3 /tmp/agent-image-patches/kimi-user-mcp-only.py \
- && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py \
- && python3 /tmp/agent-image-patches/kimi-late-mcp-tools.py
+ && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py
 USER 1000:1000
 
 RUN --network=none \
@@ -484,13 +506,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=b4c6f008a543301ebd7ba38b88b2f6c5279d1b21d76885cb0c1f4124a267be0968e6f299559107d7dfa74a81568b1541edc995d79e89771b16ff7743f60ec140 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=4e084501e381ad11c003ff0c1e4359871e1e2ce80b725af90343e5c611a6ecba330019465a9c5b9411710ccb55e801b5e9db22501b6c53e6ae79f6ab06c0e309 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=43a05ea042ba1cca968ca81e0359e956b193e020997840914767b589f6d25cdbb49592be57ebd4785622b31fa12635f31f61ad36bd9dcbd3ac3fc92dabdbc1b0 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=2ef21f9c54c915573037a8f0c705a1ed9e6bc70601c1f8da98a7beabafc7a3cc50b9b8162c30d25f2ccb5a73759fc9ecb14b35c5f3a66934a7559bebcadb0eb2 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.115)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.117)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

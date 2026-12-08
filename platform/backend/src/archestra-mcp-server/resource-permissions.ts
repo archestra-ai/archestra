@@ -18,7 +18,7 @@ import {
   errorResult,
   structuredSuccessResult,
 } from "./helpers";
-import type { ArchestraContext } from "./types";
+import { NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 
 // === Constants ===
 
@@ -60,8 +60,8 @@ const registry = defineArchestraTools([
     schema: GetResourcePermissionsToolArgsSchema,
     outputSchema: ResourcePermissionsResponseSchema,
     async handler({ args, context }) {
-      const caller = requireCaller(context);
-      if (!caller) return errorResult(NO_USER_CONTEXT_MESSAGE);
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
       try {
         return structuredSuccessResult(
           await ResourcePermissions.getPolicy({
@@ -83,8 +83,8 @@ const registry = defineArchestraTools([
     schema: UpdateResourcePermissionsToolArgsSchema,
     outputSchema: ResourcePermissionsResponseSchema,
     async handler({ args, context }) {
-      const caller = requireCaller(context);
-      if (!caller) return errorResult(NO_USER_CONTEXT_MESSAGE);
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
       try {
         return structuredSuccessResult(
           await ResourcePermissions.updatePolicy({
@@ -105,19 +105,3 @@ const registry = defineArchestraTools([
 
 export const toolEntries = registry.toolEntries;
 export const tools = registry.tools;
-
-// === Internal helpers ===
-
-const NO_USER_CONTEXT_MESSAGE =
-  "Permissions are read and changed as a user or service account. This credential carries neither.";
-
-/**
- * Grants are resolved for one principal, so a credential with no user (an
- * organization or team token) cannot read or change them.
- */
-function requireCaller(
-  context: ArchestraContext,
-): { userId: string; organizationId: string } | null {
-  if (!context.userId || !context.organizationId) return null;
-  return { userId: context.userId, organizationId: context.organizationId };
-}

@@ -319,23 +319,24 @@ Required RBAC permission: [`credential:create`](/docs/reference/permissions#cred
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`create_agent`](#create_agent) | Create a new agent with the specified name, optional description, labels, prompts, icon emoji, model, explicit tool assignments, and sub-agent delegations. | [`agent:create`](/docs/reference/permissions#agent:create) |
-| [`get_agent`](#get_agent) | Get a specific agent by ID or name. | [`agent:read`](/docs/reference/permissions#agent:read) |
-| [`list_agents`](#list_agents) | List agents with optional filtering by name, provider key, or how the caller reaches them (access). | [`agent:read`](/docs/reference/permissions#agent:read) |
-| [`edit_agent`](#edit_agent) | Edit an existing agent. | `update` on the agent (granted per item) |
-| [`get_agent_skill_policy`](#get_agent_skill_policy) | Read an internal agent's skill allowlist, exclusions and current revision. | [`agent:read`](/docs/reference/permissions#agent:read) † |
-| [`patch_agent_skill_policy`](#patch_agent_skill_policy) | Change an internal agent's skill activation mode, allowlist or exclusions using its current expectedRevision from get_agent_skill_policy. | `update` on the agent (granted per item) † |
-| [`list_llm_models`](#list_llm_models) | List the provider API keys the caller can use and the models linked to each. | [`llmModel:read`](/docs/reference/permissions#llmModel:read) |
-| [`list_hooks`](#list_hooks) | List an agent's lifecycle hooks. | [`agent:read`](/docs/reference/permissions#agent:read) |
-| [`create_hook`](#create_hook) | Create a lifecycle hook on an agent. | `update` on the agent (granted per item) |
-| [`update_hook`](#update_hook) | Update an existing lifecycle hook: its event, file name, script content, Python requirements, or enabled state. | `update` on the agent (granted per item) |
-| [`delete_hook`](#delete_hook) | Delete a lifecycle hook by ID. | `update` on the agent (granted per item) |
+| [`create_agent`](#create_agent) | Create a new agent with the specified name, optional description, labels, prompts, icon emoji, model, explicit tool assignments, and sub-agent delegations. | None |
+| [`get_agent`](#get_agent) | Get a specific agent by ID or name. | None |
+| [`list_agents`](#list_agents) | List agents with optional filtering by name, provider key, or how the caller reaches them (access). | None |
+| [`delete_agent`](#delete_agent) | Delete an agent or MCP gateway. | None |
+| [`edit_agent`](#edit_agent) | Edit an existing agent. | None |
+| [`get_agent_skill_policy`](#get_agent_skill_policy) | Read an internal agent's skill allowlist, exclusions and current revision. | [`skill:read`](/docs/reference/permissions#skill:read) † |
+| [`patch_agent_skill_policy`](#patch_agent_skill_policy) | Change an internal agent's skill activation mode, allowlist or exclusions using its current expectedRevision from get_agent_skill_policy. | [`skill:read`](/docs/reference/permissions#skill:read) † |
+| [`list_llm_models`](#list_llm_models) | List the provider API keys the caller can use and the models linked to each. | None |
+| [`list_hooks`](#list_hooks) | List an agent's lifecycle hooks. | None |
+| [`create_hook`](#create_hook) | Create a lifecycle hook on an agent. | None |
+| [`update_hook`](#update_hook) | Update an existing lifecycle hook: its event, file name, script content, Python requirements, or enabled state. | None |
+| [`delete_hook`](#delete_hook) | Delete a lifecycle hook by ID. | None |
 
 † This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### create_agent
 
-Required RBAC permission: [`agent:create`](/docs/reference/permissions#agent:create)
+Required RBAC permission: None
 
 #### Input
 
@@ -402,7 +403,7 @@ Required RBAC permission: [`agent:create`](/docs/reference/permissions#agent:cre
 
 ### get_agent
 
-Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
+Required RBAC permission: None
 
 #### Input
 
@@ -495,7 +496,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 ### list_agents
 
-Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
+Required RBAC permission: None
 
 #### Input
 
@@ -536,9 +537,20 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 | `agents[].knowledgeSources[].description` | `string \| null` | Yes | The knowledge source description, if any. |
 | `agents[].knowledgeSources[].type` | `"knowledge_base" \| "knowledge_connector"` | Yes | Whether this source is a knowledge base or connector. |
 
+### delete_agent
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes |  |
+
+
 ### edit_agent
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: None
 
 #### Input
 
@@ -583,7 +595,7 @@ Required RBAC permission: `update` on the agent (granted per item)
 
 ### get_agent_skill_policy
 
-Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
+Required RBAC permission: [`skill:read`](/docs/reference/permissions#skill:read)
 
 Additional access requirement: Also requires [`skill:read`](/docs/reference/permissions#skill:read). Returns an internal agent's skill activation policy.
 
@@ -644,7 +656,7 @@ Additional access requirement: Also requires [`skill:read`](/docs/reference/perm
 
 ### patch_agent_skill_policy
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: [`skill:read`](/docs/reference/permissions#skill:read)
 
 Additional access requirement: Also requires [`skill:read`](/docs/reference/permissions#skill:read). Requires the current revision and an update grant on the agent. Only skills the caller can access may be added.
 
@@ -719,7 +731,7 @@ Additional access requirement: Also requires [`skill:read`](/docs/reference/perm
 
 ### list_llm_models
 
-Required RBAC permission: [`llmModel:read`](/docs/reference/permissions#llmModel:read)
+Required RBAC permission: None
 
 #### Input
 
@@ -743,7 +755,7 @@ Required RBAC permission: [`llmModel:read`](/docs/reference/permissions#llmModel
 
 ### list_hooks
 
-Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
+Required RBAC permission: None
 
 Availability: Served only when the code runtime is enabled (the same prerequisite as the [Code Sandbox](/docs/reference/archestra-mcp-server/skills-and-files#code-sandbox) tools), because a hook executes in the conversation sandbox.
 
@@ -770,7 +782,7 @@ Availability: Served only when the code runtime is enabled (the same prerequisit
 
 ### create_hook
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: None
 
 Availability: Served only when the code runtime is enabled (the same prerequisite as the [Code Sandbox](/docs/reference/archestra-mcp-server/skills-and-files#code-sandbox) tools), because a hook executes in the conversation sandbox.
 
@@ -802,7 +814,7 @@ Availability: Served only when the code runtime is enabled (the same prerequisit
 
 ### update_hook
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: None
 
 Availability: Served only when the code runtime is enabled (the same prerequisite as the [Code Sandbox](/docs/reference/archestra-mcp-server/skills-and-files#code-sandbox) tools), because a hook executes in the conversation sandbox.
 
@@ -834,7 +846,7 @@ Availability: Served only when the code runtime is enabled (the same prerequisit
 
 ### delete_hook
 
-Required RBAC permission: `update` on the agent (granted per item)
+Required RBAC permission: None
 
 Availability: Served only when the code runtime is enabled (the same prerequisite as the [Code Sandbox](/docs/reference/archestra-mcp-server/skills-and-files#code-sandbox) tools), because a hook executes in the conversation sandbox.
 

@@ -46,6 +46,7 @@ function McpToolCallDetail({ id }: { id: string }) {
     data: mcpToolCall,
     isPending,
     isLoadingError,
+    error,
     refetch,
   } = useMcpToolCall({ mcpToolCallId: id });
   const { displayByName } = useMcpServerDisplayByName();
@@ -74,6 +75,7 @@ function McpToolCallDetail({ id }: { id: string }) {
       <ToolCallShell>
         <QueryLoadError
           title="Couldn't load this tool call"
+          error={error}
           onRetry={() => refetch()}
         />
       </ToolCallShell>

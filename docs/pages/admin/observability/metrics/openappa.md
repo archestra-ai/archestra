@@ -6,7 +6,9 @@ order: 9
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Track [Guardrails](/docs/agents/guardrails) hooks and OpenAPPA engine operations through Archestra's standard Prometheus `/metrics` endpoint.
+When you roll out [Guardrails](/docs/agents/guardrails) to a team, two questions come up almost right away: is our policy blocking people from getting work done, and is it slowing agents down?
+
+Archestra exports Guardrails metrics on its standard Prometheus `/metrics` endpoint so you can answer both in Grafana and set up alerts. You can track how many tool calls are allowed vs. denied, how much latency policy checks and annotator models add, and get alerted right away when agents file a [yell](/docs/agents/guardrails/policies#yells) because a rule got in their way. Everything is already on the same `/metrics` endpoint you scrape for the rest of Archestra, with no extra exporter to run.
 
 ## Collection Setup
 
@@ -66,25 +68,22 @@ histogram_quantile(
 
 ## Yell Metrics
 
-Alert on [yells](/docs/agents/guardrails/policies#yells) with `openappa_yells_total`. It counts what the Yells log records, including the calls Break the glass lets through, which never reach the [`yell`](/docs/reference/archestra-mcp-server#yell) hook and so are missing from `openappa_hook_dispatches_total{hook="yell"}`.
+Alert on [yells](/docs/agents/guardrails/policies#yells) with `openappa_yells_total`. It counts what the Yells log records.
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |
-| <span id="openappa_yells_total"></span>`openappa_yells_total` | Counter | `kind`, `superyell` | Committed yells: one per agent or client-failure report, and one per call Break the glass let through. A retried report and a waiver the runtime refuses count nothing. |
+| <span id="openappa_yells_total"></span>`openappa_yells_total` | Counter | `kind`, `superyell` | Committed yells: one per agent or client-failure report. A retried report counts nothing. |
 
 | Label | Values |
 | --- | --- |
-| `kind` | `agent` for a report (the agent's [`yell`](/docs/reference/archestra-mcp-server#yell) call, or a client that cannot receive remedies), `approval_waived` for a call that waited for human approval, `block_waived` for a call no remedy could lift |
-| `superyell` | `true` when the yell also turned Guardrails off for its session, otherwise `false` |
+| `kind` | `agent` for a report: the agent's [`yell`](/docs/reference/archestra-mcp-server#yell) call, or a client that cannot receive remedies |
+| `superyell` | `false`. A yell no longer turns Guardrails off for its session |
 
-Repeats of the same tool and kind merge into one row in the Yells log, but each waived call still counts here. The counter is recorded only while yells are enabled ([`ARCHESTRA_OPENAPPA_YELL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED)).
+Repeats of the same tool and kind merge into one row in the Yells log. The counter is recorded only while yells are enabled ([`ARCHESTRA_OPENAPPA_YELL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED)).
 
 ```promql
 # Any yell in the last 15 minutes
 sum(increase(openappa_yells_total[15m])) > 0
-
-# A session had Guardrails turned off
-sum by (kind) (increase(openappa_yells_total{superyell="true"}[15m])) > 0
 ```
 
 ## Engine Metrics

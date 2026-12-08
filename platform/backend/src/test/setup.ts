@@ -125,6 +125,16 @@ type TestDatabase = ReturnType<typeof drizzle>;
 let testDb: TestDatabase | null = null;
 // Snapshot this file loads on its first database access (see beforeAll).
 let pendingSnapshotPath: string | null = null;
+/**
+ * A test file whose source contains this marker gets a database of its own:
+ * loaded fresh from the snapshot, closed when the file ends, and never taken
+ * from or handed to another file in the worker. For files that drop and
+ * re-create schema objects: after one such file, a PGlite instance that a CI
+ * worker had already carried across many files crashed on its next query
+ * ("null function or function signature mismatch").
+ */
+const OWN_DATABASE_MARKER = "@test-database own";
+let ownDatabase = false;
 // Installed as the app database for the whole file; forwarding through it
 // defers loading PGlite until code actually reaches the database.
 const lazyTestDb = new Proxy({} as TestDatabase, {
@@ -171,7 +181,9 @@ beforeAll(async ({}, suite) => {
     databaseTouched = true;
   } else {
     const filepath = "filepath" in suite ? suite.filepath : suite.file.filepath;
-    if (fs.readFileSync(filepath, "utf-8").includes("useFakeTimers")) {
+    const source = fs.readFileSync(filepath, "utf-8");
+    ownDatabase = source.includes(OWN_DATABASE_MARKER);
+    if (source.includes("useFakeTimers")) {
       await getTestDatabase().$client.waitReady;
     }
   }
@@ -400,10 +412,13 @@ afterAll(async () => {
   if (pgliteClient) {
     const client = pgliteClient;
     pgliteClient = null;
-    if (!(await keepDatabaseForNextFile(client))) await client.close();
+    if (ownDatabase || !(await keepDatabaseForNextFile(client))) {
+      await client.close();
+    }
   }
   testDb = null;
   pendingSnapshotPath = null;
+  ownDatabase = false;
   databaseTouched = false;
 });
 
@@ -419,7 +434,8 @@ function getTestDatabase(): TestDatabase {
     throw new Error("Database not initialized. Did beforeAll run?");
   }
   const kept = takeKeptDatabase(pendingSnapshotPath);
-  if (kept) return installDatabase(kept);
+  if (kept && !ownDatabase) return installDatabase(kept);
+  if (kept) void kept.close().catch(() => {});
   const snapshot = new Blob([fs.readFileSync(pendingSnapshotPath)]);
   const client = new PGlite({ loadDataDir: snapshot, extensions: { vector } });
   if (process.env.ARCHESTRA_TEST_SHARED_WORKERS === "true") {
@@ -489,7 +505,11 @@ function takeKeptDatabase(snapshotPath: string): PGlite | null {
  * whether a file changed either.
  */
 async function databaseState(client: PGlite): Promise<string> {
-  const session = await client.query<{ state: string }>(`
+  // One statement, so nothing can run between reading the session and the
+  // schema. The state taken when a snapshot loads is queued ahead of the
+  // file's first query; with two statements that query ran in between, and
+  // a file that began by changing the schema was kept for the next file.
+  const result = await client.query<{ state: string; fingerprint: string }>(`
     SELECT concat_ws('|',
       (SELECT string_agg(name || '=' || setting, ';' ORDER BY name)
         FROM pg_settings WHERE source = 'session'),
@@ -500,10 +520,8 @@ async function databaseState(client: PGlite): Promise<string> {
       (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'),
       (SELECT count(*) FROM pg_prepared_statements),
       (SELECT count(*) FROM pg_cursors)
-    ) AS state
-  `);
-  const result = await client.query<{ fingerprint: string }>(`
-    SELECT md5(concat_ws('|',
+    ) AS state,
+    md5(concat_ws('|',
       (SELECT string_agg(concat_ws(',', c.relname, c.relkind, a.attname,
           a.atttypid, a.atttypmod, a.attnotnull, a.attnum,
           pg_get_expr(d.adbin, d.adrelid)), ';'
@@ -529,7 +547,8 @@ async function databaseState(client: PGlite): Promise<string> {
         FROM pg_extension)
     )) AS fingerprint
   `);
-  return `${result.rows[0]?.fingerprint ?? ""}:${session.rows[0]?.state ?? ""}`;
+  const row = result.rows[0];
+  return `${row?.fingerprint ?? ""}:${row?.state ?? ""}`;
 }
 
 /**

@@ -27,6 +27,33 @@ import {
 
 vi.mock("@/lib/auth/auth.query");
 
+// xterm needs a real layout engine: stand in a terminal that only reports a
+// usable grid, since these tests cover the session's states, not rendering.
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class Terminal {
+    options = {};
+    textarea = document.createElement("textarea");
+    loadAddon() {}
+    open() {}
+    dispose() {}
+    blur() {}
+    clearSelection() {}
+    attachCustomKeyEventHandler() {}
+    onResize() {}
+    onData() {}
+    write() {}
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class FitAddon {
+    fit() {}
+    proposeDimensions() {
+      return { cols: 80, rows: 24 };
+    }
+  },
+}));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
+
 // The websocket is the process boundary for logs and the shell: record each
 // subscription so a test can push server messages through it.
 const wsHandlers = vi.hoisted(
@@ -54,10 +81,16 @@ const server = setupServer(
 );
 
 const originalScrollIntoView = Element.prototype.scrollIntoView;
+const originalResizeObserver = globalThis.ResizeObserver;
 
 beforeAll(() => {
   // jsdom doesn't implement scrollIntoView, which the switcher's list calls.
   Element.prototype.scrollIntoView = vi.fn();
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
   server.listen({ onUnhandledRequest: "bypass" });
   archestraApiClient.setConfig({ baseUrl: API_ORIGIN });
 });
@@ -75,6 +108,7 @@ beforeEach(() => {
 afterEach(() => server.resetHandlers());
 afterAll(() => {
   Element.prototype.scrollIntoView = originalScrollIntoView;
+  globalThis.ResizeObserver = originalResizeObserver;
   server.close();
   archestraApiClient.setConfig({ baseUrl: "" });
 });
@@ -312,5 +346,291 @@ describe("McpServerConsole", () => {
     const status = screen.getByText("lines").closest("footer");
     expect(status).toHaveTextContent(/3\s*lines/);
     expect(status).toHaveTextContent("kubectl logs -f orbit-mine");
+  });
+  describe("inspector on a hibernated server", () => {
+    const HIBERNATED: Record<string, McpDeploymentStatusEntry> = {
+      [MINE.id]: { state: "hibernated", message: "", error: null },
+    };
+
+    it("wakes the server and lists its tools once it answers", async () => {
+      let answer: (() => void) | undefined;
+      const listTools = vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = () =>
+              resolve(
+                HttpResponse.json({
+                  tools: [
+                    {
+                      name: "browser_click",
+                      description: "Click on a web page",
+                      inputSchema: { type: "object", properties: {} },
+                    },
+                  ],
+                }),
+              );
+          }),
+      );
+      server.use(
+        http.post(`${API_ORIGIN}/api/mcp_server/:id/inspect`, listTools),
+      );
+      renderConsole("inspector", [MINE], { deploymentStatuses: HIBERNATED });
+
+      expect(await screen.findByText("Waking the server")).toBeInTheDocument();
+      expect(screen.getByText("Waking server")).toBeInTheDocument();
+      expect(screen.queryByText("Scaled down while idle")).toBeNull();
+      expect(listTools).toHaveBeenCalledTimes(1);
+
+      answer?.();
+      expect(
+        (await screen.findAllByText("browser_click")).length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByText("Waking the server")).toBeNull();
+    });
+
+    it("says why the wake failed and wakes again on Retry", async () => {
+      const listTools = vi
+        .fn()
+        .mockImplementationOnce(() =>
+          HttpResponse.json(
+            {
+              error: {
+                message:
+                  "orbit-mine cannot start until its image or configuration is fixed.",
+                type: "api_conflict_error",
+              },
+            },
+            { status: 409 },
+          ),
+        )
+        .mockImplementation(() => HttpResponse.json({ tools: [] }));
+      server.use(
+        http.post(`${API_ORIGIN}/api/mcp_server/:id/inspect`, listTools),
+      );
+      renderConsole("inspector", [MINE], { deploymentStatuses: HIBERNATED });
+
+      expect(
+        await screen.findByText(
+          "orbit-mine cannot start until its image or configuration is fixed.",
+        ),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: /Retry/ }));
+
+      await waitFor(() => expect(listTools).toHaveBeenCalledTimes(2));
+    });
+  });
+
+  describe("inspector requests across connections", () => {
+    it("drops a slow wake's answer once another connection is selected", async () => {
+      let answerMine: (() => void) | undefined;
+      const tool = (name: string) => ({
+        name,
+        description: name,
+        inputSchema: { type: "object", properties: {} },
+      });
+      server.use(
+        http.post(`${API_ORIGIN}/api/mcp_server/:id/inspect`, ({ params }) =>
+          params.id === MINE.id
+            ? new Promise<Response>((resolve) => {
+                answerMine = () =>
+                  resolve(HttpResponse.json({ tools: [tool("mine_tool")] }));
+              })
+            : HttpResponse.json({ tools: [tool("shared_tool")] }),
+        ),
+      );
+      renderConsole("inspector", [MINE, SHARED], {
+        deploymentStatuses: {
+          [MINE.id]: { state: "hibernated", message: "", error: null },
+          [SHARED.id]: {
+            state: "running",
+            message: "",
+            error: null,
+            podName: "orbit-shared-0",
+          },
+        },
+      });
+      await screen.findByText("Waking the server");
+
+      const list = await openSwitcher();
+      await userEvent.click(
+        within(list).getByRole("option", { name: /orbit-shared/ }),
+      );
+      expect(
+        (await screen.findAllByText("shared_tool")).length,
+      ).toBeGreaterThan(0);
+
+      answerMine?.();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByText("mine_tool")).toBeNull();
+      expect(screen.getAllByText("shared_tool").length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("shell on a hibernated server", () => {
+    const HIBERNATED: Record<string, McpDeploymentStatusEntry> = {
+      [MINE.id]: {
+        state: "hibernated",
+        message: "",
+        error: null,
+      },
+    };
+    const emit = (type: string, payload: Record<string, unknown>) =>
+      act(() => {
+        for (const handler of wsHandlers.get(type) ?? []) {
+          handler({ type, payload: { serverId: MINE.id, ...payload } });
+        }
+      });
+    const shellSubscribes = () =>
+      vi
+        .mocked(websocketService.send)
+        .mock.calls.filter(([m]) => m.type === "subscribe_mcp_exec");
+
+    it("opens the shell, which wakes the pod, instead of waiting for a tool call", async () => {
+      renderConsole("debug", [MINE], { deploymentStatuses: HIBERNATED });
+
+      await waitFor(() => expect(shellSubscribes()).toHaveLength(1));
+      expect(shellSubscribes()[0][0]).toMatchObject({
+        payload: { serverId: MINE.id },
+      });
+      expect(screen.queryByText("Scaled down while idle")).toBeNull();
+    });
+
+    it("shows the wake while the pod scales up, then connects on its own", async () => {
+      renderConsole("debug", [MINE], { deploymentStatuses: HIBERNATED });
+      await waitFor(() =>
+        expect(wsHandlers.get("mcp_exec_waking")?.size).toBe(1),
+      );
+
+      emit("mcp_exec_waking", {});
+      expect(await screen.findByText("Waking the server")).toBeInTheDocument();
+      expect(screen.getByText("Waking server")).toBeInTheDocument();
+
+      emit("mcp_exec_started", {
+        command: "kubectl exec -it orbit-mine -- /bin/sh",
+        podName: "orbit-mine-0",
+      });
+      await waitFor(() =>
+        expect(screen.getByText("Connected")).toBeInTheDocument(),
+      );
+      expect(screen.queryByText("Waking the server")).toBeNull();
+    });
+
+    it("says why the wake failed and opens a new session on Try again", async () => {
+      renderConsole("debug", [MINE], { deploymentStatuses: HIBERNATED });
+      await waitFor(() =>
+        expect(wsHandlers.get("mcp_exec_error")?.size).toBe(1),
+      );
+
+      emit("mcp_exec_error", {
+        error: "orbit-tracker cannot start until its image is fixed.",
+      });
+      expect(
+        await screen.findByText(
+          "orbit-tracker cannot start until its image is fixed.",
+        ),
+      ).toBeInTheDocument();
+      expect(shellSubscribes()).toHaveLength(1);
+
+      await userEvent.click(screen.getByRole("button", { name: /Try again/ }));
+
+      await waitFor(() => expect(shellSubscribes()).toHaveLength(2));
+      expect(screen.queryByText(/cannot start until/)).toBeNull();
+    });
+
+    it("keeps the waking shell open while the pod passes through pending and running, then fails", async () => {
+      const view = renderConsole("debug", [MINE], {
+        deploymentStatuses: HIBERNATED,
+      });
+      await waitFor(() => expect(shellSubscribes()).toHaveLength(1));
+      emit("mcp_exec_waking", {});
+      await screen.findByText("Waking the server");
+
+      const rerenderWith = (state: McpDeploymentStatusEntry["state"]) =>
+        view.rerender(
+          <QueryClientProvider client={new QueryClient()}>
+            <McpServerConsole
+              tab="debug"
+              serverName="Orbit Tracker"
+              installs={[MINE]}
+              deploymentStatuses={{
+                [MINE.id]: { state, message: "", error: null },
+              }}
+              initialServerId={null}
+            />
+          </QueryClientProvider>,
+        );
+
+      rerenderWith("pending");
+      expect(screen.getByText("Waking the server")).toBeInTheDocument();
+
+      rerenderWith("running");
+      rerenderWith("failed");
+      emit("mcp_exec_error", {
+        error: "orbit-tracker cannot start until its image is fixed.",
+      });
+      expect(
+        await screen.findByText(
+          "orbit-tracker cannot start until its image is fixed.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Try again/ })).toBeVisible();
+      expect(shellSubscribes()).toHaveLength(1);
+    });
+
+    it("does not re-open an ended shell when the connection comes back", async () => {
+      const connectionHandlers: Array<(connected: boolean) => void> = [];
+      vi.mocked(websocketService.onConnectionChange).mockImplementation(
+        (handler) => {
+          connectionHandlers.push(handler);
+          return () => {};
+        },
+      );
+      renderConsole("debug", [MINE], { deploymentStatuses: HIBERNATED });
+      await waitFor(() => expect(shellSubscribes()).toHaveLength(1));
+
+      emit("mcp_exec_error", { error: "orbit-mine could not be woken." });
+      await screen.findByText("orbit-mine could not be woken.");
+      act(() => {
+        for (const handler of connectionHandlers) handler(true);
+      });
+
+      expect(shellSubscribes()).toHaveLength(1);
+    });
+
+    it("does not open the shell on a pod whose wake the Inspector started and lost", async () => {
+      const view = renderConsole("inspector", [MINE], {
+        deploymentStatuses: HIBERNATED,
+      });
+      await screen.findByText(/Waking the server|Connected/);
+
+      view.rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <McpServerConsole
+            tab="debug"
+            serverName="Orbit Tracker"
+            installs={[MINE]}
+            deploymentStatuses={{
+              [MINE.id]: {
+                state: "failed",
+                message: "CrashLoopBackOff",
+                error: null,
+              },
+            }}
+            initialServerId={null}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText(/Deployment failed/)).toBeInTheDocument();
+      expect(shellSubscribes()).toHaveLength(0);
+    });
+
+    it("keeps the Shell tab for a server that was never deployed", async () => {
+      renderConsole("debug", [MINE], { deploymentStatuses: {} });
+
+      expect(await screen.findByText(/Pod is starting/)).toBeInTheDocument();
+      expect(shellSubscribes()).toHaveLength(0);
+    });
   });
 });

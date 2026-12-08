@@ -109,6 +109,11 @@ describe("instanceAnalyticsService", () => {
           identity_provider_count: 0,
           limit_count: 0,
           hook_count: 0,
+          agent_count_user_created: 0,
+          mcp_gateway_count_user_created: 0,
+          mcp_server_count_user_created: 0,
+          skill_count_user_created: 0,
+          app_count_user_created: 0,
           llm_providers: [],
           knowledge_base_connector_types: [],
           chatops_providers: [],
@@ -202,6 +207,7 @@ describe("instanceAnalyticsService", () => {
     expect(heartbeat?.properties).toMatchObject({
       user_count: 1,
       mcp_gateway_count: 1,
+      mcp_gateway_count_user_created: 1,
       team_count: 0,
     });
   });

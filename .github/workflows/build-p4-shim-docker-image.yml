@@ -84,6 +84,7 @@ jobs:
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (!contains(github.workflow_ref, '/release-please.yml@') && 'archestra-gce-16core-spot' || 'archestra-gce-16core') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     permissions:
       contents: read # Required to checkout the repository and build the image.
+      id-token: write # Read build caches from Artifact Registry; fork PRs get no token and use GHCR.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -98,6 +99,17 @@ jobs:
           username: archestra
           password: ${{ secrets.DOCKERHUB_DHI_TOKEN }}
 
+      # Main's image builds keep these caches in Artifact Registry
+      # (build-native-multi-arch-image.yml); this job only reads them.
+      - name: Choose build cache registry
+        id: build-cache
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.1
+        with:
+          registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache-trusted
+          fallback: ghcr.io/archestra-ai/ci
+          service_account: ci-build-cache@friendly-path-465518-r6.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          project: friendly-path-465518-r6
       - name: Build p4 shim image
         uses: $/.github/actions/build-docker-image
         with:
@@ -108,4 +120,4 @@ jobs:
           load: "true"
           tags: p4-shim:${{ github.sha }}
           # Read-only: the publish paths own cache export for this image.
-          cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/p4-shim:buildcache-amd64
+          cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/p4-shim:buildcache-amd64

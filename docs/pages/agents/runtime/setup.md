@@ -3,7 +3,6 @@ title: Agent Runtime Setup
 sidebarTitle: Setup
 description: Prepare Kubernetes nodes, storage, and the Agent Sandbox controller for Agent Runtime
 order: 1
-beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
@@ -54,6 +53,14 @@ The controller does not install a container isolation runtime. Check image archi
 Runtime workspaces use dynamically provisioned `ReadWriteOnce` volumes. Set [`ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_CLASS) to your storage class and [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR) to compatible Linux nodes. For zonal disks, use `WaitForFirstConsumer` and matching node zones. Node-local storage cannot preserve files after node loss.
 
 To keep runs off the node's kernel, use a [sandboxed runtime](#sandboxed-runtime).
+
+## Spot Nodes and Node Loss
+
+A run's pod can disappear while the agent is working: a spot or preemptible node is reclaimed, the cluster autoscaler removes a node, an upgrade drains one, or Kubernetes evicts the pod. The run's files survive, because they live on its volume, and so does the agent's conversation. The command that was running does not. Archestra won't repeat it on its own, because it may already have finished. So by default the run stops as failed, with [`turn.interrupted` or `pod.evicted`](/docs/agents/runtime#read-why-a-run-failed), until someone continues it.
+
+Set [`ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS=true`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS) to continue those runs automatically. Archestra starts a new turn in the same workspace, as the same person and with the same agent, and tells the agent what happened: its files and conversation are intact, and the last command may or may not have finished, so it should check before going on. If a workspace's turns are interrupted more than three times in an hour, Archestra stops continuing it, so a node that keeps dying doesn't cause a loop.
+
+Turn it on when your runtime nodes can disappear, and especially when they are spot or preemptible nodes, which cost much less but can be reclaimed at any time. Leave it off if your agents run commands that a person should check before they run twice, such as deploys or database migrations.
 
 ## Sandboxed Runtime
 

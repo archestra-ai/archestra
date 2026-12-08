@@ -2,7 +2,11 @@ import { OAUTH_TOKEN_TYPE, PLAYWRIGHT_MCP_CATALOG_ID } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import { vi } from "vitest";
-import { hasPermission, userHasPermission } from "@/auth/utils";
+import {
+  getPermissionsForUserContext,
+  hasPermission,
+  userHasPermission,
+} from "@/auth/utils";
 import db, { schema } from "@/database";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -16,7 +20,9 @@ import {
   McpServerModel,
   PlaywrightRuntimeModel,
 } from "@/models";
+import EnvironmentModel from "@/models/environment";
 import McpServerUserModel from "@/models/mcp-server-user";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { secretManager } from "@/secrets-manager";
 import {
   getMcpOAuthCallerBinding,
@@ -96,11 +102,24 @@ vi.mock("@/k8s/mcp-server-runtime", () => ({
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   McpServerWakeError: class McpServerWakeError extends Error {},
+  McpServerWakePendingError: class McpServerWakePendingError extends Error {},
   // SPDX-SnippetEnd
+  McpServerDeploymentFailedError: class McpServerDeploymentFailedError extends Error {},
 }));
 
 const hasPermissionMock = vi.mocked(hasPermission);
 const userHasPermissionMock = vi.mocked(userHasPermission);
+
+/**
+ * An install that names agents checks the caller may update each one. Only
+ * the tests that pass agentIds need role permissions from the mocked module.
+ */
+function allowAgentUpdates() {
+  vi.mocked(getPermissionsForUserContext).mockResolvedValue({
+    agent: ["read", "update"],
+    mcpGateway: ["read", "update"],
+  } as Awaited<ReturnType<typeof getPermissionsForUserContext>>);
+}
 
 // Wait for the reinstall route's `setImmediate`-scheduled background work
 // to flip the install row off "pending". Fails the test if it doesn't —
@@ -418,6 +437,151 @@ describe("mcp server inspect route", () => {
       const colleague = await makeUser({ email: "colleague@example.com" });
       const catalog = await makeInternalMcpCatalog({
         organizationId,
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        ownerId: colleague.id,
+        catalogId: catalog.id,
+        scope: "org",
+      });
+      inspectServerMock.mockResolvedValueOnce({ tools: [] });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/mcp_server/${mcpServer.id}/inspect`,
+        payload: { method: "tools/list" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(inspectServerMock).toHaveBeenCalledTimes(1);
+    });
+
+    // An org-scoped connection is visible to every member, but its registry
+    // entry may still be kept from them. Inspecting calls the server's tools
+    // directly, so it needs the same `use` on the entry as installing does.
+    test("refuses to inspect an org-scoped connection whose registry entry the caller may not use", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      userHasPermissionMock.mockResolvedValue(false);
+      const colleague = await makeUser({ email: "colleague@example.com" });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: colleague.id,
+        access: "personal",
+        serverType: "remote",
+      });
+      const mcpServer = await makeMcpServer({
+        ownerId: colleague.id,
+        catalogId: catalog.id,
+        scope: "org",
+      });
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/mcp_server/${mcpServer.id}/inspect`,
+        payload: { method: "tools/call", toolName: "list_docs" },
+      });
+
+      expect(response.statusCode).toBe(403);
+      expect(inspectServerMock).not.toHaveBeenCalled();
+    });
+
+    test("rechecks a direct Registry grant on every tool call", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      const owner = await makeUser();
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: owner.id,
+        access: { users: [user.id], preset: "manage" },
+      });
+      const server = await makeMcpServer({
+        catalogId: catalog.id,
+        scope: "org",
+      });
+      inspectServerMock.mockResolvedValueOnce({ content: [] });
+      const call = () =>
+        app.inject({
+          method: "POST",
+          url: `/api/mcp_server/${server.id}/inspect`,
+          payload: { method: "tools/call", toolName: "list_docs" },
+        });
+
+      expect((await call()).statusCode).toBe(200);
+
+      const key = {
+        organizationId,
+        resource: "mcpRegistry" as const,
+        scope: catalog.id,
+      };
+      const policy = mustExist(await ResourcePermissionPolicyModel.find(key));
+      const updated = await ResourcePermissionPolicyModel.replace({
+        ...key,
+        revision: policy.revision,
+        grants: policy.grants.map((grant) =>
+          grant.subject.type === "user" && grant.subject.id === user.id
+            ? { ...grant, actions: ["read"] }
+            : grant,
+        ),
+      });
+      expect(updated).not.toBeNull();
+      expect((await call()).statusCode).toBe(403);
+      expect(inspectServerMock).toHaveBeenCalledTimes(1);
+    });
+
+    test("inspects both Playwright runtimes with the built-in Registry grant", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      await makeInternalMcpCatalog({
+        id: PLAYWRIGHT_MCP_CATALOG_ID,
+        organizationId: null,
+        serverType: "local",
+      });
+      const environment = await EnvironmentModel.create({
+        organizationId,
+        name: "Browser test",
+      });
+      await PlaywrightRuntimeModel.reconcileAll();
+
+      for (const environmentId of [null, environment.id]) {
+        const runtime = mustExist(
+          await PlaywrightRuntimeModel.findForEnvironment(environmentId),
+        );
+        vi.mocked(getPermissionsForUserContext).mockResolvedValueOnce({
+          mcpRegistry: ["read"],
+        });
+        inspectServerMock.mockResolvedValueOnce({ content: [] });
+
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/mcp_server/${runtime.id}/inspect`,
+          payload: { method: "tools/call", toolName: "browser_snapshot" },
+        });
+
+        expect(response.statusCode).toBe(200);
+      }
+      expect(inspectServerMock).toHaveBeenCalledTimes(2);
+    });
+
+    test("inspects an org-scoped connection whose registry entry is shared with everyone", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+    }) => {
+      hasPermissionMock.mockResolvedValue({ success: false, error: null });
+      userHasPermissionMock.mockResolvedValue(false);
+      const colleague = await makeUser({ email: "colleague@example.com" });
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        authorId: colleague.id,
+        access: "org",
         serverType: "remote",
       });
       const mcpServer = await makeMcpServer({
@@ -3084,6 +3248,7 @@ describe("mcp server inspect route", () => {
     const { default: AgentToolModel } = await import("@/models/agent-tool");
     const { ToolModel } = await import("@/models");
 
+    allowAgentUpdates();
     const agent = await makeAgent({
       name: "Protected Resource Demo Agent",
       agentType: "mcp_gateway",
@@ -3859,6 +4024,70 @@ describe("mcp server inspect route", () => {
     });
   });
 
+  test("wakes a local server through the inspection, named and cancellable", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+    });
+    const mcpServer = await makeMcpServer({
+      name: "orbit-tracker",
+      ownerId: user.id,
+      catalogId: catalog.id,
+    });
+    inspectServerMock.mockResolvedValueOnce({ tools: [] });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp_server/${mcpServer.id}/inspect`,
+      payload: { method: "tools/list" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const [call] = inspectServerMock.mock.calls[0];
+    expect(call).toMatchObject({
+      mcpServerId: mcpServer.id,
+      mcpServerName: "orbit-tracker",
+    });
+    expect(call.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(call.abortSignal.aborted).toBe(false);
+  });
+
+  test("returns 409 in the Shell tab's wording when the server cannot wake", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { McpServerDeploymentFailedError } =
+      await import("@/k8s/mcp-server-runtime");
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+    });
+    const mcpServer = await makeMcpServer({
+      name: "orbit-tracker",
+      ownerId: user.id,
+      catalogId: catalog.id,
+    });
+    inspectServerMock.mockRejectedValueOnce(
+      new McpServerDeploymentFailedError(
+        "Deployment orbit failed: ImagePullBackOff",
+      ),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp_server/${mcpServer.id}/inspect`,
+      payload: { method: "tools/list" },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.message).toBe(
+      "orbit-tracker cannot start until its image or configuration is fixed. ImagePullBackOff",
+    );
+  });
+
   test("returns 409 when the MCP server times out during inspection", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -4252,6 +4481,7 @@ describe("mcp server inspect route", () => {
     }) => {
       const { default: AgentModel } = await import("@/models/agent");
       const { default: AgentToolModel } = await import("@/models/agent-tool");
+      allowAgentUpdates();
 
       const otherAgent = await makeAgent({
         name: "Explicit Target",

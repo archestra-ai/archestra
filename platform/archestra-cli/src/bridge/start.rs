@@ -108,6 +108,8 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
     {
         // A program that an update downloaded installed itself by now.
         super::update::remove_downloaded_program(&home);
+        // What rooms wrote into the coding agents is as this program has it.
+        crate::rooms::refresh(&home);
     }
     let bridge = Bridge::new(RunOptions {
         auto_update: auto_update_of(args.background),

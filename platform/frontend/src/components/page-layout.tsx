@@ -46,6 +46,7 @@ export function PageLayout({
   documentTitle,
   icon,
   backLink,
+  breadcrumb,
   description,
   status,
   children,
@@ -107,6 +108,11 @@ export function PageLayout({
    * of the header without spending a row of its own.
    */
   backLink?: React.ReactNode;
+  /**
+   * The trail to this page, on a row of its own above the title: for a page
+   * that has left its section's menu, so nothing else says where it sits.
+   */
+  breadcrumb?: React.ReactNode;
   /** Omit on pages whose title needs no gloss — nothing is rendered. */
   description?: React.ReactNode;
   /**
@@ -259,6 +265,11 @@ export function PageLayout({
               headerSpacing.top,
             )}
           >
+            {breadcrumb && (
+              <div data-page-breadcrumb className="mb-2">
+                {breadcrumb}
+              </div>
+            )}
             {/* On phones, the title and actions share a row while the
                 description uses the full width below them. An icon adds a
                 leading column; from `sm` up the title and description stack

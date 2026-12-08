@@ -38,19 +38,27 @@ import type { SetupScriptContext, SetupScriptProxySection } from "../types";
  *   the platform answers for its own resources; the skills marketplace rides
  *   on the same origin, so endpoint reachability covers it;
  * - retries that single request with capped exponential backoff + jitter for
- *   up to 15s when the platform is unreachable, surfacing a "trying to
- *   connect…" line after 3s — with a session-only skip offer on its own
- *   line below it — and a "hang tight" nudge after 10s. Enter/`n` skip
- *   the checks; persistent disconnect requires the reconfigure menu. If the budget runs out,
- *   every remote is treated as down;
+ *   up to 15s when the platform is unreachable. After 3s the probing row
+ *   counts down the retries and the outage panel appears below the rows:
+ *   what is unreachable, what that means for the client, and the keys. Enter
+ *   disconnects the client and starts it, and Space starts the client still
+ *   connected. Keys typed before the panel is
+ *   on screen are dropped, so they never disconnect. If the budget runs out,
+ *   one failed line stands for every remote and the same panel stays;
+ * - shows a key column under the rows the whole run, also when every check
+ *   passes: [Space] skips the check, and [D] asks to confirm (Enter) before it
+ *   disconnects the whole client and starts it. The outage panel takes the
+ *   column's place while it is up;
  * - then plays the pre-loader animation resource by resource (~0.75s of
  *   appended trailing dots — append-only output cannot flicker). Every row
  *   is on screen from the start: the probing row bright, pending rows dim
  *   below it, text aligned into the glyph column. A row lands on a check
  *   for ok, "Failed to connect to <type> (<id-or-slug>)" for a down one — and
  *   after the whole turn, ONE "Disconnect … from Claude? (Y/n)" prompt covers
- *   every down remote. Everything draws on the alternate screen, so the
- *   terminal is clean again after claude exits;
+ *   explicitly down resources; transport failures show the outage panel
+ *   instead. Everything draws on the alternate screen with line wrapping off,
+ *   so a row wider than the terminal is cut at the edge and still redraws in
+ *   place, and the terminal is clean again after claude exits;
  * - keeps a skip entry live the whole run: Space — polled between animation
  *   frames and during the retry wait — ends the pre-loader
  *   immediately and lets the client start, disconnecting and remembering
@@ -317,14 +325,44 @@ export function buildStartupGuardContext(
   };
 }
 
-/** Shared, credential-free outage context for the local launch checks. */
+/**
+ * Shared, credential-free outage context for the local launch checks. One
+ * sentence per line: a single long line breaks mid-word at the terminal edge.
+ */
 export function startupGuardUnreachableWarning(
   ctx: StartupGuardContext,
   client: StartupGuardClient,
 ): string {
-  // Only the origin is safe to display: resource paths may contain tokens.
+  return [
+    `${startupGuardUnreachableTitle(ctx)}.`,
+    `${client.label} is still connected to ${ctx.appName}, so it can report a connection error.`,
+    `Check that ${ctx.appName} is running and that your network or VPN reaches it, then start ${client.binary} again.`,
+    `To disconnect instead, start ${client.binary} in a terminal and press Enter when asked.`,
+  ].join("\n");
+}
+
+/**
+ * What the outage panel and both stderr notes open with. Only the origin is
+ * safe to display: resource paths may contain tokens.
+ */
+export function startupGuardUnreachableTitle(ctx: StartupGuardContext): string {
   const address = ctx.healthUrl ? ` at ${new URL(ctx.healthUrl).origin}` : "";
-  return `${ctx.appName} is unreachable${address}. ${client.label} may report a connection error while its ${ctx.appName} connections remain configured. Check that the instance is running and reachable (including your network or VPN), then retry. To disconnect, run ${client.binary} interactively and use [C] to reconfigure.`;
+  return `${ctx.appName} is unreachable${address}`;
+}
+
+/**
+ * Left on the normal screen after the launch check disconnected the client,
+ * so the way back stays readable once the client has started. After an
+ * outage the script prints {@link startupGuardUnreachableTitle} above it.
+ */
+export function startupGuardDisconnectNotice(
+  ctx: StartupGuardContext,
+  client: StartupGuardClient,
+): string {
+  return [
+    `Disconnected ${client.label} from ${ctx.appName}.`,
+    `To connect again, use the Connect page in ${ctx.appName}.`,
+  ].join("\n");
 }
 
 /**
@@ -392,11 +430,11 @@ GUARD_DOWN_MARKERS=(${resources.map((r) => sh(r.downMarker ?? "")).join(" ")})
 
 # Retry budget for the single health request when the platform is
 # unreachable: capped exponential backoff (1,2,4,4…s) + 0-1s jitter, 15s
-# total. The status line appears after 3s, "hang tight" after 10s. When the
-# budget runs out every remote is treated as down.
+# total. After 3s the probing row counts the retries down and the outage
+# panel offers the keys. When the budget runs out every remote is treated
+# as down.
 RETRY_TOTAL_SECONDS=15
 NOTICE_AFTER_SECONDS=3
-HANG_TIGHT_AFTER_SECONDS=10
 
 # Each resource's turn shows ~0.75s of animation — enough to read as a
 # deliberate step, short enough to never feel like waiting. A tick appends
@@ -458,12 +496,14 @@ GUARD_ACTIVE=()
 ACTIVE_IDXS=''
 ACTIVE_TOTAL=0
 FIRST_ACTIVE=0
+PROXY_ACTIVE=0
 i=0
 while [ "$i" -lt "\${#GUARD_URLS[@]}" ]; do
   if already_disconnected "\${GUARD_KINDS[$i]}"; then
     GUARD_ACTIVE[$i]=0
   else
     GUARD_ACTIVE[$i]=1
+    [ "\${GUARD_KINDS[$i]}" = "proxy" ] && PROXY_ACTIVE=1
     [ "$ACTIVE_TOTAL" -eq 0 ] && FIRST_ACTIVE=$i
     ACTIVE_IDXS="$ACTIVE_IDXS $i"
     ACTIVE_TOTAL=$((ACTIVE_TOTAL + 1))
@@ -495,7 +535,15 @@ probe_reachable() {
 # health URL (per-resource fallback).
 HEALTH_STATE=''
 
+# Set once the launch check disconnected the whole client, every removal
+# proven: by Enter in the outage panel, or by [D] and its confirmation.
+CLIENT_DISCONNECTED=0
 warn_unreachable() {
+  if [ "$CLIENT_DISCONNECTED" = "1" ]; then
+    [ "$HEALTH_STATE" = "down" ] && printf '%s\\n' ${sh(`${startupGuardUnreachableTitle(ctx)}.`)} >&2
+    printf '%s\\n' ${sh(startupGuardDisconnectNotice(ctx, client))} >&2
+    return 0
+  fi
   [ "$HEALTH_STATE" = "down" ] || return 0
   [ "$GUARD_UNINSTALLED" != "1" ] || return 0
   printf '%s\\n' ${sh(startupGuardUnreachableWarning(ctx, client))} >&2
@@ -564,15 +612,15 @@ fi
 # macOS system bash 3.2 falls back to 1s ticks.
 TICK=1
 if [ "\${BASH_VERSINFO[0]:-3}" -ge 4 ]; then TICK=0.25; fi
-# Animation frames double as key polls (for Space/[C]). Bash 4+ reads with a
+# Animation frames double as key polls (for Space/[D]). Bash 4+ reads with a
 # fractional timeout; 3.2 uses one background blocking read that frame_tick
 # polls without slowing the animation (see start_frame_key_reader).
 FRAME_KEYS=0
 if [ "\${BASH_VERSINFO[0]:-3}" -ge 4 ]; then FRAME_KEYS=1; fi
-# The [C] window on the all-healthy pass. Fractional read -t needs bash 4;
+# The [D] window on the all-healthy pass. Fractional read -t needs bash 4;
 # 3.2 rounds it up to a whole second.
-RECONFIG_WAIT=2
-if [ "\${BASH_VERSINFO[0]:-3}" -ge 4 ]; then RECONFIG_WAIT=1.5; fi
+KEYS_WAIT=2
+if [ "\${BASH_VERSINFO[0]:-3}" -ge 4 ]; then KEYS_WAIT=1.5; fi
 ARCH_ESC=$(printf '\\033')
 
 line_reset() { printf '\\r\\033[2K'; }
@@ -610,7 +658,7 @@ spin_tick() {
 # default IFS strips a read space into '', indistinguishable from Enter.
 #
 # Any OTHER key pressed mid-probe belongs to a prompt that has not appeared
-# yet (a typed-ahead y for the down prompt, the 1 after a [C]); consuming it
+# yet (a typed-ahead y for the down prompt); consuming it
 # here would make that prompt hang. So the first such key ends the polling —
 # it is kept in PENDING_KEY for the next prompt to read first, and every key
 # after it stays buffered in the tty, exactly as before frames read keys.
@@ -622,7 +670,7 @@ FRAME_KEY_FILE=''
 handle_frame_key() {
   case "$key" in
     ' ') SKIP_NOW=1 ;;
-    c|C) OPEN_MENU=1; FRAME_KEYS=0 ;;
+    d|D) DISCONNECT_ASKED=1; FRAME_KEYS=0 ;;
     *) PENDING_KEY="$key"; PENDING_KEY_SET=1; FRAME_KEYS=0 ;;
   esac
 }
@@ -654,7 +702,7 @@ stop_frame_key_reader() {
   rm -f "$FRAME_KEY_FILE"
   FRAME_KEY_PID=''; FRAME_KEY_FILE=''
 }
-frame_tick() { # one animation frame; harvests Space/[C] pressed mid-probe
+frame_tick() { # one animation frame; harvests Space/[D] pressed mid-probe
   if [ "$FRAME_KEYS" = "1" ]; then
     key=''
     IFS= read -rs -n 1 -t "$FRAME_SLEEP" key </dev/tty 2>/dev/null || return 0
@@ -824,143 +872,48 @@ if [ "$ARCH_DISCONNECT_ALL" = "1" ]; then
   exit 1
 fi
 
-# ---- Reconfigure menu -------------------------------------------------
-# Opened with [C] from the prompt under the rows. Every remote is already on
-# screen in a stable block, so the menu just re-decorates those rows in place
-# ([n] label) and reads number keys — no redraw, no layout jump. Pressing a
-# number disconnects that remote (reverse-of-connect, verified, then
-# remembered) and lands its row on the purple check — or on ✗ with its number
-# still live when the removal cannot be proven; Esc or Enter leaves and lets
-# claude start. Removing the last connected remote takes the guard with it,
-# but only when every removal was proven. Rows list every active remote
-# regardless of reachability.
-MENU_DONE=' '
-menu_at_row()    { printf '\\033[%dA\\r\\033[2K' "$((ACTIVE_TOTAL - $1 + 1))"; }
-menu_leave_row() { printf '\\033[%dB\\r' "$((ACTIVE_TOTAL - $1 + 1))"; }
-menu_paint_row() { # $1 pos, $2 idx — draw its current menu state in place
-  menu_at_row "$1"
-  case "$MENU_DONE" in
-    *" $2 "*) printf '%s✓%s Disconnected %s' "$C_ACCENT" "$C_RESET" "\${GUARD_LABELS[$2]}" ;;
-    *)        printf '%s[%s]%s %s' "$C_ACCENT" "$1" "$C_RESET" "\${GUARD_LABELS[$2]}" ;;
-  esac
-  menu_leave_row "$1"
+# The key column under the rows, in the style of the outage panel: one key
+# per line. It is drawn once BEFORE the first probe and stays on screen the
+# whole run — through every check and the healthy pass's closing beat — so
+# both keys are always offered, never just at the end. Its two lines sit one
+# and two lines under the line below the block; $1 is the rows from the
+# cursor down to that line. Drawn by save/restore, so the rows above keep
+# animating without touching it. The lines must already exist (a cursor-down
+# move stops at the last terminal line): draw_guard_screen makes the room.
+draw_launch_keys() {
+  printf '\\033[s\\033[%dB\\r\\033[2K  %s[Space]%s  Skip this check\\033[1B\\r\\033[2K  %s[D]%s      Disconnect ${client.label} from %s\\033[u' "$((\${1:-0} + 1))" "$C_ACCENT" "$C_RESET" "$C_ACCENT" "$C_RESET" "$APP_NAME"
 }
-menu_disconnect_row() { # $1 pos, $2 idx — animate the reversal on its own row
-  menu_at_row "$1"
-  spin_start "Disconnecting \${GUARD_LABELS[$2]}"
-  # Subshell for the same bash 3.2 reason as disconnect_resource above.
-  ( disconnect_actions "\${GUARD_KINDS[$2]}" ) >/dev/null 2>&1 &
-  arch_dp=$!
-  pad=0
-  while kill -0 "$arch_dp" 2>/dev/null || [ "$pad" -lt "$MIN_CHECK_FRAMES" ]; do
-    sleep "$FRAME_SLEEP"
-    spin_tick
-    pad=$((pad + 1))
-  done
-  wait "$arch_dp" 2>/dev/null || true
-  line_reset
-  # Same contract as disconnect_resource: only a removal we can prove lands
-  # the check and the skip-file entry. Verify output is suppressed because
-  # this line is repainted in place — the row itself carries the verdict,
-  # and an unproven removal keeps its number so it can be retried.
-  if ! disconnect_verify "\${GUARD_KINDS[$2]}" >/dev/null 2>&1; then
-    DISCONNECT_FAILED=1
-    printf '%s✗ Could not disconnect %s — [%s] to retry%s' "$C_ERR" "\${GUARD_LABELS[$2]}" "$1" "$C_RESET"
-    menu_leave_row "$1"
-    return 1
-  fi
-  printf '%s✓%s Disconnected %s' "$C_ACCENT" "$C_RESET" "\${GUARD_LABELS[$2]}"
-  menu_leave_row "$1"
-  remember_disconnected "\${GUARD_KINDS[$2]}"
-  return 0
-}
-reconfigure_menu() {
-  GUARD_DWELL=1
-  MENU_DONE=' '
-  menu_pos=0
-  for menu_idx in $ACTIVE_IDXS; do
-    menu_pos=$((menu_pos + 1))
-    menu_paint_row "$menu_pos" "$menu_idx"
-  done
-  printf '\\033[s\\n\\r\\033[2K%s  Press 1-%s to disconnect a resource from ${client.promptName} · [Esc] Done%s\\033[u' "$C_DIM" "$ACTIVE_TOTAL" "$C_RESET"
+clear_launch_keys() { printf '\\033[s\\033[%dB\\r\\033[2K\\033[1B\\r\\033[2K\\033[u' "$((\${1:-0} + 1))"; }
+
+# The healthy pass's closing beat: the keys are already on screen, so just wait
+# KEYS_WAIT for [D] before letting claude start. A [D] pressed earlier
+# while the probes ran was harvested between frames (see DISCONNECT_ASKED).
+# Esc at the confirmation comes back here: the keys are drawn again and the
+# beat runs once more.
+offer_launch_keys_tail() {
   while :; do
     key=''
-    read -rs -n 1 key </dev/tty 2>/dev/null || break
-    case "$key" in
-      ''|q|Q|"$ARCH_ESC") break ;;
-      [1-9])
-        menu_pos=0; menu_target=''
-        for menu_idx in $ACTIVE_IDXS; do
-          menu_pos=$((menu_pos + 1))
-          [ "$menu_pos" = "$key" ] && { menu_target=$menu_idx; break; }
-        done
-        [ -z "$menu_target" ] && continue
-        case "$MENU_DONE" in *" $menu_target "*) continue ;; esac
-        menu_disconnect_row "$key" "$menu_target" || continue
-        MENU_DONE="$MENU_DONE$menu_target "
-        menu_left=0
-        for menu_idx in $ACTIVE_IDXS; do
-          case "$MENU_DONE" in *" $menu_idx "*) ;; *) menu_left=$((menu_left + 1)) ;; esac
-        done
-        if [ "$menu_left" -eq 0 ] && [ "$DISCONNECT_FAILED" = "0" ]; then
-          uninstall_guard
-          break
-        fi
-        ;;
-    esac
-  done
-  # clear the footer; repaint any still-connected row back to its check result
-  printf '\\033[s\\n\\r\\033[2K\\033[u'
-  menu_pos=0
-  for menu_idx in $ACTIVE_IDXS; do
-    menu_pos=$((menu_pos + 1))
-    case "$MENU_DONE" in *" $menu_idx "*) continue ;; esac
-    menu_at_row "$menu_pos"
-    if resource_down "$menu_idx"; then
-      printf '%s✗ Failed to connect to %s%s' "$C_ERR" "\${GUARD_FAIL_NAMES[$menu_idx]}" "$C_RESET"
-    else
-      printf '%s✓%s %s' "$C_ACCENT" "$C_RESET" "\${GUARD_LABELS[$menu_idx]}"
+    if [ "$DISCONNECT_ASKED" = "1" ]; then
+      DISCONNECT_ASKED=0
+      key='d'
+    elif [ "$PENDING_KEY_SET" != "1" ]; then
+      # A key typed ahead during the probes stays for the client: unrelated
+      # input must not select an action here.
+      IFS= read -rs -n 1 -t "$KEYS_WAIT" key </dev/tty 2>/dev/null || key=''
+      case "$key" in
+        d|D|'') ;;
+        *) PENDING_KEY="$key"; PENDING_KEY_SET=1; key='' ;;
+      esac
     fi
-    menu_leave_row "$menu_pos"
-  done
-  return 0
-}
-
-# The persistent entry under the rows. It is drawn once BEFORE the first
-# probe and stays on screen the whole run — through every check and the
-# healthy pass's closing beat — so [C] is always offered, never just at the
-# end. Drawn one line below the block via save/restore, so the rows above
-# keep animating without touching it.
-RECONFIG_HINT_TEXT="  To skip press [Space] · to reconfigure your $APP_NAME connection press [C]"
-draw_reconfigure_hint() { printf '\\033[s\\n\\r\\033[2K%s%s%s\\033[u' "$C_DIM" "$RECONFIG_HINT_TEXT" "$C_RESET"; }
-clear_reconfigure_hint() { printf '\\033[s\\n\\r\\033[2K\\033[u'; }
-
-# The healthy pass's closing beat: the hint is already on screen, so just wait
-# RECONFIG_WAIT for the key before letting claude start. A [C] pressed earlier
-# while the probes ran was buffered (echo is off, so it left no smudge) and is
-# read here.
-offer_reconfigure_tail() {
-  if [ "$PENDING_KEY_SET" = "1" ]; then
-    # a key typed ahead during the probes counts as the pressed key — but only
-    # for [C]; unrelated input must not select a menu action.
-    case "$PENDING_KEY" in
-      c|C) key="$PENDING_KEY"; PENDING_KEY_SET=0 ;;
-      *) key='' ;;
-    esac
-  else
-    key=''
-    IFS= read -rs -n 1 -t "$RECONFIG_WAIT" key </dev/tty 2>/dev/null || key=''
-    # Preserve unrelated input without treating it as a menu action.
+    clear_launch_keys
     case "$key" in
-      c|C|'') ;;
-      *) PENDING_KEY="$key"; PENDING_KEY_SET=1; key='' ;;
+      d|D) ;;
+      *) return 0 ;;
     esac
-  fi
-  clear_reconfigure_hint
-  case "$key" in
-    c|C) reconfigure_menu ;;
-  esac
-  return 0
+    confirm_disconnect 0
+    [ "$CONFIRM_RESULT" = "back" ] || return 0
+    draw_launch_keys
+  done
 }
 
 # The health request checks for updates on every launch. Show the reason and
@@ -988,24 +941,17 @@ notify_version_update() {
 }
 
 # When something is down: the quick (Y/n) reverses everything that failed in
-# one keypress, and [C] opens the full reconfigure menu instead. Anything
-# else keeps them. When every remote is down and the user disconnects them
-# all, nothing is left to check, so the guard silently removes itself too —
-# the Disconnected rows say everything.
+# one keypress. Anything else keeps them. When every remote is down and the
+# user disconnects them all, nothing is left to check, so the guard silently
+# removes itself too — the Disconnected rows say everything.
 prompt_down_all() {
-  # No response is not evidence of a deleted/revoked resource. Keep routing
-  # configured; only the explicit reconfigure menu may disconnect in an outage.
-  transport_outage=0
-  if [ "$HEALTH_STATE" = "down" ] || [ -z "$HEALTH_URL" ]; then
-    transport_outage=1
-    down_prompt="Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured."
-  elif [ "$DOWN_COUNT" -eq 1 ]; then
+  if [ "$DOWN_COUNT" -eq 1 ]; then
     set -- $DOWN_IDXS
     down_prompt="Disconnect \${GUARD_FAIL_NAMES[$1]} from ${client.promptName} now? (Y/n)"
   else
     down_prompt="Disconnect all $DOWN_COUNT unreachable resources from ${client.promptName} now? (Y/n)"
   fi
-  printf '\\033[s\\n\\r\\033[2K%s\\n\\r\\033[2K%s  or press [C] to reconfigure your %s connection%s\\033[u' "$down_prompt" "$C_DIM" "$APP_NAME" "$C_RESET"
+  printf '\\033[s\\n\\r\\033[2K%s\\033[u' "$down_prompt"
   if [ "$PENDING_KEY_SET" = "1" ]; then
     # a key typed ahead during the probes answers this prompt
     key="$PENDING_KEY"; PENDING_KEY_SET=0
@@ -1015,13 +961,9 @@ prompt_down_all() {
     # Enter — and the advertised skip key would accept the disconnect
     IFS= read -rs -n 1 key </dev/tty 2>/dev/null || key='n'
   fi
-  printf '\\033[s\\n\\r\\033[2K\\n\\r\\033[2K\\033[u'
+  printf '\\033[s\\n\\r\\033[2K\\033[u'
   case "$key" in
-    c|C)
-      reconfigure_menu
-      ;;
     y|Y|'')
-      [ "$transport_outage" = "0" ] || return 0
       GUARD_DWELL=1
       disconnect_and_forget $DOWN_IDXS
       [ "$DOWN_COUNT" -ge "$ACTIVE_TOTAL" ] && [ "$DISCONNECT_FAILED" = "0" ] && uninstall_guard
@@ -1038,33 +980,305 @@ prompt_down_all() {
   return 0
 }
 
-# Transport failures offer a session-only skip. Persistent removal stays in
-# the explicit reconfigure menu, independently of endpoint reachability.
-WAIT_PROMPT_SHOWN=0
-show_wait_prompt() {
-  [ "$WAIT_PROMPT_SHOWN" = "1" ] && return 0
-  WAIT_PROMPT_SHOWN=1
-  wait_prompt="Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured."
-  # two lines below the block: the persistent [C] hint sits at +1, this
-  # skip offer at +2, so both stay visible during the outage wait
-  printf '\\033[s\\033[%dB\\r\\033[2K%s \\033[u' "$((ACTIVE_TOTAL + 2))" "$wait_prompt"
+# ---- Outage panel -----------------------------------------------------
+# Shown under the rows when the platform does not answer: what is
+# unreachable, what that means for this client, and the keys. Enter reverses
+# the connect steps and starts the client, and its label says so: no response
+# is not evidence of a deleted or revoked resource, so the disconnect is only
+# ever the answer to that line. Each line is drawn by cursor save/restore, $1
+# rows below the cursor, so the same panel serves the retry wait (cursor on the
+# probing row) and the closing prompt (cursor under the block). Its first lines
+# take the place of the key column (see draw_launch_keys), whose keys do not
+# count while it is up.
+#
+# A cursor-down move stops at the last terminal line, so in a short terminal
+# (an editor's terminal panel) every panel line would land on that one line
+# and only the last would show. The panel therefore scrolls the screen first
+# until its rows exist; the logo leaves through the top, the keys stay. Call
+# it with the cursor in column 0.
+OUTAGE_PANEL_MAX_LINES=6
+OUTAGE_TITLE=${sh(startupGuardUnreachableTitle(ctx))}
+# Without model routing the client cannot answer at all. With routing up
+# and the rest down it still answers, minus its tools.
+OUTAGE_PROXY=$PROXY_ACTIVE
+OUTAGE_PANEL_SHOWN=0
+# Rows of the block above the closing prompt: one per remote, or the single
+# line that stands for all of them when nothing answered.
+OUTAGE_ROWS=$ACTIVE_TOTAL
+OUTAGE_PANEL_SEEN=0
+OUTAGE_PANEL_DIST=0
+OUTAGE_PANEL_LINES=0
+# Whatever was typed before the panel first appeared answered nothing the
+# person had read: the start of a prompt meant for the client, most likely. A
+# health request blocks for seconds on a dead route, so such keys can still
+# sit in the terminal's input queue. Empty the queue with one read that
+# returns at once, so an Enter in there never counts as the panel's Enter.
+drop_typed_ahead() {
+  PENDING_KEY_SET=0
+  drop_tty=$(stty -g </dev/tty 2>/dev/null) || return 0
+  if stty -icanon min 0 time 0 </dev/tty 2>/dev/null; then
+    dd bs=4096 count=1 </dev/tty >/dev/null 2>&1 || true
+  fi
+  restore_tty "$drop_tty"
+  return 0
 }
-clear_wait_prompt() {
-  [ "$WAIT_PROMPT_SHOWN" = "1" ] && printf '\\033[s\\033[%dB\\r\\033[2K\\033[u' "$((ACTIVE_TOTAL + 2))"
-  WAIT_PROMPT_SHOWN=0
+# Put the terminal back as stty -g saved it. Some stty builds (uutils, the
+# default on newer Ubuntu) print a -g string they cannot read back: line mode
+# then comes back by name, as the launch check runs in it. Without that, the
+# client and the shell after it would start with line editing off.
+restore_tty() {
+  stty "$1" </dev/tty 2>/dev/null || stty icanon min 1 time 0 </dev/tty 2>/dev/null || true
+}
+# An arrow or function key sends Esc and more bytes in one go (Esc [ D for
+# Left); a lone Esc is just Esc. Call it after reading an Esc: it takes the
+# rest of that one key, up to its final letter or ~, without waiting, and
+# leaves any key typed after it. 0 = a key sequence (now consumed), 1 = a lone
+# Esc. Without it, the D of a Left arrow would read as [D].
+escape_sequence_read() {
+  esc_tty=$(stty -g </dev/tty 2>/dev/null) || return 1
+  stty -icanon min 0 time 0 </dev/tty 2>/dev/null || return 1
+  esc_seq=1
+  esc_byte=$(dd bs=1 count=1 </dev/tty 2>/dev/null)
+  case "$esc_byte" in
+    '') esc_seq=0 ;;
+    '['|O)
+      esc_i=0
+      while [ "$esc_i" -lt 8 ]; do
+        esc_byte=$(dd bs=1 count=1 </dev/tty 2>/dev/null)
+        case "$esc_byte" in
+          ''|[[:alpha:]]|'~') break ;;
+        esac
+        esc_i=$((esc_i + 1))
+      done
+      ;;
+  esac
+  restore_tty "$esc_tty"
+  [ "$esc_seq" = "1" ]
+}
+outage_panel_line() { # $1 text, already colored
+  OUTAGE_PANEL_LINES=$((OUTAGE_PANEL_LINES + 1))
+  printf '\\033[s\\033[%dB\\r\\033[2K%s\\033[u' "$((OUTAGE_PANEL_DIST + OUTAGE_PANEL_LINES))" "$1"
+}
+# The panel's lines must fit under the rows. In a terminal shorter than the
+# rows plus the whole panel, the move back up stops at the top row and the
+# lines land on each other. A short terminal therefore gets fewer lines: the
+# least needed go first, and the Enter line always shows.
+OUTAGE_PANEL_ROOM=$OUTAGE_PANEL_MAX_LINES
+panel_fits() { [ "$OUTAGE_PANEL_ROOM" -ge "$1" ]; } # $1 lines the panel needs
+open_panel() { # $1 rows between the cursor and the line under the block
+  OUTAGE_PANEL_DIST=$1
+  OUTAGE_PANEL_LINES=0
+  OUTAGE_PANEL_ROOM=$OUTAGE_PANEL_MAX_LINES
+  outage_size=$(stty size </dev/tty 2>/dev/null) || outage_size=''
+  outage_height=\${outage_size%% *}
+  case "$outage_height" in ''|*[!0-9]*) outage_height=0 ;; esac
+  if [ "$outage_height" -gt 0 ] && [ $((outage_height - 1 - $1)) -lt "$OUTAGE_PANEL_ROOM" ]; then
+    OUTAGE_PANEL_ROOM=$((outage_height - 1 - $1))
+    [ "$OUTAGE_PANEL_ROOM" -lt 1 ] && OUTAGE_PANEL_ROOM=1
+  fi
+  outage_room=$(($1 + OUTAGE_PANEL_ROOM))
+  outage_i=0
+  while [ "$outage_i" -lt "$outage_room" ]; do printf '\\n'; outage_i=$((outage_i + 1)); done
+  printf '\\033[%dA\\r' "$outage_room"
+  # the panel takes the key column's place; a short one would leave part of it
+  clear_launch_keys "$1"
+}
+# The key that disconnects: shared by the outage panel and the [D]
+# confirmation, and the same for every client. $1 is the room the panel
+# needs to show the hint under it as well.
+panel_disconnect_keys() {
+  outage_panel_line "  \${C_ACCENT}[Enter]$C_RESET  Disconnect and start ${client.label}"
+  if panel_fits "$1"; then
+    outage_panel_line "           \${C_DIM}To connect again later, use the Connect page.$C_RESET"
+  fi
+  return 0
+}
+draw_outage_panel() { # $1 rows between the cursor and the line under the block
+  if [ "$OUTAGE_PANEL_SEEN" = "0" ]; then
+    OUTAGE_PANEL_SEEN=1
+    drop_typed_ahead
+  fi
+  open_panel "$1"
+  OUTAGE_PANEL_SHOWN=1
+  if panel_fits 2; then outage_panel_line "  $C_LOGO$OUTAGE_TITLE$C_RESET"; fi
+  if ! panel_fits 4; then
+    :
+  elif [ "$OUTAGE_PROXY" = "1" ]; then
+    outage_panel_line "  ${client.label} cannot answer until $APP_NAME is reachable again."
+  else
+    outage_panel_line "  ${client.label} cannot use its $APP_NAME tools for now."
+  fi
+  if panel_fits 5; then outage_panel_line ''; fi
+  panel_disconnect_keys 3
+  return 0
+}
+clear_outage_panel() {
+  OUTAGE_PANEL_SHOWN=0
+  while [ "$OUTAGE_PANEL_LINES" -gt 0 ]; do
+    printf '\\033[s\\033[%dB\\r\\033[2K\\033[u' "$((OUTAGE_PANEL_DIST + OUTAGE_PANEL_LINES))"
+    OUTAGE_PANEL_LINES=$((OUTAGE_PANEL_LINES - 1))
+  done
   return 0
 }
 
-# Retry health with backoff. Skipping changes this launch only; it never
-# removes routing, credentials, the guard, or its shell wrappers.
+# Enter: reverse every connect step of this client, each removal verified, as
+# its label says. The person asked for one thing, so the screen answers with
+# one line in place of the rows: the dots grow while every removal runs, then
+# the line lands on a check. Only a removal that failed gets a line of its
+# own. The guard then removes itself, and the exit note says how to connect
+# again. A failed removal keeps the guard, so the next launch offers the
+# disconnect again.
+OUTAGE_IDXS="$ACTIVE_IDXS"
+disconnect_client() { # $1 rows from the cursor up to the first row of the block
+  GUARD_DWELL=1
+  [ "$1" -gt 0 ] && printf '\\033[%dA' "$1"
+  printf '\\r\\033[J'
+  spin_start "Disconnecting ${client.label} from $APP_NAME"
+  # The explicit ( ) forces a real fork on bash 3.2 (see disconnect_resource).
+  ( for outage_i in $OUTAGE_IDXS; do disconnect_actions "\${GUARD_KINDS[$outage_i]}"; done ) >/dev/null 2>&1 &
+  arch_dp=$!
+  pad=0
+  while kill -0 "$arch_dp" 2>/dev/null || [ "$pad" -lt "$MIN_CHECK_FRAMES" ]; do
+    sleep "$FRAME_SLEEP"
+    spin_tick
+    pad=$((pad + 1))
+  done
+  wait "$arch_dp" 2>/dev/null || true
+  line_reset
+  outage_proxy_gone=0
+  for outage_i in $OUTAGE_IDXS; do
+    # Only a removal we could prove is recorded as done (see disconnect_and_forget).
+    if disconnect_verify "\${GUARD_KINDS[$outage_i]}"; then
+      remember_disconnected "\${GUARD_KINDS[$outage_i]}"
+      [ "\${GUARD_KINDS[$outage_i]}" = "proxy" ] && outage_proxy_gone=1
+    else
+      DISCONNECT_FAILED=1
+      printf '%s✗ Could not disconnect %s%s\\n' "$C_ERR" "\${GUARD_LABELS[$outage_i]}" "$C_RESET"
+    fi
+  done
+  if [ "$DISCONNECT_FAILED" = "0" ]; then
+    printf '%s✓%s ${client.label} is fully disconnected from %s\\n' "$C_ACCENT" "$C_RESET" "$APP_NAME"
+    CLIENT_DISCONNECTED=1
+    uninstall_guard
+  fi${
+    ctx.proxy
+      ? `
+  [ "$outage_proxy_gone" = "1" ] && proxy_disconnect_notes`
+      : ""
+  }
+  return 0
+}
+
+# [D]: the instance may be healthy and the launch can go on without it, so one
+# more key stands between the press and the removal. The confirmation takes
+# the place of the key column, in the outage panel's style and with its keys:
+# Enter disconnects the whole client and starts it, and Esc goes back to the
+# key column (CONFIRM_RESULT=back: the caller draws the column again and
+# carries on with the launch). Any other key is ignored. Whatever was typed
+# before the confirmation appeared is dropped, so only an Enter pressed at it
+# counts. $1 is the rows from the cursor down to the line under the block.
+DISCONNECT_ASKED=0
+CONFIRM_RESULT=done
+confirm_disconnect() {
+  CONFIRM_RESULT=done
+  drop_typed_ahead
+  open_panel "$1"
+  if panel_fits 3; then outage_panel_line "  \${C_LOGO}Disconnect ${client.label} from $APP_NAME?$C_RESET"; fi
+  if panel_fits 5; then outage_panel_line ''; fi
+  panel_disconnect_keys 4
+  if panel_fits 2; then outage_panel_line "  \${C_ACCENT}[Esc]$C_RESET    Back"; fi
+  while :; do
+    # Enter reads as an empty key. A read that fails (the terminal went
+    # away) must not look like one: it leaves, with nothing removed.
+    key='?'
+    IFS= read -rs -n 1 key </dev/tty 2>/dev/null || { clear_outage_panel; return 0; }
+    case "$key" in
+      '') break ;;
+      # an arrow key is ignored here, as any other key; only a lone Esc goes back
+      "$ARCH_ESC") escape_sequence_read || break ;;
+    esac
+  done
+  clear_outage_panel
+  if [ -z "$key" ]; then
+    disconnect_client "$((ACTIVE_TOTAL - $1))"
+    return 0
+  fi
+  # nothing typed here is for the screen Esc goes back to
+  drop_typed_ahead
+  CONFIRM_RESULT=back
+  return 0
+}
+
+# One line stands for every remote when nothing answered. Call it with the
+# cursor on the first row of the block.
+land_outage_row() {
+  line_reset
+  printf '\\033[J%s✗ Failed to connect to %s%s\\n' "$C_ERR" "$APP_NAME" "$C_RESET"
+  OUTAGE_ROWS=1
+}
+
+# The closing prompt of an outage: the panel stays until a key is pressed.
+# Any key other than Enter starts the client still connected. (An Enter
+# pressed at the panel during the retry wait never gets here: the disconnect
+# runs right after the wait.)
+OUTAGE_DISCONNECT_ASKED=0
+prompt_outage() {
+  # With per-resource probes (no health URL) only part of the remotes can be down.
+  [ -n "$HEALTH_URL" ] || OUTAGE_PROXY=$PROXY_DOWN
+  draw_outage_panel 0
+  # Enter reads as an empty key. A read that fails (the terminal went away)
+  # must not look like one.
+  key='?'
+  IFS= read -rs -n 1 key </dev/tty 2>/dev/null || key='?'
+  # the rest of an arrow key is not for the client
+  [ "$key" = "$ARCH_ESC" ] && escape_sequence_read
+  clear_outage_panel
+  # the cursor sits under the rows; the one line takes their place
+  [ -z "$key" ] && disconnect_client "$OUTAGE_ROWS"
+  return 0
+}
+
+# Retry health with backoff. Space and N change this launch only; they never
+# remove routing, credentials, the guard, or its shell wrappers. Enter counts
+# only once the outage panel is on screen; the disconnect then runs right
+# after this wait (see drop_typed_ahead for the keys typed before the panel).
 SKIP_ALL=0
 LAST_WAIT_NOTE=''
+# Seconds of the retry budget already used: a wait that the [D] confirmation
+# interrupted carries on from there when Esc comes back to it.
+WAIT_SPENT=0
+# 1 = the wait carries on after the confirmation: it goes straight to the
+# retries, so a key is read within a tick instead of after a health request
+# that can block for seconds.
+WAIT_RESUMED=0
+health_answered() {
+  HEALTH_STATE='ok'
+  if [ "$OUTAGE_PANEL_SHOWN" = "1" ]; then
+    clear_outage_panel
+    # the panel took the key column's place; put the keys back
+    draw_launch_keys "$ACTIVE_TOTAL"
+  fi
+  return 0
+}
+# Back from the [D] confirmation to the retry wait: the first row probes
+# again, with the key column under the rows.
+resume_health_wait() {
+  HEALTH_STATE=''
+  LAST_WAIT_NOTE=''
+  WAIT_RESUMED=1
+  spin_start "\${GUARD_LABELS[$FIRST_ACTIVE]}"
+  draw_launch_keys "$ACTIVE_TOTAL"
+  return 0
+}
 wait_for_health() {
-  fetch_health && { HEALTH_STATE='ok'; return 0; }
-  start=$(date +%s)
+  if [ "$WAIT_RESUMED" = "0" ]; then
+    fetch_health && { health_answered; return 0; }
+  fi
+  WAIT_RESUMED=0
+  start=$(( $(date +%s) - WAIT_SPENT ))
   next_delay=1
-  next_attempt=$((start + 1))
-  last_elapsed=0
+  next_attempt=$(( $(date +%s) + 1 ))
+  last_elapsed=$WAIT_SPENT
   while :; do
     key=''
     got_key=0
@@ -1073,15 +1287,17 @@ wait_for_health() {
       case "$key" in
         n|N) SKIP_ALL=1; break ;;
         ' ') SKIP_NOW=1; break ;;
-        c|C) OPEN_MENU=1; break ;;
-        '') [ "$WAIT_PROMPT_SHOWN" = "1" ] && { SKIP_ALL=1; break; } ;;
+        # each key counts only while the line that offers it is on screen
+        d|D) [ "$OUTAGE_PANEL_SHOWN" = "0" ] && { DISCONNECT_ASKED=1; break; } ;;
+        '') [ "$OUTAGE_PANEL_SHOWN" = "1" ] && { OUTAGE_DISCONNECT_ASKED=1; break; } ;;
+        # an arrow key counts as nothing: its last byte must not read as a key
+        "$ARCH_ESC") escape_sequence_read || true ;;
       esac
     fi
     now=$(date +%s)
     if [ "$now" -ge "$next_attempt" ]; then
       if fetch_health; then
-        HEALTH_STATE='ok'
-        clear_wait_prompt
+        health_answered
         return 0
       fi
       next_delay=$((next_delay * 2))
@@ -1096,11 +1312,13 @@ wait_for_health() {
     if [ "$elapsed" -ge "$RETRY_TOTAL_SECONDS" ]; then
       break
     fi
+    # The row counts the remaining retries down, so the wait has a visible end.
     wait_note=''
-    if [ "$elapsed" -ge "$HANG_TIGHT_AFTER_SECONDS" ]; then
-      wait_note=" — trying to connect... \${elapsed}s, few more seconds, hang tight..."
-    elif [ "$elapsed" -ge "$NOTICE_AFTER_SECONDS" ]; then
-      wait_note=" — trying to connect... \${elapsed}s"
+    if [ "$elapsed" -ge "$NOTICE_AFTER_SECONDS" ]; then
+      wait_left=$((RETRY_TOTAL_SECONDS - elapsed))
+      wait_unit=seconds
+      [ "$wait_left" -eq 1 ] && wait_unit=second
+      wait_note=" · no answer, trying for $wait_left more $wait_unit"
     fi
     # redraw the full line only when its text changed; otherwise just the
     # spinner glyph moves (see spin_tick)
@@ -1108,11 +1326,15 @@ wait_for_health() {
       spin_tick
     else
       LAST_WAIT_NOTE="$wait_note"
+      if [ -n "$wait_note" ] && [ "$OUTAGE_PANEL_SHOWN" = "0" ]; then
+        line_reset
+        draw_outage_panel "$ACTIVE_TOTAL"
+      fi
       spin_start "\${GUARD_LABELS[$FIRST_ACTIVE]}$wait_note"
-      [ -n "$wait_note" ] && show_wait_prompt
     fi
   done
-  clear_wait_prompt
+  WAIT_SPENT=$last_elapsed
+  clear_outage_panel
   HEALTH_STATE='down'
   return 1
 }
@@ -1120,41 +1342,54 @@ wait_for_health() {
 # The whole pre-loader draws on the terminal's alternate screen — the same
 # way claude itself does. Keep an unreachable-instance warning on the normal
 # screen so the client's later connection error still has useful context.
-printf '\\033[?1049h\\033[H\\033[2J'
+#
+# Line wrapping is off while the screen is up (and back on at every exit).
+# Rows are redrawn in place with a carriage return, which only reaches the
+# last terminal line of a wrapped row: one character too many and every
+# redraw left the old text behind and scrolled the block. Unwrapped, a long
+# row is cut at the right edge instead.
+draw_guard_screen() {
+printf '\\033[?1049h\\033[?7l\\033[H\\033[2J'
 # Echo off for the whole interactive run: keys pressed while the probes animate
 # (before any read) would otherwise smudge the screen. Restored on exit.
 stty -echo </dev/tty 2>/dev/null || true
-trap 'stop_frame_key_reader; stty echo </dev/tty 2>/dev/null; printf "\\033[?1049l"; warn_unreachable' EXIT
+trap 'stop_frame_key_reader; stty echo </dev/tty 2>/dev/null; printf "\\033[?7h\\033[?1049l"; warn_unreachable' EXIT
+${guardHeader(ctx)}
+# Every row is on screen from the start: probed rows keep their glyph, the
+# probing row is bright, and everything still waiting sits dim below it. The
+# key column is drawn right here, before the first probe, so it is on screen
+# the entire run — not just at the end. Two newlines make its lines exist.
+for i in $ACTIVE_IDXS; do
+  printf '  %s%s%s\\n' "$C_DIM" "\${GUARD_LABELS[$i]}" "$C_RESET"
+done
+printf '\\n\\n\\033[2A'
+draw_launch_keys
+printf '\\033[%dA' "$ACTIVE_TOTAL"
+}
 GUARD_DWELL=0
-OPEN_MENU=0
 finish_guard() {
   [ "$GUARD_DWELL" = "1" ] && sleep 1.2
   exit 0
 }
-${guardHeader(ctx)}
-# Every row is on screen from the start: probed rows keep their glyph, the
-# probing row is bright, and everything still waiting sits dim below it. The
-# [C] reconfigure entry is drawn right here, before the first probe, so it is
-# on screen the entire run — not just at the end.
-for i in $ACTIVE_IDXS; do
-  printf '  %s%s%s\\n' "$C_DIM" "\${GUARD_LABELS[$i]}" "$C_RESET"
-done
-draw_reconfigure_hint
-printf '\\033[%dA' "$ACTIVE_TOTAL"
+draw_guard_screen
 if [ -n "$HEALTH_URL" ]; then
   spin_start "\${GUARD_LABELS[$FIRST_ACTIVE]}"
-  wait_for_health || true
+  # The [D] confirmation opened during the wait is a level below it: Esc there
+  # comes back to the wait, which carries on. Enter there ends the launch check.
+  while :; do
+    wait_for_health || true
+    [ "$DISCONNECT_ASKED" = "1" ] || break
+    # [D] while the health request was still out: ask at once, under the
+    # rows. The cursor is on the first of them.
+    DISCONNECT_ASKED=0
+    confirm_disconnect "$ACTIVE_TOTAL"
+    [ "$CONFIRM_RESULT" = "back" ] || finish_guard
+    resume_health_wait
+  done
 fi
 # Space means "get out of the way": end the pre-loader at once, disconnect and
 # remember nothing — the alternate screen closes over the half-drawn rows.
 if [ "$SKIP_NOW" = "1" ]; then
-  finish_guard
-fi
-if [ "$OPEN_MENU" = "1" ]; then
-  printf '\\033[%dB\\r' "$ACTIVE_TOTAL"
-  clear_reconfigure_hint
-  reconfigure_menu
-  notify_version_update
   finish_guard
 fi
 if [ "$SKIP_ALL" = "1" ]; then
@@ -1163,10 +1398,27 @@ if [ "$SKIP_ALL" = "1" ]; then
   printf '\\033[J'
   finish_guard
 fi
-start_frame_key_reader
+# Enter at the outage panel while the retries ran: disconnect at once. The
+# rows never land as failed first; the cursor is on the first of them.
+if [ "$OUTAGE_DISCONNECT_ASKED" = "1" ]; then
+  disconnect_client 0
+  finish_guard
+fi
 DOWN_IDXS=''
 DOWN_COUNT=0
+PROXY_DOWN=0
 i=0
+if [ "$HEALTH_STATE" = "down" ]; then
+  # Nothing answered, so no remote can be told apart from another: one line
+  # stands for all of them, in place of the rows.
+  land_outage_row
+  DOWN_IDXS=" $ACTIVE_IDXS"
+  DOWN_COUNT=$ACTIVE_TOTAL
+  PROXY_DOWN=$PROXY_ACTIVE
+  i=\${#GUARD_URLS[@]}
+else
+  start_frame_key_reader
+fi
 while [ "$i" -lt "\${#GUARD_URLS[@]}" ]; do
   if [ "\${GUARD_ACTIVE[$i]}" != "1" ]; then
     i=$((i+1))
@@ -1182,6 +1434,7 @@ while [ "$i" -lt "\${#GUARD_URLS[@]}" ]; do
   done
   if resource_down "$i"; then
     mark_down "$i"
+    [ "\${GUARD_KINDS[$i]}" = "proxy" ] && PROXY_DOWN=1
     DOWN_IDXS="$DOWN_IDXS $i"
     DOWN_COUNT=$((DOWN_COUNT + 1))
   else
@@ -1194,15 +1447,24 @@ if [ "$SKIP_NOW" = "1" ]; then
   finish_guard
 fi
 if [ "$DOWN_COUNT" -gt 0 ]; then
-  clear_reconfigure_hint
-  prompt_down_all
-elif [ "$OPEN_MENU" = "1" ]; then
-  # a [C] harvested by frame_tick mid-probe — the same menu the closing
-  # beat's buffered read used to catch before frames read the tty
-  clear_reconfigure_hint
-  reconfigure_menu
+  clear_launch_keys
+  # A [D] pressed while the rows ran asks first, as on a healthy launch. Esc
+  # there comes back to the prompt for what is down.
+  CONFIRM_RESULT=back
+  if [ "$DISCONNECT_ASKED" = "1" ]; then
+    DISCONNECT_ASKED=0
+    confirm_disconnect 0
+  fi
+  if [ "$CONFIRM_RESULT" != "back" ]; then
+    :
+  elif [ "$HEALTH_STATE" = "down" ] || [ -z "$HEALTH_URL" ]; then
+    prompt_outage
+  else
+    prompt_down_all
+  fi
 else
-  offer_reconfigure_tail
+  # also answers a [D] harvested by frame_tick mid-probe
+  offer_launch_keys_tail
 fi
 notify_version_update
 finish_guard

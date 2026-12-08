@@ -14,9 +14,13 @@ main().catch((error) => {
 
 async function main() {
   const scenario = process.argv[2] ?? "update";
-  if (!["update", "current", "white-label", "down"].includes(scenario)) {
+  if (
+    !["update", "current", "white-label", "down", "unreachable"].includes(
+      scenario,
+    )
+  ) {
     throw new Error(
-      "Usage: pnpm preview:startup-guard [update|current|white-label|down]",
+      "Usage: pnpm preview:startup-guard [update|current|white-label|down|unreachable]",
     );
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
@@ -37,9 +41,12 @@ async function main() {
       guardVersion:
         STARTUP_GUARD_FORMAT_VERSION + (scenario === "current" ? 0 : 1),
     });
+    // unreachable: no health request gets an answer (curl's "could not connect")
     await writeFile(
       path.join(bin, "curl"),
-      `#!/bin/sh\nprintf '%s' '${health}'\n`,
+      scenario === "unreachable"
+        ? "#!/bin/sh\nexit 7\n"
+        : `#!/bin/sh\nprintf '%s' '${health}'\n`,
       { mode: 0o755 },
     );
     await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n", {

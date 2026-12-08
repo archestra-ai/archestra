@@ -540,8 +540,8 @@
     "searchText": "list external consults per session, OpenAPPA helper call log, debug failed annotator, refused call reason, outcome status filter timeout unreachable non_success, HTTP status, diagnostics raw response, role authority sanitizer context provider audience source, external name, pagination cursor, troubleshoot policy denial"
   },
   "list_openappa_yells": {
-    "definitionHash": "b61fbefdbc767e666799f0397ee9f5eb40fa4624ae88cb1418249ba6dc7952ee",
-    "searchText": "list OpenAPPA yells diagnostic reports agent feedback, filter agent user resolved unresolved status chat session message text, paginate cursor, review flagged calls, approval waived block waived break the glass"
+    "definitionHash": "4887da5b7e03f51e80d5f7bef2a14b73b56f6cb188bb35b2b4f2ca46d40f9657",
+    "searchText": "list OpenAPPA yells diagnostic reports agent feedback, filter agent user resolved unresolved status chat session message text, paginate cursor, browse recent complaints, review blocked call reports"
   },
   "list_peer_messages": {
     "definitionHash": "c9f4e5673f912a709ebeb1f74a349fa7c54c6490e56ea68b2fd198a87fdbd6f0",

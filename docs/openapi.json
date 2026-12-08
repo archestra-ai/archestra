@@ -254316,9 +254316,6 @@
                         "block"
                       ]
                     },
-                    "breakTheGlassEnabled": {
-                      "type": "boolean"
-                    },
                     "humanApprovalMode": {
                       "type": "string",
                       "enum": [
@@ -254343,8 +254340,7 @@
                             "type": "string",
                             "enum": [
                               "humanApprovalMode",
-                              "personApproval",
-                              "unapprovableBlockMode"
+                              "personApproval"
                             ]
                           },
                           "variable": {
@@ -254395,7 +254391,6 @@
                     "enforcedMarks",
                     "enabled",
                     "unsupportedClientAction",
-                    "breakTheGlassEnabled",
                     "humanApprovalMode",
                     "unapprovableBlockMode",
                     "environmentOverrides",
@@ -254698,9 +254693,6 @@
                       "block"
                     ]
                   },
-                  "breakTheGlassEnabled": {
-                    "type": "boolean"
-                  },
                   "humanApprovalMode": {
                     "type": "string",
                     "enum": [
@@ -254786,9 +254778,6 @@
                         "block"
                       ]
                     },
-                    "breakTheGlassEnabled": {
-                      "type": "boolean"
-                    },
                     "humanApprovalMode": {
                       "type": "string",
                       "enum": [
@@ -254813,8 +254802,7 @@
                             "type": "string",
                             "enum": [
                               "humanApprovalMode",
-                              "personApproval",
-                              "unapprovableBlockMode"
+                              "personApproval"
                             ]
                           },
                           "variable": {
@@ -254871,7 +254859,6 @@
                     "enforcedMarks",
                     "enabled",
                     "unsupportedClientAction",
-                    "breakTheGlassEnabled",
                     "humanApprovalMode",
                     "unapprovableBlockMode",
                     "environmentOverrides",
@@ -497847,22 +497834,6 @@
                                   "withTrajectory": {
                                     "type": "boolean"
                                   },
-                                  "superyell": {
-                                    "type": "boolean"
-                                  },
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "agent",
-                                      "approval_waived",
-                                      "block_waived"
-                                    ]
-                                  },
-                                  "count": {
-                                    "type": "integer",
-                                    "minimum": -2147483648,
-                                    "maximum": 2147483647
-                                  },
                                   "createdAt": {
                                     "type": "string",
                                     "format": "date-time"
@@ -498018,9 +497989,6 @@
                                   "toolCallId",
                                   "message",
                                   "withTrajectory",
-                                  "superyell",
-                                  "kind",
-                                  "count",
                                   "createdAt",
                                   "reportedAt",
                                   "reportFailed",
@@ -511401,22 +511369,6 @@
                           "withTrajectory": {
                             "type": "boolean"
                           },
-                          "superyell": {
-                            "type": "boolean"
-                          },
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "agent",
-                              "approval_waived",
-                              "block_waived"
-                            ]
-                          },
-                          "count": {
-                            "type": "integer",
-                            "minimum": -2147483648,
-                            "maximum": 2147483647
-                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -511572,9 +511524,6 @@
                           "toolCallId",
                           "message",
                           "withTrajectory",
-                          "superyell",
-                          "kind",
-                          "count",
                           "createdAt",
                           "reportedAt",
                           "reportFailed",
@@ -511882,14 +511831,10 @@
                   "properties": {
                     "unresolved": {
                       "type": "number"
-                    },
-                    "superyells": {
-                      "type": "number"
                     }
                   },
                   "required": [
-                    "unresolved",
-                    "superyells"
+                    "unresolved"
                   ],
                   "additionalProperties": false
                 }
@@ -512194,22 +512139,6 @@
                     "withTrajectory": {
                       "type": "boolean"
                     },
-                    "superyell": {
-                      "type": "boolean"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "agent",
-                        "approval_waived",
-                        "block_waived"
-                      ]
-                    },
-                    "count": {
-                      "type": "integer",
-                      "minimum": -2147483648,
-                      "maximum": 2147483647
-                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -512365,9 +512294,6 @@
                     "toolCallId",
                     "message",
                     "withTrajectory",
-                    "superyell",
-                    "kind",
-                    "count",
                     "createdAt",
                     "reportedAt",
                     "reportFailed",
@@ -512699,22 +512625,6 @@
                     "withTrajectory": {
                       "type": "boolean"
                     },
-                    "superyell": {
-                      "type": "boolean"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "agent",
-                        "approval_waived",
-                        "block_waived"
-                      ]
-                    },
-                    "count": {
-                      "type": "integer",
-                      "minimum": -2147483648,
-                      "maximum": 2147483647
-                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -512870,9 +512780,6 @@
                     "toolCallId",
                     "message",
                     "withTrajectory",
-                    "superyell",
-                    "kind",
-                    "count",
                     "createdAt",
                     "reportedAt",
                     "reportFailed",

@@ -1642,10 +1642,6 @@ The backend does not start when a window is set without an Enterprise license. E
   - Values: `block` (`ask`), `unattended` (`auto_unattended`), `everywhere` (`auto_everywhere`). Other values stop startup.
   - Release 1.4 configures this setting only with this variable. Keep it set when you upgrade from 1.4 to keep the same setting.
 
-- **`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE`** - Still read, so a deployment configured with it keeps starting, but it waives nothing: a refused call stays refused, and Guardrails stay on for the session. While it is set, the API refuses to change `unapprovableBlockMode`.
-  - Default: unset
-  - Values: `refuse`, `allow`. Other values stop startup.
-
 - **`ARCHESTRA_OPENAPPA_YELL_ENABLED`** - Lets agents report confusing blocks with the [`yell`](/docs/reference/archestra-mcp-server#yell) tool. Reports are stored locally.
   - Default: `true`
   - Values: `true`, `false`

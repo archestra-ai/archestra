@@ -1,8 +1,9 @@
-import { and, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type {
-  ExemptCallReason,
-  UnenforcedSessionReason,
+import {
+  EXEMPT_CALL_REASONS,
+  type ExemptCallReason,
+  type UnenforcedSessionReason,
 } from "@/types/openappa-unenforced";
 
 const sessions = schema.openappaUnenforcedSessionsTable;
@@ -12,9 +13,8 @@ const calls = schema.openappaUnenforcedCallsTable;
  * The parts of sessions that ran while Guardrails enforcement was off. The
  * proxy records them while enforcement is off, and OpenAPPA ignores them after
  * it turns on. An observation never changes, so a second write of it does
- * nothing. Rows an earlier release wrote for a superyell or a waived call
- * exempt nothing: no read returns them, and an observation overwrites a
- * superyell row.
+ * nothing. Rows an earlier release wrote with another reason exempt nothing:
+ * no read returns them, and an observation overwrites them.
  */
 class OpenAppaUnenforcedModel {
   static async recordSession(params: {
@@ -37,7 +37,7 @@ class OpenAppaUnenforcedModel {
           reason: "enforcement_off",
           createdAt: sql`now()`,
         },
-        setWhere: eq(sessions.reason, "superyell"),
+        setWhere: ne(sessions.reason, "enforcement_off"),
       });
   }
 
@@ -105,7 +105,7 @@ class OpenAppaUnenforcedModel {
 
   /**
    * Returns the ids it recorded now. An id observed before is left as it is;
-   * an earlier release's `waived` row for it is replaced.
+   * a row an earlier release wrote for it with another reason is replaced.
    */
   static async recordCalls(params: {
     organizationId: string;
@@ -135,7 +135,7 @@ class OpenAppaUnenforcedModel {
           childNativeId: params.childNativeId ?? null,
           createdAt: sql`now()`,
         },
-        setWhere: eq(calls.reason, "waived"),
+        setWhere: notInArray(calls.reason, [...EXEMPT_CALL_REASONS]),
       })
       .returning({ toolCallId: calls.toolCallId });
     return inserted.map((row) => row.toolCallId);
@@ -171,7 +171,7 @@ class OpenAppaUnenforcedModel {
         and(
           eq(calls.organizationId, params.organizationId),
           eq(calls.sessionId, params.sessionId),
-          ne(calls.reason, "waived"),
+          inArray(calls.reason, EXEMPT_CALL_REASONS),
         ),
       )
       .limit(1);
@@ -202,7 +202,7 @@ class OpenAppaUnenforcedModel {
       (toolCallIds.length === 0 && childNativeIds.length === 0)
     )
       return [];
-    const rows = await db
+    return db
       .select({
         toolCallId: calls.toolCallId,
         reason: calls.reason,
@@ -213,6 +213,7 @@ class OpenAppaUnenforcedModel {
         and(
           eq(calls.organizationId, params.organizationId),
           inArray(calls.sessionId, [...params.sessionIds]),
+          inArray(calls.reason, EXEMPT_CALL_REASONS),
           // An empty list matches nothing: `inArray` turns it into `false`.
           or(
             inArray(calls.toolCallId, toolCallIds),
@@ -220,9 +221,6 @@ class OpenAppaUnenforcedModel {
           ),
         ),
       );
-    return rows.flatMap(({ reason, ...row }) =>
-      reason === "waived" ? [] : [{ ...row, reason }],
-    );
   }
 }
 

@@ -68473,11 +68473,10 @@ export type GetGuardrailsDeploymentResponses = {
         enforcedMarks: Array<string>;
         enabled: boolean;
         unsupportedClientAction: 'bypass' | 'block';
-        breakTheGlassEnabled: boolean;
         humanApprovalMode: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode: 'refuse' | 'allow';
         environmentOverrides: Array<{
-            setting: 'humanApprovalMode' | 'personApproval' | 'unapprovableBlockMode';
+            setting: 'humanApprovalMode' | 'personApproval';
             variable: string;
         }>;
         annotatorModelId: string | null;
@@ -68498,7 +68497,6 @@ export type UpdateGuardrailsDeploymentData = {
         enforcedMarks?: Array<string>;
         enabled?: boolean;
         unsupportedClientAction?: 'bypass' | 'block';
-        breakTheGlassEnabled?: boolean;
         humanApprovalMode?: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode?: 'refuse' | 'allow';
         annotatorModelId?: string | null;
@@ -68589,11 +68587,10 @@ export type UpdateGuardrailsDeploymentResponses = {
         enforcedMarks: Array<string>;
         enabled: boolean;
         unsupportedClientAction: 'bypass' | 'block';
-        breakTheGlassEnabled: boolean;
         humanApprovalMode: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode: 'refuse' | 'allow';
         environmentOverrides: Array<{
-            setting: 'humanApprovalMode' | 'personApproval' | 'unapprovableBlockMode';
+            setting: 'humanApprovalMode' | 'personApproval';
             variable: string;
         }>;
         annotatorModelId: string | null;
@@ -127978,9 +127975,6 @@ export type GetOpenappaGuardrailEventsResponses = {
                 toolCallId: string;
                 message: string;
                 withTrajectory: boolean;
-                superyell: boolean;
-                kind: 'agent' | 'approval_waived' | 'block_waived';
-                count: number;
                 createdAt: string;
                 reportedAt: string | null;
                 reportFailed: boolean;
@@ -131650,9 +131644,6 @@ export type GetOpenAppaYellsResponses = {
             toolCallId: string;
             message: string;
             withTrajectory: boolean;
-            superyell: boolean;
-            kind: 'agent' | 'approval_waived' | 'block_waived';
-            count: number;
             createdAt: string;
             reportedAt: string | null;
             reportFailed: boolean;
@@ -131775,7 +131766,6 @@ export type GetOpenAppaYellsSummaryResponses = {
      */
     200: {
         unresolved: number;
-        superyells: number;
     };
 };
 
@@ -131871,9 +131861,6 @@ export type GetOpenAppaYellResponses = {
         toolCallId: string;
         message: string;
         withTrajectory: boolean;
-        superyell: boolean;
-        kind: 'agent' | 'approval_waived' | 'block_waived';
-        count: number;
         createdAt: string;
         reportedAt: string | null;
         reportFailed: boolean;
@@ -132001,9 +131988,6 @@ export type UpdateOpenAppaYellResponses = {
         toolCallId: string;
         message: string;
         withTrajectory: boolean;
-        superyell: boolean;
-        kind: 'agent' | 'approval_waived' | 'block_waived';
-        count: number;
         createdAt: string;
         reportedAt: string | null;
         reportFailed: boolean;

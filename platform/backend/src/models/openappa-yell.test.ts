@@ -87,22 +87,17 @@ test("a retried agent yell is one row and counts once in openappa_yells_total", 
     toolCallId: "call-1",
     message: "the remedy plan makes no sense",
     withTrajectory: false,
-    superyell: true,
   };
-  const before = await agentSuperyells();
+  const before = await yellsTotal();
   const first = await OpenAppaYellModel.record(yell);
   const retried = await OpenAppaYellModel.record(yell);
   expect(retried.id).toBe(first.id);
-  expect((await agentSuperyells()) - before).toBe(1);
+  expect((await yellsTotal()) - before).toBe(1);
 });
 
-async function agentSuperyells(): Promise<number> {
+async function yellsTotal(): Promise<number> {
   const values =
     (await client.register.getSingleMetric("openappa_yells_total")?.get())
       ?.values ?? [];
-  return (
-    values.find(
-      (v) => v.labels.kind === "agent" && v.labels.superyell === "true",
-    )?.value ?? 0
-  );
+  return values[0]?.value ?? 0;
 }

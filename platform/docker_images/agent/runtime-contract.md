@@ -185,7 +185,7 @@ Claude Code, Codex, and OpenCode children retain separate trajectories when the 
 
 Human-review remedies use `ask_user` with the exact signed offer IDs. Runtime reviews appear on the run page. Only the run's user owner can approve or deny them. Native permission settings and plain-text answers do not approve an OpenAPPA offer.
 
-The platform knows a run from its runtime credential, whatever image it runs, and treats it as unattended. With **Human approval** = **Waive in unattended sessions** (one of the Break the glass settings in Guardrails), the LLM Proxy lets a call that waits for human approval through, and the gateway approves a remedy plan's review itself. Each records a yell, and by default the yell also turns Guardrails off for the run's session. With the default, **Human approval** = **Block until approved**, a run without an eligible human reviewer stays blocked.
+The platform knows a run from its runtime credential, whatever image it runs, and treats it as unattended. With **Approvals** = **Automatic in Agent Runtime** in **Settings → Guardrails**, the platform answers the run's approval questions itself; the policy still checks every call. With the default, **Ask the person**, a run without an eligible human reviewer stays blocked.
 
 Pending reviews and rulings expire after ten minutes. They use the platform's shared PostgreSQL-backed cache, whose state can be lost on restart. Expiry or missing state never approves an action; the runtime must request a fresh review for a live exact offer before proceeding.
 
@@ -193,7 +193,7 @@ Protected runtime tools accept only proxy-signed source proofs. Returned text is
 
 To post a file from the workspace to the run's thread, call `post_agent_run_file` with `path`: the file's path relative to `/home/node/workspace`, or absolute under it. The platform reads it from this run's workspace, so its bytes never pass through the model. Copy a file saved elsewhere into the workspace first. Paths that leave the workspace, symlinks, directories, and files over 40 MB are refused.
 
-A session that a person superyelled, whose parent was superyelled, or that started while Guardrails enforcement was off gets no source proof, because Guardrails no longer check it. Its proofless calls to its own runtime tools are accepted. A governed session's proofless calls are refused, including a script that calls the gateway directly: make the call as a tool call from the run's model instead.
+A session that started while Guardrails enforcement was off, or whose parent did, gets no source proof, because Guardrails no longer check it. Its proofless calls to its own runtime tools are accepted. A governed session's proofless calls are refused, including a script that calls the gateway directly: make the call as a tool call from the run's model instead.
 
 Session and parent IDs must be 1 to 512 bytes with no control characters. The proxy rejects a malformed value with HTTP 400; the gateway answers with JSON-RPC error `-32600`.
 

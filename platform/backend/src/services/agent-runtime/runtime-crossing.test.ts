@@ -9,7 +9,7 @@ import {
   TOOL_TRANSFER_WORKSPACE_FILE_SHORT_NAME,
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
 } from "@archestra/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { executeArchestraTool } from "@/archestra-mcp-server";
@@ -694,8 +694,8 @@ describe("model-facing runtime tools", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  for (const superyelled of ["run", "parent"] as const) {
-    test(`a superyell record from an earlier release on the ${superyelled} no longer frees a bound run from its proof`, async ({
+  for (const recorded of ["run", "parent"] as const) {
+    test(`a record an earlier release wrote with another reason on the ${recorded} does not free a bound run from its proof`, async ({
       makeAgent,
       makeMember,
       makeOrganization,
@@ -710,14 +710,14 @@ describe("model-facing runtime tools", () => {
         seedAndAssignArchestraTools,
       });
       const legacy: openappa.OpenAppaSession =
-        superyelled === "run"
+        recorded === "run"
           ? { ...seeded.child, parent_id: PARENT }
           : proofSession(seeded.organizationId);
       await db.insert(schema.openappaUnenforcedSessionsTable).values({
         organizationId: legacy.organization_id,
         sessionId: legacy.session_id,
         parentId: legacy.parent_id ?? null,
-        reason: "superyell",
+        reason: sql`'earlier-release'`,
       });
       const steer = vi.spyOn(backend, "steer").mockResolvedValue();
       const write = vi.spyOn(workspaceFiles, "accessAgentWorkspaceFile");
@@ -1347,7 +1347,7 @@ describe("model-facing runtime tools", () => {
 
 describe("crossRuntimeOutput", () => {
   test.for([null, "another-parent"])(
-    "a soft-block setting no longer releases raw output of a run with parent %s",
+    "raw output of a run with parent %s is not released",
     async (
       parentId,
       {
@@ -1358,10 +1358,6 @@ describe("crossRuntimeOutput", () => {
         seedAndAssignArchestraTools,
       },
     ) => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
       config.openappa.enabled = true;
       await GuardrailsDeploymentModel.setEnabled(true);
       const seeded = await seededRun({
@@ -1375,14 +1371,14 @@ describe("crossRuntimeOutput", () => {
       await db.insert(schema.a2aArtifactsTable).values({
         taskId: seeded.task.id,
         name: "agent-response",
-        parts: [{ text: "WAIVED OUTPUT" }],
+        parts: [{ text: "RAW OUTPUT" }],
       });
       const result = await executeArchestraTool(
         TOOL_GET_AGENT_RUN_FULL_NAME,
         { run_id: seeded.task.id },
         seeded.context,
       );
-      expect(JSON.stringify(result)).not.toContain("WAIVED OUTPUT");
+      expect(JSON.stringify(result)).not.toContain("RAW OUTPUT");
       expect(
         await OpenAppaUnenforcedModel.findSessions({
           organizationId: seeded.organizationId,
@@ -1393,15 +1389,12 @@ describe("crossRuntimeOutput", () => {
   );
 
   test.for([
-    { mode: "refuse" as const, reason: "Native return lookup unavailable" },
-    {
-      mode: "allow" as const,
-      reason: "requires attention: policy hard-block",
-    },
+    "Native return lookup unavailable",
+    "requires attention: policy hard-block",
   ])(
-    "preserves return lookup failure in $mode mode for $reason",
+    "preserves return lookup failure for %s",
     async (
-      { mode, reason },
+      reason,
       {
         makeAgent,
         makeMember,
@@ -1410,10 +1403,6 @@ describe("crossRuntimeOutput", () => {
         seedAndAssignArchestraTools,
       },
     ) => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: mode,
-      };
       const seeded = await seededRun({
         makeAgent,
         makeMember,

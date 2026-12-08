@@ -1975,7 +1975,7 @@ describe("OpenAPPA tool execution", () => {
     });
   });
 
-  describe("Human approval settings no longer answer a review", () => {
+  describe("The legacy Human approval setting does not answer a review", () => {
     const offerReview = {
       offer_id: "offer-hitl",
       text: "Approve this action?",
@@ -1985,12 +1985,11 @@ describe("OpenAPPA tool execution", () => {
     };
     const gatewayContext = (): ArchestraContext => ({
       ...mockContext,
-      currentToolCallId: "waived-review-call",
+      currentToolCallId: "review-call",
       mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
     });
     const settings = async (
       humanApprovalMode: "block" | "unattended" | "everywhere",
-      breakTheGlassEnabled = false,
     ) =>
       vi
         .spyOn(guardrailsDeployment, "getGuardrailsDeployment")
@@ -1998,7 +1997,6 @@ describe("OpenAPPA tool execution", () => {
           ...(await guardrailsDeployment.getGuardrailsDeployment()),
           active: true,
           humanApprovalMode,
-          breakTheGlassEnabled,
         });
     const remedy = () =>
       executeArchestraTool(
@@ -2016,7 +2014,7 @@ describe("OpenAPPA tool execution", () => {
       "with Human approval %s and the Yell tool on, the review still waits for a person",
       async (mode) => {
         config.openappa.yellEnabled = true;
-        await settings(mode, true);
+        await settings(mode);
         vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
           offerReview,
         );

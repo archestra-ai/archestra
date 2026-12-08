@@ -42,8 +42,7 @@ import mcpAppProxyRoutes from "./mcp-app-proxy";
 
 // The app HTML envelope (injection bytes) lives in app_runtime_core and is
 // covered by its table tests + the app-runtime-rs smoke test. Mock the native
-// here so the route tests run without the built .node (matching the sandbox-rs
-// convention) and assert the gateway's wiring rather than the envelope bytes.
+// here so the route tests run without the built .node and assert the gateway's wiring rather than the envelope bytes.
 vi.mock("@archestra/app-runtime-rs", () => ({
   prepareAppEnvelope: vi.fn((html: string) => `<!--app-envelope-->${html}`),
 }));

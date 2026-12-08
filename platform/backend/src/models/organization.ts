@@ -468,10 +468,10 @@ class OrganizationModel {
   }
 
   /**
-   * The fields the code-managed default Dagger engine needs, for every
+   * The fields an organization's default code sandbox target needs, for every
    * organization. Projected rather than selecting whole rows: startup reconciles
-   * every organization, and a row carries base64 logos and favicons the engine
-   * has no use for. The engine's egress policy is read separately, per engine.
+   * every organization, and a row carries base64 logos and favicons the sandbox
+   * has no use for. Its egress policy is read separately, per target.
    */
   static async listDefaultEngineTargets(): Promise<
     { id: string; defaultEnvironmentNamespace: string | null }[]

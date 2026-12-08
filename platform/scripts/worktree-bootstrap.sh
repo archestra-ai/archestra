@@ -14,51 +14,6 @@ main_repo_root() {
   common_git_dir="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
   dirname "$common_git_dir"
 }
-dagger_os() {
-  case "$(uname -s)" in
-    Darwin) echo darwin ;;
-    Linux) echo linux ;;
-    MINGW* | MSYS* | CYGWIN*) echo windows ;;
-    *) echo unsupported ;;
-  esac
-}
-# best-effort: never abort bootstrap on failure — deps are the critical output.
-ensure_dagger_cli() {
-  local bin root version os arch tmp
-  os="$(dagger_os)"
-  if [ "$os" != darwin ] && [ "$os" != linux ]; then
-    echo "Skipping Dagger CLI bootstrap on $(uname -s); set ARCHESTRA_DAGGER_RUNTIME_CLI_BIN manually if the code runtime is needed" >&2
-    return 0
-  fi
-  bin="$(main_repo_root)/.dev-bin/dagger"
-  root="$(repo_root)"
-  version="$(sed -n 's/^ARG DAGGER_VERSION=v\{0,1\}\([0-9][^[:space:]]*\)$/\1/p' "$root/platform/Dockerfile")"
-  if [ -z "$version" ]; then
-    echo "could not read DAGGER_VERSION from platform/Dockerfile" >&2
-    return 1
-  fi
-  if [ -x "$bin" ] && "$bin" version 2>/dev/null | grep -q "v${version}"; then
-    return 0
-  fi
-  arch="$(uname -m)"
-  case "$arch" in
-    x86_64) arch=amd64 ;;
-    aarch64) arch=arm64 ;;
-  esac
-  mkdir -p "$(dirname "$bin")"
-  echo "Bootstrapping Dagger CLI v${version} for ${os}/${arch} into ${bin}" >&2
-  # extract to a temp file and atomically rename so concurrent worktree adds
-  # can't interleave writes into the shared binary.
-  tmp="$(dirname "$bin")/.dagger.download.$$"
-  if ! curl -fsSL "https://dl.dagger.io/dagger/releases/${version}/dagger_v${version}_${os}_${arch}.tar.gz" \
-    | tar -xzO dagger >"$tmp"; then
-    rm -f "$tmp"
-    echo "failed to download Dagger CLI v${version}" >&2
-    return 1
-  fi
-  chmod +x "$tmp" || { rm -f "$tmp"; echo "failed to prepare Dagger CLI v${version}" >&2; return 1; }
-  mv -f "$tmp" "$bin" || { rm -f "$tmp"; echo "failed to install Dagger CLI v${version}" >&2; return 1; }
-}
 # fresh worktrees have no platform/.env, so anything that loads config (backend
 # knip via drizzle.config.ts, dev servers) fails. Symlink the main checkout's
 # copy so there is one source of truth; never touch an existing file.
@@ -86,7 +41,6 @@ bootstrap() {
   fi
   link_main_env "$root"
   CI=true pnpm --dir "$root/platform" install --frozen-lockfile --prefer-offline
-  ensure_dagger_cli || echo "WARNING: Dagger CLI bootstrap failed; deps are installed. Re-run: pnpm worktree:bootstrap" >&2
 }
 install_hook() {
   local root common_git_dir hook_dir hook marker

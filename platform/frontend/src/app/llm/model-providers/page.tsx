@@ -6,23 +6,11 @@ import {
   formatSecretStorageType,
   isProviderApiKeyOptional,
   isSupportedProvider,
-  SUBSCRIPTION_CREDENTIALS,
 } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  Boxes,
-  CheckCircle2,
-  Info,
-  Loader2,
-  Pencil,
-  Plus,
-  Trash2,
-} from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
-import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
+import { Boxes, CheckCircle2, Pencil, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
-import { CreatedByCell } from "@/components/created-by-cell";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import { ExternalDocsLink } from "@/components/external-docs-link";
@@ -35,13 +23,9 @@ import {
 import Image from "@/components/image";
 import { LabelTags } from "@/components/label-tags";
 import {
-  deserializeExtraHeaders,
-  LLM_PROVIDER_API_KEY_PLACEHOLDER,
-  LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
   PROVIDER_CONFIG,
-  serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
 import {
   DeleteApiKeyDescription,
@@ -54,22 +38,15 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceAccessSection } from "@/components/resource-access-section";
 import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
-import { StandardFormDialog } from "@/components/standard-dialog";
 import { TableRowActions } from "@/components/table-row-actions";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
 import { InlineTag } from "@/components/ui/inline-tag";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
@@ -79,7 +56,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -103,7 +79,6 @@ import {
   useDeleteLlmProviderApiKey,
   useLlmProviderApiKey,
   useLlmProviderApiKeys,
-  useUpdateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
 import { useRouter } from "@/lib/navigation";
 import { useOauthClients } from "@/lib/oauth-clients.query";
@@ -112,38 +87,19 @@ import { useOrganization } from "@/lib/organization.query";
 import { useAllVirtualApiKeys } from "@/lib/virtual-api-keys.query";
 import { ClaudeCodeSubscriptionCard } from "./_parts/claude-code-subscription-card";
 import { CopilotOrganizationConnectDialog } from "./_parts/copilot-organization-connect-dialog";
+import { EditApiKeyDialog } from "./_parts/edit-api-key-dialog";
 import {
   MODEL_PROVIDERS_TITLE,
   useModelProvidersTabs,
 } from "./_parts/model-providers-tabs";
 import { OrganizationSubscriptionCards } from "./_parts/organization-subscription-cards";
+import { SubscriptionConnectDialog } from "./_parts/subscription-connect-dialog";
 import {
   buildSubscriptionOffers,
   type SubscriptionOffer,
   subscriptionKindOfCredential,
 } from "./_parts/subscription-offers";
 import { SubscriptionProviderCards } from "./_parts/subscription-provider-cards";
-import {
-  isEditApiKeyFormValid,
-  subscriptionSignInRequired,
-} from "./edit-key-form.utils";
-
-const DEFAULT_FORM_VALUES: LlmProviderApiKeyFormValues = {
-  name: "",
-  provider: "anthropic",
-  apiKey: null,
-  baseUrl: null,
-  inferenceBaseUrl: null,
-  extraHeaders: [],
-  shared: false,
-
-  isPrimary: false,
-  bedrockAuthMethod: "api-key",
-  awsAccessKeyId: null,
-  awsSecretAccessKey: null,
-  awsSessionToken: null,
-  authMethod: "api-key",
-};
 
 export default function ApiKeysPage() {
   const router = useRouter();
@@ -163,6 +119,8 @@ export default function ApiKeysPage() {
     data: allApiKeys = [],
     isPending: allApiKeysPending,
     isError: allApiKeysError,
+    isLoadingError: allApiKeysLoadError,
+    refetch: refetchAllApiKeys,
   } = useLlmProviderApiKeys({
     enabled: apiKeyQueriesEnabled,
   });
@@ -206,7 +164,6 @@ export default function ApiKeysPage() {
       subscriptionKindOfCredential(credential) !== null,
     [currentUserId],
   );
-  const updateMutation = useUpdateLlmProviderApiKey();
   const deleteMutation = useDeleteLlmProviderApiKey();
   const bulkDeleteMutation = useBulkDeleteLlmProviderApiKeys();
 
@@ -298,115 +255,6 @@ export default function ApiKeysPage() {
     [organization],
   );
 
-  // Forms
-  const editForm = useForm<LlmProviderApiKeyFormValues>({
-    defaultValues: DEFAULT_FORM_VALUES,
-  });
-  const [editLabels, setEditLabels] = useState<ProfileLabel[]>([]);
-  // The permissions section keeps its edits in its own form. This dialog's
-  // Test & Save is the only Save on screen, so it commits them too.
-  const permissionsSave = useRef<(() => Promise<void>) | null>(null);
-  const registerPermissionsSave = useCallback(
-    (save: (() => Promise<void>) | null) => {
-      permissionsSave.current = save;
-    },
-    [],
-  );
-  const [permissionsDirty, setPermissionsDirty] = useState(false);
-  const editLabelsRef = useRef<ProfileLabelsRef>(null);
-
-  // Reset edit form with selected key values when dialog opens
-  useEffect(() => {
-    if (editingApiKey) {
-      editForm.reset({
-        name: editingApiKey.name,
-        provider: editingApiKey.provider,
-        apiKey: editingApiKey.secretId ? LLM_PROVIDER_API_KEY_PLACEHOLDER : "",
-        baseUrl: editingApiKey.baseUrl ?? null,
-        inferenceBaseUrl: editingApiKey.inferenceBaseUrl ?? null,
-        extraHeaders: deserializeExtraHeaders(editingApiKey.extraHeaders),
-        shared: editingApiKey.userId === null,
-
-        isPrimary: editingApiKey.isPrimary ?? false,
-        bedrockAuthMethod: "api-key",
-        awsAccessKeyId: null,
-        awsSecretAccessKey: null,
-        awsSessionToken: null,
-        // Open on the auth-mode tab that matches the stored credential:
-        // subscription keys land on the subscription tab, plain keys on API Key.
-        authMethod: editingApiKey.subscriptionKind ? "subscription" : "api-key",
-      });
-      setEditLabels(editingApiKey.labels ?? []);
-    }
-  }, [editingApiKey, editForm]);
-
-  const handleEdit = editForm.handleSubmit(async (values) => {
-    if (!editingApiKey) return;
-    const finalLabels = editLabelsRef.current?.saveUnsavedLabel() ?? editLabels;
-    // Defense in depth behind the disabled Save button: a subscription tab on a
-    // key that doesn't hold that subscription must not submit without a
-    // completed sign-in — the update would privatize a shared key while
-    // keeping its old shared secret.
-    if (subscriptionSignInRequired(values, editingApiKey)) return;
-
-    // A system key's credentials come from environment variables, so only who
-    // can reach it is edited here.
-    if (editingApiKey.isSystem) {
-      try {
-        await permissionsSave.current?.();
-        closeEditDialog();
-      } catch {
-        // Error already handled by the permissions section's mutation
-      }
-      return;
-    }
-
-    const apiKeyChanged =
-      values.apiKey !== LLM_PROVIDER_API_KEY_PLACEHOLDER &&
-      values.apiKey !== "";
-
-    const isBedrockSigV4 =
-      values.provider === "bedrock" && values.bedrockAuthMethod === "sigv4";
-    const sigV4Provided = Boolean(
-      isBedrockSigV4 && values.awsAccessKeyId && values.awsSecretAccessKey,
-    );
-
-    try {
-      await permissionsSave.current?.();
-      await updateMutation.mutateAsync({
-        id: editingApiKey.id,
-        data: {
-          name: values.name.trim() || undefined,
-          apiKey:
-            !isBedrockSigV4 && apiKeyChanged
-              ? (values.apiKey ?? undefined)
-              : undefined,
-          baseUrl: values.baseUrl || null,
-          inferenceBaseUrl: values.inferenceBaseUrl || null,
-          extraHeaders: serializeExtraHeaders(values.extraHeaders),
-          // The update route no longer accepts the retired `scope`/`teamId`
-          // fields; sharing is edited in the key's permissions section.
-          isPrimary: values.isPrimary,
-
-          awsAccessKeyId: sigV4Provided
-            ? (values.awsAccessKeyId ?? undefined)
-            : undefined,
-          awsSecretAccessKey: sigV4Provided
-            ? (values.awsSecretAccessKey ?? undefined)
-            : undefined,
-          awsSessionToken: sigV4Provided
-            ? (values.awsSessionToken ?? undefined)
-            : undefined,
-          labels: finalLabels,
-        },
-      });
-
-      closeEditDialog();
-    } catch {
-      // Error already handled by mutation's handleApiError
-    }
-  });
-
   // Nothing that maps the key blocks deletion: the dialog lists what goes with
   // it, and the confirm waits only for those lists to load.
   const deleteBlocked = isLoadingVirtualKeys || isLoadingOauthClients;
@@ -433,12 +281,6 @@ export default function ApiKeysPage() {
     setSelectedApiKey(apiKey);
     setIsDeleteDialogOpen(true);
   }, []);
-
-  // Validation for edit form
-  const editFormValues = editForm.watch();
-  const isEditValid =
-    editingApiKey?.isSystem === true ||
-    isEditApiKeyFormValid(editFormValues, editingApiKey ?? undefined);
 
   const addApiKeyButton = (
     <div className="flex items-center gap-2">
@@ -845,6 +687,11 @@ export default function ApiKeysPage() {
           isLoading={
             permissionsPending || (apiKeyQueriesEnabled && allApiKeysPending)
           }
+          loadError={
+            apiKeyQueriesEnabled && allApiKeysLoadError
+              ? { onRetry: () => void refetchAllApiKeys() }
+              : null
+          }
           onConnect={setSubscriptionToConnect}
           onManage={openEditDialog}
           onDisconnect={openDeleteDialog}
@@ -1015,26 +862,12 @@ export default function ApiKeysPage() {
           description="Add a new LLM provider API key for use in Chat and LLM Proxy"
         />
         {activeSubscription && (
-          <CreateLlmProviderApiKeyDialog
+          <SubscriptionConnectDialog
             key={activeSubscription.kind}
-            open
+            offer={activeSubscription}
             onOpenChange={(open) => {
               if (!open) closeSubscription();
             }}
-            title={
-              activeSubscription.credential
-                ? `Reconnect ${activeSubscription.name}`
-                : SUBSCRIPTION_CREDENTIALS[activeSubscription.kind].connect
-                    .signInTitle
-            }
-            description={
-              SUBSCRIPTION_CREDENTIALS[activeSubscription.kind].connect
-                .signInDescription
-            }
-            reconnectKeyId={activeSubscription.credential?.id}
-            defaultValues={activeSubscription.defaultValues}
-            allowedProviders={[activeSubscription.provider]}
-            credentialMode="subscription"
           />
         )}
 
@@ -1056,87 +889,11 @@ export default function ApiKeysPage() {
             }}
           />
         ) : null}
-        <StandardFormDialog
-          open={!!editingApiKey && !editingApiKey.isGithubAppKey}
-          onOpenChange={(open) => {
-            if (!open) closeEditDialog();
-          }}
-          title="Edit API Key"
-          description={
-            editingApiKey?.isSystem
-              ? "Update who can reach this key"
-              : "Update the name, the API key value, or who can reach it"
-          }
-          onSubmit={handleEdit}
-          footer={
-            <>
-              <DialogCancelButton>Cancel</DialogCancelButton>
-              <Button
-                type="submit"
-                disabled={!isEditValid || updateMutation.isPending}
-              >
-                {updateMutation.isPending && (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                )}
-                <span>{editingApiKey?.isSystem ? "Save" : "Test & Save"}</span>
-              </Button>
-            </>
-          }
-          isDirty={
-            editForm.formState.isDirty ||
-            permissionsDirty ||
-            JSON.stringify(editLabels) !==
-              JSON.stringify(editingApiKey?.labels ?? [])
-          }
-        >
-          {editingApiKey && !editingApiKey.isGithubAppKey && (
-            <div className="space-y-4">
-              {editingApiKey.createdBy && (
-                <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="shrink-0">Created by</span>
-                  <CreatedByCell
-                    createdBy={editingApiKey.createdBy}
-                    className="max-w-48"
-                  />
-                </span>
-              )}
-              {editingApiKey.isSystem ? (
-                <InlineNotice variant="neutral">
-                  <Info />
-                  <InlineNoticeBody>
-                    <span className="font-medium">
-                      Configured through environment variables
-                    </span>
-                    <InlineNoticeText>
-                      Change this key's credentials in the deployment's
-                      environment. Here you choose who can reach it.
-                    </InlineNoticeText>
-                  </InlineNoticeBody>
-                </InlineNotice>
-              ) : (
-                <LlmProviderApiKeyForm
-                  mode="full"
-                  showConsoleLink={false}
-                  existingKey={editingApiKey}
-                  existingKeys={apiKeys}
-                  form={editForm}
-                  isPending={updateMutation.isPending}
-                  progressive
-                  hidePermissions
-                  labels={editLabels}
-                  onLabelsChange={setEditLabels}
-                  labelsRef={editLabelsRef}
-                />
-              )}
-              <ResourceAccessSection
-                resource="llmProviderApiKey"
-                id={editingApiKey.id}
-                registerSave={registerPermissionsSave}
-                onDirtyChange={setPermissionsDirty}
-              />
-            </div>
-          )}
-        </StandardFormDialog>
+        <EditApiKeyDialog
+          apiKey={editingApiKey}
+          existingKeys={apiKeys}
+          onClose={closeEditDialog}
+        />
 
         {/* Delete Confirmation Dialog */}
         <DeleteConfirmDialog

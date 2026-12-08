@@ -1,11 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { Readable } from "node:stream";
-import type {
-  EnvironmentTarget,
-  ReplayEntry,
-  SecretEnvVar,
-} from "@archestra/sandbox-rs";
 import type * as k8s from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import config from "@/config";
@@ -17,10 +12,10 @@ import {
 } from "@/k8s/agent-runtime/exec";
 import {
   CODE_SANDBOX_POD_LABELS,
-  daggerEnginePodLabels,
+  sandboxTargetPodLabels,
   sandboxPolicyMarkerName,
-} from "@/k8s/dagger-environment-runtime/network-policy";
-import { sandboxScheduling } from "@/k8s/dagger-environment-runtime/scheduling";
+} from "@/k8s/code-sandbox/network-policy";
+import { sandboxScheduling } from "@/k8s/code-sandbox/scheduling";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
   createK8sClients,
@@ -30,6 +25,11 @@ import {
   loadKubeConfig,
 } from "@/k8s/shared";
 import logger from "@/logging";
+import type {
+  EnvironmentTarget,
+  ReplayEntry,
+  SecretEnvVar,
+} from "@/sandbox-runtime/types";
 import {
   POD_BUSY_PY,
   POD_DRIVER_PY,
@@ -44,8 +44,7 @@ import { SandboxRuntimeError } from "./sandbox-runtime-error";
  * container, no volume. One unprivileged pod per sandbox holds its filesystem
  * for as long as the sandbox stays in use.
  *
- * Callers still describe a sandbox as its whole replay log, as they do for
- * Dagger. A pod records which steps it has applied in a journal, so a call
+ * Callers describe a sandbox as its whole replay log. A pod records which steps it has applied in a journal, so a call
  * sends only the steps the pod is missing: usually none. A pod that was
  * reclaimed, or whose journal the log no longer extends, is rebuilt by
  * replaying the log from the start, which is the only time history re-runs.
@@ -470,13 +469,12 @@ export class PodSandboxBackend {
       const request = {
         base: state,
         limits: params.limits,
-        idleTtlSeconds: config.daggerRuntime.pod.idleTimeoutMinutes * 60,
+        idleTtlSeconds: config.codeRuntime.idleTimeoutMinutes * 60,
         ...(params.snapshot
           ? {
               snapshot: {
-                maxLayerBytes: config.daggerRuntime.pod.snapshots.maxLayerBytes,
-                maxPendingBytes:
-                  2 * config.daggerRuntime.pod.snapshots.maxLayerBytes,
+                maxLayerBytes: config.codeRuntime.snapshots.maxLayerBytes,
+                maxPendingBytes: 2 * config.codeRuntime.snapshots.maxLayerBytes,
                 inlineBytes: INLINE_LAYER_BYTES,
                 uploaded: this.snapshots.takeStored(namespace, podName),
               },
@@ -831,7 +829,7 @@ export class PodSandboxBackend {
     target: EnvironmentTarget,
     claim: string,
   ): Promise<string | null> {
-    if (config.daggerRuntime.pod.warmPoolSize <= 0) return null;
+    if (config.codeRuntime.warmPoolSize <= 0) return null;
     const { coreApi } = this.getClients();
     const { namespace } = target;
     let spares: k8s.V1Pod[];
@@ -911,7 +909,7 @@ export class PodSandboxBackend {
 
   /** Tops the target's warm pool up without holding the caller. */
   private scheduleRefill(target: EnvironmentTarget): void {
-    const size = config.daggerRuntime.pod.warmPoolSize;
+    const size = config.codeRuntime.warmPoolSize;
     if (size <= 0) return;
     const key = targetKey(target);
     if (this.refills.has(key)) {
@@ -1009,7 +1007,7 @@ export class PodSandboxBackend {
         // The engine's labels: the target's egress policy and the namespace's
         // deny-ingress policy select them, so they govern this pod unchanged.
         labels: {
-          ...daggerEnginePodLabels(target.environmentId),
+          ...sandboxTargetPodLabels(target.environmentId),
           "app.kubernetes.io/managed-by": "archestra",
           ...CODE_SANDBOX_POD_LABELS,
           [STATE_LABEL]: claim ? "claimed" : "spare",
@@ -1039,7 +1037,7 @@ export class PodSandboxBackend {
         containers: [
           {
             name: CONTAINER_NAME,
-            image: config.daggerRuntime.pod.image,
+            image: config.codeRuntime.image,
             imagePullPolicy: "IfNotPresent",
             command: [SANDBOX_PYTHON, "-I", "-S", "-c", POD_INIT_PY],
             workingDir: SKILL_SANDBOX_HOME,
@@ -1058,10 +1056,10 @@ export class PodSandboxBackend {
             },
             resources: {
               requests: {
-                cpu: config.daggerRuntime.pod.cpuRequest,
-                memory: config.daggerRuntime.pod.memoryRequest,
+                cpu: config.codeRuntime.cpuRequest,
+                memory: config.codeRuntime.memoryRequest,
               },
-              // No CPU limit, as under Dagger: a quota below the node's core
+              // No CPU limit: a quota below the node's core
               // count throttles libraries that start a thread per core. Each
               // command's CPU time is capped by its own RLIMIT_CPU.
               limits: { memory: String(memoryLimitBytes) },
@@ -1116,7 +1114,7 @@ export class PodSandboxBackend {
       ) {
         await this.deletePod(namespace, podName).catch(() => {});
         throw new SandboxRuntimeError(
-          `the sandbox image ${config.daggerRuntime.pod.image} could not be pulled: ${waiting.message ?? waiting.reason}`,
+          `the sandbox image ${config.codeRuntime.image} could not be pulled: ${waiting.message ?? waiting.reason}`,
           "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED",
         );
       }
@@ -1348,7 +1346,7 @@ function targetKey(target: EnvironmentTarget): string {
 
 function spareSelector(target: EnvironmentTarget): string {
   return Object.entries({
-    ...daggerEnginePodLabels(target.environmentId),
+    ...sandboxTargetPodLabels(target.environmentId),
     ...CODE_SANDBOX_POD_LABELS,
     [STATE_LABEL]: "spare",
   })
@@ -1505,7 +1503,7 @@ function isAbandoned(pod: k8s.V1Pod, now: number): boolean {
   const lastUsed = Number(
     pod.metadata?.annotations?.[LAST_USED_ANNOTATION] ?? createdAt(pod),
   );
-  const idleLimitMs = config.daggerRuntime.pod.idleTimeoutMinutes * 60_000;
+  const idleLimitMs = config.codeRuntime.idleTimeoutMinutes * 60_000;
   return now - lastUsed > idleLimitMs + ABANDONED_GRACE_MS;
 }
 

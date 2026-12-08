@@ -2004,49 +2004,15 @@ export const parseOptionalNamespace = (
 };
 
 /**
- * resolves the Dagger runner host. A misconfigured host returns `undefined`
- * (and logs) rather than throwing — config is built at module import, so a
- * throw here would crash the whole backend over one optional feature.
+ * Extra IPv4 CIDRs an unrestricted code sandbox may not reach. A malformed
+ * entry would be rejected by the Kubernetes API when the egress NetworkPolicy
+ * is applied, so drop the bad entries loudly instead: the sandbox still gets its
+ * built-in RFC1918, link-local and metadata denials, and the operator sees
+ * what was ignored.
  *
  * @public — exported for testability
  */
-export const parseCodeRuntimeDaggerRunnerHost = (
-  envValue: string | undefined,
-): string | undefined => {
-  const runnerHost = envValue?.trim();
-
-  // No host configured is the normal "this deployment runs no code sandbox"
-  // case, not a misconfiguration — stay silent and leave the sandbox off.
-  if (!runnerHost) {
-    return undefined;
-  }
-
-  // A host that's set but malformed is a genuine misconfiguration (unlike an
-  // absent host, which just means "no sandbox here") — surface it loudly.
-  if (!isSupportedDaggerRunnerHost(runnerHost)) {
-    logger.error(
-      "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST must use tcp:// or kube-pod:// — code runtime disabled",
-    );
-    return undefined;
-  }
-
-  return runnerHost;
-};
-
-const isSupportedDaggerRunnerHost = (runnerHost: string): boolean =>
-  runnerHost.startsWith("tcp://") || runnerHost.startsWith("kube-pod://");
-
-/**
- * Extra IPv4 CIDRs an unrestricted engine may not reach. A malformed entry would
- * be rejected by the Kubernetes API when the egress NetworkPolicy is applied —
- * and because the engine StatefulSet is created before its policy, that would
- * leave a privileged engine running with no egress policy at all. Drop the bad
- * entries loudly instead: the engine still gets its built-in RFC1918,
- * link-local and metadata denials, and the operator sees what was ignored.
- *
- * @public — exported for testability
- */
-export const parseEngineDeniedCidrs = (
+export const parseSandboxDeniedCidrs = (
   envValue: string | undefined,
 ): string[] => {
   const entries = parseCommaSeparatedList(envValue ?? "");
@@ -2054,7 +2020,7 @@ export const parseEngineDeniedCidrs = (
   const invalid = entries.filter((entry) => !IPV4_CIDR.test(entry));
   if (invalid.length > 0) {
     logger.error(
-      `ARCHESTRA_DAGGER_RUNTIME_ENGINE_ADDITIONAL_DENIED_CIDRS ignoring invalid IPv4 CIDRs: ${invalid.join(", ")}`,
+      `ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS ignoring invalid IPv4 CIDRs: ${invalid.join(", ")}`,
     );
   }
   return valid;
@@ -2158,46 +2124,6 @@ export const k8sMemoryQuantityToBytes = (
   return Math.floor(Number(match[1]) * (match[2] ? multipliers[match[2]] : 1));
 };
 
-const DEFAULT_ENGINE_SANDBOX_MEMORY_MAX_BYTES = 5 * 1024 ** 3;
-
-/**
- * The sandbox memory ceiling, checked against the engine's memory request.
- *
- * The sandboxes are charged to a cgroup the scheduler cannot see, so the
- * request is the only thing reserving node capacity for them. A ceiling at or
- * above the request means the engine can hold more than it reserved and the
- * shortfall lands on whatever else the node is running. Lowering the request
- * alone is enough to get there, so say so rather than let it pass silently.
- *
- * @public — exported for testability
- */
-export const parseSandboxMemoryMaxBytes = (
-  envValue: string | undefined,
-  memoryRequest: string,
-): number => {
-  let bytes = DEFAULT_ENGINE_SANDBOX_MEMORY_MAX_BYTES;
-  const configured = envValue?.trim();
-  if (configured) {
-    const parsed = k8sMemoryQuantityToBytes(configured);
-    // Falling back beats honouring a half-understood value: a ceiling read as a
-    // handful of bytes would kill every sandbox the moment it allocated.
-    if (parsed === undefined || parsed <= 0) {
-      logger.error(
-        `ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX is not a Kubernetes quantity (${configured}); using the default`,
-      );
-    } else {
-      bytes = parsed;
-    }
-  }
-  const requestBytes = k8sMemoryQuantityToBytes(memoryRequest);
-  if (requestBytes !== undefined && bytes >= requestBytes) {
-    logger.error(
-      `ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX (${configured ?? "default"}) is not below ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST (${memoryRequest}): the engine can hold more memory than it reserves on the node`,
-    );
-  }
-  return bytes;
-};
-
 /**
  * Parse a `key=value,key2=value2` label selector into matchLabels. A malformed
  * entry falls back to the default rather than silently producing a selector
@@ -2233,22 +2159,10 @@ const IPV4_CIDR =
   /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(3[0-2]|[12]?\d)$/;
 
 /**
- * Whether the code execution sandbox is enabled.
- *
- * - `ARCHESTRA_CODE_RUNTIME_ENABLED=false` is the documented kill switch and
- *   wins over everything, including an operator-supplied runner host.
- * - Otherwise an explicit Dagger runner host turns it on and no engine is
- *   provisioned in code. Whether that needs Kubernetes depends on the scheme: a
- *   `kube-pod://` host is reached by exec'ing into a pod (the quickstart image
- *   does this against its embedded cluster), while a `tcp://` host needs no
- *   Kubernetes at all and is the only way to run the sandbox without it.
- * - Otherwise `ARCHESTRA_CODE_RUNTIME_ENABLED=true` plus a configured
- *   orchestrator turns it on, and the backend provisions a per-organization
- *   engine in code. Kubernetes is required because that mode has to create
- *   StatefulSets and reach them over `kube-pod://`; without it no engine can
- *   exist, so the runtime would report ready and then fail on the first command.
- *   Requiring the explicit flag also keeps an orchestrator configured purely for
- *   MCP server pods from silently provisioning privileged Dagger engines.
+ * Whether the code execution sandbox is enabled: `ARCHESTRA_CODE_RUNTIME_ENABLED`
+ * is `true` and the orchestrator (Kubernetes) is configured, since every
+ * sandbox is a pod. Requiring the explicit flag keeps an orchestrator set up
+ * only for MCP server pods from starting sandboxes.
  *
  * The K8s-configured test mirrors `isK8sConfigured()` (`k8s/shared.ts`) but is
  * computed from raw env here: `k8s/shared.ts` imports this config module at load,
@@ -2257,28 +2171,16 @@ const IPV4_CIDR =
  * @public — exported for testability
  */
 export const isCodeRuntimeEnabled = ({
-  runnerHost,
-  runnerHostEnv,
   codeRuntimeEnabledEnv,
   kubeconfig,
   loadKubeconfigFromCurrentCluster,
   orchestratorEnabledEnv,
 }: {
-  runnerHost: string | undefined;
-  runnerHostEnv: string | undefined;
   codeRuntimeEnabledEnv: string | undefined;
   kubeconfig: string | undefined;
   loadKubeconfigFromCurrentCluster: string | undefined;
   orchestratorEnabledEnv?: string | undefined;
 }): boolean => {
-  if (codeRuntimeEnabledEnv === "false") return false;
-  if (runnerHost !== undefined) return true;
-  // A runner host that was set but rejected by the parser reaches here as
-  // `undefined`, indistinguishable from "unset" without the raw value. Falling
-  // through would provision code-managed engines an operator who named a runner
-  // never asked for, contradicting the parser's own "code runtime disabled" log.
-  const runnerHostRejected = (runnerHostEnv?.trim().length ?? 0) > 0;
-  if (runnerHostRejected) return false;
   const k8sConfigured =
     orchestratorEnabledEnv !== "false" &&
     (loadKubeconfigFromCurrentCluster === "true" ||
@@ -2526,50 +2428,16 @@ function parseOpenAppaReviewSummary({
   return { provider: supportedProvider, model: trimmedModel };
 }
 
-/**
- * Sandboxes as plain Kubernetes pods, being tried on selected deployments:
- * code sandboxes run one unprivileged pod each instead of on a Dagger engine,
- * and Agent Runtime sandboxes are reconciled by the platform instead of the
- * Agent Sandbox controller. Off, everything runs as before.
- */
-const podSandboxes =
-  process.env.ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES?.trim().toLowerCase() ===
-  "true";
-
 // The code execution sandbox (run_command / upload_file / download_file, plus
-// skill activation-mounts) runs on a Dagger engine. Two ways it turns on:
-//   1. An explicit ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST — an operator-
-//      supplied engine (BYO tcp:// or external kube-pod://). When set it both
-//      enables the sandbox and serves as the process-default engine.
-//   2. ARCHESTRA_CODE_RUNTIME_ENABLED=true with the orchestrator (Kubernetes)
-//      configured — the backend then provisions a per-organization engine in
-//      code and routes each unbound run to its org's engine.
-// It is independent of the skills *read* feature — skills can be listed/
-// activated/read with the sandbox off.
-const skillsSandboxDaggerRunnerHost = parseCodeRuntimeDaggerRunnerHost(
-  process.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST,
-);
-const skillsSandboxEnabled = isCodeRuntimeEnabled({
-  runnerHost: skillsSandboxDaggerRunnerHost,
-  runnerHostEnv: process.env.ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST,
+// skill activation-mounts) runs each sandbox as a pod. It is independent of the
+// skills *read* feature: skills can be listed/activated/read with it off.
+const codeRuntimeEnabled = isCodeRuntimeEnabled({
   codeRuntimeEnabledEnv: process.env.ARCHESTRA_CODE_RUNTIME_ENABLED,
   kubeconfig: process.env.ARCHESTRA_ORCHESTRATOR_KUBECONFIG,
   loadKubeconfigFromCurrentCluster:
     process.env.ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER,
   orchestratorEnabledEnv: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED,
 });
-// the Dagger runtime fronts the sandbox; enabling the sandbox lights it up.
-// runnerHost is the optional process-default/BYO engine — unset in the
-// code-managed per-organization mode, where each run carries its own target.
-// Read before the config object so the sandbox ceiling can be checked against it.
-const daggerEngineMemoryRequest =
-  process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST || "6Gi";
-const codeRuntimeBackend: "dagger" | "pod" = podSandboxes ? "pod" : "dagger";
-// A runner host names a Dagger engine. Pod sandboxes have none, so every run
-// routes to its own target as it does with no host set.
-const daggerRuntimeRunnerHost =
-  codeRuntimeBackend === "pod" ? undefined : skillsSandboxDaggerRunnerHost;
-const daggerRuntimeEnabled = skillsSandboxEnabled;
 
 // persistent "My Files" byte storage backend; the root is validated (required +
 // absolute) eagerly so a misconfigured filesystem provider fails boot loudly.
@@ -2840,18 +2708,9 @@ const config = {
   /**
    * Agent Runtime: delegated Agent tasks run in one Kubernetes pod each and
    * remain attachable and steerable while they run. Available whenever the
-   * cluster serves the Agent Sandbox API (see `k8s/agent-runtime/sandbox-api`).
+   * orchestrator's cluster answers (see `k8s/agent-runtime/sandbox-api`).
    */
   agentRuntime: {
-    /**
-     * What turns a run's Sandbox object into a pod. `upstream` is the Agent
-     * Sandbox controller, installed in the cluster with its CRDs. `builtin` is
-     * the platform itself, for clusters where that controller cannot be
-     * installed: it needs no CRD and no controller.
-     */
-    sandboxController: (podSandboxes ? "builtin" : "upstream") as
-      | "upstream"
-      | "builtin",
     /**
      * Namespace for Agent Runtime pods whose Agent's Environment sets none,
      * so runs can live apart from MCP servers. An Environment's own namespace
@@ -3771,11 +3630,6 @@ const config = {
     ),
   },
   /**
-   * code execution sandbox runtime — the per-conversation Dagger container that
-   * runs commands, holds uploaded files, and materializes activated skills.
-   * On when a Dagger runner host is configured, or `ARCHESTRA_CODE_RUNTIME_ENABLED`
-   * is set with the orchestrator (Kubernetes) configured.   */
-  /**
    * Knowledge file repository. Uploads are held as Postgres bytea, so the cap
    * bounds a single request's memory as well as row size.
    */
@@ -3791,7 +3645,7 @@ const config = {
     ),
   },
   skillsSandbox: {
-    enabled: skillsSandboxEnabled,
+    enabled: codeRuntimeEnabled,
     cpuLimit: parsePositiveInt(
       process.env.ARCHESTRA_SKILLS_SANDBOX_CPU_LIMIT_SECONDS,
       30,
@@ -3835,157 +3689,112 @@ const config = {
    * and the chip read-gate all key off it.
    */
   hooks: {
-    enabled: skillsSandboxEnabled,
+    enabled: codeRuntimeEnabled,
   },
   /**
-   * unified Dagger runtime — a per-target pool of pre-warmed base-container
-   * sessions that host the code execution sandbox commands. The Rust crate
-   * (`@archestra/sandbox-rs`) owns the sessions; this block only carries
-   * enable + connection knobs. `runnerHost` is the optional process-default
-   * engine; it is unset in the code-managed per-organization mode.
+   * The code execution sandbox: one unprivileged Kubernetes pod per sandbox,
+   * running commands, holding uploaded files and mounting activated skills.
    */
-  daggerRuntime: {
-    enabled: daggerRuntimeEnabled,
-    runnerHost: daggerRuntimeRunnerHost,
+  codeRuntime: {
+    enabled: codeRuntimeEnabled,
     /**
-     * What runs sandbox commands. `dagger` is a Dagger engine; `pod` is one
-     * unprivileged Kubernetes pod per sandbox, with no engine, no privileged
-     * container and no volume.
+     * Image of a sandbox pod. It must be the baked sandbox base: a pod runs as
+     * an unprivileged user, so nothing can be installed into it at start. It
+     * ships with each release, at the platform's version.
      */
-    backend: codeRuntimeBackend,
-    pod: {
-      /**
-       * Image of a pod sandbox. It must be the baked sandbox base: a pod runs
-       * as an unprivileged user, so nothing can be installed into it at start.
-       * It ships with each release, at the platform's version.
-       */
-      image:
-        process.env.ARCHESTRA_CODE_RUNTIME_POD_IMAGE?.trim() ||
-        pinReleaseImage({
-          image: `ghcr.io/archestra-ai/sandbox-base:${appVersion}`,
-          digests: releaseImageDigests,
-        }),
-      /**
-       * Spare pods kept running per environment, so a new sandbox takes one
-       * without waiting for a pod to start. 0 starts every pod on demand.
-       */
-      warmPoolSize: parseNonNegativeInt(
-        process.env.ARCHESTRA_CODE_RUNTIME_POD_WARM_POOL_SIZE,
-        1,
+    image:
+      process.env.ARCHESTRA_CODE_RUNTIME_IMAGE?.trim() ||
+      pinReleaseImage({
+        image: `ghcr.io/archestra-ai/sandbox-base:${appVersion}`,
+        digests: releaseImageDigests,
+      }),
+    /**
+     * Spare pods kept running per environment, so a new sandbox takes one
+     * without waiting for a pod to start. 0 starts every pod on demand.
+     */
+    warmPoolSize: parseNonNegativeInt(
+      process.env.ARCHESTRA_CODE_RUNTIME_WARM_POOL_SIZE,
+      1,
+    ),
+    /**
+     * How long a sandbox's pod waits for its next command before it exits.
+     * The next command after that starts a new pod from the sandbox's
+     * snapshot. Pods that sit idle reserve little, and the idlest give way
+     * when a node is full.
+     */
+    idleTimeoutMinutes: parsePositiveInt(
+      process.env.ARCHESTRA_CODE_RUNTIME_IDLE_TIMEOUT_MINUTES,
+      60,
+    ),
+    /**
+     * What each sandbox pod reserves on its node. A sandbox sits idle between
+     * commands for up to its idle timeout, so the default is small:
+     * reservations, not use, decide how many sandboxes a node takes.
+     */
+    cpuRequest: process.env.ARCHESTRA_CODE_RUNTIME_CPU_REQUEST?.trim() || "10m",
+    memoryRequest:
+      process.env.ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST?.trim() || "64Mi",
+    /**
+     * Each namespace's snapshot store: what a sandbox's commands changed,
+     * kept so a sandbox that loses its pod comes back without running any of
+     * them again.
+     */
+    snapshots: {
+      /** The store's disk. The least recently used sandboxes go when full. */
+      storageSize:
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE?.trim() ||
+        "20Gi",
+      storageClass:
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_CLASS?.trim() ||
+        undefined,
+      /** A sandbox unused this long loses its snapshot. */
+      retentionDays: parsePositiveInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_RETENTION_DAYS,
+        7,
       ),
-      /**
-       * How long a sandbox's pod waits for its next command before it exits.
-       * Its files live as long as the pod, so the next command after this
-       * rebuilds them by running the sandbox's commands again. Pods that sit
-       * idle reserve little, and the idlest give way when a node is full.
-       */
-      idleTimeoutMinutes: parsePositiveInt(
-        process.env.ARCHESTRA_CODE_RUNTIME_POD_IDLE_TIMEOUT_MINUTES,
-        60,
+      /** What one command may change and still be kept, uncompressed. */
+      maxLayerBytes: parsePositiveInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_SNAPSHOT_MAX_LAYER_BYTES,
+        4 * 1024 * 1024 * 1024,
       ),
-      /**
-       * What each sandbox pod reserves on its node. A sandbox sits idle
-       * between commands for up to its idle timeout, so the default is small:
-       * reservations, not use, decide how many sandboxes a node takes.
-       */
-      cpuRequest:
-        process.env.ARCHESTRA_CODE_RUNTIME_POD_CPU_REQUEST?.trim() || "10m",
-      memoryRequest:
-        process.env.ARCHESTRA_CODE_RUNTIME_POD_MEMORY_REQUEST?.trim() || "64Mi",
-      /**
-       * Each namespace's snapshot store: what a sandbox's commands changed,
-       * kept so a sandbox that loses its pod comes back without running any
-       * of them again.
-       */
-      snapshots: {
-        /** The store's disk. The least recently used sandboxes go when full. */
-        storageSize:
-          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_STORAGE_SIZE?.trim() ||
-          "20Gi",
-        storageClass:
-          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_STORAGE_CLASS?.trim() ||
-          undefined,
-        /** A sandbox unused this long loses its snapshot. */
-        retentionDays: parsePositiveInt(
-          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_RETENTION_DAYS,
-          7,
-        ),
-        /** What one command may change and still be kept, uncompressed. */
-        maxLayerBytes: parsePositiveInt(
-          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_MAX_LAYER_BYTES,
-          4 * 1024 * 1024 * 1024,
-        ),
-      },
     },
     /**
-     * Namespace for the code sandbox's Dagger engines, apart from MCP
-     * servers. Engines run privileged, and Pod Security is per namespace, so
-     * sharing one forces the MCP namespace to allow `privileged`. When set,
-     * every engine runs here, whatever its Environment's namespace; each
-     * Environment still gets its own engine and egress policy. Unset keeps
-     * engines in their Environment's namespace (or the orchestrator's).
+     * Namespace for every sandbox pod and snapshot store, apart from MCP
+     * servers. Each Environment still gets its own egress policy. Unset keeps
+     * sandboxes in their Environment's namespace (or the orchestrator's).
      */
     namespace: parseOptionalNamespace(
-      process.env.ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE,
-      "ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE",
+      process.env.ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE,
+      "ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE",
     ),
-    cliBin:
-      process.env.ARCHESTRA_DAGGER_RUNTIME_CLI_BIN ||
-      process.env.ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN ||
-      undefined,
     maxConcurrent: parsePositiveInt(
-      process.env.ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT,
+      process.env.ARCHESTRA_CODE_RUNTIME_MAX_CONCURRENT,
       10,
     ),
     maxQueueLength: parsePositiveInt(
-      process.env.ARCHESTRA_DAGGER_RUNTIME_MAX_QUEUE_LENGTH,
+      process.env.ARCHESTRA_CODE_RUNTIME_MAX_QUEUE_LENGTH,
       50,
     ),
-    // Resource requests/limits for a code-managed engine StatefulSet (K8s
-    // quantity strings). Two separate budgets, because the workloads live in
-    // two separate cgroups: the pod's request/limit cover the buildkit daemon,
-    // while `sandboxMemoryMaxBytes` caps the sandbox containers buildkit runs
-    // beside it. The memory request is sized to hold node capacity for both,
-    // since the sandbox cgroup sits outside the pod's accounting and the
-    // scheduler cannot see it; the limit tracks the request because Kubernetes
-    // requires `request <= limit`, and it stays far above the daemon's own
-    // footprint so ordinary sandbox load can never OOM-kill the engine.
-    engine: {
-      cpuRequest:
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST || "2",
-      memoryRequest: daggerEngineMemoryRequest,
-      memoryLimit:
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_LIMIT || "6Gi",
-      cacheStorage:
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_CACHE_STORAGE || "50Gi",
-      // Ceiling on everything the sandboxes hold at once. Without it nothing
-      // bounds them: the per-run cap is an RLIMIT_AS, which the kernel applies
-      // per process, so one run that spawns N processes holds N times it. It is
-      // an engine-wide ceiling rather than a per-run allowance, so
-      // `maxConcurrent` runs each at the per-run limit can reach it; raise this
-      // and `memoryRequest` together, or lower `maxConcurrent`, for deployments
-      // that sustain that. Resolved to bytes because it lands in a cgroup.
-      sandboxMemoryMaxBytes: parseSandboxMemoryMaxBytes(
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX,
-        daggerEngineMemoryRequest,
-      ),
-      // Extra IPv4 CIDRs to block from an unrestricted engine's public-egress
-      // floor (on top of the built-in RFC1918/link-local/metadata ranges). Set
-      // to the cluster's Service/Pod CIDRs when they fall outside RFC1918 so
-      // sandboxed code can't reach in-cluster ClusterIP services.
-      additionalDeniedCidrs: parseEngineDeniedCidrs(
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_ADDITIONAL_DENIED_CIDRS,
-      ),
-      // Steers engines onto a dedicated node pool: a key=value list that
-      // becomes each engine's nodeSelector, plus one matching NoSchedule
-      // toleration per entry. Empty (the default) inherits the platform pod's
-      // nodeSelector and tolerations, like MCP server pods.
-      nodeSelector: parseLabelSelector(
-        process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_NODE_SELECTOR,
-        {},
-        "ARCHESTRA_DAGGER_RUNTIME_ENGINE_NODE_SELECTOR",
-      ),
-    },
+    /**
+     * Extra IPv4 CIDRs an unrestricted sandbox may not reach, on top of the
+     * built-in RFC1918, link-local and metadata ranges. Set to the cluster's
+     * Service and Pod CIDRs when they fall outside RFC1918, so sandboxed code
+     * cannot reach in-cluster ClusterIP services.
+     */
+    additionalDeniedCidrs: parseSandboxDeniedCidrs(
+      process.env.ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS,
+    ),
+    /**
+     * Steers sandbox pods onto a dedicated node pool: a key=value list that
+     * becomes each pod's nodeSelector, plus one matching NoSchedule
+     * toleration per entry. Empty (the default) inherits the platform pod's
+     * nodeSelector and tolerations, like MCP server pods.
+     */
+    nodeSelector: parseLabelSelector(
+      process.env.ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR,
+      {},
+      "ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR",
+    ),
   },
   /**
    * Persistent "My Files" byte storage backend. `db` (Postgres bytea, the

@@ -9,8 +9,8 @@
 # package the image holds, at its real version:
 # - git, git-daemon (git-http-backend) and git-init-template, which the skill
 #   marketplace runs
-# - the packages that own a shared library that the native addons under /app,
-#   kubectl, dagger or git load, followed until nothing new is needed
+# - the packages that own a shared library that the native addons under /app
+#   or git load, followed until nothing new is needed
 # A package the base already has is replaced by the runtime's copy, which the
 # runtime stage may have upgraded past the base. busybox is never copied: it
 # is the shell this image leaves out, and git runs without it.
@@ -60,7 +60,7 @@ needed_paths() {
 
 # git-init-template holds the templates `git init` copies into a new repository.
 packages="git git-daemon git-init-template"
-elves=$(elf_files /app /usr/local/bin/kubectl /usr/local/bin/dagger /usr/bin/git /usr/libexec/git-core)
+elves=$(elf_files /app /usr/bin/git /usr/libexec/git-core)
 seen=""
 # Follow library dependencies until no new library appears.
 while [ -n "$elves" ]; do
@@ -111,7 +111,6 @@ done
 # --- Platform files -----------------------------------------------------------
 
 mkdir -p "$ROOTFS/usr/local/bin" "$ROOTFS/etc/ssl/certs"
-cp -a /usr/local/bin/kubectl /usr/local/bin/dagger "$ROOTFS/usr/local/bin/"
 cp -a /app "$ROOTFS/app"
 for directory in /run/archestra /home/archestra; do
     mkdir -p "$ROOTFS$directory"

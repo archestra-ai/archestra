@@ -10,16 +10,14 @@ import {
 import logger from "@/logging";
 
 /**
- * Agent Runtime without the Agent Sandbox controller.
+ * The controller behind Agent Runtime.
  *
  * Every run is a `Sandbox` object, and warm capacity is `SandboxTemplate`,
- * `SandboxWarmPool` and `SandboxClaim` objects, all of which an upstream
- * controller turns into pods. A cluster where that controller and its CRDs
- * cannot be installed has neither. This module stands in for both: it serves
- * the same four kinds through the same client interface, keeps each object in
- * a ConfigMap, and reconciles them into Pods, PersistentVolumeClaims and
- * Services as the upstream controller does. The code that runs Agents does not
- * know which of the two it is talking to.
+ * `SandboxWarmPool` and `SandboxClaim` objects, in the shapes of the Agent
+ * Sandbox API. This module serves the four kinds through the custom objects
+ * client the rest of the platform uses, keeps each object in a ConfigMap, and
+ * reconciles them into Pods, PersistentVolumeClaims and Services. Nothing has
+ * to be installed in the cluster: no CRDs and no controller.
  *
  * Deletion is left to Kubernetes. A sandbox's Pod, volume and Service are
  * owned by its ConfigMap, and a claimed or pooled sandbox's ConfigMap by its
@@ -65,10 +63,8 @@ const POOL_MEMBER_LABEL = "agents.x-k8s.io/warm-pool-sandbox";
 const CLAIM_UID_LABEL = "agents.x-k8s.io/claim-uid";
 const TEMPLATE_REF_ANNOTATION = "agents.x-k8s.io/sandbox-template-ref";
 const OBJECT_KEY = "object";
-/** Marks an object this controller serves, as opposed to an upstream one. */
+/** Marks an object this controller serves. */
 const SERVED_ANNOTATION = "archestra.io/builtin-sandbox";
-/** How long to trust that the cluster has no upstream Agent Sandbox API. */
-const UPSTREAM_ABSENT_RECHECK_MS = 10 * 60_000;
 const RECONCILE_INTERVAL_MS = 2_000;
 /** A namespace holding none of the four kinds is looked at this rarely. */
 const IDLE_NAMESPACE_EVERY_TICKS = 15;
@@ -100,11 +96,6 @@ type Condition = {
   message?: string;
 };
 
-/** Whether the platform reconciles sandboxes itself. */
-export function usesBuiltinSandboxController(): boolean {
-  return config.agentRuntime.sandboxController === "builtin";
-}
-
 /** Name of the ConfigMap holding an object of one of the four kinds. */
 function builtinSandboxConfigMapName(
   kind: string,
@@ -124,95 +115,24 @@ export function withBuiltinSandboxes(
   customObjectsApi: k8s.CustomObjectsApi,
   coreApi: k8s.CoreV1Api,
 ): k8s.CustomObjectsApi {
-  controller ??= new BuiltinSandboxController(coreApi);
-  const served = controller;
-  served.start();
+  // Started by the first call that needs it: the Agent Runtime startup check
+  // asks for the API resources, so a serving process starts it at boot, while
+  // code that only builds clients starts nothing.
+  const served = () => {
+    controller ??= new BuiltinSandboxController(coreApi);
+    controller.start();
+    return controller;
+  };
   const ours = (request: { group?: string; plural?: string }) =>
     request.plural !== undefined &&
     request.plural in RESOURCES &&
     RESOURCES[request.plural as Plural].group === request.group;
-  // Workspaces made before the platform reconciled them itself stay the
-  // upstream controller's: each is read, changed and removed where it is, so
-  // turning this on keeps them working until they end. New ones are ours.
-  // Pools and templates are only ours: an upstream pool is removed, so it
-  // stops holding spare capacity no new claim can take.
-  let upstreamAbsentUntil = 0;
-  const upstream = async <T>(
-    call: () => Promise<T>,
-  ): Promise<T | undefined> => {
-    if (Date.now() < upstreamAbsentUntil) return undefined;
-    try {
-      return await call();
-    } catch (error) {
-      const code = statusCode(error);
-      if (code === 404 || code === 403) {
-        // No such API (404 for a whole resource type) or no right to it.
-        return undefined;
-      }
-      throw error;
-    }
-  };
-  const legacy = (plural: string) =>
-    plural === "sandboxes" || plural === "sandboxclaims";
-  // Ours first; one we do not have may be an upstream workspace's.
-  const ownOrUpstream = async <T>(
-    plural: string,
-    own: () => Promise<T>,
-    theirs: () => Promise<T>,
-  ): Promise<T> => {
-    try {
-      return await own();
-    } catch (error) {
-      if (!legacy(plural) || statusCode(error) !== 404) throw error;
-      let found: T | undefined;
-      try {
-        found = await upstream(theirs);
-      } catch (upstreamError) {
-        if (statusCode(upstreamError) === 404) throw error;
-        throw upstreamError;
-      }
-      if (found === undefined) throw error;
-      return found;
-    }
-  };
-  const retired = new Set<string>();
-  const retireUpstreamPools = async (request: ListRequest) => {
-    const key = `${request.namespace}/${request.labelSelector ?? ""}`;
-    if (retired.has(key)) return;
-    const pools = (await upstream(() =>
-      customObjectsApi.listNamespacedCustomObject(request),
-    )) as { items?: StoredObject[] } | undefined;
-    if (pools === undefined) {
-      upstreamAbsentUntil = Date.now() + UPSTREAM_ABSENT_RECHECK_MS;
-      return;
-    }
-    for (const pool of pools.items ?? []) {
-      const poolName = pool.metadata.name as string;
-      await customObjectsApi
-        .deleteNamespacedCustomObject({
-          ...request,
-          name: poolName,
-          propagationPolicy: "Foreground",
-        })
-        .catch(ignoreNotFound);
-      // A warm pool's template carries the pool's name.
-      await customObjectsApi
-        .deleteNamespacedCustomObject({
-          group: RESOURCES.sandboxtemplates.group,
-          version: request.version,
-          namespace: request.namespace,
-          plural: "sandboxtemplates",
-          name: poolName,
-        })
-        .catch(ignoreNotFound);
-    }
-    retired.add(key);
-  };
   const overrides: Record<
     string,
     (request: never, ...rest: unknown[]) => Promise<unknown>
   > = {
     getAPIResources: async (request: { group: string; version: string }) => {
+      served();
       const resources = Object.entries(RESOURCES)
         .filter(([, resource]) => resource.group === request.group)
         .map(([name, resource]) => ({
@@ -230,75 +150,32 @@ export function withBuiltinSandboxes(
         resources,
       };
     },
-    getNamespacedCustomObject: (request: ObjectRequest, ...rest: unknown[]) =>
-      ownOrUpstream(
-        request.plural,
-        () =>
-          served.get(request.namespace, request.plural as Plural, request.name),
-        () =>
-          customObjectsApi.getNamespacedCustomObject(
-            request,
-            ...(rest as []),
-          ) as Promise<StoredObject>,
-      ),
-    listNamespacedCustomObject: async (request: ListRequest) => {
-      const own = await served.list(
+    getNamespacedCustomObject: (request: ObjectRequest) =>
+      served().get(request.namespace, request.plural as Plural, request.name),
+    listNamespacedCustomObject: (request: ListRequest) =>
+      served().list(
         request.namespace,
         request.plural as Plural,
         request.labelSelector,
-      );
-      if (request.plural === "sandboxwarmpools") {
-        await retireUpstreamPools(request).catch((error) =>
-          logger.warn(
-            { err: error, namespace: request.namespace },
-            "[BuiltinSandbox] could not remove upstream warm pools",
-          ),
-        );
-      }
-      if (!legacy(request.plural)) return own;
-      const theirs = (await upstream(() =>
-        customObjectsApi.listNamespacedCustomObject(request),
-      )) as { items?: StoredObject[] } | undefined;
-      if (theirs === undefined) {
-        upstreamAbsentUntil = Date.now() + UPSTREAM_ABSENT_RECHECK_MS;
-      }
-      return { items: [...own.items, ...(theirs?.items ?? [])] };
-    },
-    createNamespacedCustomObject: (request: CreateRequest) =>
-      served.create(request.namespace, request.plural as Plural, request.body),
-    patchNamespacedCustomObject: (request: PatchRequest, ...rest: unknown[]) =>
-      ownOrUpstream(
-        request.plural,
-        () =>
-          served.patch(
-            request.namespace,
-            request.plural as Plural,
-            request.name,
-            request.body,
-          ),
-        () =>
-          customObjectsApi.patchNamespacedCustomObject(
-            request,
-            ...(rest as []),
-          ) as Promise<StoredObject>,
       ),
-    deleteNamespacedCustomObject: (
-      request: ObjectRequest,
-      ...rest: unknown[]
-    ) =>
-      ownOrUpstream(
-        request.plural,
-        () =>
-          served.delete(
-            request.namespace,
-            request.plural as Plural,
-            request.name,
-          ),
-        () =>
-          customObjectsApi.deleteNamespacedCustomObject(
-            request,
-            ...(rest as []),
-          ) as Promise<Record<string, never>>,
+    createNamespacedCustomObject: (request: CreateRequest) =>
+      served().create(
+        request.namespace,
+        request.plural as Plural,
+        request.body,
+      ),
+    patchNamespacedCustomObject: (request: PatchRequest) =>
+      served().patch(
+        request.namespace,
+        request.plural as Plural,
+        request.name,
+        request.body,
+      ),
+    deleteNamespacedCustomObject: (request: ObjectRequest) =>
+      served().delete(
+        request.namespace,
+        request.plural as Plural,
+        request.name,
       ),
   };
   return new Proxy(customObjectsApi, {
@@ -1270,13 +1147,6 @@ function configMapOwnerReference(
     controller: true,
     blockOwnerDeletion: true,
   };
-}
-
-/** Whether this controller serves an object, rather than the upstream one. */
-export function isBuiltinSandboxObject(object: {
-  metadata?: { annotations?: Record<string, string> };
-}): boolean {
-  return object.metadata?.annotations?.[SERVED_ANNOTATION] === "true";
 }
 
 /**

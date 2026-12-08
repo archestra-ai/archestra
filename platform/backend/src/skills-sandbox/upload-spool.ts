@@ -1,9 +1,9 @@
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ReplayEntry } from "@archestra/sandbox-rs";
 import logger from "@/logging";
 import SkillSandboxFileModel from "@/models/skill-sandbox-file";
+import type { ReplayEntry } from "@/sandbox-runtime/types";
 import type { SkillSandboxFileMetadata } from "@/types";
 import { FileBytesMissingError } from "./object-store";
 
@@ -13,8 +13,7 @@ import { FileBytesMissingError } from "./object-store";
  * spool file (BuildKit filesync; the recipe carries only a path, and the
  * engine pulls the bytes once per content). Small files stay inline so hook
  * scripts and tiny uploads never touch the spool — and keep their recipes
- * byte-identical to what pre-spool sandboxes recorded, preserving their Dagger
- * layer cache.
+ * byte-identical to what pre-spool sandboxes recorded.
  *
  * @public — sizes the fixtures in the transport-choice tests.
  */

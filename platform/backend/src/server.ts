@@ -87,7 +87,7 @@ import { agentImagePrefetcher } from "@/k8s/agent-runtime/image-prefetch.ee";
 import { agentRuntimeClassDetector } from "@/k8s/agent-runtime/runtime-class";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import { agentWarmPoolManager } from "@/k8s/agent-runtime/warm-pool";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import { retiredNamespaceDrainer } from "@/k8s/retired-namespaces";
 import logger from "@/logging";
@@ -1030,9 +1030,9 @@ const startWebServer = async () => {
       // The sandbox runtime logs its own failure to initialize.
     });
 
-    // Eagerly provision a Dagger engine + egress policy for every environment and
-    // every organization's default, so no agent routes to a non-existent pod.
-    void daggerEnvironmentRuntimeManager.reconcileAll();
+    // Eagerly apply the sandbox egress policy for every environment and every
+    // organization's default, so no sandbox starts before its policy.
+    void codeSandboxManager.reconcileAll();
 
     // Initialize incoming email provider (if configured)
     // This handles auto-setup of webhook subscription if ARCHESTRA_AGENTS_INCOMING_EMAIL_OUTLOOK_WEBHOOK_URL is set
@@ -1118,9 +1118,9 @@ const startWebServer = async () => {
     // (it also prunes terminal event logs), started here unconditionally so
     // orphaned tasks get settled even on pods that never start a run.
     a2aTaskRunService.startMaintenance();
-    // Agent Runtime is available once the cluster serves the Agent Sandbox
-    // API. The loops below start regardless and idle until it does, so
-    // installing the controller later needs no restart.
+    // Agent Runtime is available once the orchestrator reaches a cluster;
+    // this check also starts the built-in Sandbox controller. The loops below
+    // start regardless and idle until the cluster answers.
     agentSandboxApi.checkAtStartup();
     // A missing RuntimeClass would leave every unprivileged run waiting for a
     // pod Kubernetes refuses to create; say so at startup, not per run.
@@ -1594,9 +1594,9 @@ const startWorker = async () => {
       // The sandbox runtime logs its own failure to initialize.
     });
 
-    // Eagerly provision per-environment and per-organization Dagger engines +
-    // egress policies.
-    void daggerEnvironmentRuntimeManager.reconcileAll();
+    // Eagerly apply per-environment and per-organization sandbox egress
+    // policies.
+    void codeSandboxManager.reconcileAll();
 
     // Worker server for Kubernetes probes, Prometheus scraping,
     // and LLM Proxy / MCP Gateway routes for A2A and scheduled task execution.
@@ -1692,9 +1692,7 @@ const startWorker = async () => {
   }
 };
 
-// Dagger SDK v0.20.8 has a bug in bin.js:198-201 where it throws inside a
-// .catch() callback, creating an unhandled rejection that is never awaited.
-// This handler logs those leaks and keeps the server alive.
+// A rejected promise nothing awaits is logged here and keeps the server alive.
 // Sentry reports the rejection itself, through the same filter as request
 // errors.
 process.on("unhandledRejection", (reason) => {

@@ -20,17 +20,11 @@ import { agentSandboxApi } from "./sandbox-api";
 import { agentWarmPoolManager } from "./warm-pool";
 
 // Many runs at once through the real manager, with the cluster failing under
-// them, on the controller ARCHESTRA_TEST_SANDBOX_CONTROLLER names ("builtin"
-// unless it says "upstream"). The same phases run on each, so their numbers
-// compare. Opt in on a disposable Kind cluster:
+// them. Opt in on a disposable Kind cluster:
 // ARCHESTRA_TEST_SANDBOX_STRESS_CONTEXT=kind-archestra \
 //   ARCHESTRA_TEST_AGENT_IMAGE=ghcr.io/archestra-ai/agent-codex:<tag> \
 //   pnpm --dir backend exec vitest run src/k8s/agent-runtime/builtin-sandbox-stress.cluster.test.ts
 const clusterContext = process.env.ARCHESTRA_TEST_SANDBOX_STRESS_CONTEXT;
-const controller =
-  process.env.ARCHESTRA_TEST_SANDBOX_CONTROLLER === "upstream"
-    ? "upstream"
-    : "builtin";
 const image =
   process.env.ARCHESTRA_TEST_AGENT_IMAGE ??
   "ghcr.io/archestra-ai/agent-codex:latest";
@@ -54,10 +48,10 @@ vi.mock("@/config", async () =>
 );
 
 test.skipIf(!clusterContext?.startsWith("kind-"))(
-  `${RUNS} runs at once, with failures, on the ${controller} controller`,
+  `${RUNS} runs at once, with failures`,
   async ({ makeOrganization, makeUser, makeAgent }) => {
     const namespace = testNamespace;
-    const report: Record<string, unknown> = { controller, runs: RUNS };
+    const report: Record<string, unknown> = { runs: RUNS };
     kubectl(["create", "namespace", namespace]);
     config.agentRuntime.warmPoolSize = 1;
     config.agentRuntime.warmPoolMaxPools = 1;
@@ -67,17 +61,13 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
     config.agentRuntime.nodeSelector = {};
     config.orchestrator.kubernetes.namespace = namespace;
     config.orchestrator.kubernetes.kubeconfig = kubeconfigPath;
-    config.agentRuntime.sandboxController = controller;
     const kubeConfig = new k8s.KubeConfig();
     kubeConfig.loadFromFile(kubeconfigPath);
     kubeConfig.setCurrentContext(clusterContext ?? "");
     const core = kubeConfig.makeApiClient(k8s.CoreV1Api);
     vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
     // Another platform replica reconciles the same objects the whole time.
-    const stopReplica =
-      controller === "builtin"
-        ? startBuiltinSandboxControllerReplica(core)
-        : () => {};
+    const stopReplica = startBuiltinSandboxControllerReplica(core);
     const org = await makeOrganization({
       defaultEnvironmentNamespace: namespace,
       agentRuntimeTiers: {
@@ -229,10 +219,7 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
           makeRun(`printf 'first-${index}\\n' >> /home/node/result; echo DONE`),
         ),
       );
-      const restart =
-        controller === "builtin"
-          ? sleep(3_000).then(() => resetBuiltinSandboxController())
-          : Promise.resolve();
+      const restart = sleep(3_000).then(() => resetBuiltinSandboxController());
       const launched = await Promise.all(
         runs.map(async (run) => {
           const started = performance.now();
@@ -389,8 +376,12 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
 
     // What is still in the namespace, or "" when nothing is.
     function leftovers() {
-      const kinds = ["pods", "persistentvolumeclaims", "services"];
-      if (controller === "builtin") kinds.push("configmaps");
+      const kinds = [
+        "pods",
+        "persistentvolumeclaims",
+        "services",
+        "configmaps",
+      ];
       const left = kinds.flatMap((kind) =>
         JSON.parse(
           kubectl([

@@ -1,8 +1,8 @@
 name: Benchmark
 
 # Runs archestra-bench once per day against staging-grade infrastructure: the currently-deployed
-# platform image, an ephemeral Postgres sidecar, and a short-lived benchmark-owned Dagger engine. Never
-# mutates the live staging Deployment, its DB, or its data. See .github/bench/README.md for the
+# platform image and an ephemeral Postgres sidecar, with code sandboxes in the benchmark's own
+# namespace. Never mutates the live staging Deployment, its DB, or its data. See .github/bench/README.md for the
 # one-time prerequisites (GCS bucket + IAM, Secret Manager secrets).
 
 on:
@@ -29,6 +29,8 @@ env:
   GKE_ZONE: us-central1-a
   GKE_PROJECT: friendly-path-465518-r6
   GCS_BUCKET: gs://archestra-bench-history
+  # Code sandboxes run here, apart from staging's own (see .github/bench/README.md).
+  BENCH_SANDBOX_NAMESPACE: archestra-bench
 
 jobs:
   benchmark:
@@ -114,9 +116,11 @@ jobs:
             echo "::error::a benchmark Job is still active in archestra; refusing to start an overlapping run"
             exit 1
           fi
-          # No benchmark is active, so any prior engine pod is stale (node loss or interrupted cleanup).
-          kubectl delete pods -n archestra -l app=archestra-bench-dagger \
-            --ignore-not-found --wait=false
+          # No benchmark is active, so whatever a prior run left in the sandbox namespace is stale.
+          kubectl delete statefulsets,pods,persistentvolumeclaims,networkpolicies \
+            -n "${BENCH_SANDBOX_NAMESPACE}" --all --ignore-not-found --wait=false
+          kubectl delete configmaps -n "${BENCH_SANDBOX_NAMESPACE}" \
+            -l archestra.io/dagger-organization --ignore-not-found --wait=false
 
       - name: Resolve staging deployment facts
         id: resolve
@@ -129,16 +133,19 @@ jobs:
           # the same tag holds the same code.
           PLATFORM_IMAGE="${PLATFORM_IMAGE/platform-slim:/platform:}"
           PLATFORM_SA=$(get '{.spec.template.spec.serviceAccountName}')
+          # The sandbox image staging runs, so sandboxes match the platform build.
+          SANDBOX_IMAGE=$(get '{.spec.template.spec.containers[0].env[?(@.name=="ARCHESTRA_CODE_RUNTIME_IMAGE")].value}')
           [ -n "${PLATFORM_SA}" ] || PLATFORM_SA=default
-          if [ -z "${PLATFORM_IMAGE}" ]; then
-            echo "::error::could not resolve the platform image from the live Deployment"
+          if [ -z "${PLATFORM_IMAGE}" ] || [ -z "${SANDBOX_IMAGE}" ]; then
+            echo "::error::could not resolve the platform and sandbox images from the live Deployment"
             exit 1
           fi
           {
             echo "platform_image=${PLATFORM_IMAGE}"
             echo "platform_sa=${PLATFORM_SA}"
+            echo "sandbox_image=${SANDBOX_IMAGE}"
           } >> "${GITHUB_OUTPUT}"
-          echo "Resolved image=${PLATFORM_IMAGE} sa=${PLATFORM_SA}"
+          echo "Resolved image=${PLATFORM_IMAGE} sa=${PLATFORM_SA} sandbox=${SANDBOX_IMAGE}"
 
       - name: Assert native sidecar support (control plane >= 1.29)
         run: |
@@ -168,26 +175,6 @@ jobs:
             -t "${BENCH_IMAGE}" .
           echo "bench_image=${BENCH_IMAGE}" >> "${GITHUB_OUTPUT}"
 
-      - name: Start benchmark Dagger engine
-        id: dagger
-        run: |
-          set -euo pipefail
-          RUN_NUMBER="${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          POD="archestra-bench-dagger-${RUN_NUMBER}"
-          export RUN_NUMBER
-          envsubst '${RUN_NUMBER}' < .github/bench/dagger-job.yaml | kubectl apply -f -
-          echo "pod_name=${POD}" >> "${GITHUB_OUTPUT}"
-
-          if ! kubectl wait --for=condition=Ready "pod/${POD}" -n archestra --timeout=5m; then
-            kubectl describe "pod/${POD}" -n archestra || true
-            kubectl logs "${POD}" -n archestra -c dagger-engine --tail=80 || true
-            exit 1
-          fi
-          {
-            echo "run_number=${RUN_NUMBER}"
-            echo "runner_host=kube-pod://${POD}?namespace=archestra&container=dagger-engine"
-          } >> "${GITHUB_OUTPUT}"
-
       - name: Create bench secret
         env:
           ZAI_API_KEY: ${{ steps.bench-secrets.outputs.zai_api_key }}
@@ -209,9 +196,7 @@ jobs:
         env:
           BENCH_IMAGE: ${{ steps.image.outputs.bench_image }}
           PLATFORM_SA: ${{ steps.resolve.outputs.platform_sa }}
-          DAGGER_RUNNER_HOST: ${{ steps.dagger.outputs.runner_host }}
-          DAGGER_ENGINE_POD: ${{ steps.dagger.outputs.pod_name }}
-          RUN_NUMBER: ${{ steps.dagger.outputs.run_number }}
+          SANDBOX_IMAGE: ${{ steps.resolve.outputs.sandbox_image }}
           # Scheduled runs carry no inputs and an empty dispatch field is falsy, so these fallbacks
           # are the single source of the daily selection.
           BENCH_ENVS: ${{ inputs.envs || 'basic' }}
@@ -232,12 +217,13 @@ jobs:
           # An ephemeral, localhost-only sidecar password (the DB dies with the pod); alphanumeric so it
           # is safe in the bench .env URL.
           POSTGRES_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          export BENCH_IMAGE PLATFORM_SA DAGGER_RUNNER_HOST DAGGER_ENGINE_POD RUN_NUMBER POSTGRES_PASSWORD
+          RUN_NUMBER="${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          export BENCH_IMAGE PLATFORM_SA SANDBOX_IMAGE BENCH_SANDBOX_NAMESPACE RUN_NUMBER POSTGRES_PASSWORD
           export GCS_BUCKET RUN_URL GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT BENCH_ENVS BENCH_LANES
           echo "run_number=${RUN_NUMBER}" >> "${GITHUB_OUTPUT}"
           # The single-quoted list is envsubst's allowlist of vars to expand (not shell expansion).
           # shellcheck disable=SC2016
-          envsubst '${BENCH_IMAGE} ${PLATFORM_SA} ${DAGGER_RUNNER_HOST} ${DAGGER_ENGINE_POD} ${RUN_NUMBER} ${POSTGRES_PASSWORD} ${GCS_BUCKET} ${RUN_URL} ${GITHUB_RUN_NUMBER} ${GITHUB_RUN_ATTEMPT} ${BENCH_ENVS} ${BENCH_LANES}' \
+          envsubst '${BENCH_IMAGE} ${PLATFORM_SA} ${SANDBOX_IMAGE} ${BENCH_SANDBOX_NAMESPACE} ${RUN_NUMBER} ${POSTGRES_PASSWORD} ${GCS_BUCKET} ${RUN_URL} ${GITHUB_RUN_NUMBER} ${GITHUB_RUN_ATTEMPT} ${BENCH_ENVS} ${BENCH_LANES}' \
             < .github/bench/job.yaml | kubectl apply -f -
 
       # The pod runs the full benchmark and reports its own results (GCS + Slack), so CI does not wait
@@ -292,11 +278,8 @@ jobs:
           echo "::error::pod ${POD} never cleared the fast-fail window (stuck Pending / slow pull?)"
           exit 1
 
-      - name: Clean up Dagger after CI failure
-        if: ${{ always() && steps.dagger.outputs.pod_name != '' && job.status != 'success' }}
-        env:
-          DAGGER_ENGINE_POD: ${{ steps.dagger.outputs.pod_name }}
+      - name: Clean up after CI failure
+        if: ${{ always() && steps.apply.outputs.run_number != '' && job.status != 'success' }}
         run: |
           RUN_NUMBER="${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          kubectl delete "job/archestra-bench-${RUN_NUMBER}" "pod/${DAGGER_ENGINE_POD}" \
-            -n archestra --ignore-not-found --wait=false
+          kubectl delete "job/archestra-bench-${RUN_NUMBER}" -n archestra --ignore-not-found --wait=false

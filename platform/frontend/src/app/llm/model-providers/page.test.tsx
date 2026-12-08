@@ -632,6 +632,32 @@ describe("ApiKeysPage", () => {
     expect(personalCards().getAllByText("Not connected")).toHaveLength(4);
   });
 
+  it("offers Retry, not Connect, on every subscription card while the keys cannot be read", () => {
+    const refetch = vi.fn();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      isLoadingError: true,
+      refetch,
+    });
+
+    render(<ApiKeysPage />);
+
+    expect(
+      personalCards().getAllByText("Could not check connection"),
+    ).toHaveLength(4);
+    expect(personalCards().queryByText("Connect")).not.toBeInTheDocument();
+    fireEvent.click(
+      personalCards().getAllByRole("button", { name: "Retry" })[0],
+    );
+    expect(refetch).toHaveBeenCalled();
+  });
+
   it("hides a subscription whose provider the organization turned off", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -1000,12 +1026,19 @@ describe("ApiKeysPage", () => {
     });
     const formProps = mockLlmProviderApiKeyForm.mock.lastCall?.[0] as {
       existingKey: { subscriptionKind?: string | null };
+      credentialMode?: string;
+      allowedProviders?: string[];
       form: { getValues: (name: string) => unknown };
     };
     expect(formProps.existingKey.subscriptionKind).toBe("x-premium");
     await waitFor(() => {
       expect(formProps.form.getValues("authMethod")).toBe("subscription");
     });
+    // Managed like it was connected: the sign-in flow on its own provider,
+    // with no API key tab or provider picker. (This suite stubs the dialog
+    // frame, so its "Manage SuperGrok" title is checked where it renders.)
+    expect(formProps.credentialMode).toBe("subscription");
+    expect(formProps.allowedProviders).toEqual(["xai"]);
   });
 
   it("edits who can reach a system key without touching its credentials", async () => {

@@ -63,7 +63,7 @@ cleanup() {
     fi
 
     # Stop the embedded KinD node but keep it: the next start resumes it in
-    # seconds, with the Dagger Engine image and the cluster's volumes in place.
+    # seconds, with its pulled images and the cluster's volumes in place.
     # A graceful node shutdown takes longer than `docker stop` waits for this
     # container, so the node gets 3 seconds before it is killed; it resumes
     # from that like from a power cut.
@@ -190,8 +190,7 @@ connect_cluster() {
     # 4. Production deployments use external K8s clusters with proper TLS certificates
     # Use targeted approach to avoid duplicates and only modify KinD cluster entries.
     # certificate-authority-data is dropped alongside enabling insecure-skip-tls-verify:
-    # strict clients (kubectl, and the Dagger kube-pod:// transport) reject a kubeconfig
-    # that sets both, so keeping the CA would break the bundled Dagger Engine connection.
+    # strict clients such as kubectl reject a kubeconfig that sets both.
     cat "${staged}" | \
         sed "s|server: https://127.0.0.1:[0-9][0-9]*|server: https://${CONTROL_PLANE_IP}:6443|g" | \
         awk '
@@ -264,20 +263,13 @@ configure_quickstart_backend() {
     # The node's address can change when it restarts; Docker's DNS on the
     # KinD network resolves its name to the current one.
     export ARCHESTRA_ORCHESTRATOR_K8S_NODE_HOST="${CONTROL_PLANE_CONTAINER}"
-    if [ "${ARCHESTRA_CODE_RUNTIME_ENABLED:-true}" = "true" ]; then
-        # the dagger CLI spawned by the backend uses KUBECONFIG to exec into
-        # the engine pod for the kube-pod:// transport.
-        export KUBECONFIG="${KUBECONFIG_PATH}"
-        # Setting the Dagger runner host is what turns the code sandbox on.
-        # The engine may still be starting when the backend boots; the
-        # backend retries the connection on the first sandbox use.
-        export ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST="kube-pod://dagger-runtime-engine-0?namespace=default&container=dagger-engine"
-    fi
+    # Code sandboxes run as pods in the embedded cluster. Opt out with
+    # ARCHESTRA_CODE_RUNTIME_ENABLED=false.
+    export ARCHESTRA_CODE_RUNTIME_ENABLED="${ARCHESTRA_CODE_RUNTIME_ENABLED:-true}"
 }
 
-# Brings up the embedded cluster, publishes its kubeconfig, then the Dagger
-# Engine and the Agent Sandbox controller. Runs in the background while
-# the supervisor starts PostgreSQL and the backend.
+# Brings up the embedded cluster and publishes its kubeconfig. Runs in the
+# background while the supervisor starts PostgreSQL and the backend.
 provision_cluster() {
     # Failures are handled explicitly: under set -e a stray failing command
     # would end this background job silently and leave the backend waiting.
@@ -313,82 +305,6 @@ provision_cluster() {
     fi
 
     echo "Kubernetes orchestrator configured with embedded KinD cluster"
-
-    # Agent Runtime runs each task as a Sandbox resource of the upstream Agent
-    # Sandbox controller. Real deployments install it as a cluster
-    # prerequisite; the quickstart installs the version pinned in the
-    # Dockerfile. Agent Runtime turns on once the backend detects it; until
-    # then, or on failure, the UI reports the controller as missing.
-    # Installed alongside the Dagger Engine below.
-    (
-        echo "Installing Agent Sandbox controller for Agent Runtime..."
-        if [ ! -f /app/agent-sandbox.quickstart.yaml ]; then
-            echo "WARNING: Agent Sandbox controller manifest missing from this image; Agent Runtime runs will fail"
-        elif kubectl --kubeconfig "${KUBECONFIG_PATH}" apply --server-side -f /app/agent-sandbox.quickstart.yaml >/dev/null \
-            && kubectl --kubeconfig "${KUBECONFIG_PATH}" wait --for=condition=Established --timeout=60s \
-                crd/sandboxes.agents.x-k8s.io \
-                crd/sandboxtemplates.extensions.agents.x-k8s.io \
-                crd/sandboxwarmpools.extensions.agents.x-k8s.io \
-                crd/sandboxclaims.extensions.agents.x-k8s.io >/dev/null \
-            && SANDBOX_CONFIG_RESULT=$(kubectl --kubeconfig "${KUBECONFIG_PATH}" create configmap agent-sandbox-config -n agent-sandbox-system \
-                --from-literal=allowed-label-domains=sandbox.users.io,archestra.io \
-                --dry-run=client -o yaml \
-                | kubectl --kubeconfig "${KUBECONFIG_PATH}" apply -f -) \
-            && {
-                # A resumed cluster already runs the controller with this
-                # configuration; restart it only when the configuration changed.
-                case "$SANDBOX_CONFIG_RESULT" in
-                    *unchanged*) : ;;
-                    *) kubectl --kubeconfig "${KUBECONFIG_PATH}" rollout restart deployment/agent-sandbox-controller -n agent-sandbox-system >/dev/null ;;
-                esac
-            } \
-            && kubectl --kubeconfig "${KUBECONFIG_PATH}" rollout status deployment/agent-sandbox-controller -n agent-sandbox-system --timeout=120s >/dev/null; then
-            echo "Agent Sandbox controller ready - Agent Runtime enabled"
-        else
-            echo "WARNING: Agent Sandbox controller did not become ready; Agent Runtime runs will fail until it is installed"
-        fi
-    ) &
-
-    # Bundle the Dagger Engine that backs the skill sandbox / code runtime
-    # (archestra__run_command and friends). It runs as a privileged pod in the embedded KinD
-    # cluster; the backend reaches it over kube-pod:// (kubectl exec + buildctl
-    # dial-stdio), so no Service or TCP port is needed. Real deployments have the
-    # backend provision engines in code; the quickstart runs this one instead.
-    # The manifest is docker/dagger-engine.quickstart.yaml, sized for a laptop.
-    # Opt out with ARCHESTRA_CODE_RUNTIME_ENABLED=false.
-    if [ "${ARCHESTRA_CODE_RUNTIME_ENABLED:-true}" = "true" ]; then
-        echo "Deploying embedded Dagger Engine for code runtime..."
-        echo "NOTE: the engine is privileged and memory-hungry; ensure Docker has at least 6 GB."
-
-        # Pre-load the engine image straight into the node's containerd, whose
-        # cache the host Docker image cache does not reach. The image is baked
-        # into this image as a docker-archive at build time, so the engine
-        # starts offline (manifest uses imagePullPolicy: IfNotPresent). A
-        # resumed cluster already has it. Slim image variants (CI e2e shards,
-        # Dockerfile target unified-slim) omit the archive; they fall back to a
-        # registry pull if the engine is needed.
-        ENGINE_IMAGE=$(sed -n 's#^ *image: *\(registry\.dagger\.io/engine:[^ ]*\).*#\1#p' /app/dagger-engine.quickstart.yaml | head -n 1)
-        if [ -n "$ENGINE_IMAGE" ] \
-            && docker exec "${CONTROL_PLANE_CONTAINER}" crictl inspecti "$ENGINE_IMAGE" >/dev/null 2>&1; then
-            echo "Dagger Engine image already in KinD"
-        elif [ -f /app/dagger-engine.tar ]; then
-            echo "Loading bundled Dagger Engine image into KinD (offline, no registry pull)..."
-            kind load image-archive /app/dagger-engine.tar --name "${CLUSTER_NAME}" \
-                || echo "WARNING: kind load failed; the engine will fall back to a registry pull"
-        else
-            echo "No bundled Dagger Engine archive in this image (slim variant); the engine will be pulled from the registry"
-        fi
-
-        if kubectl --kubeconfig "${KUBECONFIG_PATH}" apply -f /app/dagger-engine.quickstart.yaml >/dev/null \
-            && kubectl --kubeconfig "${KUBECONFIG_PATH}" rollout status \
-                statefulset/dagger-runtime-engine -n default --timeout=180s >/dev/null; then
-            echo "Dagger Engine ready - code runtime enabled"
-        else
-            echo "WARNING: Dagger Engine did not become ready; code runtime commands fail until it does"
-        fi
-    fi
-
-    wait
 }
 
 # Generate and persist ARCHESTRA_AUTH_SECRET if not set

@@ -81,10 +81,14 @@ beforeEach(() => {
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "u-self" } },
   } as unknown as ReturnType<typeof useSession>);
-  // A plain member: may bill only teams they administer, cannot read limits.
-  vi.mocked(useHasPermissions).mockReturnValue({
-    data: false,
-  } as unknown as ReturnType<typeof useHasPermissions>);
+  // A plain member: may bill only teams they administer, cannot read limits,
+  // and can open the LLM Proxy page.
+  vi.mocked(useHasPermissions).mockImplementation(
+    (permissions) =>
+      ({
+        data: Object.keys(permissions).join() === "llmProxy",
+      }) as unknown as ReturnType<typeof useHasPermissions>,
+  );
   const platformTeam = {
     id: "team-platform",
     name: "Platform",
@@ -663,6 +667,25 @@ describe("CreateVirtualKeyDialog", () => {
     // The value goes along in memory only, never in the address.
     expect(handOff).toHaveBeenCalledWith(created);
     expect(push).toHaveBeenCalledWith("/llm/proxy?key=vk-created");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("stays put when the creator cannot open the LLM Proxy page", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "openai", providerApiKeyId: "openai-key" },
+      ]),
+    );
+    renderDialog("standard", { onOpenChange });
+    await createFromAnyStep(user);
+
+    expect(handOff).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 

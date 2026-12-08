@@ -5,7 +5,14 @@ import {
   LLM_PROXY_OAUTH_SCOPE,
 } from "@archestra/shared";
 import { KeyRound, Plus, ShieldCheck, Waypoints } from "lucide-react";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import {
   getProxyEndpointProviders,
   type ProxyEndpointProvider,
@@ -73,7 +80,7 @@ export function EndpointCard({ baseUrl }: { baseUrl: string }) {
   const fallbackProvider = providers[0] ?? "openai";
   const [selected, setSelected] = useState<Target>("model-router");
   const [auth, setAuth] = useState<LlmAuthMethod>("standard");
-  // Picked until the format or auth method changes.
+  // Picked again in every format, for as long as the auth method fits it.
   const [shownKey, setShownKey] = useState<CreatedVirtualKey | null>(null);
 
   const searchParams = useSearchParams();
@@ -82,6 +89,14 @@ export function EndpointCard({ baseUrl }: { baseUrl: string }) {
   const keyId = searchParams.get(SHOW_KEY_PARAM);
   const { data: handedOffKey, isPending: handedOffPending } =
     useHandedOffVirtualKey(keyId);
+  // Shown once: a reload starts the card over.
+  const dropKeyParam = useCallback(() => {
+    const rest = new URLSearchParams(searchParams);
+    rest.delete(SHOW_KEY_PARAM);
+    router.replace(rest.size > 0 ? `${pathname}?${rest}` : pathname, {
+      scroll: false,
+    });
+  }, [searchParams, pathname, router]);
   useEffect(() => {
     if (!keyId || handedOffPending || providersPending) return;
     if (handedOffKey) {
@@ -90,21 +105,14 @@ export function EndpointCard({ baseUrl }: { baseUrl: string }) {
       setAuth(endpoint.auth);
       setShownKey(handedOffKey);
     }
-    // Shown once: a reload starts the card over.
-    const rest = new URLSearchParams(searchParams);
-    rest.delete(SHOW_KEY_PARAM);
-    router.replace(rest.size > 0 ? `${pathname}?${rest}` : pathname, {
-      scroll: false,
-    });
+    dropKeyParam();
   }, [
     keyId,
     handedOffKey,
     handedOffPending,
     providersPending,
     providers,
-    searchParams,
-    pathname,
-    router,
+    dropKeyParam,
   ]);
   // The key handed over is why the page opened: bring the card into view.
   useEffect(() => {
@@ -121,16 +129,17 @@ export function EndpointCard({ baseUrl }: { baseUrl: string }) {
         providers={providers}
         selected={selected}
         auth={auth}
-        initialKey={shownKey}
+        initialKey={shownKey?.keyType === auth ? shownKey : null}
         onSelectedChange={(next) => {
-          setShownKey(null);
+          // A choice made while the key still loads stands.
+          if (keyId) dropKeyParam();
           setSelected(next);
           if (next === "model-router" && usesNativeFormat(auth)) {
             setAuth("standard");
           }
         }}
         onAuthChange={(next) => {
-          setShownKey(null);
+          if (keyId) dropKeyParam();
           setAuth(next);
           if (usesNativeFormat(next) && selected === "model-router") {
             setSelected(fallbackProvider);
@@ -146,9 +155,10 @@ function usesNativeFormat(auth: LlmAuthMethod) {
 }
 
 /**
- * Scrolls `section` to the top of the view, and again each time it grows: the
- * page is too short to reach it until its request loads. Stops once the code
- * shows or the reader scrolls, clicks or types. Returns the cleanup.
+ * Scrolls `section` to the top of the view, and again each time it or the
+ * page around it grows: the page is too short to reach it until its request
+ * loads, and the cards above it load too. Stops once the code shows or the
+ * reader scrolls, clicks or types. Returns the cleanup.
  */
 function keepInView(section: Element | null | undefined) {
   if (!section) return;
@@ -168,6 +178,7 @@ function keepInView(section: Element | null | undefined) {
     window.addEventListener(event, stop, { passive: true });
   }
   observer.observe(section);
+  if (section.parentElement) observer.observe(section.parentElement);
   return stop;
 }
 

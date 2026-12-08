@@ -623,6 +623,56 @@ describe("LLM Proxy dashboard endpoint", () => {
     );
   });
 
+  it("keeps a key just created, with its value, in another format", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([
+          linkedModel("claude-a", "anthropic", ANTHROPIC_KEY.id),
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage({
+      query: "key=vk-new",
+      handedOff: {
+        ...JUDGE_KEY,
+        id: "vk-new",
+        name: "Deploy bot",
+        authorId: "user-2",
+        value: "arch_new_secret",
+        providerApiKeys: [
+          {
+            provider: "anthropic",
+            providerApiKeyId: ANTHROPIC_KEY.id,
+            providerApiKeyName: ANTHROPIC_KEY.name,
+          },
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Virtual key" }),
+      ).toHaveTextContent("Deploy bot"),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "API format" }));
+    await user.click(await screen.findByRole("option", { name: "Anthropic" }));
+
+    // Creation returned the only copy this viewer can get.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Virtual key" }),
+      ).toHaveTextContent("Deploy bot"),
+    );
+    await screen.findByText(/\/v1\/anthropic\/v1\/messages/);
+    await user.click(screen.getByRole("button", { name: /^Copy$/ }));
+    await waitFor(() =>
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        expect.stringContaining("arch_new_secret"),
+      ),
+    );
+  });
+
   it("starts a passthrough key just created on a provider's own API", async () => {
     passthroughKeys = [];
     renderPage({

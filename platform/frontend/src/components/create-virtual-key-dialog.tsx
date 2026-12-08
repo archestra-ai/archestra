@@ -27,7 +27,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
-import { useScopedCapabilities, useSession } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useRouter } from "@/lib/navigation";
@@ -544,18 +548,24 @@ export function formatExpiration(date: Date | string | null): string {
   return formatRelativeTime(date);
 }
 
-/** Opens the LLM Proxy page with the key picked in its Endpoint card. */
+/**
+ * Opens the LLM Proxy page with the key picked in its Endpoint card. Someone
+ * who cannot open that page stays where they are; the key's author can copy
+ * it from Virtual Keys.
+ */
 function useShowKeyOnLlmProxy() {
   const router = useRouter();
   const handOff = useHandOffCreatedVirtualKey();
+  const { data: canOpenLlmProxy } = useHasPermissions({ llmProxy: ["read"] });
   return useCallback(
     (key: CreatedVirtualKey) => {
+      if (!canOpenLlmProxy) return;
       handOff(key);
       router.push(
         `/llm/proxy?${new URLSearchParams({ [SHOW_KEY_PARAM]: key.id })}`,
       );
     },
-    [handOff, router],
+    [canOpenLlmProxy, handOff, router],
   );
 }
 

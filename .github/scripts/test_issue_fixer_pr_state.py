@@ -56,6 +56,25 @@ class SelectTest(unittest.TestCase):
         )
 
 
+class SelectAllTest(unittest.TestCase):
+    def test_every_repository_tagged(self):
+        listed = {
+            "archestra-ai/archestra": [pull()],
+            "archestra-ai/OpenAPPA": [
+                pull(number=9, head={"ref": "automation/issue-fixer/1064", "repo": {"full_name": "archestra-ai/OpenAPPA"}}),
+                # Another repository's branch listed here is not this one's.
+                pull(number=10),
+            ],
+        }
+        self.assertEqual(
+            pr_state.select_all(listed.__getitem__, NOW),
+            [
+                {"repository": "archestra-ai/archestra", "number": 11500, "state": "open", "ts": "1764590400.123456"},
+                {"repository": "archestra-ai/OpenAPPA", "number": 9, "state": "open", "ts": "1764590400.123456"},
+            ],
+        )
+
+
 class ReactTest(unittest.TestCase):
     def react(self, state, answers=None):
         calls = []

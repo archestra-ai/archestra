@@ -8,6 +8,7 @@ import {
   clientFilterToAgentIds,
   DynamicInteraction,
   isClaudeSessionSource,
+  isLogArchived,
   isLogContentNotStored,
   LEGACY_CLAUDE_CODE_SESSION_SOURCE,
   TimeInMs,
@@ -106,6 +107,7 @@ import LimitModel from "./limit";
 import LlmProviderApiKeyModel from "./llm-provider-api-key";
 import { interactionBelongsToOrganization } from "./log-organization";
 import OrganizationModel from "./organization";
+import { port } from "./ports";
 import RoutingUsageModel from "./routing-usage";
 import TeamModel from "./team";
 import VirtualApiKeyModel from "./virtual-api-key";
@@ -667,6 +669,40 @@ class InteractionModel {
       .where(eq(schema.interactionsTable.runId, runId))
       .limit(1);
     return result !== undefined;
+  }
+
+  /**
+   * Why the latest request a virtual key made since `since` failed upstream
+   * (`failure_reason`), or null when it did not fail, had no reason, or the
+   * key made none. The key may be the request's credential or its
+   * passthrough identity. Bounded by `since` so the read stays on the recent
+   * end of the created-at index.
+   */
+  static async findLatestFailureReasonForVirtualKey(params: {
+    virtualKeyId: string;
+    since: Date;
+  }): Promise<string | null> {
+    const [row] = await db
+      .select({ failureReason: schema.interactionsTable.failureReason })
+      .from(schema.interactionsTable)
+      .where(
+        and(
+          gte(schema.interactionsTable.createdAt, params.since),
+          or(
+            eq(schema.interactionsTable.virtualKeyId, params.virtualKeyId),
+            eq(
+              schema.interactionsTable.passthroughVirtualKeyId,
+              params.virtualKeyId,
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        desc(schema.interactionsTable.createdAt),
+        desc(schema.interactionsTable.id),
+      )
+      .limit(1);
+    return row?.failureReason ?? null;
   }
 
   /**
@@ -1239,6 +1275,13 @@ class InteractionModel {
       }
     }
 
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // After the access check: only a reader of the row reads its archive.
+    await loadArchivedContent([interaction], "throw");
+    // SPDX-SnippetEnd
+
     const reconstructed = await InteractionDeltaManager.reconstructRow(
       interaction as unknown as {
         id: string;
@@ -1246,6 +1289,7 @@ class InteractionModel {
         request: unknown;
         processedRequest: unknown;
       },
+      "throw",
     );
 
     return {
@@ -4004,7 +4048,25 @@ function groupRowsBySession(
  * Batch-reconstruct full request/processedRequest for delta-encoded rows.
  * Legacy / non-Claude rows pass through untouched. One bounded query per call.
  */
-function reconstructInteractionRequests(
+/**
+ * Load the content of rows the log archive moved, in place. The port (and the
+ * blob provider behind it) is reached only when a row holds the marker.
+ */
+async function loadArchivedContent(
+  rows: Array<{
+    id: string;
+    request: unknown;
+    processedRequest?: unknown;
+    response?: unknown;
+  }>,
+  readErrors: "throw" | "flag",
+): Promise<void> {
+  if (!rows.some((row) => isLogArchived(row.request))) return;
+  const archive = await port("archivedLogContent");
+  await archive.loadArchivedInteractionContent(rows, { readErrors });
+}
+
+async function reconstructInteractionRequests(
   rows: {
     id: string;
     threadId: string | null;
@@ -4020,6 +4082,10 @@ function reconstructInteractionRequests(
   for (const row of rows) {
     readInteractionRow(row);
   }
+  // Rows the log archive moved get their content back before folding; they
+  // hold their full request, so the fold passes them through. A list shows
+  // a row whose bucket can't be read right now as such, not as a failed page.
+  await loadArchivedContent(rows, "flag");
   // SPDX-SnippetEnd
   return InteractionDeltaManager.reconstructMany(rows);
 }

@@ -27,6 +27,7 @@ import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { ArchestraCatalogTab } from "../_parts/archestra-catalog-tab";
+import { useCanModifyCatalogItem } from "../_parts/catalog-edit-access";
 import { SetupStepper } from "../_parts/catalog-setup-wizard";
 import { McpCatalogForm } from "../_parts/mcp-catalog-form";
 import type { McpCatalogFormValues } from "../_parts/mcp-catalog-form.types";
@@ -55,6 +56,9 @@ export default function NewMcpCatalogItemPage() {
   const cloneSourceId = searchParams.get(MCP_CATALOG_CLONE_QUERY_PARAM);
   const { data: cloneItem } = useInternalMcpCatalogItem(cloneSourceId);
   const cloneSource = cloneItem ?? undefined;
+  // The backend copies the source's stored secrets into the clone only for a
+  // caller who may edit the source, the same rule as this check.
+  const { canModify: inheritsSecrets } = useCanModifyCatalogItem(cloneSource);
   // Memoized: the form resets itself whenever its `formValues` prop changes
   // identity, so rebuilding this object on every render (e.g. the re-render
   // from the create mutation entering its pending state) would wipe the
@@ -189,15 +193,6 @@ export default function NewMcpCatalogItemPage() {
 
             {catalogEnabled && step === "source" && browsingCatalog && (
               <div className="space-y-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setBrowsingCatalog(false)}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  Back
-                </Button>
                 <ArchestraCatalogTab onSelectServer={handleSelectFromCatalog} />
               </div>
             )}
@@ -209,15 +204,19 @@ export default function NewMcpCatalogItemPage() {
                   wizardPanel
                   onSubmit={onSubmit}
                   formValues={prefilledValues ?? cloneValues}
+                  inheritSecretsFrom={inheritsSecrets ? cloneSource : undefined}
                   notice={
                     cloneSource ? (
                       <Alert>
                         <Copy className="h-4 w-4" />
                         <AlertDescription>
-                          Cloning "{cloneSource.name}" — its configuration
-                          (including secrets) is pre-filled here. Adjust
-                          anything you like, then save to create a new registry
-                          entry.
+                          Cloning "{cloneSource.name}" — its configuration is
+                          pre-filled here.{" "}
+                          {inheritsSecrets
+                            ? "Its saved secrets are copied to the new entry."
+                            : "Its saved secrets are not copied; enter your own."}{" "}
+                          Adjust anything you like, then save to create a new
+                          registry entry.
                         </AlertDescription>
                       </Alert>
                     ) : undefined

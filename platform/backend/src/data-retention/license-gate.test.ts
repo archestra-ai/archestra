@@ -11,6 +11,7 @@ import { assertRetentionConfigLicensed } from "./license-gate.ee";
 
 describe("assertRetentionConfigLicensed", () => {
   const originalCore = config.enterpriseFeatures.core;
+  const originalArchiveDays = config.logArchive.afterDays;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -19,6 +20,7 @@ describe("assertRetentionConfigLicensed", () => {
     config.retention.chatConversationsDays = 0;
     config.auditLog.retentionDays = 0;
     config.enterpriseFeatures.core = originalCore;
+    config.logArchive.afterDays = originalArchiveDays;
   });
 
   test("no-op when no retention window is configured, licensed or not", () => {
@@ -63,5 +65,34 @@ describe("assertRetentionConfigLicensed", () => {
     config.retention.llmLogsDays = 32;
     assertRetentionConfigLicensed();
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  describe("log archive", () => {
+    beforeEach(() => {
+      config.enterpriseFeatures.core = true;
+      config.logArchive.afterDays = 35;
+    });
+
+    test("passes alone, and next to chat retention", () => {
+      config.retention.chatConversationsDays = 30;
+      expect(() => assertRetentionConfigLicensed()).not.toThrow();
+    });
+
+    test("refuses LLM or MCP log retention next to it", () => {
+      config.retention.llmLogsDays = 365;
+      expect(() => assertRetentionConfigLicensed()).toThrow(
+        /ARCHESTRA_LOG_ARCHIVE_AFTER_DAYS and ARCHESTRA_LLM_LOGS_RETENTION_DAYS can't both be set/,
+      );
+      config.retention.llmLogsDays = 0;
+      config.retention.mcpLogsDays = 365;
+      expect(() => assertRetentionConfigLicensed()).toThrow(
+        /ARCHESTRA_MCP_LOGS_RETENTION_DAYS can't both be set/,
+      );
+    });
+
+    test("refuses an age under 35 days", () => {
+      config.logArchive.afterDays = 30;
+      expect(() => assertRetentionConfigLicensed()).toThrow(/at least 35/);
+    });
   });
 });

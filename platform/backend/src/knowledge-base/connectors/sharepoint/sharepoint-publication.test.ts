@@ -161,9 +161,10 @@ describe("SharePoint page publication selection", () => {
         .flatMap((batch) => batch.reconcileScopes ?? [])
         .map((scope) => scope.metadataFilter.pageId),
     ).toEqual(["1", "2", "3", "4"]);
-    expect(batches.at(-1)?.checkpoint.lastSyncedAt).toBe(
-      "2026-09-10T00:00:00.000Z",
-    );
+    // The finished run commits the time it began.
+    expect(
+      Date.parse(String(batches.at(-1)?.checkpoint.lastSyncedAt)),
+    ).toBeGreaterThan(Date.parse("2026-09-10T00:00:00.000Z"));
   });
 
   it("does not index a draft created between listing and content retrieval", async () => {

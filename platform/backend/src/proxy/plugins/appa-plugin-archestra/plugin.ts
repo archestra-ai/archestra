@@ -36,6 +36,7 @@ import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaSpawnCorrelationModel, {
   type AllowedSpawnAlias,
 } from "@/models/openappa-spawn-correlation";
+import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { reportAgentRuntimeObservedReads } from "@/observability/metrics/agent-runtime";
 import { childSessionId, clientSessionId } from "@/openappa/actor";
 import { policyCallId } from "@/openappa/call-id";
@@ -2229,6 +2230,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
               session,
               toolCallId: call.id,
               ruling: decision.feedback,
+              agentId: binding.profileId,
             });
           }
         } catch (error) {
@@ -3752,9 +3754,11 @@ async function approveChildReturnCarriers(params: {
 }> {
   const completions = params.binding.request.childReturns?.completions ?? [];
   const adapter = params.binding.adapter;
+  const otherTasks = await retrievalsOfOtherTasks(params);
   const nativeResults = params.results.filter(
     (result) =>
       params.binding.request.restoredNoticeCallIds?.has(result.id) !== true &&
+      !otherTasks.has(result) &&
       adapter?.isChildCompletionResult?.(result) === true,
   );
   const ignored = new Set<string>();
@@ -3862,11 +3866,7 @@ async function approveChildReturnCarriers(params: {
   const emptyByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   const rejectedByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   let rejections: Awaited<ReturnType<typeof loadChildRejections>> | undefined;
-  // A fork carries its source's subagent results, but the runtime retained
-  // them under the source session, so the lookup above finds none of them.
-  const unrecorded = params.binding.session.fork_of
-    ? { reason: FORKED_CHILD_RETURN, recovery: FORKED_CHILD_RETURN_RECOVERY }
-    : { reason: UNRECORDED_CHILD_RETURN };
+  const unrecorded = unrecordedChildReturn(params.binding.session);
   const directSpawnResults = new Set(
     params.results
       .filter((result) =>
@@ -4378,6 +4378,73 @@ function isReportingReviewTool(tool: string | undefined): boolean {
     tool === "yell" ||
     isYellToolShortName(archestraMcpBranding.getToolShortName(tool ?? ""))
   );
+}
+
+/**
+ * Retrieval results about tasks that are none of this session's children: a
+ * background command's output, or the client's word that it knows no such
+ * task. They are ordinary tool results. The client's framing never clears one
+ * on its own: every task it names is checked against the children on record
+ * for this session. Nothing clears one where that record is incomplete: a
+ * fork's children are on record under its source, and a child that ran while
+ * enforcement was off is on record under no parent.
+ */
+async function retrievalsOfOtherTasks(params: {
+  binding: AppaPluginBinding;
+  results: LlmProxyToolResultsContext["toolResults"];
+}): Promise<Set<LlmProxyToolResultsContext["toolResults"][number]>> {
+  // By result, not by call id: a second result under the same id clears nothing.
+  const retrievals = params.results.flatMap((result) => {
+    const tasks = params.binding.adapter?.retrievedOtherTasks?.(result);
+    return tasks ? [{ result, tasks }] : [];
+  });
+  const transcript =
+    params.binding.request.childReturns?.transcriptCommandTasks ?? [];
+  if (retrievals.length === 0 && transcript.length === 0) return new Set();
+  const { session } = params.binding;
+  const scope = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+  };
+  const children =
+    session.fork_of || (await OpenAppaUnenforcedModel.hasCalls(scope))
+      ? undefined
+      : await OpenAppaSessionModel.grokChildNativeIds({
+          organizationId: scope.organizationId,
+          parentId: scope.sessionId,
+          nativeIds: [
+            ...new Set([
+              ...transcript,
+              ...retrievals.flatMap(({ tasks }) => tasks),
+            ]),
+          ],
+        });
+  const childAmong = (tasks: string[]) =>
+    children ? tasks.find((task) => children.has(task)) : tasks[0];
+  // A transcript's result has no call of its own to refuse.
+  const framedChild = childAmong(transcript);
+  if (framedChild !== undefined)
+    throw childReturnRefusal({
+      ...unrecordedChildReturn(session),
+      callId: undefined,
+      childNativeId: framedChild,
+    });
+  return new Set(
+    retrievals.flatMap(({ result, tasks }) =>
+      childAmong(tasks) === undefined ? [result] : [],
+    ),
+  );
+}
+
+// A fork carries its source's subagent results, but the runtime retained
+// them under the source session, so a lookup under the fork finds none of them.
+function unrecordedChildReturn(session: AppaPluginBinding["session"]): {
+  reason: string;
+  recovery?: string;
+} {
+  return session.fork_of
+    ? { reason: FORKED_CHILD_RETURN, recovery: FORKED_CHILD_RETURN_RECOVERY }
+    : { reason: UNRECORDED_CHILD_RETURN };
 }
 
 function childReturnRefusal(params: {

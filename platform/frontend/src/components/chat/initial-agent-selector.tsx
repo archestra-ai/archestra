@@ -198,7 +198,7 @@ export const InitialAgentSelector = memo(function InitialAgentSelector({
   // group is there the moment the picker opens instead of popping in once the
   // request lands, without queueing in front of what the composer needs.
   const shellReady = useShellReady();
-  const { data: pinnedIds } = usePinnedAgentIds({
+  const { data: pinnedIds, icons: pinnedIcons } = usePinnedAgentIds({
     enabled: open || shellReady,
   });
   const { data: pinnedAgents = [] } = useChatAgentReferences(
@@ -206,18 +206,30 @@ export const InitialAgentSelector = memo(function InitialAgentSelector({
     open || shellReady,
   );
   const allAgents = useMemo(
-    () => [
-      ...new Map(
-        [
-          ...bootstrapAgents,
-          ...pinnedAgents,
-          ...(search === debouncedSearch
-            ? (page.data?.pages.flatMap((result) => result?.data ?? []) ?? [])
-            : []),
-        ].map((agent) => [agent.id, agent]),
-      ).values(),
+    () =>
+      [
+        ...new Map(
+          [
+            ...bootstrapAgents,
+            ...pinnedAgents,
+            ...(search === debouncedSearch
+              ? (page.data?.pages.flatMap((result) => result?.data ?? []) ?? [])
+              : []),
+          ].map((agent) => [agent.id, agent]),
+        ).values(),
+      ].map((agent) =>
+        pinnedIcons?.has(agent.id)
+          ? { ...agent, icon: pinnedIcons.get(agent.id) ?? null }
+          : agent,
+      ),
+    [
+      bootstrapAgents,
+      pinnedAgents,
+      pinnedIcons,
+      page.data,
+      search,
+      debouncedSearch,
     ],
-    [bootstrapAgents, pinnedAgents, page.data, search, debouncedSearch],
   );
   const filteredAgents = useMemo(
     () =>

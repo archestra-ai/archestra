@@ -113,6 +113,8 @@ describe("handleApiError exception reporting", () => {
     "api_not_found_error",
     "api_validation_error",
     "api_conflict_error",
+    // An upstream's refusal or failure, relayed as a 502/504.
+    "unknown_api_error",
   ])("does not report an expected %s", async (type) => {
     handleApiError({ error: { message: "expected failure", type } });
     await flush();
@@ -136,6 +138,47 @@ describe("handleApiError exception reporting", () => {
 
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalledWith("sign in", expect.anything());
+  });
+
+  it("does not report a shutting-down replica's refusal", async () => {
+    handleApiError({
+      error: {
+        message: "Server is shutting down",
+        type: "api_service_unavailable_error",
+        internal_code: "server_draining",
+      },
+    });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report a full database disk", async () => {
+    handleApiError({
+      error: {
+        message:
+          "Database storage is full. Ask an administrator to free or expand it.",
+        type: "api_service_unavailable_error",
+        internal_code: "database_storage_full",
+      },
+    });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a service outage", async () => {
+    handleApiError({
+      error: {
+        message: "Database unavailable",
+        type: "api_service_unavailable_error",
+      },
+    });
+    await flush();
+
+    expect(captureException).toHaveBeenCalledTimes(1);
   });
 
   it("reports a server-side failure", async () => {

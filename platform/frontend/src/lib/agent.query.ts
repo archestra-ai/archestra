@@ -277,9 +277,9 @@ export function usePinAgent() {
  */
 export function usePinnedAgentIds(params?: { enabled?: boolean }) {
   const { data: pinned } = useQuery({
-    queryKey: ["agents", "pinned-ids"],
+    queryKey: ["agents", "pinned-identities"],
     queryFn: async () => {
-      // Only the ids are kept, so it skips the agents' tool assignments.
+      // Keep display icons too: the chat roster omits large embedded logos.
       const { data, error } = await getAgents({
         query: {
           pinned: true,
@@ -290,16 +290,30 @@ export function usePinnedAgentIds(params?: { enabled?: boolean }) {
         },
       });
       throwOnApiError(error, { toastOnError: false });
-      return (data?.data ?? []).map((agent) => agent.id);
+      return (data?.data ?? []).map(({ id, icon }) => ({ id, icon }));
     },
     enabled: params?.enabled,
-    // A short id list; kept across reloads so pins show without a wait.
+    // Kept across reloads so pins show without a wait.
     meta: PERSISTED_QUERY_META,
   });
   const { data: personalDefaultAgentId } = useDefaultAgentId();
   const { data: personalChatAgentId } = usePersonalChatAgentId();
   const { data: organization } = useOrganization();
   const organizationDefaultAgentId = organization?.defaultAgentId;
+  const automaticIds = [
+    personalDefaultAgentId,
+    personalChatAgentId,
+    organizationDefaultAgentId,
+  ].filter((id): id is string => !!id);
+  const { data: automaticPins } = useProfilesPaginated({
+    ids: automaticIds,
+    agentTypes: ["agent"],
+    limit: 100,
+    offset: 0,
+    includeTools: false,
+    includeTotal: false,
+    enabled: params?.enabled !== false && automaticIds.length > 0,
+  });
   const data = useMemo(
     () =>
       pinned && [
@@ -308,7 +322,7 @@ export function usePinnedAgentIds(params?: { enabled?: boolean }) {
             personalDefaultAgentId,
             personalChatAgentId,
             organizationDefaultAgentId,
-            ...pinned,
+            ...pinned.map((agent) => agent.id),
           ].filter((id): id is string => !!id),
         ),
       ],
@@ -319,7 +333,17 @@ export function usePinnedAgentIds(params?: { enabled?: boolean }) {
       organizationDefaultAgentId,
     ],
   );
-  return { data };
+  const icons = useMemo(
+    () =>
+      new Map(
+        [...(pinned ?? []), ...(automaticPins?.data ?? [])].map((agent) => [
+          agent.id,
+          agent.icon,
+        ]),
+      ),
+    [pinned, automaticPins],
+  );
+  return { data, icons };
 }
 
 /**

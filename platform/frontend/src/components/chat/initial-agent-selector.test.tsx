@@ -28,6 +28,7 @@ const {
   mockUseMcpInstallOrchestrator,
   mockUseProfile,
   mockPinnedIds,
+  mockPinnedIcons,
   mockSwitchAccess,
   mockRoster,
 } = vi.hoisted(() => ({
@@ -147,6 +148,7 @@ const {
     }),
   ),
   mockPinnedIds: [] as string[],
+  mockPinnedIcons: new Map<string, string | null>(),
   mockSwitchAccess: vi.fn((_params: unknown) => {}),
 }));
 
@@ -182,7 +184,7 @@ vi.mock("@/lib/agent.query", () => ({
     data: agents.filter((agent) => ids.includes(agent.id)),
   }),
   useCreateProfile: () => ({ mutate: vi.fn() }),
-  usePinnedAgentIds: () => ({ data: mockPinnedIds }),
+  usePinnedAgentIds: () => ({ data: mockPinnedIds, icons: mockPinnedIcons }),
   useProfile: (id: string | undefined, options?: unknown) =>
     mockUseProfile(id, options),
   useSwitchAgentAccess: () => ({
@@ -357,6 +359,7 @@ beforeEach(() => {
   } as ReturnType<typeof useSession>);
   vi.mocked(useFeature).mockReturnValue(false);
   mockPinnedIds.splice(0);
+  mockPinnedIcons.clear();
   for (const agent of agents) {
     agent.accessAllTools = true;
     delete agent.tools;
@@ -737,6 +740,37 @@ describe("InitialAgentSelector keyboard navigation", () => {
       /Gamma Agent/,
     );
   });
+
+  it.each([
+    ["emoji", "🌻"],
+    ["uploaded logo", `data:image/png;base64,${"a".repeat(2048)}`],
+    ["no icon", null],
+  ])(
+    "renders a pinned agent with %s using its saved icon",
+    async (_label, icon) => {
+      mockPinnedIds.push("agent-3");
+      mockPinnedIcons.set("agent-3", icon);
+      const user = userEvent.setup();
+      renderSelector();
+
+      await user.click(screen.getByRole("combobox"));
+
+      const pinned = await screen.findByRole("group", { name: "Pinned" });
+      const option = within(pinned).getByRole("option", {
+        name: /Gamma Agent/,
+      });
+      if (icon?.startsWith("data:image/")) {
+        expect(
+          within(option).getByRole("img", { name: "Agent icon" }),
+        ).toHaveAttribute("src", icon);
+      } else if (icon) {
+        expect(within(option).getByText(icon)).toBeInTheDocument();
+      } else {
+        expect(option.querySelector("svg.lucide-bot")).toBeInTheDocument();
+        expect(within(option).queryByRole("img")).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("loads the trigger's icon data only after the first paint", async () => {
     renderSelector();

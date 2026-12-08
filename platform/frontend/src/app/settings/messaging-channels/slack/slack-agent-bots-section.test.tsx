@@ -152,6 +152,8 @@ function setup(params: {
   canCreateApps?: boolean;
   searchParams?: string;
   routerBot?: Record<string, unknown> | null;
+  isLoading?: boolean;
+  isError?: boolean;
 }) {
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(params.searchParams ?? "") as unknown as ReturnType<
@@ -159,14 +161,18 @@ function setup(params: {
     >,
   );
   vi.mocked(useSlackAgentBots).mockReturnValue({
-    data: {
-      bots: params.bots,
-      canCreateApps: params.canCreateApps ?? true,
-      oneClickInstall: false,
-      unassignedApp: params.routerBot ?? null,
-      workspaceName: "Acme",
-    },
-    isLoading: false,
+    data:
+      params.isLoading || params.isError
+        ? undefined
+        : {
+            bots: params.bots,
+            canCreateApps: params.canCreateApps ?? true,
+            oneClickInstall: false,
+            unassignedApp: params.routerBot ?? null,
+            workspaceName: "Acme",
+          },
+    isLoading: params.isLoading ?? false,
+    isError: params.isError ?? false,
     isFetching: false,
     refetch: vi.fn(),
   } as unknown as ReturnType<typeof useSlackAgentBots>);
@@ -219,6 +225,54 @@ beforeEach(() => {
 });
 
 describe("SlackAgentBotsSection", () => {
+  it("does not show disconnected or empty-state copy while bots are loading", () => {
+    setup({ bots: [], isLoading: true });
+
+    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your Slack token")).not.toBeInTheDocument();
+    expect(screen.queryByText("Not saved")).not.toBeInTheDocument();
+    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Give each agent its own Slack bot"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows disconnected copy only after loading finishes without any bots", () => {
+    setup({ bots: [] });
+
+    expect(screen.getByText("Not connected yet")).toBeVisible();
+    expect(screen.getByText("Give each agent its own Slack bot")).toBeVisible();
+  });
+
+  it("does not treat a failed bot request as an empty connection", () => {
+    setup({ bots: [], isError: true });
+
+    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Not saved")).not.toBeInTheDocument();
+    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Give each agent its own Slack bot"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the workspace summary after agent bots load", () => {
+    setup({ bots: [bot("a1", "Marketing")] });
+
+    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Acme").parentElement?.parentElement,
+    ).toHaveTextContent("Workspace Acme · 1 agent bot");
+  });
+
+  it("shows the workspace summary when only a router bot is configured", () => {
+    setup({ bots: [], routerBot: { appId: "A_ROUTER", connected: true } });
+
+    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Acme").parentElement?.parentElement,
+    ).toHaveTextContent("Workspace Acme · 0 agent bots · router bot");
+  });
+
   it("says who manages each bot's app in Slack, so teammates know whom to ask", () => {
     setup({
       bots: [

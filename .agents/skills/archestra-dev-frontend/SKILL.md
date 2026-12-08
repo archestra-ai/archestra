@@ -173,3 +173,19 @@ Wrapping splits a string across sibling elements, so Testing Library's default `
 - Frequently-mocked modules have Jest-style `__mocks__` canonical mocks — activate with a bare `vi.mock("<specifier>");` and configure per test via `vi.mocked(...)`. Covered: `@/lib/auth/auth.query`, `@/lib/organization.query`, `@/lib/config/config.query`, `@/lib/teams/team.query`, `@/lib/hooks/use-app-name`, `@/lib/clients/auth/auth-client` (a memoized proxy — every path like `authClient.signIn.email` is a stable `vi.fn()`), `@/lib/navigation`, plus the root-level `__mocks__/` for `sonner`.
 - Do not write a bespoke partial factory for those specifiers. Exception: a file that partially mocks `@/lib/config/config` may keep factories for the query mocks — the canonical mocks' `importActual` chain eagerly loads `auth-client` → `config/config` and breaks under a partial config mock.
 - The `@` alias must stay declared in `vitest.config.ts` `resolve.alias` with an absolute path — tsconfig-paths-only aliasing silently breaks `__mocks__` resolution (vitest-dev/vitest#8343).
+
+- After adding hover, tooltip or other visual UI behaviour, check it in the running app before reporting it as done.
+
+## Matching the product
+
+- Before building a new page, panel or setup flow, find the closest existing one (e.g. the MCP registry table, the Connect page agent cards) and reuse its layout and components.
+- Don't use tiny font sizes for labels or section headings (such as "Steps"), in the app or in mock-ups.
+
+## UI copy
+
+Keep forms, dialogs and tables to the text the user needs to act, and keep helper text short and sparse. Leave out format notes, example file names, storage addresses and descriptions of internal behavior (such as a test object being written) unless the user asks for them.
+
+## Hover explanations
+
+- Show hover text with the UI tooltip component from `components/ui`, not a native `title` attribute, including on greyed-out table rows.
+- Confirm in the running UI that the tooltip appears on hover before reporting it done.

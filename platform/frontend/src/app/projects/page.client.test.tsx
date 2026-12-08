@@ -542,6 +542,8 @@ describe("ProjectsPageClient", () => {
       id: "owner",
       pinned: true,
     });
+    // Pinning stays on the list: the click does not also open the row.
+    expect(mockRouterPush).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByText("Delete Owner project?")).toBeInTheDocument();

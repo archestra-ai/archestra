@@ -15,6 +15,14 @@ ROOT = Path(__file__).resolve().parents[2]
 MAIN_ONLY = {("cargo", "ai-labs")}
 
 
+def one_line_dependabot():
+    """dependabot.yml as it is outside a stable cut: the supported line's entries
+    only. Between a cut and its X.Y.0 the real file also has the new line's."""
+    line = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"][0]
+    module = load(ROOT / ".github/scripts/set-release-line.py")
+    return module.move((ROOT / ".github/dependabot.yml").read_text(), line)[0]
+
+
 class DependabotReleaseLineTest(unittest.TestCase):
     def test_each_release_line_gets_patch_updates_for_every_shipped_dependency(self):
         lines = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"]
@@ -41,15 +49,16 @@ class DependabotReleaseLineTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / ".github/scripts").mkdir(parents=True)
-            for name in (".github/backport-targets.json", ".github/dependabot.yml", ".github/scripts/set-release-line.py"):
+            for name in (".github/backport-targets.json", ".github/scripts/set-release-line.py"):
                 shutil.copy(ROOT / name, root / name)
+            (root / ".github/dependabot.yml").write_text(one_line_dependabot())
             spec = importlib.util.spec_from_file_location("set_release_line", root / ".github/scripts/set-release-line.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             module.main(["set-release-line.py", "release/9.8"])
             self.assertEqual(json.loads((root / ".github/backport-targets.json").read_text()), {"branches": ["release/9.8"]})
             moved = parse((root / ".github/dependabot.yml").read_text())
-            before = parse((ROOT / ".github/dependabot.yml").read_text())
+            before = parse(one_line_dependabot())
             self.assertEqual({entry["target"] for entry in moved if entry["target"]}, {"release/9.8"})
             self.assertEqual(len(moved), len(before))
             with self.assertRaises(SystemExit):
@@ -57,8 +66,8 @@ class DependabotReleaseLineTest(unittest.TestCase):
 
     def test_a_cut_line_gets_its_own_entries_and_then_replaces_the_old_ones(self):
         module = load(ROOT / ".github/scripts/set-release-line.py")
-        text = (ROOT / ".github/dependabot.yml").read_text()
-        [line] = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"]
+        text = one_line_dependabot()
+        line = json.loads((ROOT / ".github/backport-targets.json").read_text())["branches"][0]
         added = module.add_line(text, line, "release/9.8")
         before, after = parse(text), parse(added)
         old = [entry for entry in before if entry["target"] == line]

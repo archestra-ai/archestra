@@ -160,6 +160,26 @@ test("Grok native child identities survive resume, stay immutable and require th
     expect(
       await OpenAppaSessionModel.grokChildIdentity({ ...binding, ...changed }),
     ).toBeUndefined();
+  expect(
+    await OpenAppaSessionModel.grokChildNativeIds({
+      organizationId,
+      parentId: child.parentId,
+      nativeIds: [binding.nativeId, "background-command", "call-id"],
+    }),
+  ).toEqual(new Set([binding.nativeId]));
+  for (const changed of [
+    { organizationId: "foreign" },
+    { parentId: "another-parent" },
+    { nativeIds: [] },
+  ])
+    expect(
+      await OpenAppaSessionModel.grokChildNativeIds({
+        organizationId,
+        parentId: child.parentId,
+        nativeIds: [binding.nativeId],
+        ...changed,
+      }),
+    ).toEqual(new Set());
   await expect(
     OpenAppaSessionModel.retainGrokChildIdentity({
       ...binding,

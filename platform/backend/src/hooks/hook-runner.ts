@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import config from "@/config";
 import logger from "@/logging";
+import { resolveAgentSandboxTarget } from "@/skills-sandbox/agent-sandbox-target";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
 import type { SandboxCaller } from "@/skills-sandbox/types";
 import type { HookFile, HookOutcome } from "@/types/hook";
@@ -71,6 +73,16 @@ export async function runHookScript(params: {
       caller,
       command: buildExecCommand(hookFile, scriptPath, payloadPath),
       timeoutSeconds: HOOK_TIMEOUT_SECONDS,
+      // Pod sandboxes have no process-default engine to fall back on: a hook
+      // runs where the agent's own commands run.
+      ...(config.daggerRuntime.backend === "pod"
+        ? {
+            environment: await resolveAgentSandboxTarget({
+              agentId: caller.agentId,
+              organizationId: caller.organizationId,
+            }),
+          }
+        : {}),
     });
 
     return {

@@ -2,6 +2,7 @@ import {
   ADMIN_ROLE_NAME,
   ARCHESTRA_TOKEN_PREFIX,
   MEMBER_ROLE_NAME,
+  PLATFORM_ADMIN_ROLE_NAME,
   ROLE_ASSIGNMENT_BLOCKED_CODE,
 } from "@archestra/shared";
 import { adminPermissions } from "@archestra/shared/access-control";
@@ -451,6 +452,92 @@ describe("service account routes", () => {
     expect(deleteResponse.json()).toEqual({ success: true });
   });
 
+  test("a maintainer cannot issue or revive keys for an account whose role outranks them", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const maintainer = await makeUser();
+    await makeMember(maintainer.id, organizationId, {
+      role: PLATFORM_ADMIN_ROLE_NAME,
+    });
+    user = maintainer;
+    const account = (
+      await app.inject({
+        method: "POST",
+        url: "/api/service-accounts",
+        payload: { name: "Provisioner", role: MEMBER_ROLE_NAME },
+      })
+    ).json();
+    const issue = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "key" },
+      });
+    const key = await issue();
+    expect(key.statusCode, key.body).toBe(200);
+    const patchKey = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}/tokens/${key.json().id}`,
+        payload,
+      });
+    const shortLived = (
+      await app.inject({
+        method: "POST",
+        url: `/api/service-accounts/${account.id}/tokens`,
+        payload: { name: "short-lived", expiresIn: 3600 },
+      })
+    ).json();
+    const storedTokens = async () =>
+      (await ServiceAccountModel.findById(account.id, organizationId))
+        ?.tokens ?? [];
+    const expiry = async () =>
+      (await storedTokens()).find((token) => token.id === shortLived.id)
+        ?.expiresAt;
+    const issuedExpiry = await expiry();
+    expect(issuedExpiry).toBeInstanceOf(Date);
+    const patchAccount = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}`,
+        payload,
+      });
+
+    // An administrator raises the account above its maintainer.
+    await ServiceAccountModel.update(account.id, organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+
+    expect((await issue()).statusCode).toBe(403);
+    expect((await patchKey({ name: "renamed" })).statusCode).toBe(200);
+    expect((await patchKey({ disabled: true })).statusCode).toBe(200);
+    expect((await patchKey({ disabled: false })).statusCode).toBe(403);
+    const extended = await app.inject({
+      method: "PATCH",
+      url: `/api/service-accounts/${account.id}/tokens/${shortLived.id}`,
+      payload: { expiresAt: new Date(Date.now() + 30 * 86_400_000) },
+    });
+    expect(extended.statusCode).toBe(403);
+    expect(await expiry()).toEqual(issuedExpiry);
+
+    expect((await patchAccount({ disabled: true })).statusCode).toBe(200);
+    expect((await patchAccount({ name: "Renamed" })).statusCode).toBe(200);
+    expect((await patchAccount({ disabled: false })).statusCode).toBe(403);
+    const bulk = await app.inject({
+      method: "PATCH",
+      url: "/api/service-accounts/bulk",
+      payload: { ids: [account.id], disabled: false },
+    });
+    expect(bulk.json().succeeded).toEqual([]);
+    expect(
+      await ServiceAccountModel.findById(account.id, organizationId),
+    ).toMatchObject({ disabled: true });
+    expect(await storedTokens()).toContainEqual(
+      expect.objectContaining({ id: key.json().id, disabled: true }),
+    );
+  });
+
   test("rejects service account creation with an unknown role", async () => {
     const response = await app.inject({
       method: "POST",
@@ -669,6 +756,81 @@ describe("service account routes", () => {
     });
     expect(linked.statusCode).toBe(200);
     expect(linked.json().teamId).toBe(team.id);
+  });
+
+  test("a team manager links an account only to a team whose access they could hand a member", async ({
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+    makeCustomRole,
+    makeAgent,
+  }) => {
+    // The account is reached by the grants of the team's ancestors too.
+    const parent = await makeTeam(organizationId, user.id);
+    const team = await TeamModel.create({
+      organizationId,
+      name: "Child team",
+      createdBy: user.id,
+      parentId: parent.id,
+    });
+    await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: { teams: [parent.id], level: "use" },
+    });
+    const role = await makeCustomRole(organizationId, {
+      permission: {
+        team: ["read", "update"],
+        serviceAccount: ["read", "create"],
+      },
+    });
+    const manager = await makeUser();
+    await makeMember(manager.id, organizationId, { role: role.role });
+    user = manager;
+
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "team-bot", role: role.role, teamId: team.id },
+    });
+    expect(refused.statusCode, refused.body).toBe(403);
+
+    const unlinked = await app.inject({
+      method: "POST",
+      url: "/api/service-accounts",
+      payload: { name: "team-bot", role: role.role },
+    });
+    expect(unlinked.statusCode, unlinked.body).toBe(200);
+    const account = `/api/service-accounts/${unlinked.json().id}`;
+    const refusedUpdate = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { teamId: team.id },
+    });
+    expect(refusedUpdate.statusCode, refusedUpdate.body).toBe(403);
+
+    // The team's admin decides who is in it, so they may link the account.
+    await makeTeamMember(team.id, manager.id, { role: "admin" });
+    const linked = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { teamId: team.id },
+    });
+    expect(linked.statusCode, linked.body).toBe(200);
+
+    // Keeping the link hands out nothing new, so a later edit needs no more.
+    await TeamModel.removeMember(team.id, manager.id);
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: account,
+      payload: { name: "renamed-bot", teamId: team.id },
+    });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(renamed.json()).toMatchObject({
+      name: "renamed-bot",
+      teamId: team.id,
+    });
   });
 });
 

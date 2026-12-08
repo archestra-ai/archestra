@@ -146,6 +146,57 @@ describe("Bedrock policy refusal", () => {
   });
 });
 
+describe("Bedrock GPT tool schemas", () => {
+  test.each([
+    ["openai.gpt-oss-120b-1:0", 1_000_000],
+    ["global.openai.gpt-6-luna", 1_000_000],
+    [
+      "arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-oss-20b-1:0",
+      1_000_000,
+    ],
+    ["anthropic.claude-3-5-sonnet-20241022-v2:0", 1_048_576],
+  ])("caps only GPT tool constraints for %s", (modelId, expected) => {
+    const schema = {
+      type: "object",
+      properties: {
+        content: { type: "string", maxLength: 1_048_576 },
+        optional: { anyOf: [{ type: "string", maxLength: 2_000_000 }] },
+        title: { type: "string", maxLength: 120 },
+        maxLength: { type: "number", default: 2_000_000 },
+        edge: { type: "string", maxLength: 1_000_000 },
+      },
+      examples: [{ maxLength: 2_000_000 }],
+    };
+    const request = createConverseRequest({
+      modelId,
+      toolConfig: {
+        tools: [
+          {
+            toolSpec: {
+              name: "edit",
+              description: "",
+              inputSchema: { json: schema },
+            },
+          },
+        ],
+      },
+    });
+
+    const sent = getCommandInput(request).toolConfig?.tools?.[0]?.toolSpec
+      ?.inputSchema?.json as typeof schema;
+
+    expect(sent.properties.content.maxLength).toBe(expected);
+    expect(sent.properties.optional.anyOf[0].maxLength).toBe(
+      expected === 1_000_000 ? expected : 2_000_000,
+    );
+    expect(sent.properties.maxLength).toEqual(schema.properties.maxLength);
+    expect(sent.examples).toEqual(schema.examples);
+    expect(sent.properties.title.maxLength).toBe(120);
+    expect(sent.properties.edge.maxLength).toBe(1_000_000);
+    expect(schema.properties.content.maxLength).toBe(1_048_576);
+  });
+});
+
 describe("Bedrock tool name encoding", () => {
   test("shortens provider-facing tool names that exceed the Bedrock limit", () => {
     const toolName =

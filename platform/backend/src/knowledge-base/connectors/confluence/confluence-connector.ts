@@ -37,8 +37,11 @@ import {
   trailingAuditCursor,
 } from "../base-connector";
 import { ConnectorIdentityCache } from "../identity-cache";
+import { readOverlappingPages } from "../overlapping-pages";
 
 const DEFAULT_BATCH_SIZE = 50;
+/** Pages re-read at the start of each Server/DC page; see readOverlappingPages. */
+const SERVER_PAGE_OVERLAP = 10;
 
 /**
  * Expansions for the permission pass's per-space CQL search: each page's own
@@ -291,114 +294,140 @@ export class ConfluenceConnector extends BaseConnector {
       "Starting sync",
     );
 
-    let cursor: string | undefined;
-    let start = 0;
-    let hasMore = true;
     let batchIndex = 0;
+    const expand = ["body.storage", "version", "space", "metadata.labels"];
+
+    // `results` is everything the request returned (it sets the checkpoint);
+    // `fresh` is what has not been ingested yet this run.
+    const toBatch = (
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+      results: any[],
+      hasMore: boolean,
+      // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+      fresh: any[] = results,
+    ): ConnectorSyncBatch => {
+      const documents: ConnectorDocument[] = [];
+      for (const page of fresh) {
+        if (shouldSkipPage(page, parsed.labelsToSkip)) {
+          continue;
+        }
+        documents.push(
+          pageToDocument(page, parsed.confluenceUrl, parsed.isCloud),
+        );
+      }
+
+      const lastPage = results[results.length - 1];
+      const rawModifiedAt: string | undefined = lastPage?.version?.when;
+
+      this.log.debug(
+        {
+          batchIndex,
+          pageCount: results.length,
+          documentCount: documents.length,
+          hasMore,
+        },
+        "Batch fetched",
+      );
+      batchIndex++;
+
+      return {
+        documents,
+        failures: this.flushFailures(),
+        checkpoint: buildCheckpoint({
+          type: "confluence",
+          itemUpdatedAt: rawModifiedAt,
+          previousLastSyncedAt: checkpoint.lastSyncedAt,
+          extra: {
+            lastPageId: lastPage?.id ?? checkpoint.lastPageId,
+            lastRawModifiedAt: rawModifiedAt ?? checkpoint.lastRawModifiedAt,
+          },
+        }),
+        hasMore,
+      };
+    };
+
+    const logFailure = (error: unknown) => {
+      this.log.error(
+        { batchIndex, error: extractErrorMessage(error) },
+        "Batch fetch failed",
+      );
+    };
+
+    if (!parsed.isCloud) {
+      // Server/DC: offset-based pagination — the SDK's searchContentByCQL
+      // doesn't accept a 'start' param, so use sendRequest directly. Offsets
+      // over `ORDER BY lastModified` shift when a page already read is edited
+      // mid-sync; readOverlappingPages keeps that shift from skipping a page.
+      const pages = readOverlappingPages({
+        overlap: Math.min(SERVER_PAGE_OVERLAP, Math.floor(batchSize / 2)),
+        keyOf: (page: { id?: string; version?: { number?: number } }) =>
+          `${page.id}@${page.version?.number ?? ""}`,
+        fetchPage: async (start) => {
+          await this.rateLimit();
+          this.log.debug({ batchIndex, start }, "Fetching batch");
+          try {
+            // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
+            const searchResult: any = await client.sendRequest(
+              {
+                url: "/api/content/search",
+                method: "GET",
+                params: { cql, start, limit: batchSize, expand },
+              },
+              // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
+              undefined as any,
+            );
+            const results = searchResult.results ?? [];
+            // Confluence may return fewer results than requested due to
+            // server limits, so rely on _links.next rather than the count.
+            return {
+              items: results,
+              hasMore: results.length > 0 && !!searchResult._links?.next,
+            };
+          } catch (error) {
+            logFailure(error);
+            throw error;
+          }
+        },
+      });
+      for await (const { page, fresh, hasMore } of pages) {
+        yield toBatch(page, hasMore, fresh);
+      }
+      return;
+    }
+
+    let cursor: string | undefined;
+    let hasMore = true;
 
     while (hasMore) {
       await this.rateLimit();
 
       try {
-        this.log.debug({ batchIndex, cursor, start }, "Fetching batch");
+        this.log.debug({ batchIndex, cursor }, "Fetching batch");
 
+        // Cloud: cursor-based pagination via SDK
         // oxlint-disable-next-line typescript/no-explicit-any -- SDK response type
-        let searchResult: any;
-
-        if (parsed.isCloud) {
-          // Cloud: cursor-based pagination via SDK
-          searchResult = await client.content.searchContentByCQL({
-            cql,
-            cursor,
-            limit: batchSize,
-            expand: ["body.storage", "version", "space", "metadata.labels"],
-          });
-        } else {
-          // Server/DC: offset-based pagination — the SDK's searchContentByCQL
-          // doesn't accept a 'start' param, so use sendRequest directly.
-          searchResult = await client.sendRequest(
-            {
-              url: "/api/content/search",
-              method: "GET",
-              params: {
-                cql,
-                start,
-                limit: batchSize,
-                expand: ["body.storage", "version", "space", "metadata.labels"],
-              },
-            },
-            // oxlint-disable-next-line typescript/no-explicit-any -- SDK requires callback arg
-            undefined as any,
-          );
-        }
+        const searchResult: any = await client.content.searchContentByCQL({
+          cql,
+          cursor,
+          limit: batchSize,
+          expand,
+        });
 
         const results = searchResult.results ?? [];
-        const documents: ConnectorDocument[] = [];
-
-        for (const page of results) {
-          if (shouldSkipPage(page, parsed.labelsToSkip)) {
-            continue;
-          }
-
-          documents.push(
-            pageToDocument(page, parsed.confluenceUrl, parsed.isCloud),
-          );
-        }
-
         const nextUrl: string | undefined = searchResult._links?.next;
 
-        if (parsed.isCloud) {
-          // Cloud: extract cursor from _links.next
-          if (nextUrl) {
-            const cursorMatch = nextUrl.match(/cursor=([^&]+)/);
-            cursor = cursorMatch
-              ? decodeURIComponent(cursorMatch[1])
-              : undefined;
-          } else {
-            cursor = undefined;
-          }
-          hasMore = results.length >= batchSize && !!cursor;
+        // Cloud: extract cursor from _links.next
+        if (nextUrl) {
+          const cursorMatch = nextUrl.match(/cursor=([^&]+)/);
+          cursor = cursorMatch ? decodeURIComponent(cursorMatch[1]) : undefined;
         } else {
-          // Server/DC: increment offset by actual results count.
-          // Confluence may return fewer results than requested due to server
-          // limits, so we rely on _links.next presence rather than count.
-          start += results.length;
-          hasMore = results.length > 0 && !!nextUrl;
+          cursor = undefined;
         }
+        hasMore = results.length >= batchSize && !!cursor;
 
-        const lastPage = results[results.length - 1];
-        const rawModifiedAt: string | undefined = lastPage?.version?.when;
-
-        this.log.debug(
-          {
-            batchIndex,
-            pageCount: results.length,
-            documentCount: documents.length,
-            hasMore,
-          },
-          "Batch fetched",
-        );
-
-        batchIndex++;
-        yield {
-          documents,
-          failures: this.flushFailures(),
-          checkpoint: buildCheckpoint({
-            type: "confluence",
-            itemUpdatedAt: rawModifiedAt,
-            previousLastSyncedAt: checkpoint.lastSyncedAt,
-            extra: {
-              lastPageId: lastPage?.id ?? checkpoint.lastPageId,
-              lastRawModifiedAt: rawModifiedAt ?? checkpoint.lastRawModifiedAt,
-            },
-          }),
-          hasMore,
-        };
+        yield toBatch(results, hasMore);
       } catch (error) {
-        this.log.error(
-          { batchIndex, error: extractErrorMessage(error) },
-          "Batch fetch failed",
-        );
+        logFailure(error);
         throw error;
       }
     }

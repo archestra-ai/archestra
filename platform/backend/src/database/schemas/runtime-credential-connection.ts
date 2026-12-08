@@ -53,6 +53,7 @@ const runtimeCredentialConnectionsTable = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("credential_connections_secret_id_idx").on(table.secretId),
     check(
       "credential_connections_scope_check",
       sql`${table.scope} in ('personal', 'organization')`,

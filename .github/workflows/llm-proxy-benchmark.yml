@@ -78,7 +78,7 @@ jobs:
     # different CPUs are suppressed.
     # Standard GCE VMs, never Spot: a preemption would cut a run short, and
     # every run gets the same CPU (AMD Turin), unlike GitHub's pool.
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
     concurrency:
       group: llm-proxy-measure-${{ github.event.pull_request.number || github.ref }}

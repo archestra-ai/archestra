@@ -44,3 +44,4 @@ ai-labs/**/.trajectory-analysis-*/
 # Local agent tool state
 .amp/
 .superpowers/
+

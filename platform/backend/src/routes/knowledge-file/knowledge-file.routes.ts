@@ -723,6 +723,7 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "knowledge documents bulk delete",
         notFoundMessage: "File not found",
         unexpectedMessage: "Could not delete this document",

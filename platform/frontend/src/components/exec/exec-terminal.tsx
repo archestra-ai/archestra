@@ -29,7 +29,10 @@ import {
   ExecTerminalStatus,
 } from "./exec-terminal-progress";
 import styles from "./exec-terminal.module.css";
-import { isUsableTerminalDimensions } from "./exec-terminal.utils";
+import {
+  disposeTerminal,
+  isUsableTerminalDimensions,
+} from "./exec-terminal.utils";
 
 type ConnectionStatus =
   | "idle"
@@ -237,7 +240,7 @@ export function ExecTerminal({
 
   const cleanup = useCallback(() => {
     if (terminalInstanceRef.current) {
-      terminalInstanceRef.current.dispose();
+      disposeTerminal(terminalInstanceRef.current);
       terminalInstanceRef.current = null;
     }
     fitAddonRef.current = null;

@@ -765,28 +765,45 @@ describe("JiraConnector", () => {
       expect(batches[0].documents[0].id).toBe("SRV-1");
     });
 
+    /**
+     * A Server/DC search over a live listing: honours startAt/maxResults and
+     * reports the current total. `afterRequest` may edit the listing between
+     * requests, as users editing issues mid-sync do.
+     */
+    function v2ListingHandler(
+      listing: ReturnType<typeof makeIssue>[],
+      afterRequest?: (requestIndex: number) => void,
+    ) {
+      let requestIndex = 0;
+      return http.post(
+        `${SERVER_HOST}/rest/api/2/search`,
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            startAt: number;
+            maxResults: number;
+          };
+          v2SearchBodies.push(body);
+          const page = listing.slice(
+            body.startAt,
+            body.startAt + body.maxResults,
+          );
+          const response = {
+            issues: page,
+            startAt: body.startAt,
+            maxResults: body.maxResults,
+            total: listing.length,
+          };
+          afterRequest?.(requestIndex++);
+          return HttpResponse.json(response);
+        },
+      );
+    }
+
     test("uses offset-based pagination with startAt", async () => {
-      const page1Issues = Array.from({ length: 50 }, (_, i) =>
+      const listing = Array.from({ length: 51 }, (_, i) =>
         makeIssue(`SRV-${i + 1}`, `Issue ${i + 1}`),
       );
-      const page2Issues = [makeIssue("SRV-51", "Issue 51")];
-
-      server.use(
-        v2SearchHandler([
-          {
-            issues: page1Issues,
-            startAt: 0,
-            maxResults: 50,
-            total: 51,
-          },
-          {
-            issues: page2Issues,
-            startAt: 50,
-            maxResults: 50,
-            total: 51,
-          },
-        ]),
-      );
+      server.use(v2ListingHandler(listing));
 
       const batches: ConnectorSyncBatch[] = [];
       for await (const batch of connector.sync({
@@ -800,14 +817,45 @@ describe("JiraConnector", () => {
       expect(batches).toHaveLength(2);
       expect(batches[0].documents).toHaveLength(50);
       expect(batches[0].hasMore).toBe(true);
-      expect(batches[1].documents).toHaveLength(1);
+      // The second page re-reads the last 10 issues of the first; only the
+      // unseen one is ingested.
+      expect(batches[1].documents.map((d) => d.id)).toEqual(["SRV-51"]);
       expect(batches[1].hasMore).toBe(false);
 
-      // Second call should use startAt=50
       expect(v2SearchBodies).toHaveLength(2);
       expect(v2SearchBodies[1]).toEqual(
-        expect.objectContaining({ startAt: 50, maxResults: 50 }),
+        expect.objectContaining({ startAt: 40, maxResults: 50 }),
       );
+    });
+
+    test("an issue edited mid-sync does not make the next page skip one", async () => {
+      // ORDER BY updated ASC: editing an issue already read moves it to the
+      // end, and every later issue shifts one place left.
+      const listing = Array.from({ length: 60 }, (_, i) =>
+        makeIssue(`SRV-${i + 1}`, `Issue ${i + 1}`),
+      );
+      server.use(
+        v2ListingHandler(listing, (requestIndex) => {
+          if (requestIndex !== 0) return;
+          const [edited] = listing.splice(4, 1);
+          listing.push({
+            ...edited,
+            fields: { ...edited.fields, updated: "2024-01-16T10:00:00.000Z" },
+          });
+        }),
+      );
+
+      const ids: string[] = [];
+      for await (const batch of connector.sync({
+        config: serverConfig,
+        credentials,
+        checkpoint: null,
+      })) {
+        ids.push(...batch.documents.map((d) => d.id));
+      }
+
+      const expected = Array.from({ length: 60 }, (_, i) => `SRV-${i + 1}`);
+      expect(new Set(ids)).toEqual(new Set(expected));
     });
 
     test("stops when fewer results than BATCH_SIZE returned", async () => {

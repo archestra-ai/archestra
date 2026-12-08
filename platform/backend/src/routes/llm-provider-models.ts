@@ -425,7 +425,12 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       const [objectGrants, wildcard] = await Promise.all([
-        ResourcePermissions.resolveAll(permissionContext),
+        // `resources`, not the `resource` the wildcard lookup takes: without
+        // it this read loaded the caller's grants on every resource.
+        ResourcePermissions.resolveAll({
+          ...permissionContext,
+          resources: [permissionContext.resource],
+        }),
         ResourcePermissions.getEffective({ ...permissionContext, scope: "*" }),
       ]);
       // SPDX-SnippetEnd
@@ -433,6 +438,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "models bulk update",
         notFoundMessage: "Model not found",
         unexpectedMessage: "Could not update this model",

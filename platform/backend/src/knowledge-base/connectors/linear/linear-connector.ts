@@ -13,11 +13,7 @@ import type {
   ReadIngestedDocuments,
 } from "@/types";
 import { LinearConfigSchema } from "@/types";
-import {
-  BaseConnector,
-  buildCheckpoint,
-  extractErrorMessage,
-} from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
 
 const DEFAULT_LINEAR_API_URL = "https://api.linear.app";
 
@@ -794,17 +790,10 @@ export class LinearConnector extends BaseConnector {
       cursor = pageInfo.endCursor ?? null;
 
       prev = getCheckpoint();
-      const base = buildCheckpoint({
-        type: "linear",
-        itemUpdatedAt:
-          issues.length > 0 ? issues[issues.length - 1].updatedAt : null,
-        previousLastSyncedAt: prev.lastSyncedAt,
-        extra: {},
-      });
-
       const nextCheckpoint: LinearCheckpoint = {
         type: "linear",
-        lastSyncedAt: maxIsoString(base.lastSyncedAt, prev.lastSyncedAt),
+        // Held until the whole pass ends; see committedLastSyncedAt.
+        lastSyncedAt: prev.lastSyncedAt,
         lastRawUpdatedAt: hasMoreIssues
           ? prev.lastRawUpdatedAt
           : maxIsoString(maxIssueUpdated, prev.lastRawUpdatedAt),
@@ -821,16 +810,17 @@ export class LinearConnector extends BaseConnector {
         cycleUpdatedAfter: prev.cycleUpdatedAfter,
       };
 
-      setCheckpoint(nextCheckpoint);
-
       const moreWorkAfterIssues =
         config.includeProjects === true || config.includeCycles === true;
+      const passHasMore = hasMoreIssues || moreWorkAfterIssues;
+      const committed = committedLastSyncedAt(nextCheckpoint, passHasMore);
+      setCheckpoint(committed);
 
       yield {
         documents,
         failures: [...batchFailures, ...this.flushFailures()],
-        checkpoint: nextCheckpoint,
-        hasMore: hasMoreIssues || (!hasMoreIssues && moreWorkAfterIssues),
+        checkpoint: committed,
+        hasMore: passHasMore,
       };
     }
   }
@@ -931,17 +921,10 @@ export class LinearConnector extends BaseConnector {
       cursor = pageInfo.endCursor ?? null;
 
       prev = getCheckpoint();
-      const base = buildCheckpoint({
-        type: "linear",
-        itemUpdatedAt:
-          projects.length > 0 ? projects[projects.length - 1].updatedAt : null,
-        previousLastSyncedAt: prev.lastSyncedAt,
-        extra: {},
-      });
-
       const nextCheckpoint: LinearCheckpoint = {
         type: "linear",
-        lastSyncedAt: maxIsoString(base.lastSyncedAt, prev.lastSyncedAt),
+        // Held until the whole pass ends; see committedLastSyncedAt.
+        lastSyncedAt: prev.lastSyncedAt,
         lastRawUpdatedAt: prev.lastRawUpdatedAt,
         linearSyncPhase: hasMore
           ? "projects"
@@ -960,13 +943,15 @@ export class LinearConnector extends BaseConnector {
         cycleUpdatedAfter: prev.cycleUpdatedAfter,
       };
 
-      setCheckpoint(nextCheckpoint);
+      const passHasMore = hasMore || config.includeCycles === true;
+      const committed = committedLastSyncedAt(nextCheckpoint, passHasMore);
+      setCheckpoint(committed);
 
       yield {
         documents,
         failures: [...batchFailures, ...this.flushFailures()],
-        checkpoint: nextCheckpoint,
-        hasMore: hasMore || config.includeCycles === true,
+        checkpoint: committed,
+        hasMore: passHasMore,
       };
     }
   }
@@ -1058,17 +1043,10 @@ export class LinearConnector extends BaseConnector {
       cursor = pageInfo.endCursor ?? null;
 
       prev = getCheckpoint();
-      const base = buildCheckpoint({
-        type: "linear",
-        itemUpdatedAt:
-          cycles.length > 0 ? cycles[cycles.length - 1].updatedAt : null,
-        previousLastSyncedAt: prev.lastSyncedAt,
-        extra: {},
-      });
-
       const nextCheckpoint: LinearCheckpoint = {
         type: "linear",
-        lastSyncedAt: maxIsoString(base.lastSyncedAt, prev.lastSyncedAt),
+        // Held until the whole pass ends; see committedLastSyncedAt.
+        lastSyncedAt: prev.lastSyncedAt,
         lastRawUpdatedAt: prev.lastRawUpdatedAt,
         linearSyncPhase: hasMore ? "cycles" : "issues",
         issuePageCursor: undefined,
@@ -1083,12 +1061,13 @@ export class LinearConnector extends BaseConnector {
         cycleUpdatedAfter: hasMore ? cycleUpdatedAfter : undefined,
       };
 
-      setCheckpoint(nextCheckpoint);
+      const committed = committedLastSyncedAt(nextCheckpoint, hasMore);
+      setCheckpoint(committed);
 
       yield {
         documents,
         failures: [...batchFailures, ...this.flushFailures()],
-        checkpoint: nextCheckpoint,
+        checkpoint: committed,
         hasMore,
       };
     }
@@ -1620,6 +1599,31 @@ function buildCycleFilterForSweep(params: {
   }
 
   return Object.keys(filter).length ? filter : undefined;
+}
+
+/**
+ * `lastSyncedAt` is only the fallback lower bound for a phase with no
+ * watermark of its own, so it may move only once every phase of the pass has
+ * finished. Advancing it mid-pass (as each batch used to) let a continuation
+ * run, which reads it back as its starting value, skip projects and cycles
+ * updated before the newest issue of the interrupted run.
+ */
+function committedLastSyncedAt(
+  checkpoint: LinearCheckpoint,
+  passHasMore: boolean,
+): LinearCheckpoint {
+  if (passHasMore) return checkpoint;
+  return {
+    ...checkpoint,
+    lastSyncedAt: [
+      checkpoint.lastRawUpdatedAt,
+      checkpoint.projectLastRawUpdatedAt,
+      checkpoint.cycleLastRawUpdatedAt,
+    ].reduce<string | undefined>(
+      (latest, watermark) => maxIsoString(latest, watermark),
+      checkpoint.lastSyncedAt,
+    ),
+  };
 }
 
 function maxIsoString(

@@ -29,6 +29,22 @@ export class GcsBlobProvider extends BlobProvider {
     });
   }
 
+  isObjectMissing(error: unknown): boolean {
+    const gaxios = error as {
+      status?: number;
+      message?: string;
+      response?: { status?: number; data?: unknown };
+    } | null;
+    if ((gaxios?.response?.status ?? gaxios?.status) !== 404) return false;
+    // A missing bucket is a 404 too, but a setup problem, not a gone object.
+    const data = parseBody(gaxios?.response?.data)?.error;
+    const message =
+      (typeof data === "object" ? data?.message : undefined) ??
+      gaxios?.message ??
+      "";
+    return /no such object/i.test(message);
+  }
+
   describeError(error: unknown): string {
     const gaxios = error as {
       status?: number;
@@ -48,13 +64,13 @@ export class GcsBlobProvider extends BlobProvider {
     }
     const message = typeof data === "string" ? data : data?.message;
     if (status === 404) {
-      return `Bucket "${this.bucket}" was not found. Check the bucket name.`;
+      return `Bucket "${this.bucket}" or the object was not found. Check the bucket name, and whether a lifecycle rule deleted the object.`;
     }
     if (status === 403 && message) {
       // Only a missing permission gets the grant hint; a 403 can also be a
       // disabled billing account or an org policy.
       return /does not have|permission/i.test(message)
-        ? `${message} Grant it roles/storage.objectUser (or storage.objects.create and storage.objects.delete) on the bucket.`
+        ? `${message} Grant it roles/storage.objectUser (or storage.objects.create, storage.objects.get and storage.objects.delete) on the bucket.`
         : `HTTP 403: ${message}`;
     }
     if (status === 401) {
@@ -89,10 +105,22 @@ export class GcsBlobProvider extends BlobProvider {
     });
   }
 
+  protected async getObject(key: string): Promise<Buffer> {
+    const client = await this.auth.getClient();
+    const response = await client.request<ArrayBuffer>({
+      url: objectUrl(this.bucket, key),
+      method: "GET",
+      params: { alt: "media" },
+      responseType: "arraybuffer",
+      timeout: REQUEST_TIMEOUT_MS,
+    });
+    return Buffer.from(response.data);
+  }
+
   protected async deleteObject(key: string): Promise<void> {
     const client = await this.auth.getClient();
     await client.request({
-      url: `${API}/storage/v1/b/${encodeURIComponent(this.bucket)}/o/${encodeURIComponent(key)}`,
+      url: objectUrl(this.bucket, key),
       method: "DELETE",
       timeout: REQUEST_TIMEOUT_MS,
     });
@@ -108,6 +136,10 @@ export class GcsBlobProvider extends BlobProvider {
 const API = "https://storage.googleapis.com";
 const REQUEST_TIMEOUT_MS = 30_000;
 const STORAGE_SCOPE = "https://www.googleapis.com/auth/devstorage.read_write";
+
+function objectUrl(bucket: string, key: string): string {
+  return `${API}/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(key)}`;
+}
 
 type GoogleErrorBody = {
   error?: { message?: string } | string;

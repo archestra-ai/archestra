@@ -5,18 +5,27 @@ import {
   InternalMcpCatalogModel,
   McpServerModel,
 } from "@/models";
+import { port } from "@/models/ports";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import {
   createEnvironment,
+  assertEnvironmentDeletable,
+  deleteEnvironment,
   updateEnvironment,
 } from "@/services/environments/environment";
+import type { InstallStatusReporter } from "@/services/mcp-catalog-update";
 import {
   ApiError,
   type CreateEnvironment,
   type Environment,
   type NetworkPolicy,
+  type InsertAuditLog,
   type UpdateEnvironment,
 } from "@/types";
+import {
+  listEnvironmentDependents,
+  reassignEnvironmentDependents,
+} from "./environment-dependents";
 
 /**
  * What a person or an agent asks of environments, for the REST routes and the
@@ -29,6 +38,9 @@ import {
 export async function getEnvironment(params: {
   id: string;
   organizationId: string;
+  userId: string;
+  /** Check each dependent against this destination (null for Default). */
+  targetEnvironmentId?: string | null;
 }) {
   const environment = await EnvironmentModel.findByIdForOrganization(
     params.id,
@@ -38,7 +50,11 @@ export async function getEnvironment(params: {
     throw new ApiError(404, "Environment not found");
   }
   const labels = await EnvironmentLabelModel.getLabelsForMany([environment.id]);
-  return { ...environment, labels: labels.get(environment.id) ?? [] };
+  return {
+    ...environment,
+    labels: labels.get(environment.id) ?? [],
+    ...(await listEnvironmentDependents(params)),
+  };
 }
 
 /** Creates an environment for its creator, once its namespace is known to exist. */
@@ -51,6 +67,45 @@ export async function createEnvironmentForUser(params: {
     await assertNamespaceExists(params.data.namespace);
   }
   return createEnvironment(params);
+}
+
+export async function deleteEnvironmentAndReassign(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  targetEnvironmentId?: string | null;
+  /** Where moved servers' install status goes; the websocket by default. */
+  reportStatus?: InstallStatusReporter;
+  auditActor?: Pick<
+    InsertAuditLog,
+    "actorId" | "actorType" | "actorName" | "actorEmail" | "impersonatedBy"
+  >;
+}): Promise<void> {
+  const environment = await EnvironmentModel.findByIdForOrganization(
+    params.id,
+    params.organizationId,
+  );
+  if (!environment) throw new ApiError(404, "Environment not found");
+  // Before anything moves: a refused delete must leave its objects in place.
+  assertEnvironmentDeletable(environment.id);
+  if (params.targetEnvironmentId !== undefined) {
+    await reassignEnvironmentDependents({
+      ...params,
+      targetEnvironmentId: params.targetEnvironmentId,
+      reportStatus:
+        params.reportStatus ??
+        (await port("mcpInstallationEvents")).broadcastMcpInstallationStatus,
+    });
+  } else {
+    const { dependents } = await listEnvironmentDependents(params);
+    if (dependents.length > 0) {
+      throw new ApiError(
+        409,
+        `${dependents.length === 1 ? "1 object uses" : `${dependents.length} objects use`} this environment. Choose an environment to move ${dependents.length === 1 ? "it" : "them"} to before deleting it.`,
+      );
+    }
+  }
+  await deleteEnvironment(params);
 }
 
 /**

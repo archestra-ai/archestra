@@ -2748,10 +2748,12 @@ describe("LLM Proxy Handler — per-user provider connect required", () => {
   test("returns an actionable provider_auth_required 401 when the acting user's Copilot credential is missing", async ({
     makeOrganization,
     makeUser,
+    makeMember,
     makeAgent,
   }) => {
     const org = await makeOrganization();
     const user = await makeUser();
+    await makeMember(user.id, org.id);
     const agent = await makeAgent({
       name: "Copilot Proxy Agent",
       organizationId: org.id,

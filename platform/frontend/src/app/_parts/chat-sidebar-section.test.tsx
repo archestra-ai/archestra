@@ -286,8 +286,8 @@ vi.mock("@/components/ui/sidebar", () => ({
     children: React.ReactNode;
     className?: string;
   }) => <ul>{children}</ul>,
-  SidebarMenuSubItem: ({ children }: { children: React.ReactNode }) => (
-    <li>{children}</li>
+  SidebarMenuSubItem: ({ children, ...props }: React.ComponentProps<"li">) => (
+    <li {...props}>{children}</li>
   ),
   SidebarMenuSubButton: ({
     children,
@@ -427,6 +427,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/**
+ * Stands in for the browser's IntersectionObserver (jsdom has none) and
+ * returns a way to scroll a run-list loader into view. Like the real one, an
+ * observer reports straight away on an element that is already in view: once
+ * the list is scrolled to its end, any row observed there counts as visible.
+ */
+function stubSidebarLoaderObserver() {
+  const observed = new Map<Element, IntersectionObserverCallback>();
+  let scrolledToEnd = false;
+  const report = (element: Element, callback: IntersectionObserverCallback) =>
+    callback([{ isIntersecting: true, target: element } as never], {} as never);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        observed.set(element, this.callback);
+        if (scrolledToEnd) {
+          setTimeout(() => {
+            if (observed.get(element) === this.callback) {
+              report(element, this.callback);
+            }
+          });
+        }
+      }
+      disconnect() {
+        for (const [element, callback] of observed) {
+          if (callback === this.callback) observed.delete(element);
+        }
+      }
+    },
+  );
+  return async (label: string) => {
+    const element = screen.getByRole("status", { name: label });
+    scrolledToEnd = true;
+    const callback = observed.get(element);
+    if (callback) report(element, callback);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  };
+}
+
 function makeConv(
   id: string,
   title: string,
@@ -484,8 +525,9 @@ describe("ChatSidebarSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows current runs and old pins immediately, then reaches older runs on demand", async () => {
+  it("shows current runs and old pins immediately, then loads older runs as their list scrolls into view", async () => {
     useRealRunsQuery = true;
+    const scrollIntoView = stubSidebarLoaderObserver();
     const makeRun = (
       taskId: string,
       title: string,
@@ -507,11 +549,15 @@ describe("ChatSidebarSection", () => {
         ({
           data: {
             data: query?.pinned
-              ? [makeRun("old-pin", "Old pinned run", daysAgo(200))]
+              ? [
+                  query.offset
+                    ? makeRun("older-pin", "Older pinned run", daysAgo(300))
+                    : makeRun("old-pin", "Old pinned run", daysAgo(200)),
+                ]
               : query?.offset
                 ? [makeRun("older", "Older run")]
                 : [makeRun("current", "Current run")],
-            pagination: { hasNext: query?.pinned ? false : !query?.offset },
+            pagination: { hasNext: !query?.offset },
           },
           error: undefined,
         }) as never,
@@ -528,12 +574,83 @@ describe("ChatSidebarSection", () => {
     expect(screen.getByText("Current run")).toBeInTheDocument();
     expect(screen.getByText("Old pinned run")).toBeInTheDocument();
     expect(screen.queryByText("Older run")).not.toBeInTheDocument();
+    expect(screen.queryByText("Older pinned run")).not.toBeInTheDocument();
     expect(archestraApiSdk.getMyAgentRuns).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole("button", { name: "More runs" }));
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    await scrollIntoView("Loading more runs");
     expect(screen.getByText("Older run")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { name: "Loading more runs" }),
+    ).not.toBeInTheDocument();
+    await scrollIntoView("Loading more pinned runs");
+    expect(screen.getByText("Older pinned run")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(archestraApiSdk.getMyAgentRuns).toHaveBeenCalledTimes(4);
     fireEvent.click(screen.getByText("Older run"));
     expect(mockRouterPush).toHaveBeenCalledWith("/chat/runs/older");
+    queryClient.clear();
+  });
+
+  it("stops loading older runs after a failed page until the retry row is clicked", async () => {
+    useRealRunsQuery = true;
+    const scrollIntoView = stubSidebarLoaderObserver();
+    let olderPageFails = true;
+    const run = (taskId: string, title: string) => ({
+      taskId,
+      title,
+      pinnedAt: null,
+      startedAt: daysAgo(2),
+      endedAt: daysAgo(1),
+      stateChangedAt: daysAgo(1),
+      state: "TASK_STATE_COMPLETED",
+      agent: { id: "agent-1", name: "Runtime", icon: null },
+    });
+    vi.mocked(archestraApiSdk.getMyAgentRuns).mockImplementation(
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) => {
+        if (query?.pinned) {
+          return {
+            data: { data: [], pagination: { hasNext: false } },
+            error: undefined,
+          } as never;
+        }
+        if (query?.offset && olderPageFails) {
+          return {
+            data: undefined,
+            error: { error: { message: "unavailable" } },
+          } as never;
+        }
+        return {
+          data: {
+            data: [
+              query?.offset
+                ? run("older", "Older run")
+                : run("current", "Current run"),
+            ],
+            pagination: { hasNext: !query?.offset },
+          },
+          error: undefined,
+        } as never;
+      },
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ChatSidebarSection fadeIn={fadeIn} />
+      </QueryClientProvider>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await scrollIntoView("Loading more runs");
+    const calls = vi.mocked(archestraApiSdk.getMyAgentRuns).mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(archestraApiSdk.getMyAgentRuns).toHaveBeenCalledTimes(calls);
+    expect(screen.queryByText("Older run")).not.toBeInTheDocument();
+    olderPageFails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading runs" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("Older run")).toBeInTheDocument();
     queryClient.clear();
   });
 

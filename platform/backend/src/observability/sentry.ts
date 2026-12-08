@@ -18,11 +18,13 @@ import { rememberErrorTrackingServerSpan } from "./request-context";
 import { telemetryPreference } from "./telemetry-preference";
 import { ATTR_MCP_METHOD_NAME } from "./tracing/attributes";
 import {
+  isDesktopTunnelPoll,
   isLongLivedMcpStream,
   isNoiseRoute,
   isNoisyMcpGatewayGetRoute,
   isNoisyTransactionName,
   isPolledLogListRoute,
+  isStandaloneDbQuery,
 } from "./utils";
 
 const {
@@ -45,6 +47,12 @@ const {
  * (see {@link isPolledLogListRoute}).
  */
 const POLLED_LOG_LIST_TRACES_SAMPLE_FACTOR = 0.01;
+
+/**
+ * Share of the normal trace sample rate kept for database queries that start
+ * a trace of their own (see {@link isStandaloneDbQuery}).
+ */
+const STANDALONE_DB_QUERY_TRACES_SAMPLE_FACTOR = 0.01;
 
 /**
  * Build the Error object reported for a raw upstream-provider failure.
@@ -261,6 +269,7 @@ const initSentry = async (): Promise<void> => {
     tracesSampler: ({
       normalizedRequest,
       name: transactionName,
+      attributes,
     }: TracesSamplerSamplingContext) => {
       const url = normalizedRequest?.url;
       const method = normalizedRequest?.method;
@@ -269,9 +278,17 @@ const initSentry = async (): Promise<void> => {
         return 0;
       }
 
-      if (!url) return tracesSampleRate;
+      if (!url) {
+        return isStandaloneDbQuery(attributes)
+          ? tracesSampleRate * STANDALONE_DB_QUERY_TRACES_SAMPLE_FACTOR
+          : tracesSampleRate;
+      }
 
       if (isNoiseRoute(url)) {
+        return 0;
+      }
+
+      if (method && isDesktopTunnelPoll({ method, url })) {
         return 0;
       }
 

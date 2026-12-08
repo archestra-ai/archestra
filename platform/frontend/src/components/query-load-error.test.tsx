@@ -75,15 +75,32 @@ describe("QueryLoadError", () => {
     expect(screen.getByText(/internet connection/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
   });
+
+  it("shows the server's explanation when the server answered with an error", () => {
+    render(
+      <QueryLoadError
+        title="Couldn't load this request"
+        error={queryErrorFor(
+          "unknown_api_error",
+          "This log's content was archived to a blob provider that has since been deleted, so it can't be loaded.",
+        )}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        /archived to a blob provider that has since been deleted/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/internet connection/i)).toBeNull();
+  });
 });
 
 /** What a query hook throws for the SDK's error response of this type. */
-function queryErrorFor(type: string): unknown {
+function queryErrorFor(type: string, message = "Refused"): unknown {
   try {
-    throwOnApiError(
-      { error: { message: "Refused", type } },
-      { toastOnError: false },
-    );
+    throwOnApiError({ error: { message, type } }, { toastOnError: false });
   } catch (error) {
     return error;
   }

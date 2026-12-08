@@ -1,0 +1,78 @@
+name: Requeue After Runner Loss
+
+# Puts a PR back in the merge queue, once per commit, when its merge group
+# failed only because Google Cloud preempted the spot VM a job ran on.
+# .github/scripts/requeue-after-runner-loss.py says when it does and why.
+#
+# workflow_run, because the lost runner is only known once GitHub gives up on
+# the job. Only this default-branch workflow and script run: nothing is checked
+# out or downloaded from the observed run, which is read through the API.
+on: # zizmor: ignore[dangerous-triggers] see above: runs trusted default-branch code only and reads the observed run through the API.
+  workflow_run:
+    workflows:
+      - Build Agent Catalog Images
+      - Dagger SDK Integration
+      - Docker Image Scanning
+      - Docs
+      - On Pull Requests
+      - Platform E2E Tests
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a completed merge-group workflow run to check
+        required: true
+        type: string
+      dry_run:
+        description: Report what would happen without commenting or re-queueing
+        type: boolean
+        default: true
+
+permissions: {}
+
+# The group's workflows complete one after another; the first to find a lost
+# runner re-queues, and the ones after it find the PR back in the queue.
+concurrency:
+  group: requeue-after-runner-loss-${{ github.event.workflow_run.head_sha || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  requeue:
+    name: Requeue After Runner Loss
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.conclusion != 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # Check out this workflow's own script from the default branch.
+      actions: read # Read the run's and the group's jobs.
+      checks: read # Read the jobs' annotations, which say when a runner was lost.
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # A queue entry made with the workflow's own token starts no merge-group
+      # CI, so the PR is re-queued as the Archestra Merge Queue Requeuer App.
+      # The token gets all of the App's permissions, which are only what
+      # re-queueing needs: contents, pull requests and merge queues (write).
+      # The action has no input for merge queues, and naming any permission
+      # would leave that one out.
+      - name: Generate a re-queue token
+        id: token
+        uses: actions/create-github-app-token@v3.4.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
+        with:
+          app-id: ${{ vars.MERGE_QUEUE_APP_ID }}
+          private-key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+
+      - name: Re-queue the PR if its group lost a runner
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+        run: python3 .github/scripts/requeue-after-runner-loss.py

@@ -6,7 +6,11 @@ import {
 } from "fastify-type-provider-zod";
 import { type Mock, vi } from "vitest";
 import { hasPermission } from "@/auth";
-import { InternalMcpCatalogModel, McpServerModel } from "@/models";
+import {
+  ClusterLeaseHeldError,
+  InternalMcpCatalogModel,
+  McpServerModel,
+} from "@/models";
 import {
   autoReinstallServer,
   reinstallMultitenantCatalog,
@@ -319,6 +323,35 @@ describe("POST /api/internal_mcp_catalog/:id/refresh-image", () => {
       "MCP server did not become ready. Check its deployment status and pod logs, then retry.",
     );
     expect(response.body).not.toContain("internal-pod-name");
+  });
+
+  test("answers 409 while another replica is still changing the deployment", async () => {
+    const catalog = await InternalMcpCatalogModel.create(
+      {
+        name: "multitenant-busy-deployment",
+        serverType: "local",
+        multitenant: true,
+        localConfig: { dockerImage: "registry.example.com/mcp:latest" },
+      },
+      { organizationId, authorId: user.id, ...accessGrants("org") },
+    );
+    mockReinstallMultitenantCatalog.mockRejectedValueOnce(
+      new ClusterLeaseHeldError(
+        "mcp-idle-hibernation-transition",
+        "archestra/mcp-internal-deployment-name",
+      ),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/internal_mcp_catalog/${catalog.id}/refresh-image`,
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.message).toBe(
+      "Another change to this MCP server's deployment is still in progress. Retry when it finishes.",
+    );
+    expect(response.body).not.toContain("mcp-internal-deployment-name");
   });
 
   test("maps Kubernetes API throttling to a retryable 503 with a readable message", async () => {

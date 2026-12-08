@@ -172,12 +172,24 @@ export default class VaultSecretManager
     if (!dbRecord) {
       return null;
     }
+    return this.withVaultValue(dbRecord);
+  }
 
+  /** One query for the metadata rows; each Vault value is still its own read. */
+  async getSecrets(secids: string[]): Promise<Map<string, SelectSecret>> {
+    const rows = await SecretModel.findByIds([...new Set(secids)]);
+    const secrets = await Promise.all(
+      rows.map((row) => this.withVaultValue(row)),
+    );
+    return new Map(secrets.map((secret) => [secret.id, secret]));
+  }
+
+  private async withVaultValue(dbRecord: SelectSecret): Promise<SelectSecret> {
     if (!dbRecord.isVault) {
       return dbRecord;
     }
 
-    const vaultPath = this.getVaultPath(dbRecord.name, secid);
+    const vaultPath = this.getVaultPath(dbRecord.name, dbRecord.id);
     try {
       const vaultResponse = await this.readFromPath(vaultPath);
       const secretData = this.extractSecretData(vaultResponse);

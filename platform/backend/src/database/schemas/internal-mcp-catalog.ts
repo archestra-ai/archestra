@@ -240,6 +240,11 @@ const internalMcpCatalogTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    index("internal_mcp_catalog_client_secret_id_idx").on(table.clientSecretId),
+    index("internal_mcp_catalog_local_config_secret_id_idx").on(
+      table.localConfigSecretId,
+    ),
+    index("internal_mcp_catalog_preset_secret_id_idx").on(table.presetSecretId),
     index("internal_mcp_catalog_organization_id_idx").on(table.organizationId),
     index("internal_mcp_catalog_author_id_idx").on(table.authorId),
     index("internal_mcp_catalog_scope_idx").on(table.scope),

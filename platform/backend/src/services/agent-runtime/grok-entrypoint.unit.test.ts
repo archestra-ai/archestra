@@ -1305,7 +1305,7 @@ describe("Grok Build turn hooks", () => {
       event: "StopFailure",
       payload: { error: "server_error" },
       answer:
-        "Grok Build could not complete the turn because the model provider did not answer. Check the configured provider credential, model availability, and network access, then retry.\n",
+        "Grok Build could not complete the turn because a model request failed or got no answer. Check the configured provider credential, model availability, the LLM budget and limits, and network access, then retry.\n",
       failure: "grok_unavailable",
     },
     {

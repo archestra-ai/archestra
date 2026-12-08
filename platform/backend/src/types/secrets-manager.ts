@@ -86,6 +86,13 @@ export interface ISecretManager {
   ): Promise<SelectSecret | null>;
 
   /**
+   * Read several secrets at once: one database query for their rows instead
+   * of one per secret. Secrets that do not exist are absent from the map.
+   * Reads outside any transaction, like getSecret without options.
+   */
+  getSecrets(secretIds: string[]): Promise<Map<string, SelectSecret>>;
+
+  /**
    * Update a secret by ID
    * @param secretId - The unique identifier of the secret
    * @param secretValue - The new secret value as JSON

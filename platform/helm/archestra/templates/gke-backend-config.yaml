@@ -6,6 +6,10 @@ NOTE: These settings are tuned to work with Kubernetes startup probes that allow
 up to 305 seconds (30 * 10s + 5s) for pods to start.
 unhealthyThreshold=10 with checkIntervalSec=15 allows ~150 seconds before marking unhealthy,
 giving pods enough time to start during deployments while still detecting failures.
+
+Connection draining defaults to the pods' request drain: while a pod shuts down,
+the load balancer sends it no new requests but lets in-flight ones finish
+instead of cutting them, so a rollout does not end long requests with a 502.
 */}}
 {{- if .Values.archestra.gkeBackendConfig.enabled -}}
 ---
@@ -20,11 +24,10 @@ spec:
   {{- with .Values.archestra.gkeBackendConfig.backend.timeoutSec }}
   timeoutSec: {{ . }}
   {{- end }}
-  {{- with .Values.archestra.gkeBackendConfig.backend.connectionDraining }}
-  {{- if .drainingTimeoutSec }}
+  {{- $draining := include "archestra-platform.gkeDrainingTimeoutSec" (dict "root" $ "config" .Values.archestra.gkeBackendConfig.backend) | int }}
+  {{- if gt $draining 0 }}
   connectionDraining:
-    drainingTimeoutSec: {{ .drainingTimeoutSec }}
-  {{- end }}
+    drainingTimeoutSec: {{ $draining }}
   {{- end }}
   healthCheck:
     checkIntervalSec: {{ .Values.archestra.gkeBackendConfig.backend.healthCheck.checkIntervalSec }}
@@ -46,11 +49,10 @@ spec:
   {{- with .Values.archestra.gkeBackendConfig.frontend.timeoutSec }}
   timeoutSec: {{ . }}
   {{- end }}
-  {{- with .Values.archestra.gkeBackendConfig.frontend.connectionDraining }}
-  {{- if .drainingTimeoutSec }}
+  {{- $draining := include "archestra-platform.gkeDrainingTimeoutSec" (dict "root" $ "config" .Values.archestra.gkeBackendConfig.frontend) | int }}
+  {{- if gt $draining 0 }}
   connectionDraining:
-    drainingTimeoutSec: {{ .drainingTimeoutSec }}
-  {{- end }}
+    drainingTimeoutSec: {{ $draining }}
   {{- end }}
   healthCheck:
     checkIntervalSec: {{ .Values.archestra.gkeBackendConfig.frontend.healthCheck.checkIntervalSec }}

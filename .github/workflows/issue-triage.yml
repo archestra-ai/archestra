@@ -20,8 +20,9 @@ run-name: "Triage issue #${{ github.event.issue.number || inputs.issue_number }}
 # agent's instructions: the job passes the issue's number, and the agent reads
 # the issue itself, as data. An issues event runs main's copy of this file.
 #
-# The start job holds no Archestra API key and no GitHub credential beyond
-# reading this repository and its issues; only the screen job, which starts
+# The start job runs archestra-ai/.github's start-issue-triage action, which
+# OpenAPPA's issue-triage.yml shares. It holds no Archestra API key and no
+# GitHub credential beyond reading this repository's issues; only the screen job, which starts
 # nothing, may close an issue. The start job trades its GitHub OIDC token for a
 # one-hour token of an Archestra service account that can only run those
 # agents (workload identity federation). The agents' own GitHub App token
@@ -101,40 +102,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read # Check out the scripts.
       issues: read # Check that the number is an open issue.
       id-token: write # Sign in to Google Cloud (staging tunnel) and to Archestra.
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      # A pull request has an issue number too, and a dispatch can name
-      # anything. Only the state and the kind are read here, never the text.
-      - name: Check the issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
-        run: |
-          set -euo pipefail
-          [[ "$ISSUE_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::$ISSUE_NUMBER is not an issue number."; exit 1; }
-          kind="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" --jq 'if has("pull_request") then "pull request" else .state end')"
-          [ "$kind" = open ] || { echo "::error::#$ISSUE_NUMBER is not an open issue ($kind)."; exit 1; }
-
-      # The staging API is private: the action opens an IAP tunnel to it and
-      # starts the run, signing in to both with this job's OIDC token.
+      # Checks that the number is an open issue (state and kind only, never
+      # the text), opens the IAP tunnel to the private staging API and starts
+      # the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
-        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.47.0
+        uses: archestra-ai/.github/actions/start-issue-triage@v1.49.0
         with:
+          issue-number: ${{ github.event.issue.number || inputs.issue_number }}
           gcp-service-account: ${{ vars.ISSUE_TRIAGE_GCP_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
           service-account-id: ${{ vars.ISSUE_TRIAGE_SERVICE_ACCOUNT_ID }}
           agent-id: ${{ vars.ISSUE_TRIAGE_AGENT_ID }}
-          script: .github/scripts/issue-triage.py
-        env:
-          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
 
   # A failure here means no agent run started, so the Grafana runtime alerts
   # (archestra-ai/infra services/runtime-alert-context) never see it.

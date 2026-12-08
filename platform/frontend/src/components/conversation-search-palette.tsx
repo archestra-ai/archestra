@@ -70,6 +70,7 @@ import { conversationHref } from "@/lib/chat/conversation-href";
 import { getDateBucketLabel } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
+import { readDocumentBoot } from "@/lib/document-boot";
 import { useEnvironments } from "@/lib/environment.query";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { usePlatform } from "@/lib/hooks/use-platform";
@@ -166,6 +167,9 @@ function useNavigationDestinations(
       .filter((item) => {
         if (item.url === "/connection") {
           return showConnect;
+        }
+        if (item.url === "/rooms") {
+          return readDocumentBoot().env.roomsEnabled === true;
         }
         if (item.url === "/openappa" && openappaEnabled !== true) return false;
         return isNavItemPermitted(item, permissionMap);
@@ -1083,8 +1087,10 @@ export function ConversationSearchPalette({
                               }),
                         )}
                         {hiddenRecentCount > 0 && (
-                          // Indented to the title column so it reads as part of the list.
-                          <p className="py-1 pl-9 text-xs text-muted-foreground">
+                          // On the left edge shared by the group heading and the
+                          // row icons. A fixed indent to the title column missed
+                          // it by a few px once the dialog resized the icons.
+                          <p className="px-2 py-1 text-xs text-muted-foreground">
                             Type to search older chats
                           </p>
                         )}

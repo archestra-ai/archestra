@@ -350,43 +350,75 @@ pub struct ComposedPolicy {
 #[napi(js_name = "composeOpenappaPolicy")]
 pub async fn compose_openappa_policy(input: ComposePolicyInput) -> napi::Result<ComposedPolicy> {
     tokio::task::spawn_blocking(move || {
-        let batteries: Vec<policy::ResolvedBattery> = input
-            .batteries
-            .into_iter()
-            .map(|battery| policy::ResolvedBattery {
-                entry: battery.entry,
-                name: battery.name,
-                policy: battery.policy,
-                target: battery.target_policy,
-                helpers: battery.helpers.map(|helpers| policy::HelperBinding {
-                    url_base: helpers.url_base,
-                    token_env: helpers.token_env,
-                }),
-            })
-            .collect();
-        let rosters: policy::MemberRosters = input
-            .member_rosters
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, readers)| (name, readers.into_iter().collect()))
-            .collect();
-        std::panic::catch_unwind(|| policy::compose_with_rosters(&input.root, &batteries, &rosters))
-            .map(|result| match result {
-                Ok(composed) => ComposedPolicy {
-                    content: Some(composed.content),
-                    credentials: Some(composed.credentials.into_iter().collect()),
-                    errors: Vec::new(),
-                },
-                Err(message) => ComposedPolicy {
-                    content: None,
-                    credentials: None,
-                    errors: vec![message],
-                },
-            })
-            .map_err(|_| panicked("OpenAPPA policy composition failed"))
+        let source = policy::PolicySource::from(input);
+        std::panic::catch_unwind(|| {
+            policy::compose_with_rosters(&source.root, &source.batteries, &source.rosters)
+        })
+        .map(|result| match result {
+            Ok(composed) => ComposedPolicy {
+                content: Some(composed.content),
+                credentials: Some(composed.credentials.into_iter().collect()),
+                errors: Vec::new(),
+            },
+            Err(message) => ComposedPolicy {
+                content: None,
+                credentials: None,
+                errors: vec![message],
+            },
+        })
+        .map_err(|_| panicked("OpenAPPA policy composition failed"))
     })
     .await
     .map_err(panicked)?
+}
+
+/// What `proposed` shadows, changes and auto-approves next to `current` (absent: a
+/// first policy), each side composed as `composeOpenappaPolicy` composes it. Advisory:
+/// no call is checked. The result is OpenAPPA's `PolicyAnalysis` as JSON.
+#[napi(js_name = "analyzeOpenappaPolicy")]
+pub async fn analyze_openappa_policy(
+    current: Option<ComposePolicyInput>,
+    proposed: ComposePolicyInput,
+) -> napi::Result<String> {
+    tokio::task::spawn_blocking(move || {
+        let current = current.map(policy::PolicySource::from);
+        let proposed = policy::PolicySource::from(proposed);
+        std::panic::catch_unwind(|| {
+            let analysis = policy::analyze(current.as_ref(), &proposed).map_err(invalid_input)?;
+            serde_json::to_string(&analysis).map_err(invariant)
+        })
+        .map_err(|_| panicked("OpenAPPA policy analysis failed"))?
+    })
+    .await
+    .map_err(panicked)?
+}
+
+impl From<ComposePolicyInput> for policy::PolicySource {
+    fn from(input: ComposePolicyInput) -> Self {
+        policy::PolicySource {
+            root: input.root,
+            batteries: input
+                .batteries
+                .into_iter()
+                .map(|battery| policy::ResolvedBattery {
+                    entry: battery.entry,
+                    name: battery.name,
+                    policy: battery.policy,
+                    target: battery.target_policy,
+                    helpers: battery.helpers.map(|helpers| policy::HelperBinding {
+                        url_base: helpers.url_base,
+                        token_env: helpers.token_env,
+                    }),
+                })
+                .collect(),
+            rosters: input
+                .member_rosters
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, readers)| (name, readers.into_iter().collect()))
+                .collect(),
+        }
+    }
 }
 
 #[napi(object)]

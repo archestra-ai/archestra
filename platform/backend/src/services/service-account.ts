@@ -6,11 +6,17 @@ import OrganizationRoleModel from "@/models/organization-role";
 import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
 import { ResourcePermissions } from "@/services/resource-permissions";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { validateServiceAccountTeamLink } from "@/services/role-assignment";
+// SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
 import { canManageTeamMembers } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
+  type SelectServiceAccount,
   type UpdateServiceAccountBodySchema,
 } from "@/types";
 
@@ -116,11 +122,17 @@ export async function updateServiceAccount(params: {
     id,
     action: "update",
   });
+  const current = await ServiceAccountModel.findAccount(id, organizationId);
   if (input.role) {
     await validateRoleOrThrow({ role: input.role, organizationId, userId });
   }
+  // Enabling a disabled account puts its keys back to work.
+  if (current?.disabled && input.disabled === false) {
+    await validateActingAuthority({ account: current, organizationId, userId });
+  }
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
+    linkedTeamId: input.teamId ? current?.teamId : null,
     organizationId,
     userId,
   });
@@ -134,6 +146,22 @@ export async function updateServiceAccount(params: {
     throw new ApiError(404, "Service account not found");
   }
   return serviceAccount;
+}
+
+/**
+ * A credential acts as the account, so issuing or reviving one takes what
+ * handing out everything the account holds takes, on top of editing it.
+ */
+export async function requireCredentialAuthority(
+  params: ServiceAccountCaller & {
+    id: string;
+  },
+) {
+  const { organizationId, userId, id } = params;
+  await requireServiceAccountAccess({ ...params, action: "update" });
+  const account = await ServiceAccountModel.findAccount(id, organizationId);
+  if (!account) throw new ApiError(404, "Service account not found");
+  await validateActingAuthority({ account, organizationId, userId });
 }
 
 export async function deleteServiceAccount(params: {
@@ -153,6 +181,30 @@ export async function deleteServiceAccount(params: {
 }
 
 // === Internal helpers
+
+/**
+ * An account acts with its role, the grants made to it, and the grants of its
+ * team and that team's ancestors.
+ */
+async function validateActingAuthority(params: {
+  account: Pick<SelectServiceAccount, "id" | "role" | "teamId">;
+  organizationId: string;
+  userId: string;
+}) {
+  const { account, ...caller } = params;
+  await validateRoleOrThrow({ ...caller, role: account.role });
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await ResourcePermissions.validateSubjectAssignment({
+    ...caller,
+    subjects: [{ type: "serviceAccount", id: account.id }],
+  });
+  if (account.teamId) {
+    await validateServiceAccountTeamLink({ ...caller, teamId: account.teamId });
+  }
+  // SPDX-SnippetEnd
+}
 
 /**
  * A service-account token authenticates with the full permission set of the
@@ -216,11 +268,14 @@ async function validateRoleOrThrow(params: {
  * Linking an account to a team hands every holder of its keys the team's
  * grants and the team's MCP connections, so it takes the same standing that
  * managing the team's membership does: an organization-level team manager, or
- * an admin of that team. Unlinking (`null`) takes nothing beyond the update
- * permission already checked.
+ * an admin of that team. A new link also delegates the team's grants, which
+ * takes the authority adding a member to the team does. Unlinking (`null`)
+ * takes nothing beyond the update permission already checked.
  */
 async function validateTeamLinkOrThrow(params: {
   teamId: string | null | undefined;
+  /** The team the account is linked to already; keeping it delegates nothing. */
+  linkedTeamId?: string | null;
   organizationId: string;
   userId: string;
 }) {
@@ -249,4 +304,14 @@ async function validateTeamLinkOrThrow(params: {
       "You must be a team admin to link a service account to this team",
     );
   }
+  if (params.teamId === params.linkedTeamId) return;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await validateServiceAccountTeamLink({
+    teamId: params.teamId,
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
+  // SPDX-SnippetEnd
 }

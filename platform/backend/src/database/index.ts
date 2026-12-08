@@ -1,9 +1,7 @@
-import { instrumentDrizzleClient } from "@kubiks/otel-drizzle";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import config from "@/config";
 import logger from "@/logging";
-import { infrastructureSpansEnabled } from "@/observability/tracing/infrastructure-spans";
 import { buildPgConnectionConfig } from "./rds-iam";
 import {
   installDbErrorSafetyNet,
@@ -183,9 +181,10 @@ async function doInitializeDatabase(): Promise<void> {
       schema,
     });
 
-    // Query spans are infrastructure spans, like the pg instrumentation.
-    if (infrastructureSpansEnabled())
-      instrumentDrizzleClient(newDb, { dbSystem: "postgresql" });
+    // Query spans come from the pg auto-instrumentation, which names each
+    // span after its SQL. A drizzle wrapper span would add nothing but a
+    // parent named "drizzle.query" for every raw sql`` query, which Sentry
+    // reads as one query repeated (a false N+1).
     installDbErrorSafetyNet();
 
     nativeDatabaseConnectionString = config.database.url;

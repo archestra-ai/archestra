@@ -206,6 +206,7 @@ const bedrockOpenaiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
             tokenValue: bearerToken,
             expectedProvider: "bedrock",
             expectedOrganizationId: resolvedAgent.organizationId,
+            agent: resolvedAgent,
           });
           await virtualKeyRateLimiter.recordSuccess({
             credential: bearerToken,
@@ -213,10 +214,11 @@ const bedrockOpenaiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           apiKey = resolved.apiKey;
           baseUrl = resolved.baseUrl;
         } catch (err) {
-          await virtualKeyRateLimiter.recordFailure({
-            ip: request.ip,
-            credential: bearerToken,
-          });
+          if (err instanceof ApiError && err.statusCode === 401)
+            await virtualKeyRateLimiter.recordFailure({
+              ip: request.ip,
+              credential: bearerToken,
+            });
           throw err;
         }
       } else {

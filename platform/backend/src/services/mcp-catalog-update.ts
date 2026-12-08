@@ -402,6 +402,7 @@ export async function updateMcpCatalogItem(params: {
   userId: string;
   organizationId: string;
   reportStatus: InstallStatusReporter;
+  expectedEnvironmentId?: string;
 }) {
   const { id, body, userId, organizationId, reportStatus } = params;
   if (isBuiltInCatalogId(id)) {
@@ -457,6 +458,15 @@ export async function updateMcpCatalogItem(params: {
 
   if (!originalCatalogItem) {
     throw new ApiError(404, "Catalog item not found");
+  }
+  if (
+    params.expectedEnvironmentId !== undefined &&
+    originalCatalogItem.environmentId !== params.expectedEnvironmentId
+  ) {
+    throw new ApiError(
+      409,
+      "This catalog item has moved. Refresh and try again.",
+    );
   }
 
   if (
@@ -699,6 +709,14 @@ export async function updateMcpCatalogItem(params: {
         userId: userId,
         resource: "mcpRegistry",
       });
+      if (isAppCatalog) {
+        await assertCanAssignEnvironment({
+          environmentId: restBody.environmentId ?? null,
+          organizationId,
+          userId,
+          resource: "app",
+        });
+      }
       // A move into an environment that already holds this name is the
       // same conflict as creating it there. The edit form always sends
       // the current name, so "unchanged" includes a name equal to the
@@ -963,117 +981,136 @@ export async function updateMcpCatalogItem(params: {
 
   // Update the catalog item
   const catalogItem = await withCatalogTeamFkErrorMapped(() =>
-    InternalMcpCatalogModel.update(id, restBody),
+    InternalMcpCatalogModel.update(id, {
+      ...restBody,
+      expectedEnvironmentId: params.expectedEnvironmentId,
+    }),
   );
 
   if (!catalogItem) {
+    if (params.expectedEnvironmentId !== undefined) {
+      throw new ApiError(
+        409,
+        "This catalog item has moved. Refresh and try again.",
+      );
+    }
     throw new ApiError(404, "Catalog item not found");
   }
 
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  // Cascade the per-server idle-hibernation override onto every live
-  // install of this catalog. The registry dialog is catalog-scoped, so
-  // this PUT is its write path; the reinstall route remains the
-  // per-install path when a single installation must diverge. Runs after
-  // the permission gate above — whoever may edit the catalog may pin it
-  // awake — and only once every validation gate and the catalog update
-  // itself have passed: a PUT that 409s on a rename conflict (or fails
-  // env-regex / network-policy / team checks) must not silently change
-  // runtime policy on the way out. Idempotent, so a failure later in
-  // this handler is repaired by re-sending the same request.
-  if (hibernationMode !== undefined) {
-    await McpServerModel.setHibernationModeForCatalog(id, hibernationMode);
-  }
-  // SPDX-SnippetEnd
+  try {
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // Cascade the per-server idle-hibernation override onto every live
+    // install of this catalog. The registry dialog is catalog-scoped, so
+    // this PUT is its write path; the reinstall route remains the
+    // per-install path when a single installation must diverge. Runs after
+    // the permission gate above — whoever may edit the catalog may pin it
+    // awake — and only once every validation gate and the catalog update
+    // itself have passed: a PUT that 409s on a rename conflict (or fails
+    // env-regex / network-policy / team checks) must not silently change
+    // runtime policy on the way out. Idempotent, so a failure later in
+    // this handler is repaired by re-sending the same request.
+    if (hibernationMode !== undefined) {
+      await McpServerModel.setHibernationModeForCatalog(id, hibernationMode);
+    }
+    // SPDX-SnippetEnd
 
-  // Only tear down the old-namespace deployment when it will actually be
-  // recreated. A single-tenant edit that ALSO requires new user input (e.g.
-  // a command or prompted-env-var change in the same PUT) makes the cascade
-  // mark the install reinstall-required WITHOUT recreating the pod — so
-  // tearing it down here would leave the install with no running pod until a
-  // manual reinstall. Multi-tenant always recreates via
-  // reinstallSharedDeployment below, so it's always safe there.
-  const recreatingRelocatedDeployment =
-    relocatingLocalDeployment &&
-    (originalCatalogItem.multitenant === true ||
-      !requiresNewUserInputForReinstall(
+    // Only tear down the old-namespace deployment when it will actually be
+    // recreated. A single-tenant edit that ALSO requires new user input (e.g.
+    // a command or prompted-env-var change in the same PUT) makes the cascade
+    // mark the install reinstall-required WITHOUT recreating the pod — so
+    // tearing it down here would leave the install with no running pod until a
+    // manual reinstall. Multi-tenant always recreates via
+    // reinstallSharedDeployment below, so it's always safe there.
+    const recreatingRelocatedDeployment =
+      relocatingLocalDeployment &&
+      (originalCatalogItem.multitenant === true ||
+        !requiresNewUserInputForReinstall(
+          originalCatalogItemForGate,
+          catalogItem,
+        ));
+    if (recreatingRelocatedDeployment) {
+      // Remove the deployment(s) from the OLD namespace before recreating in
+      // the new one. The old namespace is derived from `originalCatalogItem`
+      // (captured before the update), so the teardown is correct even on a
+      // cache-cold or cache-stale replica — unlike the recreate paths below,
+      // which resolve the namespace from the now-updated row. Without this the
+      // old-namespace pod is orphaned: it keeps running in a namespace the
+      // catalog no longer points at, and the reconciler only scans the default
+      // namespace so it never reclaims it.
+      await mcpServerRuntimeManager.tearDownOldNamespaceDeployments(
+        originalCatalogItem,
+      );
+    }
+
+    // Recreate in the new namespace. A multi-tenant local catalog shares one
+    // K8s Deployment across all installs, and a per-install restart no-ops on
+    // it (the sibling guard in restartServer), so it must be recreated
+    // explicitly via reinstallSharedDeployment — awaited before the cascade so
+    // its per-install tool sync runs against the relocated, ready pod rather
+    // than racing the recreate. Single-tenant installs are recreated by the
+    // cascade's per-install restart below.
+    if (relocatingLocalDeployment && originalCatalogItem.multitenant === true) {
+      await mcpServerRuntimeManager.reinstallSharedDeployment(id);
+    }
+
+    // Trusted-image gate: when a non-privileged author swaps the image to an
+    // untrusted one, hold the new image for admin approval instead of rolling
+    // it out. Flip the catalog flag to `pending` and skip the auto-reinstall so
+    // every install keeps running its old, approved image until an admin
+    // approves — rather than auto-reinstalling onto an image that the gate
+    // would reject and marking the install failed.
+    const imageHeldForApproval = catalogItem.organizationId
+      ? await holdInstallIfImageGated({
+          catalogItem,
+          organizationId: catalogItem.organizationId,
+        })
+      : false;
+
+    if (imageHeldForApproval) {
+      logger.info(
+        { catalogId: id },
+        "Catalog image edited to an untrusted image by a non-privileged author - holding for admin approval; skipping auto-reinstall",
+      );
+    } else {
+      // Cascade reinstall for the parent's own installs. Use the
+      // unexpanded snapshot so the gate's diff isn't fooled by
+      // expanded-vs-raw asymmetry on bag-bearing rows (see comment
+      // above on `originalCatalogItemForGate`). Force the auto-restart
+      // path when secret bag values rotated — those changes are
+      // invisible to the row-diff gate, so without the override pods
+      // would keep injecting the stale value until something else
+      // triggered a restart.
+      await cascadeReinstallForCatalog(
         originalCatalogItemForGate,
         catalogItem,
-      ));
-  if (recreatingRelocatedDeployment) {
-    // Remove the deployment(s) from the OLD namespace before recreating in
-    // the new one. The old namespace is derived from `originalCatalogItem`
-    // (captured before the update), so the teardown is correct even on a
-    // cache-cold or cache-stale replica — unlike the recreate paths below,
-    // which resolve the namespace from the now-updated row. Without this the
-    // old-namespace pod is orphaned: it keeps running in a namespace the
-    // catalog no longer points at, and the reconciler only scans the default
-    // namespace so it never reclaims it.
-    await mcpServerRuntimeManager.tearDownOldNamespaceDeployments(
-      originalCatalogItem,
-    );
+        reportStatus,
+        { forceAutoRestart: catalogSharedSecretValuesRotated },
+      );
+    }
+
+    // Note: Tools are NOT deleted - they are synced during reinstall to preserve
+    // policies and profile assignments
+
+    // Keep an app's linked row + backing server in sync with the catalog edit.
+    if (isAppCatalog) {
+      await propagateAppCatalogChange(id, {
+        scope: catalogItem.scope,
+        environmentId: catalogItem.environmentId,
+        description: catalogItem.description,
+      });
+    }
+
+    await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
+    return catalogItem;
+  } catch (error) {
+    if (params.expectedEnvironmentId !== undefined) {
+      await InternalMcpCatalogModel.update(id, {
+        environmentId: params.expectedEnvironmentId,
+        expectedEnvironmentId: catalogItem.environmentId,
+      });
+    }
+    throw error;
   }
-
-  // Recreate in the new namespace. A multi-tenant local catalog shares one
-  // K8s Deployment across all installs, and a per-install restart no-ops on
-  // it (the sibling guard in restartServer), so it must be recreated
-  // explicitly via reinstallSharedDeployment — awaited before the cascade so
-  // its per-install tool sync runs against the relocated, ready pod rather
-  // than racing the recreate. Single-tenant installs are recreated by the
-  // cascade's per-install restart below.
-  if (relocatingLocalDeployment && originalCatalogItem.multitenant === true) {
-    await mcpServerRuntimeManager.reinstallSharedDeployment(id);
-  }
-
-  // Trusted-image gate: when a non-privileged author swaps the image to an
-  // untrusted one, hold the new image for admin approval instead of rolling
-  // it out. Flip the catalog flag to `pending` and skip the auto-reinstall so
-  // every install keeps running its old, approved image until an admin
-  // approves — rather than auto-reinstalling onto an image that the gate
-  // would reject and marking the install failed.
-  const imageHeldForApproval = catalogItem.organizationId
-    ? await holdInstallIfImageGated({
-        catalogItem,
-        organizationId: catalogItem.organizationId,
-      })
-    : false;
-
-  if (imageHeldForApproval) {
-    logger.info(
-      { catalogId: id },
-      "Catalog image edited to an untrusted image by a non-privileged author - holding for admin approval; skipping auto-reinstall",
-    );
-  } else {
-    // Cascade reinstall for the parent's own installs. Use the
-    // unexpanded snapshot so the gate's diff isn't fooled by
-    // expanded-vs-raw asymmetry on bag-bearing rows (see comment
-    // above on `originalCatalogItemForGate`). Force the auto-restart
-    // path when secret bag values rotated — those changes are
-    // invisible to the row-diff gate, so without the override pods
-    // would keep injecting the stale value until something else
-    // triggered a restart.
-    await cascadeReinstallForCatalog(
-      originalCatalogItemForGate,
-      catalogItem,
-      reportStatus,
-      { forceAutoRestart: catalogSharedSecretValuesRotated },
-    );
-  }
-
-  // Note: Tools are NOT deleted - they are synced during reinstall to preserve
-  // policies and profile assignments
-
-  // Keep an app's linked row + backing server in sync with the catalog edit.
-  if (isAppCatalog) {
-    await propagateAppCatalogChange(id, {
-      scope: catalogItem.scope,
-      environmentId: catalogItem.environmentId,
-      description: catalogItem.description,
-    });
-  }
-
-  await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
-  return catalogItem;
 }

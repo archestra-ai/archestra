@@ -152,8 +152,8 @@
     "searchText": "delete app, soft delete, remove app, unpublish app, stop serving app, remove MCP server backing, archive owned app, take down HTML app by app id"
   },
   "delete_environment": {
-    "definitionHash": "3b08380755733a1d02f6a3a747822272c25defae47c2726be4db70584d024891",
-    "searchText": "delete deployment environment"
+    "definitionHash": "658e7e613dc4a1d46fac678cbbbae50f55404e144b237348b54e7c77c65c9cad",
+    "searchText": "Delete a deployment environment. Move its agents, MCP gateways, MCP servers, apps, skills and knowledge connectors to a target environment ID or Default first; all-or-nothing pre-check. Remove environment usage limits."
   },
   "delete_file": {
     "definitionHash": "afebd00071980284aec287cfd493175f5967f59f4b6b63bc36a6c32042846028",
@@ -312,8 +312,8 @@
     "searchText": "read one audit log event, before and after snapshot, actor, change details"
   },
   "get_environment": {
-    "definitionHash": "2cb609180ff30a184295c967e16f0d370e28668135ce8fa558c9b22baa16387c",
-    "searchText": "read one deployment environment, namespace, network policy, image rules"
+    "definitionHash": "689d39e4d4fe8bf5a6dd4d513ca68d6af4eac64b6e17b49e1dee0312daa6c287",
+    "searchText": "Read a deployment environment by ID with labels and what uses it: agents, MCP gateways, MCP servers, MCP Apps, skills, knowledge connectors. Check whether each can move, and why a target environment would refuse it, before deleting the environment."
   },
   "get_guardrails_policy": {
     "definitionHash": "18eb7a5d967d21ea22ad5a16946145a45d3990d34b3168b4c81e72a6a99d814f",
@@ -404,8 +404,8 @@
     "searchText": "read OpenAPPA policy test files, .appa validation tests, guardrails policy tests version, configured directory, Git commit, git sync repository, review policy tests before proposing changes, list validation test suite"
   },
   "get_openappa_yell": {
-    "definitionHash": "0d6ea43017b0650b066c4539e21a3acd13f8bf9e43a4da58e486f6f21898272b",
-    "searchText": "get OpenAPPA yell report by id, read saved report details, view diagnostic message, originating user or service account, organization reports, inspect agent complaint feedback issue, lookup report author"
+    "definitionHash": "7ad04e7c26fea52b0cb041ccb4190a73660827f9024f52de41fde61933f3c472",
+    "searchText": "get OpenAPPA yell report by id, read saved report in full, view diagnostic message, originating user or service account, own session reports, organization reports, inspect agent complaint feedback issue, lookup report author"
   },
   "get_organization_settings": {
     "definitionHash": "f6cde5cf4272b6b6841fd7b83471d4c7e2d96edb512bf5af3b6efac2bb293c78",
@@ -540,8 +540,8 @@
     "searchText": "list external consults per session, OpenAPPA helper call log, debug failed annotator, refused call reason, outcome status filter timeout unreachable non_success, HTTP status, diagnostics raw response, role authority sanitizer context provider audience source, external name, pagination cursor, troubleshoot policy denial"
   },
   "list_openappa_yells": {
-    "definitionHash": "2d6825c33ba76db55405f7197e05735a40476b706a22be19b02ce816b53eb4ee",
-    "searchText": "list OpenAPPA yells alerts agent diagnostic reports, approval waived, block waived, break the glass policy override, filter resolved unresolved status, chat session, message text search, paginate cursor, review flagged tool calls, audit agent issues"
+    "definitionHash": "b61fbefdbc767e666799f0397ee9f5eb40fa4624ae88cb1418249ba6dc7952ee",
+    "searchText": "list OpenAPPA yells diagnostic reports agent feedback, filter agent user resolved unresolved status chat session message text, paginate cursor, review flagged calls, approval waived block waived break the glass"
   },
   "list_peer_messages": {
     "definitionHash": "c9f4e5673f912a709ebeb1f74a349fa7c54c6490e56ea68b2fd198a87fdbd6f0",
@@ -852,8 +852,8 @@
     "searchText": "update edit existing usage limit quota, change limit value, rate limit requests tokens token cost budget, MCP server calls, tool calls, per model, reset cleanup interval hourly daily weekly monthly, hard block or soft enforcement, reason note, per-user spending cap"
   },
   "update_llm_model": {
-    "definitionHash": "9b284be5a9c28dc77102869db6b0c39ebf248148ebcf8899ed27719a3df909cf",
-    "searchText": "edit LLM model, custom prices per million tokens, context length, output length, modalities, embedding dimensions, Ollama parameters, hide model, labels, pricing"
+    "definitionHash": "adf043bd861ff833cc7fb5d6510a5ff9dae4c81a1cbea40d8f428d6b18aa1230",
+    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, Ollama generation parameters temperature top_p top_k seed stop reasoning effort, hide model, labels"
   },
   "update_llm_provider_key": {
     "definitionHash": "c4dfa63b253bbf0fcaa3af88b2a937c1058b99ada24785870fbdc8323116d50d",

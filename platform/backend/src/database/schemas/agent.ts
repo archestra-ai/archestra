@@ -323,6 +323,9 @@ const agentsTable = softDeletablePgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    // Deleting a secret checks every foreign key to it; without this
+    // index each delete scanned the whole table.
+    index("agents_runtime_secret_id_idx").on(table.runtimeSecretId),
     uniqueIndex("agents_slug_idx")
       .on(table.slug)
       .where(sql`${table.slug} IS NOT NULL AND ${table.deletedAt} IS NULL`),

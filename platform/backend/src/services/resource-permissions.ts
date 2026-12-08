@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
+  actionsBeyondCreatorGrant,
   canDelegateScopedPermissions,
-  DEFAULT_CREDENTIAL_GRANTS,
+  defaultCredentialGrants,
   ENVIRONMENT_DEPLOY_ACTIONS,
   ENVIRONMENT_DEPLOY_KINDS,
   type EnvironmentDeployKind,
@@ -65,7 +66,9 @@ export class ResourcePermissions {
    * as the audience, and whoever administers that audience decides who is in
    * it. Without this, one member sharing a chat with the Member role would
    * stop every administrator from assigning Member to anyone. Grants kept on
-   * a deleted object are skipped too: they reach nothing.
+   * an object deleted for good are skipped too: they reach nothing. Those of
+   * an object in the trash still count: they authorize restoring it, and it
+   * comes back with them.
    *
    * A caller who can edit organization-wide policies skips the check: they
    * can already grant themselves Full access on every object at `*`, so
@@ -105,14 +108,18 @@ export class ResourcePermissions {
         resource: policy.resource,
         scope: policy.scope,
       };
-      const target =
+      const find = async (includeDeleted: boolean) =>
         policy.scope === "*"
           ? null
-          : await ResourcePermissionTargetModel.find({
+          : ResourcePermissionTargetModel.find({
               ...context,
               id: policy.scope,
+              includeDeleted,
             });
-      // A deleted object reaches nobody, so its grants hand out nothing.
+      const live = await find(false);
+      const target = live ?? (await find(true));
+      // An object deleted for good reaches nobody, so its grants hand out
+      // nothing.
       if (policy.scope !== "*" && !target) continue;
       if (reservedToAuthor({ ...context, target })) continue;
       const grants = await ResourcePermissions.resolve(context);
@@ -127,6 +134,7 @@ export class ResourcePermissions {
           resource: ManagedResourceSchema.parse(policy.resource),
           scope: policy.scope,
           name: target?.name ?? null,
+          trashed: target !== live,
           missing: ResourcePermissionActionSchema.options.filter(
             (action) =>
               needed.has(action) &&
@@ -184,6 +192,30 @@ export class ResourcePermissions {
       current: [],
     });
     await ResourcePermissions.validateRecipients(params);
+    // Creation hands its creator no level above Full access, so sharing
+    // one takes holding it on every object of the type.
+    const beyond = new Set(
+      params.grants.flatMap((grant) =>
+        actionsBeyondCreatorGrant(grant.actions, params.resource),
+      ),
+    );
+    if (
+      beyond.size &&
+      !canDelegateScopedPermissions({
+        grants: await ResourcePermissions.resolve({ ...params, scope: "*" }),
+        requested: [...beyond].map((action) => ({
+          organizationId: params.organizationId,
+          resource: params.resource,
+          scope: "*",
+          action,
+        })),
+      })
+    ) {
+      throw new ApiError(
+        403,
+        "You can only grant permissions you hold on this resource",
+      );
+    }
   }
 
   /**
@@ -227,20 +259,23 @@ export class ResourcePermissions {
 
   /**
    * The grants a new credential starts with when its creator names nobody:
-   * everyone in the organization, unless the creator may not share it that
-   * widely. Then it starts with its creator alone instead of failing.
+   * the default for its kind, unless that is everyone and the creator may not
+   * share it that widely. Then it starts with its creator alone instead of
+   * failing.
    */
   static async defaultCredentialGrants(params: {
     organizationId: string;
-    userId: string | null | undefined;
+    userId: string;
+    allowOrganization: boolean;
   }): Promise<ResourcePermissionGrant[]> {
-    if (!params.userId) return DEFAULT_CREDENTIAL_GRANTS;
+    const grants = defaultCredentialGrants(params);
+    if (!grants.length) return grants;
     return (await ResourcePermissions.canShareOrganizationWide({
       organizationId: params.organizationId,
       userId: params.userId,
       resource: "credential",
     }))
-      ? DEFAULT_CREDENTIAL_GRANTS
+      ? grants
       : [];
   }
 
@@ -283,8 +318,15 @@ export class ResourcePermissions {
   ): Promise<ManagedScopedPermission[]> {
     if ("userId" in params && params.lookups?.memo) {
       if (params.resources?.length === 0) return [];
-      const all = await params.lookups.memo(
-        `resource-grants\0${params.organizationId}\0${params.userId}`,
+      // Keyed by the resources asked for, and read for those alone: a caller
+      // holds a policy for every agent run and model shared with them, so
+      // loading every resource to answer a question about one returned
+      // thousands of rows (about 5,000, 1 MB, for one staging member).
+      const resources = params.resources
+        ? [...new Set(params.resources)].sort()
+        : undefined;
+      const grants = await params.lookups.memo(
+        `resource-grants\0${params.organizationId}\0${params.userId}\0${resources?.join(",") ?? "*"}`,
         async () => {
           const subjects = await ResourcePermissions.getSubjects({
             organizationId: params.organizationId,
@@ -294,14 +336,13 @@ export class ResourcePermissions {
           const policies = await ResourcePermissionPolicyModel.findForSubjects({
             organizationId: params.organizationId,
             subjects,
+            resources,
           });
           const keys = new Set(subjects.map(subjectKey));
           return expandScopedGrants({ policies, subjectKeys: keys });
         },
       );
-      if (!params.resources) return all;
-      const requested = new Set<ScopedResource>(params.resources);
-      return all.filter((grant) => requested.has(grant.resource));
+      return [...grants];
     }
     const subjects =
       "subjects" in params
@@ -430,7 +471,7 @@ export class ResourcePermissions {
   static async getCatalogActions(params: {
     organizationId: string;
     userId: string;
-    targets: ListInternalMcpCatalog[];
+    targets: Pick<ListInternalMcpCatalog, "id" | "organizationId">[];
     /** A request's memoized lookups, so the caller is resolved once. */
     lookups?: Pick<RequestLookups, "principal" | "permissions">;
   }): Promise<Map<string, ResourcePermissionAction[]>> {
@@ -544,6 +585,51 @@ export class ResourcePermissions {
       from: subjectForUserId(params.previousOwnerId),
       to: { type: "user", id: params.ownerId },
     });
+  }
+
+  /** Require the Registry grant for an interactive call on an installed server. */
+  static async requireMcpCatalogUse(params: {
+    organizationId: string;
+    userId: string;
+    catalogId: string;
+  }): Promise<void> {
+    const { catalogId, organizationId, userId } = params;
+    const target = await InternalMcpCatalogModel.findNameCheckTarget(catalogId);
+    if (
+      target &&
+      (target.organizationId === null ||
+        target.organizationId === organizationId)
+    ) {
+      const rootId = target.parentCatalogItemId ?? target.id;
+      if (!isBuiltInCatalogId(rootId)) {
+        await ResourcePermissions.require({
+          organizationId,
+          userId,
+          resource: "mcpRegistry",
+          scope: catalogId,
+          action: "use",
+        });
+        return;
+      }
+
+      // Managed runtimes inherit the root entry's implicit built-in access.
+      const root =
+        rootId === catalogId
+          ? target
+          : await InternalMcpCatalogModel.findNameCheckTarget(rootId);
+      if (root) {
+        const actions = await ResourcePermissions.getCatalogActions({
+          organizationId,
+          userId,
+          targets: [root],
+        });
+        if (actions.get(rootId)?.includes("use")) return;
+      }
+    }
+    throw new ApiError(
+      403,
+      "You don't have access to this MCP server's registry entry.",
+    );
   }
 
   static async require(

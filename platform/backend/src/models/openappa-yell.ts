@@ -182,6 +182,10 @@ export default class OpenAppaYellModel {
             : params.status === "resolved"
               ? isNotNull(table.resolvedAt)
               : undefined,
+          params.agentId ? eq(table.agentId, params.agentId) : undefined,
+          params.userId
+            ? eq(table.callerId, `user:${params.userId}`)
+            : undefined,
           params.sessionId ? eq(table.sessionId, params.sessionId) : undefined,
           params.from ? gte(table.createdAt, params.from) : undefined,
           params.to ? lte(table.createdAt, params.to) : undefined,

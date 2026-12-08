@@ -229,6 +229,14 @@ class ServiceAccountFederatedCredentialModel {
     return deleted.length > 0;
   }
 
+  /** Whether an edit changes which workload tokens the credential trusts. */
+  static changesTrust(
+    credential: TrustPolicy,
+    data: UpdateServiceAccountFederatedCredentialBody,
+  ): boolean {
+    return trustChanged(credential, { ...credential, ...data });
+  }
+
   static async markUsed(id: string): Promise<void> {
     await db
       .update(table)
@@ -258,10 +266,12 @@ function toResponse(
   };
 }
 
-function trustChanged(
-  before: typeof table.$inferSelect,
-  after: typeof table.$inferSelect,
-): boolean {
+type TrustPolicy = Pick<
+  typeof table.$inferSelect,
+  "issuer" | "audience" | "subject" | "claimConditions"
+>;
+
+function trustChanged(before: TrustPolicy, after: TrustPolicy): boolean {
   return (
     before.issuer !== after.issuer ||
     before.audience !== after.audience ||

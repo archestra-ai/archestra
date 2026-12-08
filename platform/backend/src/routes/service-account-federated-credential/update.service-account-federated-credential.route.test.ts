@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import { ADMIN_ROLE_NAME, PLATFORM_ADMIN_ROLE_NAME } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
@@ -56,6 +56,76 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
 
   afterEach(async () => {
     await app.close();
+  });
+
+  test("renames but does not repoint a trust policy on an account whose role outranks the caller", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const maintainer = await makeUser();
+    await makeMember(maintainer.id, organizationId, {
+      role: PLATFORM_ADMIN_ROLE_NAME,
+    });
+    const account = await ServiceAccountModel.create({
+      organizationId,
+      name: "admin automation",
+      role: ADMIN_ROLE_NAME,
+      createdBy: maintainer.id,
+    });
+    const trust = {
+      organizationId,
+      serviceAccountId: account.id,
+      name: "infra",
+      issuer: "https://token.actions.githubusercontent.com",
+      audience: "https://archestra.example.com",
+      subject: "repo:acme/infra:ref:refs/heads/main",
+      claimConditions: {},
+      createdBy: caller.id,
+    };
+    const credential =
+      await ServiceAccountFederatedCredentialModel.create(trust);
+    caller = maintainer;
+
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/service-accounts/${account.id}/federated-credentials/${credential.id}`,
+        payload,
+      });
+
+    for (const payload of [
+      { issuer: "https://issuer.example.com" },
+      { audience: "https://elsewhere.example.com" },
+      { subject: "repo:someone/else:ref:refs/heads/main" },
+      { claimConditions: { environment: "production" } },
+    ]) {
+      const refused = await patch(payload);
+      expect(refused.statusCode, JSON.stringify(payload)).toBe(403);
+    }
+    // The form resends the trust policy it loaded alongside the new name.
+    const renamed = await patch({
+      name: "renamed",
+      issuer: trust.issuer,
+      audience: trust.audience,
+      subject: trust.subject,
+      claimConditions: trust.claimConditions,
+    });
+
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(
+      await ServiceAccountFederatedCredentialModel.listForServiceAccount({
+        organizationId,
+        serviceAccountId: account.id,
+      }),
+    ).toMatchObject([
+      {
+        name: "renamed",
+        issuer: trust.issuer,
+        audience: trust.audience,
+        subject: trust.subject,
+        claimConditions: trust.claimConditions,
+      },
+    ]);
   });
 
   test("updates the trust policy and audits its before and after", async () => {

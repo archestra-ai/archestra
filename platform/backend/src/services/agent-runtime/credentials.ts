@@ -400,15 +400,40 @@ async function requireSharedCredentialAccess(params: {
     return;
   }
   // SPDX-SnippetEnd
-  const permitted = await userHasPermission(
+  const permitted = await mayRunWithOrganizationCredentials({
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
+  if (!permitted) {
+    throw new SharedCredentialAccessDeniedError();
+  }
+}
+
+/** Whether a person may run an Agent that holds an organization credential. */
+export function mayRunWithOrganizationCredentials(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<boolean> {
+  return userHasPermission(
     params.userId,
     params.organizationId,
     "organizationSettings",
     "update",
   );
-  if (!permitted) {
-    throw new SharedCredentialAccessDeniedError();
-  }
+}
+
+/** The saved credentials whose organization value every run of a runtime holds. */
+export function organizationCredentialKeys(
+  runtime:
+    | { credentials?: AgentRuntimeCredentialDeclaration[] | null }
+    | null
+    | undefined,
+): string[] {
+  return (runtime?.credentials ?? []).flatMap((declaration) =>
+    declaration.scope !== "per_user" && declaration.credentialId
+      ? [declaration.credentialId]
+      : [],
+  );
 }
 
 /** A person without organization settings access tried to run with an organization credential. */

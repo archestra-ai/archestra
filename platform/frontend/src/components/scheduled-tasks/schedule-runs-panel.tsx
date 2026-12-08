@@ -100,10 +100,9 @@ export function ScheduleRunsPanel({
         actions={
           canRun && (
             <Button
-              size="icon-xs"
-              variant="ghost"
-              title="Start new run"
-              aria-label="Start new run"
+              size="xs"
+              variant="outline"
+              title="Start a run now"
               disabled={runNow.isPending}
               onClick={runNow.start}
             >
@@ -112,6 +111,7 @@ export function ScheduleRunsPanel({
               ) : (
                 <Play className="size-3.5" />
               )}
+              <span>Run now</span>
             </Button>
           )
         }

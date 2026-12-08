@@ -261,7 +261,8 @@ export const adminPermissions: Record<Resource, Action[]> = {
 
 /**
  * Platform Admin: runs the deployment — full user, role, and settings
- * management — while org-wide log and yell visibility and impersonation stay
+ * management — while org-wide log and yell visibility, impersonation, and
+ * identity provider setup (which decides who signs in as each member) stay
  * withheld. They keep log:read / auditLog:read / guardrailsLog:read, so their
  * OWN activity stays visible to them. Combined with the no-escalation rule (a role can only be granted by
  * someone holding every permission it carries), holders cannot hand
@@ -273,6 +274,9 @@ export const platformAdminPermissions: Record<Resource, Action[]> = {
   auditLog: ["read"],
   guardrailsLog: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
+  identityProvider: allAvailableActions.identityProvider.filter(
+    (a) => a !== "create" && a !== "update",
+  ),
 };
 
 /**
@@ -1374,6 +1378,7 @@ export const requiredEndpointPermissionsMap: Partial<
     environment: ["read"],
   },
   [RouteId.GetEnvironment]: { environment: ["read"] },
+  [RouteId.ListEnvironmentPlaywrightBrowsers]: { environment: ["read"] },
   [RouteId.GetEnvironmentLabelKeys]: { environment: ["read"] },
   [RouteId.GetEnvironmentLabelValues]: { environment: ["read"] },
   [RouteId.CreateEnvironment]: {
@@ -1435,6 +1440,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateBlobProvider]: { organizationSettings: ["update"] },
   [RouteId.DeleteBlobProvider]: { organizationSettings: ["update"] },
   [RouteId.TestBlobProvider]: { organizationSettings: ["update"] },
+  [RouteId.GetLogArchive]: { organizationSettings: ["read"] },
+  [RouteId.UpdateLogArchive]: { organizationSettings: ["update"] },
   // A cost export ships organization-wide spend out of the platform: changing
   // one also needs cost visibility, so the permission cannot be used to read
   // spend its holder could not see.
@@ -1983,6 +1990,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaExternalConsults]: { guardrailsLog: ["read"] },
   // Consults and yells in one timeline, each scoped as its own list is.
   [RouteId.GetOpenappaGuardrailEvents]: { guardrailsLog: ["read"] },
+  [RouteId.GetOpenappaExternalConsultSources]: { guardrailsLog: ["read"] },
   [RouteId.GetOpenappaExternalConsult]: { guardrailsLog: ["read"] },
   [RouteId.GetOpenappaLabelChanges]: { guardrailsLog: ["read"] },
   // Read-only views of what the policy covers; nothing here changes state.
@@ -2172,6 +2180,18 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDevFeedbackReplies]: {},
   [RouteId.CreateDevFeedbackReply]: {},
   [RouteId.ResolveDevFeedbackComment]: {},
+  // Rooms: any signed-in user; the service checks who is in a room.
+  [RouteId.CreateRoom]: {},
+  [RouteId.GetRooms]: {},
+  [RouteId.UpdateRoom]: {},
+  [RouteId.GetRoomsWaiting]: {},
+  [RouteId.GetAllRooms]: {},
+  [RouteId.PostRoomMessage]: {},
+  [RouteId.GetRoomMessages]: {},
+  [RouteId.GetRoomThreads]: {},
+  [RouteId.CloseRoomMessageAsk]: {},
+  [RouteId.UploadRoomFile]: {},
+  [RouteId.GetRoomFile]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

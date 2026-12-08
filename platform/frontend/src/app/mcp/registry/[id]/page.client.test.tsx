@@ -189,7 +189,10 @@ vi.mock("@/lib/resource-permissions.query", async (importOriginal) => ({
 vi.mock("@/lib/mcp/use-mcp-server-issues", () => ({
   useMcpServerIssues: vi.fn(() => ({ issuesByCatalog: new Map() })),
 }));
-vi.mock("@/lib/environment.query", () => ({ useEnvironments: () => ({}) }));
+vi.mock("@/lib/environment.query", () => ({
+  useEnvironments: () => ({}),
+  useEnvironmentPlaywrightBrowsers: () => ({ data: [], isPending: false }),
+}));
 
 const serverRulesHref = vi.fn<() => string | null>(() => null);
 vi.mock("../_parts/server-rules-launch", async (importOriginal) => ({
@@ -331,6 +334,31 @@ describe("McpCatalogItemDetailPage overview", () => {
       ],
     });
   }
+
+  it("offers Inspector on an installed entry the viewer can use", () => {
+    installedWithNoDeploymentEntry();
+    renderPage();
+
+    expect(
+      screen.getAllByRole("link", { name: "Inspector" })[0],
+    ).toHaveAttribute("href", "/mcp/registry/cat-1?tab=inspector");
+  });
+
+  it("hides Inspector and explains a saved Inspector link for read-only viewers", () => {
+    installedWithNoDeploymentEntry();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("tab=inspector") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    renderPage({ effectiveActions: ["read"] });
+
+    expect(screen.queryByRole("link", { name: "Inspector" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    expect(
+      screen.getByText("You need Can use access to open the Inspector."),
+    ).toBeVisible();
+  });
 
   it("states the Overview facts without a click and keeps installations visible", () => {
     renderPage();
@@ -524,6 +552,13 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+  });
+
+  it("names no single environment for Playwright, which runs a browser in each", () => {
+    renderPage({ id: PLAYWRIGHT_MCP_CATALOG_ID, name: "Playwright" });
+
+    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    expect(screen.queryByText("Default")).toBeNull();
   });
 
   it("lists Playwright's tools and points to the Inspector to try one", () => {

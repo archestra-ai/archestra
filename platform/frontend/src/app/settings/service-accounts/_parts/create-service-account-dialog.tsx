@@ -121,7 +121,7 @@ export function CreateServiceAccountDialog({
           </div>
           <RoleAssignmentBlockedNotice
             error={createMutation.error}
-            name={formatRoleName(role)}
+            name={{ role: formatRoleName(role) }}
           />
           <ServiceAccountTeamSelect
             id="service-account-team"

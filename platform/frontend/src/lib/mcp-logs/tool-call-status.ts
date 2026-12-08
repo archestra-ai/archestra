@@ -1,7 +1,7 @@
 import {
   extractMcpToolError,
   isEncryptedChatUnavailableContent,
-  isLogContentNotStored,
+  isLogContentMarker,
 } from "@archestra/shared";
 
 /**
@@ -17,7 +17,7 @@ import {
  * marker carries the same two facts instead.
  */
 export function resolveMcpToolCallStatus(result: unknown): McpToolCallStatus {
-  const errorType = isLogContentNotStored(result)
+  const errorType = isLogContentMarker(result)
     ? result.errorType
     : extractMcpToolError(result)?.type;
   if (errorType === "cancelled") {
@@ -51,7 +51,7 @@ export function canShowMcpToolCallStatus(
     return true;
   }
   return (
-    isLogContentNotStored(result) &&
+    isLogContentMarker(result) &&
     (method !== "tools/call" || result.isError !== undefined)
   );
 }

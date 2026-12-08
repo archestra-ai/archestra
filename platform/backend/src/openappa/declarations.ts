@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type {
   ComposeBatteryInput,
   ComposedPolicy,
+  ComposePolicyInput,
   DispatchPolicy,
   HelperBindingInput,
   LineRefusal,
@@ -506,7 +507,7 @@ class OpenAppaDeclarations {
     held?: ReadonlySet<string>;
     memberRosters?: Record<string, Record<string, string>>;
     helperOwner?: (entry: EntryResolution, deployed: DeployedBattery) => string;
-  }): Promise<ComposedPolicy> {
+  }): Promise<ComposedPolicy & { input: ComposePolicyInput }> {
     const native = await loadNative();
     const tokenEnv = this.publishBridgeToken();
     const batteries = this.composeInputs({
@@ -524,25 +525,24 @@ class OpenAppaDeclarations {
       root: params.root,
       batteries,
     });
-    let composed = await native.composeOpenappaPolicy({
+    let input: ComposePolicyInput = {
       root: augmentedRoot,
       memberRosters: params.memberRosters,
       batteries,
-    });
+    };
+    let composed = await native.composeOpenappaPolicy(input);
     if ((composed.content ?? null) === null && augmentedRoot !== params.root) {
-      composed = await native.composeOpenappaPolicy({
-        root: params.root,
-        memberRosters: params.memberRosters,
-        batteries,
-      });
+      input = { ...input, root: params.root };
+      composed = await native.composeOpenappaPolicy(input);
     }
     // A check answers as the served composition does, its host tool rules (yell
     // and the peer read) included.
     const content = composed.content ?? null;
     return content === null
-      ? composed
+      ? { ...composed, input }
       : {
           ...composed,
+          input,
           content: await withHostToolRules({
             composed: content,
             serverName: archestraMcpBranding.serverName,

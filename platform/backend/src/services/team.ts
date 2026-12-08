@@ -1,4 +1,4 @@
-import { calculatePaginationMeta } from "@archestra/shared";
+import { ADMIN_ROLE_NAME, calculatePaginationMeta } from "@archestra/shared";
 import type { z } from "zod";
 import { userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
@@ -278,11 +278,16 @@ export async function updateTeamMemberRole(
     role: TeamMemberRole;
   },
 ) {
-  const { id, memberUserId, role } = params;
+  const { userId, organizationId, id, memberUserId, role } = params;
   const team = await findManageableTeam({
     ...params,
     action: "manage team member roles",
   });
+  // A team's admin adds members without the delegation check, so making
+  // someone admin takes the authority adding a member takes.
+  if (role === ADMIN_ROLE_NAME) {
+    await validateNewTeamMembership({ teamId: id, organizationId, userId });
+  }
   await assertNotRemovingLastTeamAdmin({
     teamId: id,
     userId: memberUserId,
@@ -372,7 +377,7 @@ export async function addTeamExternalGroup(
     body: z.infer<typeof AddTeamExternalGroupBodySchema>;
   },
 ) {
-  const { organizationId, id } = params;
+  const { userId, organizationId, id } = params;
   const { groupIdentifier, identityProviderId, role } = params.body;
   assertTeamSyncLicensed();
   const team = await findManageableTeam({
@@ -405,6 +410,9 @@ export async function addTeamExternalGroup(
     throw new ApiError(409, "This group is already linked to this team");
   }
 
+  // Everyone in a linked group joins the team at their next sign-in, so the
+  // link delegates what the team carries exactly as adding a member does.
+  await validateNewTeamMembership({ teamId: id, organizationId, userId });
   try {
     return {
       team,

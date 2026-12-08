@@ -7,9 +7,9 @@ import {
 } from "@archestra/shared";
 import { type ReactNode, useId } from "react";
 import Link from "@/components/link";
+import { SearchableMultiSelect } from "@/components/searchable-multi-select";
 import { FieldDescription } from "@/components/ui/field-description";
 import { Label } from "@/components/ui/label";
-import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
 import {
   Select,
   SelectContent,
@@ -166,12 +166,28 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
         <FieldDescription>{selectedDescription}</FieldDescription>
       ) : null}
       {props.mode === "multiple" ? (
-        <MultiSelectCombobox
+        <SearchableMultiSelect
+          chipVariant="neutral"
           id={id}
           ariaLabel={label}
-          options={options}
+          items={options.map((option) => ({
+            value: option.value,
+            label: option.label,
+            disabled: option.disabled,
+            // The description can be a node (the restricted-environment
+            // explanation), so it rides in `content` rather than the
+            // string-only `description` slot.
+            content: option.description ? (
+              <span>
+                <span className="block">{option.label}</span>
+                <span className="block whitespace-normal break-words text-xs text-muted-foreground">
+                  {option.description}
+                </span>
+              </span>
+            ) : undefined,
+          }))}
           value={props.value}
-          onChange={props.onChange}
+          onValueChange={props.onChange}
           placeholder="All environments"
           emptyMessage="No environments found."
           disabled={props.disabled}

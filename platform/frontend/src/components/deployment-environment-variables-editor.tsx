@@ -2,7 +2,7 @@
 
 import { MoreHorizontal, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { EmptyListState } from "@/components/empty-list-state";
+import { EmptyState } from "@/components/empty-state";
 import { EnvPasteDialog } from "@/components/env-paste-dialog";
 import {
   type CredentialBindingOption,
@@ -127,8 +127,9 @@ export function DeploymentEnvironmentVariablesEditor({
       </div>
 
       {value.length === 0 ? (
-        <EmptyListState
-          message="No credentials or settings yet."
+        <EmptyState
+          variant="inline"
+          title="No credentials or settings yet."
           action={
             <div className="flex flex-wrap gap-2">
               <Button
@@ -174,8 +175,9 @@ export function DeploymentEnvironmentVariablesEditor({
                         </span>
                         {!entry.required && (
                           <Badge
+                            size="xs"
                             variant="secondary"
-                            className="px-1.5 py-0 text-[11px] font-normal"
+                            className="font-normal"
                           >
                             Optional
                           </Badge>

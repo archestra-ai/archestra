@@ -1084,8 +1084,9 @@ function MemberNameCell({ row }: { row: MemberRow }) {
         <span className="truncate text-sm font-medium">{row.displayName}</span>
         {row.staged && (
           <Badge
+            size="xs"
             variant="outline"
-            className="border-primary/30 px-1.5 py-0 text-[11px] text-primary"
+            className="border-primary/30 text-primary"
           >
             {row.staged === "added" ? "New" : "Changed"}
           </Badge>

@@ -87,4 +87,14 @@ describe("AgentNetworkPolicyField", () => {
     }
     expect(screen.getByLabelText("Allowed domains")).toBeDisabled();
   });
+
+  test("cluster capabilities are only fetched by someone who can update environments", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({ data: false } as never);
+    render(<Harness initial={CUSTOM} onChange={vi.fn()} />);
+    expect(useK8sCapabilities).toHaveBeenLastCalledWith(false);
+
+    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
+    render(<Harness initial={CUSTOM} onChange={vi.fn()} />);
+    expect(useK8sCapabilities).toHaveBeenLastCalledWith(true);
+  });
 });

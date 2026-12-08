@@ -44,12 +44,8 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import QuickLRU from "quick-lru";
 import { unavailableThirdPartyToolMessage } from "@/archestra-mcp-server/tool-recovery-messages";
-import {
-  getMcpCatalogPermissionChecker,
-  isMcpInstallationAdmin,
-} from "@/auth/mcp-catalog-permissions";
+import { getMcpCatalogPermissionChecker } from "@/auth/mcp-catalog-permissions";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
-import { userHasPermission } from "@/auth/utils";
 import { LRUCacheManager } from "@/cache-manager";
 import config from "@/config";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
@@ -111,7 +107,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
-import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
+import { userMayReauthenticateConnection } from "@/services/mcp-installation-access";
 // SPDX-SnippetEnd
 import {
   createMcpOAuthFetch,
@@ -138,7 +134,7 @@ import type {
   ResourceVisibilityScope,
   ToolOwner,
 } from "@/types";
-import { ApiError, agentOwner } from "@/types";
+import { agentOwner } from "@/types";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
 import { deriveAuthMethod } from "@/utils/auth-method";
 import { buildMcpClientInfo } from "@/utils/mcp-client-info";
@@ -6281,49 +6277,29 @@ function withoutReservedPlatformMeta<
  * with an owner and no team is limited to its owner.
  */
 async function callerCanReauthenticate(
-  server: Parameters<typeof assertScopedLifecycleAuthorization>[0]["mcpServer"],
+  server: Parameters<typeof userMayReauthenticateConnection>[0]["mcpServer"],
   identity: AuthErrorIdentity | undefined,
 ): Promise<boolean> {
   const { userId, organizationId } = identity ?? {};
   if (!userId || !organizationId) {
     return !server.ownerId || !!server.teamId || userId === server.ownerId;
   }
-  try {
-    await assertScopedLifecycleAuthorization({
-      mcpServer: server,
-      userId,
-      organizationId,
-      // There is no request here, so the permissions are looked up by user.
-      headers: {},
-      action: "re-authenticate",
-      authorization: {
-        isAdmin: await isMcpInstallationAdmin({ userId, organizationId }),
-        canUpdate: await userHasPermission(
-          userId,
-          organizationId,
-          "mcpServerInstallation",
-          "update",
-        ),
-        teamIds: await TeamModel.getUserTeamIds(userId),
-      },
-    });
-    return true;
-  } catch (error) {
-    if (
-      error instanceof ApiError &&
-      (error.statusCode === 403 || error.statusCode === 404)
-    ) {
-      return false;
-    }
-    throw error;
-  }
+  return userMayReauthenticateConnection({
+    mcpServer: server,
+    userId,
+    organizationId,
+  });
 }
 
-/** Whether a thrown upstream error means the server refused the credential. */
+/**
+ * Whether a thrown upstream error means the server refused the credential: an
+ * HTTP 401 or 403, or an error whose text says so.
+ */
 function isCredentialRefusal(error: unknown): boolean {
   return (
     error instanceof UnauthorizedError ||
-    (error instanceof StreamableHTTPError && error.code === 401) ||
+    (error instanceof StreamableHTTPError &&
+      (error.code === 401 || error.code === 403)) ||
     isAuthRelatedError(error instanceof Error ? error.message : String(error))
   );
 }

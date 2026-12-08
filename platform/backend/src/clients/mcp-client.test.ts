@@ -7738,6 +7738,20 @@ describe("McpClient", () => {
           },
         },
         {
+          refusal: "with HTTP 403",
+          refuse: async () => {
+            const { StreamableHTTPError } = await import(
+              "@modelcontextprotocol/sdk/client/streamableHttp.js"
+            );
+            mockCallTool.mockRejectedValueOnce(
+              new StreamableHTTPError(
+                403,
+                "Error POSTing to endpoint: Forbidden",
+              ),
+            );
+          },
+        },
+        {
           refusal: "in its tool result",
           refuse: async () => {
             mockCallTool.mockResolvedValueOnce({
@@ -7819,7 +7833,12 @@ describe("McpClient", () => {
       });
 
       describe("offers the link only to a caller who may re-authenticate", () => {
-        type Role = "admin" | "editor" | "member";
+        /** A built-in role, or a custom role with these installation actions. */
+        type Role =
+          | "admin"
+          | "editor"
+          | "member"
+          | { mcpServerInstallation: readonly string[] };
         const setUp = async (
           {
             makeUser,
@@ -7827,6 +7846,7 @@ describe("McpClient", () => {
             makeMember,
             makeTeam,
             makeTeamMember,
+            makeCustomRole,
           }: Pick<
             TestFixtures,
             | "makeUser"
@@ -7834,6 +7854,7 @@ describe("McpClient", () => {
             | "makeMember"
             | "makeTeam"
             | "makeTeamMember"
+            | "makeCustomRole"
           >,
           params: {
             scope: "personal" | "team" | "org";
@@ -7844,11 +7865,25 @@ describe("McpClient", () => {
           },
         ) => {
           const org = await makeOrganization();
+          const roleName = async (role: Role) =>
+            typeof role === "string"
+              ? role
+              : (
+                  await makeCustomRole(org.id, {
+                    permission: {
+                      mcpServerInstallation: [...role.mcpServerInstallation],
+                    },
+                  })
+                ).role;
           const owner = await makeUser();
-          await makeMember(owner.id, org.id, { role: params.ownerRole });
+          await makeMember(owner.id, org.id, {
+            role: await roleName(params.ownerRole),
+          });
           const caller = params.callerIsOwner ? owner : await makeUser();
           if (!params.callerIsOwner) {
-            await makeMember(caller.id, org.id, { role: params.callerRole });
+            await makeMember(caller.id, org.id, {
+              role: await roleName(params.callerRole),
+            });
           }
           const team =
             params.scope === "team" ? await makeTeam(org.id, owner.id) : null;
@@ -7921,12 +7956,33 @@ describe("McpClient", () => {
             },
             expected: "assigned_credential_unavailable",
           },
+          {
+            name: "its owner whose role may not install connections, for a personal connection",
+            setup: {
+              scope: "personal",
+              ownerRole: { mcpServerInstallation: ["read"] },
+              callerRole: "member",
+              callerIsOwner: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "a team member who may update but not install connections, for the team's connection",
+            setup: {
+              scope: "team",
+              ownerRole: "admin",
+              callerRole: { mcpServerInstallation: ["read", "update"] },
+              callerInTeam: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
         ] as const)("$name: $expected", async ({ setup, expected }, {
           makeUser,
           makeOrganization,
           makeMember,
           makeTeam,
           makeTeamMember,
+          makeCustomRole,
         }) => {
           const { caller, organizationId, mcpServerId } = await setUp(
             {
@@ -7935,6 +7991,7 @@ describe("McpClient", () => {
               makeMember,
               makeTeam,
               makeTeamMember,
+              makeCustomRole,
             },
             setup,
           );

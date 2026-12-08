@@ -1911,13 +1911,15 @@ describe("APPA GitHub sync", () => {
       lastSyncError: null,
     });
     // The first sync finds the workflow missing, asks for the permission a
-    // workflow write takes, and proposes nothing without it: the settings
-    // name the permission instead.
-    expect(workflowTokens).toBe(1);
+    // workflow write takes (with the job's own), and proposes nothing
+    // without it: the settings name the one permission missing instead,
+    // found by asking for Workflows alone.
+    expect(workflowTokens).toBe(2);
     expect(response.json().templateFiles).toMatchObject({
       state: "needs_permission",
       paths: [".github/workflows/validate.yml"],
-      detail: expect.stringContaining("Workflows (read and write)"),
+      detail:
+        "The GitHub App is missing the Workflows (read and write) permission. Grant it in the App's settings on GitHub, then accept the change on its installation.",
     });
   });
 

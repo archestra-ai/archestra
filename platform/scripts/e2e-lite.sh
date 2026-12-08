@@ -42,7 +42,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="$(dirname "${SCRIPT_DIR}")"
 REPO_ROOT="$(dirname "${PLATFORM_DIR}")"
 
-REGISTRY="europe-west1-docker.pkg.dev/friendly-path-465518-r6/archestra-public"
+REGISTRY="ghcr.io/archestra-ai"
 CI_REGISTRY="ghcr.io/archestra-ai/ci"
 MCP_SERVER_BASE_IMAGE="${MCP_SERVER_BASE_IMAGE:-${REGISTRY}/mcp-server-base:latest}"
 
@@ -57,7 +57,7 @@ KEYCLOAK_CONTAINER="e2e-tests-keycloak"
 # its node runs as a sibling container we must clean up ourselves.
 EMBEDDED_KIND_CONTAINER="archestra-mcp-control-plane"
 
-KEYCLOAK_IMAGE="${REGISTRY}/keycloak:pr46048-5afbf42"
+KEYCLOAK_IMAGE="${CI_REGISTRY}/keycloak:pr46048-5afbf42"
 WIREMOCK_IMAGE="wiremock/wiremock:3.13.1"
 
 # Pull from the public registry ignoring configured credential helpers: a

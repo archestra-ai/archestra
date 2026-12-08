@@ -4,6 +4,7 @@ import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import logger from "@/logging";
 import type { ChatOpsReplyStream, ChatReplyOptions } from "@/types";
 import { CHATOPS_NO_REPLY_SENTINEL } from "./constants";
+import { isSlackMessageMissing } from "./slack-reply-target";
 import { errorMessage, stripDuplicateAgentFooter } from "./utils";
 
 type FinalReply = Pick<ChatReplyOptions, "text" | "footer" | "hint">;
@@ -98,7 +99,7 @@ export class SlackReplyStream implements ChatOpsReplyStream {
     // reply finished before the first flush, keep the single-post fast path.
     this.clearFlushTimer();
     await this.sending;
-    if (this.closed) return;
+    if (this.closed || (await this.suppressDeletedReply(true))) return;
     if (this.ts) await this.drain();
     if (this.closed) return;
     this.closed = true;
@@ -137,6 +138,7 @@ export class SlackReplyStream implements ChatOpsReplyStream {
             : {}),
           blocks: this.deps.buildTrailingBlocks(options),
         });
+        if (await this.suppressDeletedReply(true)) return;
         if (pausedTaskIds.length > 0) {
           await updatePausedTasks({
             client: this.deps.client,
@@ -149,6 +151,10 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         }
         return;
       } catch (error) {
+        if (isSlackMessageMissing(error)) {
+          await this.removeReply();
+          return;
+        }
         logger.debug(
           { error: errorMessage(error), channelId: this.deps.channelId },
           "[SlackReplyStream] chat.stopStream failed; replacing the streamed message",
@@ -158,13 +164,21 @@ export class SlackReplyStream implements ChatOpsReplyStream {
 
     await this.stopQuietly(ts);
     try {
-      await this.deps.postReply(options, ts);
+      if ((await this.deps.postReply(options, ts)) === false) {
+        await this.removeReply();
+      }
     } catch (error) {
+      if (isSlackMessageMissing(error)) {
+        await this.removeReply();
+        return;
+      }
       logger.warn(
         { error: errorMessage(error), channelId: this.deps.channelId },
         "[SlackReplyStream] Could not replace the streamed message; posting the reply anew",
       );
-      await this.deps.postReply(options);
+      if ((await this.deps.postReply(options)) === false) {
+        await this.removeReply();
+      }
     }
   }
 
@@ -285,9 +299,13 @@ export class SlackReplyStream implements ChatOpsReplyStream {
   }
 
   private async send(chunks: AnyChunk[]): Promise<void> {
-    if (this.broken) return;
+    if (this.broken || this.closed) return;
     const { client, channelId, threadTs, recipient } = this.deps;
     try {
+      if (!threadTs || (await this.suppressDeletedReply(!this.ts))) {
+        this.closed = true;
+        return;
+      }
       if (!this.ts) {
         const result = await client.chat.startStream({
           channel: channelId,
@@ -303,6 +321,7 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         });
         if (!result.ts) throw new Error("chat.startStream returned no ts");
         this.ts = result.ts;
+        await this.suppressDeletedReply(true);
         return;
       }
       await client.chat.appendStream({
@@ -310,12 +329,47 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         ts: this.ts,
         chunks: coalesceText(chunks),
       });
+      await this.suppressDeletedReply();
     } catch (error) {
+      if (isSlackMessageMissing(error)) {
+        this.closed = true;
+        this.clearFlushTimer();
+        this.queue = [];
+        await this.removeReply();
+        return;
+      }
       // stopped_by_user lands here too: the run is being aborted already.
       this.broken = true;
       logger.debug(
         { error: errorMessage(error), channelId, started: Boolean(this.ts) },
         "[SlackReplyStream] Streaming call failed; falling back to a posted reply",
+      );
+    }
+  }
+
+  private async suppressDeletedReply(verifySource = false): Promise<boolean> {
+    if (!this.deps.canReply || (await this.deps.canReply(verifySource))) {
+      return false;
+    }
+    this.closed = true;
+    this.clearFlushTimer();
+    this.queue = [];
+    await this.removeReply();
+    return true;
+  }
+
+  private async removeReply(): Promise<void> {
+    if (!this.ts) return;
+    await this.stopQuietly(this.ts);
+    try {
+      await this.deps.client.chat.delete({
+        channel: this.deps.channelId,
+        ts: this.ts,
+      });
+    } catch (error) {
+      logger.debug(
+        { error: errorMessage(error), channelId: this.deps.channelId },
+        "[SlackReplyStream] Could not remove a reply to a deleted message",
       );
     }
   }
@@ -403,6 +457,7 @@ interface SlackReplyStreamDeps {
   client: WebClient;
   channelId: string;
   threadTs: string;
+  canReply?: (verifySource?: boolean) => Promise<boolean>;
   /** Required by Slack when streaming outside a DM. */
   recipient?: { userId: string; teamId: string };
   /** Whether this text renders as a single Slack message. */
@@ -413,7 +468,7 @@ interface SlackReplyStreamDeps {
    * Post the reply the ordinary way; with `replaceTs`, its first message
    * replaces that one instead of posting a new one.
    */
-  postReply: (options: FinalReply, replaceTs?: string) => Promise<void>;
+  postReply: (options: FinalReply, replaceTs?: string) => Promise<boolean>;
 }
 
 type SlackBlock = NonNullable<

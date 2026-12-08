@@ -193,6 +193,18 @@ export const ConfluenceCheckpointSchema = z.object({
 });
 export type ConfluenceCheckpoint = z.infer<typeof ConfluenceCheckpointSchema>;
 
+/**
+ * Progress of an incremental pass over several groups that share one
+ * `lastSyncedAt` (see knowledge-base/connectors/grouped-pass.ts). Present only
+ * while a pass is unfinished, so a continuation resumes where it stopped.
+ */
+const GroupedPassCheckpointFields = {
+  passStartedAt: z.string().optional(),
+  passGroupsCompleted: z.number().int().nonnegative().optional(),
+  passGroupsFingerprint: z.string().optional(),
+  passGroupUpdatedAfter: z.string().optional(),
+};
+
 // ===== GitHub Config & Checkpoint =====
 
 export const GithubConfigSchema = z.object({
@@ -225,6 +237,7 @@ export type GithubConfig = z.infer<typeof GithubConfigSchema>;
 export const GithubCheckpointSchema = z.object({
   type: GITHUB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GithubCheckpoint = z.infer<typeof GithubCheckpointSchema>;
 
@@ -245,6 +258,7 @@ export type GitlabConfig = z.infer<typeof GitlabConfigSchema>;
 export const GitlabCheckpointSchema = z.object({
   type: GITLAB,
   lastSyncedAt: z.string().optional(),
+  ...GroupedPassCheckpointFields,
 });
 export type GitlabCheckpoint = z.infer<typeof GitlabCheckpointSchema>;
 
@@ -528,8 +542,10 @@ export const WebCrawlerConfigSchema = z.object({
     .array(
       z.url().refine(
         (value) => {
-          const url = new URL(value);
+          // Refinements run even when the URL check above failed.
+          const url = URL.parse(value);
           return (
+            url !== null &&
             isHttpUrl(value) &&
             url.pathname === "/" &&
             !url.search &&

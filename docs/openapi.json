@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Archestra",
-    "version": "v1.4.43"
+    "version": "v1.4.47"
   },
   "components": {
     "schemas": {
@@ -294567,7 +294567,7 @@
         "tags": [
           "MCP Catalog"
         ],
-        "description": "Approve a local catalog item's image so its installs proceed. Requires mcpServerInstallation:admin.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n`mcpServerInstallation:update`: Modify installed MCP server configuration",
+        "description": "Approve a local catalog item's image so its installs proceed. Requires update on every MCP registry entry.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n`mcpServerInstallation:update`: Modify installed MCP server configuration",
         "parameters": [
           {
             "schema": {
@@ -398635,6 +398635,9 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "repositoryAccess": {
+                          "type": "boolean"
+                        },
                         "permissions": {
                           "type": "array",
                           "items": {
@@ -398666,6 +398669,7 @@
                         "url",
                         "settingsUrl",
                         "installationUrl",
+                        "repositoryAccess",
                         "permissions"
                       ],
                       "additionalProperties": false
@@ -399120,6 +399124,9 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "repositoryAccess": {
+                      "type": "boolean"
+                    },
                     "permissions": {
                       "type": "array",
                       "items": {
@@ -399151,6 +399158,7 @@
                     "url",
                     "settingsUrl",
                     "installationUrl",
+                    "repositoryAccess",
                     "permissions"
                   ],
                   "additionalProperties": false

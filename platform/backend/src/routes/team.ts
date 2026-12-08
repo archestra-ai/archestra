@@ -1,4 +1,5 @@
 import {
+  ADMIN_ROLE_NAME,
   calculatePaginationMeta,
   createPaginatedResponseSchema,
   PaginationQuerySchema,
@@ -38,6 +39,7 @@ import {
   UpdateTeamBodySchema,
   UpdateTeamMemberBodySchema,
 } from "@/types";
+import { isUniqueConstraintError } from "@/utils/db";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 
 /** A query string "true" or "false" read as a boolean. */
@@ -532,7 +534,21 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         userId: user.id,
       });
-      const member = await TeamModel.addMember(id, userId, role);
+      let member: Awaited<ReturnType<typeof TeamModel.addMember>>;
+      try {
+        member = await TeamModel.addMember(id, userId, role);
+      } catch (error) {
+        // Another request added the same member after the check above.
+        if (
+          isUniqueConstraintError(
+            error,
+            "team_member_team_id_user_id_unique_idx",
+          )
+        ) {
+          throw new ApiError(409, "User is already a member of this team");
+        }
+        throw error;
+      }
 
       return reply.send(member);
     },
@@ -568,6 +584,15 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         headers,
         action: "manage team member roles",
       });
+      // A team's admin adds members without the delegation check, so making
+      // someone admin takes the authority adding a member takes.
+      if (role === ADMIN_ROLE_NAME) {
+        await validateNewTeamMembership({
+          teamId: id,
+          organizationId,
+          userId: user.id,
+        });
+      }
 
       await assertNotRemovingLastTeamAdmin({
         teamId: id,
@@ -808,10 +833,35 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
 
-      const externalGroup = await TeamModel.addExternalGroup(
-        id,
-        normalizedGroupIdentifier,
-      );
+      // Everyone in a linked group joins the team at their next sign-in, so the
+      // link delegates what the team carries exactly as adding a member does.
+      await validateNewTeamMembership({
+        teamId: id,
+        organizationId,
+        userId: user.id,
+      });
+
+      let externalGroup: Awaited<ReturnType<typeof TeamModel.addExternalGroup>>;
+      try {
+        externalGroup = await TeamModel.addExternalGroup(
+          id,
+          normalizedGroupIdentifier,
+        );
+      } catch (error) {
+        // Another request linked the same group after the check above.
+        if (
+          isUniqueConstraintError(
+            error,
+            "team_external_group_team_group_unique",
+          )
+        ) {
+          throw new ApiError(
+            409,
+            "This external group is already mapped to this team",
+          );
+        }
+        throw error;
+      }
 
       return reply.send(externalGroup);
     },

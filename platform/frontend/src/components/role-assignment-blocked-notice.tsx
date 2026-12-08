@@ -101,8 +101,9 @@ function Notice({
 }
 
 function Item({ item }: { item: BlockedItem }) {
-  const label = item.name ?? `All ${resourcePluralNames[item.resource]}`;
-  const href = item.scope === "*" ? null : itemHref(item);
+  const name = item.name ?? `All ${resourcePluralNames[item.resource]}`;
+  const label = item.trashed ? `${name} (in trash)` : name;
+  const href = item.scope === "*" || item.trashed ? null : itemHref(item);
   const className =
     "rounded-sm font-medium underline decoration-current/30 decoration-dotted underline-offset-2 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-current/40";
   const trigger = href ? (

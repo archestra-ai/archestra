@@ -203,6 +203,12 @@ export const EnvironmentListSchema = z.object({
   resourceDefaults: EnvironmentResourceDefaultsSchema,
 });
 
+/** The built-in browser of one environment; `null` stands for Default. */
+export const EnvironmentPlaywrightBrowserSchema = z.object({
+  environmentId: z.string().nullable(),
+  serverId: z.string().nullable(),
+});
+
 export const KubernetesNamespaceSchema = z
   .string()
   .trim()

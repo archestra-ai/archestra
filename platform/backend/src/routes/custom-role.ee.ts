@@ -1,4 +1,5 @@
 import {
+  OWNER_ROLE_NAME,
   PermissionsSchema,
   PredefinedRoleNameSchema,
   RouteId,
@@ -374,6 +375,15 @@ async function assertRoleIdentifierIsFree(
     throw new ApiError(
       400,
       `"${roleIdentifier}" is a predefined role name and cannot be used for a custom role`,
+    );
+  }
+
+  // better-auth's legacy creator role means Admin for the members who still
+  // hold it; a custom role taking the name would redefine what they may do.
+  if (roleIdentifier === OWNER_ROLE_NAME) {
+    throw new ApiError(
+      400,
+      `"${roleIdentifier}" is a reserved role name and cannot be used for a custom role`,
     );
   }
 

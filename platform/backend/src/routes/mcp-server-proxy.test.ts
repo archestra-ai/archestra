@@ -79,6 +79,7 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     const caller = await makeUser();
     await makeMember(caller.id, org.id, { role: "member" });
     const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
       access: "personal",
@@ -105,12 +106,14 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     makeUser,
     makeOrganization,
     makeMember,
+    makeInternalMcpCatalog,
     makeMcpServer,
   }) => {
     const org = await makeOrganization();
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-    const server = await makeMcpServer({ scope: "org" });
+    const catalog = await makeInternalMcpCatalog({ organizationId: org.id });
+    const server = await makeMcpServer({ catalogId: catalog.id, scope: "org" });
     app = await buildApp(user.id, org.id);
 
     const res = await app.inject({
@@ -135,6 +138,7 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
     const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
     });
@@ -167,6 +171,7 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     const user = await makeUser();
     await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
     const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
       serverType: "remote",
       serverUrl: "https://example.com/mcp",
     });
@@ -238,6 +243,45 @@ describe("mcpServerProxyRoutes gate pass-through", () => {
       mcpServerId: server.id,
       catalogId: catalog.id,
     });
+  });
+
+  test("an installation admin cannot call tools through another user's personal connection", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    const org = await makeOrganization();
+    const admin = await makeUser();
+    const owner = await makeUser();
+    await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      access: { users: [admin.id], preset: "manage" },
+    });
+    const server = await makeMcpServer({
+      catalogId: catalog.id,
+      ownerId: owner.id,
+      scope: "personal",
+    });
+    await makeTool({ catalogId: catalog.id, name: "appcallable" });
+    app = await buildApp(admin.id, org.id);
+    mockCreateServerScopedServer.mockImplementation(() => {
+      throw new Error("transport unavailable in test");
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/mcp/server/${server.id}`,
+      headers: JSON_HEADERS,
+      payload: rpc("tools/call", { name: "appcallable", arguments: {} }),
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.message).toContain("use this connection");
+    expect(mockCreateServerScopedServer).not.toHaveBeenCalled();
   });
 
   test("a non-tools/call method bypasses the tool-visibility gate", async ({

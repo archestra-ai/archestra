@@ -79,6 +79,11 @@ import {
 } from "./slack-message-text";
 import { SlackReplyStream, updatePausedTasks } from "./slack-reply-stream";
 import {
+  isSlackMessageMissing,
+  recordSlackMessageDeleted,
+  SlackReplyTarget,
+} from "./slack-reply-target";
+import {
   EventDedupMap,
   errorMessage,
   footerWithoutAgentName,
@@ -257,7 +262,14 @@ class SlackProvider implements ChatOpsProvider {
     await this.eventHandler?.handleInteractiveSelection(this, payload);
   }
 
-  async initialize(): Promise<void> {
+  /**
+   * Connects to Slack. With `intake: false` the provider only replies: it
+   * authenticates and reads threads but neither opens a Socket Mode connection
+   * nor updates the app manifest, so a worker can answer a message without
+   * receiving a second copy of every event.
+   */
+  async initialize(options: { intake?: boolean } = {}): Promise<void> {
+    const intake = options.intake ?? true;
     this.stopping = false;
     this.stopped = undefined;
     if (!this.isConfigured()) {
@@ -280,7 +292,9 @@ class SlackProvider implements ChatOpsProvider {
       },
     };
     try {
-      await slackAppFactory.ensureManifestScopes(this.config, startupOptions);
+      if (intake) {
+        await slackAppFactory.ensureManifestScopes(this.config, startupOptions);
+      }
       abortController.signal.throwIfAborted();
       const { botToken } = this.config;
       this.client = new WebClient(botToken, startupOptions);
@@ -343,7 +357,7 @@ class SlackProvider implements ChatOpsProvider {
         throw error;
       }
 
-      if (this.isSocketMode()) {
+      if (intake && this.isSocketMode()) {
         await this.startSocketMode(abortController.signal);
       }
       abortController.signal.throwIfAborted();
@@ -526,6 +540,39 @@ class SlackProvider implements ChatOpsProvider {
       return null;
     }
 
+    const deletedTs =
+      event.subtype === "message_deleted"
+        ? event.deleted_ts || event.previous_message?.ts
+        : event.subtype === "message_changed" &&
+            (event.message?.subtype === "message_deleted" ||
+              event.message?.subtype === "tombstone")
+          ? event.message.deleted_ts || event.message.ts
+          : undefined;
+    if (deletedTs) {
+      await recordSlackMessageDeleted({
+        workspaceId,
+        channelId: event.channel,
+        ts: deletedTs,
+      });
+      return null;
+    }
+    if (
+      event.subtype === "message_deleted" ||
+      event.subtype === "message_changed"
+    ) {
+      return null;
+    }
+    const replyTarget = new SlackReplyTarget({
+      client: this.client,
+      message: {
+        messageId: event.ts,
+        channelId: event.channel,
+        threadId: event.thread_ts || event.ts,
+      },
+      workspaceId,
+    });
+    if (!(await replyTarget.isAvailable())) return null;
+
     if (event.subtype === "channel_purpose" && event.channel) {
       this.channelDescriptionCache.delete(event.channel);
     }
@@ -666,6 +713,8 @@ class SlackProvider implements ChatOpsProvider {
       ? mentionedOtherIds.map((id) => names.get(id) ?? id)
       : [];
 
+    if (!(await replyTarget.isAvailable())) return null;
+
     return {
       messageId: event.ts,
       channelId: event.channel,
@@ -710,10 +759,16 @@ class SlackProvider implements ChatOpsProvider {
     // the stream answers.
     const isDM = message.metadata?.channelType === "im";
     const teamId = message.workspaceId ?? this.teamId;
+    const target = new SlackReplyTarget({
+      client,
+      message,
+      workspaceId: teamId,
+    });
     return new SlackReplyStream({
       client,
       channelId: message.channelId,
-      threadTs: message.threadId ?? message.messageId,
+      threadTs: target.threadTs ?? "",
+      canReply: (verifySource) => target.isAvailable(verifySource),
       ...(!isDM &&
         teamId && {
           recipient: { userId: message.senderId, teamId },
@@ -727,9 +782,11 @@ class SlackProvider implements ChatOpsProvider {
           footer: this.visibleFooter(options.footer),
         }),
       postReply: async (options, replaceTs) => {
-        await this.postReply(
-          { ...options, originalMessage: message },
-          replaceTs,
+        return Boolean(
+          await this.postReply(
+            { ...options, originalMessage: message },
+            replaceTs,
+          ),
         );
       },
     });
@@ -747,6 +804,14 @@ class SlackProvider implements ChatOpsProvider {
     if (!client) {
       throw new Error("SlackProvider not initialized");
     }
+
+    const target = new SlackReplyTarget({
+      client,
+      message: options.originalMessage,
+      workspaceId: options.originalMessage.workspaceId ?? this.teamId,
+      allowChannelPost: options.replyInThread === false,
+    });
+    if (!(await target.isAvailable(true))) return "";
 
     // The model sometimes signs off with the branding footer itself, having
     // seen it on earlier bot replies replayed as thread history. Drop that echo
@@ -768,7 +833,32 @@ class SlackProvider implements ChatOpsProvider {
     const chunks = splitSlackMarkdownText(protectSlackUrlBoundaries(body));
 
     let firstTs = "";
+    const postedTimestamps: string[] = [];
+    const removeReply = async () => {
+      for (const ts of postedTimestamps) {
+        try {
+          await client.chat.delete({
+            channel: options.originalMessage.channelId,
+            ts,
+          });
+        } catch (error) {
+          if (!isSlackMessageMissing(error)) {
+            logger.warn(
+              {
+                error: errorMessage(error),
+                channelId: options.originalMessage.channelId,
+              },
+              "[SlackProvider] Could not remove a reply to a deleted message",
+            );
+          }
+        }
+      }
+    };
     for (let i = 0; i < chunks.length; i++) {
+      if (!(await target.isAvailable())) {
+        await removeReply();
+        return "";
+      }
       const isFinal = i === chunks.length - 1;
       const chunkText = chunks[i];
 
@@ -805,18 +895,25 @@ class SlackProvider implements ChatOpsProvider {
           : chunkText,
       );
 
-      // Follow-ups thread under the first message when the original wasn't a
-      // thread, so we don't spam the channel with N top-level posts.
-      const threadTs =
-        options.originalMessage.threadId ?? (firstTs || undefined);
+      const threadTs = target.threadTs;
 
       if (i === 0 && replaceTs) {
-        await client.chat.update({
-          channel: options.originalMessage.channelId,
-          ts: replaceTs,
-          text: fallbackText,
-          blocks,
-        });
+        try {
+          await client.chat.update({
+            channel: options.originalMessage.channelId,
+            ts: replaceTs,
+            text: fallbackText,
+            blocks,
+          });
+        } catch (error) {
+          if (isSlackMessageMissing(error)) return "";
+          throw error;
+        }
+        postedTimestamps.push(replaceTs);
+        if (!(await target.isAvailable(true))) {
+          await removeReply();
+          return "";
+        }
         firstTs = replaceTs;
         continue;
       }
@@ -836,7 +933,21 @@ class SlackProvider implements ChatOpsProvider {
         },
         "[SlackProvider] chat.postMessage (sendReply)",
       );
-      const result = await client.chat.postMessage(postArgs);
+      let result: Awaited<ReturnType<typeof client.chat.postMessage>>;
+      try {
+        result = await client.chat.postMessage(postArgs);
+      } catch (error) {
+        if (isSlackMessageMissing(error)) {
+          await removeReply();
+          return "";
+        }
+        throw error;
+      }
+      if (result.ts) postedTimestamps.push(result.ts);
+      if (!(await target.isAvailable(true))) {
+        await removeReply();
+        return "";
+      }
       if (i === 0) firstTs = (result.ts as string) || "";
     }
 
@@ -1847,6 +1958,7 @@ class SlackProvider implements ChatOpsProvider {
           await this.sendReply({
             originalMessage: message,
             text: "No agents are available for you in Slack.\nContact your administrator to get access to an agent with Slack enabled.",
+            replyInThread: false,
           });
         } else {
           await this.sendAgentSelectionCard({
@@ -3520,6 +3632,9 @@ interface SlackEventPayload {
     user?: string;
     bot_id?: string;
     subtype?: string;
+    deleted_ts?: string;
+    previous_message?: { ts?: string; thread_ts?: string };
+    message?: { subtype?: string; ts?: string; deleted_ts?: string };
     text?: string;
     ts: string;
     thread_ts?: string;

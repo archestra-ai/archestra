@@ -14,7 +14,7 @@ import {
   getAzureOpenAiBearerTokenProvider,
   isAzureOpenAiEntraIdEnabled,
 } from "@/clients/azure-openai-credentials";
-import { azureAdapterFactory } from "./azure";
+import { azureAdapterFactory, defaultAzureReasoningEffort } from "./azure";
 
 type TestAzureClient = {
   openai: OpenAIProvider & {
@@ -225,5 +225,41 @@ describe("azureAdapterFactory", () => {
       ).choices[0].delta;
       expect(delta).toMatchObject({ reasoning_content: "Let me think..." });
     });
+  });
+});
+
+describe("defaultAzureReasoningEffort", () => {
+  const request = (model: string, extra: Record<string, unknown> = {}) =>
+    ({ model, messages: [], ...extra }) as unknown as Parameters<
+      typeof defaultAzureReasoningEffort
+    >[0];
+
+  test.each([
+    ["DeepSeek-R1", "medium"],
+    ["MAI-DS-R1", "medium"],
+    ["DeepSeek-V4.1-Flash", "low"],
+    ["deepseek-v4.1-flash-1017", "low"],
+  ])("defaults %s to %s", (model, effort) => {
+    expect(defaultAzureReasoningEffort(request(model))).toEqual({
+      reasoning_effort: effort,
+    });
+  });
+
+  test.each([
+    "DeepSeek-V4-Pro",
+    "deepseek-v3.2",
+    "my-deepseek-alias",
+    "gpt-4o",
+    "Phi-4-reasoning",
+  ])("leaves effort to Azure for %s", (model) => {
+    expect(defaultAzureReasoningEffort(request(model))).toEqual({});
+  });
+
+  test("never overrides an explicit value", () => {
+    expect(
+      defaultAzureReasoningEffort(
+        request("DeepSeek-V4.1-Flash", { reasoning_effort: "none" }),
+      ),
+    ).toEqual({});
   });
 });

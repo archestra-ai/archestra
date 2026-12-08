@@ -261,6 +261,7 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const { organizationId } = request;
       const outcome = await runBulk({
         ids: request.body.ids,
+        uuidIds: true,
         logLabel: "limits bulk delete",
         notFoundMessage: "Limit not found",
         unexpectedMessage: "Could not delete this limit",

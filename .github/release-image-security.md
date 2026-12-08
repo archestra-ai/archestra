@@ -80,6 +80,17 @@ entries, age and GitHub artifact checksums. Each image archive must also match
 its recorded payload checksum and build metadata. Synthetic and final commit IDs
 can differ; their trees and explicit build inputs must agree.
 
+The scan keeps each archive's bytes in the `archestra-ci-release-candidates`
+Google Cloud Storage bucket (`release-candidate-store.py`), named by its run,
+attempt, image, architecture and sha256, so the GCE runners upload them without
+internet egress. Its `build.json` stays a GitHub artifact of the scan run. Only
+the relay legs of `release-please.yml` on main and release branches can read
+the bucket, and merge-queue scans can only create objects in it. The relay
+checks each archive against the sha256 that the scan run's index and
+`build.json` record, so a bucket writer can make a release fail but cannot
+change what it ships. Scans from before the bucket keep the bytes in the
+artifact, and the relay accepts either form.
+
 The existing `archestra-ci` release App already has `actions: read`. This was
 confirmed using read-only installation metadata (App ID 1667068, matching the
 release PR author), not by changing the installation or requesting extra token

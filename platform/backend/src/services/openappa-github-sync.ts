@@ -4247,6 +4247,8 @@ type RepositoryProtection = {
     url: string | null;
     settingsUrl: string;
     installationUrl: string | null;
+    /** False when the App's installation does not include the repository. */
+    repositoryAccess: boolean;
     permissions: Array<{
       name: (typeof GITHUB_APP_PERMISSIONS)[number];
       granted: boolean;
@@ -4573,7 +4575,8 @@ type ConnectedSource = NonNullable<
  * Each permission this feature needs, tried as its own job token: GitHub
  * refuses a token for a permission the installation was not granted, so the
  * refusals are the list of what to add on the App and accept on the
- * installation. Undefined without an App.
+ * installation. An installation that does not include the repository
+ * refuses them all, and says so. Undefined without an App.
  */
 async function githubAppReadiness(
   source: ConnectedSource,
@@ -4582,15 +4585,16 @@ async function githubAppReadiness(
   if (!source.githubAppConfigId) return undefined;
   const profile = await githubAppProfile(source);
   if (!profile) return undefined;
+  let repositoryAccess = true;
   const permissions = await Promise.all(
     GITHUB_APP_PERMISSIONS.map(async (name) => {
       try {
         await resolveOpenAppaGithubAccess(source, { [name]: "write" }, options);
         return { name, granted: true };
       } catch (error) {
-        if (error instanceof MissingGithubPermission)
-          return { name, granted: false };
-        throw error;
+        if (!(error instanceof MissingGithubPermission)) throw error;
+        if (!error.repositoryAccess) repositoryAccess = false;
+        return { name, granted: false };
       }
     }),
   );
@@ -4599,6 +4603,7 @@ async function githubAppReadiness(
     url: profile.htmlUrl,
     settingsUrl: profile.settingsUrl,
     installationUrl: profile.installationUrl,
+    repositoryAccess,
     permissions,
   };
 }

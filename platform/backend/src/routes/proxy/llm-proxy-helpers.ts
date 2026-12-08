@@ -891,7 +891,10 @@ export function handleError(
   if (!reply.raw.headersSent) {
     const retryAfter = extractRetryAfterHeader(error);
     if (retryAfter !== undefined) {
-      reply.header("retry-after", retryAfter);
+      reply.header(
+        "retry-after",
+        isUpstreamOverload ? capOverloadRetryAfter(retryAfter) : retryAfter,
+      );
     }
     forwardUpstreamRateLimitHeaders(error, reply);
   }
@@ -1029,13 +1032,27 @@ interface UpstreamTransportFailure {
     | "upstream_connection_closed"
     | "upstream_unreachable"
     | "upstream_timeout"
-    | "upstream_overloaded";
+    | "upstream_overloaded"
+    | "upstream_invalid_response";
   message: string;
 }
 
 function classifyUpstreamTransportFailure(
   error: unknown,
 ): UpstreamTransportFailure | undefined {
+  // The provider answered, but its body was empty or cut off: a provider SDK
+  // reading it with Response.json() throws a bare SyntaxError. Not a fault
+  // of ours, and not retried here: the provider may already have done (and
+  // billed) the work.
+  if (isUnparseableUpstreamBody(error)) {
+    return {
+      status: 502,
+      type: "server_error",
+      code: "upstream_invalid_response",
+      message:
+        "The model provider returned an empty or incomplete response. Retry the request.",
+    };
+  }
   const status = classifyTransientUpstreamError(error);
   if (status === undefined || !(error instanceof Error)) return undefined;
   const causes = collectCauseMessages(error);
@@ -1076,6 +1093,18 @@ function classifyUpstreamTransportFailure(
     message:
       "Could not connect to the model provider. Check its credentials and network access, then retry.",
   };
+}
+
+/**
+ * A SyntaxError thrown while fetch's Response.json() parsed a body (undici's
+ * parseJSONFromBytes is on its stack), as opposed to a JSON.parse of our own.
+ */
+function isUnparseableUpstreamBody(error: unknown): boolean {
+  return (
+    error instanceof SyntaxError &&
+    typeof error.stack === "string" &&
+    error.stack.includes("parseJSONFromBytes")
+  );
 }
 
 /** Messages down the `cause` chain, innermost last, without the error's own. */
@@ -1289,6 +1318,24 @@ function forwardUpstreamRateLimitHeaders(
 }
 
 const RATE_LIMIT_HEADER_PREFIXES = ["anthropic-ratelimit-", "x-ratelimit-"];
+
+/**
+ * A provider overload's Retry-After relayed to the client is capped at this.
+ * OpenAI's `server_is_overloaded` asks for 300 s or more, and clients such as
+ * Codex honor it verbatim, parking an agent run for five minutes on one
+ * overloaded request. Overloads usually clear within seconds; a sooner retry
+ * either succeeds or fails cheaply and backs off again. Rate limits (429) keep
+ * the provider's value, because retrying them sooner only spends quota.
+ */
+const MAX_OVERLOAD_RETRY_AFTER_SECONDS = 10;
+
+/** Caps a valid Retry-After (seconds or HTTP date) for a provider overload. */
+function capOverloadRetryAfter(retryAfter: string): string {
+  const seconds = /^\d+$/.test(retryAfter)
+    ? Number(retryAfter)
+    : Math.max(0, Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000));
+  return String(Math.min(seconds, MAX_OVERLOAD_RETRY_AFTER_SECONDS));
+}
 
 /**
  * Read a valid Retry-After value from current or legacy SDK error headers.

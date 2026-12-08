@@ -30,10 +30,17 @@ vi.mock("@/config", async () =>
 
 import { shrinkImageToFit } from "@archestra/image-rs";
 import { eq } from "drizzle-orm";
+import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { ChatOpsChannelBindingModel, UserModel } from "@/models";
+import {
+  A2AContextModel,
+  A2ATaskModel,
+  AgentRunModel,
+  ChatOpsChannelBindingModel,
+  UserModel,
+} from "@/models";
 import { test as dbTest } from "@/test";
 import { chatOpsRunRegistry, wasRunSuperseded } from "./chatops-run-registry";
 import { CHATOPS_ATTACHMENT_LIMITS } from "./constants";
@@ -45,13 +52,19 @@ import SlackProvider, { plainSlackText } from "./slack-provider";
 
 const SIGNING_SECRET = "test-signing-secret";
 
-function createProvider(overrides?: { botUserId?: string }): SlackProvider {
-  const provider = new SlackProvider({
-    enabled: true,
-    botToken: "xoxb-test",
-    signingSecret: SIGNING_SECRET,
-    appId: "A12345",
-  });
+function createProvider(overrides?: {
+  botUserId?: string;
+  pinnedAgentId?: string;
+}): SlackProvider {
+  const provider = new SlackProvider(
+    {
+      enabled: true,
+      botToken: "xoxb-test",
+      signingSecret: SIGNING_SECRET,
+      appId: "A12345",
+    },
+    { pinnedAgentId: overrides?.pinnedAgentId },
+  );
   // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
   (provider as any).botUserId = overrides?.botUserId || "UBOT123";
   // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
@@ -1499,6 +1512,122 @@ describe("SlackProvider.parseWebhookNotification — thread mute controls", () =
     }
   });
 
+  dbTest.for([false, true])(
+    "a follow-up and foreground Stop leave a delegated runtime working without posting a cancellation (pinned: %s)",
+    async (pinned, { makeOrganization, makeUser, makeAgent }) => {
+      const organization = await makeOrganization();
+      const user = await makeUser();
+      const router = await makeAgent({ organizationId: organization.id });
+      const worker = await makeAgent({ organizationId: organization.id });
+      const provider = createProvider({
+        pinnedAgentId: pinned ? router.id : undefined,
+      });
+      const channelId = "C_RUNTIME_FOLLOWUP";
+      const threadId = "6666666666.000011";
+      const binding = await ChatOpsChannelBindingModel.create({
+        organizationId: organization.id,
+        provider: "slack",
+        channelId,
+        agentId: router.id,
+      });
+      const context = await A2AContextModel.create({
+        actorKind: "user",
+        actorId: user.id,
+      });
+      const task = await A2ATaskModel.create({
+        contextId: context.id,
+        agentId: worker.id,
+        state: "TASK_STATE_WORKING",
+      });
+      const target = {
+        type: "chatops" as const,
+        bindingId: binding.id,
+        threadId,
+        ...(pinned && { pinnedAgentId: router.id }),
+      };
+      await AgentRunModel.create({
+        organizationId: organization.id,
+        agentId: worker.id,
+        actorKind: "user",
+        actorId: user.id,
+        actorUserId: user.id,
+        taskId: task.id,
+        workloadName: `followup-${task.id}`,
+        backend: "kubernetes",
+        runtimeScope: "test",
+        completionTarget: target,
+      });
+      const postMessage = vi.fn().mockResolvedValue({ ok: true });
+      Object.assign(provider, {
+        client: {
+          apiCall: vi.fn().mockResolvedValue({}),
+          reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+          chat: { postMessage },
+        },
+      });
+      const thread = {
+        provider: "slack" as const,
+        channelId,
+        threadId,
+        scope: provider.stateScope,
+      };
+      const foreground = chatOpsRunRegistry.register(thread);
+      try {
+        const followup = await provider.parseWebhookNotification(
+          makeEventPayload(
+            {},
+            {
+              channel: channelId,
+              thread_ts: threadId,
+              text: "<@UBOT123> How is it going?",
+              ts: "6666666666.000012",
+            },
+          ),
+          {},
+        );
+        expect(followup?.text).toContain("How is it going?");
+        expect((await A2ATaskModel.findById(task.id))?.state).toBe(
+          "TASK_STATE_WORKING",
+        );
+        await provider.parseWebhookNotification(
+          stopPayload({ channel: channelId, thread_ts: threadId }),
+          {},
+        );
+        expect(foreground.signal.aborted).toBe(true);
+        expect((await A2ATaskModel.findById(task.id))?.state).toBe(
+          "TASK_STATE_WORKING",
+        );
+        await A2ATaskModel.updateState(task.id, "TASK_STATE_COMPLETED");
+        const { chatOpsManager } = await import("./chatops-manager");
+        vi.spyOn(chatOpsManager, "getChatOpsProvider").mockReturnValue(
+          provider,
+        );
+        const agentBots = (
+          chatOpsManager as unknown as {
+            slackAgentBots: Map<string, SlackProvider>;
+          }
+        ).slackAgentBots;
+        if (pinned) agentBots.set(router.id, provider);
+        try {
+          await watchTaskCompletion({
+            taskId: task.id,
+            target,
+            agentName: worker.name,
+          });
+        } finally {
+          if (pinned) agentBots.delete(router.id);
+        }
+        expect(postMessage).toHaveBeenCalledOnce();
+        expect(postMessage.mock.calls[0][0].text).toContain("Task finished.");
+        expect(JSON.stringify(postMessage.mock.calls)).not.toContain(
+          "Task was canceled",
+        );
+      } finally {
+        foreground.unregister();
+      }
+    },
+  );
+
   test("an app not yet on agent sessions falls back to assistant.threads.setStatus", async () => {
     const apiCall = vi.fn().mockRejectedValue(
       Object.assign(new Error("An API error occurred: not_agent_app"), {
@@ -1705,6 +1834,7 @@ describe("SlackProvider.sendReply", () => {
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
     (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
       chat: { postMessage },
     };
 
@@ -1753,7 +1883,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only Slack network boundary
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
     const url = "https://github.com/example/project/pull/42";
     const unchanged = `Inline ${url} stays inline.\n[PR](${url})\n<${url}>\n\`${url}\`\n\`\`\`sh\ncurl ${url}\n\`\`\``;
     await provider.sendReply({
@@ -1780,7 +1913,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -1842,7 +1978,10 @@ describe("SlackProvider.sendReply", () => {
     );
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
     const reply = (footer: string) =>
       provider.sendReply({
         originalMessage: {
@@ -1886,7 +2025,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -1939,7 +2081,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -1973,7 +2118,10 @@ describe("SlackProvider.sendReply", () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     await provider.sendReply({
       originalMessage: {
@@ -2013,7 +2161,10 @@ describe("SlackProvider.sendReply", () => {
       .mockResolvedValueOnce({ ts: "1000.000003" })
       .mockResolvedValueOnce({ ts: "1000.000004" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     // Mirrors the actual repro from prod logs: 1 H1 + 55 sections of
     // (H2 heading + 5-row table). Slack expands the markdown block into one
@@ -2093,7 +2244,7 @@ describe("SlackProvider.sendReply", () => {
     }
   });
 
-  test("follow-ups thread under the first message when the original wasn't a thread", async () => {
+  test("all chunks thread under the source when the thread id is missing", async () => {
     const provider = createProvider();
     const postMessage = vi
       .fn()
@@ -2101,7 +2252,10 @@ describe("SlackProvider.sendReply", () => {
       .mockResolvedValueOnce({ ts: "2000.000002" })
       .mockResolvedValueOnce({ ts: "2000.000003" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     const section = (n: number) =>
       `## Table ${n}\n| A | B |\n|---|---|\n| 1 | 2 |`;
@@ -2114,7 +2268,6 @@ describe("SlackProvider.sendReply", () => {
         messageId: "9999999999.000000",
         channelId: "C12345",
         workspaceId: "T12345",
-        // No threadId — first post lands top-level.
         senderId: "U_SENDER",
         senderName: "Test User",
         text: "long reply",
@@ -2129,17 +2282,18 @@ describe("SlackProvider.sendReply", () => {
     const firstArgs = postMessage.mock.calls[0][0];
     const secondArgs = postMessage.mock.calls[1][0];
 
-    // First post is top-level (no thread).
-    expect(firstArgs.thread_ts).toBeUndefined();
-    // Subsequent posts thread under the first message's ts.
-    expect(secondArgs.thread_ts).toBe("2000.000001");
+    expect(firstArgs.thread_ts).toBe("9999999999.000000");
+    expect(secondArgs.thread_ts).toBe("9999999999.000000");
   });
 
   test("truncates the text fallback for large replies to avoid msg_too_large", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "3333333333.000000" });
     // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+    (provider as any).client = {
+      reactions: { get: vi.fn().mockResolvedValue({ ok: true }) },
+      chat: { postMessage },
+    };
 
     // 8,000 chars in a single paragraph → one chunk (under the 12k block cap),
     // so the rendered markdown block carries the full text but the notification

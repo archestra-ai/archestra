@@ -465,6 +465,31 @@ describe("custom role routes", () => {
     expect(found.predefined).toBe(false);
   });
 
+  test("GET /api/roles shows custom roles to a caller who can read roles but not create them", async ({
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const listed = await makeCustomRole(organizationId, {
+      permission: { agent: ["read"] },
+    });
+    const reader = await makeUser();
+    const readerRole = await makeCustomRole(organizationId, {
+      permission: { ac: ["read"] },
+    });
+    await makeMember(reader.id, organizationId, { role: readerRole.role });
+    authenticatedUser = reader;
+
+    const response = await app.inject({ method: "GET", url: "/api/roles" });
+
+    expect(response.statusCode).toBe(200);
+    const roles = response.json().data as { id: string; predefined: boolean }[];
+    expect(roles.some((role) => role.predefined)).toBe(true);
+    expect(roles.map((role) => role.id)).toEqual(
+      expect.arrayContaining([listed.id, readerRole.id]),
+    );
+  });
+
   // === GET /api/roles/:roleId - Get by ID ===
 
   test("GET /api/roles/:roleId returns a predefined role by name", async () => {
@@ -595,6 +620,22 @@ describe("custom role routes", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain("already taken");
+  });
+
+  test("POST /api/roles rejects better-auth's legacy owner name, which means Admin to members who hold it", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/roles",
+      payload: {
+        name: "Owner",
+        permission: { agent: ["read"] },
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(400);
+    expect(
+      await OrganizationRoleModel.getByIdentifier("owner", organizationId),
+    ).toBeNull();
   });
 
   test("POST /api/roles rejects a reserved predefined name", async () => {

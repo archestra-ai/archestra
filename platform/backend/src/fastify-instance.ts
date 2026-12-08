@@ -39,7 +39,10 @@ export const createFastifyInstance = () => {
     logController: new LogController({ disableRequestLogging: true }),
     trustProxy: config.api.trustProxy,
     bodyLimit: config.api.bodyLimit,
-    rewriteUrl: rewriteConnectionProxySetupUrl,
+    rewriteUrl: (request) => {
+      if (request.url) request.url = toOriginForm(request.url);
+      return rewriteConnectionProxySetupUrl(request);
+    },
     // Held above the keep-alive timeout of any proxy or load balancer in front
     // of us, so the proxy never reuses a socket we are closing at that instant
     // (which reaches the client as an intermittent dropped request). See
@@ -129,6 +132,24 @@ export const createFastifyInstance = () => {
   registerLlmProxyDrain(fastify, config.shutdown.drainSeconds * 1000);
   return fastify;
 };
+
+/**
+ * An HTTP/1.1 server must accept a request target in absolute form
+ * (`GET http://host/path HTTP/1.1`), and it names the same resource as its
+ * path. The router matches it by path, but the provider passthrough proxies
+ * forward `request.url` as is, and their upstream refuses a full URL as
+ * "not a relative path", which answered 500. Every other rewrite here also
+ * compares path prefixes. Only the scheme and authority are dropped: the path
+ * keeps its exact bytes, so the proxies' traversal checks still see them.
+ */
+function toOriginForm(url: string): string {
+  const authority = ABSOLUTE_FORM_AUTHORITY.exec(url);
+  if (!authority) return url;
+  const rest = url.slice(authority[0].length);
+  return rest.startsWith("/") ? rest : `/${rest}`;
+}
+
+const ABSOLUTE_FORM_AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i;
 
 /** Type for the Fastify instance with Zod type provider. */
 export type FastifyInstanceWithZod = ReturnType<typeof createFastifyInstance>;

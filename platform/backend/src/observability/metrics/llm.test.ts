@@ -1,11 +1,14 @@
 import type { GoogleGenAI } from "@google/genai";
 import { vi } from "vitest";
+import logger from "@/logging";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { Agent } from "@/types";
 
 const histogramObserve = vi.fn();
 const counterInc = vi.fn();
 const registerRemoveSingleMetric = vi.fn();
+
+vi.mock("@/logging");
 
 vi.mock("prom-client", () => {
   return {
@@ -57,10 +60,11 @@ describe("getObservableFetch", () => {
       status: 200,
       headers: new Headers({ "content-type": "application/json" }),
       clone: () => ({
-        json: async () => ({
-          usage: { prompt_tokens: 100, completion_tokens: 50 },
-          model: "gpt-4",
-        }),
+        text: async () =>
+          JSON.stringify({
+            usage: { prompt_tokens: 100, completion_tokens: 50 },
+            model: "gpt-4",
+          }),
       }),
     } as Response;
 
@@ -72,6 +76,7 @@ describe("getObservableFetch", () => {
       method: "POST",
       body: JSON.stringify({ model: "gpt-4" }),
     });
+    expect(logger.error).not.toHaveBeenCalled();
 
     expect(histogramObserve).toHaveBeenCalledWith({
       labels: {
@@ -125,14 +130,15 @@ describe("getObservableFetch", () => {
       status: 200,
       headers: new Headers({ "content-type": "application/json" }),
       clone: () => ({
-        json: async () => ({
-          usage: {
-            prompt_tokens: 100,
-            completion_tokens: 50,
-            prompt_tokens_details: { cached_tokens: 30 },
-          },
-          model: "gpt-4",
-        }),
+        text: async () =>
+          JSON.stringify({
+            usage: {
+              prompt_tokens: 100,
+              completion_tokens: 50,
+              prompt_tokens_details: { cached_tokens: 30 },
+            },
+            model: "gpt-4",
+          }),
       }),
     } as Response;
 
@@ -186,16 +192,17 @@ describe("getObservableFetch", () => {
         status: 200,
         headers: new Headers({ "content-type": "application/json" }),
         clone: () => ({
-          json: async () => ({
-            usage: {
-              input_tokens: 4321,
-              input_tokens_details: { cached_tokens: 4000 },
-              output_tokens: 77,
-              output_tokens_details: { reasoning_tokens: 11 },
-              total_tokens: 4398,
-            },
-            model: "gpt-4o",
-          }),
+          text: async () =>
+            JSON.stringify({
+              usage: {
+                input_tokens: 4321,
+                input_tokens_details: { cached_tokens: 4000 },
+                output_tokens: 77,
+                output_tokens_details: { reasoning_tokens: 11 },
+                total_tokens: 4398,
+              },
+              model: "gpt-4o",
+            }),
         }),
       } as Response;
 
@@ -263,6 +270,74 @@ describe("getObservableFetch", () => {
       value: expect.any(Number),
       exemplarLabels: expect.any(Object),
     });
+  });
+
+  test.each([
+    { body: "", state: "empty" },
+    { body: " \n\t", state: "whitespace" },
+    { body: '{"content":"synthetic private text', state: "invalid_json" },
+    { body: "not JSON: synthetic private text 🧪", state: "invalid_json" },
+  ])("diagnoses $state upstream JSON without recording its content", async ({
+    body,
+    state,
+  }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(body, {
+          status: 201,
+          headers: {
+            "content-type": "application/json",
+            "x-private-header": "synthetic-private-header",
+          },
+        }),
+      ),
+    );
+
+    const response = await getObservableFetch(
+      "openrouter",
+      testAgent,
+      "api",
+    )("https://upstream.example.test/v1/chat/completions?private=value", {
+      method: "POST",
+      body: JSON.stringify({
+        model: "synthetic-model",
+        messages: ["synthetic-private-prompt"],
+      }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get("x-private-header")).toBe(
+      "synthetic-private-header",
+    );
+    expect(await response.text()).toBe(body);
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      {
+        provider: "openrouter",
+        statusCode: 201,
+        responseBodyBytes: Buffer.byteLength(body),
+        responseBodyState: state,
+      },
+      "Error parsing LLM response JSON for tokens",
+    );
+    expect(counterInc).not.toHaveBeenCalled();
+    expect(histogramObserve).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not misidentify valid JSON with unusable usage as malformed JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(null)));
+
+    const response = await getObservableFetch(
+      "openai",
+      testAgent,
+      "api",
+    )("https://upstream.example.test/v1/chat/completions", { method: "POST" });
+
+    expect(await response.json()).toBeNull();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      "Error extracting LLM response token usage",
+    );
+    expect(counterInc).not.toHaveBeenCalled();
   });
 
   test("records duration with 5xx status code", async () => {
@@ -349,9 +424,10 @@ describe("getObservableFetch", () => {
       status: 200,
       headers: new Headers({ "content-type": "application/json" }),
       clone: () => ({
-        json: async () => ({
-          usage: { input_tokens: 200, output_tokens: 75 },
-        }),
+        text: async () =>
+          JSON.stringify({
+            usage: { input_tokens: 200, output_tokens: 75 },
+          }),
       }),
     } as Response;
 
@@ -1328,3 +1404,10 @@ describe("reportLLMCacheCost", () => {
     });
   });
 });
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}

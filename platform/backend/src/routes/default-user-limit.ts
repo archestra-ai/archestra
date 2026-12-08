@@ -11,6 +11,7 @@ import {
   UpdateEnvironmentDefaultUserLimitSchema,
   UuidIdSchema,
 } from "@/types";
+import { isUniqueConstraintError } from "@/utils/db";
 
 /**
  * Per-environment default user limits. These specialize the org-wide default
@@ -68,32 +69,47 @@ const defaultUserLimitRoutes: FastifyPluginAsyncZod = async (fastify) => {
             body.environmentId,
           );
         if (existing) {
-          throw new ApiError(
-            409,
-            "A default user limit already exists for this environment",
-          );
+          throw new ApiError(409, ENVIRONMENT_DEFAULT_EXISTS);
         }
       } else {
         // Org-wide default: at most one per organization.
         const existingGlobal =
           await EnvironmentDefaultUserLimitModel.findGlobal(organizationId);
         if (existingGlobal) {
-          throw new ApiError(
-            409,
-            "An organization-wide default user limit already exists",
-          );
+          throw new ApiError(409, ORGANIZATION_DEFAULT_EXISTS);
         }
       }
 
-      return reply.send(
-        await EnvironmentDefaultUserLimitModel.create({
-          organizationId,
-          environmentId: body.environmentId ?? null,
-          limitValue: body.limitValue,
-          model: body.model ?? null,
-          cleanupInterval: body.cleanupInterval,
-        }),
-      );
+      try {
+        return reply.send(
+          await EnvironmentDefaultUserLimitModel.create({
+            organizationId,
+            environmentId: body.environmentId ?? null,
+            limitValue: body.limitValue,
+            model: body.model ?? null,
+            cleanupInterval: body.cleanupInterval,
+          }),
+        );
+      } catch (error) {
+        // Another request created the same default after the check above.
+        if (
+          isUniqueConstraintError(
+            error,
+            "environment_default_user_limits_environment_unique",
+          )
+        ) {
+          throw new ApiError(409, ENVIRONMENT_DEFAULT_EXISTS);
+        }
+        if (
+          isUniqueConstraintError(
+            error,
+            "environment_default_user_limits_org_global_unique",
+          )
+        ) {
+          throw new ApiError(409, ORGANIZATION_DEFAULT_EXISTS);
+        }
+        throw error;
+      }
     },
   );
 
@@ -158,3 +174,10 @@ const defaultUserLimitRoutes: FastifyPluginAsyncZod = async (fastify) => {
 };
 
 export default defaultUserLimitRoutes;
+
+// === Internal ===
+
+const ENVIRONMENT_DEFAULT_EXISTS =
+  "A default user limit already exists for this environment";
+const ORGANIZATION_DEFAULT_EXISTS =
+  "An organization-wide default user limit already exists";

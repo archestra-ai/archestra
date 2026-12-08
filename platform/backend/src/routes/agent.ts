@@ -75,6 +75,7 @@ import {
   agentPairToCheck,
   assertAgentRuntimeModelCompatibility,
   assertCanBindRuntimeCredentials,
+  assertCanEmailOrganizationCredentials,
   canStoreAgentModelSelection,
   requireAgentRuntimePermission,
 } from "@/services/agent-runtime/agent-config-validation";
@@ -824,6 +825,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         previous: null,
         next: body.runtime,
       });
+      await assertCanEmailOrganizationCredentials({
+        organizationId,
+        userId: user.id,
+        previous: null,
+        change: body,
+      });
 
       // Validate knowledgeBaseIds if provided
       if (body.knowledgeBaseIds && body.knowledgeBaseIds.length > 0) {
@@ -1342,6 +1349,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         previous: null,
         next: sourceAgent.runtime,
+      });
+      await assertCanEmailOrganizationCredentials({
+        organizationId,
+        userId: user.id,
+        previous: null,
+        change: sourceAgent,
       });
 
       // Delegate cloning logic to the model
@@ -2253,6 +2266,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         previous: existingAgent.runtime,
         next: body.runtime,
       });
+      await assertCanEmailOrganizationCredentials({
+        organizationId,
+        userId: user.id,
+        previous: existingAgent,
+        change: body,
+      });
 
       // Who can reach the agent is not editable here: access lives in the
       // agent's permission policy, which the permissions API writes on its own.
@@ -2448,6 +2467,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const outcome = await runBulk({
         ids: body.ids,
+        uuidIds: true,
         logLabel: "agents bulk delete",
         notFoundMessage: "Agent not found",
         unexpectedMessage: "Could not delete this agent",

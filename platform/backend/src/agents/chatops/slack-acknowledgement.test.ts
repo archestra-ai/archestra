@@ -6,6 +6,9 @@ import SlackProvider from "./slack-provider";
 
 // biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer(
+  http.post("https://slack.com/api/reactions.get", () =>
+    HttpResponse.json({ ok: true, message: { ts: "1700000000.000100" } }),
+  ),
   http.post("https://slack.com/api/auth.test", () =>
     HttpResponse.json({ ok: true, team_id: "T_TEST" }),
   ),

@@ -42,6 +42,7 @@ import {
   AgentTeamModel,
   ChatOpsChannelBindingModel,
   ChatOpsConfigModel,
+  ChatOpsProcessedMessageModel,
   ChatOpsThreadContextModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
@@ -49,6 +50,7 @@ import {
 } from "@/models";
 import { RouteCategory } from "@/observability/tracing";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
+import { taskQueueService } from "@/task-queue";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import type {
@@ -846,15 +848,18 @@ describe("ChatOpsManager security validation", () => {
       },
     });
 
-    async function setupBoundAgent(fx: {
-      makeUser: (overrides?: { email: string }) => Promise<{ id: string }>;
-      makeOrganization: () => Promise<{ id: string }>;
-      makeTeam: (orgId: string, userId: string) => Promise<{ id: string }>;
-      makeTeamMember: (teamId: string, userId: string) => Promise<unknown>;
-      makeInternalAgent: (overrides: {
-        organizationId: string;
-      }) => Promise<{ id: string; name: string }>;
-    }) {
+    async function setupBoundAgent(
+      fx: {
+        makeUser: (overrides?: { email: string }) => Promise<{ id: string }>;
+        makeOrganization: () => Promise<{ id: string }>;
+        makeTeam: (orgId: string, userId: string) => Promise<{ id: string }>;
+        makeTeamMember: (teamId: string, userId: string) => Promise<unknown>;
+        makeInternalAgent: (overrides: {
+          organizationId: string;
+        }) => Promise<{ id: string; name: string }>;
+      },
+      providerId: "ms-teams" | "slack" = "ms-teams",
+    ) {
       const user = await fx.makeUser({ email: "retry@example.com" });
       const org = await fx.makeOrganization();
       const team = await fx.makeTeam(org.id, user.id);
@@ -865,17 +870,20 @@ describe("ChatOpsManager security validation", () => {
       await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
       await ChatOpsChannelBindingModel.create({
         organizationId: org.id,
-        provider: "ms-teams",
+        provider: providerId,
         channelId: "test-channel-id",
         workspaceId: "test-workspace-id",
         agentId: agent.id,
       });
 
       const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
-      const mockProvider = createMockProvider({
-        getUserEmail: async () => "retry@example.com",
-        sendReply: sendReplySpy,
-      });
+      const mockProvider: ChatOpsProvider = {
+        ...createMockProvider({
+          getUserEmail: async () => "retry@example.com",
+          sendReply: sendReplySpy,
+        }),
+        providerId,
+      };
       return {
         manager: makeManagerWith(mockProvider),
         mockProvider,
@@ -950,6 +958,192 @@ describe("ChatOpsManager security validation", () => {
           text: expect.stringContaining("Sorry, I encountered an error"),
         }),
       );
+    });
+
+    test.for([
+      ["a transient provider failure", () => transientProviderError()],
+      [
+        "an unreachable MCP Gateway",
+        () =>
+          new Error("MCP tools unavailable: could not connect to MCP Gateway"),
+      ],
+    ] as const)("asks to resend, without retrying, when the pod shuts down mid-turn (%s)", async ([
+      ,
+      failure,
+    ], {
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider, sendReplySpy } = await setupBoundAgent({
+        makeUser,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      });
+      // The pod receives SIGTERM while the turn runs; once its drain window
+      // ends, its own loopback calls are refused and the turn fails.
+      const executeSpy = vi
+        .spyOn(a2aExecutor, "executeA2AMessage")
+        .mockImplementation(async () => {
+          await manager.beginShutdown();
+          throw failure();
+        });
+
+      const result = await manager.processMessage({
+        message: createMockMessage(),
+        provider: mockProvider,
+      });
+
+      expect(result.success).toBe(false);
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "I was restarted before I could finish replying. Please send your message again.",
+        }),
+      );
+      expect(sendReplySpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining("Sorry, I encountered an error"),
+        }),
+      );
+    });
+
+    test("hands a Slack turn cut short by shutdown to another replica instead of asking to resend", async ({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider, sendReplySpy } = await setupBoundAgent(
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+        "slack",
+      );
+      const enqueueSpy = vi
+        .spyOn(taskQueueService, "enqueue")
+        .mockClear()
+        .mockResolvedValue("replay-task-id");
+      // The turn starts a tool, then the pod is told to stop and the turn's
+      // loopback calls are refused once the drain window ends.
+      vi.spyOn(a2aExecutor, "executeA2AMessage").mockImplementation(
+        async (params) => {
+          await params.onUiMessageChunk?.({
+            type: "tool-input-available",
+            toolCallId: "call-1",
+            toolName: "github__create_pull_request",
+            input: {},
+          });
+          await manager.beginShutdown();
+          throw transientProviderError();
+        },
+      );
+
+      const result = await manager.processMessage({
+        message: createMockMessage({ messageId: "1796310100.605629" }),
+        provider: mockProvider,
+      });
+
+      expect(result.success).toBe(false);
+      expect(enqueueSpy).toHaveBeenCalledTimes(1);
+      const [{ taskType, payload }] = enqueueSpy.mock.calls[0];
+      expect(taskType).toBe("chatops_message_replay");
+      expect(payload).toMatchObject({
+        message: { messageId: "1796310100.605629", text: "Hello agent" },
+        replay: { attempt: 1, toolNames: ["github__create_pull_request"] },
+      });
+      expect(sendReplySpy).not.toHaveBeenCalled();
+      enqueueSpy.mockRestore();
+    });
+
+    test("asks to resend once a message was replayed as often as allowed", async ({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider, sendReplySpy } = await setupBoundAgent(
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+        "slack",
+      );
+      const enqueueSpy = vi
+        .spyOn(taskQueueService, "enqueue")
+        .mockClear()
+        .mockResolvedValue("replay-task-id");
+      vi.spyOn(a2aExecutor, "executeA2AMessage").mockImplementation(
+        async () => {
+          await manager.beginShutdown();
+          throw transientProviderError();
+        },
+      );
+
+      await manager.processMessage({
+        message: createMockMessage({ messageId: "1796310100.605630" }),
+        provider: mockProvider,
+        replay: { attempt: 2, toolNames: [] },
+      });
+
+      expect(enqueueSpy).not.toHaveBeenCalled();
+      expect(sendReplySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "I was restarted before I could finish replying. Please send your message again.",
+        }),
+      );
+      enqueueSpy.mockRestore();
+    });
+
+    test("a replay answers its already claimed message and is told what the cut-off attempt started", async ({
+      makeUser,
+      makeOrganization,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const { manager, mockProvider } = await setupBoundAgent(
+        {
+          makeUser,
+          makeOrganization,
+          makeTeam,
+          makeTeamMember,
+          makeInternalAgent,
+        },
+        "slack",
+      );
+      const message = createMockMessage({ messageId: "1796310100.605631" });
+      // The pod that was shut down claimed the message when it arrived.
+      await ChatOpsProcessedMessageModel.tryMarkAsProcessed(message.messageId);
+      const executeSpy = vi
+        .spyOn(a2aExecutor, "executeA2AMessage")
+        .mockResolvedValue(successfulExecution());
+
+      const result = await manager.processMessage({
+        message,
+        provider: mockProvider,
+        replay: { attempt: 1, toolNames: ["github__create_pull_request"] },
+      });
+
+      expect(result.success).toBe(true);
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      const sent = executeSpy.mock.calls[0][0].message;
+      expect(sent).toContain("Hello agent");
+      expect(sent).toContain("cut short by a platform restart");
+      expect(sent).toContain("github__create_pull_request");
     });
 
     test("does not retry a non-retryable provider failure", async ({

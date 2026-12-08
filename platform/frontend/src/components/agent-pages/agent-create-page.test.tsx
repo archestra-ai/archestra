@@ -308,7 +308,7 @@ describe("AgentCreatePage", () => {
 
     expect(formProps).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        onChangeRuntimeTemplate: expect.any(Function),
+        runtimeSelectedFromCatalog: true,
         initialValues: expect.objectContaining({
           name: "Codex",
           icon: "/model-logos/openai.svg",
@@ -338,7 +338,7 @@ describe("AgentCreatePage", () => {
 
     expect(formProps).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        onChangeRuntimeTemplate: expect.any(Function),
+        runtimeSelectedFromCatalog: true,
         initialValues: {
           runtime: expect.objectContaining({ image: "", command: null }),
         },

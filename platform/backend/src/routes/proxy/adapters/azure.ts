@@ -26,7 +26,6 @@ import {
   buildAzureDeploymentBaseUrl,
   buildAzureFoundryAnthropicBaseUrl,
   isAzureOpenAiFirstPartyModelName,
-  isAzureThinkingModelName,
   normalizeAzureApiKey,
   shouldUseAzureOpenAiApiVersion,
 } from "@/clients/azure-url";
@@ -384,30 +383,30 @@ export const azureAdapterFactory: LLMProvider<
 };
 
 /**
- * Reasoning models on Foundry only split their thinking into
- * `reasoning_content` when the request asks for it; with no `reasoning_effort`
- * they narrate it inline in `content`, where nothing can tell thinking from
- * answer. Default the parameter for deployments known to accept it, and never
- * override a value the caller set — an explicit `"none"` must keep meaning
- * "no thinking".
+ * Some Foundry models only separate thinking into `reasoning_content` when
+ * effort is present. Only deployments named after a model with a known
+ * default opt in; every other deployment delegates to Azure rather than
+ * guessing a value it may reject (DeepSeek V4.1 Flash rejects `medium`).
+ * Never override a value the caller set — an explicit `"none"` must keep
+ * meaning "no thinking".
  */
-function defaultAzureReasoningEffort(request: AzureRequest): {
+const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffort>([
+  ["deepseek-r1", "medium"],
+  ["mai-ds-r1", "medium"],
+  ["deepseek-v4.1-flash", "low"],
+  ["deepseek-v4.1-flash-1017", "low"],
+]);
+
+export function defaultAzureReasoningEffort(request: AzureRequest): {
   reasoning_effort?: ReasoningEffort;
 } {
   const existing = (request as { reasoning_effort?: unknown }).reasoning_effort;
-  if (existing !== undefined) {
+  if (existing !== undefined || typeof request.model !== "string") {
     return {};
   }
-
-  const model = typeof request.model === "string" ? request.model : "";
-  if (!isAzureThinkingModelName(model)) {
-    return {};
-  }
-
-  return { reasoning_effort: DEFAULT_AZURE_REASONING_EFFORT };
+  const effort = AZURE_CHAT_REASONING_DEFAULTS.get(request.model.toLowerCase());
+  return effort ? { reasoning_effort: effort } : {};
 }
-
-const DEFAULT_AZURE_REASONING_EFFORT: ReasoningEffort = "medium";
 
 /**
  * Azure's OpenAI reasoning deployments reject `max_tokens` ("Use

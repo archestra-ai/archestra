@@ -124,6 +124,77 @@ it("loads the pinned agents and the list on the client, without an empty state w
   expect(requests.sort()).toEqual(["pinned=false", "pinned=true"]);
 });
 
+it.each([
+  {
+    case: "only pinned agents",
+    pinned: ["Pinned helper"],
+    listed: [],
+    expected: { allAgents: false, shown: ["Pinned helper"] },
+  },
+  {
+    case: "pinned and other agents",
+    pinned: ["Pinned helper"],
+    listed: ["Listed agent"],
+    expected: { allAgents: true, shown: ["Pinned helper", "Listed agent"] },
+  },
+  {
+    case: "no agents at all",
+    pinned: [],
+    listed: [],
+    expected: { allAgents: true, shown: ["No agents found"] },
+  },
+])("shows the All agents section for $case only when it has something to say", async ({
+  pinned,
+  listed,
+  expected,
+}) => {
+  serveCatalog({ pinned, listed });
+
+  renderPage({ defaultAgentId: null, personalChatAgentId: null });
+
+  for (const text of expected.shown) {
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  }
+  await waitFor(() =>
+    expect(
+      screen.queryAllByRole("heading", { name: "All agents" }),
+    ).toHaveLength(expected.allAgents ? 1 : 0),
+  );
+  expect(screen.queryByText("No other agents yet")).not.toBeInTheDocument();
+});
+
+it.each([
+  {
+    case: "matches pinned agents alone",
+    pinned: ["Pinned helper"],
+    expected: { allAgents: false, shown: "Pinned helper" },
+  },
+  {
+    case: "matches no agent",
+    pinned: [],
+    expected: { allAgents: true, shown: "No agents match your filters" },
+  },
+])("shows the All agents section when a search $case only when it has something to say", async ({
+  pinned,
+  expected,
+}) => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams("name=helper") as unknown as ReturnType<
+      typeof useSearchParams
+    >,
+  );
+  serveCatalog({ pinned, listed: [] });
+
+  renderPage({ defaultAgentId: null, personalChatAgentId: null });
+
+  expect(await screen.findByText(expected.shown)).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      screen.queryAllByRole("heading", { name: "All agents" }),
+    ).toHaveLength(expected.allAgents ? 1 : 0),
+  );
+});
+
 it("requests the list once, leaving out the viewer's automatic pins that load after it mounts", async () => {
   const listRequests: URLSearchParams[] = [];
   server.use(
@@ -323,3 +394,26 @@ it("commits the header and the table's placeholder before rows already in the ca
   expect(removedPlaceholder).toBe(true);
   expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
 });
+
+function serveCatalog({
+  pinned,
+  listed,
+}: {
+  pinned: string[];
+  listed: string[];
+}) {
+  const agents = (names: string[], prefix: string) =>
+    names.map((name, index) => makeAgent({ id: `${prefix}-${index}`, name }));
+  server.use(
+    http.get(`${origin}/api/agent-catalog`, ({ request }) =>
+      HttpResponse.json(
+        makeAgentCatalog({
+          agents:
+            new URL(request.url).searchParams.get("pinned") === "true"
+              ? agents(pinned, "pinned")
+              : agents(listed, "listed"),
+        }),
+      ),
+    ),
+  );
+}

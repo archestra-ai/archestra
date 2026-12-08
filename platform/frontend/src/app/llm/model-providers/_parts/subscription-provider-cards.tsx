@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils/tailwind";
 import type { SubscriptionOffer } from "./subscription-offers";
 
 /**
@@ -112,10 +113,19 @@ export type SubscriptionCardStatus =
   | "error";
 
 /**
+ * How a subscription card is laid out: the whole card, or embedded in a
+ * surface that names the subscription and says what it is for itself (the
+ * Connect page's card). Embedded, it leaves out its frame, name and
+ * description, and keeps its notice, status and actions.
+ */
+export type SubscriptionCardVariant = "card" | "embedded";
+
+/**
  * One subscription card, personal or organization: brand and name, what the
  * subscription is, its status, and the actions that apply to it.
  */
 export function SubscriptionCard({
+  variant = "card",
   testId,
   kind,
   provider,
@@ -131,6 +141,7 @@ export function SubscriptionCard({
   manage,
   disconnect,
 }: {
+  variant?: SubscriptionCardVariant;
   testId?: string;
   kind?: SubscriptionOffer["kind"] | null;
   provider: SupportedProvider;
@@ -163,6 +174,98 @@ export function SubscriptionCard({
     blockedReason: string | null;
   };
 }) {
+  const row = (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2",
+        variant === "card" && "mt-auto pt-1",
+      )}
+    >
+      {isLoading ? (
+        <Skeleton className="h-4 w-24" />
+      ) : status === "error" ? (
+        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
+          <span>Could not check connection</span>
+        </span>
+      ) : status !== "not-connected" ? (
+        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          {status === "reconnect" ? (
+            <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-green-500" />
+          )}
+          <span>
+            {status === "reconnect" ? "Reconnect required" : "Connected"}
+          </span>
+        </span>
+      ) : (
+        <span className="text-sm text-muted-foreground">Not connected</span>
+      )}
+      {isLoading ? (
+        <Skeleton className="h-8 w-20" />
+      ) : status === "error" ? (
+        onRetry ? (
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <span>Retry</span>
+          </Button>
+        ) : null
+      ) : status !== "not-connected" ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {/* Icon-only: the card is narrow enough at four across that a
+                second worded button would be clipped. Before the worded
+                button, which keeps the card's right edge, where Connect sits. */}
+          {disconnect && (
+            <PermissionButton
+              permissions={disconnect.permissions}
+              permissionScope={disconnect.permissionScope}
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Disconnect"
+              className="text-destructive hover:text-destructive"
+              disabled={disconnect.blockedReason !== null}
+              tooltip={disconnect.blockedReason ?? "Disconnect"}
+              onClick={disconnect.onClick}
+            >
+              <Unplug className="h-4 w-4" />
+            </PermissionButton>
+          )}
+          {status === "reconnect" || !manage ? (
+            onConnect ? (
+              <Button variant="outline" size="sm" onClick={onConnect}>
+                <span>Reconnect</span>
+              </Button>
+            ) : null
+          ) : (
+            <PermissionButton
+              permissions={
+                manage.permissions ?? { llmProviderApiKey: ["update"] }
+              }
+              permissionScope={manage.permissionScope}
+              variant="outline"
+              size="sm"
+              onClick={manage.onClick}
+            >
+              <span>Manage</span>
+            </PermissionButton>
+          )}
+        </div>
+      ) : connectAction ? (
+        <div className="basis-full">{connectAction}</div>
+      ) : onConnect ? (
+        <ConnectButton onClick={onConnect} permissions={connectPermissions} />
+      ) : null}
+    </div>
+  );
+  if (variant === "embedded") {
+    return (
+      <div className="grid gap-3" data-testid={testId}>
+        {notice}
+        {row}
+      </div>
+    );
+  }
+
   return (
     <Card className="gap-3 px-4 py-4" data-testid={testId}>
       <div className="flex min-w-0 items-center gap-2">
@@ -175,82 +278,7 @@ export function SubscriptionCard({
         <p className="text-sm text-muted-foreground">{description}</p>
       )}
       {notice}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-        {isLoading ? (
-          <Skeleton className="h-4 w-24" />
-        ) : status === "error" ? (
-          <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-            <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
-            <span>Could not check connection</span>
-          </span>
-        ) : status !== "not-connected" ? (
-          <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-            {status === "reconnect" ? (
-              <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-green-500" />
-            )}
-            <span>
-              {status === "reconnect" ? "Reconnect required" : "Connected"}
-            </span>
-          </span>
-        ) : (
-          <span className="text-sm text-muted-foreground">Not connected</span>
-        )}
-        {isLoading ? (
-          <Skeleton className="h-8 w-20" />
-        ) : status === "error" ? (
-          onRetry ? (
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              <span>Retry</span>
-            </Button>
-          ) : null
-        ) : status !== "not-connected" ? (
-          <div className="flex shrink-0 items-center gap-1">
-            {/* Icon-only: the card is narrow enough at four across that a
-                second worded button would be clipped. Before the worded
-                button, which keeps the card's right edge, where Connect sits. */}
-            {disconnect && (
-              <PermissionButton
-                permissions={disconnect.permissions}
-                permissionScope={disconnect.permissionScope}
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Disconnect"
-                className="text-destructive hover:text-destructive"
-                disabled={disconnect.blockedReason !== null}
-                tooltip={disconnect.blockedReason ?? "Disconnect"}
-                onClick={disconnect.onClick}
-              >
-                <Unplug className="h-4 w-4" />
-              </PermissionButton>
-            )}
-            {status === "reconnect" || !manage ? (
-              onConnect ? (
-                <Button variant="outline" size="sm" onClick={onConnect}>
-                  <span>Reconnect</span>
-                </Button>
-              ) : null
-            ) : (
-              <PermissionButton
-                permissions={
-                  manage.permissions ?? { llmProviderApiKey: ["update"] }
-                }
-                permissionScope={manage.permissionScope}
-                variant="outline"
-                size="sm"
-                onClick={manage.onClick}
-              >
-                <span>Manage</span>
-              </PermissionButton>
-            )}
-          </div>
-        ) : connectAction ? (
-          <div className="basis-full">{connectAction}</div>
-        ) : onConnect ? (
-          <ConnectButton onClick={onConnect} permissions={connectPermissions} />
-        ) : null}
-      </div>
+      {row}
     </Card>
   );
 }
@@ -278,7 +306,12 @@ function ConnectButton({
   );
 }
 
-function PersonalSubscriptionCard({
+/**
+ * A person's own subscription other than Claude's. The Connect page shows the
+ * same card for the agent being connected.
+ */
+export function PersonalSubscriptionCard({
+  variant,
   offer,
   isLoading,
   currentUserId,
@@ -287,6 +320,7 @@ function PersonalSubscriptionCard({
   onDisconnect,
   disconnectBlockedReason,
 }: {
+  variant?: SubscriptionCardVariant;
   offer: SubscriptionOffer;
   isLoading: boolean;
   currentUserId: string | null | undefined;
@@ -309,6 +343,7 @@ function PersonalSubscriptionCard({
 
   return (
     <SubscriptionCard
+      variant={variant}
       testId={`${E2eTestId.SubscriptionProviderCard}-${offer.kind}`}
       kind={offer.kind}
       provider={offer.provider}

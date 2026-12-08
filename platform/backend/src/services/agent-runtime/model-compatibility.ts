@@ -51,6 +51,7 @@ import {
   chooseModelMessage,
   claudeAccountNamedByRuntime,
   findOwnSubscriptionKey,
+  hasOwnSubscription,
   loadPersonAccountChoice,
   ownAccountInputs,
   resolveCompanyOption,
@@ -537,9 +538,17 @@ async function resolveAccount(
 
   // A model nobody set runs only where it fully fits the runtime: one built
   // for a provider family runs a default of that family alone. One that
-  // does not fit counts as none, as one the runtime cannot run does.
+  // does not fit counts as none, as one the runtime cannot run does. An
+  // agent saved before people could choose keeps a connection it stores
+  // without a model: where the default is of that connection's provider,
+  // someone chose the provider, and it keeps the rules a set connection keeps.
+  const storedConnection =
+    asSaved && modelNobodySet && params.own.llmApiKeyId
+      ? await LlmProviderApiKeyModel.findById(params.own.llmApiKeyId)
+      : null;
   const defaultFits =
     !modelNobodySet ||
+    storedConnection?.provider === llm.selectedProvider ||
     getAgentRuntimeDefaultModelFit({
       inferenceProtocol: runtime.inferenceProtocol,
       runtimeCommand: runtime.command,
@@ -1131,7 +1140,7 @@ async function companyAccountPastUnconnectedSubscription(params: {
   const connected =
     subscription === "claude"
       ? await claudeCodeAccountManager.hasAccount(owner)
-      : !!(await findOwnSubscriptionKey({ ...owner, kind: subscription }));
+      : await hasOwnSubscription({ ...owner, kind: subscription });
   if (connected) return null;
   const company = await resolveAccount({
     ...resolving,

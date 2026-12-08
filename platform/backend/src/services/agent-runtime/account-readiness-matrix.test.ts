@@ -1,5 +1,5 @@
 import type { SupportedProvider } from "@archestra/shared";
-import { OrganizationModel } from "@/models";
+import { OrganizationModel, SecretModel } from "@/models";
 import { makeKeyWithModel } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
 import { encodeGithubAppReference } from "@/services/github-app-copilot-token";
 import { afterEach, beforeEach, describe, expect, test, vi } from "@/test";
@@ -9,6 +9,7 @@ import {
   type ResolvedAgentRuntime,
 } from "@/types";
 import { kubernetesAgentRuntimeBackendDriver } from "./backends/kubernetes";
+import { getResolvedAgentRuntimeModelCompatibility } from "./model-compatibility";
 import { canLaunchAgentRuntimeModel } from "./preflight";
 
 /**
@@ -159,6 +160,122 @@ describe("the readiness of an Agent Runtime agent follows one rule on every runt
       ).resolves.toBe(false);
     },
   );
+
+  // Someone chose the connection, so a default of its provider keeps the
+  // rules a set connection keeps, also on an agent saved before people could
+  // choose its account. With no connection, the default must fit. Grok Build
+  // runs other providers' models where they are set, so only the fit tells
+  // these apart.
+  test.for(RUNTIMES.filter(({ name }) => name === "Grok Build"))(
+    "$name runs the default of a connection set without a model, however long ago it was saved",
+    async (
+      runtimeCase,
+      { makeAgent, makeAdmin, makeMember, makeOrganization },
+    ) => {
+      const organization = await makeOrganization();
+      const person = await makeAdmin();
+      await makeMember(person.id, organization.id, { role: "admin" });
+      const unfitDefault = await makeKeyWithModel({
+        organizationId: organization.id,
+        ...runtimeCase.unfit,
+      });
+      await OrganizationModel.patch(organization.id, {
+        defaultModelId: unfitDefault.model.id,
+        defaultLlmApiKeyId: unfitDefault.key.id,
+      });
+      const chosen = await makeKeyWithModel({
+        organizationId: organization.id,
+        ...runtimeCase.unfit,
+      });
+      const connectionSet = await makeAgent({
+        organizationId: organization.id,
+        authorId: person.id,
+        agentType: "agent",
+        llmApiKeyId: chosen.key.id,
+        modelId: null,
+      });
+      const nothingSet = await makeAgent({
+        organizationId: organization.id,
+        authorId: person.id,
+        agentType: "agent",
+        llmApiKeyId: null,
+        modelId: null,
+      });
+
+      const locks: AccountLock[] = [OWN_ACCOUNT_ONLY, null];
+      for (const lock of locks) {
+        await expect(
+          ready({ runtimeCase, agent: connectionSet, person, lock }),
+        ).resolves.toBe(true);
+        await expect(
+          ready({ runtimeCase, agent: nothingSet, person, lock }),
+        ).resolves.toBe(false);
+      }
+    },
+  );
+
+  // Only a subscription the person never connected moves their runs to the
+  // company's account. One they connected stays theirs while it needs
+  // connecting again, as when its stored credential cannot be read.
+  test("a ChatGPT subscription the person connected keeps a Codex agent on it, also while it cannot be read", async ({
+    makeAgent,
+    makeAdmin,
+    makeMember,
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    const person = await makeAdmin();
+    await makeMember(person.id, organization.id, { role: "admin" });
+    const company = await makeKeyWithModel({
+      organizationId: organization.id,
+      ...GPT,
+    });
+    await OrganizationModel.patch(organization.id, {
+      defaultModelId: company.model.id,
+      defaultLlmApiKeyId: company.key.id,
+    });
+    const agent = await makeAgent({
+      organizationId: organization.id,
+      authorId: person.id,
+      agentType: "agent",
+      llmApiKeyId: null,
+      modelId: null,
+    });
+    const account = async () =>
+      (
+        await getResolvedAgentRuntimeModelCompatibility({
+          runtime: {
+            command: ["archestra-codex"],
+            inferenceProtocol: "openai_responses",
+            image: "agent-image:dev",
+            accountLock: null,
+          },
+          agent,
+          agentId: agent.id,
+          organizationId: organization.id,
+          userId: person.id,
+        })
+      ).account;
+
+    expect(await account()).toMatchObject({
+      subscriptionKind: null,
+      keyId: company.key.id,
+    });
+
+    const subscription = await makeKeyWithModel({
+      organizationId: organization.id,
+      ...GPT,
+      userId: person.id,
+      apiKeyValue: "chatgpt-oauth:example-subscription",
+    });
+    const { secretId } = subscription.key;
+    if (!secretId) throw new Error("the subscription stores no secret");
+    await SecretModel.update(secretId, { secret: {} });
+
+    const onSubscription = await account();
+    expect(onSubscription).toMatchObject({ subscriptionKind: "chatgpt" });
+    expect(onSubscription).not.toHaveProperty("keyId");
+  });
 });
 
 // === Internal helpers ===

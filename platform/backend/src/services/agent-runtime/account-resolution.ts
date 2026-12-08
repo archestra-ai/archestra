@@ -907,6 +907,22 @@ export async function findOwnSubscriptionKey(params: {
   return apiKey ? { apiKey, apiKeyValue: null } : null;
 }
 
+/**
+ * Whether the person connected the subscription, also while it needs
+ * connecting again: a marked subscription whose stored credential cannot be
+ * read now is still theirs.
+ */
+export async function hasOwnSubscription(params: {
+  organizationId: string;
+  userId: string;
+  kind: SubscriptionCredentialKind;
+}): Promise<boolean> {
+  if (SUBSCRIPTION_CREDENTIALS[params.kind].marker !== null) {
+    return LlmProviderApiKeyModel.hasPersonalSubscriptionKey(params);
+  }
+  return !!(await findOwnSubscriptionKey(params));
+}
+
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

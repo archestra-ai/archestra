@@ -10,6 +10,7 @@ import {
   beforeAll,
   beforeEach,
   expect,
+  type Mock,
   test,
   vi,
 } from "vitest";
@@ -45,6 +46,8 @@ let clientAction: "bypass" | "block";
 let revision: number;
 let updates: Update[];
 let warnings: string[];
+let holds: Hold[];
+let clients: QueryClient[];
 function deployment() {
   return {
     mode,
@@ -65,6 +68,25 @@ function deployment() {
     reviewSummaryLlmApiKeyId: null,
   };
 }
+const respondDeployment = () => HttpResponse.json(deployment());
+async function respondSave({ request }: { request: Request }) {
+  const update = (await request.json()) as Update;
+  updates.push(update);
+  mode = update.mode ?? mode;
+  personApproval = update.personApproval ?? personApproval;
+  enforcedMarks = update.enforcedMarks ?? enforcedMarks;
+  clientAction = update.unsupportedClientAction ?? clientAction;
+  return HttpResponse.json({ ...deployment(), warnings });
+}
+const respondPolicy = () =>
+  HttpResponse.json({
+    organizationId: "org",
+    revision,
+    content: "",
+    contentHash: "hash",
+    updatedBy: null,
+    updatedAt: null,
+  });
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
   // The Guardrails status is read only while OpenAPPA is on.
@@ -89,34 +111,29 @@ beforeEach(() => {
   revision = 1;
   updates = [];
   warnings = [];
+  holds = [];
+  clients = [];
   server.use(
-    http.get(`${api}/guardrails-deployment`, () =>
-      HttpResponse.json(deployment()),
-    ),
-    http.put(`${api}/guardrails-deployment`, async ({ request }) => {
-      const update = (await request.json()) as Update;
-      updates.push(update);
-      mode = update.mode ?? mode;
-      personApproval = update.personApproval ?? personApproval;
-      enforcedMarks = update.enforcedMarks ?? enforcedMarks;
-      clientAction = update.unsupportedClientAction ?? clientAction;
-      return HttpResponse.json({ ...deployment(), warnings });
-    }),
-    http.get(`${api}/guardrails-policy`, () =>
-      HttpResponse.json({
-        organizationId: "org",
-        revision,
-        content: "",
-        contentHash: "hash",
-        updatedBy: null,
-        updatedAt: null,
-      }),
-    ),
+    http.get(`${api}/guardrails-deployment`, respondDeployment),
+    http.put(`${api}/guardrails-deployment`, respondSave),
+    http.get(`${api}/guardrails-policy`, respondPolicy),
   );
 });
-afterEach(() => {
-  server.resetHandlers();
-  vi.restoreAllMocks();
+afterEach(async () => {
+  // A test that fails mid-way must not carry a save or a request into the next.
+  try {
+    for (const hold of holds) hold.release();
+    await waitFor(() => {
+      for (const client of clients) {
+        expect(client.isMutating()).toBe(0);
+        expect(client.isFetching()).toBe(0);
+      }
+    });
+  } finally {
+    for (const client of clients) client.clear();
+    server.resetHandlers();
+    vi.restoreAllMocks();
+  }
 });
 afterAll(() => {
   server.close();
@@ -126,6 +143,7 @@ function show(content: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  clients.push(client);
   return {
     client,
     ...render(
@@ -141,6 +159,38 @@ function readOnly() {
         data: !permissions.organizationSettings?.includes("update"),
       }) as ReturnType<typeof useHasPermissions>,
   );
+}
+
+/** A request that waits in its handler until the test releases it. */
+type Hold = {
+  arrived: Mock<() => void>;
+  release: () => void;
+  wait: () => Promise<void>;
+};
+function held(): Hold {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const arrived = vi.fn<() => void>();
+  const hold = {
+    arrived,
+    release,
+    wait: () => {
+      arrived();
+      return released;
+    },
+  };
+  holds.push(hold);
+  return hold;
+}
+
+async function markInput() {
+  const input = await screen.findByRole("textbox", {
+    name: "New enforced mark",
+  });
+  await waitFor(() => expect(input).toBeEnabled());
+  return input;
 }
 
 async function choose(name: string, option: RegExp) {
@@ -161,6 +211,101 @@ test("choosing Observe saves it and says so", async () => {
   expect(vi.mocked(toast.success).mock.calls).toEqual([
     [GUARDRAILS_MODE_TOAST.observe],
   ]);
+});
+
+test("a saved mode shows what the refetch reads, never the save's response", async () => {
+  const refetch = held();
+  server.use(
+    http.get(`${api}/guardrails-deployment`, async () => {
+      if (updates.length > 0) await refetch.wait();
+      return respondDeployment();
+    }),
+    http.put(`${api}/guardrails-deployment`, async ({ request }) => {
+      updates.push((await request.json()) as Update);
+      // A later save landed first: the server now reads Observe.
+      mode = "observe";
+      return HttpResponse.json({ ...deployment(), mode: "enforce", warnings });
+    }),
+  );
+  vi.mocked(toast.success).mockClear();
+  show(<OpenAppaEnforcementSetting />);
+  const selector = await choose("Guardrails mode", /^Enforce/);
+  await waitFor(() => expect(refetch.arrived).toHaveBeenCalled());
+  await waitFor(() => expect(vi.mocked(toast.success)).toHaveBeenCalledOnce());
+  expect(selector).toHaveTextContent("Off");
+  refetch.release();
+  await waitFor(() => expect(selector).toHaveTextContent("Observe"));
+  expect(updates).toEqual([{ mode: "enforce" }]);
+});
+
+test("the mode waits for the policy before leaving Off, then goes Off → Enforce → Off", async () => {
+  const policy = held();
+  server.use(
+    http.get(`${api}/guardrails-policy`, async () => {
+      await policy.wait();
+      return respondPolicy();
+    }),
+  );
+  show(<OpenAppaEnforcementSetting />);
+  const selector = await screen.findByRole("combobox", {
+    name: "Guardrails mode",
+  });
+  await waitFor(() => expect(policy.arrived).toHaveBeenCalled());
+  expect(selector).toBeDisabled();
+  policy.release();
+  await choose("Guardrails mode", /^Enforce/);
+  await waitFor(() => expect(selector).toHaveTextContent("Enforce"));
+  await choose("Guardrails mode", /^Off/);
+  await waitFor(() => expect(selector).toHaveTextContent("Off"));
+  expect(updates).toEqual([{ mode: "enforce" }, { mode: "off" }]);
+});
+
+test.each<[string, string, RegExp, string, Update]>([
+  [
+    "an Approvals save locks the mode",
+    "Approvals",
+    /^Always automatic/,
+    "Guardrails mode",
+    { personApproval: "auto_everywhere" },
+  ],
+  [
+    "a mode save locks Approvals",
+    "Guardrails mode",
+    /^Observe/,
+    "Approvals",
+    { mode: "observe" },
+  ],
+])("%s until it and its refetch finish", async (_name, saved, option, locked, body) => {
+  mode = "enforce";
+  const put = held();
+  const refetch = held();
+  server.use(
+    http.get(`${api}/guardrails-deployment`, async () => {
+      if (updates.length > 0) await refetch.wait();
+      return respondDeployment();
+    }),
+    http.put(`${api}/guardrails-deployment`, async (info) => {
+      await put.wait();
+      return respondSave(info);
+    }),
+  );
+  show(
+    <>
+      <OpenAppaEnforcementSetting />
+      <OpenAppaPersonApprovalSetting />
+    </>,
+  );
+  const other = await screen.findByRole("combobox", { name: locked });
+  await waitFor(() => expect(other).toBeEnabled());
+  await choose(saved, option);
+  await waitFor(() => expect(put.arrived).toHaveBeenCalled());
+  expect(other).toBeDisabled();
+  put.release();
+  await waitFor(() => expect(refetch.arrived).toHaveBeenCalled());
+  expect(other).toBeDisabled();
+  refetch.release();
+  await waitFor(() => expect(other).toBeEnabled());
+  expect(updates).toEqual([body]);
 });
 
 test("a save's warnings show as toasts", async () => {
@@ -279,20 +424,79 @@ test.each([
 });
 
 test.each([
-  ["a mark already saved", ["pii"], 0],
+  ["isComposing", { isComposing: true }],
+  ["keyCode 229", { keyCode: 229 }],
+])("Enter while composing (%s) does not save the mark", async (_name, composing) => {
+  const { client } = show(<OpenAppaEnforcedMarksSetting />);
+  const input = await markInput();
+  fireEvent.change(input, { target: { value: "secrets" } });
+  const composingNotPrevented = fireEvent.keyDown(input, {
+    key: "Enter",
+    ...composing,
+  });
+  const savingAfterComposing = client.isMutating();
+  const draftAfterComposing = (input as HTMLInputElement).value;
+  fireEvent.keyDown(input, { key: "Enter" });
+  const savingAfterEnter = client.isMutating();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(composingNotPrevented).toBe(true);
+  expect(savingAfterComposing).toBe(0);
+  expect(draftAfterComposing).toBe("secrets");
+  expect(savingAfterEnter).toBe(1);
+  expect(input).toHaveValue("");
+  expect(updates).toEqual([{ enforcedMarks: ["secrets"] }]);
+});
+
+test("a rejected mark keeps the draft", async () => {
+  server.use(
+    http.put(`${api}/guardrails-deployment`, async ({ request }) => {
+      updates.push((await request.json()) as Update);
+      return HttpResponse.json(
+        { error: { message: "rejected", type: "api_validation_error" } },
+        { status: 400 },
+      );
+    }),
+  );
+  vi.mocked(toast.error).mockClear();
+  const { client } = show(<OpenAppaEnforcedMarksSetting />);
+  const input = await markInput();
+  fireEvent.change(input, { target: { value: "  secrets  " } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledOnce());
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  await waitFor(() => expect(input).toBeEnabled());
+  expect(updates).toEqual([{ enforcedMarks: ["secrets"] }]);
+  expect(input).toHaveValue("  secrets  ");
+});
+
+test("the 64th mark is saved", async () => {
+  vi.mocked(toast.error).mockClear();
+  const { client } = show(<OpenAppaEnforcedMarksSetting />);
+  const input = await markInput();
+  const saved = Array.from({ length: 63 }, (_, i) => `m${i}`);
+  // Only the save's own read sees the server's list.
+  enforcedMarks = saved;
+  fireEvent.change(input, { target: { value: "m63" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(updates).toEqual([{ enforcedMarks: [...saved, "m63"] }]);
+  expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+  expect(input).toHaveValue("");
+});
+
+test.each([
+  ["a mark saved since the page loaded", ["pii"], 0],
   [
-    "a mark past the 64 limit",
+    "a mark past the 64 limit reached since the page loaded",
     Array.from({ length: 64 }, (_, i) => `m${i}`),
     1,
   ],
 ])("%s is not sent", async (_name, saved, errors) => {
-  enforcedMarks = saved;
   vi.mocked(toast.error).mockClear();
   const { client } = show(<OpenAppaEnforcedMarksSetting />);
-  const input = await screen.findByRole("textbox", {
-    name: "New enforced mark",
-  });
-  await waitFor(() => expect(input).toBeEnabled());
+  const input = await markInput();
+  // Only the save's own read sees the server's list.
+  enforcedMarks = saved;
   fireEvent.change(input, { target: { value: "pii" } });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(client.isMutating()).toBe(1);

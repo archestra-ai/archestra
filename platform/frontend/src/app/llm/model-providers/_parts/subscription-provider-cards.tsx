@@ -207,6 +207,24 @@ export function SubscriptionCard({
           ) : null
         ) : status !== "not-connected" ? (
           <div className="flex shrink-0 items-center gap-1">
+            {/* Icon-only: the card is narrow enough at four across that a
+                second worded button would be clipped. Before the worded
+                button, which keeps the card's right edge, where Connect sits. */}
+            {disconnect && (
+              <PermissionButton
+                permissions={disconnect.permissions}
+                permissionScope={disconnect.permissionScope}
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Disconnect"
+                className="text-destructive hover:text-destructive"
+                disabled={disconnect.blockedReason !== null}
+                tooltip={disconnect.blockedReason ?? "Disconnect"}
+                onClick={disconnect.onClick}
+              >
+                <Unplug className="h-4 w-4" />
+              </PermissionButton>
+            )}
             {status === "reconnect" || !manage ? (
               onConnect ? (
                 <Button variant="outline" size="sm" onClick={onConnect}>
@@ -224,23 +242,6 @@ export function SubscriptionCard({
                 onClick={manage.onClick}
               >
                 <span>Manage</span>
-              </PermissionButton>
-            )}
-            {/* Icon-only: the card is narrow enough at four across that a
-                second worded button would be clipped. */}
-            {disconnect && (
-              <PermissionButton
-                permissions={disconnect.permissions}
-                permissionScope={disconnect.permissionScope}
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Disconnect"
-                className="text-destructive hover:text-destructive"
-                disabled={disconnect.blockedReason !== null}
-                tooltip={disconnect.blockedReason ?? "Disconnect"}
-                onClick={disconnect.onClick}
-              >
-                <Unplug className="h-4 w-4" />
               </PermissionButton>
             )}
           </div>

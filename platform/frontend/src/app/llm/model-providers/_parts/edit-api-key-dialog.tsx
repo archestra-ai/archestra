@@ -1,5 +1,6 @@
 "use client";
 
+import { SUBSCRIPTION_CREDENTIALS } from "@archestra/shared";
 import { Info, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -22,17 +23,22 @@ import {
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
+import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useUpdateLlmProviderApiKey } from "@/lib/llm-provider-api-keys.query";
 import {
   isEditApiKeyFormValid,
   subscriptionSignInRequired,
 } from "../edit-key-form.utils";
+import { subscriptionKindOfCredential } from "./subscription-offers";
 
 /**
  * Edits a provider key: its name, its value or sign-in, its labels and who can
- * reach it. A personal subscription's Manage opens it too, wherever its card
- * is shown. An organization's GitHub Copilot plan is managed in the wizard
- * that connected it instead.
+ * reach it. A personal subscription (ChatGPT, GitHub Copilot, SuperGrok,
+ * Microsoft 365 Copilot) opens as "Manage <subscription>" in the sign-in flow
+ * its Connect uses: its name, a fresh sign-in and who can use it, with no API
+ * key tab or provider picker. Its Manage opens it wherever its card is shown.
+ * An organization's GitHub Copilot plan is managed in the wizard that
+ * connected it instead.
  */
 export function EditApiKeyDialog({
   apiKey,
@@ -46,6 +52,15 @@ export function EditApiKeyDialog({
   onClose: () => void;
 }) {
   const updateMutation = useUpdateLlmProviderApiKey();
+  const providerCatalog = useModelProviderCatalog();
+  // A personal subscription is managed like it was connected: signed in to,
+  // not typed in, and never turned into an API key from here.
+  const subscriptionKind = apiKey ? subscriptionKindOfCredential(apiKey) : null;
+  const subscriptionName = subscriptionKind
+    ? providerCatalog.personalSubscriptionLabel(
+        SUBSCRIPTION_CREDENTIALS[subscriptionKind].provider,
+      )
+    : null;
 
   // Forms
   const editForm = useForm<LlmProviderApiKeyFormValues>({
@@ -168,11 +183,13 @@ export function EditApiKeyDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Edit API Key"
+      title={subscriptionName ? `Manage ${subscriptionName}` : "Edit API Key"}
       description={
-        apiKey?.isSystem
-          ? "Update who can reach this key"
-          : "Update the name, the API key value, or who can reach it"
+        subscriptionName
+          ? "Rename it, sign in again, or choose who can use it"
+          : apiKey?.isSystem
+            ? "Update who can reach this key"
+            : "Update the name, the API key value, or who can reach it"
       }
       onSubmit={handleEdit}
       footer={
@@ -185,7 +202,9 @@ export function EditApiKeyDialog({
             {updateMutation.isPending && (
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
             )}
-            <span>{apiKey?.isSystem ? "Save" : "Test & Save"}</span>
+            <span>
+              {apiKey?.isSystem || subscriptionName ? "Save" : "Test & Save"}
+            </span>
           </Button>
         </>
       }
@@ -229,9 +248,18 @@ export function EditApiKeyDialog({
               isPending={updateMutation.isPending}
               progressive
               hidePermissions
-              labels={editLabels}
-              onLabelsChange={setEditLabels}
-              labelsRef={editLabelsRef}
+              {...(subscriptionName
+                ? {
+                    // Its own provider only, so no picker shows. Its labels
+                    // are kept as they are, as its Connect sets none.
+                    credentialMode: "subscription" as const,
+                    allowedProviders: [apiKey.provider],
+                  }
+                : {
+                    labels: editLabels,
+                    onLabelsChange: setEditLabels,
+                    labelsRef: editLabelsRef,
+                  })}
             />
           )}
           <ResourceAccessSection

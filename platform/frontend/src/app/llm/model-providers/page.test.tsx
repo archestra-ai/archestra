@@ -1000,12 +1000,19 @@ describe("ApiKeysPage", () => {
     });
     const formProps = mockLlmProviderApiKeyForm.mock.lastCall?.[0] as {
       existingKey: { subscriptionKind?: string | null };
+      credentialMode?: string;
+      allowedProviders?: string[];
       form: { getValues: (name: string) => unknown };
     };
     expect(formProps.existingKey.subscriptionKind).toBe("x-premium");
     await waitFor(() => {
       expect(formProps.form.getValues("authMethod")).toBe("subscription");
     });
+    // Managed like it was connected: the sign-in flow on its own provider,
+    // with no API key tab or provider picker. (This suite stubs the dialog
+    // frame, so its "Manage SuperGrok" title is checked where it renders.)
+    expect(formProps.credentialMode).toBe("subscription");
+    expect(formProps.allowedProviders).toEqual(["xai"]);
   });
 
   it("edits who can reach a system key without touching its credentials", async () => {

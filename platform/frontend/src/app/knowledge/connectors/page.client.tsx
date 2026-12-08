@@ -78,6 +78,10 @@ import {
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useKnowledgeConnectorCatalog } from "@/lib/integration-overrides";
 import {
   useAllMatchingConnectors,
@@ -194,6 +198,7 @@ function ConnectorsList() {
   // Resolved once here rather than inside a cell renderer, as the shared
   // permanent-delete action requires.
   const admin = useIsGlobalAdmin();
+  const iacManagedLabel = useIacManagedLabel();
 
   const items = connectors?.data ?? [];
   const pagination = connectors?.pagination;
@@ -301,24 +306,35 @@ function ConnectorsList() {
     router.push(`${pathname}?${params.toString()}`, { scroll: false });
   }, [searchParams, router, pathname]);
 
-  const connectorActions = (connector: ConnectorItem) => (
-    <TableRowActions
-      itemName={connector.name}
-      actions={[
-        {
-          icon: <Pencil className="h-4 w-4" />,
-          label: "Edit connector",
-          onClick: () => openEditDialog(connector),
-        },
-        {
-          icon: <Trash2 className="h-4 w-4" />,
-          label: "Delete connector",
-          variant: "destructive",
-          onClick: () => setDeletingConnectorId(connector.id),
-        },
-      ]}
-    />
-  );
+  const connectorActions = (connector: ConnectorItem) => {
+    const lockedReason = iacManagedLockReason(
+      connector.labels,
+      iacManagedLabel,
+    );
+    const lockedState = lockedReason
+      ? { disabled: true, disabledTooltip: lockedReason }
+      : {};
+    return (
+      <TableRowActions
+        itemName={connector.name}
+        actions={[
+          {
+            icon: <Pencil className="h-4 w-4" />,
+            label: "Edit connector",
+            ...lockedState,
+            onClick: () => openEditDialog(connector),
+          },
+          {
+            icon: <Trash2 className="h-4 w-4" />,
+            label: "Delete connector",
+            variant: "destructive",
+            ...lockedState,
+            onClick: () => setDeletingConnectorId(connector.id),
+          },
+        ]}
+      />
+    );
+  };
 
   const columns: ColumnDef<ConnectorItem>[] = [
     createSelectColumn<ConnectorItem>({

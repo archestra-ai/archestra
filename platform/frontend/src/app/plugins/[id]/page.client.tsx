@@ -43,6 +43,7 @@ import {
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type PluginDetail,
@@ -168,7 +169,11 @@ function PluginDetailView({
   );
   const { data: canUpdate, isPending: isUpdatePermissionPending } =
     useHasPermissions({ plugin: ["update"] }, plugin.id);
-  const isReadOnly = !isUpdatePermissionPending && canUpdate === false;
+  // A plugin managed as code changes only through that code.
+  const lockedReason = useIacManagedLockReason(plugin.labels);
+  const isReadOnly =
+    (!isUpdatePermissionPending && canUpdate === false) || !!lockedReason;
+  const deleteAllowed = canDelete === true && !lockedReason;
   const updatePlugin = useUpdatePlugin(plugin.id);
 
   const isGithubPlugin = plugin.sourceKind === "github";
@@ -179,11 +184,14 @@ function PluginDetailView({
   const installAction = pluginAction(actionModel, "install");
   const updatesAction = pluginAction(actionModel, "updates");
   const deleteAction = pluginAction(actionModel, "delete");
-  const updateReason = isReadOnly
-    ? "Requires Can edit or Full access on this plugin"
-    : undefined;
+  const updateReason =
+    lockedReason ??
+    (isReadOnly
+      ? "Requires Can edit or Full access on this plugin"
+      : undefined);
   const deleteReason =
-    canDelete === false ? "Requires Full access on this plugin" : undefined;
+    lockedReason ??
+    (canDelete === false ? "Requires Full access on this plugin" : undefined);
   const updateReasonId = useId();
   const deleteReasonId = useId();
 
@@ -413,18 +421,16 @@ function PluginDetailView({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
-                aria-disabled={canDelete !== true || undefined}
+                aria-disabled={!deleteAllowed || undefined}
                 aria-describedby={deleteReason ? deleteReasonId : undefined}
                 className={
-                  canDelete === true
-                    ? undefined
-                    : "cursor-not-allowed opacity-50"
+                  deleteAllowed ? undefined : "cursor-not-allowed opacity-50"
                 }
                 onSelect={(event) => {
-                  if (canDelete !== true) event.preventDefault();
+                  if (!deleteAllowed) event.preventDefault();
                 }}
                 onClick={(event) => {
-                  if (canDelete !== true) {
+                  if (!deleteAllowed) {
                     event.preventDefault();
                     return;
                   }
@@ -464,6 +470,7 @@ function PluginDetailView({
               <Info className="h-4 w-4" />
               <AlertDescription>
                 You can view this plugin&apos;s configuration but not change it.
+                {lockedReason && <span> {lockedReason}.</span>}
               </AlertDescription>
             </Alert>
           )

@@ -3,65 +3,124 @@ import {
   type IacManagedLabel,
   type ScopedResource,
 } from "@archestra/shared";
-import { and, eq, inArray } from "drizzle-orm";
-import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
+import { inArray } from "drizzle-orm";
 import { mutationCaller } from "@/auth/mutation-caller";
 import db, { schema } from "@/database";
+import type { EntityLabelModel } from "@/models/entity-label";
+import {
+  AgentEntityLabelModel,
+  AppEntityLabelModel,
+  EnvironmentLabelModel,
+  KbFileLabelModel,
+  KnowledgeBaseConnectorLabelModel,
+  KnowledgeBaseLabelModel,
+  LimitLabelModel,
+  LlmProviderApiKeyLabelModel,
+  McpCatalogEntityLabelModel,
+  ModelLabelModel,
+  OauthClientLabelModel,
+  PluginLabelModel,
+  ProjectLabelModel,
+  ServiceAccountLabelModel,
+  SkillLabelModel,
+  TeamEntityLabelModel,
+  VirtualApiKeyLabelModel,
+} from "@/models/entity-labels";
 import OrganizationModel from "@/models/organization";
 import { ApiError } from "@/types";
 
 /**
- * The IaC lock: when an organization names a label (Settings →
- * Auth), objects carrying it can only be changed by service accounts, the
- * identity infrastructure as code (Terraform, Crossplane) signs in with.
- * Everyone else — browser sessions, personal API keys, models calling
- * built-in tools — is refused, so nobody edits by hand what the code owns.
+ * The IaC lock: when an organization names a label (Settings → Auth), objects
+ * carrying it can only be changed by service accounts, the identity
+ * infrastructure as code (Terraform, Crossplane) signs in with. Everyone else
+ * — browser sessions, personal API keys, models calling built-in tools — is
+ * refused, so nobody edits by hand what the code owns.
+ *
+ * The lock covers configuration only. Using a locked object (chatting with an
+ * agent, a proxy call through a key, a connector sync, an app's data, picking
+ * a skill) is never checked here. Nor is the trash: a deleted object is out
+ * of the code's hands, so a person may restore or purge it (a restored object
+ * carries the label again, and with it the lock).
  *
  * Every check passes when the caller is a service account or there is no
  * caller (internal work, see `auth/mutation-caller.ts`), and when the
  * organization has no label set. Only then is anything read.
  */
 
-/**
- * A labelled entity the lock covers: its label junction table, and the owning
- * table the junction joins to for the organization and the message's noun.
- */
-interface LockableEntity {
-  table: PgTable;
-  ownerId: AnyPgColumn;
-  keyId: AnyPgColumn;
-  valueId: AnyPgColumn;
-  owner: PgTable;
-  ownerPk: AnyPgColumn;
-  ownerOrganizationId: AnyPgColumn;
-  /** Distinguishes the owner's kinds in messages: an agent's `agentType`. */
-  ownerType: AnyPgColumn;
-  /** Singular, lower case, for messages: "agent", "MCP gateway". */
-  noun: (type: unknown) => string;
+/** A labelled kind the lock covers. */
+interface LockableKindSpec {
+  /** Its label model; the lookup skips deleted rows and other organizations. */
+  labels: Pick<EntityLabelModel, "findOwnersWithLabel">;
+  /** Singular, lower case where it is not a name, for messages. */
+  noun: string;
+  /** A finer noun per object, when one kind holds several. */
+  nounsOf?: (ids: string[]) => Promise<string[]>;
 }
 
-const LOCKABLE_ENTITIES = {
+const LOCKABLE_KINDS = {
   agent: {
-    table: schema.agentLabelsTable,
-    ownerId: schema.agentLabelsTable.agentId,
-    keyId: schema.agentLabelsTable.keyId,
-    valueId: schema.agentLabelsTable.valueId,
-    owner: schema.agentsTable,
-    ownerPk: schema.agentsTable.id,
-    ownerOrganizationId: schema.agentsTable.organizationId,
-    ownerType: schema.agentsTable.agentType,
-    noun: (type) => (type === "mcp_gateway" ? "MCP gateway" : "agent"),
+    labels: AgentEntityLabelModel,
+    noun: "agent",
+    nounsOf: async (ids) => {
+      const rows = await db
+        .select({ agentType: schema.agentsTable.agentType })
+        .from(schema.agentsTable)
+        .where(inArray(schema.agentsTable.id, ids));
+      return rows.map((row) =>
+        row.agentType === "mcp_gateway" ? "MCP gateway" : "agent",
+      );
+    },
   },
-} satisfies Record<string, LockableEntity>;
+  app: { labels: AppEntityLabelModel, noun: "app" },
+  environment: { labels: EnvironmentLabelModel, noun: "environment" },
+  knowledgeBase: { labels: KnowledgeBaseLabelModel, noun: "knowledge base" },
+  knowledgeConnector: {
+    labels: KnowledgeBaseConnectorLabelModel,
+    noun: "connector",
+  },
+  knowledgeFile: { labels: KbFileLabelModel, noun: "file" },
+  limit: { labels: LimitLabelModel, noun: "limit" },
+  llmProviderApiKey: {
+    labels: LlmProviderApiKeyLabelModel,
+    noun: "provider key",
+  },
+  llmVirtualKey: { labels: VirtualApiKeyLabelModel, noun: "virtual key" },
+  mcpCatalog: { labels: McpCatalogEntityLabelModel, noun: "MCP server" },
+  // The model catalog is deployment-wide, so its labels are too.
+  model: { labels: ModelLabelModel, noun: "model" },
+  oauthClient: { labels: OauthClientLabelModel, noun: "OAuth client" },
+  plugin: { labels: PluginLabelModel, noun: "plugin" },
+  project: { labels: ProjectLabelModel, noun: "project" },
+  serviceAccount: {
+    labels: ServiceAccountLabelModel,
+    noun: "service account",
+  },
+  skill: { labels: SkillLabelModel, noun: "skill" },
+  team: { labels: TeamEntityLabelModel, noun: "team" },
+} satisfies Record<string, LockableKindSpec>;
 
-export type LockableKind = keyof typeof LOCKABLE_ENTITIES;
+export type LockableKind = keyof typeof LOCKABLE_KINDS;
 
-/** Which lockable entity a resource-permission policy's object is. */
+/** Which lockable kind a resource-permission policy's object is. */
 const LOCKABLE_PERMISSION_RESOURCES: Partial<
   Record<ScopedResource, LockableKind>
 > = {
   agent: "agent",
   mcpGateway: "agent",
+  app: "app",
+  environment: "environment",
+  knowledgeBase: "knowledgeBase",
+  knowledgeConnector: "knowledgeConnector",
+  knowledgeFile: "knowledgeFile",
+  llmProviderApiKey: "llmProviderApiKey",
+  llmVirtualKey: "llmVirtualKey",
+  mcpRegistry: "mcpCatalog",
+  llmModel: "model",
+  oauthClient: "oauthClient",
+  plugin: "plugin",
+  project: "project",
+  serviceAccount: "serviceAccount",
+  skill: "skill",
 };
 
 const IAC_MANAGED_LOCKED_CODE = "iac_managed_locked";
@@ -81,7 +140,7 @@ export async function assertNotManaged(params: {
   if (!label) return;
   const managed = await findManaged({ ...params, label });
   if (managed.length > 0) {
-    throw lockedError({ kind: params.kind, label, managed });
+    throw await lockedError({ kind: params.kind, label, managed });
   }
 }
 
@@ -109,11 +168,11 @@ export async function assertLabelsWritable(params: {
         })
       : [];
   if (managed.length > 0) {
-    throw lockedError({ kind: params.kind, label, managed });
+    throw await lockedError({ kind: params.kind, label, managed });
   }
   if (hasIacManagedLabel(params.nextLabels, label)) {
     throw refusal(
-      `Only a service account can add the label ${label.key}=${label.value}: it marks what is managed as code.`,
+      `Only a service account can add the label ${formatLabel(label)}: it marks what is managed as code.`,
     );
   }
 }
@@ -165,46 +224,38 @@ async function findManaged(params: {
   kind: LockableKind;
   ids: readonly string[];
   label: IacManagedLabel;
-}): Promise<Array<{ id: string; type: unknown }>> {
-  const entity: LockableEntity = LOCKABLE_ENTITIES[params.kind];
-  return db
-    .select({ id: entity.ownerPk, type: entity.ownerType })
-    .from(entity.table)
-    .innerJoin(entity.owner, eq(entity.ownerPk, entity.ownerId))
-    .innerJoin(
-      schema.labelKeysTable,
-      eq(schema.labelKeysTable.id, entity.keyId),
-    )
-    .innerJoin(
-      schema.labelValuesTable,
-      eq(schema.labelValuesTable.id, entity.valueId),
-    )
-    .where(
-      and(
-        inArray(entity.ownerId, [...params.ids]),
-        eq(entity.ownerOrganizationId, params.organizationId),
-        eq(schema.labelKeysTable.key, params.label.key),
-        eq(schema.labelValuesTable.value, params.label.value),
-      ),
-    ) as Promise<Array<{ id: string; type: unknown }>>;
+}): Promise<string[]> {
+  const spec: LockableKindSpec = LOCKABLE_KINDS[params.kind];
+  return spec.labels.findOwnersWithLabel({
+    organizationId: params.organizationId,
+    ownerIds: params.ids,
+    key: params.label.key,
+    value: params.label.value,
+  });
 }
 
-function lockedError(params: {
+async function lockedError(params: {
   kind: LockableKind;
   label: IacManagedLabel;
-  managed: ReadonlyArray<{ type: unknown }>;
-}): ApiError {
-  const { noun } = LOCKABLE_ENTITIES[params.kind];
-  const nouns = new Set(params.managed.map((row) => noun(row.type)));
-  const name = nouns.size === 1 ? [...nouns][0] : noun(undefined);
+  managed: string[];
+}): Promise<ApiError> {
+  const spec: LockableKindSpec = LOCKABLE_KINDS[params.kind];
+  const nouns = new Set(
+    spec.nounsOf ? await spec.nounsOf(params.managed) : [spec.noun],
+  );
+  const name = nouns.size === 1 ? [...nouns][0] : spec.noun;
   const count = params.managed.length;
   const [subject, object] =
     count === 1
       ? [`This ${name} is`, "it"]
       : [`${count} of these ${name}s are`, "them"];
   return refusal(
-    `${subject} managed as code (label ${params.label.key}=${params.label.value}), so only a service account can change ${object}.`,
+    `${subject} managed as code (label ${formatLabel(params.label)}), so only a service account can change ${object}.`,
   );
+}
+
+function formatLabel(label: IacManagedLabel): string {
+  return `${label.key}:${label.value}`;
 }
 
 function refusal(message: string): ApiError {

@@ -16,7 +16,7 @@ export function iacManagedLockReason(
   lock: IacManagedLabel | null | undefined,
 ): string | undefined {
   if (!lock || !hasIacManagedLabel(labels, lock)) return undefined;
-  return `Managed as code (label ${lock.key}=${lock.value}), so only a service account can change it`;
+  return `Managed as code (label ${lock.key}:${lock.value}), so only a service account can change it`;
 }
 
 /** The organization's IaC-managed label, or null when the lock is off. */

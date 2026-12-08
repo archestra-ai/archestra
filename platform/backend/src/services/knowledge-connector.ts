@@ -1,4 +1,3 @@
-// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { randomUUID } from "node:crypto";
 import {
   MAX_PERMISSION_SYNC_INTERVAL_SECONDS,
@@ -8,6 +7,11 @@ import {
   TextSearchLanguageSchema,
 } from "@archestra/shared";
 import { z } from "zod";
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { enterpriseTier } from "@/enterprise-tier";
 import { supersedePermissionSyncAfterSettingsChange } from "@/knowledge-base/connector-settings-change";
 import {
@@ -133,6 +137,17 @@ export async function createConnector(params: {
   credentialsLater?: boolean;
 }) {
   const { body, organizationId, userId, credentialsLater = false } = params;
+  await assertLabelsWritable({
+    organizationId,
+    kind: "knowledgeConnector",
+    currentIds: [],
+    nextLabels: body.labels,
+  });
+  await assertNotManaged({
+    organizationId,
+    kind: "knowledgeBase",
+    ids: body.knowledgeBaseIds ?? [],
+  });
   const environmentId = await resolveNewConnectorEnvironmentId({
     userId: userId,
     organizationId,
@@ -557,6 +572,17 @@ export async function updateConnector(params: {
     organizationId,
     userId: userId,
     action: "update",
+  });
+  await assertNotManaged({
+    organizationId,
+    kind: "knowledgeConnector",
+    ids: [connector.id],
+  });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "knowledgeConnector",
+    currentIds: [connector.id],
+    nextLabels: body.labels,
   });
 
   if (body.environmentId !== undefined) {

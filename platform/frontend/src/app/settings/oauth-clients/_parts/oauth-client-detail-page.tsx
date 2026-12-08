@@ -23,6 +23,7 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { FederatedCredentialsTab } from "@/components/federated-credentials-section";
+import { KebabItem } from "@/components/kebab-item";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,
@@ -43,7 +44,6 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -52,6 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDeleteOauthClient,
@@ -93,6 +94,8 @@ export function OAuthClientDetailPage({
     { oauthClient: ["delete"] },
     oauthClientId,
   );
+  // A client managed as code changes only through that code.
+  const lockedReason = useIacManagedLockReason(client?.labels);
   const rotate = useRotateOauthClientSecret();
   const remove = useDeleteOauthClient();
   const [rotateOpen, setRotateOpen] = useState(false);
@@ -162,6 +165,8 @@ export function OAuthClientDetailPage({
             permissions={{ oauthClient: ["update"] }}
             permissionScope={client.id}
             size="sm"
+            disabled={!!lockedReason}
+            tooltip={lockedReason}
             onClick={() => setAddCredentialOpen(true)}
           >
             <Plus className="size-4" />
@@ -173,6 +178,8 @@ export function OAuthClientDetailPage({
           permissions={{ oauthClient: ["update"] }}
           permissionScope={client.id}
           size="sm"
+          disabled={!!lockedReason}
+          tooltip={lockedReason}
           onClick={() => router.push(editHref)}
         >
           <Pencil className="size-4" />
@@ -192,27 +199,31 @@ export function OAuthClientDetailPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {canUpdate && activeTab !== "overview" && (
-                <DropdownMenuItem onClick={() => router.push(editHref)}>
-                  <Pencil className="size-4" />
-                  Edit OAuth client
-                </DropdownMenuItem>
+                <KebabItem
+                  icon={<Pencil className="size-4" />}
+                  label="Edit OAuth client"
+                  reason={lockedReason}
+                  onSelect={() => router.push(editHref)}
+                />
               )}
               {canUpdate && (
-                <DropdownMenuItem onClick={() => setRotateOpen(true)}>
-                  <RefreshCw className="size-4" />
-                  Rotate secret
-                </DropdownMenuItem>
+                <KebabItem
+                  icon={<RefreshCw className="size-4" />}
+                  label="Rotate secret"
+                  reason={lockedReason}
+                  onSelect={() => setRotateOpen(true)}
+                />
               )}
               {canDelete && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
+                  <KebabItem
                     variant="destructive"
-                    onClick={() => setDeleteOpen(true)}
-                  >
-                    <Trash2 className="size-4" />
-                    Delete OAuth client
-                  </DropdownMenuItem>
+                    icon={<Trash2 className="size-4" />}
+                    label="Delete OAuth client"
+                    reason={lockedReason}
+                    onSelect={() => setDeleteOpen(true)}
+                  />
                 </>
               )}
             </DropdownMenuContent>
@@ -229,6 +240,7 @@ export function OAuthClientDetailPage({
     canDelete,
     activeTab,
     federationAvailable,
+    lockedReason,
   ]);
 
   if (isLoadingError) {
@@ -255,7 +267,9 @@ export function OAuthClientDetailPage({
       {activeTab === "overview" && (
         <Overview
           client={client}
-          onRotateSecret={canUpdate ? () => setRotateOpen(true) : undefined}
+          onRotateSecret={
+            canUpdate && !lockedReason ? () => setRotateOpen(true) : undefined
+          }
         />
       )}
       {/* SPDX-SnippetBegin
@@ -268,7 +282,7 @@ export function OAuthClientDetailPage({
             id: client.id,
             clientId: client.clientId,
           }}
-          canUpdate={!!canUpdate}
+          canUpdate={!!canUpdate && !lockedReason}
           createOpen={addCredentialOpen}
           onCreateOpenChange={setAddCredentialOpen}
         />

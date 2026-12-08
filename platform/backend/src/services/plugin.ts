@@ -1,6 +1,10 @@
-// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { PluginModel, PluginTeamModel } from "@/models";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
@@ -126,6 +130,12 @@ export async function createPlugin(
     creatorUserId: userId,
   });
   if (nameProblem) throw new ApiError(409, nameProblem);
+  await assertLabelsWritable({
+    organizationId,
+    kind: "plugin",
+    currentIds: [],
+    nextLabels: body.labels,
+  });
   if (body.initialGrants?.length) {
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -171,6 +181,13 @@ export async function updatePlugin(
     organizationId,
     pluginId: id,
     action: "update",
+  });
+  await assertNotManaged({ organizationId, kind: "plugin", ids: [id] });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "plugin",
+    currentIds: [id],
+    nextLabels: body.labels,
   });
   const existing = await PluginModel.findById({ id, organizationId });
   if (!existing) throw new ApiError(404, "Plugin not found");
@@ -275,6 +292,11 @@ export async function updatePlugin(
 export async function deletePlugin(params: PluginCaller & { id: string }) {
   const { id, organizationId } = params;
   await requirePluginAction({ ...params, pluginId: id, action: "delete" });
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "plugin",
+    ids: [id],
+  });
   const existing = await PluginModel.findById({ id, organizationId });
   if (!existing) throw new ApiError(404, "Plugin not found");
   if (!(await PluginModel.delete({ id, organizationId }))) {

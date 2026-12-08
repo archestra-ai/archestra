@@ -20,6 +20,8 @@ const { mockSetSettingsAction, queryParamsHolder } = vi.hoisted(() => ({
   queryParamsHolder: { current: new URLSearchParams() },
 }));
 
+// The page reads the IaC-managed label from the organization.
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/navigation");
 
 vi.mock("@/app/settings/layout", () => ({

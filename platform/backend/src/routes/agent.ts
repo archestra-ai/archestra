@@ -2583,11 +2583,8 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         agentType: agent.agentType,
       });
 
-      await assertNotManaged({
-        organizationId,
-        kind: "agent",
-        ids: [agent.id],
-      });
+      // Not locked: the trash is out of the code's hands, and a restored
+      // agent carries its label, and so the lock, again.
       const conflictMessage = await AgentModel.getRestoreConflictMessage(agent);
       if (conflictMessage) {
         throw new ApiError(409, conflictMessage);
@@ -2650,9 +2647,8 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
       }
 
-      // Not locked: a deleted agent is already gone from the code's view
-      // (`terraform destroy` leaves it in the trash), so emptying the trash
-      // cannot make the code and the app disagree.
+      // Not locked: a deleted agent is out of the code's hands
+      // (`terraform destroy` leaves it in the trash).
       const purged = await AgentModel.purge(id, organizationId);
       if (!purged) {
         throw new ApiError(404, "Agent not found");

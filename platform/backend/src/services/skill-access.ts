@@ -2,6 +2,7 @@
  * Finding a skill and deciding who may change or delete it, for the skill
  * routes and the built-in tools alike.
  */
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import {
   getSkillPermissionChecker,
   requireSkillModifyPermission,
@@ -80,6 +81,8 @@ export async function authorizeSkillModify(params: {
       action: params.action,
     });
   }
+
+  await assertNotManaged({ organizationId, kind: "skill", ids: [skill.id] });
 }
 
 /**

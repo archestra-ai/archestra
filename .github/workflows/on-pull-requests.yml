@@ -463,7 +463,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.90.12
         with:
           tool: cargo-deny@0.20.2
 

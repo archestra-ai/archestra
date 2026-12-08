@@ -29,7 +29,7 @@ workflows:
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/build-base-mcp-server-docker-image.yml':
         - 'actions/checkout@v7.0.1'
-        - 'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d'
+        - 'astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e'
     '.github/workflows/build-m-files-vaf-add-on.yml':
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
@@ -52,7 +52,7 @@ workflows:
     '.github/workflows/build-platform-release-image.yml': []
     '.github/workflows/build-sandbox-base-docker-image.yml':
         - 'actions/checkout@v7.0.1'
-        - 'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d'
+        - 'astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e'
     '.github/workflows/bump-dockerfile-go-pins.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.46.3'
@@ -142,10 +142,10 @@ workflows:
         - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'archestra-ai/.github@v1.46.3'
-        - 'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d'
+        - 'astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
-        - 'taiki-e/install-action@v2.90.11'
+        - 'taiki-e/install-action@v2.90.12'
     '.github/workflows/platform-e2e-tests.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'
@@ -394,9 +394,9 @@ dependencies:
         repo_id: 1192166927
         uses:
             - 'archestra-ai/.github@0006eab32bff239580fefb7d14f40c005e584912'
-    'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d':
-        ref: 'v10.4.0'
-        commit: 'sha1-1db35dd8eee11c5894872e0b383ae6c406cf738d'
+    'astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e':
+        ref: 'v10.4.1'
+        commit: 'sha1-2a39bcff78b189a5800d31cfcf0205c7a3e8381e'
         owner_id: 115962839
         repo_id: 846733598
     'azure/artifact-signing-action@v2.0.0':
@@ -478,8 +478,8 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@v2.90.11':
-        ref: 'v2.90.11'
-        commit: 'sha1-073e1fd0bc889c9aee68dbaaa927cde1b5653a83'
+    'taiki-e/install-action@v2.90.12':
+        ref: 'v2.90.12'
+        commit: 'sha1-43dc658ea8a4fa76c68a84c0acd17c34169b6e2a'
         owner_id: 43724913
         repo_id: 442947557

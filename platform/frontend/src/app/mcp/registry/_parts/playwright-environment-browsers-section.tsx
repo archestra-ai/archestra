@@ -19,15 +19,11 @@ import {
   useOrganization,
 } from "@/lib/organization.query";
 import {
-  DeploymentStatusDot,
-  getDeploymentLabel,
-  toDeploymentState,
-} from "./deployment-status";
-import {
   ENVIRONMENT_DEFAULT_VALUE,
   environmentEgressHref,
 } from "./environment-edit-link";
 import { NetworkPolicyCell } from "./environments-section";
+import { ConnDot, connState, connStateLabel } from "./mcp-server-console-ui";
 
 /**
  * The Playwright page's list of browsers: one per environment, each with its
@@ -182,11 +178,13 @@ function BrowserStatus({
   status: McpDeploymentStatusEntry | null | undefined;
 }) {
   if (!status) return <span className="text-muted-foreground">—</span>;
-  const state = toDeploymentState(status.state);
+  // The same labels as the server console: a browser with no deployment
+  // reads "Not deployed", never "Running".
+  const state = connState(status);
   return (
     <span className="flex items-center gap-1.5 text-sm">
-      <DeploymentStatusDot state={state} />
-      <span>{getDeploymentLabel(state)}</span>
+      <ConnDot state={state} />
+      <span>{connStateLabel(state)}</span>
     </span>
   );
 }

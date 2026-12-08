@@ -23,6 +23,12 @@ vi.mock("@/lib/mcp/mcp-server.query", () => ({
     statuses: {
       "server-default": { state: "running", message: "", error: null },
       "server-staging": { state: "pending", message: "", error: null },
+      // Its Deployment is gone, though the install row remains.
+      "server-removed": {
+        state: "not_created",
+        message: "Deployment not created",
+        error: null,
+      },
     },
     state: "ready",
   }),
@@ -148,6 +154,23 @@ describe("PlaywrightEnvironmentBrowsersSection", () => {
       "href",
       `/settings/environments?edit=${STAGING_ID}&section=egress`,
     );
+  });
+
+  it("shows a browser whose deployment is gone as not deployed, never running", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/environments/playwright-browsers`, () =>
+        HttpResponse.json([
+          { environmentId: null, serverId: "server-default" },
+          { environmentId: STAGING_ID, serverId: "server-removed" },
+        ]),
+      ),
+    );
+    grantEnvironmentUpdate(true);
+    renderSection();
+
+    const stagingRow = await findRow("staging");
+    expect(stagingRow).toHaveTextContent("Not deployed");
+    expect(stagingRow).not.toHaveTextContent("Running");
   });
 
   it("says the list could not load instead of showing only Default when the environments fail", async () => {

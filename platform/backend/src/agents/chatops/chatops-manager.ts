@@ -371,16 +371,20 @@ export class ChatOpsManager {
     const binding = await ChatOpsChannelBindingModel.findById(params.bindingId);
     if (!binding) {
       if (params.progress)
-        throw new Error("The run's Slack binding no longer exists.");
+        throw new Error("The run's messaging binding no longer exists.");
       logger.warn(
         { bindingId: params.bindingId },
         "[ChatOps] notifyBindingThread: binding no longer exists",
       );
       return false;
     }
-    if (params.progress && binding.provider !== "slack") {
+    if (
+      params.progress &&
+      binding.provider !== "slack" &&
+      binding.provider !== "ms-teams"
+    ) {
       throw new Error(
-        "Progress updates are only supported for Slack runtime runs.",
+        "Progress updates are only supported for Slack and MS Teams runtime runs.",
       );
     }
     if (binding.provider === "jira") await this.reloadJiraProviders();
@@ -390,7 +394,7 @@ export class ChatOpsManager {
     );
     if (!provider?.isConfigured()) {
       if (params.progress)
-        throw new Error("The run's Slack provider is not configured.");
+        throw new Error("The run's messaging provider is not configured.");
       logger.warn(
         { bindingId: params.bindingId, provider: binding.provider },
         "[ChatOps] notifyBindingThread: provider not configured",
@@ -407,7 +411,11 @@ export class ChatOpsManager {
       await assertRuntimeAcknowledgementSettled(params.taskId);
     const metadata = {
       conversationReference: params.conversationReference,
-      placeholderActivityId: params.placeholderActivityId,
+      // A progress update is a message of its own: the placeholder stays for
+      // the final answer to replace (or is removed below, in MS Teams).
+      ...(!params.progress && {
+        placeholderActivityId: params.placeholderActivityId,
+      }),
       ...(binding.provider === "jira" && {
         jiraCommentId: params.conversationReference?.jiraCommentId,
         jiraCommentUpdated: params.conversationReference?.jiraCommentUpdated,
@@ -472,7 +480,7 @@ export class ChatOpsManager {
           conversationReference: params.conversationReference,
         });
         if (params.progress && !messageId) {
-          throw new Error("Slack did not confirm the progress update.");
+          throw new Error("The provider did not confirm the progress update.");
         }
         return messageId;
       };
@@ -487,6 +495,21 @@ export class ChatOpsManager {
         });
       } else {
         await send(true);
+      }
+      // MS Teams' "Thinking..." placeholder would otherwise stay above the
+      // updates and take the final answer there; once it is gone the answer
+      // posts below them. A later update finds it already gone.
+      if (
+        params.progress &&
+        binding.provider === "ms-teams" &&
+        params.placeholderActivityId
+      ) {
+        await provider
+          .clearTypingStatus?.(binding.channelId, params.threadId, {
+            conversationReference: params.conversationReference,
+            placeholderActivityId: params.placeholderActivityId,
+          })
+          .catch(() => {});
       }
       return true;
     } finally {
@@ -1572,11 +1595,42 @@ export class ChatOpsManager {
       systemPrefix = contextLines.join("\n");
     }
     if (provider.providerId === "ms-teams") {
-      systemPrefix += `\n${replyImagesHint("Microsoft Teams shows it in your reply.")}`;
+      const permalink = await provider.getMessagePermalink?.({
+        channelId: message.channelId,
+        messageId: message.messageId,
+        threadId: message.threadId,
+        workspaceId: message.workspaceId,
+      });
+      const contextLines = [
+        `MS Teams conversation context:`,
+        ...(channelLabel
+          ? [`- Channel: ${channelLabel}`]
+          : binding.isDm
+            ? [`- Channel: a direct message`]
+            : []),
+        `- Conversation ID: ${message.channelId}`,
+        `- Message ID: ${message.messageId} (the message that triggered this run — use this one to refer to "this message")`,
+      ];
+      if (message.threadId) {
+        contextLines.push(
+          `- Thread root message ID: ${message.threadId} (the first message of the thread)`,
+        );
+      }
+      if (message.workspaceId) {
+        contextLines.push(`- Team ID: ${message.workspaceId}`);
+      }
+      if (permalink) contextLines.push(`- Message link: ${permalink}`);
+      contextLines.push(
+        `- ${replyImagesHint("Microsoft Teams shows it in your reply.")}`,
+      );
+      systemPrefix = `${systemPrefix}\n${contextLines.join("\n")}`;
     }
     if (!binding.isDm && provider.getChannelDescription) {
       systemPrefix += buildChannelDescriptionBlock(
-        await provider.getChannelDescription(message.channelId),
+        await provider.getChannelDescription(
+          message.channelId,
+          message.workspaceId,
+        ),
       );
     }
 
@@ -1993,10 +2047,15 @@ export class ChatOpsManager {
     const permalink = await provider.getMessagePermalink?.({
       channelId: message.channelId,
       messageId: message.messageId,
+      threadId: message.threadId,
+      workspaceId: message.workspaceId,
     });
     const description =
       !binding.isDm && provider.getChannelDescription
-        ? await provider.getChannelDescription(message.channelId)
+        ? await provider.getChannelDescription(
+            message.channelId,
+            message.workspaceId,
+          )
         : null;
     const snapshotName = `archestra-thread-${randomUUID()}.txt`;
     const skippedAttachments = buildSkippedAttachmentsNote(
@@ -2047,9 +2106,9 @@ export class ChatOpsManager {
     ].join("\n\n");
     const fullMessage = [
       `Current message: ${message.messageId}; sender: ${message.senderId}.`,
-      ...(provider.providerId === "slack"
+      ...(provider.providerId === "slack" || provider.providerId === "ms-teams"
         ? [
-            `As the primary agent responding directly to this Slack thread, proactively send brief updates after meaningful milestones, when the plan materially changes, or when blocked or awaiting a user decision. During long-running work, occasionally explain what is still running or being waited on. Use ${archestraMcpBranding.getToolName(TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME)} with message and the current task_id from the ARCHESTRA_AGENT_RUNTIME_TASK_ID environment variable, only while that task is active. If needed, discover it through the gateway's tool search. Keep updates to one or two sentences covering the result and next step; avoid narrating individual commands, repeating unchanged status, or duplicating acknowledgments or input notices already sent by the platform. Continue working after posting; sending a message does not end the turn or wait for a reply. Collect input and approvals through the available question or approval interface. Your final answer is posted automatically; do not send it with this tool. Delegated subagents must report internally to their parent and never post externally.`,
+            `As the primary agent responding directly to this ${providerLabel} thread, proactively send brief updates after meaningful milestones, when the plan materially changes, or when blocked or awaiting a user decision. During long-running work, occasionally explain what is still running or being waited on. Use ${archestraMcpBranding.getToolName(TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME)} with message and the current task_id from the ARCHESTRA_AGENT_RUNTIME_TASK_ID environment variable, only while that task is active. If needed, discover it through the gateway's tool search. Keep updates to one or two sentences covering the result and next step; avoid narrating individual commands, repeating unchanged status, or duplicating acknowledgments or input notices already sent by the platform. Continue working after posting; sending a message does not end the turn or wait for a reply. Collect input and approvals through the available question or approval interface. Your final answer is posted automatically; do not send it with this tool. Delegated subagents must report internally to their parent and never post externally.`,
           ]
         : []),
       ...(isGroup

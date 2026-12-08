@@ -50,6 +50,7 @@ import type {
   ChatOpsEventHandler,
   ChatOpsProvider,
   ChatOpsProviderType,
+  ChatOpsReplyStream,
   ChatReplyOptions,
   ChatThreadMessage,
   ChatThreadMessageFile,
@@ -65,7 +66,7 @@ import type { A2AAttachment } from "@/types/a2a-attachment";
 import { detectImageType } from "@/utils/detect-image-type";
 import { stripHtmlTags } from "@/utils/strip-html";
 import { isUuid } from "@/utils/uuid";
-import { isMuteReaction } from "./channel-activation";
+import { isMuteReaction, stopChannelThreadReply } from "./channel-activation";
 import {
   CHATOPS_ATTACHMENT_LIMITS,
   CHATOPS_TEAM_CACHE,
@@ -78,6 +79,7 @@ import {
   createMsTeamsQuestionElicitation,
   parseMsTeamsQuestionSubmit,
 } from "./ms-teams-question";
+import { createMsTeamsReplyStream } from "./ms-teams-reply-stream";
 import { resolveMSTeamsUserEmail } from "./ms-teams-user";
 import {
   errorMessage,
@@ -120,6 +122,9 @@ class MSTeamsProvider implements ChatOpsProvider {
    * Channel threads read their history from Graph. 1:1 and group chats have
    * no reply threads, so each chat is one server-side session instead.
    */
+  /** Teams drops a bot's typing indicator after a few seconds. */
+  readonly typingRefreshIntervalMs = 3000;
+
   usesServerSideSessionsFor(message: IncomingChatMessage): boolean {
     const type = message.metadata?.conversationType;
     return type === "personal" || type === "groupChat";
@@ -485,11 +490,16 @@ class MSTeamsProvider implements ChatOpsProvider {
     return { channelId, threadId };
   }
 
-  async sendReply(options: ChatReplyOptions): Promise<string> {
-    if (!this.adapter) {
-      throw new Error("MSTeamsProvider not initialized");
-    }
-
+  /**
+   * A reply's text with its hints and footer, in parts that each fit one
+   * Teams message.
+   */
+  private replyParts(
+    options: Pick<
+      ChatReplyOptions,
+      "text" | "footer" | "hint" | "conversationUrl"
+    >,
+  ): string[] {
     // The model sometimes signs off with the branding footer itself, having
     // seen it on earlier bot replies replayed as thread history; drop that echo
     // so the reply renders exactly one footer.
@@ -520,7 +530,19 @@ class MSTeamsProvider implements ChatOpsProvider {
       index < all.length - 1 ? `${part}\n\n_(continued below)_` : part,
     );
     parts[parts.length - 1] += trailer;
-    const [replyText, ...moreParts] = parts;
+    return parts;
+  }
+
+  async sendReply(options: ChatReplyOptions): Promise<string> {
+    if (!this.adapter) {
+      throw new Error("MSTeamsProvider not initialized");
+    }
+    // Stops the typing heartbeat from showing the bot as typing again.
+    if (options.originalMessage.metadata) {
+      options.originalMessage.metadata.replySent = true;
+    }
+
+    const [replyText, ...moreParts] = this.replyParts(options);
 
     // If a placeholder "Thinking..." message was sent (Teams channels),
     // update it with the actual response instead of sending a new message.
@@ -534,6 +556,8 @@ class MSTeamsProvider implements ChatOpsProvider {
             id: placeholderActivityId,
             type: ActivityTypes.Message,
             text: replyText,
+            // Replaces the placeholder's Stop card.
+            attachments: [],
           }),
         );
         delete options.originalMessage.metadata?.placeholderActivityId;
@@ -571,6 +595,7 @@ class MSTeamsProvider implements ChatOpsProvider {
                   id: placeholderActivityId,
                   type: ActivityTypes.Message,
                   text: replyText,
+                  attachments: [],
                 }),
               );
               delete options.originalMessage.metadata?.placeholderActivityId;
@@ -740,7 +765,7 @@ class MSTeamsProvider implements ChatOpsProvider {
         { contentType: "application/vnd.microsoft.card.adaptive", content },
       ],
     });
-    return createMsTeamsQuestionElicitation({
+    const asker = createMsTeamsQuestionElicitation({
       requesterId: message.senderId,
       requesterName: message.senderName,
       typedReplyAnswers: this.supersedesFollowUpsFor(message),
@@ -770,6 +795,76 @@ class MSTeamsProvider implements ChatOpsProvider {
         });
       },
     });
+    // While a question waits for the person, the bot is not "typing".
+    const metadata = message.metadata;
+    return {
+      elicit: async (request) => {
+        if (metadata) {
+          metadata.questionsOpen = Number(metadata.questionsOpen ?? 0) + 1;
+        }
+        try {
+          return await asker.elicit(request);
+        } finally {
+          if (metadata) {
+            metadata.questionsOpen = Number(metadata.questionsOpen ?? 1) - 1;
+          }
+        }
+      },
+    };
+  }
+
+  /**
+   * A Teams link that opens the message: built, not looked up. Channel and
+   * group-chat messages only; a bot's 1:1 chat has no id the client can open.
+   */
+  async getMessagePermalink(params: {
+    channelId: string;
+    messageId: string;
+    threadId?: string;
+    workspaceId?: string | null;
+  }): Promise<string | null> {
+    return buildTeamsMessageLink({
+      ...params,
+      tenantId: this.config.tenantId || this.config.graphTenantId,
+    });
+  }
+
+  /**
+   * Tells the run's conversation that its runtime waits for input, with a
+   * link to the run. Resolves to the card's activity id.
+   */
+  async postRuntimeAttentionNotice(params: {
+    conversationReference: Record<string, unknown>;
+    runUrl: string;
+  }): Promise<string> {
+    let activityId: string | undefined;
+    await this.continueConversation(
+      params.conversationReference as unknown as ConversationReference,
+      async (context) => {
+        const response = await context.sendActivity(
+          runtimeAttentionActivity(params.runUrl, false),
+        );
+        activityId = response?.id;
+      },
+    );
+    if (!activityId)
+      throw new Error("MS Teams runtime notice returned no activity id");
+    return activityId;
+  }
+
+  async resolveRuntimeAttentionNotice(params: {
+    conversationReference: Record<string, unknown>;
+    activityId: string;
+    runUrl: string;
+  }): Promise<void> {
+    await this.continueConversation(
+      params.conversationReference as unknown as ConversationReference,
+      async (context) => {
+        const activity = runtimeAttentionActivity(params.runUrl, true);
+        activity.id = params.activityId;
+        await context.updateActivity(activity);
+      },
+    );
   }
 
   async updateApprovalRequest(
@@ -790,6 +885,49 @@ class MSTeamsProvider implements ChatOpsProvider {
    * @param channelId - The specific channel ID where the message was sent
    * @param teamChannelHint - Optional: the team.id from activity (often the General channel ID)
    */
+  private channelDescriptionCache = new LRUCacheManager<string>({
+    maxSize: 1000,
+    defaultTtl: 10 * 60 * 1000,
+  });
+
+  /**
+   * A team channel's description, read from Graph (needs the
+   * ChannelSettings.Read.All permission). Chats have none.
+   */
+  async getChannelDescription(
+    channelId: string,
+    workspaceId?: string | null,
+  ): Promise<string | null> {
+    if (
+      !this.graphClient ||
+      !workspaceId ||
+      !isUuid(workspaceId) ||
+      !channelId.endsWith("@thread.tacv2")
+    ) {
+      return null;
+    }
+    const key = `${workspaceId}:${channelId}`;
+    const cached = this.channelDescriptionCache.get(key);
+    if (cached !== undefined) return cached || null;
+    try {
+      const channel = await this.graphClient.teams
+        .byTeamId(workspaceId)
+        .channels.byChannelId(channelId)
+        .get({ queryParameters: { select: ["description"] } });
+      const description = stripHtmlTags(channel?.description ?? "").trim();
+      this.channelDescriptionCache.set(key, description);
+      return description || null;
+    } catch (error) {
+      logger.warn(
+        { error: errorMessage(error), channelId },
+        "[MSTeamsProvider] Failed to get channel description",
+      );
+      // Answer without it for a minute rather than wait on Graph every reply.
+      this.channelDescriptionCache.set(key, "", 60 * 1000);
+      return null;
+    }
+  }
+
   private teamIdCache = new LRUCacheManager<string | null>({
     maxSize: CHATOPS_TEAM_CACHE.MAX_SIZE,
     defaultTtl: CHATOPS_TEAM_CACHE.TTL_MS,
@@ -996,41 +1134,70 @@ class MSTeamsProvider implements ChatOpsProvider {
   ): Promise<void> {
     try {
       const turnContext = metadata?.turnContext;
-      if (turnContext instanceof TurnContext) {
-        const isChannel =
-          turnContext.activity.conversation?.conversationType === "channel";
+      const conversationType =
+        turnContext instanceof TurnContext
+          ? turnContext.activity.conversation?.conversationType
+          : metadata?.conversationType;
 
-        if (isChannel) {
-          // Teams channels don't render typing indicators from bots.
-          // Send a placeholder message that will be updated with the real response.
-          const response = await turnContext.sendActivity("Thinking...");
-          if (response?.id && metadata) {
-            metadata.placeholderActivityId = response.id;
-          }
-        } else {
-          // DMs and group chats support native typing indicators
-          await turnContext.sendActivity(
-            Activity.fromObject({ type: ActivityTypes.Typing }),
-          );
+      if (conversationType === "channel") {
+        // Teams channels don't render typing indicators from bots. Post a
+        // placeholder, once, that the reply then replaces.
+        if (
+          metadata?.placeholderPosted ||
+          !(turnContext instanceof TurnContext)
+        )
+          return;
+        // A card, so the person can stop the answer while it is worked on.
+        const requesterId =
+          turnContext.activity.from?.aadObjectId ||
+          turnContext.activity.from?.id;
+        const response = await turnContext.sendActivity(
+          Activity.fromObject(
+            thinkingCardActivity(
+              requesterId
+                ? stopReplyData({
+                    channelId: _channelId,
+                    threadId: _threadTs || _channelId,
+                    requesterId,
+                  })
+                : undefined,
+            ),
+          ),
+        );
+        if (metadata) {
+          metadata.placeholderPosted = true;
+          if (response?.id) metadata.placeholderActivityId = response.id;
         }
         return;
       }
 
-      // Fallback: proactive messaging via continueConversation.
-      // Works for DMs/group chats but not for channel typing indicators.
-      if (!this.adapter) return;
+      // DMs and group chats show a native typing indicator for a few seconds;
+      // the manager resends it every typingRefreshIntervalMs. Not once the
+      // reply is out, nor while a question waits for the person.
+      if (
+        metadata?.replySent ||
+        metadata?.streamActive ||
+        Number(metadata?.questionsOpen ?? 0) > 0
+      )
+        return;
+      const typing = Activity.fromObject({ type: ActivityTypes.Typing });
+      if (turnContext instanceof TurnContext) {
+        try {
+          await turnContext.sendActivity(typing);
+          return;
+        } catch {
+          // The turn has ended; send it proactively below.
+        }
+      }
       const ref = metadata?.conversationReference as
         | ConversationReference
         | undefined;
-      if (!ref) return;
-
+      if (!this.adapter || !ref) return;
       await this.adapter.continueConversation(
         this.config.appId,
         ref,
         async (context) => {
-          await context.sendActivity(
-            Activity.fromObject({ type: ActivityTypes.Typing }),
-          );
+          await context.sendActivity(typing);
         },
       );
     } catch (error) {
@@ -1132,6 +1299,11 @@ class MSTeamsProvider implements ChatOpsProvider {
       ) {
         response.status(200).end();
       }
+      const stopSubmit = parseStopReplySubmit(context.activity.value);
+      if (stopSubmit) {
+        await this.handleStopReplySubmit(context, stopSubmit);
+        return;
+      }
       const questionSubmit = parseMsTeamsQuestionSubmit(context.activity.value);
       if (questionSubmit) {
         await this.handleQuestionSubmit(context, questionSubmit);
@@ -1204,6 +1376,88 @@ class MSTeamsProvider implements ChatOpsProvider {
       originalSenderEmail: value.originalSenderEmail as string | undefined,
       messageId: value.messageId as string | undefined,
     };
+  }
+
+  /**
+   * Shows the answer while it is written: Teams' streaming API in a 1:1 chat,
+   * an edited message elsewhere. Both offer Stop.
+   */
+  startReplyStream(message: IncomingChatMessage): ChatOpsReplyStream {
+    message.metadata ??= {};
+    const metadata = message.metadata;
+    const ref = metadata.conversationReference as
+      | ConversationReference
+      | undefined;
+    const withConversation = async (
+      logic: (context: TurnContext) => Promise<void>,
+    ) => {
+      if (!ref) throw new Error("No conversation reference to stream into");
+      await this.continueConversation(ref, logic);
+    };
+    const threadId = message.threadId ?? message.channelId;
+    return createMsTeamsReplyStream({
+      mode: metadata.conversationType === "personal" ? "native" : "edit",
+      metadata,
+      transport: {
+        send: async (activity) => {
+          let id: string | undefined;
+          await withConversation(async (context) => {
+            id = (await context.sendActivity(Activity.fromObject(activity)))
+              ?.id;
+          });
+          return id;
+        },
+        update: (activityId, activity) =>
+          withConversation(async (context) => {
+            await context.updateActivity(
+              Activity.fromObject({ ...activity, id: activityId }),
+            );
+          }),
+        remove: (activityId) =>
+          withConversation(async (context) => {
+            await context.deleteActivity(activityId);
+          }),
+      },
+      composeParts: (reply) => this.replyParts(reply),
+      sendUnstreamed: async (reply) => {
+        await this.sendReply({ ...reply, originalMessage: message });
+      },
+      stopData: stopReplyData({
+        channelId: message.channelId,
+        threadId,
+        requesterId: message.senderId,
+      }),
+      onStoppedByUser: () =>
+        stopChannelThreadReply({
+          provider: this.providerId,
+          channelId: message.channelId,
+          threadId,
+        }),
+    });
+  }
+
+  /** A click on an answer's Stop button: only the person who asked stops it. */
+  private async handleStopReplySubmit(
+    context: TurnContext,
+    submit: NonNullable<ReturnType<typeof parseStopReplySubmit>>,
+  ): Promise<void> {
+    const clickerId =
+      context.activity.from?.aadObjectId || context.activity.from?.id;
+    if (clickerId !== submit.requesterId) {
+      await context.sendActivity(
+        "Only the person who asked can stop this answer.",
+      );
+      return;
+    }
+    logger.info(
+      { channelId: submit.channelId, threadId: submit.threadId },
+      "[MSTeamsProvider] Answer stopped by the person who asked",
+    );
+    await stopChannelThreadReply({
+      provider: this.providerId,
+      channelId: submit.channelId,
+      threadId: submit.threadId,
+    });
   }
 
   private async continueConversation(
@@ -3461,4 +3715,115 @@ const TEAMS_REPLY_PART_MAX_BYTES = 20_000;
 
 function byteLength(text: string): number {
   return Buffer.byteLength(text, "utf8");
+}
+
+function runtimeAttentionActivity(runUrl: string, resolved: boolean): Activity {
+  return Activity.fromObject({
+    type: ActivityTypes.Message,
+    attachments: [
+      {
+        contentType: "application/vnd.microsoft.card.adaptive",
+        content: {
+          type: "AdaptiveCard",
+          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+          version: "1.4",
+          body: [
+            {
+              type: "TextBlock",
+              text: resolved
+                ? "Resolved — the runtime no longer needs your input."
+                : "The runtime needs your input.",
+              wrap: true,
+              ...(resolved ? { isSubtle: true } : { weight: "Bolder" }),
+            },
+          ],
+          actions: [{ type: "Action.OpenUrl", title: "Open run", url: runUrl }],
+        },
+      },
+    ],
+  });
+}
+
+/** @public — exported for tests */
+export function buildTeamsMessageLink(params: {
+  channelId: string;
+  messageId: string;
+  threadId?: string;
+  workspaceId?: string | null;
+  tenantId?: string;
+}): string | null {
+  const conversationId = stripThreadSuffix(params.channelId);
+  if (!conversationId?.startsWith("19:") || !/^\d+$/.test(params.messageId)) {
+    return null;
+  }
+  const query = new URLSearchParams();
+  if (params.tenantId) query.set("tenantId", params.tenantId);
+  if (conversationId.endsWith("@thread.v2")) {
+    query.set("context", JSON.stringify({ contextType: "chat" }));
+  } else {
+    if (params.workspaceId && isUuid(params.workspaceId)) {
+      query.set("groupId", params.workspaceId);
+    }
+    query.set("parentMessageId", params.threadId ?? params.messageId);
+  }
+  return `https://teams.microsoft.com/l/message/${encodeURIComponent(conversationId)}/${params.messageId}?${query.toString()}`;
+}
+
+const STOP_REPLY_ACTION = "stopReply";
+
+/** What an answer's Stop button submits: whose answer, in which thread. */
+function stopReplyData(params: {
+  channelId: string;
+  threadId: string;
+  requesterId: string;
+}): Record<string, unknown> {
+  return {
+    action: STOP_REPLY_ACTION,
+    c: params.channelId,
+    t: params.threadId,
+    u: params.requesterId,
+  };
+}
+
+/** @public — exported for tests */
+export function parseStopReplySubmit(value: unknown): {
+  channelId: string;
+  threadId: string;
+  requesterId: string;
+} | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (
+    v.action !== STOP_REPLY_ACTION ||
+    typeof v.c !== "string" ||
+    typeof v.t !== "string" ||
+    typeof v.u !== "string"
+  ) {
+    return null;
+  }
+  return { channelId: v.c, threadId: v.t, requesterId: v.u };
+}
+
+/** The channel placeholder an answer replaces, with Stop while it is worked on. */
+function thinkingCardActivity(
+  stopData: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return {
+    type: ActivityTypes.Message,
+    text: "",
+    attachments: [
+      {
+        contentType: "application/vnd.microsoft.card.adaptive",
+        content: {
+          type: "AdaptiveCard",
+          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+          version: "1.4",
+          body: [{ type: "TextBlock", text: "Thinking...", isSubtle: true }],
+          ...(stopData && {
+            actions: [{ type: "Action.Submit", title: "Stop", data: stopData }],
+          }),
+        },
+      },
+    ],
+  };
 }

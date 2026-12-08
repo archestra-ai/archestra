@@ -12,6 +12,8 @@ import type {
 } from "@/types";
 import MSTeamsProvider, {
   buildApprovalDecisionCard,
+  buildTeamsMessageLink,
+  parseStopReplySubmit,
   splitTeamsReplyText,
 } from "./ms-teams-provider";
 
@@ -2899,6 +2901,61 @@ describe("MSTeamsProvider follow-ups", () => {
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — Graph stand-in
     (provider as any).graphClient = {};
     expect(provider.supersedesFollowUpsFor(messageIn("channel"))).toBe(true);
+  });
+});
+
+describe("MSTeamsProvider message links and Stop", () => {
+  test("links a channel reply under its thread, and a group-chat message as a chat", () => {
+    const channel = new URL(
+      buildTeamsMessageLink({
+        channelId: "19:abc@thread.tacv2;messageid=1700000000001",
+        messageId: "1700000000002",
+        threadId: "1700000000001",
+        workspaceId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+        tenantId: "tenant-1",
+      })!,
+    );
+    expect(channel.pathname).toBe(
+      "/l/message/19%3Aabc%40thread.tacv2/1700000000002",
+    );
+    expect(Object.fromEntries(channel.searchParams)).toEqual({
+      tenantId: "tenant-1",
+      groupId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+      parentMessageId: "1700000000001",
+    });
+
+    const chat = new URL(
+      buildTeamsMessageLink({
+        channelId: "19:xyz@thread.v2",
+        messageId: "1700000000003",
+      })!,
+    );
+    expect(chat.searchParams.get("context")).toBe('{"contextType":"chat"}');
+
+    // A bot's 1:1 chat has no id the Teams client can open.
+    expect(
+      buildTeamsMessageLink({
+        channelId: "a:1abc",
+        messageId: "1700000000004",
+      }),
+    ).toBeNull();
+  });
+
+  test("reads only well-formed Stop submits", () => {
+    expect(
+      parseStopReplySubmit({
+        action: "stopReply",
+        c: "19:abc",
+        t: "1",
+        u: "aad-1",
+      }),
+    ).toEqual({ channelId: "19:abc", threadId: "1", requesterId: "aad-1" });
+    expect(
+      parseStopReplySubmit({ action: "stopReply", c: "19:abc" }),
+    ).toBeNull();
+    expect(
+      parseStopReplySubmit({ action: "askUserAnswer", q: "x" }),
+    ).toBeNull();
   });
 });
 

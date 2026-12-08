@@ -605,11 +605,15 @@ export interface ChatOpsProvider {
    * (`?thread_ts=`), so the reply link identifies both.
    * @param params.channelId - The channel ID containing the message
    * @param params.messageId - The message ID (Slack ts) to link to
+   * @param params.threadId - The thread root, for providers whose links name it (MS Teams)
+   * @param params.workspaceId - The workspace (MS Teams team), for providers whose links name it
    * @returns Permalink URL, or null if unavailable
    */
   getMessagePermalink?(params: {
     channelId: string;
     messageId: string;
+    threadId?: string;
+    workspaceId?: string | null;
   }): Promise<string | null>;
 
   /**
@@ -646,9 +650,13 @@ export interface ChatOpsProvider {
   /**
    * The description people gave a channel in the chat app (Slack's channel
    * purpose), or null when it has none. Channel members write it, so it is
-   * context for the agent, never instructions.
+   * context for the agent, never instructions. `workspaceId` is the channel's
+   * workspace, for providers that address a channel within it (MS Teams).
    */
-  getChannelDescription?(channelId: string): Promise<string | null>;
+  getChannelDescription?(
+    channelId: string,
+    workspaceId?: string | null,
+  ): Promise<string | null>;
 
   /**
    * Parse an interactive payload (e.g. button click) into a structured selection.

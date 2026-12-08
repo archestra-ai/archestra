@@ -5153,8 +5153,11 @@ describe("ChatOpsManager attachment passthrough", () => {
       provider: mockProvider,
     });
 
-    expect(executorSpy.mock.calls[0][0].message).toBe(
-      executorSpy.mock.calls[1][0].message,
+    // The two runs differ only in the id of the message that triggered them.
+    const withoutTriggerId = (prompt: string) =>
+      prompt.replace(/^- Message ID: .*$/m, "");
+    expect(withoutTriggerId(executorSpy.mock.calls[0][0].message)).toBe(
+      withoutTriggerId(executorSpy.mock.calls[1][0].message),
     );
   });
 

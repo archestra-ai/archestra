@@ -510,12 +510,8 @@ test.each(["slack", "ms-teams"] as const)(
     const prompt = JSON.stringify(spec);
     expect(prompt).toContain(incoming.text);
     expect(prompt).not.toContain("You are replying via");
-    expect(prompt.includes(TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME)).toBe(
-      providerId === "slack",
-    );
-    expect(prompt.includes("proactively send brief updates")).toBe(
-      providerId === "slack",
-    );
+    expect(prompt).toContain(TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME);
+    expect(prompt).toContain("proactively send brief updates");
     expect(prompt).not.toContain("Reply by default");
     expect(prompt).toContain("Directly @mentioned: no");
     expect(prompt).toContain("Thread reference:");
@@ -650,9 +646,7 @@ test.each([
       `${providerId === "slack" ? "Slack" : "MS Teams"}: Help me with this`,
     );
     const prompt = JSON.stringify(launch.mock.calls[0][0]);
-    expect(prompt.includes("proactively send brief updates")).toBe(
-      providerId === "slack",
-    );
+    expect(prompt).toContain("proactively send brief updates");
     expect(prompt).toContain("You are replying via");
     expect(prompt).toContain("Your final answer is posted");
     expect(prompt).toContain("Reply by default");

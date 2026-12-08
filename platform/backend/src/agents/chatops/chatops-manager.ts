@@ -3553,8 +3553,14 @@ export class ChatOpsManager {
       "[ChatOps] Run aborted (thread stopped, muted, or superseded by a follow-up) — dropping reply",
     );
     if (!wasRunSuperseded(abortSignal) && !params.overtaken) {
+      // The metadata names the run's own working placeholder: an MS Teams
+      // "Thinking..." message the stopped answer would otherwise leave behind.
       await provider
-        .clearTypingStatus?.(message.channelId, message.threadId ?? "")
+        .clearTypingStatus?.(
+          message.channelId,
+          message.threadId ?? "",
+          message.metadata,
+        )
         ?.catch(() => {});
     }
     return { success: true, agentResponse: "" };

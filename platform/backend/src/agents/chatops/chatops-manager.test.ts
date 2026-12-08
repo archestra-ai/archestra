@@ -1325,8 +1325,12 @@ describe("ChatOpsManager security validation", () => {
         makeInternalAgent,
       });
 
+      const clearTypingStatus = vi.fn().mockResolvedValue(undefined);
+      mockProvider.clearTypingStatus = clearTypingStatus;
+      const message = createMockMessage();
+
       const result = await manager.processMessage({
-        message: createMockMessage(),
+        message,
         provider: mockProvider,
       });
 
@@ -1335,6 +1339,14 @@ describe("ChatOpsManager security validation", () => {
       expect(result.agentResponse).toBe("");
       // Neither the answer nor an "aborted" error reaches the muted thread.
       expect(sendReplySpy).not.toHaveBeenCalled();
+      // The run's own working placeholder (a Teams "Thinking..." message) is
+      // named, so it goes too.
+      expect(message.metadata).toBeDefined();
+      expect(
+        clearTypingStatus.mock.calls.some(
+          ([, , metadata]) => metadata === message.metadata,
+        ),
+      ).toBe(true);
     });
 
     test("stays silent when the mute aborts the run during the auto-retry leg", async ({

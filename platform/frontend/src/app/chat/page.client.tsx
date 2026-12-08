@@ -199,7 +199,7 @@ import {
 } from "@/lib/llm-provider-api-keys.query";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { useOrganization } from "@/lib/organization.query";
+import { organizationKeys, useOrganization } from "@/lib/organization.query";
 import { useProject, useProjectFiles } from "@/lib/projects/projects.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { useScheduleTriggerRun } from "@/lib/schedule-trigger.query";
@@ -3189,8 +3189,15 @@ export function ChatPageContent({
     organizationSettings: ["update"],
   });
   const [firstKeyAdded, setFirstKeyAdded] = useState(false);
+  // The cached org and key list are from before the key was added, and adding
+  // a key can set the org default on the server (a first OpenRouter key does).
+  // Read both again before deciding on the step: otherwise its model picker
+  // opens on stale data and closes when the next org poll sees the default.
+  const [isRereadingAfterFirstKey, setIsRereadingAfterFirstKey] =
+    useState(false);
   const showDefaultModelStep =
     firstKeyAdded &&
+    !isRereadingAfterFirstKey &&
     canSetDefaultModel === true &&
     Boolean(organization) &&
     !organization?.defaultModelId;
@@ -3200,6 +3207,7 @@ export function ChatPageContent({
   useEffect(() => {
     if (
       firstKeyAdded &&
+      !isRereadingAfterFirstKey &&
       !isDefaultModelPermissionPending &&
       !isOrgLoading &&
       (!canSetDefaultModel || !organization || organization.defaultModelId)
@@ -3209,6 +3217,7 @@ export function ChatPageContent({
     }
   }, [
     firstKeyAdded,
+    isRereadingAfterFirstKey,
     isDefaultModelPermissionPending,
     isOrgLoading,
     canSetDefaultModel,
@@ -3217,7 +3226,15 @@ export function ChatPageContent({
   ]);
   const handleFirstKeyAdded = useCallback(() => {
     setFirstKeyAdded(true);
-  }, []);
+    setIsRereadingAfterFirstKey(true);
+    // A failed read keeps the cached data, and the step decides on that.
+    void Promise.all([
+      queryClient.refetchQueries({ queryKey: organizationKeys.details() }),
+      queryClient.refetchQueries({
+        queryKey: ["available-llm-provider-api-keys"],
+      }),
+    ]).finally(() => setIsRereadingAfterFirstKey(false));
+  }, [queryClient]);
   const finishFirstRunOnboarding = useCallback(() => {
     setFirstKeyAdded(false);
     router.push("/chat");
@@ -3276,7 +3293,11 @@ export function ChatPageContent({
   // First-run step 2: after the first key exists, set the org default model on
   // the same onboarding backdrop before the composer opens. Checked before the
   // no-key branch so it wins the moment a key is added (before the keys query
-  // has refetched), rather than flashing the add-key screen again.
+  // has refetched), rather than flashing the add-key screen again. While the
+  // org and keys are read again, a loading state holds that place.
+  if (firstKeyAdded && isRereadingAfterFirstKey) {
+    return <LoadingState variant="fill" />;
+  }
   if (showDefaultModelStep) {
     return <DefaultModelOnboardingStep onDone={finishFirstRunOnboarding} />;
   }

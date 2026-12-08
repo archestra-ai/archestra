@@ -12,7 +12,7 @@ export const SKILL_SANDBOX_TOOL_RESULTS_DIR = `${SKILL_SANDBOX_HOME}/tool-result
 
 /** Per-skill root inside the container, e.g. `/skills/<skill-name>`. */
 export function skillRootPath(skillName: string): string {
-  // Mirrors `skill_root_path` in sandbox-core/src/validation.rs. Reject ""/"."
+  // Mirrors `skillRootPath` in sandbox-runtime/validation.ts. Reject ""/"."
   // too: both collapse `/skills/<name>` onto the shared `/skills` root.
   if (
     skillName === "" ||

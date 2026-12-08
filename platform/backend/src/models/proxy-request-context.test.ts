@@ -108,7 +108,6 @@ test("one request snapshot preserves scoped model, team, label and deployment me
   await GuardrailsDeploymentModel.set({
     enabled: true,
     unsupportedClientAction: "block",
-    breakTheGlassEnabled: false,
   });
   expect((await ProxyRequestContextModel.read(params)).guardrails).toEqual(
     await GuardrailsDeploymentModel.get(),

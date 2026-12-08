@@ -1,3 +1,4 @@
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import type { ChatTaskBridge } from "@/clients/chat-task-bridge";
 import type { TokenAuthContext } from "@/clients/mcp-client";
@@ -98,6 +99,12 @@ export interface ArchestraContext {
    */
   elicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /**
+   * Shows an ordinary ask_user question where no chat form exists, such as
+   * buttons in a Slack thread. Never used for guardrail reviews, which keep
+   * their own approval flow there.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+  /**
    * The client shows a form's message as one paragraph and cannot be handed
    * assistant text (Cursor). A guardrail review then asks with a short form
    * that offers Inspect, and returns the complete review as the asking
@@ -117,6 +124,11 @@ export interface ArchestraContext {
    * instance is shared down the delegation chain so nested calls surface too.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /**
+   * Collects images a model draws in this run and in every subagent it
+   * delegates to. One instance is shared down the delegation chain.
+   */
+  generatedImages?: GeneratedImageSink;
   /**
    * Bridge that detaches a long-running dispatched call into a durable,
    * cancellable task. Matters most for `run_tool`: in `search_and_run_only`

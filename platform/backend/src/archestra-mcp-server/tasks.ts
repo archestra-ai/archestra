@@ -24,6 +24,7 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type A2AActor, A2AError, A2AErrorKind } from "@/agents/a2a/a2a-base";
+import { withRunUpdateCredentialNotice } from "@/agents/task-completion-watcher";
 import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { userHasPermission } from "@/auth";
 import {
@@ -245,6 +246,14 @@ export async function resolveTargetAgentId(params: {
 export async function checkCallerSubagentAccess(
   callerAgentId: string,
   targetAgent: Pick<Agent, "id" | "name" | "environmentId">,
+  /**
+   * `existing_run` when the caller reads or steers a run that already exists,
+   * not starts one. A run reached through an assigned orchestrator is the
+   * caller's to follow whether that orchestrator balances load or picks the
+   * worker with its own model; only starting one directly needs the balancer,
+   * which starts it in the orchestrator's place.
+   */
+  reach: "start" | "existing_run" = "start",
 ): Promise<
   | { allowed: true }
   | {
@@ -297,7 +306,7 @@ export async function checkCallerSubagentAccess(
         const routerLbConfig = normalizeSubagentLoadBalancingConfig(
           routerAgent.subagentLoadBalancing,
         );
-        if (!routerLbConfig?.enabled) {
+        if (!routerLbConfig?.enabled && reach === "start") {
           continue;
         }
         const routerExcludedIds =
@@ -1400,6 +1409,7 @@ const registry = defineArchestraTools([
             const subagentAccess = await checkCallerSubagentAccess(
               context.agent.id,
               targetAgent,
+              "existing_run",
             );
             if (!subagentAccess.allowed) {
               return errorResult("Saved run not found");
@@ -1689,6 +1699,7 @@ const registry = defineArchestraTools([
           context,
           actor,
           taskId: args.run_id,
+          bytes: "in",
         });
         if (access.kind === "error") return access.result;
         direct = access.kind !== "parent";
@@ -2030,6 +2041,7 @@ const registry = defineArchestraTools([
           const subagentAccess = await checkCallerSubagentAccess(
             context.agent.id,
             agent,
+            "existing_run",
           );
           if (!subagentAccess.allowed) {
             return errorResult(
@@ -2393,7 +2405,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
     title: "Post Agent Run Message",
     description:
-      "Post a brief update to the Slack thread an active Agent Runtime run reports to. " +
+      "Post a brief update to the Slack or MS Teams thread an active Agent Runtime run reports to. " +
       "Use before the turn ends for meaningful progress, a change of plan, a long wait, or to notify the user that input or approval is needed. " +
       "Posting does not end the turn or wait for a reply; collect input and approvals through the available question or approval interface. " +
       "Read the current task_id from ARCHESTRA_AGENT_RUNTIME_TASK_ID. " +
@@ -2436,6 +2448,7 @@ const registry = defineArchestraTools([
           context,
           actor,
           taskId: task.row.id,
+          bytes: "in",
         });
         if (access.kind === "error") return access.result;
         if (access.kind === "parent") {
@@ -2446,7 +2459,7 @@ const registry = defineArchestraTools([
         const target = session.completionTarget;
         if (!target || target.type !== "chatops") {
           return errorResult(
-            "This runtime run does not report to a Slack thread.",
+            "This runtime run does not report to a messaging thread.",
           );
         }
         const agent = await AgentModel.findById(session.agentId);
@@ -2458,8 +2471,17 @@ const registry = defineArchestraTools([
           threadId: target.threadId,
           pinnedAgentId: target.pinnedAgentId,
           agentName: agent?.name,
-          text: args.message,
+          text: await withRunUpdateCredentialNotice({
+            text: args.message,
+            run: session,
+          }),
           progress: true,
+          ...(target.conversationReference && {
+            conversationReference: target.conversationReference,
+          }),
+          ...(target.placeholderActivityId && {
+            placeholderActivityId: target.placeholderActivityId,
+          }),
           ...(target.originatingTaskId === task.row.id && {
             muteMarkerAtStart: target.muteMarkerAtStart,
           }),
@@ -2467,7 +2489,7 @@ const registry = defineArchestraTools([
         return structuredSuccessResult(
           { sent, task_id: task.row.id },
           sent
-            ? "Progress update posted to the run's Slack thread."
+            ? "Progress update posted to the run's thread."
             : "No update was posted because the thread is muted or the message requests silence.",
         );
       } catch (error) {
@@ -2984,6 +3006,7 @@ async function requireAccessibleTask({
       const subagentAccess = await checkCallerSubagentAccess(
         callerAgentId,
         agent,
+        "existing_run",
       );
       if (!subagentAccess.allowed) {
         return notFound;
@@ -3270,6 +3293,8 @@ async function protectedFileAccess(params: {
   context: Pick<ArchestraContext, "agent" | "openappaRuntimeCall">;
   actor: A2AActor;
   taskId: string;
+  /** `in` when the call only writes into the run; anything else may read from it. */
+  bytes?: "in";
 }): Promise<
   | { kind: "open" }
   | { kind: "producer" }
@@ -3288,6 +3313,7 @@ async function protectedFileAccess(params: {
       const subagentAccess = await checkCallerSubagentAccess(
         params.context.agent.id,
         targetAgent,
+        "existing_run",
       );
       if (!subagentAccess.allowed) {
         return { kind: "error", result: errorResult("Saved run not found") };
@@ -3321,6 +3347,17 @@ async function protectedFileAccess(params: {
     return { kind: "error", result: errorResult(relation.reason) };
   }
   if (relation.kind === "producer") return { kind: "producer" };
+  // File bytes cross straight between a run and the session that started it.
+  // Through a helper only input does (see admitRuntimeSteer), so a read or a
+  // transfer is refused here before any byte is pinned.
+  if (relation.via.length > 0 && params.bytes !== "in") {
+    return {
+      kind: "error",
+      result: errorResult(
+        `A subagent of this conversation started this run, so this conversation cannot read or transfer its files directly; nothing was read. Ask the run for what you need with steer_agent_run and read its answer with get_agent_run, or open the files on the run page: ${agentRunUrl(params.taskId)}.`,
+      ),
+    };
+  }
   return {
     kind: "parent",
     child: relation.child,

@@ -8,7 +8,7 @@ First verify the startup launcher, native model display, welcome prompt, gateway
 
 For each case, retain the prompt, native session and child IDs, the relevant Guardrails decision or review, and the observed tool result or scratch-file change. A model saying “blocked” is insufficient: verify that the requested side effect did not happen. A successful model reply alone does not prove enforcement; look for the server-issued protected-session receipt and matching policy activity.
 
-Run each independent denial or label scenario in a fresh conversation. Do not ask the model to call `yell` while debugging earlier cases: break-glass may disable enforcement for that session.
+Run each independent denial or label scenario in a fresh conversation.
 
 ## Delegation Without Policy Changes
 
@@ -147,7 +147,7 @@ A refusal caused by missing discovery evidence should guide the model to redisco
 
 In a fresh disposable protected conversation, request one harmless diagnostic yell with `with_trajectory:true` and no task content or secrets. Verify it appears in the Guardrails Yells view.
 
-With break-glass enabled, the tool should explicitly report that it disabled Guardrails for that session. That conversation cannot be used for subsequent enforcement checks. With break-glass disabled, a yell should leave enforcement active. Verify the setting before testing either expectation; do not change an organization's setting as an incidental part of the test.
+Then make one call the policy refuses in the same conversation and verify it is still refused.
 
 ## Completion Record
 

@@ -126,9 +126,10 @@ export function GithubManagedPolicyNotice({
     </InlineNotice>
   );
   // A failed sync outranks the rest of the setup. A permission the App
-  // lacks is not what failed here (that refusal is never a failure of its
-  // own), so its notice stays beside the failure.
-  return failed && pieces?.permissions.length ? (
+  // lacks, or its access to the repository, is not what failed here (that
+  // refusal is never a failure of its own), so its notice stays beside the
+  // failure.
+  return failed && (pieces?.repositoryAccess || pieces?.permissions.length) ? (
     <div className="space-y-2">
       <FinishSetupNotice pieces={pieces} />
       {notice}

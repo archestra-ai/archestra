@@ -1,10 +1,6 @@
-# sandbox-base: the baked execution base for the Dagger code sandbox.
-#
-# Mirrors what `sandbox-core/src/backends/dagger.rs` `build_warm_base()` builds at
-# run time, so a restricted engine never has to apt/uv over the network. The apt
-# set, python deps, venv path, and provenance marker are kept in sync with the
-# DEFAULT_* constants there by `check:sandbox-base` in CI. The base image is
-# digest-pinned and the python deps come from a committed, hashed
+# sandbox-base: the image every code sandbox pod runs. A sandbox runs as an
+# unprivileged user, so everything it starts with is built in here. The base
+# image is digest-pinned and the python deps come from a committed, hashed
 # `requirements.lock` (regenerate with `make update-lockfile` after editing
 # pyproject.toml); the apt toolbelt is not version-pinned, so it floats with the
 # Debian mirror.

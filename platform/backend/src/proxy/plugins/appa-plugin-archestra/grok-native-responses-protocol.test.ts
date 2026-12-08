@@ -2720,8 +2720,9 @@ for (const [background, chat] of [
         organizationId,
         parentSessionId: session.session_id,
       });
-      // Retained child-rejection receipts must not waive the parent when
-      // replayed. Nor may a waiver release an unrecorded or foreign resume.
+      // Retained child-rejection receipts must not release the parent when
+      // replayed. Nor may the legacy block column release an unrecorded or
+      // foreign resume.
       config.openappa.yellEnabled = true;
       await GuardrailsDeploymentModel.set({ unapprovableBlockMode: "allow" });
       for (const foreignParent of [false, true]) {
@@ -2749,7 +2750,7 @@ for (const [background, chat] of [
           ),
           JSON.stringify({
             output: refusedOutput,
-            waivers: await OpenAppaYellModel.list({
+            yells: await OpenAppaYellModel.list({
               organizationId,
               limit: 20,
               status: "all",
@@ -2827,9 +2828,22 @@ for (const [background, chat] of [
                   item.content?.map((part) => part.text ?? "") ?? [],
               )
               .join("\n");
-        const offerId = ruling
-          ?.split("  - Take no return when")[1]
-          ?.match(/offer_id["\s:]+([a-zA-Z0-9_-]+)/)?.[1];
+        // The block's structured offers, as the runtime recorded them.
+        const refusals = new Client({ connectionString: databaseUrl });
+        await refusals.connect();
+        let offerId: string | undefined;
+        try {
+          const refused = await refusals.query(
+            "SELECT decision FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+            [organizationId, session.session_id, "call:void-spawn"],
+          );
+          const offers: Array<{ offer_id: string; returns?: unknown }> =
+            refused.rows[0]?.decision?.offers ?? [];
+          offerId = offers.find((offer) => offer.returns === "void")?.offer_id;
+        } finally {
+          await refusals.end();
+        }
+        expect(ruling, blocked.body).toBeTruthy();
         expect(offerId, blocked.body).toBeTruthy();
         expect(notice, blocked.body).toBeTruthy();
         rootHistory.push(notice, {
@@ -2954,7 +2968,7 @@ for (const [background, chat] of [
           output: `Subagent started in background.\nsubagent_id: ${voidId}\ndescription: Synthetic`,
         });
         // Replaying the resolved denial is history, not a new refusal. The
-        // retired waiver settings stay set: they must waive nothing.
+        // legacy block column stays at allow: it must release nothing.
         for (let replay = 0; replay < 2; replay++) {
           planned = [message("The background child is still running.")];
           const waiting = await post(rootId, rootHistory);
@@ -2976,7 +2990,7 @@ for (const [background, chat] of [
           ).toEqual([]);
           const forwarded = JSON.stringify(providerBodies.at(-1));
           expect(forwarded).not.toContain("Client placeholder");
-          expect(forwarded).toContain("This call starts a subagent");
+          expect(forwarded).toContain(String(offerId));
         }
         voidHistory.push({
           role: "assistant",
@@ -3025,7 +3039,7 @@ for (const [background, chat] of [
         planned = [message("The child returned nothing.")];
         const before = providerBodies.length;
         const parentReturn = await post(rootId, rootHistory);
-        // The runtime released no child return, and no waiver stands in for
+        // The runtime released no child return, and nothing stands in for
         // one: the parent's request is refused before its model sees the text.
         expect(parentReturn.statusCode, parentReturn.body).toBe(409);
         expect(providerBodies).toHaveLength(before);
@@ -3066,9 +3080,23 @@ for (const [background, chat] of [
             (item: { name?: string }) => item.name === "spawn_subagent",
           ),
         ).toBe(false);
-        expect(JSON.stringify(outputOf(stillProtected))).toContain(
-          "has not declared what its return may carry",
-        );
+        // Held for its own return declaration, which the block offers.
+        const held = new Client({ connectionString: databaseUrl });
+        await held.connect();
+        try {
+          const refused = await held.query(
+            "SELECT decision FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+            [organizationId, session.session_id, "call:new-undeclared-spawn"],
+          );
+          expect(refused.rows[0]?.decision).toMatchObject({
+            decision: "deny_call",
+            offers: expect.arrayContaining([
+              expect.objectContaining({ returns: "void" }),
+            ]),
+          });
+        } finally {
+          await held.end();
+        }
       }
     },
     60000,

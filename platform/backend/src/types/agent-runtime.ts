@@ -252,6 +252,21 @@ export type MissingAgentRuntimeCredential = z.infer<
 >;
 
 /**
+ * An optional personal credential a run started without: the invoking person
+ * never set it up, or their stored connection stopped working. The run goes
+ * ahead, and its final reply carries the link to set it up.
+ */
+export const AgentRunUnavailableCredentialSchema =
+  MissingAgentRuntimeCredentialSchema.pick({
+    key: true,
+    label: true,
+    reconnect: true,
+  });
+export type AgentRunUnavailableCredential = z.infer<
+  typeof AgentRunUnavailableCredentialSchema
+>;
+
+/**
  * Machine-readable marker on the 409 returned when a spawn is blocked purely
  * for want of personal credentials. Clients key the "connect your credentials"
  * prompt off this rather than parsing prose.
@@ -425,6 +440,9 @@ export const SelectAgentRunRecordSchema = createSelectSchema(
   completionTarget: AgentRunCompletionTargetSchema.nullable(),
   /** Null on runs that started before limits were recorded. */
   runtimeLimits: AgentRunLimitsSchema.nullable(),
+  unavailableCredentials: z
+    .array(AgentRunUnavailableCredentialSchema)
+    .nullable(),
 });
 export const InsertAgentRunRecordSchema = createInsertSchema(
   schema.agentRunsTable,
@@ -437,6 +455,10 @@ export const InsertAgentRunRecordSchema = createInsertSchema(
       .optional(),
     completionTarget: AgentRunCompletionTargetSchema.nullable().optional(),
     runtimeLimits: AgentRunLimitsSchema.nullable().optional(),
+    unavailableCredentials: z
+      .array(AgentRunUnavailableCredentialSchema)
+      .nullable()
+      .optional(),
   })
   .omit({ id: true, startedAt: true, endedAt: true });
 
@@ -459,6 +481,8 @@ export const SelectAgentRunSchema = SelectAgentRunRecordSchema.omit({
   completionNotificationClaimedAt: true,
   completionNotifiedAt: true,
   activeDeadlineSeconds: true,
+  // Read by completion delivery, which puts the setup link in the reply.
+  unavailableCredentials: true,
 }).extend({
   state: A2ATaskStateSchema,
   statusReason: z.string().nullable(),

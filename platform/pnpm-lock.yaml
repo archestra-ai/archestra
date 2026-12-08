@@ -187,16 +187,6 @@ importers:
         specifier: ^3.4.0
         version: 3.6.2(@emnapi/runtime@1.11.3)(@types/node@25.9.1)
 
-  archestra-rs/sandbox-rs:
-    dependencies:
-      '@archestra/napi-loader':
-        specifier: workspace:*
-        version: link:../napi-loader
-    devDependencies:
-      '@napi-rs/cli':
-        specifier: ^3.4.0
-        version: 3.6.2(@emnapi/runtime@1.11.3)(@types/node@25.9.1)
-
   backend:
     dependencies:
       '@a2a-js/sdk':
@@ -253,9 +243,6 @@ importers:
       '@archestra/router-rs':
         specifier: workspace:*
         version: link:../archestra-rs/router-rs
-      '@archestra/sandbox-rs':
-        specifier: workspace:*
-        version: link:../archestra-rs/sandbox-rs
       '@archestra/shared':
         specifier: workspace:*
         version: link:../shared
@@ -337,9 +324,6 @@ importers:
       '@kubernetes/client-node':
         specifier: ^1.4.0
         version: 1.4.0
-      '@kubiks/otel-drizzle':
-        specifier: ^2.1.0
-        version: 2.1.0(@opentelemetry/api@1.9.0)(drizzle-orm@0.45.2(@electric-sql/pglite@0.3.16)(@opentelemetry/api@1.9.0)(@types/pg@8.18.0)(kysely@0.28.17)(pg@8.20.0))
       '@linear/sdk':
         specifier: ^81.0.0
         version: 81.0.0(graphql@16.13.2)
@@ -2667,13 +2651,6 @@ packages:
 
   '@kubernetes/client-node@1.4.0':
     resolution: {integrity: sha512-Zge3YvF7DJi264dU1b3wb/GmzR99JhUpqTvp+VGHfwZT+g7EOOYNScDJNZwXy9cszyIGPIs0VHr+kk8e95qqrA==}
-
-  '@kubiks/otel-drizzle@2.1.0':
-    resolution: {integrity: sha512-9UHb0od3jwa6zTWMyEYPIZcUq5PDaziCmQLMLakSK2zeqy12SFZ3SAGWXJTgEr8valn/Wa+DKVs+Z3aqKQUpvg==}
-    engines: {node: ^18.19.0 || >=20.6.0}
-    peerDependencies:
-      '@opentelemetry/api': '>=1.9.0 <2.0.0'
-      drizzle-orm: '>=0.28.0'
 
   '@linear/sdk@81.0.0':
     resolution: {integrity: sha512-9WYd4eRbFTFNLlWU625/aKLzSu5QfOZ7cYuoxkGZbCB44/8aEOQyCzjOifeSWvYgSMCoO0jF4+XnVtZjC5bf8g==}
@@ -5532,6 +5509,7 @@ packages:
   '@sentry/cli@3.3.3':
     resolution: {integrity: sha512-4CZtfgiOraX+BntMjYQhfLDArXwpqt3sEo5Zdj2pqWSZSd4yI3ncfQ21CsxLcI/sUQrjmD5Vzidu4/1OShyxtA==}
     engines: {node: '>= 18'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/conventions@0.16.0':
@@ -13388,11 +13366,6 @@ snapshots:
       - react-native-b4a
       - supports-color
       - utf-8-validate
-
-  '@kubiks/otel-drizzle@2.1.0(@opentelemetry/api@1.9.0)(drizzle-orm@0.45.2(@electric-sql/pglite@0.3.16)(@opentelemetry/api@1.9.0)(@types/pg@8.18.0)(kysely@0.28.17)(pg@8.20.0))':
-    dependencies:
-      '@opentelemetry/api': 1.9.0
-      drizzle-orm: 0.45.2(@electric-sql/pglite@0.3.16)(@opentelemetry/api@1.9.0)(@types/pg@8.18.0)(kysely@0.28.17)(pg@8.20.0)
 
   '@linear/sdk@81.0.0(graphql@16.13.2)':
     dependencies:

@@ -20,6 +20,8 @@ import { getChatRosterBootstrap } from "@/routes/agent";
 import { secretManager } from "@/secrets-manager";
 import { createGitlabToken } from "@/services/git-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
+import { githubJson } from "@/services/openappa-github";
+import { resolveOpenAppaGithubAccess } from "@/services/openappa-github-access";
 import {
   checkDueAppaGithubSyncs,
   configureAppaGithubSync,
@@ -30,6 +32,7 @@ import {
   getAppaGithubSync,
   getAppaSelfService,
   getRepositoryProtection,
+  POLICY_CHECK_NAME,
   rulesFileRefusal,
   syncAppaGithubPolicy,
   updateAppaGithubSync,
@@ -38,6 +41,7 @@ import { expect, test, vi } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
+import { ApiError } from "@/types";
 import {
   ensureSelfServiceInclude,
   followPolicyChangeStatus,
@@ -208,6 +212,8 @@ function serveRepository(state: {
 async function connectApp(params: {
   organizationId: string;
   refuse?: string[];
+  /** The installation does not include the repository: every token is refused. */
+  noAccess?: boolean;
   /** The policy file's path; a folder puts the policy in a shared repository. */
   path?: string;
   /** Whether the servers' editors change their own rules; on unless told otherwise. */
@@ -245,6 +251,7 @@ async function connectApp(params: {
     repositories?: string[];
     permissions?: Record<string, string>;
   }> = [];
+  let repositoryAccess = !params.noAccess;
   server.use(
     // The App as GitHub names it: the policy check is named after it.
     http.get("https://api.github.com/app", () =>
@@ -257,6 +264,14 @@ async function connectApp(params: {
       async ({ request }) => {
         const asked = (await request.json()) as (typeof tokens)[number];
         tokens.push(asked);
+        if (!repositoryAccess)
+          return HttpResponse.json(
+            {
+              message:
+                "There is at least one repository that does not exist or is not accessible to the parent installation.",
+            },
+            { status: 422 },
+          );
         if (
           Object.keys(asked.permissions ?? {}).some((name) =>
             params.refuse?.includes(name),
@@ -269,8 +284,9 @@ async function connectApp(params: {
             },
             { status: 422 },
           );
+        // Each token is new, as GitHub's are.
         return HttpResponse.json({
-          token: `token-${Object.keys(asked.permissions ?? {})
+          token: `token-${tokens.length}-${Object.keys(asked.permissions ?? {})
             .sort()
             .join("-")}`,
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
@@ -278,7 +294,13 @@ async function connectApp(params: {
       },
     ),
   );
-  return { tokens };
+  return {
+    tokens,
+    /** The repository leaves the installation: GitHub refuses new tokens for it. */
+    removeRepository: () => {
+      repositoryAccess = false;
+    },
+  };
 }
 
 /** A sync, which brings the repository's protection in line, and what it found. */
@@ -1989,17 +2011,296 @@ test("each job's GitHub App token covers the policy repository and its own permi
     ]),
   );
   const protection = await getRepositoryProtection(org.id);
+  // The check's token asks for Pull requests and Checks; only Checks is
+  // missing, and only Checks is named.
   expect(protection?.branchRules).toMatchObject({
     state: "needs_permission",
-    detail: expect.stringContaining("Checks (read and write)"),
+    detail: `The GitHub App cannot post the ${POLICY_CHECK_NAME} check: The GitHub App is missing the Checks (read and write) permission. Grant it in the App's settings on GitHub, then accept the change on its installation.`,
   });
 
   // A check token the App was not granted backs off instead of failing.
+  const asked = tokens.length;
   await checkDueAppaGithubSyncs();
-  expect(tokens.at(-1)?.permissions).toEqual({
+  expect(tokens.slice(asked).map((token) => token.permissions)).toContainEqual({
     checks: "write",
     pull_requests: "read",
   });
+});
+
+test("an App whose installation does not include the policy repository is told apart from a missing permission", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({ organizationId: org.id, noAccess: true });
+
+  await syncAppaGithubPolicy(org.id);
+  expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+    "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
+  );
+  // Every permission is refused, but none is named: the access is what
+  // the App lacks.
+  const grants = await getAppaGithubAppGrants(org.id);
+  expect(grants?.repositoryAccess).toBe(false);
+  expect(grants?.permissions.every((permission) => !permission.granted)).toBe(
+    true,
+  );
+});
+
+test("a token minted before the installation lost the repository is refused with the missing access named, not GitHub's bare 404", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const { tokens, removeRepository } = await connectApp({
+    organizationId: org.id,
+  });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  await syncAppaGithubPolicy(org.id);
+  expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+    null,
+  );
+
+  // The repository leaves the installation: GitHub answers the token the
+  // last sync kept with 404, and refuses a new one.
+  removeRepository();
+  server.use(
+    http.get(`${REPO}/commits/:ref`, () => new Response(null, { status: 404 })),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    await syncAppaGithubPolicy(org.id);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
+    );
+    // The refused token is dropped: the next sync asks GitHub at once.
+    const asked = tokens.length;
+    await syncAppaGithubPolicy(org.id);
+    expect(tokens.length).toBeGreaterThan(asked);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+      "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the branch rules read with a token minted before the installation lost the repository names the missing access, not a plan without rulesets", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const { removeRepository } = await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  expect((await syncAndProtect(org.id))?.branchRules).toMatchObject({
+    state: "missing",
+  });
+
+  // The repository leaves the installation: GitHub answers the rules read
+  // with the token the last read kept with 404, and refuses a new one.
+  removeRepository();
+  server.use(
+    http.get(`${REPO}/rules/branches/:branch`, () =>
+      HttpResponse.json({ message: "Not Found" }, { status: 404 }),
+    ),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    expect(
+      (await getRepositoryProtection(org.id, { fresh: true }))?.branchRules,
+    ).toEqual({
+      state: "error",
+      detail:
+        "The GitHub App has no access to example/policies. Add the repository to the App's installation on GitHub. If example/policies was deleted or renamed, pick another with Edit source.",
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a request GitHub refuses for its own reason keeps its error, and checks the App's grants at most once a minute", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const { tokens } = await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  await syncAppaGithubPolicy(org.id);
+  // The App keeps every grant; the branch itself answers 404.
+  server.use(
+    http.get(`${REPO}/commits/:ref`, () => new Response(null, { status: 404 })),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    const before = tokens.length;
+    await syncAppaGithubPolicy(org.id);
+    const error = (await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError;
+    expect(error).toBe(
+      "Repository not found: example/policies, or its main branch. It may have been deleted or renamed, or the App lost access. Pick another with Edit source.",
+    );
+    // One fresh token showed the grants intact; a sync within the minute
+    // trusts it and asks for none.
+    const rechecked = tokens.length;
+    expect(rechecked).toBeGreaterThan(before);
+    await syncAppaGithubPolicy(org.id);
+    expect(tokens.length).toBe(rechecked);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
+      error,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a token GitHub refuses on every request checks the App's grants once a minute, not once a request", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({ organizationId: org.id });
+  // GitHub mints a new token each time.
+  let minted = 0;
+  server.use(
+    http.post(
+      "https://api.github.com/app/installations/:installation/access_tokens",
+      () => {
+        minted += 1;
+        return HttpResponse.json({
+          token: `token-${minted}`,
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        });
+      },
+    ),
+    http.get(
+      `${REPO}/contents/missing.toml`,
+      () => new Response(null, { status: 404 }),
+    ),
+  );
+  const { token } = await resolveOpenAppaGithubAccess(
+    {
+      organizationId: org.id,
+      githubPatId: null,
+      githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+        ?.githubAppConfigId as string,
+      repo: "example/policies",
+    },
+    { contents: "read" },
+  );
+  const read = () =>
+    githubJson({
+      url: `${REPO}/contents/missing.toml`,
+      token,
+      errors: async () => new ApiError(404, "missing.toml not found"),
+    });
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    // The first refusal checks the grants with a fresh token; the job's
+    // next requests within the minute trust that check.
+    for (let request = 0; request < 3; request++)
+      await expect(read()).rejects.toThrow("missing.toml not found");
+    expect(minted).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a check that cannot get a fresh token leaves the request its own error", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({ organizationId: org.id });
+  const { token } = await resolveOpenAppaGithubAccess(
+    {
+      organizationId: org.id,
+      githubPatId: null,
+      githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+        ?.githubAppConfigId as string,
+      repo: "example/policies",
+    },
+    { contents: "read" },
+  );
+  server.use(
+    http.post(
+      "https://api.github.com/app/installations/:installation/access_tokens",
+      () => new Response(null, { status: 503 }),
+    ),
+    http.get(
+      `${REPO}/contents/missing.toml`,
+      () => new Response(null, { status: 404 }),
+    ),
+  );
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  try {
+    await expect(
+      githubJson({
+        url: `${REPO}/contents/missing.toml`,
+        token,
+        errors: async () => new ApiError(404, "missing.toml not found"),
+      }),
+    ).rejects.toThrow("missing.toml not found");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a job asking for several permissions names only those the App lacks", async ({
+  makeOrganization,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  await connectApp({
+    organizationId: org.id,
+    refuse: ["checks", "workflows"],
+  });
+  serveRepository({
+    head: FIRST,
+    files: { [FIRST]: { "appa.toml": RULES } },
+  });
+  const grants = await getAppaGithubAppGrants(org.id);
+  expect(grants?.repositoryAccess).toBe(true);
+  expect(
+    grants?.permissions
+      .filter((permission) => !permission.granted)
+      .map((permission) => permission.name),
+  ).toEqual(["checks", "workflows"]);
+  await expect(
+    resolveOpenAppaGithubAccess(
+      {
+        organizationId: org.id,
+        githubPatId: null,
+        githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+          ?.githubAppConfigId as string,
+        repo: "example/policies",
+      },
+      { contents: "write", pull_requests: "write", workflows: "write" },
+    ),
+  ).rejects.toThrow(
+    "The GitHub App is missing the Workflows (read and write) permission.",
+  );
+  await expect(
+    resolveOpenAppaGithubAccess(
+      {
+        organizationId: org.id,
+        githubPatId: null,
+        githubAppConfigId: (await OpenAppaGithubSyncModel.find(org.id))
+          ?.githubAppConfigId as string,
+        repo: "example/policies",
+      },
+      { checks: "write", contents: "read", workflows: "write" },
+    ),
+  ).rejects.toThrow(
+    "The GitHub App is missing the Checks (read and write) and Workflows (read and write) permissions. Grant them",
+  );
 });
 
 test("Archestra reads the branch's rules and writes none: a missing rule comes with the ruleset to import and the Rulesets page, a rule from any source or from another app is incomplete, and the imported rule, in a repository or an organization ruleset, is active and linked", async ({

@@ -1791,6 +1791,85 @@ describe("subagent load balancing, ephemeral grants, and runtime supervisor fail
     expect(mockedStart).not.toHaveBeenCalled();
   });
 
+  test("skips a worker whose only model is an organization default that does not fit its runtime, and starts a run asked of it on a ready worker", async ({
+    makeAgent,
+    makeLlmProviderApiKey,
+    makeSecret,
+  }) => {
+    // The organization's default is a Claude model on a company key.
+    const secret = await makeSecret({ secret: { apiKey: "anthropic-key" } });
+    const anthropicKey = await makeLlmProviderApiKey(
+      organizationId,
+      secret.id,
+      { provider: "anthropic" },
+    );
+    const claude = await ModelModel.create({
+      externalId: "anthropic/claude-default-fit",
+      provider: "anthropic",
+      modelId: "claude-default-fit",
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      supportsToolCalling: true,
+      lastSyncedAt: new Date(),
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(anthropicKey.id, [
+      claude.id,
+    ]);
+    await OrganizationModel.patch(organizationId, {
+      defaultModelId: claude.id,
+      defaultLlmApiKeyId: anthropicKey.id,
+    });
+    const worker = async (name: string, command: string[]) => {
+      const subagent = await makeAgent({
+        organizationId,
+        name,
+        agentType: "agent",
+        modelId: null,
+        llmApiKeyId: null,
+        runtime: runtimeConfig({ command, inferenceProtocol: "openai_chat" }),
+      });
+      await AgentToolModel.create(
+        gateway.id,
+        (await ToolModel.findOrCreateDelegationTool(subagent.id)).id,
+      );
+      return subagent;
+    };
+    // Neither sets a model: Grok Build is built for xAI models, Hermes runs
+    // any model.
+    const grok = await worker("Grok Build worker", ["archestra-grok"]);
+    const hermes = await worker("Hermes worker", ["archestra-hermes"]);
+    await AgentModel.update(gateway.id, {
+      subagentLoadBalancing: { enabled: true, algorithm: "round_robin" },
+    });
+    const mockedStart = await mockDetachedTaskStart();
+
+    const started: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const result = await executeArchestraTool(
+        TOOL_START_AGENT_RUN_FULL_NAME,
+        { message: `Review PR #${i + 1}` },
+        context,
+      );
+      expect(result.isError).toBeFalsy();
+      started.push(
+        (result.structuredContent as { run: { agent_id: string } }).run
+          .agent_id,
+      );
+    }
+    expect(started).toEqual([hermes.id, hermes.id, hermes.id]);
+    expect(mockedStart).toHaveBeenCalledTimes(3);
+
+    // A run asked of the Grok Build worker by name starts on a ready one.
+    const named = await executeArchestraTool(
+      TOOL_START_AGENT_RUN_FULL_NAME,
+      { agent_id: grok.id, message: "Review PR #9" },
+      context,
+    );
+    expect(
+      (named.structuredContent as { run: { agent_id: string } }).run.agent_id,
+    ).toBe(hermes.id);
+  });
+
   test("skips unready fallback subagents during in-place runtime failover and updates the active chat span to the winning fallback", async ({
     makeAgent,
   }) => {
@@ -3351,8 +3430,8 @@ describe("subagent load balancing, ephemeral grants, and runtime supervisor fail
       }),
     );
 
-    // 3. Foreground caller can inspect and steer the launched run without "bound to a different session",
-    //    whereas a different chat session IS refused with "bound to a different session".
+    // 3. Foreground caller can inspect and steer the launched run, whereas a
+    //    different chat session is refused as another conversation's run.
     const readArgs = { run_id: parsedLaunch.run.run_id };
     await recordReleasedCall(
       "call-read-1",
@@ -3429,7 +3508,7 @@ describe("subagent load balancing, ephemeral grants, and runtime supervisor fail
     );
     expect(refusedOtherSessionSteer.isError).toBe(true);
     expect(JSON.stringify(refusedOtherSessionSteer)).toContain(
-      "bound to a different session",
+      "Another conversation started this run",
     );
 
     const steerArgs = {

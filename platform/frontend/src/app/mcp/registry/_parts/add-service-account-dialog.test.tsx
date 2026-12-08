@@ -1,11 +1,15 @@
-import {
-  E2eTestId,
-  getManageCredentialsAddToTeamOptionTestId,
-} from "@archestra/shared";
+import { E2eTestId } from "@archestra/shared";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AddServiceAccountDialog } from "./add-service-account-dialog";
+
+global.ResizeObserver = class ResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView = vi.fn();
 
 describe("AddServiceAccountDialog", () => {
   it("explains that the shared key is used as a static key or an on-behalf-of fallback", () => {
@@ -85,14 +89,52 @@ describe("AddServiceAccountDialog", () => {
       />,
     );
 
-    await user.click(
-      screen.getByTestId(getManageCredentialsAddToTeamOptionTestId("Sales")),
-    );
+    await user.click(screen.getByRole("combobox", { name: "Team" }));
+    await user.click(screen.getByRole("option", { name: /^Sales/ }));
     await user.click(
       screen.getByTestId(E2eTestId.AddServiceAccountConfirmButton),
     );
 
     expect(onConfirm).toHaveBeenCalledWith({ type: "team", teamId: "team-2" });
+  });
+
+  it("picks a team owner from a searchable team picker when the organization is also offered", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const teams = Array.from({ length: 150 }, (_, i) => ({
+      id: `team-${i + 1}`,
+      name: `Team ${String(i + 1).padStart(3, "0")}`,
+    }));
+
+    render(
+      <AddServiceAccountDialog
+        open
+        onOpenChange={() => {}}
+        availableTeams={teams}
+        canAddOrg
+        onConfirm={onConfirm}
+      />,
+    );
+
+    // Two owner cards, not one card per team.
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    await user.click(
+      screen.getByTestId(E2eTestId.ManageCredentialsAddToTeamOption),
+    );
+    await user.click(screen.getByRole("combobox", { name: "Team" }));
+    await user.type(
+      screen.getByRole("combobox", { name: "Search teams" }),
+      "Team 150",
+    );
+    await user.click(screen.getByRole("option", { name: /^Team 150/ }));
+    await user.click(
+      screen.getByTestId(E2eTestId.AddServiceAccountConfirmButton),
+    );
+
+    expect(onConfirm).toHaveBeenCalledWith({
+      type: "team",
+      teamId: "team-150",
+    });
   });
 
   it("disables confirmation when there is no team or organization to add", () => {

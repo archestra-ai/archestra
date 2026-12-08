@@ -642,6 +642,8 @@ export async function handleDelegation(
       // run so deeper descendants surface too.
       subagentToolStream: context.subagentToolStream,
       delegationToolCallId: context.currentToolCallId,
+      // Images the child draws reach the root run, which delivers them.
+      generatedImages: context.generatedImages,
     };
     const task =
       promptWithContract(

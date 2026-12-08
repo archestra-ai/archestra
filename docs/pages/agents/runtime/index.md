@@ -2,7 +2,6 @@
 title: Agent Runtime
 description: Run coding agents and long tasks in their own Kubernetes containers
 order: 2
-beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites)."
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
@@ -10,7 +9,7 @@ beta: "Agent Runtime is in Beta and requires the [Agent Sandbox controller](/doc
 
 Agent Runtime gives an agent a dedicated runtime: its own container, running a coding agent such as Claude Code or Codex. You get a live terminal, and the files persist. Send follow-ups and continue later with the same files.
 
-Agent Runtime becomes available when your Kubernetes cluster serves the Agent Sandbox API. It needs persistent storage and the [Agent Sandbox controller](/docs/agents/runtime/setup#cluster-prerequisites). See [Setup](/docs/agents/runtime/setup).
+Agent Runtime becomes available when Archestra can reach a Kubernetes cluster with persistent storage. See [Setup](/docs/agents/runtime/setup#cluster-prerequisites).
 
 A run uses the agent's instructions, tools, skills, and permissions. Its model calls go through the [LLM Proxy](/docs/llm-proxy) and its tools through the [MCP Gateway](/docs/mcp/gateway), so logs, guardrails, and cost limits apply.
 
@@ -110,7 +109,7 @@ Give a built-in coding agent a `GITHUB_TOKEN`, and it can clone, commit, push, a
 
 What to know:
 
-- For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run.
+- For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run. Without it, the run starts without the value, and its messages link to where the value is set up when they mention it.
 - **Accept credentials from a connected client** controls [credential transfers during handoff](/docs/agents/runtime/handoff#pass-a-credential). It is not required for secrets configured under **Environment**.
 - The built-in images include Node.js, Python, Rust, and PostgreSQL with pgvector. To compile code with another toolchain, such as Go, [extend the agent image](/docs/agents/runtime/custom-images#add-a-toolchain).
 
@@ -195,7 +194,7 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | --- | --- | --- |
 | `launch.kubernetes_unavailable` | Yes | The Kubernetes API was overloaded or unavailable. |
 | `launch.kubernetes_rejected` | No | Kubernetes refused the run's objects. |
-| `launch.controller_missing` | No | The cluster has no Agent Sandbox controller. |
+| `launch.controller_missing` | No | Agent Runtime has no Kubernetes cluster to run on. |
 | `launch.misconfigured` | No | The agent's settings or the caller's credentials do not allow a start. |
 | `launch.capacity_timeout` | Yes | The pod did not start or resume in time. |
 | `launch.credentials_timeout` | Yes | The run's credentials did not reach the pod in time. |

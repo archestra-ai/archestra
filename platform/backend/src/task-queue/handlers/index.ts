@@ -13,6 +13,7 @@ import { runAutomaticOpenAppaPolicyTests } from "@/services/openappa-policy-test
 import type { TaskQueueService } from "../task-queue";
 import { handleAgentRunAttentionNotice } from "./agent-run-attention-notice-handler";
 import { handleAuditLogCleanup } from "./audit-log-cleanup-handler";
+import { handleAuditLogExport } from "./audit-log-export-handler";
 import { autoRoutingDispatcher } from "./auto-routing-dispatch-handler";
 import { handleAutoRoutingFit } from "./auto-routing-fit-handler";
 import { handleBatchEmbedding } from "./batch-embedding-handler";
@@ -87,6 +88,7 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   );
   taskQueueService.registerHandler("p4_shim_reconcile", handleP4ShimReconcile);
   taskQueueService.registerHandler("audit_log_cleanup", handleAuditLogCleanup);
+  taskQueueService.registerHandler("audit_log_export", handleAuditLogExport);
   taskQueueService.registerHandler(
     "headless_sandbox_cleanup",
     handleHeadlessSandboxCleanup,

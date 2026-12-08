@@ -219,6 +219,8 @@ export const CacheKey = {
   EncryptedChatSession: "encrypted-chat-session-v2",
   /** Arguments behind a Slack approval's "View arguments" button (a button value is capped at 2,000 chars) */
   SlackApprovalArguments: "chatops-slack-approval-arguments",
+  /** An ask_user question shown as buttons in a Slack thread, for its clicks to read */
+  ChatOpsQuestion: "chatops-question",
   /**
    * Protected runtime files pinned for a parent session while their runtime
    * was mid-call, one entry per runtime session. Any replica serving the
@@ -249,6 +251,8 @@ export const CacheKey = {
   McpFileUploadSession: "mcp-file-upload-session-v1",
   McpFileUploadRelay: "mcp-file-upload-relay-v1",
   McpFileUploadRelayDone: "mcp-file-upload-relay-done-v1",
+  /** The credential keys a run's thread has already been sent a setup link for. */
+  RunCredentialNotice: "run-credential-notice-v1",
 } as const;
 
 export type CacheKeyPrefix = (typeof CacheKey)[keyof typeof CacheKey];

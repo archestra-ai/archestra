@@ -4,23 +4,15 @@ import { z } from "zod";
 import { openappaYellsTable } from "@/database/schemas/openappa-yell";
 import { AgentTypeSchema } from "./agent";
 
-/**
- * Who raised a yell: the agent with its own `yell` call (`agent`). Earlier
- * releases also recorded the platform letting a blocked call through: one
- * that waited for human approval (`approval_waived`) or one no remedy could
- * lift (`block_waived`); those rows are still read.
- */
-export const OpenAppaYellKindSchema = z.enum([
-  "agent",
-  "approval_waived",
-  "block_waived",
-]);
-export type OpenAppaYellKind = z.infer<typeof OpenAppaYellKindSchema>;
-
 export const OpenAppaYellSchema = createSelectSchema(openappaYellsTable)
-  .omit({ archive: true, conversationId: true })
+  .omit({
+    archive: true,
+    conversationId: true,
+    unusedFlag: true,
+    unusedKind: true,
+    unusedCount: true,
+  })
   .extend({
-    kind: OpenAppaYellKindSchema,
     hasArchive: z.boolean(),
     caller: CreatedByNullableSchema,
     agent: z

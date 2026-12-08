@@ -3,6 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  fetchAllPages,
+  wholeListPagination,
+} from "@/lib/utils/fetch-all-pages";
 
 const {
   getOauthClient,
@@ -20,6 +24,11 @@ type OauthClientsQuery = NonNullable<
 type OauthClientsParams = Partial<OauthClientsQuery> & {
   enabled?: boolean;
   toastOnError?: boolean;
+  /**
+   * Read every matching client, page by page, instead of one page: for
+   * pickers, id→name lookups and counts that treat the list as complete.
+   */
+  everyPage?: boolean;
 };
 
 export function useOauthClients(params?: OauthClientsParams) {
@@ -33,12 +42,14 @@ export function useOauthClients(params?: OauthClientsParams) {
   const access = params?.access;
   const sharedWith = params?.sharedWith;
   const owner = params?.owner;
+  const everyPage = params?.everyPage ?? false;
+  const toastOnError = params?.toastOnError ?? true;
 
   return useQuery({
     queryKey: [
       "oauth-clients",
-      limit,
-      offset,
+      everyPage ? "every-page" : limit,
+      everyPage ? 0 : offset,
       search,
       capability,
       providerApiKeyId,
@@ -47,6 +58,26 @@ export function useOauthClients(params?: OauthClientsParams) {
       { access, sharedWith, owner },
     ],
     queryFn: async () => {
+      const filters = {
+        search: search || undefined,
+        capability,
+        providerApiKeyId: providerApiKeyId || undefined,
+        grantType: grantType || undefined,
+        labels,
+        access,
+        sharedWith,
+        owner,
+      };
+      if (everyPage) {
+        const rows = await fetchAllPages(async (page) => {
+          const { data, error } = await getOauthClients({
+            query: { ...page, ...filters },
+          });
+          throwOnApiError(error, { toastOnError });
+          return { data: data?.data ?? [], total: data?.pagination?.total };
+        });
+        return { data: rows, pagination: wholeListPagination(rows.length) };
+      }
       const { data, error } = await getOauthClients({
         query: {
           limit,
@@ -61,7 +92,7 @@ export function useOauthClients(params?: OauthClientsParams) {
           owner,
         },
       });
-      throwOnApiError(error, { toastOnError: params?.toastOnError ?? true });
+      throwOnApiError(error, { toastOnError });
       return (
         data ?? {
           data: [],

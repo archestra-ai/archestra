@@ -189,7 +189,10 @@ vi.mock("@/lib/resource-permissions.query", async (importOriginal) => ({
 vi.mock("@/lib/mcp/use-mcp-server-issues", () => ({
   useMcpServerIssues: vi.fn(() => ({ issuesByCatalog: new Map() })),
 }));
-vi.mock("@/lib/environment.query", () => ({ useEnvironments: () => ({}) }));
+vi.mock("@/lib/environment.query", () => ({
+  useEnvironments: () => ({}),
+  useEnvironmentPlaywrightBrowsers: () => ({ data: [], isPending: false }),
+}));
 
 const serverRulesHref = vi.fn<() => string | null>(() => null);
 vi.mock("../_parts/server-rules-launch", async (importOriginal) => ({
@@ -549,6 +552,13 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+  });
+
+  it("names no single environment for Playwright, which runs a browser in each", () => {
+    renderPage({ id: PLAYWRIGHT_MCP_CATALOG_ID, name: "Playwright" });
+
+    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    expect(screen.queryByText("Default")).toBeNull();
   });
 
   it("lists Playwright's tools and points to the Inspector to try one", () => {

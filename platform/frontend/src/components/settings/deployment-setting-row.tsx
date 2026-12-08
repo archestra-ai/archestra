@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils/tailwind";
 /**
  * One deployment setting with a few choices. While an environment variable
  * sets it, the choice is locked and the row names the variable, its value,
- * and the values it takes, as the Break the glass settings do.
+ * and the values it takes.
  */
 export function DeploymentSettingRow<T extends string>(props: {
   /** Names the setting in labels. */

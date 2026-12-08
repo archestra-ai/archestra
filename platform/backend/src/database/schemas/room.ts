@@ -1,4 +1,5 @@
 import {
+  boolean,
   integer,
   pgTable,
   text,
@@ -10,8 +11,8 @@ import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
- * A room: a feed of messages that sessions of several people share. Members
- * are in `room_members`; only they can read it, post to it or fetch its files.
+ * A room: a feed of messages that sessions of several people share. Every
+ * person of the organization is in it, unless it is private.
  */
 const roomsTable = pgTable(
   "rooms",
@@ -27,15 +28,28 @@ const roomsTable = pgTable(
      * sees N+1 before N (mirrors `a2a_task.next_event_seq`).
      */
     nextMessageSeq: integer("next_message_seq").notNull().default(1),
-    /** What the room is for, in a line. */
+    /** What the room is for: its one description. */
     topic: text("topic").notNull().default(""),
-    /** A message shown to a session once, when it joins the room. */
+    /**
+     * Unused: a room has one description, its topic. Kept until a later
+     * migration drops the column.
+     */
     intro: text("intro").notNull().default(""),
-    /** How many prompts pass between reminders to share findings here. */
+    /**
+     * Unused: nothing reminds a session to post. Kept until a later
+     * migration drops the column.
+     */
     remindEvery: integer("remind_every").notNull().default(5),
     /**
-     * The secret a person joins with: whoever holds it and is in the
-     * organization becomes a member. Random and unguessable.
+     * Unused: sessions are no longer told to join a room by themselves. Kept
+     * until a later migration drops the column.
+     */
+    autoJoin: boolean("auto_join").notNull().default(true),
+    /** A private room is available only to the person who made it. */
+    isPrivate: boolean("is_private").notNull().default(false),
+    /**
+     * Unused: nobody joins a room with a code any more. Kept until a later
+     * migration drops the column.
      */
     inviteCode: text("invite_code").notNull(),
     /** Creator. Nulled rather than cascaded: the room outlives them. */

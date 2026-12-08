@@ -65,7 +65,6 @@ describe("OpenAPPA yells", () => {
     overrides: {
       organizationId?: string;
       callerId?: string;
-      superyell?: boolean;
     } = {},
   ) =>
     OpenAppaYellModel.record({
@@ -107,25 +106,6 @@ describe("OpenAPPA yells", () => {
     expect(
       (await app.inject({ url: "/api/openappa/yells" })).json().data[0],
     ).not.toHaveProperty("archive");
-  });
-
-  test("flags superyells and counts the unresolved ones", async () => {
-    const superyell = await record("Turn it off", { superyell: true });
-    await record("Confusing block");
-    const resolved = await record("Resolved one", { superyell: true });
-    await OpenAppaYellModel.setResolved({
-      id: resolved.id,
-      organizationId,
-      userId: user.id,
-      resolved: true,
-    });
-    const list = (await app.inject({ url: "/api/openappa/yells" })).json();
-    expect(
-      list.data.find((row: { id: string }) => row.id === superyell.id),
-    ).toMatchObject({ superyell: true });
-    expect(
-      (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 2, superyells: 1 });
   });
 
   test("lists a session's yells with their place in its trace", async ({
@@ -258,7 +238,7 @@ describe("OpenAPPA yells", () => {
     expect(next.json().pagination.hasNext).toBe(false);
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 3, superyells: 0 });
+    ).toEqual({ unresolved: 3 });
   });
 
   test("resolves and reopens reports with a non-secret audit diff", async () => {
@@ -277,7 +257,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 0, superyells: 0 });
+    ).toEqual({ unresolved: 0 });
     expect(
       (await app.inject({ url: "/api/openappa/yells?status=resolved" })).json()
         .data,
@@ -306,7 +286,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
   });
 
   test("a yell reader reads and resolves only their own reports", async ({
@@ -319,7 +299,7 @@ describe("OpenAPPA yells", () => {
       permission: { guardrailsLog: ["read"] },
     });
     const admin = user;
-    const other = await record("Colleague's report", { superyell: true });
+    const other = await record("Colleague's report");
     await OpenAppaYellModel.storeArchive({
       id: other.id,
       organizationId,
@@ -344,7 +324,7 @@ describe("OpenAPPA yells", () => {
     ]);
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
     expect(
       (await app.inject({ url: `/api/openappa/yells/${own.id}` })).statusCode,
     ).toBe(200);
@@ -414,7 +394,7 @@ describe("OpenAPPA yells", () => {
     );
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 1 });
+    ).toEqual({ unresolved: 1 });
   });
 
   test("links a yell to the first chat that reads it and shows it only to that chat's owner", async ({
@@ -530,7 +510,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 0, superyells: 0 });
+    ).toEqual({ unresolved: 0 });
     await vi.waitFor(async () => {
       const rows = await db
         .select()
@@ -555,7 +535,7 @@ describe("OpenAPPA yells", () => {
     });
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
 
     const role = await makeCustomRole(organizationId, {
       permission: { guardrailsPolicy: ["read", "update"] },
@@ -567,7 +547,7 @@ describe("OpenAPPA yells", () => {
     );
     expect(
       (await app.inject({ url: "/api/openappa/yells/summary" })).json(),
-    ).toEqual({ unresolved: 1, superyells: 0 });
+    ).toEqual({ unresolved: 1 });
   });
 
   test("keeps reports with missing users and non-user callers visible", async () => {

@@ -10,6 +10,7 @@ import {
 import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
+import { notifyRunStartedWithoutConnection } from "@/agents/task-completion-watcher";
 import config from "@/config";
 import {
   describeK8sApiError,
@@ -25,6 +26,7 @@ import {
   AgentTeamModel,
   AgentWorkspaceModel,
   EnvironmentModel,
+  InteractionModel,
   LimitModel,
   OrganizationModel,
 } from "@/models";
@@ -237,36 +239,42 @@ async function startAgentRunSession(params: {
       ? priorRun.runtimeLimits?.workspaceGiB
       : resolveRunWorkspaceGiB(chosen.tier, tiers),
   });
-  const { spec, virtualApiKeyId, gatewayTokenId, boundLlm, llmUsage } =
-    await buildAgentRunLaunchSpec({
-      runtime: params.runtime,
-      limits,
-      tiers,
-      taskId: params.taskId,
-      runId,
-      agentId: params.agentId,
-      actor: params.actor,
-      organizationId: params.organizationId,
-      runtimeScope,
-      effectiveNetworkPolicy,
-      appName: organization?.appName ?? DEFAULT_APP_NAME,
-      task,
-      runMode: params.runMode,
-      inputFiles,
-      ephemeralCredentials: params.ephemeralCredentials,
-      ...(workspace
-        ? {
+  const {
+    spec,
+    virtualApiKeyId,
+    gatewayTokenId,
+    boundLlm,
+    llmUsage,
+    unavailableCredentials,
+  } = await buildAgentRunLaunchSpec({
+    runtime: params.runtime,
+    limits,
+    tiers,
+    taskId: params.taskId,
+    runId,
+    agentId: params.agentId,
+    actor: params.actor,
+    organizationId: params.organizationId,
+    runtimeScope,
+    effectiveNetworkPolicy,
+    appName: organization?.appName ?? DEFAULT_APP_NAME,
+    task,
+    runMode: params.runMode,
+    inputFiles,
+    ephemeralCredentials: params.ephemeralCredentials,
+    ...(workspace
+      ? {
+          workspaceId: workspace.id,
+          runtimeSession: runtimeOpenAppaSession({
+            organizationId: params.organizationId,
             workspaceId: workspace.id,
-            runtimeSession: runtimeOpenAppaSession({
-              organizationId: params.organizationId,
-              workspaceId: workspace.id,
-              workloadName: workspace.workloadName,
-              actorKind: workspace.actorKind,
-              actorId: workspace.actorId,
-            }),
-          }
-        : {}),
-    });
+            workloadName: workspace.workloadName,
+            actorKind: workspace.actorKind,
+            actorId: workspace.actorId,
+          }),
+        }
+      : {}),
+  });
 
   if (workspace) {
     spec.frozenName = workspace.workloadName;
@@ -314,6 +322,8 @@ async function startAgentRunSession(params: {
     virtualApiKeyId,
     gatewayTokenId,
     completionTarget: params.completionTarget,
+    unavailableCredentials:
+      unavailableCredentials.length > 0 ? unavailableCredentials : null,
     replacePriorAttempt: params.replacePriorAttempt,
   });
 
@@ -497,6 +507,8 @@ async function startAgentRunSession(params: {
   }
 
   params.onSessionStarted?.(llmUsage);
+  // Said in the thread as the run starts, not once it is stuck without it.
+  trackBackgroundWork(notifyRunStartedWithoutConnection(session));
   return session;
 }
 
@@ -1135,6 +1147,19 @@ async function followAgentRun(params: {
           agentRunFailure("budget.exceeded"),
         );
       }
+      // The model provider refused the run's last request because the API
+      // key or the subscription behind it has no usage left: the same Agent
+      // fails again until it refills, so a pool moves to the next one at
+      // once. Read from what the proxy recorded, whatever the harness said.
+      if (await exhaustedProviderQuota(session)) {
+        throw tagAgentRunFailure(
+          new ApiError(
+            502,
+            exhaustedQuotaReason({ runReason: completion.reason }),
+          ),
+          agentRunFailure("provider.quota_exhausted"),
+        );
+      }
       throw tagAgentRunFailure(
         new ApiError(
           502,
@@ -1334,6 +1359,54 @@ async function exhaustedRunBudget(
     return null;
   }
 }
+
+/**
+ * Whether the latest request the run's virtual key made was refused by the
+ * model provider because the key's credit or spend limit, or the
+ * subscription's plan usage, is used up. The proxy records that refusal on
+ * the request's log row (`poolFailoverReason` names it `credit_exhausted`);
+ * a request-rate limit is recorded as `rate_limited` and stays retriable.
+ */
+async function exhaustedProviderQuota(
+  session: AgentRunRecord,
+): Promise<boolean> {
+  if (!session.virtualApiKeyId) return false;
+  try {
+    const reason = await InteractionModel.findLatestFailureReasonForVirtualKey({
+      virtualKeyId: session.virtualApiKeyId,
+      since: new Date(
+        Math.max(
+          session.startedAt.getTime() - QUOTA_LOOKBACK_SLACK_MS,
+          Date.now() - QUOTA_LOOKBACK_WINDOW_MS,
+        ),
+      ),
+    });
+    return reason?.startsWith(CREDIT_EXHAUSTED_REASON) ?? false;
+  } catch (error) {
+    logger.warn(
+      { error, taskId: session.taskId },
+      "Could not read the Agent run's last provider refusal",
+    );
+    return false;
+  }
+}
+
+function exhaustedQuotaReason(params: { runReason: string | undefined }) {
+  const quota =
+    "The model provider's API key or subscription has no usage left, so the run cannot make more model calls. It works again once the provider's credit, spend limit or plan usage refills, or with another account.";
+  const runReason = params.runReason?.trim();
+  return runReason ? `${quota} The run also reported: ${runReason}` : quota;
+}
+
+/** How the proxy names a provider refusal for a key or plan with no usage left. */
+const CREDIT_EXHAUSTED_REASON = "credit_exhausted";
+/** The run's key exists only from its launch; a minute covers clock drift. */
+const QUOTA_LOOKBACK_SLACK_MS = 60_000;
+/**
+ * The refused request is among the run's last ones; a short window keeps the
+ * unindexed key filter from walking a long turn's whole request log.
+ */
+const QUOTA_LOOKBACK_WINDOW_MS = 30 * 60_000;
 
 function exhaustedBudgetReason(params: {
   limitUsd: number;

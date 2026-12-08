@@ -129,11 +129,9 @@ export const K8sNetworkPolicyCapabilitiesSchema = z.object({
 });
 
 export const K8sAgentSandboxCapabilitiesSchema = z.object({
-  // Whether the cluster serves every Agent Sandbox resource Agent Runtime
-  // creates. Agent Runtime is available exactly when this is true.
+  // Whether Agent Runtime can run: Archestra reaches a Kubernetes cluster,
+  // where its built-in controller serves the Sandbox kinds.
   installed: z.boolean(),
-  // `<plural>.<group>` names of the resources the cluster does not serve.
-  missingResources: z.array(z.string()),
   message: z.string(),
 });
 
@@ -266,6 +264,12 @@ export const EnvironmentListSchema = z.object({
   environments: z.array(EnvironmentWithAssignedCountSchema),
   defaultAssignedCatalogCount: z.number().int().nonnegative(),
   resourceDefaults: EnvironmentResourceDefaultsSchema,
+});
+
+/** The built-in browser of one environment; `null` stands for Default. */
+export const EnvironmentPlaywrightBrowserSchema = z.object({
+  environmentId: z.string().nullable(),
+  serverId: z.string().nullable(),
 });
 
 export const KubernetesNamespaceSchema = z

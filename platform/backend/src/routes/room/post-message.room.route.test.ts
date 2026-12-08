@@ -17,7 +17,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
     ).json().messages as { seq: number; body: string }[];
 
   test("posts a message with the sender's name and the next seq, without an audit row", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
 
     const first = await ctx.post(ctx.alice, roomId, {
       body: "the build is red",
@@ -48,25 +48,27 @@ describe("POST /api/rooms/:roomId/messages", () => {
     expect(audit.data).toEqual([]);
   });
 
-  test("a non-member, a missing room and another organization's user get the same 404", async ({
+  test("a private room someone else made, a missing room and another organization's room get the same 404", async ({
     makeOrganization,
     makeUser,
     makeMember,
   }) => {
     const roomId = await ctx.makeRoom();
+    const privateRoomId = await ctx.makeRoom({ name: "notes", private: true });
     const outsider = await makeUser();
     await makeMember(outsider.id, (await makeOrganization()).id);
 
-    const nonMember = await ctx.post(ctx.bob, roomId, { body: "hi" });
+    const notTheirs = await ctx.post(ctx.bob, privateRoomId, { body: "hi" });
     const missingRoom = await ctx.post(ctx.bob, randomUUID(), { body: "hi" });
     const otherOrganization = await ctx.post(outsider, roomId, { body: "hi" });
 
-    expect(nonMember.statusCode).toBe(404);
+    expect(notTheirs.statusCode).toBe(404);
     expect(missingRoom.statusCode).toBe(404);
     expect(otherOrganization.statusCode).toBe(404);
-    expect(nonMember.json()).toEqual(missingRoom.json());
+    expect(notTheirs.json()).toEqual(missingRoom.json());
     expect(otherOrganization.json()).toEqual(missingRoom.json());
     expect(await read(roomId)).toEqual([]);
+    expect(await read(privateRoomId)).toEqual([]);
   });
 
   test("a retry with the same request id and content returns the first message", async () => {
@@ -88,7 +90,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
   });
 
   test("the same request id with other content is a conflict", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, { clientRequestId: "r1", body: "once" });
 
     const otherBody = await ctx.post(ctx.alice, roomId, {
@@ -130,7 +132,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
   });
 
   test("concurrent posts get distinct consecutive seqs", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
 
     const responses = await Promise.all(
       Array.from({ length: 6 }, (_, index) =>
@@ -167,5 +169,45 @@ describe("POST /api/rooms/:roomId/messages", () => {
     expect(
       (await ctx.post(ctx.alice, roomId, { body: "next" })).json().seq,
     ).toBe(3);
+  });
+
+  test("a message waits for the first person it mentions, and a reply that mentions no one waits for no one", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const roomId = await ctx.makeRoom();
+    const ask = async (
+      user: { id: string },
+      message: Parameters<typeof ctx.post>[2],
+      // Posted by the person, with no session label, unless it gives one.
+    ) =>
+      (await ctx.post(user, roomId, { senderLabel: "", ...message })).json()
+        .ask;
+    const waitsFor = (userName: string) => ({ userName, closed: false });
+
+    // A mention is the name without white space, compared without case; the
+    // `@` of an address is none.
+    expect(await ask(ctx.alice, { body: "@bob, take a look" })).toEqual(
+      waitsFor("Bob"),
+    );
+    expect(await ask(ctx.alice, { body: "mail alice@bob.example" })).toBe(null);
+    // A person does not ask themselves; a session of theirs may.
+    expect(await ask(ctx.alice, { body: "@Alice note to self" })).toBe(null);
+    expect(
+      await ask(ctx.alice, {
+        body: "@Alice which branch?",
+        senderLabel: "claude-8e82",
+      }),
+    ).toEqual(waitsFor("Alice"));
+    // A reply waits for no one unless it mentions them.
+    expect(await ask(ctx.bob, { body: "done", replyToSeq: 1 })).toBe(null);
+    expect(await ask(ctx.bob, { body: "@Alice done", replyToSeq: 1 })).toEqual(
+      waitsFor("Alice"),
+    );
+
+    // A name two people have is passed over.
+    const otherBob = await makeUser({ name: "Bob" });
+    await makeMember(otherBob.id, ctx.organizationId);
+    expect(await ask(ctx.alice, { body: "@Bob which one?" })).toBe(null);
   });
 });

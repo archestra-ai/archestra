@@ -279,17 +279,21 @@ export const SelectAuditLogSchema = createSelectSchema(schema.auditLogsTable, {
   action: AuditEventNameSchema.or(z.string()),
   actorType: AuditActorTypeSchema,
   outcome: AuditOutcomeSchema,
-}).extend({
-  before: AuditableSnapshotSchema,
-  after: AuditableSnapshotSchema,
-});
+})
+  // Export delivery state is internal: the API and the exporter never show it.
+  .omit({ exportPending: true })
+  .extend({
+    before: AuditableSnapshotSchema,
+    after: AuditableSnapshotSchema,
+  });
 
 export const InsertAuditLogSchema = createInsertSchema(schema.auditLogsTable, {
   action: AuditEventNameSchema,
   actorType: AuditActorTypeSchema,
   outcome: AuditOutcomeSchema,
 })
-  .omit({ id: true, eventSequence: true, createdAt: true })
+  // AuditLogModel.create decides exportPending from the export settings.
+  .omit({ id: true, eventSequence: true, createdAt: true, exportPending: true })
   .extend({
     before: AuditableSnapshotSchema.optional(),
     after: AuditableSnapshotSchema.optional(),

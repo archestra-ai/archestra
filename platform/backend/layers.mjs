@@ -903,6 +903,7 @@ const layerTable = [
       {
         project: APP,
         files: [
+          "src/routes/mcp-app-auth-error.utils.ts",
           "src/routes/mcp-app-gateway.utils.ts",
           "src/routes/oauth-issuer-binding.ts",
           "src/routes/oauth-issuer-validation.ts",

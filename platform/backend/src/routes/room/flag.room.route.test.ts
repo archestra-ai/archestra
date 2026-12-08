@@ -18,7 +18,7 @@ describe("rooms routes with ARCHESTRA_ROOMS_ENABLED off", () => {
       { method: "GET", url: "/api/rooms" },
       { method: "GET", url: "/api/rooms/waiting" },
       { method: "PATCH", url: room, payload: { topic: "plans" } },
-      { method: "POST", url: "/api/rooms/join", payload: { inviteCode: "c" } },
+      { method: "GET", url: "/api/rooms/all" },
       { method: "POST", url: `${room}/messages`, payload: {} },
       { method: "GET", url: `${room}/messages` },
       { method: "POST", url: `${room}/messages/1/close`, payload: {} },

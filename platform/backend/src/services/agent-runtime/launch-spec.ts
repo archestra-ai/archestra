@@ -41,6 +41,7 @@ import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
 import type {
   AgentRunInput,
+  AgentRunUnavailableCredential,
   AgentRuntimeAccountLock,
   EffectiveNetworkPolicy,
   ResolvedAgentRuntime,
@@ -155,6 +156,8 @@ export async function buildAgentRunLaunchSpec(params: {
    */
   boundLlm: { llmApiKeyId: string; modelId: string | null } | null;
   llmUsage: AgentRunLlmUsage;
+  /** Optional personal credentials the run starts without. */
+  unavailableCredentials: AgentRunUnavailableCredential[];
 }> {
   const platformBaseUrl = config.agentRuntime.platformBaseUrl.replace(
     /\/+$/,
@@ -233,6 +236,7 @@ export async function buildAgentRunLaunchSpec(params: {
       credentials.missing,
     );
   }
+  const credentialEnv = withNativeClientCredentialAliases(credentials.env);
 
   const boundWorkspace = params.workspaceId
     ? await AgentWorkspaceModel.findById(params.workspaceId)
@@ -562,7 +566,7 @@ export async function buildAgentRunLaunchSpec(params: {
       params.limits.workspaceGiB,
     ),
     ...(task ? { ARCHESTRA_AGENT_RUNTIME_TASK: task } : {}),
-    ...withNativeClientCredentialAliases(credentials.env),
+    ...credentialEnv,
     ...(isClaudeCodeBedrock
       ? { AWS_BEARER_TOKEN_BEDROCK: virtualKeyValue }
       : {}),
@@ -581,6 +585,11 @@ export async function buildAgentRunLaunchSpec(params: {
   };
 
   return {
+    // A key the runtime gets anyway (through an alias of another credential,
+    // or from the Agent's own environment) is not missing.
+    unavailableCredentials: credentials.unavailable.filter(
+      ({ key }) => !nonSecretEnv[key] && !secretEnv[key],
+    ),
     virtualApiKeyId: virtualKey?.virtualKey.id ?? null,
     gatewayTokenId: accountToken?.id ?? null,
     boundLlm: bound.providerApiKeyId

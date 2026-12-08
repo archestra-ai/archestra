@@ -4,9 +4,9 @@ import { useRoomTestApp } from "@/test/room-route-app";
 describe("GET /api/rooms/all", () => {
   const ctx = useRoomTestApp();
 
-  test("lists every room of the organization, also those the caller is not a member of, with who made each", async () => {
-    const shared = await ctx.makeRoom({ name: "shared", withBob: true });
-    const aliceOnly = await ctx.makeRoom({ name: "alice-only" });
+  test("lists every room of the organization that is not private, with who made each and whether the caller did", async () => {
+    const shared = await ctx.makeRoom({ name: "shared" });
+    const other = await ctx.makeRoom({ name: "other" });
 
     const response = await ctx.app.inject({
       method: "GET",
@@ -17,30 +17,40 @@ describe("GET /api/rooms/all", () => {
     expect(response.statusCode, response.body).toBe(200);
     const room = {
       topic: "",
-      intro: "",
-      remindEvery: 5,
-      inviteCode: expect.any(String),
+      private: false,
       createdByName: "Alice",
+      mine: false,
     };
     expect(response.json()).toEqual({
       rooms: [
-        { ...room, id: aliceOnly, name: "alice-only" },
+        { ...room, id: other, name: "other" },
         { ...room, id: shared, name: "shared" },
       ],
     });
   });
 
-  test("the invite code it gives lets the caller join a room they were not in", async () => {
-    await ctx.makeRoom({ name: "alice-only" });
-    const listed = await ctx.app.inject({
+  test("leaves out the private rooms other people made, and lists the caller's own", async () => {
+    await ctx.makeRoom({ name: "open" });
+    await ctx.makeRoom({ name: "alice-notes", private: true });
+    const all = async (user: { id: string }) =>
+      (
+        await ctx.app.inject({
+          method: "GET",
+          url: "/api/rooms/all",
+          headers: ctx.as(user),
+        })
+      )
+        .json()
+        .rooms.map((room: { name: string }) => room.name);
+
+    const mine = await ctx.app.inject({
       method: "GET",
       url: "/api/rooms/all",
-      headers: ctx.as(ctx.bob),
+      headers: ctx.as(ctx.alice),
     });
-
-    const joined = await ctx.join(ctx.bob, listed.json().rooms[0].inviteCode);
-
-    expect(joined.statusCode, joined.body).toBe(200);
+    expect(mine.json().rooms[0]).toMatchObject({ mine: true });
+    expect(await all(ctx.bob)).toEqual(["open"]);
+    expect(await all(ctx.alice)).toEqual(["alice-notes", "open"]);
   });
 
   test("lists no room of another organization", async ({

@@ -23,7 +23,7 @@ import type {
 import type { LabelChangeEvent } from "@/types/openappa-label-changes";
 import type { ThreadCall, ThreadTool } from "@/types/openappa-thread-state";
 import type {
-  UnenforcedCallReason,
+  ExemptCallReason,
   UnenforcedSessionReason,
 } from "@/types/openappa-unenforced";
 import organizationsTable from "./organization";
@@ -336,7 +336,8 @@ export const openappaDispatchLeasesTable = pgTable(
 // Sessions OpenAPPA leaves alone, because they started while enforcement was
 // off: the proxy saw a request of the session, and the runtime had no record
 // of it. Such a session and the children it starts stay out of OpenAPPA.
-// Rows with reason `superyell` come from an earlier release and are ignored.
+// Rows an earlier release wrote with another reason are ignored until a later
+// migration drops them.
 export const openappaUnenforcedSessionsTable = pgTable(
   "openappa_unenforced_sessions",
   {
@@ -361,7 +362,8 @@ export const openappaUnenforcedSessionsTable = pgTable(
 // Tool calls of a governed session whose outcome the runtime did not see,
 // because enforcement was off: a call the model made then (`made`), and a
 // spawn whose child ran or got a message then (`child`). A record covers only
-// the session whose history holds the call.
+// the session whose history holds the call. Rows an earlier release wrote with
+// another reason are ignored until a later migration drops them.
 export const openappaUnenforcedCallsTable = pgTable(
   "openappa_unenforced_calls",
   {
@@ -370,7 +372,7 @@ export const openappaUnenforcedCallsTable = pgTable(
     sessionId: text("session_id").notNull(),
     // The provider's call id, without a trajectory stamp.
     toolCallId: text("tool_call_id").notNull(),
-    reason: text().$type<UnenforcedCallReason>().notNull(),
+    reason: text().$type<ExemptCallReason>().notNull(),
     // For a spawn: the client's id of the child it started, when known.
     childNativeId: text("child_native_id"),
     createdAt: timestamp("created_at", { withTimezone: true })

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { GuardrailsSettings, LineRefusal } from "@archestra/openappa-rs";
 import { userHasPermission } from "@/auth";
-import config from "@/config";
+import config, { OPENAPPA_HUMAN_APPROVAL_MODE_VARIABLE } from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { OrganizationModel } from "@/models";
@@ -53,20 +53,18 @@ export async function getGuardrailsDeploymentFromSnapshot(
   const row = await GuardrailsDeploymentModel.get(snapshot);
   // An environment variable, while set, wins over the stored setting, and a
   // new setting it pins as well.
-  const overrides = config.openappa.breakTheGlassOverrides ?? {};
+  const { humanApprovalModeOverride } = config.openappa;
   const { mode, personApproval, enforcedMarks } = canonicalOf(row);
   return {
     mode,
-    personApproval: overrides.humanApprovalMode
-      ? PERSON_APPROVAL_OF[overrides.humanApprovalMode]
+    personApproval: humanApprovalModeOverride
+      ? PERSON_APPROVAL_OF[humanApprovalModeOverride]
       : personApproval,
     enforcedMarks,
     enabled: mode !== "off",
     unsupportedClientAction: row.unsupportedClientAction,
-    breakTheGlassEnabled: row.breakTheGlassEnabled,
-    humanApprovalMode: overrides.humanApprovalMode ?? row.humanApprovalMode,
-    unapprovableBlockMode:
-      overrides.unapprovableBlockMode ?? row.unapprovableBlockMode,
+    humanApprovalMode: humanApprovalModeOverride ?? row.humanApprovalMode,
+    unapprovableBlockMode: row.unapprovableBlockMode,
     environmentOverrides: pinnedSettings(),
     annotatorModelId: row.annotatorModelId,
     annotatorLlmApiKeyId: row.annotatorLlmApiKeyId,
@@ -389,7 +387,6 @@ function deploymentSettings(
     enabled: deployment.enabled,
     active: deployment.active,
     unsupportedClientAction: deployment.unsupportedClientAction,
-    breakTheGlassEnabled: deployment.breakTheGlassEnabled,
     humanApprovalMode: deployment.humanApprovalMode,
     unapprovableBlockMode: deployment.unapprovableBlockMode,
     annotatorModelId: deployment.annotatorModelId,
@@ -616,26 +613,11 @@ async function refusedPolicies(): Promise<string[]> {
   return refusals;
 }
 
-/**
- * The Break the glass settings an environment variable can set, its name, and
- * the settings it pins against edits.
- */
-const BREAK_THE_GLASS_VARIABLES = [
-  {
-    setting: "humanApprovalMode",
-    variable: "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE",
-    pins: ["humanApprovalMode", "personApproval"],
-  },
-  {
-    setting: "unapprovableBlockMode",
-    variable: "ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE",
-    pins: ["unapprovableBlockMode"],
-  },
-] as const satisfies readonly {
-  setting: keyof GuardrailsDeploymentUpdate;
-  variable: string;
-  pins: readonly (keyof GuardrailsDeploymentUpdate)[];
-}[];
+/** The settings the human approval variable pins against edits while set. */
+const HUMAN_APPROVAL_MODE_PINS = [
+  "humanApprovalMode",
+  "personApproval",
+] as const satisfies readonly (keyof GuardrailsDeploymentUpdate)[];
 
 const PERSON_APPROVAL_OF: Record<HumanApprovalMode, PersonApproval> = {
   block: "ask",
@@ -765,10 +747,10 @@ function legacyTuple(settings: DeploymentSettings) {
 
 /** The settings an environment variable sets, and so pins against edits. */
 function pinnedSettings() {
-  const overrides = config.openappa.breakTheGlassOverrides ?? {};
-  return BREAK_THE_GLASS_VARIABLES.filter(
-    ({ setting }) => overrides[setting] !== undefined,
-  ).flatMap(({ variable, pins }) =>
-    pins.map((setting) => ({ setting, variable })),
-  );
+  return config.openappa.humanApprovalModeOverride === undefined
+    ? []
+    : HUMAN_APPROVAL_MODE_PINS.map((setting) => ({
+        setting,
+        variable: OPENAPPA_HUMAN_APPROVAL_MODE_VARIABLE,
+      }));
 }

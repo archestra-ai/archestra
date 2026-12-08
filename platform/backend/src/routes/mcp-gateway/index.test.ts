@@ -988,7 +988,7 @@ describe("MCP Gateway (stateless mode)", () => {
     makeOrganization,
     makeUser,
   }) => {
-    // Without the Agent Sandbox controller no run-control tools are implied.
+    // Without Agent Runtime no run-control tools are implied.
     vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
     const org = await makeOrganization();
     const author = await makeUser();

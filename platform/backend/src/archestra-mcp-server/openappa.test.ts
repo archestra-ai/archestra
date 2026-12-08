@@ -102,7 +102,7 @@ test("remedy tools advertise only the arguments the model writes", () => {
   );
 
   expect(Object.keys(executePlan?.inputSchema.properties ?? {}).sort()).toEqual(
-    ["label", "offer_id", "plan", "return_schema"],
+    ["label", "no_return", "offer_id", "plan", "return_schema"],
   );
   expect(Object.keys(getPlans?.inputSchema.properties ?? {})).not.toContain(
     "offers",
@@ -1975,7 +1975,7 @@ describe("OpenAPPA tool execution", () => {
     });
   });
 
-  describe("Human approval settings no longer answer a review", () => {
+  describe("The legacy Human approval setting does not answer a review", () => {
     const offerReview = {
       offer_id: "offer-hitl",
       text: "Approve this action?",
@@ -1985,12 +1985,11 @@ describe("OpenAPPA tool execution", () => {
     };
     const gatewayContext = (): ArchestraContext => ({
       ...mockContext,
-      currentToolCallId: "waived-review-call",
+      currentToolCallId: "review-call",
       mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
     });
     const settings = async (
       humanApprovalMode: "block" | "unattended" | "everywhere",
-      breakTheGlassEnabled = false,
     ) =>
       vi
         .spyOn(guardrailsDeployment, "getGuardrailsDeployment")
@@ -1998,7 +1997,6 @@ describe("OpenAPPA tool execution", () => {
           ...(await guardrailsDeployment.getGuardrailsDeployment()),
           active: true,
           humanApprovalMode,
-          breakTheGlassEnabled,
         });
     const remedy = () =>
       executeArchestraTool(
@@ -2016,7 +2014,7 @@ describe("OpenAPPA tool execution", () => {
       "with Human approval %s and the Yell tool on, the review still waits for a person",
       async (mode) => {
         config.openappa.yellEnabled = true;
-        await settings(mode, true);
+        await settings(mode);
         vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(
           offerReview,
         );
@@ -2473,10 +2471,10 @@ describe("OpenAPPA tool execution", () => {
 describe("list_guardrails_battery_fits", () => {
   const toolFullName = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}list_guardrails_battery_fits`;
   const originalOpenappaConfig = { ...config.openappa };
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   afterEach(() => {
     config.openappa = originalOpenappaConfig;
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   const setUp = async (fixtures: {
@@ -2552,7 +2550,7 @@ describe("list_guardrails_battery_fits", () => {
     });
 
     // With the sandbox, linear deploys its multi-user target, whose rule shadows the base's.
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     // Docs and Acme already have their batteries declared, so only Linear fits.
     expect(await fits({ mcpServerId: null }, context)).toEqual([
       expect.objectContaining({

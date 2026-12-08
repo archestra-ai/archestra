@@ -2,7 +2,6 @@
 title: Model Pools
 description: Serve one model from several providers, with load balancing and failover
 order: 5
-beta: "Model Pools are in Beta."
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->

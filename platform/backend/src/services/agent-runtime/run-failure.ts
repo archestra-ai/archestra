@@ -16,7 +16,7 @@ const AGENT_RUN_FAILURE_CODES = {
   "launch.kubernetes_unavailable": { retriable: true },
   /** The Kubernetes API refused a launch request (permissions, validation). */
   "launch.kubernetes_rejected": { retriable: false },
-  /** The cluster does not run the Agent Sandbox controller. */
+  /** Agent Runtime has no cluster to run on. */
   "launch.controller_missing": { retriable: false },
   /** The pod did not start or resume within the startup timeout. */
   "launch.capacity_timeout": { retriable: true },
@@ -49,6 +49,12 @@ const AGENT_RUN_FAILURE_CODES = {
   "turn.exit_status": { retriable: false },
   /** The run reached its maximum LLM cost (`maxCostUsd`). */
   "budget.exceeded": { retriable: false },
+  /**
+   * The model provider's API key ran out of credit or reached its provider
+   * spend limit, or the subscription used up its plan's usage. The same Agent
+   * fails again until it refills, so a pool moves to another Agent at once.
+   */
+  "provider.quota_exhausted": { retriable: false },
   /** The Agent's image or privilege setting changed under a retained workspace. */
   "run.settings_changed": { retriable: false },
   /** The retained workspace cannot take this turn (owner, retention, state). */

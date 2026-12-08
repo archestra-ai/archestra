@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  E2eTestId,
   isModelRouterSupportedProvider,
   PROVIDER_MODEL_TIERS,
   PROVIDERS_REQUIRING_BASE_URL,
@@ -11,7 +10,6 @@ import {
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
 import {
-  AlertTriangle,
   Check,
   Copy,
   Eye,
@@ -32,7 +30,6 @@ import {
   terminalActionClass,
   terminalCodeClass,
 } from "@/components/terminal-surface";
-import { Button } from "@/components/ui/button";
 import {
   InlineNotice,
   InlineNoticeBody,
@@ -74,26 +71,21 @@ import { cn } from "@/lib/utils/tailwind";
 type Endpoint = "model-router" | "provider";
 
 /**
- * Connect a virtual key to a client. The full value is available only in the
- * post-create view; later visits use an environment variable in examples.
+ * Connect a saved virtual key to a client. The examples read the key from an
+ * environment variable; a key just created is shown on the LLM Proxy page.
  */
 export function VirtualKeyConnectionGuide({
-  keyValue,
   keyType,
   mappedProviderKeys: explicitKeys,
   includeFutureProviders = false,
   hasGrantedRoutes = false,
   routesPending = false,
   routesUnavailable = false,
-  editKeyHref,
-  onEditKeyNavigate,
   connectionBaseUrl,
   name,
   expiration,
-  visibleTo,
   virtualApiKeyId,
 }: {
-  keyValue?: string;
   keyType: "standard" | "passthrough";
   /** The provider keys a standard key maps to (empty for passthrough). */
   mappedProviderKeys: Array<{
@@ -106,13 +98,9 @@ export function VirtualKeyConnectionGuide({
   hasGrantedRoutes?: boolean;
   routesPending?: boolean;
   routesUnavailable?: boolean;
-  editKeyHref?: string;
-  onEditKeyNavigate?: () => void;
   connectionBaseUrl: string;
   name: string;
   expiration: string;
-  /** Who can use the key; omitted for passthrough keys (always personal). */
-  visibleTo: string | null;
   /** The key itself, to show and offer the auto routers it was given. */
   virtualApiKeyId?: string;
 }) {
@@ -201,39 +189,20 @@ export function VirtualKeyConnectionGuide({
       )}
       {/* Same no-wrap layout as agent-form's notices: the icon stays beside
             the text instead of wrapping onto its own line. */}
-      {keyValue ? (
-        <>
-          <InlineNotice className="flex-nowrap items-start">
-            <AlertTriangle className="mt-px" />
-            <InlineNoticeText>
-              Store it in a secret manager or your app&apos;s environment. Its
-              owner can copy it again from the virtual keys list.
-            </InlineNoticeText>
-          </InlineNotice>
-          <CopyField
-            value={keyValue}
-            copyLabel="Copy key"
-            primary
-            data-testid={E2eTestId.VirtualKeyValue}
-          />
-        </>
-      ) : (
-        target && (
-          <InlineNotice className="flex-nowrap items-start" variant="info">
-            <Info className="mt-px" />
-            <InlineNoticeText>
-              Set your saved key as{" "}
-              <InlineCode>ARCHESTRA_LLM_VIRTUAL_KEY</InlineCode> before running
-              the example below. Its owner can copy it again from the virtual
-              keys list.
-            </InlineNoticeText>
-          </InlineNotice>
-        )
+      {target && (
+        <InlineNotice className="flex-nowrap items-start" variant="info">
+          <Info className="mt-px" />
+          <InlineNoticeText>
+            Set your saved key as{" "}
+            <InlineCode>ARCHESTRA_LLM_VIRTUAL_KEY</InlineCode> before running
+            the example below. Its owner can copy it again from the virtual keys
+            list.
+          </InlineNoticeText>
+        </InlineNotice>
       )}
       <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <KeyFact label="Name" value={name} />
         <KeyFact label="Expires" value={expiration} />
-        {visibleTo && <KeyFact label="Visible to" value={visibleTo} />}
       </dl>
     </>
   );
@@ -259,19 +228,6 @@ export function VirtualKeyConnectionGuide({
                   : "No providers are available for this key yet. Add access before using it."}
             </InlineNoticeText>
           </InlineNoticeBody>
-          {!checkingAccess && editKeyHref && (
-            <Button
-              variant="outline"
-              size="xs"
-              className="ml-auto shrink-0"
-              data-slot="inline-notice-action"
-              asChild
-            >
-              <Link href={editKeyHref} onNavigate={onEditKeyNavigate}>
-                Edit key
-              </Link>
-            </Button>
-          )}
         </InlineNotice>
       </div>
     );
@@ -279,10 +235,7 @@ export function VirtualKeyConnectionGuide({
 
   return (
     <ol>
-      <Step
-        number={1}
-        title={keyValue ? "Copy your key" : "Use your saved key"}
-      >
+      <Step number={1} title="Use your saved key">
         {keyDetails}
       </Step>
 
@@ -353,7 +306,6 @@ export function VirtualKeyConnectionGuide({
             connectionBaseUrl={connectionBaseUrl}
             target={target}
             keyType={keyType}
-            keyValue={keyValue}
             routerProviders={routerProviders}
             mappedProviderKeys={mappedProviderKeys}
             offerAutoModel={!!virtualApiKeyId && !isPassthrough}
@@ -1020,13 +972,11 @@ function CopyField({
   label,
   value,
   copyLabel = label ? `Copy ${label.toLowerCase()}` : "Copy",
-  primary = false,
   ...props
 }: {
   label?: string;
   value: string;
   copyLabel?: string;
-  primary?: boolean;
 } & React.ComponentProps<"div">) {
   return (
     <div
@@ -1039,7 +989,7 @@ function CopyField({
       <code className={cn(terminalCodeClass, "min-w-0 flex-1 break-all")}>
         {value}
       </code>
-      <CopyButton value={value} label={copyLabel} primary={primary} />
+      <CopyButton value={value} label={copyLabel} />
     </div>
   );
 }
@@ -1222,15 +1172,7 @@ export function CodeExample({
   );
 }
 
-function CopyButton({
-  value,
-  label,
-  primary = false,
-}: {
-  value: string;
-  label: string;
-  primary?: boolean;
-}) {
+function CopyButton({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const onClick = async () => {
     await copyToClipboard(value);
@@ -1238,21 +1180,6 @@ function CopyButton({
     setTimeout(() => setCopied(false), 1600);
   };
   const icon = copied ? <Check /> : <Copy />;
-  // `primary` is the one deliberate call to action (copy the key you just
-  // created); every other copy on a code surface is the shared terminal action.
-  if (primary) {
-    return (
-      <Button
-        type="button"
-        size="icon-xs"
-        aria-label={copied ? "Copied" : label}
-        className="shrink-0"
-        onClick={onClick}
-      >
-        {icon}
-      </Button>
-    );
-  }
   return (
     <UnstyledButton
       type="button"

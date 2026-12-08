@@ -106,11 +106,6 @@ export type TraceYell = {
   key: string;
   id: string;
   message: string;
-  /**
-   * Sent while an earlier release's break the glass was on. A record of that
-   * release only: it turns nothing off now.
-   */
-  superyell: boolean;
   withTrajectory: boolean;
   hasArchive: boolean;
   /** Epoch ms. */
@@ -190,7 +185,6 @@ export function buildGuardrails({
         key: `yell:${yell.id}`,
         id: yell.id,
         message: yell.message,
-        superyell: yell.superyell,
         withTrajectory: yell.withTrajectory,
         hasArchive: yell.hasArchive,
         at,

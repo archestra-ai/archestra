@@ -197,6 +197,7 @@ pub async fn initialize_openappa(
             deployments: Arc::default(),
             reporting,
             served: None,
+            missing_facts: None,
         })
     })
     .await

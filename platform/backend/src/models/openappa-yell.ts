@@ -56,7 +56,7 @@ export default class OpenAppaYellModel {
     if (row) {
       // Outside a transaction, so the insert has committed. A retried call
       // finds its earlier row below and is not counted again.
-      observeOpenappaYell({ kind: row.kind, superyell: row.superyell });
+      observeOpenappaYell();
       return row;
     }
     const [existing] = await db
@@ -142,10 +142,6 @@ export default class OpenAppaYellModel {
     const [row] = await db
       .select({
         unresolved: count(),
-        superyells:
-          sql<number>`count(*) filter (where ${table.superyell})`.mapWith(
-            Number,
-          ),
       })
       .from(table)
       .where(
@@ -155,10 +151,7 @@ export default class OpenAppaYellModel {
           isNull(table.resolvedAt),
         ),
       );
-    return {
-      unresolved: row?.unresolved ?? 0,
-      superyells: row?.superyells ?? 0,
-    };
+    return { unresolved: row?.unresolved ?? 0 };
   }
 
   static async list(
@@ -309,6 +302,13 @@ function callerCondition(scope: YellScope) {
 }
 
 function metadataColumns() {
-  const { archive, conversationId, ...columns } = getTableColumns(table);
+  const {
+    archive,
+    conversationId,
+    unusedFlag,
+    unusedKind,
+    unusedCount,
+    ...columns
+  } = getTableColumns(table);
   return { ...columns, hasArchive: sql<boolean>`${archive} IS NOT NULL` };
 }

@@ -3,13 +3,14 @@ import { Readable } from "node:stream";
 import {
   TOOL_GET_AGENT_RUN_FULL_NAME,
   TOOL_LIST_AGENT_RUNS_FULL_NAME,
+  TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_START_AGENT_RUN_FULL_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
   TOOL_TRANSFER_WORKSPACE_FILE_SHORT_NAME,
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
 } from "@archestra/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { executeArchestraTool } from "@/archestra-mcp-server";
@@ -73,6 +74,9 @@ const TOOL_WRITE_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
 );
 const TOOL_TRANSFER_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
   TOOL_TRANSFER_WORKSPACE_FILE_SHORT_NAME,
+);
+const TOOL_READ_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
+  TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
 );
 const OTHER = "user:parent|other-session";
 
@@ -694,8 +698,8 @@ describe("model-facing runtime tools", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  for (const superyelled of ["run", "parent"] as const) {
-    test(`a superyell record from an earlier release on the ${superyelled} no longer frees a bound run from its proof`, async ({
+  for (const recorded of ["run", "parent"] as const) {
+    test(`a record an earlier release wrote with another reason on the ${recorded} does not free a bound run from its proof`, async ({
       makeAgent,
       makeMember,
       makeOrganization,
@@ -710,14 +714,14 @@ describe("model-facing runtime tools", () => {
         seedAndAssignArchestraTools,
       });
       const legacy: openappa.OpenAppaSession =
-        superyelled === "run"
+        recorded === "run"
           ? { ...seeded.child, parent_id: PARENT }
           : proofSession(seeded.organizationId);
       await db.insert(schema.openappaUnenforcedSessionsTable).values({
         organizationId: legacy.organization_id,
         sessionId: legacy.session_id,
         parentId: legacy.parent_id ?? null,
-        reason: "superyell",
+        reason: sql`'earlier-release'`,
       });
       const steer = vi.spyOn(backend, "steer").mockResolvedValue();
       const write = vi.spyOn(workspaceFiles, "accessAgentWorkspaceFile");
@@ -1298,7 +1302,267 @@ describe("model-facing runtime tools", () => {
 
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).not.toContain("RAW ARTIFACT");
-    expect(JSON.stringify(result)).toContain("different session");
+    expect(JSON.stringify(result)).toContain(
+      "Another conversation started this run",
+    );
+    expect(JSON.stringify(result)).toContain(`/chat/runs/${seeded.task.id}`);
+  });
+
+  describe("a run started by a helper subagent of the conversation", () => {
+    // The conversation delegated to an orchestrator, which started the run and
+    // finished: the run is bound to the orchestrator's session.
+    const HELPER = `${PARENT}:agent:toolu-1`;
+
+    async function helperStartedRun(
+      fixtures: Parameters<typeof seededRun>[0],
+      helperParent = PARENT,
+    ) {
+      const seeded = await seededRun({ ...fixtures, parentId: HELPER });
+      await db.insert(schema.openappaSessionsTable).values({
+        organizationId: seeded.organizationId,
+        callerId: "user:parent",
+        sessionId: HELPER,
+        actor: openappaActor(HELPER),
+        root: openappaActor(PARENT),
+        parentId: helperParent,
+        startDecision: { decision: "ack" },
+      });
+      return seeded;
+    }
+
+    test("the conversation's input reaches the run through the helper", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      const address = vi
+        .spyOn(openappa, "addressRuntimeChild")
+        .mockResolvedValue();
+      vi.spyOn(backend, "steer").mockResolvedValue();
+
+      const steered = await executeArchestraTool(
+        TOOL_STEER_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id, message: "promote" },
+        seeded.context,
+      );
+
+      expect(JSON.stringify(steered)).not.toContain("Another conversation");
+      // The conversation addresses its helper, and the helper its run: the
+      // conversation's label reaches the run through both.
+      expect(address.mock.calls.map(([call]) => call)).toEqual([
+        {
+          session: expect.objectContaining({ session_id: PARENT }),
+          childSessionId: HELPER,
+          operationId: "call-1",
+        },
+        {
+          session: expect.objectContaining({
+            session_id: HELPER,
+            parent_id: PARENT,
+            presenter: "delegated",
+          }),
+          childSessionId: seeded.child.session_id,
+          operationId: "relay:call-1",
+        },
+      ]);
+    });
+
+    test("a refused hop delivers nothing to the run", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      vi.spyOn(openappa, "addressRuntimeChild")
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(new ApiError(409, "label refused"));
+      const steer = vi.spyOn(backend, "steer").mockResolvedValue();
+
+      const steered = await executeArchestraTool(
+        TOOL_STEER_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id, message: "SECRET STEER" },
+        seeded.context,
+      );
+
+      expect(steered.isError).toBe(true);
+      expect(JSON.stringify(steered)).toContain("label refused");
+      expect(steer).not.toHaveBeenCalled();
+    });
+
+    test("the run's result reaches the conversation as the helper's own return", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      await db.insert(schema.a2aArtifactsTable).values({
+        taskId: seeded.task.id,
+        name: "agent-response",
+        parts: [{ text: "RAW ARTIFACT" }],
+      });
+      // The run's turn was admitted to the helper that started it.
+      vi.spyOn(openappa, "loadChildReturns").mockImplementation(
+        async ({ parentSessionId }) =>
+          parentSessionId === HELPER
+            ? [
+                {
+                  childSessionId: seeded.child.session_id,
+                  operationId: `runtime-return:${seeded.task.id}:new`,
+                  value: "ADMITTED",
+                },
+              ]
+            : [],
+      );
+      const relay = vi
+        .spyOn(openappa, "returnSubagentValue")
+        .mockResolvedValue({ kind: "admitted", value: "SANITIZED" });
+
+      const result = await executeArchestraTool(
+        TOOL_GET_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id },
+        seeded.context,
+      );
+
+      expect(result.isError).not.toBe(true);
+      // What the conversation's own return contract admitted, not the bytes
+      // the helper was given.
+      expect(result.structuredContent).toMatchObject({ output: "SANITIZED" });
+      expect(relay).toHaveBeenCalledExactlyOnceWith({
+        session: expect.objectContaining({
+          session_id: HELPER,
+          parent_id: PARENT,
+        }),
+        operationId: `relay-runtime-return:${seeded.task.id}:new`,
+        value: "ADMITTED",
+      });
+      expect(JSON.stringify(result)).not.toContain("RAW ARTIFACT");
+    });
+
+    test("a result the conversation's contract holds is not returned", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      vi.spyOn(openappa, "loadChildReturns").mockResolvedValue([
+        {
+          childSessionId: seeded.child.session_id,
+          operationId: `runtime-return:${seeded.task.id}:new`,
+          value: "ADMITTED TO THE HELPER",
+        },
+      ]);
+      vi.spyOn(openappa, "returnSubagentValue").mockResolvedValue({
+        kind: "held",
+        reason: "The return is below the floor this session set.",
+      });
+
+      const result = await executeArchestraTool(
+        TOOL_GET_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id },
+        seeded.context,
+      );
+
+      expect(result.structuredContent).toMatchObject({ output: "" });
+      expect(JSON.stringify(result)).toContain("below the floor");
+      expect(JSON.stringify(result)).not.toContain("ADMITTED TO THE HELPER");
+    });
+
+    test("its files are not read through the helper", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      const read = vi.spyOn(workspaceFiles, "accessAgentWorkspaceFile");
+
+      const result = await executeArchestraTool(
+        TOOL_READ_WORKSPACE_FILE_FULL_NAME,
+        { run_id: seeded.task.id, path: "note.txt" },
+        seeded.context,
+      );
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain(
+        "cannot read or transfer its files directly",
+      );
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    test("a helper of another conversation does not open the run to this one", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      // The helper's parent is another conversation of the same user.
+      const seeded = await helperStartedRun(
+        {
+          makeAgent,
+          makeMember,
+          makeOrganization,
+          makeUser,
+          seedAndAssignArchestraTools,
+        },
+        OTHER,
+      );
+      const address = vi.spyOn(openappa, "addressRuntimeChild");
+      const steer = vi.spyOn(backend, "steer").mockResolvedValue();
+
+      const steered = await executeArchestraTool(
+        TOOL_STEER_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id, message: "SECRET STEER" },
+        seeded.context,
+      );
+
+      expect(steered.isError).toBe(true);
+      expect(JSON.stringify(steered)).toContain(
+        "Another conversation started this run",
+      );
+      expect(address).not.toHaveBeenCalled();
+      expect(steer).not.toHaveBeenCalled();
+    });
   });
 
   test("a refused steer or write does not inject bytes", async ({
@@ -1347,7 +1611,7 @@ describe("model-facing runtime tools", () => {
 
 describe("crossRuntimeOutput", () => {
   test.for([null, "another-parent"])(
-    "a soft-block setting no longer releases raw output of a run with parent %s",
+    "raw output of a run with parent %s is not released",
     async (
       parentId,
       {
@@ -1358,10 +1622,6 @@ describe("crossRuntimeOutput", () => {
         seedAndAssignArchestraTools,
       },
     ) => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: "allow",
-      };
       config.openappa.enabled = true;
       await GuardrailsDeploymentModel.setEnabled(true);
       const seeded = await seededRun({
@@ -1375,14 +1635,14 @@ describe("crossRuntimeOutput", () => {
       await db.insert(schema.a2aArtifactsTable).values({
         taskId: seeded.task.id,
         name: "agent-response",
-        parts: [{ text: "WAIVED OUTPUT" }],
+        parts: [{ text: "RAW OUTPUT" }],
       });
       const result = await executeArchestraTool(
         TOOL_GET_AGENT_RUN_FULL_NAME,
         { run_id: seeded.task.id },
         seeded.context,
       );
-      expect(JSON.stringify(result)).not.toContain("WAIVED OUTPUT");
+      expect(JSON.stringify(result)).not.toContain("RAW OUTPUT");
       expect(
         await OpenAppaUnenforcedModel.findSessions({
           organizationId: seeded.organizationId,
@@ -1393,15 +1653,12 @@ describe("crossRuntimeOutput", () => {
   );
 
   test.for([
-    { mode: "refuse" as const, reason: "Native return lookup unavailable" },
-    {
-      mode: "allow" as const,
-      reason: "requires attention: policy hard-block",
-    },
+    "Native return lookup unavailable",
+    "requires attention: policy hard-block",
   ])(
-    "preserves return lookup failure in $mode mode for $reason",
+    "preserves return lookup failure for %s",
     async (
-      { mode, reason },
+      reason,
       {
         makeAgent,
         makeMember,
@@ -1410,10 +1667,6 @@ describe("crossRuntimeOutput", () => {
         seedAndAssignArchestraTools,
       },
     ) => {
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: mode,
-      };
       const seeded = await seededRun({
         makeAgent,
         makeMember,

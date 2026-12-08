@@ -3,16 +3,21 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import { roomsService } from "@/services/rooms";
-import { ApiError, constructResponseSchema } from "@/types";
+import {
+  ApiError,
+  constructResponseSchema,
+  DeleteObjectResponseSchema,
+} from "@/types";
 import {
   CreateRoomBodySchema,
-  JoinRoomBodySchema,
   ListRoomMessagesQuerySchema,
+  ListRoomThreadsQuerySchema,
   PostRoomMessageBodySchema,
   RoomDirectorySchema,
   RoomFileSchema,
   RoomListSchema,
   RoomMessagePageSchema,
+  RoomThreadListSchema,
   RoomMessageSchema,
   RoomSchema,
   RoomWaitingListSchema,
@@ -27,7 +32,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // deployment answers these addresses as it answers any unknown one.
   if (!roomsService.isAvailable) return;
 
-  // Membership is of people: a service account has no user to be a member.
+  // Rooms are for people: a service account has no user to be in one.
   fastify.addHook("preHandler", async (request) => {
     if (request.authMethod === "service_account") {
       throw new ApiError(403, "Rooms are for user accounts");
@@ -48,7 +53,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateRoom,
         hide: true,
         description:
-          "Create a room. The caller becomes its first member. Fails with 409 when the organization already has a room of that name.",
+          "Create a room. Every person of the organization is in it, unless it is private: then only the caller is. Fails with 409 when the organization already has a room of that name.",
         tags: ["Rooms"],
         body: CreateRoomBodySchema,
         response: constructResponseSchema(RoomSchema),
@@ -70,7 +75,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetRooms,
         hide: true,
         description:
-          "List the rooms the caller is a member of, each with the names of its members, and who the caller is",
+          "List the rooms the caller is in, and who the caller is: every room of the organization that is not private, and the private ones the caller made",
         tags: ["Rooms"],
         response: constructResponseSchema(RoomListSchema),
       },
@@ -86,28 +91,6 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
   // The static paths are registered ahead of the `:roomId` routes they
   // sit beside.
-  fastify.post(
-    "/api/rooms/join",
-    {
-      schema: {
-        operationId: RouteId.JoinRoom,
-        hide: true,
-        description:
-          "Become a member of the room an invite code opens. Joining again changes nothing. Fails with 404 when the organization has no room with that code.",
-        tags: ["Rooms"],
-        body: JoinRoomBodySchema,
-        response: constructResponseSchema(RoomSchema),
-      },
-    },
-    async (request, reply) =>
-      reply.send(
-        await roomsService.join({
-          caller: callerOf(request),
-          inviteCode: request.body.inviteCode,
-        }),
-      ),
-  );
-
   fastify.get(
     "/api/rooms/all",
     {
@@ -115,7 +98,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetAllRooms,
         hide: true,
         description:
-          "List every room of the organization, each with its invite code and the name of who made it",
+          "List every room of the organization, without the private rooms other people made, each with the name of who made it",
         tags: ["Rooms"],
         response: constructResponseSchema(RoomDirectorySchema),
       },
@@ -131,7 +114,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetRoomsWaiting,
         hide: true,
         description:
-          "List the messages still waiting for the caller, across the rooms the caller is a member of",
+          "List the messages still waiting for the caller, across the rooms the caller is in",
         tags: ["Rooms"],
         response: constructResponseSchema(RoomWaitingListSchema),
       },
@@ -147,7 +130,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.UpdateRoom,
         hide: true,
         description:
-          "Change a room's topic, intro or reminder interval. Any member of the room may.",
+          "Change a room's topic, or open a private room to everyone. Anyone in the room may.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: UpdateRoomBodySchema,
@@ -164,6 +147,28 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ),
   );
 
+  fastify.delete(
+    "/api/rooms/:roomId",
+    {
+      schema: {
+        operationId: RouteId.DeleteRoom,
+        hide: true,
+        description:
+          "Delete a room with its messages and files. Only the person who made it may.",
+        tags: ["Rooms"],
+        params: RoomParamsSchema,
+        response: constructResponseSchema(DeleteObjectResponseSchema),
+      },
+    },
+    async (request, reply) => {
+      await roomsService.delete({
+        caller: callerOf(request),
+        roomId: request.params.roomId,
+      });
+      return reply.send({ success: true });
+    },
+  );
+
   fastify.post(
     "/api/rooms/:roomId/messages",
     {
@@ -171,7 +176,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PostRoomMessage,
         hide: true,
         description:
-          "Post a message to a room. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
+          "Post a message to a room. It waits for the first person in the room it mentions as @Name. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: PostRoomMessageBodySchema,
@@ -195,7 +200,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetRoomMessages,
         hide: true,
         description:
-          "Read a room's messages after a sequence number, oldest first, with the sequence number of its last message",
+          "Read a room's messages after a sequence number, oldest first, with the sequence number of its last message. With thread, only the message that starts that thread and the replies to it.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         querystring: ListRoomMessagesQuerySchema,
@@ -212,6 +217,30 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ),
   );
 
+  fastify.get(
+    "/api/rooms/:roomId/threads",
+    {
+      schema: {
+        operationId: RouteId.GetRoomThreads,
+        hide: true,
+        description:
+          "List a room's threads, the one with the newest message first: the message that starts each, how many replies it has, and the sequence number of its last message",
+        tags: ["Rooms"],
+        params: RoomParamsSchema,
+        querystring: ListRoomThreadsQuerySchema,
+        response: constructResponseSchema(RoomThreadListSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await roomsService.listThreads({
+          caller: callerOf(request),
+          roomId: request.params.roomId,
+          ...request.query,
+        }),
+      ),
+  );
+
   fastify.post(
     "/api/rooms/:roomId/messages/:seq/close",
     {
@@ -219,7 +248,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CloseRoomMessageAsk,
         hide: true,
         description:
-          "Close the ask of a message. Only the member the message waits for may.",
+          "Close the ask of a message. Only the person the message waits for may.",
         tags: ["Rooms"],
         params: RoomParamsSchema.extend({
           seq: z.coerce.number().int().positive(),
@@ -289,7 +318,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         roomId: request.params.roomId,
         fileId: request.params.fileId,
       });
-      // The bytes came from another member's machine: always a download,
+      // The bytes came from another person's machine: always a download,
       // never rendered, never sniffed, and inert if a browser opens them.
       return reply
         .header("Content-Type", "application/octet-stream")

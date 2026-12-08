@@ -1,21 +1,21 @@
 # Skill Sandbox Runtime
 
-DB-backed, Dagger-materialized execution sandbox for Agent Skills.
+DB-backed execution sandbox for Agent Skills, run as an unprivileged
+Kubernetes pod (`../sandbox-runtime/`).
 
-> Gated behind the sandbox feature flag (`config.skillsSandbox`, enabled when a
-> Dagger runner host (`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`) is
-> configured, off otherwise).
+> Gated behind the sandbox feature flag (`config.skillsSandbox`, enabled when
+> `ARCHESTRA_CODE_RUNTIME_ENABLED=true` and the orchestrator has a cluster,
+> off otherwise).
 
 ## What this directory contains
 
-- `skill-sandbox-runtime-service.ts` — singleton service that owns the Dagger
-  client. Materializes a sandbox from its DB replay log, replays it, executes a
+- `skill-sandbox-runtime-service.ts` — singleton service in front of the
+  sandbox runtime. Materializes a sandbox from its DB replay log, replays it, executes a
   new command, and exports files as artifacts (status FSM, per-sandbox queue,
   lifecycle hooks).
 - `runtime-image.ts` — container path layout: skill root (`/skills/<skill-name>`),
   sandbox home, and attachment staging dir. The image itself (base image,
-  apt-package baseline, non-root user) is defined in the Rust Dagger backend
-  (`platform/archestra-rs/sandbox-core/src/backends/dagger.rs`).
+  apt-package baseline, non-root user) is `platform/docker_images/sandbox_base/`.
 - `types.ts` — `SkillSandboxLimits`, `CommandResult`, `ArtifactRef`,
   `UploadRef`, `SkillSandboxError`, runtime status enum. Tool-layer code in
   `../archestra-mcp-server/sandbox.ts` re-uses these so the service/tool
@@ -42,9 +42,9 @@ DB-backed, Dagger-materialized execution sandbox for Agent Skills.
     an event's `file_id` to only ever reference an `upload`-kind file row
   - skill bytes themselves live in `skill_versions` + `skill_version_files`
     (immutable per version); a mount references a version, not the live skill
-- Dagger owns ephemeral filesystem state. There is no retention guarantee; if
-  the engine restarts or evicts a cached layer, replay rebuilds the container
-  from the DB recipe.
+- A sandbox's pod and its snapshot hold ephemeral filesystem state. There is no
+  retention guarantee; if the pod is gone and its snapshot expired, replay
+  rebuilds the sandbox from the DB recipe.
 
 Uploads vs artifacts: an **upload** must live in the replay log (not as an
 artifact), otherwise a later cache-cold rebuild would reconstruct a sandbox
@@ -53,24 +53,26 @@ for download.
 
 ## Replay semantics
 
-Every `run_command` materializes a fresh container from the base image, then
-replays the full ordered `skill_sandbox_replay_events` log before executing the
-new command. Each event is applied in `sequence` order: a command re-executes,
+A sandbox's pod keeps its files between commands. When the pod is gone (idle
+timeout, eviction), the next command starts a new pod and restores the
+sandbox's latest snapshot from its namespace's snapshot store. Only when no
+snapshot is left does the new pod replay the full ordered
+`skill_sandbox_replay_events` log before the new command. Each event is applied
+in `sequence` order: a command re-executes,
 an upload re-writes its bytes at its absolute path, a skill mount writes the
 pinned version's `SKILL.md` (+ its version files) under `/skills/<name>`.
 Small uploads inline their bytes in the recipe; large ones (over
 `SPOOL_MIN_BYTES` in `upload-spool.ts`) are spooled to a fixed local cache dir
 (`archestra-sandbox-attachments` under the OS temp dir — deliberately not
-configurable, like sandbox file storage generally) and referenced by path, so
-BuildKit filesync ships the bytes to the engine once per content instead of on
-every materialize — and a spool hit skips the Postgres payload read entirely.
+configurable, like sandbox file storage generally) and referenced by path, so a
+replay reads them from disk instead of Postgres.
 The spool is pure cache: recreated from the DB on demand, evicted LRU past its
 size cap, safe to clear.
 Interleaving is preserved, so a file uploaded between command A and command B is
 **not** present while A replays — the on-disk order always matches the order
 operations were accepted.
 
-`upload_file` does no Dagger work itself; it persists the bytes as an upload
+`upload_file` does no sandbox work itself; it persists the bytes as an upload
 event (serialized through the same per-sandbox queue as commands, so its
 sequence lands deterministically relative to in-flight runs). The file
 materializes on the next `run_command` / `download_file` replay.
@@ -114,12 +116,12 @@ replayed network command, so version resolution can drift across cold replays �
 pin versions when determinism matters.
 
 Each mounted skill root (`/skills/<name>`) is appended to `PYTHONPATH` at its
-mount step (in `archestra-rs/sandbox-core/src/backends/dagger.rs`), so a skill's
+mount step (in `../sandbox-runtime/pod-driver.ts`), so a skill's
 modules import directly from anywhere — no `sys.path` edits. The default cwd
 stays `/home/sandbox` (never the skill root), so a bundled script that reads its
 own files by relative path must be run with `cwd: /skills/<name>`.
 
-Dagger's layer cache keeps the hot path fast; on a cold cache replay is slower
+A sandbox's pod and snapshot keep the hot path fast; a full replay is slower
 but still deterministic for deterministic commands. Non-deterministic commands
 (network calls, time/RNG) are accepted as a v1 limitation — the recorded
 `stdout` remains the canonical observation for the original run, even if a later
@@ -139,17 +141,10 @@ can tune them via env vars:
 Fixed API limits live in `types.ts` (`SKILL_SANDBOX_LIMITS`), including command
 input length and the per-sandbox pending queue length.
 
-There is also a ceiling on **replay length**: every replayed step adds overlay
-filesystem layers, and a long enough chain overflows the kernel's overlay
-mount-options limit. The native core (`archestra-rs/sandbox-core`) guards against
-this and fails such a `run_command` with a terminal, per-sandbox
-`ARCHESTRA_SANDBOX_HISTORY_LIMIT` error telling the model to start a fresh
-sandbox — rather than the opaque mount failure it would otherwise surface.
-
-When the engine is up but cannot pull the sandbox base image (for example, a
-network egress policy blocks the registry), the core fails with
-`ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED`, naming the image and registry host. It is
-not an engine outage: the session is kept and the runtime stays ready.
+When the cluster cannot pull the sandbox image (for example, a network egress
+policy blocks the registry), `run_command` fails with
+`ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED`, naming the image. It is not a runtime
+outage: the session is kept and the runtime stays ready.
 
 The sandbox always runs as the non-root user from `runtime-image.ts`, with no
 host mounts and no backend env exposed inside the container. Network access is

@@ -56,7 +56,7 @@ export function AclBadges({
     entry.startsWith("oauth_client:"),
   );
   const { data: oauthClientsPage } = useOauthClients({
-    limit: 100,
+    everyPage: true,
     enabled: hasOauthClientAcl,
     toastOnError: false,
   });

@@ -16,10 +16,12 @@ import {
   availableAutoRouterNames,
   resolveAutoModel,
 } from "@/auto-routing/router";
+import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { getProviderConfiguredBaseUrl } from "@/config";
 import logger from "@/logging";
 import {
+  AgentRunModel,
   ManagedOauthClientModel as LlmOauthClientModel,
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
@@ -148,6 +150,7 @@ import {
   resolveModelRoute,
 } from "../model-router-resolver";
 import { rejectUnsupportedProxyFileReferences } from "../provider-file-handler";
+import { getRunId } from "../utils/headers/run-id";
 import { registerMediaMultipartParser } from "../utils/media-multipart";
 import { decodeSignedToolCallId } from "../utils/tool-call-ids";
 import {
@@ -852,17 +855,58 @@ async function routeChatCompletion(
     family: "openai:chatCompletions",
     body: routedBody,
   });
-  const provider = getOpenAiChatProviderForResolution({
-    provider: resolution.provider,
-    body: routedBody,
-  });
-  await applyModelRouterAuthOverride({
+  const selectedKey = await applyModelRouterAuthOverride({
     request,
     auth: routedAuth,
     resolution,
   });
+  const provider = getOpenAiChatProviderForResolution({
+    provider: resolution.provider,
+    body: routedBody,
+    // Agent Runtime harnesses that speak Chat Completions (Grok Build,
+    // Kimi Code, Hermes, OpenClaw, the Copilot CLI) send no cache markers,
+    // so a Claude model behind them would bill every request of the loop
+    // uncached. An Anthropic-compatible endpoint serving another model
+    // rejects the markers, so it gets none.
+    addCacheBreakpoints:
+      isAnthropicNativeEndpoint({
+        provider: resolution.provider,
+        model: resolution.modelId,
+        baseUrl: selectedKey.baseUrl,
+      }) && (await isAgentRuntimeRunRequest({ request, auth })),
+  });
 
   return handleModelRouterProvider(provider, request, reply);
+}
+
+/**
+ * Whether a request is one an Agent Runtime run makes: it is authenticated
+ * with a virtual key minted for a run, which only a run's launch creates.
+ * The key alone proves it, as it does for the run's runtime identity. Every
+ * maintained harness also sends `X-Archestra-Run-Id`; its presence only
+ * spares other traffic the lookup, and its value is not compared: a later
+ * turn in a retained workspace can still send an earlier turn's id.
+ */
+async function isAgentRuntimeRunRequest(params: {
+  request: FastifyRequest;
+  auth: ModelRouterAuth;
+}): Promise<boolean> {
+  if (params.auth.authMethod !== "virtual_key") return false;
+  if (!getRunId(params.request.headers)) return false;
+  try {
+    // One row or several: the key belongs to a run either way.
+    return (
+      (await AgentRunModel.findByVirtualApiKeyId(params.auth.virtualKeyId)) !==
+      null
+    );
+  } catch (error) {
+    // Caching only saves cost: the request goes out as it would otherwise.
+    logger.warn(
+      { error },
+      "[ModelRouterProxy] Could not check whether the request is an Agent Runtime run's",
+    );
+    return false;
+  }
 }
 
 async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
@@ -969,6 +1013,14 @@ async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
   const provider = getOpenAiChatProviderForResolution({
     provider: resolution.provider,
     body: routedChatBody,
+    // OpenClaw can speak Responses: the same breakpoints as on Chat
+    // Completions, for the same reason.
+    addCacheBreakpoints:
+      isAnthropicNativeEndpoint({
+        provider: resolution.provider,
+        model: resolution.modelId,
+        baseUrl: selectedKey.baseUrl,
+      }) && (await isAgentRuntimeRunRequest({ request, auth })),
   });
   await applyModelRouterAuthOverride({
     request,
@@ -1159,6 +1211,7 @@ function assertModelServesChatCompletions(
 function getOpenAiChatProviderForResolution(params: {
   provider: SupportedProvider;
   body: OpenAi.Types.ChatCompletionsRequest;
+  addCacheBreakpoints?: boolean;
 }): ModelRouterProvider {
   const provider = openAiWireProviders[params.provider];
   if (provider) {
@@ -1169,6 +1222,7 @@ function getOpenAiChatProviderForResolution(params: {
     return getTranslatedModelRouterProvider({
       provider: params.provider,
       body: params.body,
+      addCacheBreakpoints: params.addCacheBreakpoints,
     });
   }
 
@@ -1210,10 +1264,13 @@ function scrubClientWireBeforeTranslation(params: {
 function getTranslatedModelRouterProvider(params: {
   provider: TranslatedModelRouterProvider;
   body: OpenAi.Types.ChatCompletionsRequest;
+  addCacheBreakpoints?: boolean;
 }): ModelRouterProvider {
   switch (params.provider) {
     case "anthropic": {
-      const { anthropicBody, openaiContext } = openaiToAnthropic(params.body);
+      const { anthropicBody, openaiContext } = openaiToAnthropic(params.body, {
+        addCacheBreakpoints: params.addCacheBreakpoints,
+      });
       return {
         kind: "anthropic",
         body: anthropicBody,

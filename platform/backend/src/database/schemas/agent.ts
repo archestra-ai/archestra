@@ -143,7 +143,7 @@ const agentsTable = softDeletablePgTable(
     /**
      * Optional Environment whose runtime + egress NetworkPolicy this agent's
      * code sandbox runs under. Null = the shared/default runtime. The agent's
-     * Dagger engine is provisioned per-environment and inherits the
+     * sandbox pods run per-environment and inherit the
      * environment's `networkPolicy` (same machinery as MCP server pods).
      * ON DELETE SET NULL — deleting an environment falls the agent back to the
      * default runtime rather than orphaning it.

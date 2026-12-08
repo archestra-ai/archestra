@@ -230,10 +230,10 @@ describe("TeamManagementDialog member roles", () => {
 
     const listbox = screen.getAllByRole("dialog").at(-1)!;
     expect(
-      within(listbox).getByRole("option", { name: "Product" }),
+      within(listbox).getByRole("option", { name: /^Product/ }),
     ).toBeInTheDocument();
     expect(
-      within(listbox).getByRole("option", { name: "Operations" }),
+      within(listbox).getByRole("option", { name: /^Operations/ }),
     ).toBeInTheDocument();
     expect(
       within(listbox).queryByRole("option", { name: /Runtime/ }),

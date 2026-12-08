@@ -8,9 +8,17 @@ import { drainBackgroundWork } from "@/utils/background-work";
 describe("GET /api/rooms", () => {
   const ctx = useRoomTestApp();
 
-  test("lists only the rooms the caller is a member of, and says who the caller is", async () => {
-    const shared = await ctx.makeRoom({ name: "shared", withBob: true });
-    await ctx.makeRoom({ name: "alice-only" });
+  test("lists the rooms that are not private and the private ones the caller made, with who is in each, and says who the caller is", async () => {
+    const shared = await ctx.makeRoom({ name: "shared" });
+    await ctx.makeRoom({ name: "alice-only", private: true });
+    const bobOnly = (
+      await ctx.app.inject({
+        method: "POST",
+        url: "/api/rooms",
+        headers: ctx.as(ctx.bob),
+        payload: { name: "bob-only", private: true },
+      })
+    ).json().id;
 
     const response = await ctx.app.inject({
       method: "GET",
@@ -23,13 +31,18 @@ describe("GET /api/rooms", () => {
       me: { userName: "Bob", email: ctx.bob.email },
       rooms: [
         {
+          id: bobOnly,
+          name: "bob-only",
+          topic: "",
+          private: true,
+          autoJoin: false,
+        },
+        {
           id: shared,
           name: "shared",
           topic: "",
-          intro: "",
-          remindEvery: 5,
-          inviteCode: expect.any(String),
-          members: ["Alice", "Bob"],
+          private: false,
+          autoJoin: false,
         },
       ],
     });
@@ -63,7 +76,7 @@ describe("GET /api/rooms", () => {
     const listed = await call("GET", "/api/rooms");
     expect(listed.json()).toEqual({
       me: { userName: "Bob", email: ctx.bob.email },
-      rooms: [{ ...created.json(), members: ["Bob"] }],
+      rooms: [{ ...created.json(), autoJoin: false }],
     });
 
     const updated = await ctx.app.inject({
@@ -74,10 +87,9 @@ describe("GET /api/rooms", () => {
     });
     expect(updated.statusCode, updated.body).toBe(200);
 
-    const joined = await call("POST", "/api/rooms/join", {
-      inviteCode: created.json().inviteCode,
-    });
-    expect(joined.statusCode, joined.body).toBe(200);
+    const all = await call("GET", "/api/rooms/all");
+    expect(all.statusCode, all.body).toBe(200);
+    expect(all.json().rooms).toHaveLength(1);
 
     const uploaded = await ctx.app.inject({
       method: "PUT",

@@ -50,6 +50,7 @@ import type {
   LocalConfig,
   ResourceVisibilityScope,
   SecretValue,
+  SelectSecret,
   UpdateInternalMcpCatalog,
 } from "@/types";
 import { ENTERPRISE_MANAGED_OVERRIDE_SECRET_FIELDS } from "@/types/enterprise-managed-credentials";
@@ -2443,32 +2444,41 @@ class InternalMcpCatalogModel {
 
     if (secretIds.size === 0) return;
 
-    const resolvedSecretPromises = Array.from(secretIds).map((id) =>
-      secretManager()
-        .getSecret(id)
-        .then((secret) => [id, secret] as const)
-        .catch((error): readonly [string, null] => {
-          // A single secret failing to resolve (a transient secrets-manager
-          // error, a stale reference, a permission issue) must not fail the
-          // whole catalog listing. Treat it as unresolved — the enrichment
-          // below already tolerates a missing secret via optional chaining — so
-          // read paths (list / findById) degrade gracefully instead of 5xx-ing.
-          // Runtime flows that require real values use
-          // expandSecretsAndAlwaysResolveValues(), which still propagates errors.
-          logger.error(
-            { err: error, secretId: id },
-            "[InternalMcpCatalog] failed to resolve secret during catalog expansion; continuing without it",
-          );
-          return [id, null] as const;
-        }),
-    );
-    const resolvedSecretEntries = await Promise.all(resolvedSecretPromises);
-    const resolvedSecretMap = new Map(
-      resolvedSecretEntries.filter(
-        (entry): entry is [string, NonNullable<(typeof entry)[1]>] =>
-          entry[1] !== null,
-      ),
-    );
+    let resolvedSecretMap: Map<string, SelectSecret>;
+    try {
+      // One query for every catalog's secrets, not one per secret.
+      resolvedSecretMap = await secretManager().getSecrets(
+        Array.from(secretIds),
+      );
+    } catch {
+      // Read each secret on its own so one failing secret leaves the others.
+      const resolvedSecretPromises = Array.from(secretIds).map((id) =>
+        secretManager()
+          .getSecret(id)
+          .then((secret) => [id, secret] as const)
+          .catch((error): readonly [string, null] => {
+            // A single secret failing to resolve (a transient secrets-manager
+            // error, a stale reference, a permission issue) must not fail the
+            // whole catalog listing. Treat it as unresolved — the enrichment
+            // below already tolerates a missing secret via optional chaining — so
+            // read paths (list / findById) degrade gracefully instead of 5xx-ing.
+            // Runtime flows that require real values use
+            // expandSecretsAndAlwaysResolveValues(), which still propagates errors.
+            logger.error(
+              { err: error, secretId: id },
+              "[InternalMcpCatalog] failed to resolve secret during catalog expansion; continuing without it",
+            );
+            return [id, null] as const;
+          }),
+      );
+      const resolvedSecretEntries = await Promise.all(resolvedSecretPromises);
+      resolvedSecretMap = new Map(
+        resolvedSecretEntries.filter(
+          (entry): entry is [string, NonNullable<(typeof entry)[1]>] =>
+            entry[1] !== null,
+        ),
+      );
+    }
 
     // Enrich each catalog item
     for (const catalogItem of catalogItems) {

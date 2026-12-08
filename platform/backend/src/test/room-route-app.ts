@@ -19,17 +19,13 @@ type PostedMessage = {
 export interface RoomTestApp {
   app: FastifyInstanceWithZod;
   organizationId: string;
-  /** Two members of the organization. */
+  /** Two people of the organization. */
   alice: User;
   bob: User;
   /** The headers that make a request act as the user. */
   as(user: { id: string }): Record<string, string>;
-  /** A room `alice` created, which `bob` joined when asked. */
-  makeRoom(options?: { name?: string; withBob?: boolean }): Promise<string>;
-  join(
-    user: { id: string },
-    inviteCode: string,
-  ): Promise<LightMyRequestResponse>;
+  /** A room `alice` created: `bob` is in it too unless it is private. */
+  makeRoom(options?: { name?: string; private?: boolean }): Promise<string>;
   post(
     user: { id: string },
     roomId: string,
@@ -44,7 +40,7 @@ export interface RoomTestApp {
 
 /**
  * Registers hooks that boot the rooms routes, turned on, behind the real
- * authentication middleware, with two members of a fresh organization. Call
+ * authentication middleware, with two people of a fresh organization. Call
  * at describe level; the fields are (re)populated before each test.
  */
 export function useRoomTestApp(): RoomTestApp {
@@ -63,19 +59,13 @@ export function useRoomTestApp(): RoomTestApp {
         method: "POST",
         url: "/api/rooms",
         headers: ctx.as(ctx.alice),
-        payload: { name: options.name ?? "design" },
+        payload: {
+          name: options.name ?? "design",
+          private: options.private,
+        },
       });
-      const room: { id: string; inviteCode: string } = created.json();
-      if (options.withBob) await ctx.join(ctx.bob, room.inviteCode);
-      return room.id;
+      return created.json().id;
     },
-    join: (user, inviteCode) =>
-      ctx.app.inject({
-        method: "POST",
-        url: "/api/rooms/join",
-        headers: ctx.as(user),
-        payload: { inviteCode },
-      }),
     post: (user, roomId, message) =>
       ctx.app.inject({
         method: "POST",

@@ -67,6 +67,11 @@ for (const width of [900, 1200]) {
         row.getByRole("button", { name: /1 schedule.*View schedules/ }),
       ).toBeInViewport({ ratio: 1 });
       await expect(badge).toBeInViewport({ ratio: 1 });
+      // A squeezed badge stays in the cell but cuts off its own label.
+      expect(
+        await badge.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        `${agent.name}: the Built-in label is cut off`,
+      ).toBe(true);
       const badgeBox = await badge.boundingBox();
       const nameBox = await name.boundingBox();
       const cellBox = await row

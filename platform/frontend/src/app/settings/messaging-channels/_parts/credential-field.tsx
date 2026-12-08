@@ -1,3 +1,5 @@
+import { InlineCode } from "./channel-layout";
+
 export function CredentialField({
   label,
   value,
@@ -13,9 +15,7 @@ export function CredentialField({
         {label}
         {optional && <span> (optional)</span>}:
       </span>
-      <code className="bg-muted px-1.5 py-0.5 rounded text-xs font-mono">
-        {value || "Not set"}
-      </code>
+      <InlineCode>{value || "Not set"}</InlineCode>
     </div>
   );
 }

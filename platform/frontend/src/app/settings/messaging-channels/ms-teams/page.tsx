@@ -15,6 +15,7 @@ import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { ChannelPage, InlineCode } from "../_parts/channel-layout";
 import { CredentialField } from "../_parts/credential-field";
 import { LlmKeySetupStep } from "../_parts/llm-key-setup-step";
 import { ModeTile } from "../_parts/mode-tile";
@@ -50,7 +51,7 @@ export default function MsTeamsPage() {
   const channelLabel = MESSAGING_CHANNEL_LABELS["ms-teams"];
 
   return (
-    <div className="flex flex-col gap-4">
+    <ChannelPage>
       <SetupSection
         allStepsCompleted={allStepsCompleted}
         isLoading={setupDataLoading}
@@ -68,9 +69,9 @@ export default function MsTeamsPage() {
               </span>
               <InlineNoticeText>
                 The webhook endpoint{" "}
-                <code className="bg-muted px-1 py-0.5 rounded text-xs">
+                <InlineCode>
                   POST {`${publicBaseUrl}/api/webhooks/chatops/ms-teams`}
-                </code>{" "}
+                </InlineCode>{" "}
                 must be publicly accessible so {channelLabel} can deliver
                 messages to {configuredAppName}
               </InlineNoticeText>
@@ -93,9 +94,9 @@ export default function MsTeamsPage() {
                   description={
                     <>
                       I will expose{" "}
-                      <code className="bg-muted px-1 py-0.5 rounded text-xs break-all">
+                      <InlineCode>
                         {`${manualWebhookBaseUrl}/api/webhooks/chatops/ms-teams`}
-                      </code>{" "}
+                      </InlineCode>{" "}
                       myself
                     </>
                   }
@@ -155,6 +156,6 @@ export default function MsTeamsPage() {
         open={ngrokDialogOpen}
         onOpenChange={setNgrokDialogOpen}
       />
-    </div>
+    </ChannelPage>
   );
 }

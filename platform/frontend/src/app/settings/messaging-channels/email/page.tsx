@@ -14,6 +14,7 @@ import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { ChannelPage } from "../_parts/channel-layout";
 import { CredentialField } from "../_parts/credential-field";
 import { ExternalDocsLink } from "../_parts/external-docs-link";
 import { SetupSection } from "../_parts/setup-section";
@@ -45,7 +46,7 @@ export default function EmailPage() {
     configData?.features.isQuickstart || config.environment === "development";
 
   return (
-    <div className="flex flex-col gap-6">
+    <ChannelPage>
       <SetupSection
         allStepsCompleted={allStepsCompleted}
         isLoading={isLoading}
@@ -126,25 +127,28 @@ export default function EmailPage() {
                 <PermissionButton
                   permissions={{ organizationSettings: ["update"] }}
                   variant="outline"
+                  size="sm"
                   onClick={() => renewMutation.mutate()}
                   disabled={renewMutation.isPending}
                 >
                   {renewMutation.isPending && (
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                    <RefreshCw className="animate-spin" />
                   )}
                   <span>Renew subscription</span>
                 </PermissionButton>
                 <PermissionButton
                   permissions={{ organizationSettings: ["update"] }}
                   variant="destructive"
+                  size="sm"
                   onClick={() => deleteMutation.mutate()}
                   disabled={deleteMutation.isPending}
                 >
-                  {deleteMutation.isPending && (
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                  {deleteMutation.isPending ? (
+                    <RefreshCw className="animate-spin" />
+                  ) : (
+                    <Trash2 />
                   )}
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete subscription
+                  <span>Delete subscription</span>
                 </PermissionButton>
               </div>
             </div>
@@ -156,7 +160,7 @@ export default function EmailPage() {
                 mail arrives.
               </p>
               {isLocalDev && (
-                <p className="text-xs">
+                <p>
                   Local development needs a public tunnel such as ngrok so the
                   webhook can be reached from Microsoft Graph.
                 </p>
@@ -173,6 +177,6 @@ export default function EmailPage() {
         providerLabel={emailInfo?.displayName}
         publicBaseUrl={publicBaseUrl}
       />
-    </div>
+    </ChannelPage>
   );
 }

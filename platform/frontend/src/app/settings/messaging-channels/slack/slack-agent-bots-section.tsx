@@ -3,6 +3,7 @@
 import {
   type archestraApiTypes,
   buildSlackSlashCommands,
+  DocsPage,
   SLACK_BOT_HANDLE_PATTERN,
   slackHandleFor,
 } from "@archestra/shared";
@@ -68,9 +69,17 @@ import {
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
 import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
+import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
+import {
+  ChannelDocsLink,
+  ChannelPanel,
+  ChannelSection,
+  InlineCode,
+  StatusBadge,
+} from "../_parts/channel-layout";
 
 type ConnectionMode = "socket" | "webhook";
 
@@ -216,9 +225,10 @@ export function SlackAgentBotsSection({
     });
 
   return (
-    <section className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+    <ChannelSection
+      title="Bots"
+      description={
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {isLoading || !data ? null : bots.length > 0 || routerBot ? (
             <span>
               {data?.workspaceName ? (
@@ -239,27 +249,25 @@ export function SlackAgentBotsSection({
           {!isLoading && data && (
             <span className="inline-flex items-center gap-1.5">
               Your Slack token
-              <span
-                className={cn(
-                  "rounded-full px-2 py-0.5 text-xs font-medium",
-                  canCreateApps
-                    ? "bg-green-500/10 text-green-700 dark:text-green-400"
-                    : "bg-muted text-muted-foreground",
-                )}
-              >
+              <StatusBadge tone={canCreateApps ? "success" : "neutral"}>
                 {canCreateApps ? "Saved" : "Not saved"}
-              </span>
+              </StatusBadge>
             </span>
           )}
-        </p>
-        {!isEmpty && (
-          <Button size="sm" onClick={startAdd}>
-            <Plus />
-            <span>Add Slack bot</span>
-          </Button>
-        )}
-      </div>
-
+        </span>
+      }
+      actions={
+        <>
+          {!isEmpty && (
+            <Button size="sm" onClick={startAdd}>
+              <Plus />
+              <span>Add Slack bot</span>
+            </Button>
+          )}
+          <ChannelDocsLink href={getFrontendDocsUrl(DocsPage.PlatformSlack)} />
+        </>
+      }
+    >
       {!isLoading && data && !isEmpty && (
         <RouterBotCard
           bot={routerBot}
@@ -273,7 +281,7 @@ export function SlackAgentBotsSection({
       )}
 
       {isEmpty && (
-        <div className="flex min-h-[420px] items-center justify-center rounded-xl border bg-card p-12">
+        <ChannelPanel className="flex min-h-[420px] items-center justify-center p-12">
           <div className="flex max-w-[520px] flex-col items-center gap-5 text-center">
             <div className="flex gap-2">
               <HandleChip
@@ -313,7 +321,7 @@ export function SlackAgentBotsSection({
               </UnstyledButton>
             </p>
           </div>
-        </div>
+        </ChannelPanel>
       )}
 
       {bots.length > 0 && (
@@ -651,7 +659,7 @@ export function SlackAgentBotsSection({
           setRemoveBot(null);
         }}
       />
-    </section>
+    </ChannelSection>
   );
 }
 
@@ -807,7 +815,7 @@ function ReinstallRow({
         {missingScopes.map((scope, index) => (
           <span key={scope}>
             {index > 0 && <span>, </span>}
-            <code className="font-mono text-xs">{scope}</code>
+            <InlineCode>{scope}</InlineCode>
           </span>
         ))}
         . Click <strong>Reinstall to Workspace</strong> on the app's page and
@@ -858,20 +866,20 @@ function RouterBotCard({
 
   if (!bot) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed bg-card p-5">
+      <ChannelPanel className="flex flex-wrap items-center justify-between gap-4 border-dashed shadow-none">
         <div className="flex max-w-[640px] flex-col gap-1">
           <p className="text-sm font-semibold">No router bot</p>
           <p className="text-sm text-muted-foreground">
             A router bot lets each person pick their own agent in a DM, and
             anyone send one message to another agent with{" "}
-            <code className="font-mono text-xs">Agent &gt; message</code>.
+            <InlineCode>Agent &gt; message</InlineCode>.
           </p>
         </div>
         <Button size="sm" variant="outline" onClick={onAdd}>
           <Plus />
           <span>Add router bot</span>
         </Button>
-      </div>
+      </ChannelPanel>
     );
   }
 
@@ -890,7 +898,7 @@ function RouterBotCard({
         ? null
         : "Not connected";
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border bg-card p-5">
+    <ChannelPanel className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex max-w-[680px] flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -901,9 +909,7 @@ function RouterBotCard({
             )}
           />
           <span className="font-medium">@{handle}</span>
-          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-            Router
-          </span>
+          <StatusBadge tone="neutral">Router</StatusBadge>
           {problem && (
             <span className="text-xs text-amber-800 dark:text-amber-300">
               {problem}
@@ -924,13 +930,10 @@ function RouterBotCard({
         <p className="text-sm text-muted-foreground">
           Answers as the agent each person picks in their DM, or the channel's
           default agent. Change it with{" "}
-          <code className="font-mono text-xs">{selectAgentCommand}</code>.
-          Anyone can send one message to another agent with{" "}
-          <code className="font-mono text-xs">
-            @{handle} Agent &gt; message
-          </code>
-          , and see the agents with{" "}
-          <code className="font-mono text-xs">@{handle} list</code>.
+          <InlineCode>{selectAgentCommand}</InlineCode>. Anyone can send one
+          message to another agent with{" "}
+          <InlineCode>@{handle} Agent &gt; message</InlineCode>, and see the
+          agents with <InlineCode>@{handle} list</InlineCode>.
         </p>
       </div>
       <DropdownMenu>
@@ -979,7 +982,7 @@ function RouterBotCard({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </ChannelPanel>
   );
 }
 
@@ -1229,7 +1232,7 @@ function AdvancedSettings({
           Connection mode, Slack configuration token, update Slack apps
         </p>
       )}
-      <CollapsibleContent className="mt-3 flex flex-col gap-6 rounded-xl border bg-card p-5">
+      <CollapsibleContent className="mt-3 flex flex-col gap-6 rounded-xl border bg-card p-4 shadow-sm">
         <div className="flex flex-col gap-3">
           <p className="text-sm font-semibold">Connection mode</p>
           {connectionModeSettings}

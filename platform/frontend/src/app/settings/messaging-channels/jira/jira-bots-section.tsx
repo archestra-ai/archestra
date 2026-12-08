@@ -9,15 +9,7 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   DialogBody,
   DialogForm,
@@ -44,6 +36,12 @@ import {
 } from "@/lib/chatops/jira.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useServiceAccounts } from "@/lib/service-account.query";
+import {
+  ChannelEmptyState,
+  ChannelPanel,
+  ChannelSection,
+  StatusBadge,
+} from "../_parts/channel-layout";
 import { JiraProjectBindingForm } from "./jira-project-bindings";
 
 type JiraConfig = archestraApiTypes.GetJiraChatOpsConfigResponses["200"];
@@ -61,54 +59,47 @@ export function JiraBotsSection({
     ids: config.bots.map((bot) => bot.agentId),
   });
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <CardTitle>2. Connect Jira bots</CardTitle>
-          {canEdit && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!config.id}
-              onClick={() => setAdding(true)}
-            >
-              <Plus />
-              <span>Connect Jira bot</span>
-            </Button>
-          )}
-        </div>
-        <CardDescription>
-          Connect an existing Atlassian account to one agent. This verifies the
-          account; it does not create a Jira account. Each additional bot needs
-          a distinct Jira identity.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {config.bots.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No Jira bots connected. Save the site, then connect the Jira
-            identity people will mention.
-          </p>
-        )}
-        {config.bots.map((bot) => (
-          <JiraBotCard
-            key={bot.id}
-            bot={bot}
-            agentName={
-              agents.find((agent) => agent.id === bot.agentId)?.name ??
-              bot.agentId
-            }
-            canEdit={canEdit}
-          />
-        ))}
-      </CardContent>
+    <ChannelSection
+      title="Bots"
+      description="Connect an existing Atlassian account to one agent. This verifies the account; it does not create a Jira account. Each additional bot needs a distinct Jira identity."
+      actions={
+        canEdit && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!config.id}
+            onClick={() => setAdding(true)}
+          >
+            <Plus />
+            <span>Connect Jira bot</span>
+          </Button>
+        )
+      }
+    >
+      {config.bots.length === 0 && (
+        <ChannelEmptyState>
+          No Jira bots connected. Save the site, then connect the Jira identity
+          people will mention.
+        </ChannelEmptyState>
+      )}
+      {config.bots.map((bot) => (
+        <JiraBotCard
+          key={bot.id}
+          bot={bot}
+          agentName={
+            agents.find((agent) => agent.id === bot.agentId)?.name ??
+            bot.agentId
+          }
+          canEdit={canEdit}
+        />
+      ))}
       {adding && (
         <ConnectJiraBot
           excludedAgentIds={config.bots.map((bot) => bot.agentId)}
           onClose={() => setAdding(false)}
         />
       )}
-    </Card>
+    </ChannelSection>
   );
 }
 
@@ -126,14 +117,14 @@ function JiraBotCard({
   const update = useUpdateJiraChatOpsBot(bot.id);
   const remove = useDeleteJiraChatOpsBot();
   return (
-    <section className="flex flex-col gap-4 rounded-lg border p-4">
+    <ChannelPanel className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <h3 className="font-medium">{bot.displayName}</h3>
-            <Badge variant="secondary">
+            <StatusBadge tone={bot.enabled ? "success" : "neutral"}>
               {bot.enabled ? "Enabled" : "Paused"}
-            </Badge>
+            </StatusBadge>
           </div>
           <p className="text-sm text-muted-foreground">
             {bot.email} → {agentName}
@@ -191,7 +182,7 @@ function JiraBotCard({
           onClose={() => setFallbackOpen(false)}
         />
       )}
-    </section>
+    </ChannelPanel>
   );
 }
 

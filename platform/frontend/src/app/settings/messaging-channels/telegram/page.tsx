@@ -1,7 +1,6 @@
 "use client";
 
 import { MESSAGING_CHANNEL_LABELS } from "@archestra/shared";
-import { Info } from "lucide-react";
 import { useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import Image from "@/components/image";
@@ -17,6 +16,11 @@ import {
 } from "@/lib/chatops/chatops.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import {
+  ChannelEmptyState,
+  ChannelPage,
+  InlineCode,
+} from "../_parts/channel-layout";
 import { CredentialField } from "../_parts/credential-field";
 import { LlmKeySetupStep } from "../_parts/llm-key-setup-step";
 import { ProviderChannels } from "../_parts/provider-channels";
@@ -133,21 +137,16 @@ export default function TelegramPage() {
   // direct visit explains why
   if (!statusesLoading && !telegramAvailable) {
     return (
-      <div className="flex items-start gap-3 rounded-lg border px-4 py-3">
-        <Info className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
-        <span className="text-sm text-muted-foreground">
-          The Telegram integration is disabled on this deployment (
-          <code className="bg-muted px-1 py-0.5 rounded text-xs">
-            ARCHESTRA_CHATOPS_TELEGRAM_ENABLED=false
-          </code>
-          ). Remove the flag and restart to use it.
-        </span>
-      </div>
+      <ChannelEmptyState>
+        The Telegram integration is disabled on this deployment (
+        <InlineCode>ARCHESTRA_CHATOPS_TELEGRAM_ENABLED=false</InlineCode>
+        ). Remove the flag and restart to use it.
+      </ChannelEmptyState>
     );
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <ChannelPage>
       <SetupSection
         allStepsCompleted={allStepsCompleted}
         isLoading={statusLoading}
@@ -181,6 +180,6 @@ export default function TelegramPage() {
       {telegram?.configured && <ProviderChannels provider="telegram" />}
 
       <TelegramSetupDialog open={setupOpen} onOpenChange={setSetupOpen} />
-    </div>
+    </ChannelPage>
   );
 }

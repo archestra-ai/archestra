@@ -1622,17 +1622,18 @@ The backend does not start when a window is set without an Enterprise license. E
   - Values: at least 32 characters, the same on every replica. A shorter value stops startup.
   - Set it to rotate this key separately from the session secret. See [Guardrails Signing Key](/docs/admin/deployment/secret-rotation#guardrails-signing-key).
 
-- **`ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME`** - Name of the check Archestra posts on the policy repository's pull requests with [Git sync](/docs/agents/guardrails/git-sync), and of the branch ruleset you import to require it.
-  - Default: `Check OpenAPPA Guardrails`.
-  - Values: up to 100 characters. After a rename, edit the imported ruleset so it requires the check under the new name.
-
-- **`ARCHESTRA_OPENAPPA_SELF_SERVICE`** - Controls the MCP Guardrails Self-Service feature - whether the MCP owners can edit Guardrail policies for these MCPs themselves. Overrides related configuration from Settings.
+- **`ARCHESTRA_OPENAPPA_SELF_SERVICE`** - Controls [MCP Guardrails Self-Service](/docs/agents/guardrails/git-sync#mcp-guardrails-self-service) - whether the MCP owners can edit Guardrail policies for these MCPs themselves. Overrides related configuration from Settings.
   - Default: unset.
   - Values: `enabled`, `disabled`.
+  - Set **Self-service folder** (`mcp` by default) per Git sync source under **Settings → Guardrails**.
 
 - **`ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE`** - Sets [Auto-merge](/docs/agents/guardrails/git-sync#auto-merge) for MCP Guardrails Self-Service: the GitHub App merges each MCP server's rules pull request once its policy check passes. While it is set, it overrides the setting saved in Git sync setup, which cannot be edited there.
   - Default: unset (the saved setting applies, off unless changed).
   - Values: `enabled`, `disabled`. Other values stop startup.
+
+- **`ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME`** - Name of the pull request check Archestra posts on the [Git sync](/docs/agents/guardrails/git-sync) policy repository, and of the branch ruleset you import to require it. With [MCP Guardrails Self-Service](/docs/agents/guardrails/git-sync#mcp-guardrails-self-service), this check verifies policy validity and confirms the author can edit the affected MCP server.
+  - Default: `Check OpenAPPA Guardrails`.
+  - Values: up to 100 characters. After a rename, edit the imported ruleset so it requires the check under the new name.
 
 - **`ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE`** - Sets **Approvals** under **Settings → Guardrails** (`personApproval` in the Guardrails deployment API; see [Off, Observe, and Enforce](/docs/agents/guardrails#off-observe-and-enforce)). While it is set, it overrides the saved setting, locks the control in **Settings → Guardrails**, and makes the API refuse changes to it.
   - Default: unset (the saved setting applies, `block` unless changed)

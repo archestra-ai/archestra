@@ -139,10 +139,6 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Values: `true`, `false`
   - Instances with fewer than 30 users get these features without it.
 
-- **`ARCHESTRA_ENTERPRISE_LICENSE_AI_SECURITY_ACTIVATED`** - Activates the Platform + AI Security tier: the OpenAPPA integration behind [Guardrails](/docs/agents/guardrails). Instances with fewer than 30 users get it without this flag.
-  - Default: `false`
-  - Values: `true`, `false`
-
 - **`ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING`** - Removes the "Powered by Archestra" branding and the community links.
   - Default: `false`
   - Values: `true`, `false`

@@ -3,6 +3,7 @@ import { HttpResponse, type HttpResponseResolver, http } from "msw";
 import { beforeEach, describe, expect, vi } from "vitest";
 import config from "@/config";
 import { AuditLogModel, EnvironmentModel } from "@/models";
+import { podSandboxBackend } from "@/sandbox-runtime/pod-backend";
 import { test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { codeSandboxManager as manager } from "./manager";
@@ -483,6 +484,10 @@ describe("code sandbox target lifecycle", () => {
   }) => {
     const org = await makeOrganization();
     await manager.reconcileAll();
+    // Prewarming creates the namespace's snapshot store in the background:
+    // let it finish, or it can land after the move below has emptied
+    // "release".
+    await podSandboxBackend.snapshots.ensure("release");
     const defaultId =
       manager.organizationDefaultTarget(org)?.environmentId ?? "";
     seedLegacyEngine("release", defaultId);

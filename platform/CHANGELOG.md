@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.4.48](https://github.com/archestra-ai/archestra/compare/platform-v1.4.47...platform-v1.4.48) (2026-12-08)
+
+
+### Features
+
+* **connect:** offer the agent's own subscription after it connects (backport release/1.4) ([#11962](https://github.com/archestra-ai/archestra/issues/11962)) ([5d99746](https://github.com/archestra-ai/archestra/commit/5d99746bb6f471df52a8b31953754e69d5528ea3))
+* **llm-logs:** include tool calls and guardrails records in the session export ([#11959](https://github.com/archestra-ai/archestra/issues/11959)) ([51fa809](https://github.com/archestra-ai/archestra/commit/51fa80954ba62997df0b1f7fff9a7e90d8820ea1))
+* **mcp:** show each environment's built-in browser on the Playwright page (backport release/1.4) ([#11861](https://github.com/archestra-ai/archestra/issues/11861)) ([a5e202f](https://github.com/archestra-ai/archestra/commit/a5e202f207e58eac294a2e77d7d11775bf4d50ae))
+
+
+### Bug Fixes
+
+* **agent-runtime:** delete a suspending workspace whose sandbox is gone (backport release/1.4) ([#11875](https://github.com/archestra-ai/archestra/issues/11875)) ([8abf060](https://github.com/archestra-ai/archestra/commit/8abf06051ae65b166953baea82c9f24c409bf4f0))
+* **agent-runtime:** name Claude Code's opus alias Claude Opus Latest (backport release/1.4) ([#11943](https://github.com/archestra-ai/archestra/issues/11943)) ([b1e62ae](https://github.com/archestra-ai/archestra/commit/b1e62ae41fe72d5e57a9f4b0a7d965f84b4e1c1f))
+* **audit-log:** match index null order so filtered logs load fast (backport release/1.4) ([#11916](https://github.com/archestra-ai/archestra/issues/11916)) ([c6641c9](https://github.com/archestra-ai/archestra/commit/c6641c9e1fe87d8f65a3856aeee1ed7c4852ca81))
+* **chat:** open the default model picker as soon as the first provider key is added (backport releas ([#11920](https://github.com/archestra-ai/archestra/issues/11920)) ([d462a7c](https://github.com/archestra-ai/archestra/commit/d462a7c2976b0739d3377d5003e8eadf5842ce51))
+* **connect:** keep the client usable when the instance is unreachable (backport release/1.4) ([#11961](https://github.com/archestra-ai/archestra/issues/11961)) ([ec9827b](https://github.com/archestra-ai/archestra/commit/ec9827be3fd49700e1ca4bc3b8dd3bd82262d289))
+* **connect:** say a failed key read on the subscription card only (backport release/1.4) ([#11965](https://github.com/archestra-ai/archestra/issues/11965)) ([e3d7d1e](https://github.com/archestra-ai/archestra/commit/e3d7d1ea3a794f377dafd0b99be4b4edb1f8d5b9))
+* **frontend:** read every page of long lists and use one searchable team pick (backport release/1.4) ([#11947](https://github.com/archestra-ai/archestra/issues/11947)) ([8429f8a](https://github.com/archestra-ai/archestra/commit/8429f8a10c4503f70ed3834b50450db013217e3e))
+* **guardrails:** name the App's missing access when GitHub refuses the branch rules read [1.4] ([#11884](https://github.com/archestra-ai/archestra/issues/11884)) ([b59d2d7](https://github.com/archestra-ai/archestra/commit/b59d2d77efc1d9d6e5acbfda46b05d6a0a286911))
+* **guardrails:** name the exact GitHub App permission or repository access Git sync lacks [1.4] ([#11848](https://github.com/archestra-ai/archestra/issues/11848)) ([418e8d2](https://github.com/archestra-ai/archestra/commit/418e8d26599e30ebb45eacfaf86b6e16319f18da))
+* **p4-shim:** install the glibc security update for CVE-2026-136270 ([#11975](https://github.com/archestra-ai/archestra/issues/11975)) ([8fd5edf](https://github.com/archestra-ai/archestra/commit/8fd5edf2c3e0b476c0c2ae49cc52ae04181c1f95))
+* stop reporting upstream, cancellation and disk-full failures as defects (backport release/1.4) ([#11859](https://github.com/archestra-ai/archestra/issues/11859)) ([06a9210](https://github.com/archestra-ai/archestra/commit/06a9210d47da47a15642ecd736900a33ac68aee0))
+
+
+### Performance Improvements
+
+* **seed:** stop the OpenAPPA tool backfill from blocking startup (backport release/1.4) ([#11931](https://github.com/archestra-ai/archestra/issues/11931)) ([f852c76](https://github.com/archestra-ai/archestra/commit/f852c7650737c04e44dc8b13175f337a782174c6))
+
+
+### Documentation
+
+* **guardrails:** Git sync follow-ups on release/1.4 ([#11012](https://github.com/archestra-ai/archestra/issues/11012)) ([2d48a87](https://github.com/archestra-ai/archestra/commit/2d48a878f193271bbd56662ce9b523b5cfe886e4))
+
+
+### Miscellaneous Chores
+
+* **dev:** stop ignoring committed core/ source folders (backport release/1.4) ([#11893](https://github.com/archestra-ai/archestra/issues/11893)) ([d40bd89](https://github.com/archestra-ai/archestra/commit/d40bd893b4f741cd66ba25c3e10965d99d1252d4))
+* update client versions (release/1.4) ([#11828](https://github.com/archestra-ai/archestra/issues/11828)) ([3668798](https://github.com/archestra-ai/archestra/commit/36687987ae2ac25db740835759f3de91127fa673))
+
 ## [1.4.47](https://github.com/archestra-ai/archestra/compare/platform-v1.4.46...platform-v1.4.47) (2026-12-07)
 
 

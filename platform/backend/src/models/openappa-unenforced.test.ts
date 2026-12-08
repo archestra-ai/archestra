@@ -177,6 +177,12 @@ describe("legacy records exempt nothing", () => {
         childNativeIds: ["earlier-child"],
       }),
     ).toEqual([]);
+    expect(
+      await OpenAppaUnenforcedModel.hasCalls({
+        organizationId: org.id,
+        sessionId: "root",
+      }),
+    ).toBe(false);
   });
 
   test("an enforcement-off observation replaces an earlier release's row, and nothing replaces an observation", async ({

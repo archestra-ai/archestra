@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import { ADMIN_ROLE_NAME, PLATFORM_ADMIN_ROLE_NAME } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
 import ServiceAccountModel from "@/models/service-account";
+import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
@@ -119,6 +120,32 @@ describe("POST /api/service-accounts/:id/federated-credentials", () => {
     await makeMember(caller.id, organizationId);
 
     expect((await create(VALID)).statusCode).toBe(404);
+  });
+
+  test("refuses a trust policy on an account whose role outranks the caller", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const maintainer = await makeUser();
+    await makeMember(maintainer.id, organizationId, {
+      role: PLATFORM_ADMIN_ROLE_NAME,
+    });
+    serviceAccountId = (
+      await ServiceAccountModel.create({
+        organizationId,
+        name: "admin automation",
+        role: ADMIN_ROLE_NAME,
+        createdBy: maintainer.id,
+      })
+    ).id;
+    caller = maintainer;
+
+    expect((await create(VALID)).statusCode).toBe(403);
+    expect(
+      await ServiceAccountFederatedCredentialModel.countForServiceAccount(
+        serviceAccountId,
+      ),
+    ).toBe(0);
   });
 
   function create(body: Record<string, unknown>) {

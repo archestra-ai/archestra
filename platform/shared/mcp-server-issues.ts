@@ -79,6 +79,12 @@ export interface McpServerIssue {
    * deployment at all for the install, as opposed to one that keeps failing.
    */
   noDeployment?: boolean;
+  /**
+   * The viewer reaches the item only through Admin access. The issue still
+   * shows on the item's row and page, but no facet counts it and it is not
+   * ranked: the count and Action required cover what the default list shows.
+   */
+  adminAccessOnly?: boolean;
 }
 
 /** One of the viewer's own alert dismissals, as the issue rule reads it. */
@@ -99,6 +105,8 @@ export type CatalogItemForIssues = {
   multitenant: boolean;
   alertMutes?: AlertMuteForIssues[] | null;
   dynamicConnectionMcpServerId: string | null;
+  /** The viewer reaches the item only through Admin access. */
+  adminAccessOnly?: boolean;
 };
 
 /** The install fields the rule reads. */
@@ -216,6 +224,9 @@ export function attentionCatalogIds(
     // The built-in Archestra entry cannot be installed, reinstalled or
     // re-authenticated, and the list never shows it.
     if (catalogId === ARCHESTRA_MCP_CATALOG_ID) continue;
+    // Neither does the default list show an item reached only through Admin
+    // access, so no count names it.
+    if (issues.some((issue) => issue.adminAccessOnly)) continue;
     const matches =
       audience === "muted"
         ? issues.some((issue) => issue.muted)
@@ -253,7 +264,8 @@ export function attentionKindCounts(
 export function attentionSortRank(
   issues: McpServerIssue[] | undefined,
 ): number {
-  return facetIssues(issues ?? [], "you").length > 0 ? 0 : 2;
+  const own = facetIssues(issues ?? [], "you");
+  return own.length > 0 && !own.some((issue) => issue.adminAccessOnly) ? 0 : 2;
 }
 
 /**
@@ -587,6 +599,7 @@ function computeItemIssues({
       fingerprint,
       muted: !!dismissal,
       mutedReason: dismissal?.reason ?? null,
+      ...(item.adminAccessOnly ? { adminAccessOnly: true } : {}),
       ...issue,
     });
   };

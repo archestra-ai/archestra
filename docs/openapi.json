@@ -376329,6 +376329,12 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "adminAccessOnly": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
                           }
                         },
                         "required": [

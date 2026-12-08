@@ -625,6 +625,51 @@ describe("computeMcpServerIssues", () => {
       expect.objectContaining({ audience: "you", onViewerConnection: true }),
     ]);
   });
+
+  // The default list leaves such an item out, so the count and the Action
+  // required list must too, even for a connection the admin may renew. The
+  // row itself, opened through Admin access, still says what is wrong.
+  it("counts and ranks nothing on an item reached only through Admin access", () => {
+    const issues = computeMcpServerIssues({
+      items: [
+        item({ id: "r", serverType: "remote", adminAccessOnly: true }),
+        item({ id: "l", adminAccessOnly: true }),
+      ],
+      servers: [
+        server({
+          id: "org-conn",
+          catalogId: "r",
+          ownerId: OTHER,
+          scope: "org",
+          oauthRefreshError: "refresh_failed",
+        }),
+        server({
+          id: "failed",
+          catalogId: "l",
+          ownerId: OTHER,
+          localInstallationStatus: "error",
+        }),
+      ],
+      deploymentStatuses: {},
+      viewer: admin,
+    });
+
+    expect(issues.get("r")).toEqual([
+      expect.objectContaining({
+        kind: "needs-reauth",
+        audience: "you",
+        adminAccessOnly: true,
+      }),
+    ]);
+    expect(statusIssueOf(issues.get("l"))).toEqual(
+      expect.objectContaining({ kind: "failed-to-start" }),
+    );
+    for (const audience of ["you", "others", "muted"] as const) {
+      expect(attentionCatalogIds(issues, { audience })).toEqual([]);
+    }
+    expect(attentionSortRank(issues.get("r"))).toBe(2);
+    expect(attentionRankTiers(issues)).toEqual([[]]);
+  });
 });
 
 describe("facets", () => {

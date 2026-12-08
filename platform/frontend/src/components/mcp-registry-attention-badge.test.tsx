@@ -151,28 +151,18 @@ describe("McpRegistryAttentionBadge over the issue rule", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  // An admin reaches an org connection somebody else created only through
-  // Admin access, which the list leaves off by default. The link turns it on,
-  // so the count never names rows the list it opens leaves out.
-  it("opens its rows with Admin access for a viewer who reads every item", () => {
+  // The list it opens leaves out items reached only through Admin access, so
+  // the count does too, even an org connection the admin may renew.
+  it("leaves out an item the admin reaches only through Admin access", () => {
     viewer.isAdmin = true;
     givenIndex([
-      lapsedConnection("org-only", { ownerId: OTHER, scope: "org" }),
-    ]);
-    render(<McpRegistryAttentionBadge />);
-
-    expect(
-      screen.getByRole("link", {
-        name: "1 MCP server needs attention, show them",
+      lapsedConnection("mine", { ownerId: ME }),
+      lapsedConnection("org-only", {
+        ownerId: OTHER,
+        scope: "org",
+        adminAccessOnly: true,
       }),
-    ).toHaveAttribute(
-      "href",
-      "/mcp/registry?status=needs-my-action&access=mine,shared,org,others",
-    );
-  });
-
-  it("opens the default list for a viewer who reads only their own and shared items", () => {
-    givenIndex([lapsedConnection("mine", { ownerId: ME })]);
+    ]);
     render(<McpRegistryAttentionBadge />);
 
     expect(
@@ -212,7 +202,8 @@ function givenIssues(fleet: Record<string, McpServerIssueKind[]>) {
  */
 function givenIndex(connections: ReturnType<typeof lapsedConnection>[]) {
   mockIssueIndex.mockReturnValue({
-    catalogItems: connections.map(({ catalogId }) => ({
+    catalogItems: connections.map(({ catalogId, adminAccessOnly }) => ({
+      ...(adminAccessOnly ? { adminAccessOnly } : {}),
       id: catalogId,
       name: catalogId,
       serverType: "remote",
@@ -226,7 +217,9 @@ function givenIndex(connections: ReturnType<typeof lapsedConnection>[]) {
       iconUrl: null,
       alertMutes: [],
     })),
-    servers: connections,
+    servers: connections.map(
+      ({ adminAccessOnly: _, ...connection }) => connection,
+    ),
   });
 }
 
@@ -237,15 +230,19 @@ function lapsedConnection(
     scope = "personal",
     canUseCredential = true,
     dismissed = false,
+    adminAccessOnly = false,
   }: {
     ownerId: string;
     scope?: "personal" | "org";
     canUseCredential?: boolean;
     dismissed?: boolean;
+    /** The viewer reaches the connection's catalog item only through Admin access. */
+    adminAccessOnly?: boolean;
   },
-): McpRegistryIssueIndex["servers"][number] {
+): McpRegistryIssueIndex["servers"][number] & { adminAccessOnly?: true } {
   const id = `${catalogId}-connection`;
   return {
+    ...(adminAccessOnly ? { adminAccessOnly: true as const } : {}),
     id,
     name: id,
     catalogId,

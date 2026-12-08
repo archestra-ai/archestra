@@ -1150,6 +1150,70 @@ describe("MCP registry list routes", () => {
       );
       expect(body.servers[0]).not.toHaveProperty("oauthRefreshErrorMessage");
     });
+
+    // The default list leaves out what an admin reaches only through Admin
+    // access, so the count and the Action required order must too, even an
+    // org connection the admin may renew.
+    test("marks items reached only through Admin access and never ranks them", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      const oauthFailure = {
+        oauthRefreshError: "refresh_failed" as const,
+        oauthRefreshFailedAt: new Date("2026-09-01T00:00:00Z"),
+      };
+      const own = await makeItem(makeInternalMcpCatalog, "own", {
+        access: "personal",
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: own.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+        ...oauthFailure,
+      });
+      await makeItem(makeInternalMcpCatalog, "org-wide", {
+        access: "org",
+        authorId: member.id,
+      });
+      const theirs = await makeItem(makeInternalMcpCatalog, "theirs", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: theirs.id,
+        ownerId: member.id,
+        scope: "org",
+        ...oauthFailure,
+      });
+
+      const index = (
+        await ctx.app.inject({
+          method: "GET",
+          url: "/api/internal_mcp_catalog/registry/issue-index",
+        })
+      ).json();
+      expect(
+        Object.fromEntries(
+          index.catalogItems.map(
+            (item: { name: string; adminAccessOnly?: true }) => [
+              item.name,
+              item.adminAccessOnly ?? false,
+            ],
+          ),
+        ),
+      ).toEqual({ own: false, "org-wide": false, theirs: true });
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[own.id]]);
+    });
   });
 
   describe("GET /api/internal_mcp_catalog/:id/icon", () => {

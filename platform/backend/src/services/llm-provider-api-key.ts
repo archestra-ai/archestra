@@ -983,6 +983,8 @@ export async function updateLlmProviderApiKey(params: {
         userId: apiKeyFromDB.userId,
         excludeId: apiKeyFromDB.id,
       }),
+      refusedBecause: (label) =>
+        `The current primary key for this provider is managed as code (label ${label}), so only a service account can choose another primary.`,
     });
   }
 

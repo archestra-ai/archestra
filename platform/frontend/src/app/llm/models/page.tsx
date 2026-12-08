@@ -657,8 +657,9 @@ export default function ModelsPage() {
                   icon: <Trash2 className="h-4 w-4" />,
                   label: "Delete",
                   variant: "destructive",
-                  disabled: !baseCanUpdate,
+                  disabled: !baseCanUpdate || !!lockedReason,
                   disabledTooltip:
+                    lockedReason ??
                     "Requires organization-wide model management permission",
                   onClick: () => setDeletingModel(row.original),
                 },

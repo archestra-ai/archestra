@@ -7,12 +7,14 @@ import {
   AppEntityLabelModel,
   EnvironmentLabelModel,
   LimitLabelModel,
+  McpCatalogEntityLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
   TeamEntityLabelModel,
   VirtualApiKeyLabelModel,
 } from "@/models/entity-labels";
 import EnvironmentModel from "@/models/environment";
+import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import LimitModel from "@/models/limit";
 import OrganizationModel from "@/models/organization";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -217,6 +219,35 @@ describe("IaC-managed label lock across kinds", () => {
           description: "Hand edited",
         }),
     });
+  });
+
+  test("deleting an environment moves a managed MCP server out with the rest", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const doomed = await EnvironmentModel.create({
+      organizationId,
+      name: "doomed",
+    });
+    const target = await EnvironmentModel.create({
+      organizationId,
+      name: "target",
+    });
+    const server = await makeInternalMcpCatalog({
+      organizationId,
+      environmentId: doomed.id,
+      serverType: "remote",
+      serverUrl: "https://mcp.example.com/mcp",
+    });
+    await McpCatalogEntityLabelModel.syncLabels(server.id, [LOCK]);
+
+    const deleted = await asSession(
+      "DELETE",
+      `/api/environments/${doomed.id}?targetEnvironmentId=${target.id}`,
+    );
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    expect(
+      (await InternalMcpCatalogModel.findById(server.id))?.environmentId,
+    ).toBe(target.id);
   });
 
   test("an app: its settings are locked, pinning it is not", async ({

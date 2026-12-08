@@ -1,4 +1,5 @@
 import type { EnvironmentDeployKind, ScopedResource } from "@archestra/shared";
+import { mutationCaller } from "@/auth/mutation-caller";
 import {
   actorFromUserId,
   serviceAccountEmail,
@@ -115,16 +116,22 @@ export async function reassignEnvironmentDependents(params: {
 
   for (const entry of entries) {
     if (!entry.id) continue;
+    // Kept narrowed for the callbacks below.
+    const id = entry.id;
     switch (entry.source) {
       case "catalog":
-        await updateMcpCatalogItem({
-          id: entry.id,
-          organizationId: params.organizationId,
-          userId: params.userId,
-          body: { environmentId: to },
-          expectedEnvironmentId: params.id,
-          reportStatus: params.reportStatus,
-        });
+        // Moving is a consequence of deleting the environment, so a server
+        // managed as code moves too, like the agents and skills below.
+        await mutationCaller.asSideEffect(() =>
+          updateMcpCatalogItem({
+            id,
+            organizationId: params.organizationId,
+            userId: params.userId,
+            body: { environmentId: to },
+            expectedEnvironmentId: params.id,
+            reportStatus: params.reportStatus,
+          }),
+        );
         await audit({
           action: "internalMcpCatalog.updated",
           resourceType: "internalMcpCatalog",

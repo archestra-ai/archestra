@@ -275,6 +275,8 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
             provider: body.provider,
             userId: ownerId,
           }),
+          refusedBecause: (label) =>
+            `The current primary key for this provider is managed as code (label ${label}), so only a service account can choose another primary.`,
         });
       }
       CredentialResourcePermissions.validateProvider({

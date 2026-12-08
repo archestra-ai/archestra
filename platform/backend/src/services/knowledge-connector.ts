@@ -1,3 +1,4 @@
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { randomUUID } from "node:crypto";
 import {
   MAX_PERMISSION_SYNC_INTERVAL_SECONDS,
@@ -7,7 +8,6 @@ import {
   TextSearchLanguageSchema,
 } from "@archestra/shared";
 import { z } from "zod";
-// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
   assertLabelsWritable,
   assertNotManaged,

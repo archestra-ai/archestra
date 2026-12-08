@@ -22,6 +22,7 @@ import {
 import { VersionPreview } from "@/components/version-history/version-preview";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import {
   compareSkillVersionFiles,
   type SkillFileChange,
@@ -148,7 +149,10 @@ function VersionHistory({
   }, [skill, detail]);
 
   const isSynced = !!skill?.githubSyncInterval;
-  const canRestore = !!detail && !!skill && !isHead && !isSynced;
+  // A skill managed as code changes only through that code.
+  const lockedReason = useIacManagedLockReason(skill?.labels);
+  const canRestore =
+    !!detail && !!skill && !isHead && !isSynced && !lockedReason;
   // Only a skill the app ships has a default to go back to.
   const isBuiltIn = skill?.sourceType === "built_in";
   const activeHash =
@@ -221,7 +225,8 @@ function VersionHistory({
             variant="ghost"
             size="sm"
             className="text-muted-foreground"
-            disabled={resetSkill.isPending}
+            disabled={resetSkill.isPending || !!lockedReason}
+            tooltip={lockedReason}
             onClick={() => setConfirmingReset(true)}
           >
             <RotateCcw />
@@ -309,12 +314,17 @@ function VersionHistory({
                 permissionScope={skillId ?? undefined}
                 canRestore={canRestore}
                 isPending={restoreVersion.isPending}
-                tooltip={restoreTooltip({
-                  isSynced,
-                  isHead,
-                  appName,
-                  host: GIT_PROVIDER_LABELS[skill?.sourceProvider ?? "github"],
-                })}
+                tooltip={
+                  lockedReason ??
+                  restoreTooltip({
+                    isSynced,
+                    isHead,
+                    appName,
+                    host: GIT_PROVIDER_LABELS[
+                      skill?.sourceProvider ?? "github"
+                    ],
+                  })
+                }
                 onClick={() => setConfirmingRestore(true)}
               />
             }

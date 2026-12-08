@@ -126,7 +126,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
-import { canReauthenticateConnection } from "@/services/mcp-installation-access";
+import { userMayReauthenticateConnection } from "@/services/mcp-installation-access";
 // SPDX-SnippetEnd
 import {
   createMcpOAuthFetch,
@@ -6944,14 +6944,14 @@ function withoutReservedPlatformMeta<
  * with an owner and no team is limited to its owner.
  */
 async function callerCanReauthenticate(
-  server: Parameters<typeof canReauthenticateConnection>[0]["mcpServer"],
+  server: Parameters<typeof userMayReauthenticateConnection>[0]["mcpServer"],
   identity: AuthErrorIdentity | undefined,
 ): Promise<boolean> {
   const { userId, organizationId } = identity ?? {};
   if (!userId || !organizationId) {
     return !server.ownerId || !!server.teamId || userId === server.ownerId;
   }
-  return canReauthenticateConnection({
+  return userMayReauthenticateConnection({
     mcpServer: server,
     userId,
     organizationId,

@@ -170,8 +170,11 @@ export async function assertScopedLifecycleAuthorization(params: {
  * requires `mcpServerInstallation:create` before its handler runs (which also
  * satisfies {@link assertLifecycleRoutePermission}), then applies
  * {@link assertScopedLifecycleAuthorization}.
+ *
+ * The registry's attention badge states the same rule for a viewer in
+ * `canReauthenticateConnection` (`@archestra/shared`); change both together.
  */
-export async function canReauthenticateConnection(params: {
+export async function userMayReauthenticateConnection(params: {
   mcpServer: Parameters<
     typeof assertScopedLifecycleAuthorization
   >[0]["mcpServer"];

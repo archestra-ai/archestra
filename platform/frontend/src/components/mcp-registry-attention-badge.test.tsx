@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { McpRegistryIssueIndex } from "@/lib/mcp/mcp-registry.query";
 import type {
   McpServerIssue,
   McpServerIssueKind,
@@ -18,6 +19,28 @@ vi.mock("@/lib/mcp/mcp-server.query", () => ({
 }));
 vi.mock("@/lib/mcp/use-mcp-server-issues", () => ({
   useMcpServerIssues: vi.fn(),
+}));
+
+// What the real issue rule reads, for the tests that run it: the viewer, their
+// rights and the issue index. An admin reads every registry item, manages
+// installs and may re-authenticate team and org connections; a personal
+// connection is only ever its owner's to re-authenticate.
+const ME = "user-me";
+const OTHER = "user-other";
+const FAILED_AT = "2026-08-01T00:00:00.000Z";
+const viewer = { isAdmin: false };
+const mockIssueIndex = vi.fn<() => McpRegistryIssueIndex | undefined>();
+vi.mock("@/lib/auth/auth.query", () => ({
+  useSession: () => ({ data: { user: { id: ME } } }),
+  useHasPermissions: () => ({ data: viewer.isAdmin }),
+}));
+vi.mock("@/lib/mcp/use-can-reauthenticate", () => ({
+  useCanReauthenticate:
+    () => (server: { ownerId: string | null; scope: string }) =>
+      server.scope === "personal" ? server.ownerId === ME : viewer.isAdmin,
+}));
+vi.mock("@/lib/mcp/mcp-registry.query", () => ({
+  useMcpRegistryIssueIndex: () => ({ data: mockIssueIndex() }),
 }));
 
 describe("McpRegistryAttentionBadge", () => {
@@ -78,41 +101,85 @@ describe("McpRegistryAttentionBadge", () => {
     render(<McpRegistryAttentionBadge />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
+});
 
-  it("does not count other users' or dismissed alerts", () => {
-    const informational = {
-      kind: "needs-reauth",
-      catalogId: "informational",
-      detail: null,
-      since: null,
-      fingerprint: "informational",
-      mutedReason: null,
-    } as const;
-    vi.mocked(useMcpServerIssues).mockReturnValue({
-      issuesByCatalog: new Map([
-        [
-          "informational",
-          [{ ...informational, audience: "others", muted: false }],
-        ],
-        [
-          "dismissed",
-          [
-            {
-              ...informational,
-              catalogId: "dismissed",
-              fingerprint: "dismissed",
-              audience: "you",
-              muted: true,
-            },
-          ],
-        ],
-      ]),
-      facetCounts: { you: 0, others: 1, muted: 1 },
+/**
+ * The badge over the real issue rule, fed the issue index the registry reads,
+ * rather than a count set by hand.
+ */
+describe("McpRegistryAttentionBadge over the issue rule", () => {
+  beforeEach(async () => {
+    const actual = await vi.importActual<
+      typeof import("@/lib/mcp/use-mcp-server-issues")
+    >("@/lib/mcp/use-mcp-server-issues");
+    vi.mocked(useMcpServerIssues).mockImplementation(actual.useMcpServerIssues);
+    viewer.isAdmin = false;
+  });
+
+  it("counts the viewer's own lapsed sign-in, not a colleague's or a dismissed one", async () => {
+    viewer.isAdmin = true;
+    givenIndex([
+      lapsedConnection("mine", { ownerId: ME }),
+      lapsedConnection("colleague", {
+        ownerId: OTHER,
+        canUseCredential: false,
+      }),
+      lapsedConnection("dismissed", { ownerId: ME, dismissed: true }),
+    ]);
+    const user = userEvent.setup();
+    render(<McpRegistryAttentionBadge />);
+
+    const badge = screen.getByRole("link", {
+      name: "1 MCP server needs attention, show them",
     });
+    await user.hover(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "1 needs re-authentication",
+    );
+  });
 
+  it("renders nothing when only other people's sign-ins lapsed", () => {
+    viewer.isAdmin = true;
+    givenIndex([
+      lapsedConnection("colleague", {
+        ownerId: OTHER,
+        canUseCredential: false,
+      }),
+    ]);
     render(<McpRegistryAttentionBadge />);
 
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  // An admin reaches an org connection somebody else created only through
+  // Admin access, which the list leaves off by default. The link turns it on,
+  // so the count never names rows the list it opens leaves out.
+  it("opens its rows with Admin access for a viewer who reads every item", () => {
+    viewer.isAdmin = true;
+    givenIndex([
+      lapsedConnection("org-only", { ownerId: OTHER, scope: "org" }),
+    ]);
+    render(<McpRegistryAttentionBadge />);
+
+    expect(
+      screen.getByRole("link", {
+        name: "1 MCP server needs attention, show them",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/mcp/registry?status=needs-my-action&access=mine,shared,org,others",
+    );
+  });
+
+  it("opens the default list for a viewer who reads only their own and shared items", () => {
+    givenIndex([lapsedConnection("mine", { ownerId: ME })]);
+    render(<McpRegistryAttentionBadge />);
+
+    expect(
+      screen.getByRole("link", {
+        name: "1 MCP server needs attention, show them",
+      }),
+    ).toHaveAttribute("href", "/mcp/registry?status=needs-my-action");
   });
 });
 
@@ -137,4 +204,73 @@ function givenIssues(fleet: Record<string, McpServerIssueKind[]>) {
     issuesByCatalog,
     facetCounts: { you: issuesByCatalog.size, others: 0, muted: 0 },
   });
+}
+
+/**
+ * One remote catalog item per connection, each connection with a lapsed
+ * sign-in, as the issue index carries them.
+ */
+function givenIndex(connections: ReturnType<typeof lapsedConnection>[]) {
+  mockIssueIndex.mockReturnValue({
+    catalogItems: connections.map(({ catalogId }) => ({
+      id: catalogId,
+      name: catalogId,
+      serverType: "remote",
+      multitenant: false,
+      dynamicConnectionMcpServerId: null,
+      environmentId: null,
+      authorId: null,
+      createdByServiceAccountId: null,
+      authorName: null,
+      icon: null,
+      iconUrl: null,
+      alertMutes: [],
+    })),
+    servers: connections,
+  });
+}
+
+function lapsedConnection(
+  catalogId: string,
+  {
+    ownerId,
+    scope = "personal",
+    canUseCredential = true,
+    dismissed = false,
+  }: {
+    ownerId: string;
+    scope?: "personal" | "org";
+    canUseCredential?: boolean;
+    dismissed?: boolean;
+  },
+): McpRegistryIssueIndex["servers"][number] {
+  const id = `${catalogId}-connection`;
+  return {
+    id,
+    name: id,
+    catalogId,
+    ownerId,
+    teamId: null,
+    scope,
+    canUseCredential,
+    localInstallationStatus: "success",
+    localInstallationError: null,
+    oauthRefreshError: "refresh_failed",
+    oauthRefreshErrorMessage: null,
+    oauthRefreshErrorDescription: null,
+    oauthRefreshFailedAt: FAILED_AT,
+    updatedAt: FAILED_AT,
+    alertMutes: dismissed
+      ? [
+          {
+            catalogId,
+            mcpServerId: id,
+            issueKind: "needs-reauth",
+            issueFingerprint: `v1:needs-reauth:${FAILED_AT}`,
+            reason: "Owner is on leave",
+            mutedAt: FAILED_AT,
+          },
+        ]
+      : [],
+  };
 }

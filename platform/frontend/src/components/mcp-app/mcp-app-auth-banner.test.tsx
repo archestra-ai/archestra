@@ -9,7 +9,7 @@ const orchestrator = vi.hoisted(() => ({
   triggerReauthByCatalogIdAndServerId: vi.fn(),
   triggerInstallByCatalogId: vi.fn(),
   connectedCatalogIds: new Set<string>(),
-  options: undefined as { onReauthenticated?: () => void } | undefined,
+  options: undefined as { onCredentialsSaved?: () => void } | undefined,
 }));
 
 vi.mock("@/lib/mcp/use-mcp-install-orchestrator", () => ({
@@ -65,7 +65,7 @@ function renderBanner(authState: ToolAuthState, onDismiss = vi.fn()) {
     <McpAppAuthBanner
       notice={{ toolName: "github__list_issues", authState }}
       onDismiss={onDismiss}
-      onReauthenticated={vi.fn()}
+      onCredentialsSaved={vi.fn()}
     />,
   );
   return { alert: screen.getByRole("alert"), onDismiss };
@@ -97,18 +97,18 @@ describe("McpAppAuthBanner", () => {
   });
 
   it("reports new credentials once its dialog has saved them", () => {
-    const onReauthenticated = vi.fn();
+    const onCredentialsSaved = vi.fn();
     render(
       <McpAppAuthBanner
         notice={{ toolName: "github__list_issues", authState: expired }}
         onDismiss={vi.fn()}
-        onReauthenticated={onReauthenticated}
+        onCredentialsSaved={onCredentialsSaved}
       />,
     );
 
-    act(() => orchestrator.options?.onReauthenticated?.());
+    act(() => orchestrator.options?.onCredentialsSaved?.());
 
-    expect(onReauthenticated).toHaveBeenCalledOnce();
+    expect(onCredentialsSaved).toHaveBeenCalledOnce();
   });
 
   it.for([
@@ -196,7 +196,7 @@ describe("McpAppAuthBanner", () => {
       <McpAppAuthBanner
         notice={null}
         onDismiss={vi.fn()}
-        onReauthenticated={vi.fn()}
+        onCredentialsSaved={vi.fn()}
         openInPlaceRef={openInPlaceRef}
       />,
     );
@@ -219,7 +219,7 @@ describe("McpAppAuthBanner", () => {
       <McpAppAuthBanner
         notice={null}
         onDismiss={vi.fn()}
-        onReauthenticated={vi.fn()}
+        onCredentialsSaved={vi.fn()}
         openInPlaceRef={openInPlaceRef}
       />,
     );

@@ -936,7 +936,7 @@ export const McpAppRuntime = function McpAppRuntime({
           // New credentials are saved: reload the app, as its Reload button
           // does, so it starts again with them instead of showing the error
           // it got. The notice closes with it.
-          onReauthenticated={() => {
+          onCredentialsSaved={() => {
             dismissToolCallAuthErrorRef.current();
             if (onReload) {
               focusAppAfterReloadRef.current = true;

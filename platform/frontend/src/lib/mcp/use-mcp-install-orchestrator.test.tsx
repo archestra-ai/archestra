@@ -26,7 +26,8 @@ const {
   setOAuthTeamIdMock: vi.fn(),
 }));
 
-const { reauthMutateAsyncMock } = vi.hoisted(() => ({
+const { installMutateAsyncMock, reauthMutateAsyncMock } = vi.hoisted(() => ({
+  installMutateAsyncMock: vi.fn(),
   reauthMutateAsyncMock: vi.fn(),
 }));
 
@@ -67,7 +68,10 @@ vi.mock("@/lib/mcp/mcp-registry.query", () => ({
 }));
 
 vi.mock("@/lib/mcp/mcp-server.query", () => ({
-  useInstallMcpServer: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useInstallMcpServer: () => ({
+    mutateAsync: installMutateAsyncMock,
+    isPending: false,
+  }),
   useReauthenticateMcpServer: () => ({
     mutateAsync: reauthMutateAsyncMock,
     isPending: false,
@@ -252,9 +256,9 @@ describe("useMcpInstallOrchestrator", () => {
     expect(redirectBrowserToUrlMock).not.toHaveBeenCalled();
   });
   it("reports a re-authentication once its dialog has saved", async () => {
-    const onReauthenticated = vi.fn();
+    const onCredentialsSaved = vi.fn();
     const { result } = renderHook(
-      () => useMcpInstallOrchestrator({ onReauthenticated }),
+      () => useMcpInstallOrchestrator({ onCredentialsSaved }),
       { wrapper },
     );
 
@@ -265,7 +269,7 @@ describe("useMcpInstallOrchestrator", () => {
       );
     });
     expect(openDialogMock).toHaveBeenCalledWith("remote-install");
-    expect(onReauthenticated).not.toHaveBeenCalled();
+    expect(onCredentialsSaved).not.toHaveBeenCalled();
 
     await act(async () => {
       await result.current.handleRemoteServerInstallConfirm(
@@ -285,14 +289,14 @@ describe("useMcpInstallOrchestrator", () => {
       name: "GitHub",
       accessToken: "new-token",
     });
-    expect(onReauthenticated).toHaveBeenCalledOnce();
+    expect(onCredentialsSaved).toHaveBeenCalledOnce();
   });
 
   it("does not report a re-authentication that failed to save", async () => {
     reauthMutateAsyncMock.mockRejectedValueOnce(new Error("refused"));
-    const onReauthenticated = vi.fn();
+    const onCredentialsSaved = vi.fn();
     const { result } = renderHook(
-      () => useMcpInstallOrchestrator({ onReauthenticated }),
+      () => useMcpInstallOrchestrator({ onCredentialsSaved }),
       { wrapper },
     );
     await act(async () => {
@@ -317,6 +321,62 @@ describe("useMcpInstallOrchestrator", () => {
       ).rejects.toThrow("refused");
     });
 
-    expect(onReauthenticated).not.toHaveBeenCalled();
+    expect(onCredentialsSaved).not.toHaveBeenCalled();
+  });
+
+  it("reports the first credentials of a new connection once they are saved", async () => {
+    const onCredentialsSaved = vi.fn();
+    const { result } = renderHook(
+      () => useMcpInstallOrchestrator({ onCredentialsSaved }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.handleRemoteServerInstallConfirm(
+        { id: "catalog-github", name: "GitHub" } as Parameters<
+          typeof result.current.handleRemoteServerInstallConfirm
+        >[0],
+        {
+          catalogId: "catalog-github",
+          metadata: { access_token: "first-token" },
+          scope: "personal",
+        },
+      );
+    });
+
+    expect(installMutateAsyncMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        catalogId: "catalog-github",
+        accessToken: "first-token",
+      }),
+    );
+    expect(reauthMutateAsyncMock).not.toHaveBeenCalled();
+    expect(onCredentialsSaved).toHaveBeenCalledOnce();
+  });
+
+  it("does not report a new connection that failed to save", async () => {
+    installMutateAsyncMock.mockRejectedValueOnce(new Error("refused"));
+    const onCredentialsSaved = vi.fn();
+    const { result } = renderHook(
+      () => useMcpInstallOrchestrator({ onCredentialsSaved }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await expect(
+        result.current.handleRemoteServerInstallConfirm(
+          { id: "catalog-github", name: "GitHub" } as Parameters<
+            typeof result.current.handleRemoteServerInstallConfirm
+          >[0],
+          {
+            catalogId: "catalog-github",
+            metadata: { access_token: "first-token" },
+            scope: "personal",
+          },
+        ),
+      ).rejects.toThrow("refused");
+    });
+
+    expect(onCredentialsSaved).not.toHaveBeenCalled();
   });
 });

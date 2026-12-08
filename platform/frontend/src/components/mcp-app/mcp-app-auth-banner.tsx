@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils/tailwind";
 export function McpAppAuthBanner({
   notice,
   onDismiss,
-  onReauthenticated,
+  onCredentialsSaved,
   openInPlaceRef,
 }: {
   notice: McpAppAuthNotice | null;
@@ -41,7 +41,7 @@ export function McpAppAuthBanner({
    * Called once a dialog opened here, or by the app's own link, has saved new
    * credentials.
    */
-  onReauthenticated: () => void;
+  onCredentialsSaved: () => void;
   /**
    * Set to a function that opens the dialog for a refusal, as the notice's
    * button does. It returns false when that needs a page of its own (an
@@ -51,7 +51,7 @@ export function McpAppAuthBanner({
 }) {
   // Mounted only after a refusal, so the registry data the orchestrator loads
   // is fetched only when there has been something to fix.
-  const orchestrator = useMcpInstallOrchestrator({ onReauthenticated });
+  const orchestrator = useMcpInstallOrchestrator({ onCredentialsSaved });
   const messageId = useId();
   const promptFor = (target: McpAppAuthNotice) =>
     resolveToolAuthPrompt({

@@ -96,7 +96,7 @@ const installOrchestrator = vi.hoisted(() => ({
   triggerInstallByCatalogId: vi.fn(),
   triggerReauthByCatalogIdAndServerId: vi.fn(),
   connectedCatalogIds: new Set<string>(),
-  options: undefined as { onReauthenticated?: () => void } | undefined,
+  options: undefined as { onCredentialsSaved?: () => void } | undefined,
 }));
 vi.mock("@/lib/mcp/use-mcp-install-orchestrator", () => ({
   useMcpInstallOrchestrator: (options: typeof installOrchestrator.options) => {
@@ -1854,10 +1854,26 @@ describe("McpAppRuntime auth banner recovery", () => {
     expect(onReload).not.toHaveBeenCalled();
 
     // The registry dialog reports the saved credentials.
-    act(() => installOrchestrator.options?.onReauthenticated?.());
+    act(() => installOrchestrator.options?.onCredentialsSaved?.());
 
     expect(onReload).toHaveBeenCalledOnce();
     expect(reauthButton()).not.toBeInTheDocument();
+  });
+
+  it("reloads the app once a new connection's credentials are saved", async () => {
+    const onReload = vi.fn();
+    const bridge = await renderRuntime({ onReload });
+    await settleToolCall(0, authRequiredResult(), callTool(bridge, "search"));
+
+    await userEvent.click(setUpButton() as HTMLElement);
+    expect(installOrchestrator.triggerInstallByCatalogId).toHaveBeenCalledWith(
+      "cat_test",
+    );
+
+    act(() => installOrchestrator.options?.onCredentialsSaved?.());
+
+    expect(onReload).toHaveBeenCalledOnce();
+    expect(setUpButton()).not.toBeInTheDocument();
   });
 
   it("reloads the app for credentials saved from its own link after Dismiss", async () => {
@@ -1872,7 +1888,7 @@ describe("McpAppRuntime auth banner recovery", () => {
       installOrchestrator.triggerReauthByCatalogIdAndServerId,
     ).toHaveBeenCalledWith("cat_test", "srv_test");
 
-    act(() => installOrchestrator.options?.onReauthenticated?.());
+    act(() => installOrchestrator.options?.onCredentialsSaved?.());
 
     expect(onReload).toHaveBeenCalledOnce();
   });

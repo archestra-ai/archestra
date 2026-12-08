@@ -4,6 +4,7 @@ import {
   watchTaskCompletion,
 } from "@/agents/task-completion-watcher";
 import config from "@/config";
+import { isK8sNotFoundError } from "@/k8s/shared";
 import logger from "@/logging";
 import {
   A2ATaskModel,
@@ -204,7 +205,24 @@ class AgentRunReconciler {
         const run = await AgentRunModel.findByTaskId(workspace.lastTaskId);
         if (run?.virtualApiKeyId)
           await cleanupAgentRun(run, { requireTranscript: true });
-        await backend.suspendWorkspace(workspace);
+        try {
+          await backend.suspendWorkspace(workspace);
+        } catch (error) {
+          if (!isK8sNotFoundError(error)) throw error;
+          // The sandbox is gone, and its volume with it, so there is nothing
+          // left to suspend or resume: delete the workspace instead of
+          // retrying the suspend on every tick.
+          logger.info(
+            { workspaceId: workspace.id },
+            "Workspace sandbox no longer exists; deleting the workspace",
+          );
+          await AgentWorkspaceModel.transition({
+            id: workspace.id,
+            from: "suspending",
+            to: "deleting",
+          });
+          return;
+        }
         await AgentWorkspaceModel.transition({
           id: workspace.id,
           from: "suspending",

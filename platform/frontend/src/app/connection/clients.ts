@@ -7,6 +7,7 @@ import {
   OPENCODE_PASSTHROUGH_PROVIDER_ROUTES,
   type OpenCodeFamilyDescriptor,
   openCodePassthroughBaseUrl,
+  type SubscriptionCredentialKind,
   type SupportedProvider,
 } from "@archestra/shared";
 import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup";
@@ -180,6 +181,11 @@ export interface ConnectClient {
   id: string;
   label: string;
   sub: string;
+  /**
+   * The personal subscription of this agent's vendor: the one a person who
+   * connects it most likely pays for. Offered first once it is connected.
+   */
+  subscription?: "claude" | SubscriptionCredentialKind;
   svg?: string;
   /**
    * Second-tone shape drawn beneath `svg`, for two-tone marks a single path
@@ -245,6 +251,7 @@ const POPULAR_GENERIC_CLIENTS: (Pick<
   | "svgAccent"
   | "iconColor"
   | "tileBg"
+  | "subscription"
 > & { proxy?: ProxySupport })[] = [
   {
     id: "amp",
@@ -309,6 +316,7 @@ export const CONNECT_CLIENTS: ConnectClient[] = [
   {
     id: "claude-code",
     label: NATIVE_SESSION_CLIENT_LABELS["claude-code"],
+    subscription: "claude",
     sub: "Anthropic CLI",
     ...markFields(CLAUDE_MARK),
     mcp: {
@@ -404,6 +412,7 @@ claude`,
   {
     id: "claude-desktop",
     label: "Claude Desktop",
+    subscription: "claude",
     sub: "Anthropic desktop app",
     ...markFields(CLAUDE_MARK),
     mcp: {
@@ -540,6 +549,7 @@ claude`,
   {
     id: "codex",
     label: NATIVE_SESSION_CLIENT_LABELS.codex,
+    subscription: "chatgpt",
     sub: "OpenAI CLI",
     ...markFields(OPENAI_MARK),
     mcp: {
@@ -580,6 +590,7 @@ claude`,
   {
     id: "copilot-cli",
     label: "Copilot CLI",
+    subscription: "github-copilot",
     sub: "GitHub coding CLI",
     svg: COPILOT_PATH,
     iconColor: "#24292f",

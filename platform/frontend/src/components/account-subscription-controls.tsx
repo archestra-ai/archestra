@@ -115,10 +115,9 @@ export function SubscriptionDisconnectButton({
   const refresh = useRefreshAgentAccounts();
   const dependents = useLlmProviderKeyDependents({ keyId });
   const [confirming, setConfirming] = useState(false);
-  const blockedReason =
-    dependents.knowledgeBaseUsages.length > 0
-      ? `Used for knowledge base ${dependents.knowledgeBaseUsages.join(" and ")}. Remove it from Settings > Knowledge before disconnecting.`
-      : null;
+  const blockedReason = subscriptionDisconnectBlockedReason(
+    dependents.knowledgeBaseUsages,
+  );
   const disconnect = (onSuccess?: () => void) =>
     remove.mutate(
       { id: keyId, kind: "subscription" },
@@ -157,29 +156,75 @@ export function SubscriptionDisconnectButton({
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <DeleteConfirmDialog
+      <SubscriptionDisconnectDialog
+        keyId={keyId}
+        label={label}
         open={confirming}
         onOpenChange={setConfirming}
-        title="Disconnect subscription"
-        description={
-          <DeleteApiKeyDescription
-            apiKey={{ id: keyId, name: label }}
-            isSubscription
-            knowledgeBaseUsages={dependents.knowledgeBaseUsages}
-            virtualKeys={dependents.virtualKeys}
-            oauthClients={dependents.oauthClients}
-            isLoading={dependents.isLoading}
-          />
-        }
-        isPending={remove.isPending}
-        onConfirm={() => disconnect(() => setConfirming(false))}
-        confirmDisabled={dependents.isLoading}
-        confirmDelayMs={PROVIDER_KEY_CONFIRM_DELAY_MS}
-        confirmLabel="Disconnect"
-        pendingLabel="Disconnecting..."
       />
     </>
   );
+}
+
+/**
+ * Asks before the viewer's own subscription is disconnected, as Model
+ * Providers does: what goes with its key, then Disconnect.
+ */
+export function SubscriptionDisconnectDialog({
+  keyId,
+  label,
+  open,
+  onOpenChange,
+}: {
+  keyId: string;
+  /** The subscription's name, for the question the dialog asks. */
+  label: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const remove = useDeleteLlmProviderApiKey();
+  const refresh = useRefreshAgentAccounts();
+  const dependents = useLlmProviderKeyDependents({ keyId });
+  return (
+    <DeleteConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Disconnect subscription"
+      description={
+        <DeleteApiKeyDescription
+          apiKey={{ id: keyId, name: label }}
+          isSubscription
+          knowledgeBaseUsages={dependents.knowledgeBaseUsages}
+          virtualKeys={dependents.virtualKeys}
+          oauthClients={dependents.oauthClients}
+          isLoading={dependents.isLoading}
+        />
+      }
+      isPending={remove.isPending}
+      onConfirm={() =>
+        remove.mutate(
+          { id: keyId, kind: "subscription" },
+          { onSuccess: () => onOpenChange(false), onSettled: refresh },
+        )
+      }
+      confirmDisabled={dependents.isLoading}
+      confirmDelayMs={PROVIDER_KEY_CONFIRM_DELAY_MS}
+      confirmLabel="Disconnect"
+      pendingLabel="Disconnecting..."
+    />
+  );
+}
+
+/**
+ * Why a subscription cannot be disconnected: a knowledge base runs on its
+ * key. Null when it can.
+ */
+export function subscriptionDisconnectBlockedReason(
+  knowledgeBaseUsages: string[],
+): string | null {
+  return knowledgeBaseUsages.length > 0
+    ? `Used for knowledge base ${knowledgeBaseUsages.join(" and ")}. Remove it from Settings > Knowledge before disconnecting.`
+    : null;
 }
 
 /**

@@ -36,7 +36,7 @@ import {
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
-import { useConfig } from "@/lib/config/config.query";
+import { useConfig, useFeature } from "@/lib/config/config.query";
 import { postConnected } from "@/lib/connect-signal";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -1562,9 +1562,26 @@ describe("ConnectPage after copying the command", () => {
     "Read http://localhost:3000/welcome.md?server=team_gateway and show me what I can do with Example Platform. Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer.";
   const genericWelcome =
     "Read http://localhost:3000/welcome.md and show me what I can do with Example Platform.";
+  // What the subscriptions card reads once an agent is connected: nobody
+  // here has a subscription yet.
+  const api = setupServer(
+    http.get("http://localhost:9000/api/llm-provider-api-keys", () =>
+      HttpResponse.json([]),
+    ),
+    http.get(
+      "http://localhost:9000/api/agent-runtime/claude-code/account",
+      () => HttpResponse.json({ state: "disconnected" }),
+    ),
+  );
 
+  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
+  afterAll(() => api.close());
   beforeEach(() => {
+    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
     window.localStorage.clear();
+  });
+  afterEach(() => {
+    vi.mocked(useFeature).mockReset();
   });
 
   function show(clientIds: string[], query = "") {
@@ -1634,6 +1651,123 @@ describe("ConnectPage after copying the command", () => {
     expect(
       screen.getByRole("button", { name: "Show the starter prompt" }),
     ).toBeVisible();
+  });
+
+  it("offers the agent's subscription in a card of its own, which opens when the agent connects and closes and opens apart from the prompt card", async () => {
+    show(["codex"]);
+    const offer = () =>
+      screen.queryByRole("region", {
+        name: "Use your ChatGPT subscription",
+      });
+    const starter = () =>
+      screen.queryByRole("region", { name: "Starter prompt" });
+
+    // Before the agent is connected, each card opens from its own link.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    );
+    expect(starter()).toBeVisible();
+    expect(offer()).toBeNull();
+    await userEvent.click(
+      within(starter() as HTMLElement).getByRole("button", { name: "Close" }),
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Show your ChatGPT subscription",
+      }),
+    );
+    expect(offer()).toBeVisible();
+    expect(starter()).toBeNull();
+    await userEvent.click(
+      within(offer() as HTMLElement).getByRole("button", {
+        name: "Close subscription card",
+      }),
+    );
+
+    await copyCommand();
+    expect(status()).toHaveTextContent("Waiting for approval");
+    expect(offer()).toBeNull();
+
+    await approveElsewhere();
+    const card = await screen.findByRole("region", {
+      name: "Use your ChatGPT subscription",
+    });
+    expect(
+      await within(card).findByRole("button", { name: "Connect" }),
+    ).toBeVisible();
+    // A card of choices: the Connected card is read out, this one is not.
+    expect(status()?.closest("[aria-live]")).not.toBeNull();
+    expect(card.closest("[aria-live]")).toBeNull();
+
+    // Each card closes alone, to a link of its own that takes the keyboard.
+    await userEvent.click(
+      within(status() as HTMLElement).getByRole("button", { name: "Close" }),
+    );
+    expect(status()).toBeNull();
+    expect(offer()).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    ).toHaveFocus();
+
+    await userEvent.click(
+      within(card).getByRole("button", { name: "Close subscription card" }),
+    );
+    expect(offer()).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Show your ChatGPT subscription" }),
+    ).toHaveFocus();
+
+    // And each link opens its own card only.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    );
+    expect(starter()).toBeVisible();
+    expect(offer()).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Starter prompt" }),
+    ).toHaveFocus();
+    // The other card's link keeps its place right under the band, above the
+    // card that opened.
+    expect(
+      screen
+        .getByRole("button", { name: "Show your ChatGPT subscription" })
+        .compareDocumentPosition(starter() as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show your ChatGPT subscription" }),
+    );
+    expect(offer()).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        name: "Use your ChatGPT subscription",
+      }),
+    ).toHaveFocus();
+    // Under the starter prompt, as under the Connected card.
+    expect(
+      (starter() as HTMLElement).compareDocumentPosition(
+        offer() as HTMLElement,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("offers no subscription to an agent without one of its own, before or after it connects", async () => {
+    show(["cursor"]);
+    const subscription = () =>
+      screen.queryByRole("button", { name: /subscription/i });
+    expect(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    ).toBeVisible();
+    expect(subscription()).toBeNull();
+
+    await copyCommand();
+    await approveElsewhere();
+    expect(status()).toHaveTextContent("Connected.");
+    expect(subscription()).toBeNull();
+    // The Connected card is the only one.
+    expect(screen.getAllByRole("button", { name: /^Close/ })).toHaveLength(1);
   });
 
   it("starts waiting when the command text is copied by hand", () => {

@@ -706,8 +706,14 @@ function ConnectArea({
     run.key === setupKey
       ? run.phase
       : "idle";
-  const setPhase = (next: AfterConnectPhase) =>
+  // The agent whose subscription card is open. The card opens by itself once
+  // that agent is connected here, and from its link at any time, apart from
+  // the prompt card.
+  const [offerFor, setOfferFor] = useState<string | null>(null);
+  const setPhase = (next: AfterConnectPhase) => {
     setRun({ phase: next, key: setupKey, client, script, serverName });
+    if (next === "connected") setOfferFor(client.id);
+  };
   // Only a copied prompt or command starts it: Manual setup and Claude
   // Desktop's download have nothing to copy.
   const startWaiting = () => {
@@ -853,6 +859,8 @@ function ConnectArea({
           readsPrompts(client) && (setup !== "prompt" || prompt !== null)
         }
         onPhase={setPhase}
+        offer={{ client, open: offerFor === client.id }}
+        onOffer={(open) => setOfferFor(open ? client.id : null)}
       />
     </>
   );

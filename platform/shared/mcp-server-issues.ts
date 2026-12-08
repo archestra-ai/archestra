@@ -257,20 +257,39 @@ export function attentionSortRank(
 }
 
 /**
- * The attention order as rank tiers: only items the viewer must act on are
- * ranked; other people's and dismissed issues follow unranked with healthy
- * items. Each tier is sorted, so equal inputs give equal tiers wherever they
+ * The attention order as rank tiers. There is one: the items the viewer must
+ * act on. Other people's and dismissed issues follow unranked with healthy
+ * items. The tier is sorted, so equal inputs give equal tiers wherever they
  * are computed.
  */
 export function attentionRankTiers(
   issuesByCatalog: Map<string, McpServerIssue[]>,
 ): string[][] {
-  const tiers: string[][] = [[], []];
+  const actionable: string[] = [];
   for (const [catalogId, issues] of issuesByCatalog) {
-    const rank = attentionSortRank(issues);
-    if (rank < 2) tiers[rank].push(catalogId);
+    if (attentionSortRank(issues) === 0) actionable.push(catalogId);
   }
-  return tiers.map((tier) => tier.sort());
+  return [actionable.sort()];
+}
+
+/**
+ * The one issue an item's status shows. The viewer's own live issue comes
+ * first, because that is what ranked the item and what its actions fix; a
+ * colleague's expired sign-in on the same item must not stand in for it. Then
+ * anyone else's live issue, then a muted one, so an item whose only trouble
+ * was dismissed still says what it was. Within each, the worst kind first,
+ * since issues are kind-ordered.
+ */
+export function statusIssueOf(
+  issues: McpServerIssue[] | undefined,
+): McpServerIssue | null {
+  const all = issues ?? [];
+  return (
+    facetIssues(all, "you")[0] ??
+    all.find((issue) => !issue.muted) ??
+    all[0] ??
+    null
+  );
 }
 
 /**

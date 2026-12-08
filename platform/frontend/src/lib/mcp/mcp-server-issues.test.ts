@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   attentionCatalogIds,
   attentionKindCounts,
+  attentionRankTiers,
   attentionSortRank,
   bucketOf,
   type CatalogItemForIssues,
@@ -19,6 +20,7 @@ import {
   facetIssues,
   type InstalledServerForIssues,
   type IssueViewer,
+  statusIssueOf,
 } from "./mcp-server-issues";
 
 const ME = "user-me";
@@ -701,6 +703,78 @@ describe("facets", () => {
     expect(attentionSortRank(issues.get("mine"))).toBe(0);
     expect(attentionSortRank(issues.get("theirs"))).toBe(2);
     expect(attentionSortRank(issues.get("healthy"))).toBe(2);
+    // One tier, the viewer's own; everything else follows unranked.
+    const tiers = attentionRankTiers(issues);
+    expect(tiers).toHaveLength(1);
+    expect(tiers[0]).toEqual(expect.arrayContaining(["both", "mine"]));
+    expect(tiers[0]).not.toContain("theirs");
+  });
+
+  describe("the issue an item's status shows", () => {
+    // The colleague's install was created first, so their lapsed sign-in
+    // comes first among the item's same-kind issues.
+    const bothLapsed = () =>
+      computeMcpServerIssues({
+        items: [item({ id: "r", serverType: "remote" })],
+        servers: [
+          server({
+            id: "theirs",
+            catalogId: "r",
+            ownerId: OTHER,
+            canUseCredential: false,
+            oauthRefreshError: "refresh_failed",
+          }),
+          server({
+            id: "mine",
+            catalogId: "r",
+            oauthRefreshError: "refresh_failed",
+          }),
+        ],
+        deploymentStatuses: {},
+        viewer: admin,
+      }).get("r");
+
+    it("is the viewer's own when their sign-in and a colleague's both lapsed", () => {
+      const issues = bothLapsed();
+      expect(issues?.[0]).toEqual(
+        expect.objectContaining({ audience: "others", serverId: "theirs" }),
+      );
+
+      expect(statusIssueOf(issues)).toEqual(
+        expect.objectContaining({
+          kind: "needs-reauth",
+          audience: "you",
+          serverId: "mine",
+        }),
+      );
+    });
+
+    it("is somebody else's when nothing on the item is the viewer's", () => {
+      expect(statusIssueOf(mixedFleet().get("theirs"))).toEqual(
+        expect.objectContaining({ audience: "others", serverId: "s-theirs" }),
+      );
+    });
+
+    it("is the dismissed alert when that is all the item has", () => {
+      const issues = computeMcpServerIssues({
+        items: [item({ id: "r", serverType: "remote" })],
+        servers: [
+          server({
+            id: "s1",
+            catalogId: "r",
+            oauthRefreshError: "refresh_failed",
+            alertMutes: [reauthMute({ catalogId: "r", serverId: "s1" })],
+          }),
+        ],
+        deploymentStatuses: {},
+        viewer: member,
+      });
+
+      expect(statusIssueOf(issues.get("r"))).toEqual(
+        expect.objectContaining({ kind: "needs-reauth", muted: true }),
+      );
+      expect(statusIssueOf(issues.get("healthy"))).toBeNull();
+    });
   });
 
   /**

@@ -1539,12 +1539,12 @@ describe("MCP registry list routes", () => {
       const browserTiers = attentionRankTiers(browserIssues);
 
       expect(page.attentionTiers).toEqual(browserTiers);
-      // Only the viewer's own faults are ranked. Other people's, muted and
-      // healthy items stay informational and follow the actionable rows.
-      expect(browserTiers[0]).toEqual(
+      // Only the viewer's own faults are ranked, in one tier. Other people's,
+      // muted and healthy items stay informational and follow the actionable
+      // rows.
+      expect(browserTiers).toEqual([
         [ownFailed.id, ownReauth.id, notRunning.id].sort(),
-      );
-      expect(browserTiers[1]).toEqual([]);
+      ]);
       // Within a tier, by name.
       expect(names(page)).toEqual([
         "a-own-failed",
@@ -1644,7 +1644,7 @@ describe("MCP registry list routes", () => {
         };
 
         // A not-created deployment would flag the healthy install too.
-        expect(page.attentionTiers).toEqual([[failed.id], []]);
+        expect(page.attentionTiers).toEqual([[failed.id]]);
       });
 
     test("re-authenticates through direct team memberships only, as the browser's teams list does", async ({

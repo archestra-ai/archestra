@@ -24,13 +24,14 @@ import { useUpdateAgentSettings } from "@/lib/organization.query";
  * throwaway task. Setting a default here closes that trap; each built-in agent
  * can still be given its own model at /agents?scope=built_in.
  *
- * Mirrors the "Add an LLM Provider Key" step: a centered card whose button
- * opens the picker dialog. Dismissing the dialog (Cancel, Esc, click-outside)
- * returns to the card — it does not leave onboarding. "Skip for now" or a
- * successful save advances to chat via onDone.
+ * Mirrors the "Add an LLM Provider Key" step: a centered card with a button
+ * for the picker dialog. The dialog opens as soon as the step appears, since
+ * the admin has just added a key in order to pick a model. Dismissing it
+ * (Cancel, Esc, click-outside) returns to the card — it does not leave
+ * onboarding. "Skip for now" or a successful save advances to chat via onDone.
  */
 export function DefaultModelOnboardingStep({ onDone }: { onDone: () => void }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(true);
 
   return (
     <div className="flex h-full w-full items-center justify-center p-8">

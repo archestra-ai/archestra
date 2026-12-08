@@ -82,12 +82,18 @@ for (const scenario of [
     if (canSetDefault && !hasDefault) {
       await expect(page).toHaveURL(new RegExp(`${path}$`));
 
-      await expect(
-        page.getByRole("button", { name: "Choose model", exact: true }),
-      ).toBeVisible();
+      // The model picker opens on its own once the key is added.
+      const picker = page.getByRole("dialog", {
+        name: "Choose a default model",
+      });
+      await expect(picker).toBeVisible();
       await expect(
         page.getByRole("textbox", { name: "What would you like to get done?" }),
       ).toBeHidden();
+      await picker.getByRole("button", { name: "Cancel" }).click();
+      await expect(
+        page.getByRole("button", { name: "Choose model", exact: true }),
+      ).toBeVisible();
       await page.getByRole("button", { name: "Skip for now" }).click();
     }
     await expect(

@@ -30,6 +30,10 @@ import {
 } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
+import {
+  mutationCaller,
+  mutationCallerForToolCall,
+} from "@/auth/mutation-caller";
 import config from "@/config";
 import logger from "@/logging";
 import A2ATaskFileModel from "@/models/a2a/task-file";
@@ -450,6 +454,18 @@ function findToolEntry(
 }
 
 export async function executeArchestraTool(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  context: ArchestraContext,
+): Promise<CallToolResult> {
+  // Every built-in tool call names its caller for the IaC lock,
+  // whatever path reached it (gateway, chat, A2A, agent runs, schedules).
+  return mutationCaller.run(mutationCallerForToolCall(context.tokenAuth), () =>
+    executeArchestraToolAsCaller(toolName, args, context),
+  );
+}
+
+async function executeArchestraToolAsCaller(
   toolName: string,
   args: Record<string, unknown> | undefined,
   context: ArchestraContext,

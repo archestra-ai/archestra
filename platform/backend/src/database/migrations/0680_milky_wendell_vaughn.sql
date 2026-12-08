@@ -1,0 +1,1 @@
+ALTER TABLE "organization" ADD COLUMN "iac_managed_label" jsonb;

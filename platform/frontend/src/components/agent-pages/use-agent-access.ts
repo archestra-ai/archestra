@@ -10,6 +10,7 @@ import {
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { AGENT_PAGE_CONFIGS, type AgentPageKind } from "./agent-page-config";
 
 interface AccessSubject {
@@ -23,6 +24,8 @@ interface AccessSubject {
    * reached through the LLM proxy routes still answers to `agent`.
    */
   agentType?: AgentType;
+  /** Its labels, for the organization's IaC-managed lock. */
+  labels?: ReadonlyArray<{ key: string; value: string }>;
 }
 
 /**
@@ -92,19 +95,25 @@ export function useAgentAccess(
       )
       .map((grant) => grant.action) ?? [];
   const isBuiltIn = !!agent?.builtIn;
+  // An agent managed as code changes only through that code, whatever the
+  // caller's grants.
+  const lockedReason = useIacManagedLockReason(agent?.labels);
+  const locked = lockedReason !== undefined;
   return {
     resource,
-    canModify: actions.includes("update"),
+    canModify: !locked && actions.includes("update"),
     /**
      * The RBAC half alone. A control refused because the record is not the
      * caller's needs a different sentence from one refused because the caller
      * holds no update permission at all, and only this tells them apart.
      */
     canUpdate: actions.includes("update"),
-    canEdit: actions.includes("update"),
+    canEdit: !locked && actions.includes("update"),
     canCreate: !!canCreate,
-    canDelete: !isBuiltIn && actions.includes("delete"),
+    canDelete: !locked && !isBuiltIn && actions.includes("delete"),
     isBuiltIn,
+    /** Why the agent is read-only because it is managed as code, if it is. */
+    lockedReason,
     currentUserId: session?.user?.id,
     isPending: capabilities.isPending || createPending,
   };

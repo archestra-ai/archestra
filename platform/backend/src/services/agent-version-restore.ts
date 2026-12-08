@@ -1,4 +1,5 @@
 import { IncomingEmailSecurityModeSchema } from "@archestra/shared";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base";
 import logger from "@/logging";
@@ -108,6 +109,7 @@ export async function restoreAgentVersion(params: {
   organizationId: string;
 }): Promise<Agent> {
   const { agentId, version, userId, organizationId } = params;
+  await assertNotManaged({ organizationId, kind: "agent", ids: [agentId] });
 
   const versionRow = await AgentVersionModel.findByAgentAndVersion({
     agentId,

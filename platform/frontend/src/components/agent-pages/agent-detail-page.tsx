@@ -254,9 +254,11 @@ function AgentDetails({
     resource,
     canModify,
     canEdit,
+    canUpdate,
     canCreate,
     canDelete,
     isBuiltIn,
+    lockedReason,
     isPending: isAccessPending,
   } = useAgentAccess(agent, kind);
   const runtimeFeature = useFeature("agentRuntime");
@@ -504,9 +506,11 @@ function AgentDetails({
   // rather than to the scope check every other record answers to. The name
   // comes from the lexicon rather than from lowercasing the title-case plural,
   // which turned "MCP Gateways" into "mcp gateways".
-  const refusalReason = isBuiltIn
-    ? `Only an administrator can change a built-in ${config.singularInSentence}`
-    : notYoursToChange({ resource: kind, scope: agent.scope });
+  const refusalReason =
+    lockedReason ??
+    (isBuiltIn
+      ? `Only an administrator can change a built-in ${config.singularInSentence}`
+      : notYoursToChange({ resource: kind, scope: agent.scope }));
   // One reason per refusal, and the true one: a reader who holds no `create`
   // is refused by RBAC, not by whose record this is.
   const cloneReason = isBuiltIn
@@ -526,11 +530,13 @@ function AgentDetails({
     ? "A personal MCP gateway is removed with its owner's account"
     : canDelete
       ? undefined
-      : isBuiltIn
-        ? `A built-in ${config.singularInSentence} cannot be deleted`
-        : canModify
-          ? formatPermissionConstraint({ [resource]: ["delete"] })
-          : refusalReason;
+      : lockedReason
+        ? lockedReason
+        : isBuiltIn
+          ? `A built-in ${config.singularInSentence} cannot be deleted`
+          : canModify
+            ? formatPermissionConstraint({ [resource]: ["delete"] })
+            : refusalReason;
 
   const handleExport = () => {
     exportAgent.mutate(agent.id, {
@@ -566,7 +572,7 @@ function AgentDetails({
       lockedReason={
         agent.isPersonalGateway
           ? "A personal MCP gateway is only for its owner."
-          : undefined
+          : lockedReason && `${lockedReason}.`
       }
     />
   );
@@ -795,7 +801,12 @@ function AgentDetails({
     >
       {hasAgentRuntime && !isGone && (
         <div className="mb-4 empty:hidden">
-          <AgentSavedSetupBanner agentId={agent.id} canEditAgent={canEdit} />
+          <AgentSavedSetupBanner
+            agentId={agent.id}
+            // Runtime credentials are secrets people enter by hand, so the
+            // IaC lock leaves them alone: only the grant decides.
+            canEditAgent={canUpdate}
+          />
         </div>
       )}
       {section === "general" && kind === "agent" && !isBuiltIn && !isGone && (
@@ -819,7 +830,7 @@ function AgentDetails({
                   runtime={agent.runtime}
                   agentClaudeModel={agent.runtime.claudeCode?.model}
                   declarations={agent.runtime.credentials ?? []}
-                  canEditAgent={canEdit}
+                  canEditAgent={canUpdate}
                 />
               ) : null
             }
@@ -965,7 +976,7 @@ function AgentDetails({
           key={agent.id}
           agentId={agent.id}
           declarations={agent.runtime?.credentials ?? []}
-          canEditAgent={canEdit}
+          canEditAgent={canUpdate}
         />
       )}
       {overviewOnly && showConnect && (

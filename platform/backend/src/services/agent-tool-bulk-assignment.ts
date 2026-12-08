@@ -3,6 +3,7 @@ import {
   getAgentTypePermissionChecker,
   requireAgentModifyPermission,
 } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import type { Transaction } from "@/database";
 import {
   AgentModel,
@@ -159,6 +160,11 @@ export async function assertCanModifyAgents(params: {
       agentType: agent.agentType,
     });
   }
+  await assertNotManaged({
+    organizationId,
+    kind: "agent",
+    ids: [...agentsForPermCheck.keys()],
+  });
 
   return {
     existingAgentIds: new Set(agentsForPermCheck.keys()),

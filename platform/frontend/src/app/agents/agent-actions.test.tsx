@@ -17,6 +17,7 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useRouter } from "@/lib/navigation";
+import { useOrganization } from "@/lib/organization.query";
 import { makeAgent } from "@/mocks/data/agents";
 import { AgentActions } from "./agent-actions";
 
@@ -56,6 +57,7 @@ beforeEach(() => {
   archestraApiClient.setConfig({ baseUrl: origin });
   // The row's links prefetch their route on hover.
   vi.mocked(useRouter).mockReturnValue({ prefetch: vi.fn() } as never);
+  vi.mocked(useOrganization).mockReturnValue({ data: undefined } as never);
   vi.mocked(useFeature).mockReturnValue(true);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,

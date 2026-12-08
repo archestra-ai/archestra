@@ -112,6 +112,7 @@ function AgentEditor({ agent }: { agent: Agent }) {
   const {
     canEdit,
     isBuiltIn,
+    lockedReason,
     isPending: isAccessPending,
   } = useAgentAccess(agent, "agent");
   // The channel editor reads the org's channel bindings, so the step only
@@ -255,7 +256,9 @@ function AgentEditor({ agent }: { agent: Agent }) {
             <AlertDescription>
               You can view this {config.singularInSentence}&apos;s configuration
               but not change it.{" "}
-              {notYoursToChange({ resource: "agent", scope: agent.scope })}.
+              {lockedReason ??
+                notYoursToChange({ resource: "agent", scope: agent.scope })}
+              .
             </AlertDescription>
           </Alert>
         )}

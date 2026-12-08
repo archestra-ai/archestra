@@ -5,11 +5,13 @@ import {
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { useOrganization } from "@/lib/organization.query";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { computeCanModifyAgent, useAgentAccess } from "./use-agent-access";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/teams/team.query");
+vi.mock("@/lib/organization.query");
 
 const teams = new Set(["team-a"]);
 
@@ -90,6 +92,7 @@ describe("computeCanModifyAgent", () => {
 describe("useAgentAccess", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useOrganization).mockReturnValue({ data: undefined } as never);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [],
       isPending: false,

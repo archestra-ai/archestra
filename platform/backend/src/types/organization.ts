@@ -38,6 +38,7 @@ import {
   TrustedImageRegistriesSchema,
   ValidationRegexSchema,
 } from "./environment";
+import { IacManagedLabelSchema } from "./label";
 import { LimitCleanupIntervalSchema } from "./limit";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
@@ -401,6 +402,7 @@ const extendedFields = {
   mcpRuntimeTiers: StoredMcpRuntimeTierSettingsSchema.nullable(),
   defaultEnvironmentTrustedImageRegistries:
     TrustedImageRegistriesSchema.nullable(),
+  iacManagedLabel: IacManagedLabelSchema.nullable(),
 };
 
 const InternalSelectOrganizationSchema = createSelectSchema(
@@ -517,6 +519,7 @@ export const UpdateSecuritySettingsSchema = z.object({
   keepMediaInLogs: z.boolean().optional(),
   newAppsDisabledByDefault: z.boolean().optional(),
   newAppsLockedByDefault: z.boolean().optional(),
+  /** `null` turns the IaC lock off. */
   /** @deprecated No longer gates anything; accepted for backwards-compat and ignored. */
   allowToolAutoAssignment: z.boolean().optional(),
 });
@@ -639,6 +642,9 @@ export const UpdateAuthSettingsSchema = z.object({
   // deleting one's own account). `null` falls back to the longest-standing
   // active admin.
   departingMemberOwnerId: z.string().min(1).nullable().optional(),
+  // Objects carrying this label can be changed only by a service account
+  // (infrastructure as code); `null` turns the lock off.
+  iacManagedLabel: IacManagedLabelSchema.nullable().optional(),
 });
 
 export const UpdateConnectionSettingsSchema = z.object({

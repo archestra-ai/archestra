@@ -38,6 +38,7 @@ import type {
   AgentTypeListPermissionChecker,
   AgentTypePermissionChecker,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { canUseAgent } from "@/auth/permission-gated";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import { createPaginatedResult } from "@/database/utils/pagination";
@@ -1091,6 +1092,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
       });
       checker.require(agent.agentType, { action: "update", scope: agent.id });
+      await assertNotManaged({
+        organizationId,
+        kind: "agent",
+        ids: [agent.id],
+      });
       return reply.send({
         bindings: await replaceAgentIdentityBindings({
           organizationId,
@@ -1695,7 +1701,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      await requireAgentUpdateAccess({ id, user, organizationId });
+      await requireAgentEditable({ id, user, organizationId });
 
       return reply.send(
         await agentToolExclusionsService.replaceExclusions({
@@ -1744,7 +1750,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      await requireAgentUpdateAccess({ id, user, organizationId });
+      await requireAgentEditable({ id, user, organizationId });
 
       return reply.send(
         await agentSubagentExclusionsService.replaceExclusions({
@@ -1794,7 +1800,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, body, user, organizationId }, reply) => {
-      await requireAgentUpdateAccess({ id, user, organizationId });
+      await requireAgentEditable({ id, user, organizationId });
       return reply.send(
         await agentKnowledgeSourceExclusionsService.replaceExclusions({
           agentId: id,
@@ -2223,6 +2229,7 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
         throw error;
       }
+      await assertNotManaged({ organizationId, kind: "agent", ids: [id] });
       // Only a body that sets the runtime carries one: assigning `undefined`
       // would leave a `runtime` key with nothing to save.
       if (body.runtime !== undefined) {
@@ -2576,6 +2583,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         agentType: agent.agentType,
       });
 
+      await assertNotManaged({
+        organizationId,
+        kind: "agent",
+        ids: [agent.id],
+      });
       const conflictMessage = await AgentModel.getRestoreConflictMessage(agent);
       if (conflictMessage) {
         throw new ApiError(409, conflictMessage);
@@ -2638,6 +2650,9 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
       }
 
+      // Not locked: a deleted agent is already gone from the code's view
+      // (`terraform destroy` leaves it in the trash), so emptying the trash
+      // cannot make the code and the app disagree.
       const purged = await AgentModel.purge(id, organizationId);
       if (!purged) {
         throw new ApiError(404, "Agent not found");
@@ -3137,6 +3152,25 @@ async function requireAgentUpdateAccess(params: {
 }
 
 /**
+ * `requireAgentUpdateAccess` for routes that change the agent: also refuses an
+ * interactive caller when the agent is managed as code (`auth/iac-managed-lock.ts`).
+ * Reads that need update access (the eligible-skills view) keep the plain gate.
+ */
+async function requireAgentEditable(params: {
+  id: string;
+  user: { id: string };
+  organizationId: string;
+}) {
+  const agent = await requireAgentUpdateAccess(params);
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "agent",
+    ids: [agent.id],
+  });
+  return agent;
+}
+
+/**
  * Write-permission gate for the skill-publication endpoints, in two halves.
  *
  * The gateway half is here: editing what a gateway publishes requires the same
@@ -3165,7 +3199,7 @@ async function requireAgentSkillWriteAccess(params: {
   user: { id: string };
   organizationId: string;
 }): Promise<void> {
-  await requireAgentUpdateAccess(params);
+  await requireAgentEditable(params);
 }
 
 /**

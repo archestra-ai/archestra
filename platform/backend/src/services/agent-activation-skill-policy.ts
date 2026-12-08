@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { clearChatMcpClient } from "@/clients/chat-mcp-client";
 import { withDbTransaction } from "@/database";
 import {
@@ -106,6 +107,11 @@ class AgentActivationSkillPolicyService {
     policy: AgentActivationSkillPolicyResponse;
     changed: boolean;
   }> {
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "agent",
+      ids: [params.agentId],
+    });
     const candidates = await listPolicyIndependentAvailableAgentSkills({
       ...params,
       includeContent: false,

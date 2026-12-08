@@ -1012,7 +1012,6 @@ export default function ApiKeysPage() {
             if (!open) clearSetupParams(["create", "access"]);
           }}
           defaultValues={linkedCreate}
-          showInitialPermissions={createShared && linkedCreate !== undefined}
           title="Add API Key"
           description="Add a new LLM provider API key for use in Chat and LLM Proxy"
         />

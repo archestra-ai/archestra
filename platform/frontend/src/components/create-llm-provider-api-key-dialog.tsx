@@ -48,8 +48,6 @@ export type CreateLlmProviderApiKeyDialogProps = {
   /** Selects the focused progressive flow shown by this dialog. */
   credentialMode?: "api-key" | "subscription";
   showConsoleLink?: boolean;
-  /** Show the existing permissions editor for a preconfigured sharing flow. */
-  showInitialPermissions?: boolean;
   onSuccess?: (keyId?: string) => void;
   /**
    * Re-authentication mode: rotate this existing key's credential in place
@@ -68,7 +66,6 @@ export function CreateLlmProviderApiKeyDialog({
   allowedProviders,
   credentialMode = "api-key",
   showConsoleLink = false,
-  showInitialPermissions = false,
   onSuccess,
   reconnectKeyId,
 }: CreateLlmProviderApiKeyDialogProps) {
@@ -281,7 +278,7 @@ export function CreateLlmProviderApiKeyDialog({
       labels={reconnectKeyId ? undefined : labels}
       onLabelsChange={reconnectKeyId ? undefined : setLabels}
       labelsRef={reconnectKeyId ? undefined : labelsRef}
-      hidePermissions={!showInitialPermissions}
+      hidePermissions
     />
   );
 

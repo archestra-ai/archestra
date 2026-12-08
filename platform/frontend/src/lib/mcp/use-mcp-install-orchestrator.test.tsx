@@ -26,6 +26,10 @@ const {
   setOAuthTeamIdMock: vi.fn(),
 }));
 
+const { reauthMutateAsyncMock } = vi.hoisted(() => ({
+  reauthMutateAsyncMock: vi.fn(),
+}));
+
 const { issueIndexQueryMock } = vi.hoisted(() => ({
   issueIndexQueryMock: vi.fn((params?: { enabled?: boolean }) => ({
     data:
@@ -48,14 +52,16 @@ vi.mock("@/lib/mcp/mcp-registry.query", () => ({
           serverType: "remote",
           oauthConfig: { clientId: "client-123" },
         }
-      : id === "catalog-matlab"
-        ? {
-            id: "catalog-matlab",
-            name: "MATLAB",
-            serverType: "desktop_mcp",
-            desktopConfig: { command: "matlab-mcp", url: null },
-          }
-        : null,
+      : id === "catalog-github"
+        ? { id: "catalog-github", name: "GitHub", serverType: "remote" }
+        : id === "catalog-matlab"
+          ? {
+              id: "catalog-matlab",
+              name: "MATLAB",
+              serverType: "desktop_mcp",
+              desktopConfig: { command: "matlab-mcp", url: null },
+            }
+          : null,
   // Like the real query, nothing is returned while it is disabled.
   useMcpRegistryIssueIndex: issueIndexQueryMock,
 }));
@@ -63,7 +69,7 @@ vi.mock("@/lib/mcp/mcp-registry.query", () => ({
 vi.mock("@/lib/mcp/mcp-server.query", () => ({
   useInstallMcpServer: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useReauthenticateMcpServer: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: reauthMutateAsyncMock,
     isPending: false,
   }),
 }));
@@ -244,5 +250,73 @@ describe("useMcpInstallOrchestrator", () => {
       expect(toast.error).toHaveBeenCalledWith("No client ID available");
     });
     expect(redirectBrowserToUrlMock).not.toHaveBeenCalled();
+  });
+  it("reports a re-authentication once its dialog has saved", async () => {
+    const onReauthenticated = vi.fn();
+    const { result } = renderHook(
+      () => useMcpInstallOrchestrator({ onReauthenticated }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.triggerReauthByCatalogIdAndServerId(
+        "catalog-github",
+        "server-1",
+      );
+    });
+    expect(openDialogMock).toHaveBeenCalledWith("remote-install");
+    expect(onReauthenticated).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.handleRemoteServerInstallConfirm(
+        { id: "catalog-github", name: "GitHub" } as Parameters<
+          typeof result.current.handleRemoteServerInstallConfirm
+        >[0],
+        {
+          catalogId: "catalog-github",
+          metadata: { access_token: "new-token" },
+          scope: "personal",
+        },
+      );
+    });
+
+    expect(reauthMutateAsyncMock).toHaveBeenCalledWith({
+      id: "server-1",
+      name: "GitHub",
+      accessToken: "new-token",
+    });
+    expect(onReauthenticated).toHaveBeenCalledOnce();
+  });
+
+  it("does not report a re-authentication that failed to save", async () => {
+    reauthMutateAsyncMock.mockRejectedValueOnce(new Error("refused"));
+    const onReauthenticated = vi.fn();
+    const { result } = renderHook(
+      () => useMcpInstallOrchestrator({ onReauthenticated }),
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.triggerReauthByCatalogIdAndServerId(
+        "catalog-github",
+        "server-1",
+      );
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.handleRemoteServerInstallConfirm(
+          { id: "catalog-github", name: "GitHub" } as Parameters<
+            typeof result.current.handleRemoteServerInstallConfirm
+          >[0],
+          {
+            catalogId: "catalog-github",
+            metadata: { access_token: "new-token" },
+            scope: "personal",
+          },
+        ),
+      ).rejects.toThrow("refused");
+    });
+
+    expect(onReauthenticated).not.toHaveBeenCalled();
   });
 });

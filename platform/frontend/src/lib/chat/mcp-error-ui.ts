@@ -240,22 +240,18 @@ export function resolveToolAuthState(params: {
   return null;
 }
 
-export type ConnectableAuthState = Extract<
-  ToolAuthState,
-  { kind: "auth-required" | "auth-expired" }
->;
-
 /**
  * Auth state of a `tools/call` result proxied for an MCP App. Reads the
  * structured `archestraError` the gateway attaches (`_meta` /
  * `structuredContent`) and falls back to parsing the result's text blocks, so
- * the host can offer a connect affordance outside the iframe even when the app
- * itself only prints the error prose. Returns only the kinds a user can act on
- * with a URL (connect / re-authenticate); everything else is null.
+ * the host can show its credential notice outside the iframe even when the app
+ * itself only prints the error prose. Every credential refusal counts,
+ * including one the user cannot fix themselves (the notice then says who can);
+ * any other error is null.
  */
 export function resolveMcpAppToolCallAuthState(
   result: unknown,
-): ConnectableAuthState | null {
+): ToolAuthState | null {
   if (typeof result !== "object" || result === null) {
     return null;
   }
@@ -278,15 +274,10 @@ export function resolveMcpAppToolCallAuthState(
         .join("\n")
     : "";
 
-  const authState = resolveToolAuthState({
+  return resolveToolAuthState({
     errorText: errorText || undefined,
     rawOutput: result,
   });
-
-  return authState?.kind === "auth-required" ||
-    authState?.kind === "auth-expired"
-    ? authState
-    : null;
 }
 
 export function resolveAssistantTextAuthState(

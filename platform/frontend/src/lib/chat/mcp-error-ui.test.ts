@@ -473,6 +473,28 @@ describe("resolveMcpAppToolCallAuthState", () => {
     ).toBeNull();
   });
 
+  it("keeps a credential refusal the user cannot fix, which has no link", () => {
+    const unavailable = {
+      type: "assigned_credential_unavailable",
+      message: 'Credentials for "Board" have expired or are invalid.',
+      catalogId: "cat_board",
+      catalogName: "Board",
+    };
+
+    expect(
+      resolveMcpAppToolCallAuthState({
+        isError: true,
+        content: [{ type: "text", text: unavailable.message }],
+        _meta: { archestraError: unavailable },
+      }),
+    ).toEqual({
+      kind: "assigned-credential-unavailable",
+      catalogName: "Board",
+      message: unavailable.message,
+      catalogId: "cat_board",
+    });
+  });
+
   it("returns null for non-auth tool errors", () => {
     expect(
       resolveMcpAppToolCallAuthState({

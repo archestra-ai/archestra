@@ -89,8 +89,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Install gke-gcloud-auth-plugin
-        run: gcloud components install gke-gcloud-auth-plugin
+      # The GCE runners ship gcloud without kubectl.
+      - name: Install kubectl and gke-gcloud-auth-plugin
+        run: gcloud components install kubectl gke-gcloud-auth-plugin --quiet
 
       - name: Configure kubectl
         env:

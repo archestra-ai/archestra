@@ -1,4 +1,5 @@
 import AgentLabelModel from "@/models/agent-label";
+import AuditLogModel from "@/models/audit-log";
 import * as metrics from "./metrics";
 import { initializeActiveUsersMetrics } from "./metrics/active-users";
 import { agentRuntimeHealthMetrics } from "./metrics/agent-runtime-health";
@@ -29,7 +30,9 @@ export async function initializeObservabilityMetrics(params?: {
   metrics.scheduleTrigger.initializeScheduleTriggerMetrics();
   metrics.taskQueue.initializeTaskQueueMetrics();
   metrics.toolSearchText.initializeToolSearchTextMetrics();
-  metrics.audit.initializeAuditMetrics();
+  metrics.audit.initializeAuditMetrics({
+    readExportBacklog: () => AuditLogModel.getExportBacklog(),
+  });
   metrics.limit.initializeLimitMetrics();
   metrics.openappa.initializeOpenappaMetrics();
   metrics.chat.initializeChatMetrics();

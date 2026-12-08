@@ -165,9 +165,9 @@ export const RouteId = {
   UpdateRoom: "updateRoom",
   GetRoomsWaiting: "getRoomsWaiting",
   GetAllRooms: "getAllRooms",
-  JoinRoom: "joinRoom",
   PostRoomMessage: "postRoomMessage",
   GetRoomMessages: "getRoomMessages",
+  GetRoomThreads: "getRoomThreads",
   CloseRoomMessageAsk: "closeRoomMessageAsk",
   UploadRoomFile: "uploadRoomFile",
   GetRoomFile: "getRoomFile",
@@ -817,6 +817,7 @@ export const RouteId = {
   // Org-level deployment environments
   ListEnvironments: "listEnvironments",
   GetEnvironment: "getEnvironment",
+  ListEnvironmentPlaywrightBrowsers: "listEnvironmentPlaywrightBrowsers",
   GetEnvironmentLabelValues: "environmentLabelValues",
   GetEnvironmentLabelKeys: "environmentLabelKeys",
   CreateEnvironment: "createEnvironment",

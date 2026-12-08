@@ -93,6 +93,9 @@ export function classifyErrorForTracking(
   // statement timeouts these are deliberately not retried, but they should
   // group into a single issue per root cause.
   const resourceExhaustionCode = getDbResourceExhaustionErrorCode(error);
+  // A full disk is the operator's capacity to free or expand, not a defect of
+  // ours: the user is told to ask an administrator, and it stays in the logs.
+  if (resourceExhaustionCode === "disk_full") return { report: false };
   if (resourceExhaustionCode) {
     return {
       report: true,

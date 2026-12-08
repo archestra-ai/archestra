@@ -1193,6 +1193,55 @@ class LlmProviderApiKeyModel {
   }
 
   /**
+   * Whether the user connected this subscription, also while its stored
+   * credential cannot be read: the kind recorded when the value was written
+   * says so without reading it. A row written before the kind was recorded
+   * counts once a read classifies it, as `findPersonalSubscriptionKey` does.
+   */
+  static async hasPersonalSubscriptionKey({
+    organizationId,
+    userId,
+    kind,
+  }: {
+    organizationId: string;
+    userId: string;
+    kind: SubscriptionCredentialKind;
+  }): Promise<boolean> {
+    const [recorded] = await db
+      .select({ id: schema.llmProviderApiKeysTable.id })
+      .from(schema.llmProviderApiKeysTable)
+      .where(
+        and(
+          eq(schema.llmProviderApiKeysTable.organizationId, organizationId),
+          eq(
+            schema.llmProviderApiKeysTable.provider,
+            SUBSCRIPTION_CREDENTIALS[kind].provider,
+          ),
+          eq(schema.llmProviderApiKeysTable.userId, userId),
+          eq(schema.llmProviderApiKeysTable.credentialKind, kind),
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          await LlmProviderApiKeyModel.accessCondition({
+            organizationId,
+            userId,
+            action: "use",
+          }),
+          // SPDX-SnippetEnd
+        ),
+      )
+      .limit(1);
+    return (
+      !!recorded ||
+      !!(await LlmProviderApiKeyModel.findPersonalSubscriptionKey({
+        organizationId,
+        userId,
+        kind,
+      }))
+    );
+  }
+
+  /**
    * The label the retired `scope` column carried, derived for display: a key
    * with an owner is `personal`. A shared key (no owner) is `team` when its
    * grants reach teams and not the organization, and `org` otherwise, the

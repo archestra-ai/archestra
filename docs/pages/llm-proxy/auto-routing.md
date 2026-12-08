@@ -2,7 +2,6 @@
 title: Auto Routing
 description: Route each AI session to a fast, normal, or smart model dynamically within a daily budget
 order: 6
-beta: "Auto Routing is in Beta."
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->

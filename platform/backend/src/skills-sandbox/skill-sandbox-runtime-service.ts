@@ -133,6 +133,7 @@ class SkillSandboxRuntimeService {
         executed = await sandboxRuntimeService.runCommand({
           command: params.command,
           commandId,
+          sandboxKey: params.sandboxId,
           cwd,
           timeoutSeconds,
           replayEntries,
@@ -246,6 +247,7 @@ class SkillSandboxRuntimeService {
           replayEntries,
           path: resolvedPath,
           defaultCwd: sandbox.defaultCwd,
+          sandboxKey: params.sandboxId,
           environment: params.environment,
           // must match runCommand's limit: the command supervisor takes
           // `--out-cap <outputBytesLimit>` in each replayed exec, so a mismatch

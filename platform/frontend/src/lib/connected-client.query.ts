@@ -1,13 +1,13 @@
-import {
-  archestraApiClient,
-  archestraApiSdk,
-  type archestraApiTypes,
-} from "@archestra/shared";
+import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
-const { disconnectConnectedClient, getConnectedClients } = archestraApiSdk;
+const {
+  disconnectConnectedClient,
+  getConnectedClients,
+  getDisconnectReference,
+} = archestraApiSdk;
 
 export type ConnectedClient =
   archestraApiTypes.GetConnectedClientsResponses["200"][number];
@@ -53,11 +53,7 @@ export function useDisconnectReference() {
     refetchInterval: DISCONNECT_REFERENCE_REFRESH_MS,
     retry: false,
     queryFn: async () => {
-      // The endpoint is not in the API reference yet, so the generated
-      // client has no function for it.
-      const response = await archestraApiClient.get<{
-        200: { reference: string; expiresAt: string };
-      }>({ url: "/api/connected-clients/disconnect-reference" });
+      const response = await getDisconnectReference();
       return response.data?.reference ?? null;
     },
   });

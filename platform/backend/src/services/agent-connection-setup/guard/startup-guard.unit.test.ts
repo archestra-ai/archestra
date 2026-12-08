@@ -1083,13 +1083,17 @@ describe("renderStartupGuardScript", () => {
   });
 
   test("interactive, Bash 3.2 fallback hears Space between animation frames", async () => {
-    const script = renderStartupGuardScript(
-      CTX,
-      CLAUDE_CODE_GUARD_CLIENT,
-    ).replace(
-      'if [ "${BASH_VERSINFO[0]:-3}" -ge 4 ]; then FRAME_KEYS=1; fi',
-      ":",
-    );
+    // The fallback hears keys through a background `read` that has to fork
+    // first. Three test-speed frames (~75ms) is shorter than that fork can
+    // take on a loaded CI runner, so the first row's ✓ could print before
+    // the already-sent Space was read. More frames give the reader seconds
+    // to start; the loop still ends as soon as the Space is heard.
+    const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT)
+      .replace(
+        'if [ "${BASH_VERSINFO[0]:-3}" -ge 4 ]; then FRAME_KEYS=1; fi',
+        ":",
+      )
+      .replace("MIN_CHECK_FRAMES=3", "MIN_CHECK_FRAMES=80");
     const { output, guardHome } = await runGuardInteractive({
       script,
       curlExitCode: 0,

@@ -109,7 +109,7 @@ Give a built-in coding agent a `GITHUB_TOKEN`, and it can clone, commit, push, a
 
 What to know:
 
-- For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run. Without it, the run starts without the value. In a chat thread, a person whose own connection no longer works is told when the run starts, with a link to reconnect. Any other missing value gets a link the first time a progress update or the final reply brings it up, in a chat thread or email.
+- For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run. Without it, the run starts without the value, and its messages link to where the value is set up when they mention it.
 - **Accept credentials from a connected client** controls [credential transfers during handoff](/docs/agents/runtime/handoff#pass-a-credential). It is not required for secrets configured under **Environment**.
 - The built-in images include Node.js, Python, Rust, and PostgreSQL with pgvector. To compile code with another toolchain, such as Go, [extend the agent image](/docs/agents/runtime/custom-images#add-a-toolchain).
 

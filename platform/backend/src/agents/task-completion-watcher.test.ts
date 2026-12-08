@@ -191,7 +191,7 @@ describe("watchTaskCompletion", () => {
       const run = await completedRunWithoutCredentials({
         makeAgent,
         makeUser,
-        reply: "Done.",
+        reply: "Blocked: GitHub authentication failed.",
         unavailableCredentials: [
           { key: "GITHUB_TOKEN", label: "GitHub", reconnect: true },
         ],
@@ -212,7 +212,7 @@ describe("watchTaskCompletion", () => {
       // Email bodies are plain text, so the address is written out.
       expect(body).toBe(
         [
-          "Done.",
+          "Blocked: GitHub authentication failed.",
           'Your "GitHub" connection no longer works, so this run started without it. Connect it again.',
           `Reconnect: ${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN — then send your message again.`,
         ].join("\n\n"),
@@ -273,7 +273,7 @@ describe("watchTaskCompletion", () => {
       const run = await completedRunWithoutCredentials({
         makeAgent,
         makeUser,
-        reply: "Done.",
+        reply: "Blocked: the docs credentials are missing.",
         unavailableCredentials: [
           {
             key: "DOCS_TOKEN",
@@ -314,6 +314,46 @@ describe("watchTaskCompletion", () => {
 
       expect(notifyBindingThread.mock.calls[0][0].text).toContain(
         `[Set up credentials](${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
+      );
+    });
+
+    test("adds nothing to a reply that does not bring up a credential", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const reply = "Done — the fix is merged.";
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply,
+        unavailableCredentials: [
+          { key: "KIMI_API_KEY", label: "Kimi live verification" },
+          { key: "CODE_REVIEW_GITHUB_TOKEN", label: "Code review token" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toBe(reply);
+    });
+
+    test("adds the link when the reply names a missing credential only by its key", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply: "Could not push: GITHUB_TOKEN is empty.",
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub account" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toContain(
+        `[Set up credentials](${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
       );
     });
 

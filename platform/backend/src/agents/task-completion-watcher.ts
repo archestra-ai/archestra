@@ -168,6 +168,11 @@ function withCredentialSetupNotice(params: {
     return text;
   // A reply the model chose to keep silent stays silent.
   if (text.includes(CHATOPS_NO_REPLY_SENTINEL)) return text;
+  // Only a reply that brings up a credential gets the notice. An Agent may
+  // declare optional credentials few people set up (a second provider's key,
+  // a reviewer token); a run that never needed one says nothing about it, and
+  // a notice on all its replies would teach people to skip the one that counts.
+  if (!mentionsCredential(text, unavailable)) return text;
   const url = agentCredentialSetupUrl(
     run.agentId,
     unavailable.map(({ key }) => key),
@@ -212,6 +217,27 @@ function inertLabels(
     })
     .join(", ");
 }
+
+/**
+ * Whether the reply talks about a credential: one of the missing ones by key
+ * or label, or a credential or sign-in problem in general ("missing GitHub
+ * credentials", "authentication is unavailable", "no GitHub login").
+ */
+function mentionsCredential(
+  text: string,
+  unavailable: Array<{ key: string; label: string }>,
+): boolean {
+  if (CREDENTIAL_WORDS.test(text)) return true;
+  const lower = text.toLowerCase();
+  return unavailable.some(
+    ({ key, label }) =>
+      new RegExp(`\\b${escapeRegExp(key)}\\b`).test(text) ||
+      (label.trim().length > 0 && lower.includes(label.trim().toLowerCase())),
+  );
+}
+
+const CREDENTIAL_WORDS =
+  /\b(?:credentials?|auth|authenticat\w*|unauthori[sz]ed|re-?auth\w*|login|logged in|sign(?:ed)? in|reconnect\w*)\b/i;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

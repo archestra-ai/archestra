@@ -37,7 +37,7 @@ describe("mutationCaller", () => {
     await new Promise<void>((resolve) => {
       setImmediate(async () => {
         mutationCaller.openRequest();
-        expect(mutationCaller.current()).toBeNull();
+        expect(mutationCaller.current()).toBe("interactive");
         await Promise.resolve().then(() =>
           mutationCaller.setRequestCaller("service_account"),
         );
@@ -48,11 +48,12 @@ describe("mutationCaller", () => {
     });
   });
 
-  test("an unauthenticated request has no caller; a session or API key is interactive", () => {
+  test("only a service account's sign-in lifts the lock; an unclassified request stays interactive", () => {
     mutationCaller.run("service_account", () => {
       mutationCaller.openRequest();
+      expect(mutationCaller.current()).toBe("interactive");
       mutationCaller.setRequestCaller(undefined);
-      expect(mutationCaller.current()).toBeNull();
+      expect(mutationCaller.current()).toBe("interactive");
       mutationCaller.setRequestCaller("session");
       expect(mutationCaller.current()).toBe("interactive");
       mutationCaller.setRequestCaller("api_key");

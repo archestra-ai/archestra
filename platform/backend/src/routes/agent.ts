@@ -2650,7 +2650,9 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
       }
 
-      await assertNotManaged({ organizationId, kind: "agent", ids: [id] });
+      // Not locked: a deleted agent is already gone from the code's view
+      // (`terraform destroy` leaves it in the trash), so emptying the trash
+      // cannot make the code and the app disagree.
       const purged = await AgentModel.purge(id, organizationId);
       if (!purged) {
         throw new ApiError(404, "Agent not found");

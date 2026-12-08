@@ -22,14 +22,22 @@ import { ApiError } from "@/types";
  * organization has no label set. Only then is anything read.
  */
 
-/** A labelled entity the lock covers, by its label junction table. */
+/**
+ * A labelled entity the lock covers: its label junction table, and the owning
+ * table the junction joins to for the organization and the message's noun.
+ */
 interface LockableEntity {
   table: PgTable;
   ownerId: AnyPgColumn;
   keyId: AnyPgColumn;
   valueId: AnyPgColumn;
-  /** Singular, lower case, for messages: "agent". */
-  noun: string;
+  owner: PgTable;
+  ownerPk: AnyPgColumn;
+  ownerOrganizationId: AnyPgColumn;
+  /** Distinguishes the owner's kinds in messages: an agent's `agentType`. */
+  ownerType: AnyPgColumn;
+  /** Singular, lower case, for messages: "agent", "MCP gateway". */
+  noun: (type: unknown) => string;
 }
 
 const LOCKABLE_ENTITIES = {
@@ -38,7 +46,11 @@ const LOCKABLE_ENTITIES = {
     ownerId: schema.agentLabelsTable.agentId,
     keyId: schema.agentLabelsTable.keyId,
     valueId: schema.agentLabelsTable.valueId,
-    noun: "agent",
+    owner: schema.agentsTable,
+    ownerPk: schema.agentsTable.id,
+    ownerOrganizationId: schema.agentsTable.organizationId,
+    ownerType: schema.agentsTable.agentType,
+    noun: (type) => (type === "mcp_gateway" ? "MCP gateway" : "agent"),
   },
 } satisfies Record<string, LockableEntity>;
 
@@ -67,13 +79,9 @@ export async function assertNotManaged(params: {
   if (params.ids.length === 0) return;
   const label = await labelForInteractiveCaller(params.organizationId);
   if (!label) return;
-  const managed = await findManagedIds({
-    kind: params.kind,
-    ids: params.ids,
-    label,
-  });
+  const managed = await findManaged({ ...params, label });
   if (managed.length > 0) {
-    throw lockedError({ kind: params.kind, label, count: managed.length });
+    throw lockedError({ kind: params.kind, label, managed });
   }
 }
 
@@ -91,21 +99,22 @@ export async function assertLabelsWritable(params: {
   if (params.nextLabels === undefined) return;
   const label = await labelForInteractiveCaller(params.organizationId);
   if (!label) return;
-  const adding = hasIacManagedLabel(params.nextLabels, label);
   const managed =
     params.currentIds.length > 0
-      ? await findManagedIds({
+      ? await findManaged({
+          organizationId: params.organizationId,
           kind: params.kind,
           ids: params.currentIds,
           label,
         })
       : [];
-  if (adding || managed.length > 0) {
-    throw lockedError({
-      kind: params.kind,
-      label,
-      count: Math.max(managed.length, 1),
-    });
+  if (managed.length > 0) {
+    throw lockedError({ kind: params.kind, label, managed });
+  }
+  if (hasIacManagedLabel(params.nextLabels, label)) {
+    throw refusal(
+      `Only a service account can add the label ${label.key}=${label.value}: it marks what is managed as code.`,
+    );
   }
 }
 
@@ -129,14 +138,14 @@ export async function assertPermissionPolicyWritable(params: {
 }
 
 /**
- * The labels a copy gets. An interactive caller may copy a managed object to
- * experiment with, but the copy is theirs, so it drops the label.
+ * The labels a copy gets. Anyone may copy a managed object, but no code
+ * declared the copy, so it drops the label whoever made it.
  */
 export async function labelsForCopy<T extends { key: string; value: string }>(
   organizationId: string,
   labels: T[],
 ): Promise<T[]> {
-  const label = await labelForInteractiveCaller(organizationId);
+  const label = await OrganizationModel.getIacManagedLabel(organizationId);
   if (!label) return labels;
   return labels.filter((entry) => !hasIacManagedLabel([entry], label));
 }
@@ -150,15 +159,18 @@ async function labelForInteractiveCaller(
   return OrganizationModel.getIacManagedLabel(organizationId);
 }
 
-async function findManagedIds(params: {
+/** The objects among `ids`, in the organization, that carry the label. */
+async function findManaged(params: {
+  organizationId: string;
   kind: LockableKind;
   ids: readonly string[];
   label: IacManagedLabel;
-}): Promise<string[]> {
+}): Promise<Array<{ id: string; type: unknown }>> {
   const entity: LockableEntity = LOCKABLE_ENTITIES[params.kind];
-  const rows = await db
-    .select({ id: entity.ownerId })
+  return db
+    .select({ id: entity.ownerPk, type: entity.ownerType })
     .from(entity.table)
+    .innerJoin(entity.owner, eq(entity.ownerPk, entity.ownerId))
     .innerJoin(
       schema.labelKeysTable,
       eq(schema.labelKeysTable.id, entity.keyId),
@@ -170,28 +182,33 @@ async function findManagedIds(params: {
     .where(
       and(
         inArray(entity.ownerId, [...params.ids]),
+        eq(entity.ownerOrganizationId, params.organizationId),
         eq(schema.labelKeysTable.key, params.label.key),
         eq(schema.labelValuesTable.value, params.label.value),
       ),
-    );
-  return rows.map((row) => String(row.id));
+    ) as Promise<Array<{ id: string; type: unknown }>>;
 }
 
 function lockedError(params: {
   kind: LockableKind;
   label: IacManagedLabel;
-  count: number;
+  managed: ReadonlyArray<{ type: unknown }>;
 }): ApiError {
   const { noun } = LOCKABLE_ENTITIES[params.kind];
+  const nouns = new Set(params.managed.map((row) => noun(row.type)));
+  const name = nouns.size === 1 ? [...nouns][0] : noun(undefined);
+  const count = params.managed.length;
   const [subject, object] =
-    params.count === 1
-      ? [`This ${noun} is`, "it"]
-      : [`${params.count} of these ${noun}s are`, "them"];
-  const error = new ApiError(
-    409,
+    count === 1
+      ? [`This ${name} is`, "it"]
+      : [`${count} of these ${name}s are`, "them"];
+  return refusal(
     `${subject} managed as code (label ${params.label.key}=${params.label.value}), so only a service account can change ${object}.`,
-    IAC_MANAGED_LOCKED_CODE,
   );
+}
+
+function refusal(message: string): ApiError {
+  const error = new ApiError(409, message, IAC_MANAGED_LOCKED_CODE);
   // Every retry is refused the same way; tell SDK clients not to try.
   error.shouldRetry = false;
   return error;

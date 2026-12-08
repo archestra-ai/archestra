@@ -34,10 +34,12 @@ import { formatRoleName } from "@/lib/utils/role";
 import {
   type AuthSettingsFormValues,
   buildAuthSettingsFormValues,
+  formatIacManagedLabel,
   getSelectedOauthLifetimeSeconds,
   getSelectedSessionLifetimeSeconds,
   getServerOauthLifetimeSeconds,
   LONGEST_STANDING_ADMIN,
+  parseIacManagedLabel,
 } from "./_parts/auth-settings-form";
 import { IacManagedLabelSection } from "./_parts/iac-managed-label-section";
 import { OAuthTokenLifetimeSection } from "./_parts/oauth-token-lifetime-section";
@@ -123,12 +125,25 @@ export default function AuthSettingsPage() {
           : values.departingMemberOwnerId;
     }
 
+    const iacManagedLabel = parseIacManagedLabel(values.iacManagedLabel);
+    if (
+      !(iacManagedLabel && "error" in iacManagedLabel) &&
+      formatIacManagedLabel(iacManagedLabel) !== serverValues.iacManagedLabel
+    ) {
+      data.iacManagedLabel = iacManagedLabel;
+    }
+
     return data;
   }
 
   const watchedValues = form.watch();
   const pendingPatch = computeAuthSettingsPatch(watchedValues);
-  const hasChanges = Object.keys(pendingPatch).length > 0;
+  // A label being typed is a change before it parses: the bar stays up,
+  // disabled, beside the field's error.
+  const typedLabel = parseIacManagedLabel(watchedValues.iacManagedLabel);
+  const hasChanges =
+    Object.keys(pendingPatch).length > 0 ||
+    (typedLabel !== null && "error" in typedLabel);
   const currentOauthLifetimeSeconds = getSelectedOauthLifetimeSeconds({
     oauthLifetimePreset:
       watchedValues.oauthLifetimePreset || serverValues.oauthLifetimePreset,
@@ -266,7 +281,7 @@ export default function AuthSettingsPage() {
             }
           />
 
-          <IacManagedLabelSection />
+          <IacManagedLabelSection form={form} />
 
           {/* Single save bar: every dirty auth field lands in one PATCH. */}
           <SettingsSaveBar

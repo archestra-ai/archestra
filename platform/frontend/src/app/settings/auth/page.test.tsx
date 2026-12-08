@@ -64,6 +64,7 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useSearchParams } from "@/lib/navigation";
 import {
+  useIsGlobalAdmin,
   useOrganization,
   useUpdateAuthSettings,
 } from "@/lib/organization.query";
@@ -108,6 +109,10 @@ describe("AuthSettingsPage", () => {
           isPending: mockOrganizationPending,
         }) as ReturnType<typeof useOrganization>,
     );
+    vi.mocked(useIsGlobalAdmin).mockReturnValue({
+      isGlobalAdmin: true,
+      isLoading: false,
+    });
     vi.mocked(useUpdateAuthSettings).mockReturnValue({
       mutateAsync,
       reset: vi.fn(),
@@ -207,6 +212,45 @@ describe("AuthSettingsPage", () => {
         defaultMemberRole: "member,admin",
       });
     });
+  });
+
+  it("saves the IaC lock as key:value with the other auth settings, and refuses anything else", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const input = screen.getByRole("textbox", { name: "IaC-managed label" });
+
+    await user.type(input, "managed-by=terraform");
+    expect(
+      await screen.findByText("Use key:value, such as managed-by:terraform"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(input);
+    await user.type(input, " managed-by : terraform ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        iacManagedLabel: { key: "managed-by", value: "terraform" },
+      }),
+    );
+  });
+
+  it("turns the IaC lock off with the clear button", async () => {
+    mockOrganization = {
+      ...mockOrganization,
+      iacManagedLabel: { key: "managed-by", value: "terraform" },
+    };
+    const user = userEvent.setup();
+    renderPage();
+    expect(
+      screen.getByRole("textbox", { name: "IaC-managed label" }),
+    ).toHaveValue("managed-by:terraform");
+
+    await user.click(screen.getByRole("button", { name: "Turn off the lock" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ iacManagedLabel: null }),
+    );
   });
 
   it("discards changes without saving when cancelled", async () => {

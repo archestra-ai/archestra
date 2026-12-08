@@ -519006,24 +519006,6 @@
                   "newAppsLockedByDefault": {
                     "type": "boolean"
                   },
-                  "iacManagedLabel": {
-                    "nullable": true,
-                    "type": "object",
-                    "properties": {
-                      "key": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "value": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    },
-                    "required": [
-                      "key",
-                      "value"
-                    ]
-                  },
                   "allowToolAutoAssignment": {
                     "type": "boolean"
                   }
@@ -529240,6 +529222,24 @@
                     "nullable": true,
                     "type": "string",
                     "minLength": 1
+                  },
+                  "iacManagedLabel": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "value"
+                    ]
                   }
                 }
               }

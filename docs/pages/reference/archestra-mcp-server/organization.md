@@ -235,6 +235,9 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `sessionMaxAgeSeconds` | `integer \| null` | No |  |
 | `defaultMemberRole` | `string \| null` | No |  |
 | `departingMemberOwnerId` | `string \| null` | No |  |
+| `iacManagedLabel` | `object \| null` | No |  |
+| `iacManagedLabel.key` | `string` | Yes |  |
+| `iacManagedLabel.value` | `string` | Yes |  |
 
 
 ### list_identity_providers

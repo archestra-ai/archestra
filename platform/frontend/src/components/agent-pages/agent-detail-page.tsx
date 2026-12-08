@@ -254,6 +254,7 @@ function AgentDetails({
     resource,
     canModify,
     canEdit,
+    canUpdate,
     canCreate,
     canDelete,
     isBuiltIn,
@@ -571,7 +572,7 @@ function AgentDetails({
       lockedReason={
         agent.isPersonalGateway
           ? "A personal MCP gateway is only for its owner."
-          : undefined
+          : lockedReason && `${lockedReason}.`
       }
     />
   );
@@ -800,7 +801,12 @@ function AgentDetails({
     >
       {hasAgentRuntime && !isGone && (
         <div className="mb-4 empty:hidden">
-          <AgentSavedSetupBanner agentId={agent.id} canEditAgent={canEdit} />
+          <AgentSavedSetupBanner
+            agentId={agent.id}
+            // Runtime credentials are secrets people enter by hand, so the
+            // IaC lock leaves them alone: only the grant decides.
+            canEditAgent={canUpdate}
+          />
         </div>
       )}
       {section === "general" && kind === "agent" && !isBuiltIn && !isGone && (
@@ -824,7 +830,7 @@ function AgentDetails({
                   runtime={agent.runtime}
                   agentClaudeModel={agent.runtime.claudeCode?.model}
                   declarations={agent.runtime.credentials ?? []}
-                  canEditAgent={canEdit}
+                  canEditAgent={canUpdate}
                 />
               ) : null
             }
@@ -970,7 +976,7 @@ function AgentDetails({
           key={agent.id}
           agentId={agent.id}
           declarations={agent.runtime?.credentials ?? []}
-          canEditAgent={canEdit}
+          canEditAgent={canUpdate}
         />
       )}
       {overviewOnly && showConnect && (

@@ -8,6 +8,7 @@ import { createFastifyInstance } from "@/fastify-instance";
 import { AgentModel } from "@/models";
 import ServiceAccountModel from "@/models/service-account";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import a2aRemoteAgentRoutes from "./a2a-remote-agent/a2a-remote-agent.routes";
 import agentRoutes from "./agent";
 import agentToolRoutes from "./agent-tool";
 import organizationRoutes from "./organization";
@@ -49,7 +50,7 @@ describe("IaC-managed label lock", () => {
     });
 
   const setLock = (label: typeof LOCK | null) =>
-    asServiceAccount("PATCH", "/api/organization/security-settings", {
+    asServiceAccount("PATCH", "/api/organization/auth-settings", {
       iacManagedLabel: label,
     });
 
@@ -103,6 +104,7 @@ describe("IaC-managed label lock", () => {
       await app.register(organizationRoutes);
       await app.register(agentRoutes);
       await app.register(agentToolRoutes);
+      await app.register(a2aRemoteAgentRoutes);
       await app.register(resourcePermissionRoutes);
     },
   );
@@ -120,7 +122,7 @@ describe("IaC-managed label lock", () => {
   }) => {
     const bySession = await asSession(
       "PATCH",
-      "/api/organization/security-settings",
+      "/api/organization/auth-settings",
       { iacManagedLabel: LOCK },
     );
     expect(bySession.statusCode, bySession.body).toBe(200);
@@ -152,7 +154,7 @@ describe("IaC-managed label lock", () => {
     expect(otherSetting.statusCode, otherSetting.body).toBe(200);
     const byEditor = await asSession(
       "PATCH",
-      "/api/organization/security-settings",
+      "/api/organization/auth-settings",
       { iacManagedLabel: LOCK },
     );
     expect(byEditor.statusCode, byEditor.body).toBe(403);
@@ -191,6 +193,11 @@ describe("IaC-managed label lock", () => {
     expectLocked(
       await asSession("PUT", `/api/agents/${agent.id}/subagent-exclusions`, {
         excludedSubagentIds: [],
+      }),
+    );
+    expectLocked(
+      await asSession("POST", `/api/agents/${agent.id}/a2a-delegations`, {
+        connectionIds: [],
       }),
     );
 
@@ -259,6 +266,23 @@ describe("IaC-managed label lock", () => {
     expect(
       (await AgentModel.findById(agent.id))?.labels.map((label) => label.key),
     ).toContain(LOCK.key);
+  });
+
+  test("a managed agent the code deleted can be emptied from the trash by hand", async () => {
+    expect((await setLock(LOCK)).statusCode).toBe(200);
+    const agent = await createManagedAgent();
+    const destroyed = await asServiceAccount(
+      "DELETE",
+      `/api/agents/${agent.id}`,
+    );
+    expect(destroyed.statusCode, destroyed.body).toBe(200);
+
+    expectLocked(await asSession("POST", `/api/agents/${agent.id}/restore`));
+    const purged = await asSession(
+      "DELETE",
+      `/api/agents/${agent.id}/permanent`,
+    );
+    expect(purged.statusCode, purged.body).toBe(200);
   });
 
   test("clearing the setting unlocks every labelled agent", async () => {

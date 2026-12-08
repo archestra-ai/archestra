@@ -2,6 +2,11 @@
 
 import { useId } from "react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 export function KebabItem({
   icon,
@@ -22,7 +27,7 @@ export function KebabItem({
   const reasonId = useId();
   const isDisabled = !!reason || !!isBusy;
 
-  return (
+  const item = (
     <DropdownMenuItem
       variant={variant}
       aria-disabled={isDisabled || undefined}
@@ -51,5 +56,19 @@ export function KebabItem({
         </span>
       )}
     </DropdownMenuItem>
+  );
+
+  if (!reason) return item;
+  // As in the table row menus: the reason opens on hover, and the wrapper
+  // catches the pointer, which a disabled item does not.
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div className="cursor-not-allowed">{item}</div>
+      </TooltipTrigger>
+      <TooltipContent side="left" className="max-w-64">
+        {reason}
+      </TooltipContent>
+    </Tooltip>
   );
 }

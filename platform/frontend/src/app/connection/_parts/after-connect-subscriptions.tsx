@@ -222,7 +222,8 @@ function VendorSubscriptionRow({
 }) {
   const userId = useSession()?.data?.user?.id;
   const { data: organization } = useOrganization();
-  const { data: keys } = useLlmProviderApiKeys();
+  // Its fetch may be the one that fails: the card says so, not a toast.
+  const { data: keys } = useLlmProviderApiKeys({ toastOnError: false });
   const [connecting, setConnecting] = useState(false);
   const [managing, setManaging] = useState<LlmProviderApiKeyResponse | null>(
     null,

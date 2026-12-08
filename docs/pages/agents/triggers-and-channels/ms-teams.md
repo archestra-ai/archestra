@@ -51,16 +51,6 @@ Mention the bot to ask an agent in a shared conversation.
 
 To quiet a thread, send `mute`, or react to a bot reply with 🔇 or 🤫. The bot stops, and cancels any reply in progress. Mention it again to wake it.
 
-<span id="streaming"></span>
-
-## Watch the Answer Arrive
-
-The answer appears as the agent writes it, in direct messages and in messages that mention the bot. Elsewhere the full answer posts at once, because the agent may decide to stay quiet.
-
-- **Direct messages:** Teams shows the answer as it streams. To end it, use the stop control Teams shows, where your Teams client has one.
-- **Channels and group chats:** the bot's **Thinking...** message fills in with the answer. Press its **Stop** button to cancel the answer. Only the person who asked can stop it.
-- **Long tasks:** an agent with its own runtime can post progress updates in the thread while it works. When it needs your input, the thread gets a notice with a link to the run. The notice changes to resolved once the run continues.
-
 <span id="switching-agents-inline"></span>
 
 ## Ask Another Agent Once

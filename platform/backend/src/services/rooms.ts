@@ -61,10 +61,7 @@ class RoomsService {
     return room;
   }
 
-  /**
-   * Anyone in the room may change its topic, intro, reminder interval and
-   * auto-join.
-   */
+  /** Anyone in the room may change its topic, intro and reminder interval. */
   async update(params: {
     caller: RoomCaller;
     roomId: string;
@@ -77,29 +74,17 @@ class RoomsService {
     return updated;
   }
 
-  /**
-   * The rooms the caller is in, each with the names of the people in it:
-   * every person of the organization, or only who made a private room.
-   */
+  /** The rooms the caller is in, and who the caller is. */
   async list(params: {
     caller: RoomCaller;
     me: RoomList["me"];
   }): Promise<RoomList> {
     const rooms = await RoomModel.findAllForUser(params.caller);
-    const everyone = rooms.some((room) => !room.private)
-      ? await RoomModel.findOrganizationPeopleNames(
-          params.caller.organizationId,
-        )
-      : [];
     return {
       me: params.me,
-      rooms: rooms.map(({ createdByName, ...room }) => ({
+      rooms: rooms.map(({ createdByName: _, ...room }) => ({
         ...room,
-        members: !room.private
-          ? everyone
-          : createdByName === null
-            ? []
-            : [createdByName],
+        autoJoin: false as const,
       })),
     };
   }
@@ -120,31 +105,36 @@ class RoomsService {
   }): Promise<RoomMessage> {
     const { caller, message } = params;
     const room = await this.requireRoom(params);
+    const parent =
+      message.replyToSeq === undefined
+        ? null
+        : await RoomMessageModel.findBySeq({
+            roomId: room.id,
+            seq: message.replyToSeq,
+          });
+    if (message.replyToSeq !== undefined && !parent) {
+      throw new ApiError(400, "The message to reply to does not exist");
+    }
     const request = {
       roomId: room.id,
       userId: caller.userId,
       senderLabel: message.senderLabel,
       body: message.body,
-      replyToSeq: message.replyToSeq ?? null,
+      // A reply goes into the thread of the message it answers: a reply to a
+      // reply is kept as a reply to the message that starts that thread.
+      replyToSeq: parent ? (parent.replyToSeq ?? parent.seq) : null,
       clientRequestId: message.clientRequestId,
       askUserId: message.askEmail
         ? await this.resolveAskedPerson(room.id, message.askEmail)
-        : null,
+        : await this.findAskedPerson({
+            roomId: room.id,
+            posterId: caller.userId,
+            senderLabel: message.senderLabel,
+            body: message.body,
+            parent,
+          }),
       fileIds: [...new Set(message.fileIds ?? [])],
     };
-
-    // A reply goes into the thread of the message it answers: a reply to a
-    // reply is kept as a reply to the message that starts that thread.
-    if (request.replyToSeq !== null) {
-      const parent = await RoomMessageModel.findBySeq({
-        roomId: room.id,
-        seq: request.replyToSeq,
-      });
-      if (!parent) {
-        throw new ApiError(400, "The message to reply to does not exist");
-      }
-      request.replyToSeq = parent.replyToSeq ?? parent.seq;
-    }
 
     const first = await this.findFirstPost(request);
     if (first) return first;
@@ -369,6 +359,37 @@ class RoomsService {
   }
 
   /**
+   * The person a message waits for when it does not name one: the first
+   * person in the room it mentions as `@Name` (the name without white space,
+   * compared without case), or else the person who wrote the message it
+   * replies to. A name several people have is passed over. Never the poster
+   * themselves; a session, which posts with a label, may ask its own person.
+   */
+  private async findAskedPerson(params: {
+    roomId: string;
+    posterId: string;
+    senderLabel: string;
+    body: string;
+    parent: RoomMessageRow | null;
+  }): Promise<string | null> {
+    const own = (userId: string) =>
+      params.senderLabel === "" && userId === params.posterId;
+    const mentions = roomMentions(params.body);
+    const people = await RoomModel.findPeopleByHandles({
+      roomId: params.roomId,
+      handles: mentions,
+    });
+    for (const mention of mentions) {
+      const named = people.filter((person) => person.handle === mention);
+      if (named.length === 1 && !own(named[0].id)) return named[0].id;
+    }
+    const { parent } = params;
+    return parent && parent.senderLabel === "" && !own(parent.userId)
+      ? parent.userId
+      : null;
+  }
+
+  /**
    * The message this poster already posted under the request id, if any. It
    * must carry the same content as the retry does.
    */
@@ -440,6 +461,25 @@ const WAITING_MESSAGES_MAX = 200;
 
 /** An upload no message attached within a day is dropped. */
 const UNATTACHED_FILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The most mentions of one message that are looked up. */
+const MENTIONS_MAX = 50;
+
+/**
+ * The names a message mentions, in order, each once, without case: an `@name`
+ * that does not follow a letter or a digit, as the one in an address does.
+ */
+function roomMentions(body: string): string[] {
+  const names = new Set<string>();
+  for (const [, name] of body.matchAll(MENTION)) {
+    const handle = name.replace(/\.+$/, "").toLowerCase();
+    if (handle) names.add(handle);
+    if (names.size === MENTIONS_MAX) break;
+  }
+  return [...names];
+}
+
+const MENTION = /(?<![\p{L}\p{N}])@([\p{L}\p{N}_.-]+)/gu;
 
 function sameIds(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((id) => right.includes(id));

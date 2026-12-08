@@ -188,9 +188,8 @@ Actions:
                           stays.
   list                    The rooms you are in.
   create <room>           Make a room. Options: --description <text>,
-                          --private (only you reach it), --no-auto-join.
-  set <room>              Change a room: --description <text>,
-                          --auto-join on|off.
+                          --private (only you reach it).
+  set <room>              Change a room: --description <text>.
   join <room>             This session joins the room: it then reads it and
                           posts to it.
   leave <room>            This session leaves the room.
@@ -225,7 +224,7 @@ Options:
   -h, --help              Show this text.
 
 Everyone in your organization is in every room that is not private.
-Sessions are told to join the rooms that have auto-join on.";
+A session is in no room until it joins one.";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -426,18 +425,17 @@ struct RoomsWords {
 }
 
 /// The options of `archestra rooms` that take a value, and those that do not.
-const ROOMS_VALUES: [&str; 9] = [
+const ROOMS_VALUES: [&str; 8] = [
     "--timeout",
     "--session",
     "--url",
     "--description",
-    "--auto-join",
     "--reply",
     "--file",
     "--request-id",
     "--after",
 ];
-const ROOMS_SWITCHES: [&str; 3] = ["--private", "--no-auto-join", "--mentions"];
+const ROOMS_SWITCHES: [&str; 2] = ["--private", "--mentions"];
 
 impl RoomsWords {
     fn read(arguments: impl Iterator<Item = String>) -> Result<Option<Self>, CliError> {
@@ -580,21 +578,10 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
             name: words.word(action, "the name of the room")?,
             description: words.value("--description"),
             private: words.switch("--private"),
-            auto_join: !words.switch("--no-auto-join"),
         },
         "set" => RoomsCommand::Set {
             room: words.word(action, "the name of the room")?,
             description: words.value("--description"),
-            auto_join: match words.value("--auto-join").as_deref() {
-                None => None,
-                Some("on") => Some(true),
-                Some("off") => Some(false),
-                Some(other) => {
-                    return Err(CliError::Rooms(format!(
-                        "--auto-join is on or off; {other:?} is not"
-                    )));
-                }
-            },
         },
         "join" => RoomsCommand::Join {
             room: words.word(action, "the name of the room")?,
@@ -1015,24 +1002,22 @@ mod tests {
     #[test]
     fn rooms_actions_take_only_their_own_arguments() {
         assert_eq!(
-            parse_rooms_strs(&["rooms", "create", "design", "--private", "--no-auto-join"]),
+            parse_rooms_strs(&["rooms", "create", "design", "--private"]),
             rooms(
                 RoomsCommand::Create {
                     name: "design".to_owned(),
                     description: None,
                     private: true,
-                    auto_join: false,
                 },
                 None,
             )
         );
         assert_eq!(
-            parse_rooms_strs(&["rooms", "set", "design", "--auto-join", "off"]),
+            parse_rooms_strs(&["rooms", "set", "design", "--description", "the app"]),
             rooms(
                 RoomsCommand::Set {
                     room: "design".to_owned(),
-                    description: None,
-                    auto_join: Some(false),
+                    description: Some("the app".to_owned()),
                 },
                 None,
             )

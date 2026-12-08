@@ -7,13 +7,11 @@ import { LoadingState } from "@/components/loading";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/utils/date-time";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
@@ -24,7 +22,6 @@ import {
   roomFileUrl,
   useEarlierRoomMessages,
   useRoomMessages,
-  useUpdateRoom,
 } from "./rooms.query";
 import {
   roomDay,
@@ -36,15 +33,9 @@ import {
 /** A room's header, its messages and the box to write one. */
 export function RoomFeed({
   room,
-  members,
-  me,
   seq,
 }: {
   room: Room;
-  /** The names of the room's members. */
-  members: string[];
-  /** The person's own name. */
-  me: string;
   /** A message to show first, instead of the last one. */
   seq: number | null;
 }) {
@@ -184,8 +175,6 @@ export function RoomFeed({
       </div>
       <RoomComposer
         roomId={room.id}
-        members={members}
-        me={me}
         inputRef={inputRef}
         replyTo={replyTo}
         onReplyToChange={setReplyTo}
@@ -198,8 +187,6 @@ export function RoomFeed({
 }
 
 function RoomHeader({ room }: { room: Room }) {
-  const updateRoom = useUpdateRoom();
-  const autoJoinId = `room-auto-join-${room.id}`;
   const about = [
     room.topic,
     room.createdByName ? `Made by ${room.createdByName}` : "",
@@ -226,17 +213,6 @@ function RoomHeader({ room }: { room: Room }) {
           </p>
         ) : null}
       </div>
-      <div className="flex items-center gap-2">
-        <Switch
-          id={autoJoinId}
-          checked={room.autoJoin}
-          disabled={updateRoom.isPending}
-          onCheckedChange={(autoJoin) =>
-            updateRoom.mutate({ roomId: room.id, autoJoin })
-          }
-        />
-        <Label htmlFor={autoJoinId}>Auto-join</Label>
-      </div>
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="outline" size="sm">
@@ -245,13 +221,7 @@ function RoomHeader({ room }: { room: Room }) {
         </PopoverTrigger>
         <PopoverContent align="end" className="w-96 space-y-1.5">
           <div className="text-xs text-muted-foreground">
-            <span>A session joins with this command.</span>
-            {room.autoJoin ? (
-              <span>
-                {" "}
-                Auto-join is on: coding sessions are told to join by themselves.
-              </span>
-            ) : null}
+            A session joins with this command.
           </div>
           <CopyableCode
             value={`archestra rooms join ${shellArgument(room.name)}`}

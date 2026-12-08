@@ -170,4 +170,50 @@ describe("POST /api/rooms/:roomId/messages", () => {
       (await ctx.post(ctx.alice, roomId, { body: "next" })).json().seq,
     ).toBe(3);
   });
+
+  test("a message waits for the first person it mentions, or else for who wrote the message it replies to", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const roomId = await ctx.makeRoom();
+    const ask = async (
+      user: { id: string },
+      message: Parameters<typeof ctx.post>[2],
+      // Posted by the person, with no session label, unless it gives one.
+    ) =>
+      (await ctx.post(user, roomId, { senderLabel: "", ...message })).json()
+        .ask;
+    const waitsFor = (userName: string) => ({ userName, closed: false });
+
+    // A mention is the name without white space, compared without case; the
+    // `@` of an address is none.
+    expect(await ask(ctx.alice, { body: "@bob, take a look" })).toEqual(
+      waitsFor("Bob"),
+    );
+    expect(await ask(ctx.alice, { body: "mail alice@bob.example" })).toBe(null);
+    // A person does not ask themselves; a session of theirs may.
+    expect(await ask(ctx.alice, { body: "@Alice note to self" })).toBe(null);
+    expect(
+      await ask(ctx.alice, {
+        body: "@Alice which branch?",
+        senderLabel: "claude-8e82",
+      }),
+    ).toEqual(waitsFor("Alice"));
+    // A reply waits for the person who wrote the message, not for a session
+    // and not for the poster.
+    expect(await ask(ctx.bob, { body: "done", replyToSeq: 1 })).toEqual(
+      waitsFor("Alice"),
+    );
+    expect(await ask(ctx.bob, { body: "main", replyToSeq: 4 })).toBe(null);
+    expect(await ask(ctx.alice, { body: "more", replyToSeq: 1 })).toBe(null);
+    // A mention wins over the reply.
+    expect(
+      await ask(ctx.alice, { body: "@Bob see this", replyToSeq: 1 }),
+    ).toEqual(waitsFor("Bob"));
+
+    // A name two people have is passed over.
+    const otherBob = await makeUser({ name: "Bob" });
+    await makeMember(otherBob.id, ctx.organizationId);
+    expect(await ask(ctx.alice, { body: "@Bob which one?" })).toBe(null);
+  });
 });

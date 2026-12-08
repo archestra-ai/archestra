@@ -36,9 +36,8 @@ describe("GET /api/rooms", () => {
           topic: "",
           intro: "",
           remindEvery: 5,
-          autoJoin: true,
           private: true,
-          members: ["Bob"],
+          autoJoin: false,
         },
         {
           id: shared,
@@ -46,9 +45,8 @@ describe("GET /api/rooms", () => {
           topic: "",
           intro: "",
           remindEvery: 5,
-          autoJoin: true,
           private: false,
-          members: ["Alice", "Bob"],
+          autoJoin: false,
         },
       ],
     });
@@ -82,7 +80,7 @@ describe("GET /api/rooms", () => {
     const listed = await call("GET", "/api/rooms");
     expect(listed.json()).toEqual({
       me: { userName: "Bob", email: ctx.bob.email },
-      rooms: [{ ...created.json(), members: ["Alice", "Bob"] }],
+      rooms: [{ ...created.json(), autoJoin: false }],
     });
 
     const updated = await ctx.app.inject({

@@ -12,7 +12,6 @@ import { useCreateRoom } from "./rooms.query";
 type CreateFormValues = {
   name: string;
   topic: string;
-  autoJoin: boolean;
   onlyMe: boolean;
 };
 
@@ -25,7 +24,7 @@ export function RoomCreateDialog({
 }) {
   const createRoom = useCreateRoom();
   const form = useForm<CreateFormValues>({
-    defaultValues: { name: "", topic: "", autoJoin: true, onlyMe: false },
+    defaultValues: { name: "", topic: "", onlyMe: false },
   });
 
   const handleOpenChange = (next: boolean) => {
@@ -38,7 +37,6 @@ export function RoomCreateDialog({
     await createRoom.mutateAsync({
       name: values.name.trim(),
       ...(topic ? { topic } : {}),
-      autoJoin: values.autoJoin,
       private: values.onlyMe,
     });
     handleOpenChange(false);
@@ -90,25 +88,6 @@ export function RoomCreateDialog({
           {...form.register("topic", { maxLength: 500 })}
         />
       </div>
-      <Controller
-        control={form.control}
-        name="autoJoin"
-        render={({ field }) => (
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <Label htmlFor="room-auto-join">Auto-join</Label>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Coding sessions are told to join the room by themselves.
-              </p>
-            </div>
-            <Switch
-              id="room-auto-join"
-              checked={field.value}
-              onCheckedChange={field.onChange}
-            />
-          </div>
-        )}
-      />
       <Controller
         control={form.control}
         name="onlyMe"

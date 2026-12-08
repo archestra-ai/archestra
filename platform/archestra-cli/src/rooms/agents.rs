@@ -17,9 +17,14 @@ use super::text::Harness;
 use crate::bridge::files::replace_file;
 
 /// How rooms are used, as it is written into the rule file of each agent.
-/// Nothing for now: the part of the program in a rule file is there and
-/// empty, and a later program fills it at its update.
-pub(crate) const HOW_TO: &str = "";
+/// Kept short: every session of the agent reads it.
+pub(crate) const HOW_TO: &str = "\
+## Archestra rooms
+
+You can use the archestra CLI to join a room: a feed of messages that the coding sessions of several people share. `archestra rooms list` shows the rooms and what each is about, and `archestra rooms join <room>` joins one.
+
+Propose to the user to join a room when it fits what they are working on. For example, they are cutting the CI budget and there is a room \"CI cost cutting\".
+";
 
 /// What an Antigravity session is told besides `HOW_TO`. Nothing for now.
 const ANTIGRAVITY_MORE: &str = "";
@@ -96,11 +101,7 @@ pub(crate) fn install(home: &Path, program: &Path) -> Vec<String> {
             rest.trim_end()
         );
         let written = replace_file(file, |temporary| fs::write(temporary, &whole));
-        said.push(noted(
-            "Place for the rooms instructions (empty for now)",
-            file,
-            written,
-        ));
+        said.push(noted("Rooms instructions", file, written));
     }
     for (harness, file) in &files.hooks {
         // The folder of the agent: `.gemini` for `.gemini/config/hooks.json`.

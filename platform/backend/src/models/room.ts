@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 
 /**
@@ -23,7 +23,6 @@ class RoomModel {
     topic?: string;
     intro?: string;
     remindEvery?: number;
-    autoJoin?: boolean;
     isPrivate?: boolean;
   }) {
     const [room] = await db
@@ -47,7 +46,6 @@ class RoomModel {
       topic?: string;
       intro?: string;
       remindEvery?: number;
-      autoJoin?: boolean;
     },
   ) {
     const [room] = await db
@@ -110,22 +108,36 @@ class RoomModel {
   }
 
   /**
-   * The names of the people of the organization, by name: the people who are
-   * in each of its rooms that is not private.
+   * The people in the room whose name, without white space and case, is one
+   * of `handles`: how a message mentions a person, as `@AdaLovelace`.
    */
-  static async findOrganizationPeopleNames(
-    organizationId: string,
-  ): Promise<string[]> {
-    const people = await db
-      .select({ name: schema.usersTable.name })
-      .from(schema.membersTable)
+  static async findPeopleByHandles(params: {
+    roomId: string;
+    handles: string[];
+  }) {
+    if (params.handles.length === 0) return [];
+    const handle = sql<string>`lower(regexp_replace(${schema.usersTable.name}, '\\s+', '', 'g'))`;
+    return db
+      .select({ id: schema.usersTable.id, handle })
+      .from(schema.roomsTable)
+      .innerJoin(
+        schema.membersTable,
+        eq(
+          schema.membersTable.organizationId,
+          schema.roomsTable.organizationId,
+        ),
+      )
       .innerJoin(
         schema.usersTable,
         eq(schema.usersTable.id, schema.membersTable.userId),
       )
-      .where(eq(schema.membersTable.organizationId, organizationId))
-      .orderBy(asc(schema.usersTable.name));
-    return people.map((person) => person.name);
+      .where(
+        and(
+          eq(schema.roomsTable.id, params.roomId),
+          roomHasUser(schema.usersTable.id),
+          inArray(handle, params.handles),
+        ),
+      );
   }
 
   /**
@@ -182,6 +194,5 @@ const roomColumns = {
   topic: schema.roomsTable.topic,
   intro: schema.roomsTable.intro,
   remindEvery: schema.roomsTable.remindEvery,
-  autoJoin: schema.roomsTable.autoJoin,
   private: schema.roomsTable.isPrivate,
 };

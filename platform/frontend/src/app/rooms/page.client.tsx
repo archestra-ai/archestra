@@ -14,13 +14,12 @@ import { RoomCreateDialog } from "./_parts/room-create-dialog";
 import { RoomFeed } from "./_parts/room-feed";
 import { RoomRail, type RoomsView } from "./_parts/room-rail";
 import { RoomWaitingList } from "./_parts/room-waiting-list";
-import { useRoomMembership, useRooms } from "./_parts/rooms.query";
+import { useRooms } from "./_parts/rooms.query";
 
 export default function RoomsPage() {
   // Off unless the deployment turns rooms on: the page then does not exist.
   const enabled = readDocumentBoot().env.roomsEnabled === true;
   const rooms = useRooms({ enabled });
-  const membership = useRoomMembership({ enabled });
   const [createOpen, setCreateOpen] = useState(false);
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -46,7 +45,6 @@ export default function RoomsPage() {
         ? { roomId: room.id }
         : null;
   const seq = Number(searchParams.get("seq"));
-  const joined = membership.data?.rooms.find((other) => other.id === room?.id);
 
   return (
     <PageLayout
@@ -78,17 +76,13 @@ export default function RoomsPage() {
               <RoomWaitingList
                 onOpen={(roomId, seq) => open({ roomId }, seq)}
               />
-            ) : room && joined && membership.data ? (
+            ) : room ? (
               <RoomFeed
                 key={`${room.id}-${seq || ""}`}
                 room={room}
-                members={joined.members}
-                me={membership.data.me.userName}
                 seq={Number.isInteger(seq) && seq > 0 ? seq : null}
               />
-            ) : (
-              <LoadingState label="Loading messages" />
-            )}
+            ) : null}
           </div>
         </div>
       ) : (

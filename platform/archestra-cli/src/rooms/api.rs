@@ -62,20 +62,9 @@ pub(crate) struct Room {
     pub topic: String,
     #[serde(default, deserialize_with = "or_default")]
     pub intro: String,
-    /// Sessions are told to join it by themselves.
-    #[serde(default = "yes")]
-    pub auto_join: bool,
     /// Only the person who made it reaches it.
     #[serde(default)]
     pub private: bool,
-    /// The names of the people in it: everyone of the organization, or for
-    /// a private room the person who made it.
-    #[serde(default, deserialize_with = "or_default")]
-    pub members: Vec<String>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 impl Room {
@@ -98,8 +87,6 @@ pub(crate) struct Fields<'a> {
     pub name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intro: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auto_join: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub private: Option<bool>,
 }
@@ -129,9 +116,6 @@ pub(crate) struct NewMessage<'a> {
     pub reply_to_seq: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file_ids: Vec<String>,
-    /// The name of the person in whose list the message is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ask_email: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -425,12 +409,12 @@ mod tests {
     }
 
     #[test]
-    fn a_room_that_says_nothing_of_auto_join_has_it_on() {
+    fn a_room_is_read_with_what_it_leaves_out_and_what_is_not_known() {
         let room: Room = serde_json::from_str(
-            r#"{"id":"r1","name":"design","topic":"t","intro":null,"inviteCode":"c"}"#,
+            r#"{"id":"r1","name":"design","topic":"t","intro":null,"autoJoin":false}"#,
         )
         .unwrap();
-        assert!(room.auto_join && !room.private);
+        assert!(!room.private);
         assert_eq!(room.description(), "t");
     }
 }

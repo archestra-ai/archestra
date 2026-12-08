@@ -25,7 +25,6 @@ describe("POST /api/rooms", () => {
       topic: "",
       intro: "",
       remindEvery: 5,
-      autoJoin: true,
       private: false,
     });
 
@@ -73,23 +72,22 @@ describe("POST /api/rooms", () => {
       id: expect.any(String),
       name: "checkout",
       ...settings,
-      autoJoin: true,
       private: false,
     });
     expect(listed.json().rooms).toEqual([
-      { ...created.json(), members: ["Alice", "Bob"] },
+      { ...created.json(), autoJoin: false },
     ]);
     expect((await createWith("a", { remindEvery: 0 })).statusCode).toBe(400);
     expect((await createWith("b", { remindEvery: 1001 })).statusCode).toBe(400);
     expect((await createWith("c", { remindEvery: 1.5 })).statusCode).toBe(400);
   });
 
-  test("takes auto-join turned off and a private room, and gives both back", async () => {
+  test("takes a private room and gives it back, and leaves out the auto-join an older CLI sends", async () => {
     const created = await ctx.app.inject({
       method: "POST",
       url: "/api/rooms",
       headers: ctx.as(ctx.alice),
-      payload: { name: "notes", autoJoin: false, private: true },
+      payload: { name: "notes", autoJoin: true, private: true },
     });
     const listed = await ctx.app.inject({
       method: "GET",
@@ -98,9 +96,12 @@ describe("POST /api/rooms", () => {
     });
 
     expect(created.statusCode, created.body).toBe(200);
-    expect(created.json()).toMatchObject({ autoJoin: false, private: true });
+    expect(created.json()).toMatchObject({ private: true });
+    expect(created.json()).not.toHaveProperty("autoJoin");
+    // The list says auto-join is off: an older CLI takes a room that does
+    // not say for one with auto-join on.
     expect(listed.json().rooms).toEqual([
-      { ...created.json(), members: ["Alice"] },
+      { ...created.json(), autoJoin: false },
     ]);
   });
 

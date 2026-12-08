@@ -8,11 +8,6 @@ const RoomSettingsSchema = z.object({
   intro: z.string().trim().max(10_000),
   /** How many prompts pass between reminders to share findings in the room. */
   remindEvery: z.number().int().min(1).max(1000),
-  /**
-   * When on, the coding sessions of the people in the room are asked to join
-   * it by themselves.
-   */
-  autoJoin: z.boolean(),
 });
 
 export const RoomSchema = RoomSettingsSchema.extend({
@@ -28,10 +23,11 @@ export const RoomListSchema = z.object({
   rooms: z.array(
     RoomSchema.extend({
       /**
-       * The names of the people in the room, so a machine can address them:
-       * every person of the organization, or only who made a private room.
+       * Always false. An archestra CLI from before rooms lost auto-join
+       * reads a room that does not say as one with auto-join on, and would
+       * tell every session to join it.
        */
-      members: z.array(z.string()),
+      autoJoin: z.literal(false),
     }),
   ),
 });
@@ -80,7 +76,11 @@ export const PostRoomMessageBodySchema = z.object({
   body: z.string().min(1).max(100_000),
   replyToSeq: z.number().int().positive().optional(),
   fileIds: z.array(z.string().uuid()).max(20).optional(),
-  /** Email, or name, of the person in the room this message waits for. */
+  /**
+   * Email, or name, of the person in the room this message waits for. Left
+   * out, the message waits for the first person it mentions as `@Name`, or
+   * else for the person who wrote the message it replies to.
+   */
   askEmail: z.string().trim().min(1).max(320).optional(),
 });
 

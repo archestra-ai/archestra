@@ -10,18 +10,10 @@ export type Room = {
   id: string;
   name: string;
   topic: string;
-  /** Coding sessions are told to join it by themselves. */
-  autoJoin: boolean;
   /** Available only to the person who made it. */
   private: boolean;
   /** Who made the room; null when that person is gone. */
   createdByName: string | null;
-};
-
-/** The rooms the caller is in, and who the caller is there. */
-type Membership = {
-  me: { userName: string; email: string };
-  rooms: (Omit<Room, "createdByName"> & { members: string[] })[];
 };
 
 export type RoomMessage = {
@@ -49,13 +41,11 @@ type PostRoomMessageBody = {
   body: string;
   replyToSeq?: number;
   fileIds?: string[];
-  askEmail?: string;
 };
 
 const roomKeys = {
   all: ["rooms"] as const,
   directory: ["rooms", "directory"] as const,
-  membership: ["rooms", "membership"] as const,
   waiting: ["rooms", "waiting"] as const,
   messages: (roomId: string | null) => ["rooms", "messages", roomId] as const,
 };
@@ -78,28 +68,12 @@ export function useRooms({ enabled }: { enabled: boolean }) {
   });
 }
 
-/** The rooms the person is in, each with the names of the people in it. */
-export function useRoomMembership({ enabled }: { enabled: boolean }) {
-  return useQuery({
-    queryKey: roomKeys.membership,
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: Membership;
-      }>({ url: "/api/rooms" });
-      throwOnApiError(error);
-      return data ?? null;
-    },
-    enabled,
-  });
-}
-
 export function useCreateRoom() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: {
       name: string;
       topic?: string;
-      autoJoin?: boolean;
       private?: boolean;
     }) => {
       const { data, error } = await archestraApiClient.post<{
@@ -118,30 +92,6 @@ export function useCreateRoom() {
     onSuccess: () => {
       toast.success("Room created");
       queryClient.invalidateQueries({ queryKey: roomKeys.all });
-    },
-  });
-}
-
-export function useUpdateRoom() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (params: { roomId: string; autoJoin: boolean }) => {
-      const { data, error } = await archestraApiClient.patch<{
-        200: Omit<Room, "createdByName">;
-      }>({
-        url: `/api/rooms/${params.roomId}`,
-        body: { autoJoin: params.autoJoin },
-        headers: { "Content-Type": "application/json" },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roomKeys.directory });
-      queryClient.invalidateQueries({ queryKey: roomKeys.membership });
     },
   });
 }
@@ -263,7 +213,8 @@ export function usePostRoomMessage(roomId: string) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: roomKeys.messages(roomId) });
-      // A reply closes the message it answers.
+      // A reply closes the message it answers, and a message that mentions
+      // the person's own name from a session of theirs waits for them.
       queryClient.invalidateQueries({ queryKey: roomKeys.waiting });
     },
   });

@@ -19,7 +19,6 @@ describe("GET /api/rooms/all", () => {
       topic: "",
       intro: "",
       remindEvery: 5,
-      autoJoin: true,
       private: false,
       createdByName: "Alice",
     };

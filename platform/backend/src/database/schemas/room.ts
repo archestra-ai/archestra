@@ -35,8 +35,8 @@ const roomsTable = pgTable(
     /** How many prompts pass between reminders to share findings here. */
     remindEvery: integer("remind_every").notNull().default(5),
     /**
-     * When on, coding sessions are told to join it by themselves. Only
-     * stored here: the client acts on it.
+     * Unused: sessions are no longer told to join a room by themselves. Kept
+     * until a later migration drops the column.
      */
     autoJoin: boolean("auto_join").notNull().default(true),
     /** A private room is available only to the person who made it. */

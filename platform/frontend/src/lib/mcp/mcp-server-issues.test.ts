@@ -477,34 +477,24 @@ describe("computeMcpServerIssues", () => {
       expect(fleet(member).has("r")).toBe(false);
     });
 
-    it("gives an admin a neutral count instead of telling them to sign in again", () => {
-      const issues = fleet(admin).get("r") ?? [];
-      expect(issues).toEqual([
-        expect.objectContaining({
-          kind: "needs-reauth",
-          audience: "others",
-          onViewerConnection: false,
-          serverId: "theirs",
-        }),
-      ]);
-      expect(attentionCatalogIds(fleet(admin), { audience: "you" })).toEqual(
-        [],
-      );
-      expect(describeOtherConnectionsReauth(issues)).toBe(
-        "1 other connection needs re-authentication. Its owner has to sign in to the provider again; the connections list marks it.",
-      );
+    // Only its owner can sign in to it again, so for an admin it is somebody
+    // else's notification too.
+    it("raises nothing for an admin either", () => {
+      expect(fleet(admin).has("r")).toBe(false);
     });
   });
 
-  it("counts several colleagues' lapsed connections in one admin notice", () => {
-    const issues =
+  describe("when team connections an admin may re-authenticate, but does not use, lost their sign-in", () => {
+    const fleet = (teams: string[]) =>
       computeMcpServerIssues({
         items: [item({ id: "r", serverType: "remote" })],
-        servers: ["a", "b"].map((id) =>
+        servers: teams.map((teamId) =>
           server({
-            id,
+            id: `conn-${teamId}`,
             catalogId: "r",
-            ownerId: `${OTHER}-${id}`,
+            ownerId: OTHER,
+            scope: "team",
+            teamId,
             canUseCredential: false,
             oauthRefreshError: "refresh_failed",
           }),
@@ -512,9 +502,27 @@ describe("computeMcpServerIssues", () => {
         deploymentStatuses: {},
         viewer: admin,
       }).get("r") ?? [];
-    expect(describeOtherConnectionsReauth(issues)).toMatch(
-      /^2 other connections need re-authentication\./,
-    );
+
+    it("gives the admin a neutral count instead of telling them to sign in again", () => {
+      const issues = fleet(["team-a"]);
+      expect(issues).toEqual([
+        expect.objectContaining({
+          kind: "needs-reauth",
+          audience: "others",
+          onViewerConnection: false,
+          serverId: "conn-team-a",
+        }),
+      ]);
+      expect(describeOtherConnectionsReauth(issues)).toBe(
+        "1 other connection needs re-authentication. Its owner has to sign in to the provider again; the connections list marks it.",
+      );
+    });
+
+    it("counts several in one notice", () => {
+      expect(
+        describeOtherConnectionsReauth(fleet(["team-a", "team-b"])),
+      ).toMatch(/^2 other connections need re-authentication\./);
+    });
   });
 
   it("treats the team connection the viewer's calls fall back to as theirs", () => {
@@ -711,8 +719,8 @@ describe("facets", () => {
   });
 
   describe("the issue an item's status shows", () => {
-    // The colleague's install was created first, so their lapsed sign-in
-    // comes first among the item's same-kind issues.
+    // The team connection was created first, so its lapsed sign-in comes
+    // first among the item's same-kind issues.
     const bothLapsed = () =>
       computeMcpServerIssues({
         items: [item({ id: "r", serverType: "remote" })],
@@ -721,6 +729,8 @@ describe("facets", () => {
             id: "theirs",
             catalogId: "r",
             ownerId: OTHER,
+            scope: "team",
+            teamId: "team-1",
             canUseCredential: false,
             oauthRefreshError: "refresh_failed",
           }),
@@ -734,7 +744,7 @@ describe("facets", () => {
         viewer: admin,
       }).get("r");
 
-    it("is the viewer's own when their sign-in and a colleague's both lapsed", () => {
+    it("is the viewer's own when their sign-in and a team connection's both lapsed", () => {
       const issues = bothLapsed();
       expect(issues?.[0]).toEqual(
         expect.objectContaining({ audience: "others", serverId: "theirs" }),

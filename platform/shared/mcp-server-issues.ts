@@ -70,8 +70,8 @@ export interface McpServerIssue {
   mutedReason: string | null;
   /**
    * Set on needs-reauth issues: true when the broken connection is one the
-   * viewer's own tool calls resolve to. False means it is somebody else's
-   * connection the viewer only sees because they may manage it.
+   * viewer's own tool calls resolve to. False means it is a team or org
+   * connection the viewer only sees because they may re-authenticate it.
    */
   onViewerConnection?: boolean;
   /**
@@ -435,11 +435,11 @@ const INSTALL_OWNER_OR_ADMIN_ACTS =
   "Whoever installed this connection, or an MCP installations admin, can fix it.";
 
 /**
- * The neutral notice for an installations manager when only other people's
- * connections lost their sign-in: a count, not "sign in again", because the
- * viewer's own calls do not go through those connections. Null when the
- * issues are not exactly that case, so callers fall back to
- * `describeMcpServerIssue`.
+ * The neutral notice for someone who manages team or org connections when only
+ * connections their own calls do not use lost their sign-in: a count, not
+ * "sign in again", because the viewer's own calls do not go through those
+ * connections. Null when the issues are not exactly that case, so callers
+ * fall back to `describeMcpServerIssue`.
  */
 export function describeOtherConnectionsReauth(
   issues: McpServerIssue[],
@@ -672,8 +672,11 @@ function computeItemIssues({
 
   // OAuth refresh failures are per connection: each has to be
   // re-authenticated by whoever owns it, so no dedup. Only the connection the
-  // viewer's own calls resolve to is theirs to fix; anybody else's is shown
-  // only to someone who may manage it, and never as "sign in again".
+  // viewer's own calls resolve to is theirs to fix. Anybody else's reaches
+  // only someone who may re-authenticate it, and never as "sign in again". A
+  // colleague's personal connection reaches nobody but its owner, admins
+  // included: only the owner can sign in to it again, so for anyone else it
+  // is somebody else's notification.
   const viewerConnections = viewerConnectionIds({
     item,
     servers,
@@ -683,8 +686,7 @@ function computeItemIssues({
     if (!s.oauthRefreshError) continue;
     const onViewerConnection = viewerConnections.has(s.id);
     const canReauthenticate = viewer.canReauthenticate(s);
-    if (!onViewerConnection && !canReauthenticate && !viewer.canManageInstalls)
-      continue;
+    if (!onViewerConnection && !canReauthenticate) continue;
     push({
       kind: "needs-reauth",
       audience: onViewerConnection && canReauthenticate ? "you" : "others",

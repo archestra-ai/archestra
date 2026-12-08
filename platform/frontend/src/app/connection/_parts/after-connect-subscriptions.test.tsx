@@ -193,6 +193,32 @@ test("a vendor's card names the subscription once, and its Connect opens the sig
   );
 });
 
+test("a vendor's card offers Retry, not Connect, while the keys cannot be read", async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get(keysUrl, () => HttpResponse.json({}, { status: 500 }), {
+      once: true,
+    }),
+  );
+  renderCard("codex");
+
+  const card = await screen.findByRole("region", {
+    name: "Use your ChatGPT subscription",
+  });
+  // The subscription may be connected already: a Connect here could add a
+  // second key for it.
+  expect(
+    await within(card).findByText("Could not check connection"),
+  ).toBeVisible();
+  expect(
+    within(card).queryByRole("button", { name: "Connect" }),
+  ).not.toBeInTheDocument();
+
+  await user.click(within(card).getByRole("button", { name: "Retry" }));
+  expect(await within(card).findByText("Not connected")).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Connect" })).toBeVisible();
+});
+
 test("an expired sign-in is renewed in the Reconnect dialog", async () => {
   const user = userEvent.setup();
   keys = [

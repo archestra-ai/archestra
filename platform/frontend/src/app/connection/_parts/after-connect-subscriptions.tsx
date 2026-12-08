@@ -83,7 +83,11 @@ export function AfterConnectSubscriptions({
             name={own.name}
           />
         ) : (
-          <VendorSubscriptionRow offer={own.offer} isLoading={own.isLoading} />
+          <VendorSubscriptionRow
+            offer={own.offer}
+            isLoading={own.isLoading}
+            loadError={own.loadError}
+          />
         )}
       </div>
     </AfterCard>
@@ -128,6 +132,8 @@ export function useOwnSubscription(client: ConnectClient) {
   const claude = useMyClaudeCodeAccount(runtimeEnabled && id === "claude");
   const keys = useLlmProviderApiKeys({
     enabled: canReadKeys === true && id !== null && id !== "claude",
+    // The card says so itself, with a Retry.
+    toastOnError: false,
   });
   const found = (own: Own | null) => ({ own, runtimeEnabled });
 
@@ -155,7 +161,15 @@ export function useOwnSubscription(client: ConnectClient) {
     { label: catalog.personalSubscriptionLabel },
   ).find((candidate) => candidate.kind === id);
   if (!offer) return found(null);
-  return found({ id, name: offer.name, offer, isLoading: keys.isPending });
+  return found({
+    id,
+    name: offer.name,
+    offer,
+    isLoading: keys.isPending,
+    loadError: keys.isLoadingError
+      ? { onRetry: () => void keys.refetch() }
+      : null,
+  });
 }
 
 // ===
@@ -173,6 +187,8 @@ type Own =
       name: string;
       offer: SubscriptionOffer;
       isLoading: boolean;
+      /** The viewer's keys could not be read. */
+      loadError: { onRetry: () => void } | null;
     };
 
 function isListed(id: ConnectClient["subscription"]): id is SubscriptionId {
@@ -197,9 +213,11 @@ const RUNTIME_NAMES: Record<Exclude<SubscriptionId, "claude">, string> = {
 function VendorSubscriptionRow({
   offer,
   isLoading,
+  loadError,
 }: {
   offer: SubscriptionOffer;
   isLoading: boolean;
+  loadError: { onRetry: () => void } | null;
 }) {
   const userId = useSession()?.data?.user?.id;
   const { data: organization } = useOrganization();
@@ -217,6 +235,7 @@ function VendorSubscriptionRow({
         variant="embedded"
         offer={offer}
         isLoading={isLoading}
+        loadError={loadError}
         currentUserId={userId}
         onConnect={() => setConnecting(true)}
         onManage={setManaging}

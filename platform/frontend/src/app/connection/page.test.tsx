@@ -1741,7 +1741,7 @@ describe("ConnectPage after copying the command", () => {
   // What the subscriptions card reads once an agent is connected: nobody
   // here has a subscription yet.
   const api = setupServer(
-    http.get("http://localhost:9000/api/llm-provider-api-keys/available", () =>
+    http.get("http://localhost:9000/api/llm-provider-api-keys", () =>
       HttpResponse.json([]),
     ),
     http.get(

@@ -30,6 +30,7 @@ export function SubscriptionProviderCards({
   offers,
   leadingCards,
   isLoading,
+  loadError,
   currentUserId,
   onConnect,
   onManage,
@@ -41,6 +42,8 @@ export function SubscriptionProviderCards({
   leadingCards?: ReactNode;
   /** The viewer's keys have not arrived yet, so no status can be stated. */
   isLoading: boolean;
+  /** The viewer's keys could not be read: see `PersonalSubscriptionCard`. */
+  loadError?: { onRetry: () => void } | null;
   /** Session user, to recognize the viewer's own credential on a card. */
   currentUserId: string | null | undefined;
   onConnect: (offer: SubscriptionOffer) => void;
@@ -66,6 +69,7 @@ export function SubscriptionProviderCards({
           key={offer.kind}
           offer={offer}
           isLoading={isLoading}
+          loadError={loadError}
           currentUserId={currentUserId}
           onConnect={onConnect}
           onManage={onManage}
@@ -314,6 +318,7 @@ export function PersonalSubscriptionCard({
   variant,
   offer,
   isLoading,
+  loadError = null,
   currentUserId,
   onConnect,
   onManage,
@@ -323,6 +328,12 @@ export function PersonalSubscriptionCard({
   variant?: SubscriptionCardVariant;
   offer: SubscriptionOffer;
   isLoading: boolean;
+  /**
+   * The viewer's keys could not be read, so whether this subscription is
+   * connected is unknown: the card offers Retry, not Connect, which could add
+   * a second key for a subscription already connected.
+   */
+  loadError?: { onRetry: () => void } | null;
   currentUserId: string | null | undefined;
   onConnect: (offer: SubscriptionOffer) => void;
   onManage: (credential: LlmProviderApiKeyResponse) => void;
@@ -349,20 +360,25 @@ export function PersonalSubscriptionCard({
       provider={offer.provider}
       name={offer.name}
       description={
-        credential?.requiresReauthentication
-          ? "Your sign-in expired or was revoked. Sign in again to use this subscription."
-          : credential
-            ? copy.connectedDescription
-            : copy.signInDescription
+        loadError
+          ? `Could not check your ${offer.name} subscription.`
+          : credential?.requiresReauthentication
+            ? "Your sign-in expired or was revoked. Sign in again to use this subscription."
+            : credential
+              ? copy.connectedDescription
+              : copy.signInDescription
       }
       isLoading={isLoading}
       status={
-        !credential
-          ? "not-connected"
-          : credential.requiresReauthentication
-            ? "reconnect"
-            : "connected"
+        loadError
+          ? "error"
+          : !credential
+            ? "not-connected"
+            : credential.requiresReauthentication
+              ? "reconnect"
+              : "connected"
       }
+      onRetry={loadError?.onRetry}
       // Personal subscription creation is intentionally self-service on the
       // backend, including for default members who only have key-read
       // permission. Do not apply the admin API-key create gate here.

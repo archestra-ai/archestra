@@ -119,6 +119,8 @@ export default function ApiKeysPage() {
     data: allApiKeys = [],
     isPending: allApiKeysPending,
     isError: allApiKeysError,
+    isLoadingError: allApiKeysLoadError,
+    refetch: refetchAllApiKeys,
   } = useLlmProviderApiKeys({
     enabled: apiKeyQueriesEnabled,
   });
@@ -686,6 +688,11 @@ export default function ApiKeysPage() {
           // is disabled — connecting a personal subscription is self-service.
           isLoading={
             permissionsPending || (apiKeyQueriesEnabled && allApiKeysPending)
+          }
+          loadError={
+            apiKeyQueriesEnabled && allApiKeysLoadError
+              ? { onRetry: () => void refetchAllApiKeys() }
+              : null
           }
           onConnect={setSubscriptionToConnect}
           onManage={openEditDialog}

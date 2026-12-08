@@ -632,6 +632,32 @@ describe("ApiKeysPage", () => {
     expect(personalCards().getAllByText("Not connected")).toHaveLength(4);
   });
 
+  it("offers Retry, not Connect, on every subscription card while the keys cannot be read", () => {
+    const refetch = vi.fn();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      isLoadingError: true,
+      refetch,
+    });
+
+    render(<ApiKeysPage />);
+
+    expect(
+      personalCards().getAllByText("Could not check connection"),
+    ).toHaveLength(4);
+    expect(personalCards().queryByText("Connect")).not.toBeInTheDocument();
+    fireEvent.click(
+      personalCards().getAllByRole("button", { name: "Retry" })[0],
+    );
+    expect(refetch).toHaveBeenCalled();
+  });
+
   it("hides a subscription whose provider the organization turned off", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,

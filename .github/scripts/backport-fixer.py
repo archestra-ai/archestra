@@ -102,6 +102,12 @@ def message(number, target, sha, is_merge, comment_id):
         f"Backport branch: `backport/{target.replace('/', '-')}/pr-{number}`",
         f"Status comment ID: `{comment_id}` (https://github.com/{REPOSITORY}/pull/{number}#issuecomment-{comment_id})",
         "",
+        "If this commit changes `platform/backend/src/database/schemas/` or `platform/backend/src/database/migrations/`, "
+        "do not keep `main`'s migration snapshot or journal entry: after resolving code/schema conflicts, run "
+        "`pnpm --dir platform/backend db:backport-migration` to regenerate branch-local Drizzle metadata while preserving "
+        "`main`'s exact SQL bytes, then verify `python3 .github/scripts/check-migration-upgrades.py --base-branch "
+        f"{target}` and `pnpm --dir platform/backend test:migration-upgrades`.",
+        "",
         "Resolve this backport.",
     ]) + "\n"
 

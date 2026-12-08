@@ -59,8 +59,8 @@ If a breaking commit makes Release Please propose a new major version during an 
    - **Open Backport PRs** cherry-picks the merged commit with `-x` and opens one PR per target from `backport/release-X.Y/pr-<main PR>`. Pushes to `main` and labels added after merge trigger it; a five-minute schedule retries outstanding requests (GitHub may delay it).
    - It opens PRs and never merges them.
 3. [ ] Review each backport PR, confirm its checks pass, and add it to that branch's merge queue.
-   - Only necessary bug fixes: no features, refactors, or schema migrations (see **Migration Compatibility**).
-   - Conflicts and schema changes get a manual-action comment instead of a pushed backport.
+   - Only necessary bug fixes: no features or refactors. Lines before `release/1.5` exclude schema migrations; `release/1.5+` accepts occasional expand-only, commutative Drizzle migrations when opted in with `backport-migrations` (see **Migration Compatibility**).
+   - Conflicts and un-opted-in schema changes get a manual-action comment (or Backport Fixer run) instead of a pushed backport.
    - Never merge `main` into a release branch.
 4. [ ] Merge the release PR on `release/X.Y` (for example, `1.4.46`) after qualification, then complete **Verify Stable Publication**.
 
@@ -185,12 +185,13 @@ The **Release Image Security** gate always runs; the legacy contexts `Docker Ima
 
 ## Migration Compatibility
 
-Every deployed stable version must upgrade cleanly to the next patch, to any later RC, and to the next stable line. Drizzle applies only migrations newer than the database's latest recorded journal timestamp, so a stable backport can advance that timestamp past main-only migrations and make a later upgrade skip them silently.
+Every deployed stable version must upgrade cleanly to the next patch, to any later RC, and to the next stable line. Raw `drizzle-kit migrate` applies only migrations newer than the database's latest recorded journal timestamp; starting with `release/1.5` (after epoch `0680_aromatic_warhawk`, `when = 1796691590891`), `scripts/migrate-with-lock.mjs` pre-filters `drizzle.__drizzle_migrations` by SHA-256 SQL hash via `scripts/stage-pending-migrations.mjs` and stages an ephemeral pending-only `_journal.json` for `drizzle-kit migrate` whenever an out-of-order backport gap exists.
 
-- **Prefix rule:** a stable branch's migration history must stay a prefix of main's, matched by SQL content (renamed backports count). Backport a migration only when every earlier main migration is already on the branch. In practice, stable fixes ship without migrations.
-- **Checks:** PR validation checks upgrades within a line and from stable to main; backport PRs check their resulting history against main; release creation repeats it. Backend `test:migration-upgrades` replays the real upgrade from each active stable line's latest released history and requires a schema identical to a fresh install, no double-applied migration, and surviving data. The checker does not judge SQL semantics, ordering, or lock safety.
-- **Repairing a shipped gap:** add a new idempotent repair migration on `main`, newer than both histories, covering every skipped change and preserving values on already-migrated databases. Register its SQL hashes in `backend/src/database/migrations/upgrade-repairs.json`, test it with the real Drizzle migrator (including a database whose ledger already advanced past the gap), and publish it in an RC before pointing affected stable installs at it.
-- Never edit shipped migration SQL, renumber timestamps, or rewind a database's migration ledger.
+- **Pre-1.5 lines (`release/1.4` and earlier):** must remain a timestamp-ordered prefix of `main`'s migration history; stable fixes there ship without schema migrations.
+- **`release/1.5+` occasional migration backports:** allowed when the migration landed on `main` first, is expand-only and commutes with skipped `main` migrations, keeps byte-identical SQL (same SHA-256 hash as `main`), and regenerates branch-local Drizzle snapshots on the stable branch via `pnpm --dir backend db:backport-migration`. Automated backports require both `backport release/X.Y` and `backport-migrations` labels so the Backport Fixer agent runs `db:backport-migration` instead of a raw cherry-pick.
+- **Checks:** PR validation checks upgrades within a line and from stable to `main`; backport PRs check their resulting history against `main`; release creation repeats it. Backend `test:migration-upgrades` replays the real upgrade from each active stable line's latest tag and branch tip (and `WORKTREE -> origin/main` on stable branches) and requires an identical catalog (tables, columns, constraints, indexes, enums, views, triggers, functions), no double-applied migration, and surviving data.
+- **Repairing a shipped gap or non-commuting SQL:** add a new idempotent repair migration on `main`, newer than both histories, covering every skipped or diverged change and preserving values on already-migrated databases. Register its SQL hashes in `backend/src/database/migrations/upgrade-repairs.json`, test it with `test:migration-upgrades`, and land it on `main` before merging the affected stable change.
+- Never edit shipped migration SQL, renumber shipped timestamps, or rewind a database's migration ledger.
 
 See [migration upgrade checks](../backend/src/database/migrations/README.md) for commands.
 

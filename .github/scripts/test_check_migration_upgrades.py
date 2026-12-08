@@ -76,6 +76,55 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(checker.upgrade_errors([], self.target, {}), [])
         self.assertEqual(checker.upgrade_errors([self.common], self.target, {}), [])
 
+    def test_post_epoch_backport_allows_out_of_order_timestamps_when_sql_matches_target(self):
+        epoch = 1000
+        cut = migration("0680_cut", epoch)
+        feat_a = migration("0681_feat_a", 1100)
+        feat_b = migration("0682_feat_b", 1200)
+        main_fix = migration("0683_fix", 1300, "SHARED_FIX_SQL")
+        feat_c = migration("0684_feat_c", 1400)
+        # Stable backported 0683_fix as 0681_fix at a later timestamp (1500 > 1400).
+        stable_fix = migration("0681_fix", 1500, "SHARED_FIX_SQL")
+        stable = [cut, stable_fix]
+        main_history = [cut, feat_a, feat_b, main_fix, feat_c]
+        self.assertEqual(
+            checker.upgrade_errors(stable, main_history, {}, epoch_when=epoch),
+            [],
+        )
+        # If target lacks stage-pending-migrations.mjs, the same backport still fails closed.
+        errors = checker.upgrade_errors(
+            stable,
+            main_history,
+            {},
+            epoch_when=epoch,
+            target_supports_set_migrations=False,
+        )
+        self.assertTrue(any("skips 0681_feat_a" in error for error in errors))
+
+    def test_post_epoch_backport_missing_from_main_or_on_incomplete_pre_epoch_branch_fails(self):
+        epoch = 1000
+        cut = migration("0680_cut", epoch)
+        pre_epoch_missing_on_14 = migration("0679_pre_epoch", 950)
+        main_fix = migration("0683_fix", 1300, "SHARED_FIX_SQL")
+        stable_only = migration("0681_direct_to_stable", 1500, "NOT_ON_MAIN")
+
+        # Direct migration on stable not on main fails subset rule.
+        errors = checker.upgrade_errors([cut, stable_only], [cut, main_fix], {}, epoch_when=epoch)
+        self.assertTrue(any("no SQL-equivalent migration in target" in error for error in errors))
+
+        # A pre-1.5 branch (missing 0679_pre_epoch <= epoch) that takes a post-epoch
+        # backport advances high_water past 0679_pre_epoch and fails closed.
+        old_branch_with_bp = [migration("0585_old", 800), migration("0586_bp", 1500, "SHARED_FIX_SQL")]
+        main_with_pre = [migration("0585_old", 800), pre_epoch_missing_on_14, cut, main_fix]
+        errors = checker.upgrade_errors(old_branch_with_bp, main_with_pre, {}, epoch_when=epoch)
+        self.assertTrue(any("skips 0679_pre_epoch" in error for error in errors))
+
+    def test_duplicate_sql_hashes_in_journal_fail(self):
+        dup_a = migration("0681_a", 1100, "IDENTICAL_SQL")
+        dup_b = migration("0682_b", 1200, "IDENTICAL_SQL")
+        errors = checker.upgrade_errors([self.common], [self.common, dup_a, dup_b], {}, epoch_when=100)
+        self.assertTrue(any("duplicates the SQL hash of 0681_a" in error for error in errors))
+
 
 class CliTest(unittest.TestCase):
     def test_release_track_checks_fail_before_repair_and_pass_after(self):

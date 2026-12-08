@@ -1,6 +1,7 @@
 // Binds the ports of the layers below before any other module loads.
 import "@/server/composition";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { assertPortsBound } from "@/models/ports";
@@ -9,10 +10,6 @@ import { assertPortsBound } from "@/models/ports";
 // below; stop here if one is unbound.
 assertPortsBound();
 
-// Drizzle decides which migrations to run from the journal `when` high-water
-// mark, not just the filename order. A migration appended with an older `when`
-// can be silently skipped by databases that already applied a newer entry,
-// leaving schema objects missing while later migrations still run.
 type JournalEntry = {
   idx: number;
   tag: string;
@@ -26,6 +23,12 @@ type Journal = {
 type OutOfOrderMigration = {
   previous: JournalEntry;
   current: JournalEntry;
+};
+
+export type DuplicateMigrationHash = {
+  firstTag: string;
+  duplicateTag: string;
+  hash: string;
 };
 
 const KNOWN_LEGACY_OUT_OF_ORDER_PAIRS = new Set([
@@ -55,10 +58,9 @@ export function findOutOfOrderMigrations(
  * The same rule, applied across branches rather than inside one journal.
  *
  * A branch journal can be perfectly ordered and still be unshippable. Every
- * migration a branch adds is compared against the newest entry on the base
- * branch, because a database that already ran that entry skips anything older.
- * The ordering check above cannot see this: the offending entry is on main,
- * not in the journal being read.
+ * migration a branch adds is compared against the newest entry on its target
+ * base branch (`origin/main` for main PRs, `origin/release/X.Y` for stable
+ * backport PRs).
  */
 export function findMigrationsOlderThanBase(params: {
   entries: JournalEntry[];
@@ -77,7 +79,84 @@ export function findMigrationsOlderThanBase(params: {
     .map((added) => ({ added, newestOnBase }));
 }
 
-function readBaseJournal(journalPath: string): JournalEntry[] | undefined {
+/**
+ * Post-epoch backport deduplication keys migrations in `drizzle.__drizzle_migrations`
+ * by SHA-256 SQL hash, so every journal entry must have distinct SQL bytes.
+ */
+export function findDuplicateMigrationHashes(
+  entriesWithHashes: { tag: string; hash: string }[],
+): DuplicateMigrationHash[] {
+  const seen = new Map<string, string>();
+  const duplicates: DuplicateMigrationHash[] = [];
+  for (const entry of entriesWithHashes) {
+    const existing = seen.get(entry.hash);
+    if (existing) {
+      duplicates.push({
+        firstTag: existing,
+        duplicateTag: entry.tag,
+        hash: entry.hash,
+      });
+    } else {
+      seen.set(entry.hash, entry.tag);
+    }
+  }
+  return duplicates;
+}
+
+/**
+ * Resolve the remote git ref against which migration journal ordering and
+ * linting should compare (`origin/release/X.Y` on stable/backport branches,
+ * `origin/main` otherwise).
+ */
+export function resolveMigrationBaseRef(params: {
+  env?: NodeJS.ProcessEnv;
+  currentBranch?: string | null;
+}): string {
+  const env = params.env ?? process.env;
+  const rawExplicit =
+    env.ARCHESTRA_MIGRATION_BASE_REF?.trim() ||
+    env.ARCHESTRA_MIGRATION_LINTER_BASE_REF?.trim() ||
+    env.GITHUB_BASE_REF?.trim();
+
+  if (rawExplicit) {
+    const stripped = rawExplicit.replace(/^refs\/heads\//, "");
+    return stripped.startsWith("origin/") ? stripped : `origin/${stripped}`;
+  }
+
+  const branch = params.currentBranch ?? "";
+  const directRelease = /^release\/(\d+\.\d+)$/.exec(branch);
+  if (directRelease) {
+    return `origin/release/${directRelease[1]}`;
+  }
+  const backportBranch = /^backport\/release-(\d+\.\d+)(?:\/|-)/.exec(branch);
+  if (backportBranch) {
+    return `origin/release/${backportBranch[1]}`;
+  }
+
+  return "origin/main";
+}
+
+// ===
+// Internal helpers
+// ===
+
+function detectCurrentGitBranch(): string | null {
+  try {
+    return (
+      execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function readBaseJournal(
+  journalPath: string,
+  baseRef: string,
+): JournalEntry[] | undefined {
   // Absent on a shallow clone or a checkout with no remote, which is a reason
   // to skip this check rather than to fail a build that cannot run it.
   const repoRelative = path.posix.join(
@@ -85,7 +164,7 @@ function readBaseJournal(journalPath: string): JournalEntry[] | undefined {
     path.relative(process.cwd(), journalPath).split(path.sep).join("/"),
   );
   try {
-    const raw = execFileSync("git", ["show", `origin/main:${repoRelative}`], {
+    const raw = execFileSync("git", ["show", `${baseRef}:${repoRelative}`], {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -96,17 +175,15 @@ function readBaseJournal(journalPath: string): JournalEntry[] | undefined {
 }
 
 function main() {
-  const journalPath = path.resolve(
-    process.cwd(),
-    "src/database/migrations/meta/_journal.json",
-  );
+  const migrationsDir = path.resolve(process.cwd(), "src/database/migrations");
+  const journalPath = path.join(migrationsDir, "meta", "_journal.json");
   const journal = JSON.parse(fs.readFileSync(journalPath, "utf-8")) as Journal;
   const outOfOrder = findOutOfOrderMigrations(journal.entries);
 
   if (outOfOrder.length > 0) {
     process.stderr.write(
       "Drizzle migration journal has out-of-order `when` values. " +
-        "Generate new migrations after syncing with main, and never insert a migration with a timestamp older than the previous entry.\n",
+        "Generate new migrations after syncing with the base branch, and never insert a migration with a timestamp older than the previous entry.\n",
     );
     for (const issue of outOfOrder) {
       process.stderr.write(
@@ -117,21 +194,48 @@ function main() {
     process.exit(1);
   }
 
-  const baseEntries = readBaseJournal(journalPath);
+  const duplicates = findDuplicateMigrationHashes(
+    journal.entries.map((entry) => ({
+      tag: entry.tag,
+      hash: createHash("sha256")
+        .update(
+          fs.readFileSync(path.join(migrationsDir, `${entry.tag}.sql`), "utf8"),
+        )
+        .digest("hex"),
+    })),
+  );
+
+  if (duplicates.length > 0) {
+    process.stderr.write(
+      "Drizzle migrations contain duplicate SQL SHA-256 hashes. " +
+        "Each migration file must have unique SQL bytes so set-based migration tracking never aliases two migrations.\n",
+    );
+    for (const dup of duplicates) {
+      process.stderr.write(
+        `- ${dup.duplicateTag} has identical SQL bytes to ${dup.firstTag} (${dup.hash.slice(0, 12)})\n`,
+      );
+    }
+    process.exit(1);
+  }
+
+  const baseRef = resolveMigrationBaseRef({
+    currentBranch: detectCurrentGitBranch(),
+  });
+  const baseEntries = readBaseJournal(journalPath, baseRef);
   const staleAgainstBase = baseEntries
     ? findMigrationsOlderThanBase({ entries: journal.entries, baseEntries })
     : [];
 
   if (staleAgainstBase.length > 0) {
     process.stderr.write(
-      "Drizzle migrations added on this branch are older than the newest migration on origin/main. " +
-        "A database that already applied that migration skips these ones without reporting anything. " +
-        "Rebase on main, then renumber and regenerate these migrations so their `when` values are newer.\n",
+      `Drizzle migrations added on this branch are older than the newest migration on ${baseRef}. ` +
+        "A database on that track that already applied the newer migration could skip older timestamps, or journal monotonicity breaks on merge. " +
+        `Rebase on ${baseRef}, then regenerate these migrations so their \`when\` values are newer.\n`,
     );
     for (const issue of staleAgainstBase) {
       process.stderr.write(
         `- ${issue.added.idx}:${issue.added.tag} (${issue.added.when}) must be newer than ` +
-          `origin/main ${issue.newestOnBase.idx}:${issue.newestOnBase.tag} (${issue.newestOnBase.when})\n`,
+          `${baseRef} ${issue.newestOnBase.idx}:${issue.newestOnBase.tag} (${issue.newestOnBase.when})\n`,
       );
     }
     process.exit(1);
@@ -139,8 +243,8 @@ function main() {
 
   process.stdout.write(
     baseEntries
-      ? "Drizzle migration journal ordering is valid, on this branch and against origin/main.\n"
-      : "Drizzle migration journal ordering is valid. origin/main was unavailable, so the cross-branch check was skipped.\n",
+      ? `Drizzle migration journal ordering is valid, on this branch and against ${baseRef}.\n`
+      : `Drizzle migration journal ordering is valid. ${baseRef} was unavailable, so the cross-branch check was skipped.\n`,
   );
 }
 

@@ -20,9 +20,26 @@ the staging table.
 
 ## Merge/rebase conflicts
 
-When git reports merge/rebase conflicts in Drizzle migration metadata or generated clients, follow `resolve-conflicts.md` instead of the normal migration flow.
+When git reports merge/rebase conflicts in Drizzle migration metadata or generated clients on a feature branch targeting `main`, follow `resolve-conflicts.md` instead of the normal migration flow.
 
 That subpage overrides the default working directory rule and runs its procedure from the repo root where needed.
+
+## Backporting migrations to `release/1.5+`
+
+Schema migrations are never backported to `release/1.4` or older lines. Starting with `release/1.5`, occasional expand-only, commutative migrations that already merged to `main` can be backported without breaking upgrades to `main`:
+
+1. Cherry-pick the `main` commit onto `backport/release-X.Y/pr-<N>` (`git cherry-pick -x <sha>`), and resolve any non-migration TypeScript conflicts first.
+2. Never keep `main`'s `meta/NNNN_snapshot.json` or `_journal.json` entry on the release branch. Instead, from `platform/`, run:
+   ```bash
+   pnpm --dir backend db:backport-migration
+   ```
+   This resets `migrations/` to the release branch's tip, runs `drizzle-kit generate` to create a valid branch-local snapshot chain and monotonic journal timestamp, copies `main`'s exact `.sql` bytes so the SHA-256 SQL hash matches `main`, and checks for zero schema drift.
+3. Verify cross-track upgrade convergence from `platform/`:
+   ```bash
+   python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/1.5
+   pnpm --dir backend check:migrations
+   pnpm --dir backend test:migration-upgrades
+   ```
 
 ## Common commands
 

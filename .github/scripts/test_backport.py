@@ -245,6 +245,36 @@ class BackportTests(unittest.TestCase):
         self.assertEqual(self.bot.pulls, [])
         self.assertIn("schema migrations", self.bot.comments[0]["body"])
 
+    def test_schema_changes_on_1_5_require_opt_in_label_and_delegate_to_agent(self):
+        self.git("push", "origin", "main:release/1.5")
+        self.bot.targets.add("release/1.5")
+        self.bot.labels.append({"name": "backport release/1.5"})
+        schema = self.repo / "platform/backend/src/database/migrations/0001_change.sql"
+        schema.parent.mkdir(parents=True)
+        schema.write_text("ALTER TABLE example ADD COLUMN value text;")
+        self.pr["merge_commit_sha"] = self.commit("fix: schema change")
+        self.git("push", "origin", "main")
+
+        # Without `backport-migrations`, release/1.5 blocks and explains the opt-in label.
+        self.pr["labels"] = [{"name": "backport release/1.4"}, {"name": "backport release/1.5"}]
+        self.bot.agent_enabled = True
+        self.bot.run(42)
+        self.assertEqual(self.bot.pulls, [])
+        self.assertEqual(self.bot.agent_requests, [])
+        bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
+        self.assertIn("exclude schema migrations", bodies["<!-- archestra-backport:42:release/1.4 -->"])
+        self.assertIn("backport-migrations", bodies["<!-- archestra-backport:42:release/1.5 -->"])
+
+        # With `backport-migrations`, release/1.4 stays blocked while release/1.5 hands off to the Backport Fixer agent.
+        self.pr["labels"].append({"name": "backport-migrations"})
+        self.bot.run(42)
+        self.assertEqual(self.bot.pulls, [])
+        self.assertEqual(len(self.bot.agent_requests), 1)
+        self.assertEqual(self.bot.agent_requests[0]["target"], "release/1.5")
+        bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
+        self.assertIn("exclude schema migrations", bodies["<!-- archestra-backport:42:release/1.4 -->"])
+        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.5 -->"])
+
     def test_unmerged_or_non_main_source_is_rejected(self):
         self.pr["merged"] = False
         with self.assertRaisesRegex(ValueError, "Only merged"):
@@ -268,11 +298,11 @@ class BackportTests(unittest.TestCase):
         self.assertIn("not enabled", self.bot.comments[0]["body"])
 
     def test_upcoming_line_says_the_label_is_picked_up_later(self):
-        self.git("push", "origin", "origin/release/1.4:refs/heads/release/1.5")
-        self.bot.run(42, "release/1.5")
+        self.git("push", "origin", "origin/release/1.4:refs/heads/release/1.6")
+        self.bot.run(42, "release/1.6")
         self.assertEqual(self.bot.pulls, [])
         body = self.bot.comments[0]["body"]
-        self.assertIn("once `platform-v1.5.0` is published", body)
+        self.assertIn("once `platform-v1.6.0` is published", body)
         self.assertNotIn("by hand if", body)
 
     def test_older_line_still_points_to_a_hand_made_backport(self):
@@ -373,6 +403,7 @@ assert.equal(allowed('pull_request', {headRepo:'contributor/fork'}), false);
 assert.equal(allowed('pull_request', {base:'release/1.3'}), false);
 assert.equal(allowed('pull_request', {label:'bug'}), false);
 assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false);
+assert.equal(allowed('pull_request', {label:'backport-migrations'}), true);
 """
         subprocess.run(["node", "-e", program, condition], check=True)
 

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
+  findDuplicateMigrationHashes,
   findMigrationsOlderThanBase,
   findOutOfOrderMigrations,
+  resolveMigrationBaseRef,
 } from "./check-drizzle-migration-journal";
 
 describe("findOutOfOrderMigrations", () => {
@@ -78,5 +80,57 @@ describe("findMigrationsOlderThanBase", () => {
         entries: [{ idx: 1, tag: "0001_first", when: 10 }],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("findDuplicateMigrationHashes", () => {
+  test("flags migrations with identical SQL hashes", () => {
+    expect(
+      findDuplicateMigrationHashes([
+        { tag: "0681_first", hash: "abc" },
+        { tag: "0682_other", hash: "def" },
+        { tag: "0683_dup", hash: "abc" },
+      ]),
+    ).toEqual([
+      { firstTag: "0681_first", duplicateTag: "0683_dup", hash: "abc" },
+    ]);
+  });
+});
+
+describe("resolveMigrationBaseRef", () => {
+  test("normalizes explicit env refs including merge_group refs/heads/ prefixes", () => {
+    expect(
+      resolveMigrationBaseRef({
+        env: { ARCHESTRA_MIGRATION_BASE_REF: "refs/heads/release/1.5" },
+      }),
+    ).toBe("origin/release/1.5");
+    expect(
+      resolveMigrationBaseRef({
+        env: { GITHUB_BASE_REF: "release/1.5" },
+      }),
+    ).toBe("origin/release/1.5");
+    expect(
+      resolveMigrationBaseRef({
+        env: { ARCHESTRA_MIGRATION_BASE_REF: "origin/main" },
+      }),
+    ).toBe("origin/main");
+  });
+
+  test("infers release base ref on release/X.Y and backport/release-X.Y/* branches", () => {
+    expect(
+      resolveMigrationBaseRef({ env: {}, currentBranch: "release/1.5" }),
+    ).toBe("origin/release/1.5");
+    expect(
+      resolveMigrationBaseRef({
+        env: {},
+        currentBranch: "backport/release-1.5/pr-12000",
+      }),
+    ).toBe("origin/release/1.5");
+    expect(
+      resolveMigrationBaseRef({
+        env: {},
+        currentBranch: "feat/some-feature",
+      }),
+    ).toBe("origin/main");
   });
 });

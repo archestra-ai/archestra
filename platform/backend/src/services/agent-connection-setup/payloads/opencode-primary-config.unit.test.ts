@@ -47,7 +47,7 @@ const PROXY: SetupScriptProxySection = {
       ],
     },
     {
-      provider: "vllm",
+      provider: "ollama",
       name: "Lab cluster",
       models: [
         {
@@ -104,10 +104,10 @@ test("maps primary providers and the user's own sign-ins to the client's provide
     openCodePrimaryConfig({ ...PROXY, passthroughVirtualKey: null }, "Acme")
       .routeHeaders,
   ).toEqual({});
-  // No OpenCode provider speaks vLLM's wire, so it cannot be shown without
-  // an Archestra-specific provider; the installer says so.
+  // Ollama has neither a client provider nor a managed Unified Model API
+  // provider, so it cannot be shown; the installer says so.
   expect(payload.unsupported).toEqual(["Lab cluster"]);
-  expect(JSON.stringify(payload)).not.toContain("archestra-vllm");
+  expect(JSON.stringify(payload)).not.toContain("archestra-ollama");
   expect(JSON.stringify(payload)).not.toContain("model-router");
   expect(payload.appName).toBe("Acme");
 });
@@ -167,7 +167,7 @@ test("the runtime catalog addresses the installation's agent on ordinary proxy r
   });
 });
 
-test("managed Azure deployments and Copilot models use the model router without enabling native passthrough", () => {
+test("managed Azure deployments, Copilot and vLLM models use the model router without enabling native passthrough", () => {
   const primaryProviders: SetupScriptProxySection["primaryProviders"] = [
     {
       provider: "azure",
@@ -186,6 +186,20 @@ test("managed Azure deployments and Copilot models use the model router without 
       name: "My subscription",
       models: [{ id: "gpt-codex", name: "Codex", context: null, output: null }],
     },
+    {
+      provider: "vllm",
+      name: "Lab cluster",
+      models: [
+        {
+          id: "qwen4-35b-a3b",
+          name: "qwen4-35b-a3b",
+          context: 65536,
+          output: null,
+          inputModalities: ["text", "image"],
+          reasoningEfforts: ["low", "medium", "high"],
+        },
+      ],
+    },
   ];
   const payload = openCodePrimaryConfig(
     { ...PROXY, primaryProviders, passthroughProviders: [] },
@@ -196,10 +210,12 @@ test("managed Azure deployments and Copilot models use the model router without 
     routes: {
       "archestra-azure": "https://proxy.example/v1/unified-model",
       "archestra-github-copilot": "https://proxy.example/v1/unified-model",
+      "archestra-vllm": "https://proxy.example/v1/unified-model",
     },
     managed: {
       "archestra-azure": ["custom/deployment"],
       "archestra-github-copilot": ["gpt-codex"],
+      "archestra-vllm": ["qwen4-35b-a3b"],
     },
     passthrough: [],
     modelRouter: {
@@ -212,6 +228,11 @@ test("managed Azure deployments and Copilot models use the model router without 
         provider: "github-copilot",
         name: "GitHub Copilot",
         models: primaryProviders[1].models,
+      },
+      "archestra-vllm": {
+        provider: "vllm",
+        name: "OpenAI-compatible",
+        models: primaryProviders[2].models,
       },
     },
   });
@@ -228,6 +249,7 @@ test("managed Azure deployments and Copilot models use the model router without 
       "archestra-azure": "https://deployment.example/v1/unified-model/agent-1",
       "archestra-github-copilot":
         "https://deployment.example/v1/unified-model/agent-1",
+      "archestra-vllm": "https://deployment.example/v1/unified-model/agent-1",
     },
   });
 });

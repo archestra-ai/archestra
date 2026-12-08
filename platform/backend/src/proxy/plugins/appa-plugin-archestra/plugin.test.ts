@@ -11732,6 +11732,93 @@ describe("AppaPluginArchestra", () => {
     });
   }
 
+  // The host declares a delegation's return only where the agent's choice is
+  // on the call (a return_schema) or the root decides at the answer (one that
+  // runs in the foreground). Anything else is left to the agent's own
+  // declaration, so the delegation is held for it, never narrowed silently.
+  test.for([
+    { agent: "agent__helper", from: "root", declares: { kind: "deferred" } },
+    {
+      agent: "agent__helper",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__worker", from: "root", declares: undefined },
+    {
+      agent: "agent__worker",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__helper", from: "subagent", declares: undefined },
+    { agent: "agent__worker", from: "subagent", declares: undefined },
+  ] as const)(
+    "declares the return of $agent from the $from: $declares.kind",
+    async (
+      { agent, from, schema, declares },
+      { makeOrganization, makeAgent },
+    ) => {
+      const organization = await makeOrganization();
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Helper",
+        agentType: "agent",
+      });
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Worker",
+        agentType: "agent",
+        runtime: {
+          image: "test:local",
+          command: null,
+          inferenceProtocol: "openai_responses",
+          backend: "kubernetes",
+          steerMode: "pipe",
+          privileged: false,
+          environment: null,
+          credentials: null,
+          ttlHours: 24,
+          idleTimeoutMinutes: 5,
+        },
+      });
+      const context = requestContext({
+        sessionId: from === "root" ? "delegating" : "delegating:child",
+        ...(from === "subagent" ? { parentId: "delegating" } : {}),
+        organizationId: organization.id,
+      });
+      trustedOf(context).request.tools = stubRequestTools();
+      const evaluate = vi
+        .spyOn(appaService, "evaluateToolCalls")
+        .mockResolvedValue([{ kind: "allow" }]);
+      const plugin = new AppaPluginArchestra([new AppaChatAdapter()]);
+      const call = {
+        id: "delegation",
+        name: agent,
+        arguments: {
+          prompt: "Prepare a report",
+          ...(schema ? { return_schema: { type: "object" } } : {}),
+        },
+      };
+      try {
+        await plugin.onSessionInit(context);
+        await plugin.onToolCalls({ ...context, toolCalls: [call] });
+        const options = evaluate.mock.calls[0]?.[2];
+        expect(options?.spawnCallIds?.has("delegation")).toBe(true);
+        expect(options?.declareSpawnReturn?.(call)).toEqual(declares);
+      } finally {
+        evaluate.mockRestore();
+        await plugin.onCleanup(context);
+      }
+    },
+  );
+
   test("evaluates a child request under its minted id as a parent branch", async ({
     makeOrganization,
   }) => {

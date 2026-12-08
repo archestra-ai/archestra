@@ -549,7 +549,8 @@ class ProjectService {
   /**
    * Whether the caller may manage the project (owner or project admin) — the
    * gate {@link setInstructions} applies, for callers that write the
-   * instructions file through another path (the agent file tools).
+   * instructions file through another path (the agent file tools). A project
+   * managed as code throws the lock's refusal rather than answering false.
    */
   async canManage(params: {
     id: string;

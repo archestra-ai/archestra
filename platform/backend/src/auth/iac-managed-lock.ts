@@ -127,21 +127,24 @@ const IAC_MANAGED_LOCKED_CODE = "iac_managed_locked";
 
 /**
  * Refuse an interactive caller changing any of `ids` that carries the label:
- * an update, delete, restore, or a change to something the object owns
- * (its tools, subagents, skills, grants...).
+ * an update, delete, or a change to something the object owns (its tools,
+ * members, keys, grants...). `refusedBecause` words the refusal when `ids`
+ * are not the objects the caller named (a primary key a promotion demotes).
  */
 export async function assertNotManaged(params: {
   organizationId: string;
   kind: LockableKind;
   ids: readonly string[];
+  refusedBecause?: (label: string) => string;
 }): Promise<void> {
   if (params.ids.length === 0) return;
   const label = await labelForInteractiveCaller(params.organizationId);
   if (!label) return;
   const managed = await findManaged({ ...params, label });
-  if (managed.length > 0) {
-    throw await lockedError({ kind: params.kind, label, managed });
-  }
+  if (managed.length === 0) return;
+  throw params.refusedBecause
+    ? refusal(params.refusedBecause(formatLabel(label)))
+    : await lockedError({ kind: params.kind, label, managed });
 }
 
 /**
@@ -172,7 +175,7 @@ export async function assertLabelsWritable(params: {
   }
   if (hasIacManagedLabel(params.nextLabels, label)) {
     throw refusal(
-      `Only a service account can add the label ${formatLabel(label)}: it marks what is managed as code.`,
+      `Only a service account can add the label ${formatLabel(label)}, which marks what is managed as code.`,
     );
   }
 }

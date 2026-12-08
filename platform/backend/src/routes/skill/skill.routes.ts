@@ -1072,6 +1072,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         organizationId,
       });
+      await assertNotManaged({ organizationId, kind: "skill", ids: [id] });
       await assertLabelsWritable({
         organizationId,
         kind: "skill",
@@ -1597,6 +1598,11 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // before revealing its sourceType via a 400, matching the update/delete
       // routes and the authorizeSkillModify contract (no scope leak).
       await authorizeSkillModify({ skill, userId: user.id, organizationId });
+      await assertNotManaged({
+        organizationId,
+        kind: "skill",
+        ids: [skill.id],
+      });
 
       if (skill.sourceType !== "built_in") {
         throw new ApiError(400, "Only built-in skills can be reset to default");
@@ -1708,6 +1714,11 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Scope-visibility first (404), before revealing sync state via a 400 —
       // matching the reset route and the authorizeSkillModify contract.
       await authorizeSkillModify({ skill, userId: user.id, organizationId });
+      await assertNotManaged({
+        organizationId,
+        kind: "skill",
+        ids: [skill.id],
+      });
 
       if (
         skill.githubSyncInterval === null &&

@@ -1,3 +1,4 @@
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { randomUUID } from "node:crypto";
 import {
   CreatedByNullableSchema,
@@ -14,7 +15,6 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
   assertLabelsWritable,
   assertNotManaged,

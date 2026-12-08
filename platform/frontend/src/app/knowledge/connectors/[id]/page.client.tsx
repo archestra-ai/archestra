@@ -711,7 +711,11 @@ function ConnectorDetail({ connectorId }: { connectorId: string }) {
             noun={rosterNoun}
           />
         ) : currentTab === "users" && isAutoSync ? (
-          <ConnectorMembersTable connectorId={connectorId} noun={rosterNoun} />
+          <ConnectorMembersTable
+            connectorId={connectorId}
+            noun={rosterNoun}
+            lockedReason={lockedReason}
+          />
         ) : currentTab === "groups" && isAutoSync ? (
           <ConnectorUserGroupsTable
             connectorId={connectorId}

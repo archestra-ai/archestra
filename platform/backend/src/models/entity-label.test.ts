@@ -289,6 +289,7 @@ describe("createEntityLabelModel config", () => {
     });
 
     expect(Object.keys(model).sort()).toEqual([
+      "findOwnersWithLabel",
       "getAllKeys",
       "getAllValues",
       "getIdsMatchingLabels",

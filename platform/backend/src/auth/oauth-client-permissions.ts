@@ -1,9 +1,9 @@
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
   hasScopedPermission,
   type ResourcePermissionAction,
   type ScopedPermission,
 } from "@archestra/shared";
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";

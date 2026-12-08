@@ -81,8 +81,6 @@ export async function authorizeSkillModify(params: {
       action: params.action,
     });
   }
-
-  await assertNotManaged({ organizationId, kind: "skill", ids: [skill.id] });
 }
 
 /**
@@ -100,6 +98,11 @@ export async function deleteSkill(params: {
     userId: params.userId,
     organizationId: params.organizationId,
     action: "delete",
+  });
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "skill",
+    ids: [skill.id],
   });
   const success = await SkillModel.delete(params.id);
   if (!success) {

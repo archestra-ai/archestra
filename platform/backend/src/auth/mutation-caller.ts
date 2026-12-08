@@ -50,6 +50,15 @@ class MutationCallerScope {
     return this.storage.run({ caller }, fn);
   }
 
+  /**
+   * Run writes a permitted change makes to other objects (an environment's
+   * dependents moving when it is deleted) as internal work: the lock is
+   * decided once, on the object the caller asked to change.
+   */
+  asSideEffect<T>(fn: () => T): T {
+    return this.storage.exit(fn);
+  }
+
   /** The current write's caller, or null for internal work. */
   current(): MutationCaller | null {
     return this.storage.getStore()?.caller ?? null;

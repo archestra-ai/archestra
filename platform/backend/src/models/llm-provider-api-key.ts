@@ -64,8 +64,7 @@ import ResourcePermissionSubjectModel, {
 } from "./resource-permission-subject";
 
 class LlmProviderApiKeyModel {
-  /** Shared primary candidates; credential eligibility is checked by the service. */
-  /** The primary key a promotion in this partition would demote, if any. */
+  /** The primary keys a promotion in this partition would demote. */
   static async findPrimaryIds(partition: {
     organizationId: string;
     provider: SupportedProvider;
@@ -95,6 +94,7 @@ class LlmProviderApiKeyModel {
     return rows.map((row) => row.id);
   }
 
+  /** Shared primary candidates; credential eligibility is checked by the service. */
   static async findSharedPrimaryKeys(organizationId: string) {
     const rows = await db
       .select({ id: schema.llmProviderApiKeysTable.id })

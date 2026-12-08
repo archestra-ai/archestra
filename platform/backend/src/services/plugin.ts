@@ -1,6 +1,6 @@
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
-// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
   assertLabelsWritable,
   assertNotManaged,

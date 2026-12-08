@@ -126,6 +126,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
+import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 // SPDX-SnippetEnd
 import {
   createMcpOAuthFetch,
@@ -165,7 +166,7 @@ import type {
   SelectSecret,
   ToolOwner,
 } from "@/types";
-import { agentOwner } from "@/types";
+import { ApiError, agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
@@ -439,7 +440,10 @@ export type TokenAuthContext = {
  * calls have a user but no gateway token.
  */
 type AuthErrorIdentity = Partial<
-  Pick<TokenAuthContext, "userId" | "serviceAccountId" | "teamId">
+  Pick<
+    TokenAuthContext,
+    "userId" | "serviceAccountId" | "teamId" | "organizationId"
+  >
 >;
 
 /**
@@ -4408,8 +4412,9 @@ class McpClient {
 
   /**
    * The error for an install whose stored credential the upstream server
-   * refused. Only the owner can re-authenticate a personal install, so any
-   * other caller is told to ask for it instead of getting a link.
+   * refused. The re-authentication link goes only to a caller the
+   * re-authentication route accepts; any other caller is told to ask the
+   * connection's owner or an admin.
    */
   private async buildInstallCredentialFailedError(params: {
     catalogDisplayName: string;
@@ -4421,11 +4426,7 @@ class McpClient {
   > {
     const { catalogDisplayName, catalogId, mcpServerId, tokenAuth } = params;
     const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
-    if (
-      server?.ownerId &&
-      !server.teamId &&
-      tokenAuth?.userId !== server.ownerId
-    ) {
+    if (server && !(await callerCanReauthenticate(server, tokenAuth))) {
       return this.buildAssignedCredentialUnavailableMessage(
         catalogDisplayName,
         catalogId,
@@ -4461,9 +4462,13 @@ class McpClient {
       catalogDisplayName: catalogItem.name,
       catalogId: catalogItem.id,
       mcpServerId,
-      tokenAuth: {
-        userId: (caller.kind === "caller" && caller.userId) || undefined,
-      },
+      tokenAuth:
+        caller.kind === "caller"
+          ? {
+              userId: caller.userId ?? undefined,
+              organizationId: caller.organizationId ?? undefined,
+            }
+          : undefined,
     });
     return {
       content: [{ type: "text", text: authError.message }],
@@ -6930,6 +6935,39 @@ function withoutReservedPlatformMeta<
       structuredContent: stripReservedPlatformMeta(result.structuredContent),
     }),
   };
+}
+
+/**
+ * Whether the caller may re-authenticate the install, by the rule the
+ * re-authentication route applies. Without a user in an organization (a
+ * service account or a team token), the check stays as it was: an install
+ * with an owner and no team is limited to its owner.
+ */
+async function callerCanReauthenticate(
+  server: Parameters<typeof assertScopedLifecycleAuthorization>[0]["mcpServer"],
+  identity: AuthErrorIdentity | undefined,
+): Promise<boolean> {
+  const { userId, organizationId } = identity ?? {};
+  if (!userId || !organizationId) {
+    return !server.ownerId || !!server.teamId || userId === server.ownerId;
+  }
+  try {
+    await assertScopedLifecycleAuthorization({
+      mcpServer: server,
+      userId,
+      organizationId,
+      action: "re-authenticate",
+    });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.statusCode === 403 || error.statusCode === 404)
+    ) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Whether a thrown upstream error means the server refused the credential. */

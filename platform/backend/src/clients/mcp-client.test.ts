@@ -51,7 +51,14 @@ import { spiffeIdForAgent } from "@/services/identity-providers/enterprise-manag
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
-import { beforeEach, describe, expect, mustExist, test } from "@/test";
+import {
+  beforeEach,
+  describe,
+  expect,
+  mustExist,
+  type TestFixtures,
+  test,
+} from "@/test";
 import { agentOwner, appOwner } from "@/types";
 import mcpClient, {
   // SPDX-SnippetBegin
@@ -8278,6 +8285,149 @@ describe("McpClient", () => {
             name: "show_board",
           }),
         ).rejects.toThrow("Tool call timeout");
+      });
+
+      describe("offers the link only to a caller who may re-authenticate", () => {
+        type Role = "admin" | "editor" | "member";
+        const setUp = async (
+          {
+            makeUser,
+            makeOrganization,
+            makeMember,
+            makeTeam,
+            makeTeamMember,
+          }: Pick<
+            TestFixtures,
+            | "makeUser"
+            | "makeOrganization"
+            | "makeMember"
+            | "makeTeam"
+            | "makeTeamMember"
+          >,
+          params: {
+            scope: "personal" | "team" | "org";
+            ownerRole: Role;
+            callerRole: Role;
+            callerInTeam?: boolean;
+            callerIsOwner?: boolean;
+          },
+        ) => {
+          const org = await makeOrganization();
+          const owner = await makeUser();
+          await makeMember(owner.id, org.id, { role: params.ownerRole });
+          const caller = params.callerIsOwner ? owner : await makeUser();
+          if (!params.callerIsOwner) {
+            await makeMember(caller.id, org.id, { role: params.callerRole });
+          }
+          const team =
+            params.scope === "team" ? await makeTeam(org.id, owner.id) : null;
+          if (team && params.callerInTeam) {
+            await makeTeamMember(team.id, caller.id);
+          }
+          const catalog = await InternalMcpCatalogModel.create({
+            name: "board-app-server",
+            serverType: "remote",
+            serverUrl: "https://board.example.com/mcp/",
+          });
+          const server = await McpServerModel.create({
+            name: "board-app-server",
+            catalogId: catalog.id,
+            serverType: "remote",
+            ownerId: owner.id,
+            scope: params.scope,
+            teamId: team?.id,
+          });
+          return { caller, organizationId: org.id, mcpServerId: server.id };
+        };
+
+        beforeEach(() => {
+          mockConnect.mockResolvedValue(undefined);
+          mockClose.mockResolvedValue(undefined);
+        });
+
+        test.for([
+          {
+            name: "another admin, for the organization's connection",
+            setup: { scope: "org", ownerRole: "admin", callerRole: "admin" },
+            expected: "auth_expired",
+          },
+          {
+            name: "its owner who is no longer an admin, for the organization's connection",
+            setup: {
+              scope: "org",
+              ownerRole: "member",
+              callerRole: "member",
+              callerIsOwner: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "a team member who may update connections, for the team's connection",
+            setup: {
+              scope: "team",
+              ownerRole: "admin",
+              callerRole: "editor",
+              callerInTeam: true,
+            },
+            expected: "auth_expired",
+          },
+          {
+            name: "a team member who may not update connections, for the team's connection",
+            setup: {
+              scope: "team",
+              ownerRole: "admin",
+              callerRole: "member",
+              callerInTeam: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "an admin, for another user's personal connection",
+            setup: {
+              scope: "personal",
+              ownerRole: "member",
+              callerRole: "admin",
+            },
+            expected: "assigned_credential_unavailable",
+          },
+        ] as const)(
+          "$name: $expected",
+          async (
+            { setup, expected },
+            {
+              makeUser,
+              makeOrganization,
+              makeMember,
+              makeTeam,
+              makeTeamMember,
+            },
+          ) => {
+            const { caller, organizationId, mcpServerId } = await setUp(
+              {
+                makeUser,
+                makeOrganization,
+                makeMember,
+                makeTeam,
+                makeTeamMember,
+              },
+              setup,
+            );
+            const { UnauthorizedError } =
+              await import("@modelcontextprotocol/sdk/client/auth.js");
+            mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
+
+            const result = await mcpClient.callToolForServer({
+              caller: { kind: "caller", userId: caller.id, organizationId },
+              mcpServerId,
+              name: "show_board",
+            });
+
+            expect(result).toMatchObject({
+              isError: true,
+              _meta: { archestraError: { type: expected } },
+            });
+          },
+        );
       });
 
       test.for([

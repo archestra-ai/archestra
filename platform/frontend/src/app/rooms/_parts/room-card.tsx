@@ -74,11 +74,6 @@ export function RoomCard({
           ) : null}
         </CardTitle>
         {room.topic ? <CardDescription>{room.topic}</CardDescription> : null}
-        {room.createdByName ? (
-          <div className="text-xs text-muted-foreground">
-            Made by {room.createdByName}
-          </div>
-        ) : null}
       </CardHeader>
       <CardContent className="mt-auto space-y-3">
         <div className="space-y-1.5">

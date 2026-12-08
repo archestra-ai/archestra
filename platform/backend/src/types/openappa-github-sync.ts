@@ -157,6 +157,12 @@ export const AppaGithubAppGrantsSchema = z.object({
   url: z.string().nullable(),
   settingsUrl: z.string(),
   installationUrl: z.string().nullable(),
+  /**
+   * False when the App's installation does not include the policy
+   * repository: GitHub then refuses every permission, and the fix is adding
+   * the repository to the installation, not granting more.
+   */
+  repositoryAccess: z.boolean(),
   permissions: z.array(
     z.object({
       name: z.enum(["contents", "pull_requests", "checks", "workflows"]),

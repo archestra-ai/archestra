@@ -115,9 +115,11 @@ import {
 } from "./network-policy";
 import { resolvePlatformServiceDestination } from "./platform-service";
 import {
+  AGENT_SANDBOX_POD_SUCCEEDED_REASON,
   agentRuntimePodTier,
   classifyAgentRuntimePodFailure,
   describeAgentRuntimePodFailure,
+  describeAgentRuntimePodStop,
 } from "./pod-failure";
 import { agentRuntimeClassDetector } from "./runtime-class";
 import { agentSandboxApi } from "./sandbox-api";
@@ -1507,9 +1509,18 @@ class AgentRuntimeManager {
           params.session.runtimeScope,
           condition,
         );
+        // A pod that exited 0 under a turn with no result was stopped from
+        // outside (node shutdown, Spot preemption), not finished.
+        const stopped =
+          !podFailure &&
+          !expired &&
+          finished?.reason === AGENT_SANDBOX_POD_SUCCEEDED_REASON
+            ? describeAgentRuntimePodStop(pod, params.session.runtimeScope)
+            : null;
         if (finished || expired || podFailure) {
           const reason =
             podFailure ??
+            stopped?.reason ??
             condition?.message ??
             condition?.reason ??
             "The Agent Runtime run exited without completing";
@@ -1528,7 +1539,7 @@ class AgentRuntimeManager {
               ? classifyAgentRuntimePodFailure(pod)
               : expired
                 ? "run.deadline_exceeded"
-                : "pod.failed",
+                : (stopped?.code ?? "pod.failed"),
           );
           if (killed && running) {
             return {

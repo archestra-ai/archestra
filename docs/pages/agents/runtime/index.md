@@ -205,7 +205,7 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | `pod.workspace_full` | No | The agent filled its workspace volume. Ask an administrator for a larger volume. |
 | `pod.image_pull` | No | The image could not be pulled. |
 | `pod.failed` | No | The pod failed for another reason. |
-| `turn.interrupted` | Yes | The pod was replaced while the agent worked. The turn is not repeated. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
+| `turn.interrupted` | Yes | The pod was replaced, or stopped from outside the run (for example, its node shut down), while the agent worked. The turn is not repeated. With [auto-continue](/docs/agents/runtime/setup#spot-nodes-and-node-loss) on, a new turn continues the run. |
 | `turn.recording_failed` | Yes | The terminal recording stopped, so the turn stopped. |
 | `turn.process_exited` | No | The agent exited before it reported a result. |
 | `turn.exit_status` | No | The agent exited with an error and gave no reason. |

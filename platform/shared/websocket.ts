@@ -375,6 +375,17 @@ export type McpExecStartedMessage = {
   };
 };
 
+/**
+ * The shell is waiting for the server's pod to wake from idle hibernation.
+ * Followed by `mcp_exec_started` once the pod is ready, or `mcp_exec_error`.
+ */
+export type McpExecWakingMessage = {
+  type: "mcp_exec_waking";
+  payload: {
+    serverId: string;
+  };
+};
+
 export type McpExecOutputMessage = {
   type: "mcp_exec_output";
   payload: {
@@ -662,6 +673,7 @@ export type ServerWebSocketMessage =
   | McpLogsErrorMessage
   | McpLogsEndedMessage
   | McpExecStartedMessage
+  | McpExecWakingMessage
   | McpExecOutputMessage
   | McpExecErrorMessage
   | McpExecClosedMessage

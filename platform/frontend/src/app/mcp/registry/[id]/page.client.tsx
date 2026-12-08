@@ -136,6 +136,7 @@ import { McpServerIssueNotice } from "../_parts/mcp-server-issue-notice";
 import { McpServerToolsSection } from "../_parts/mcp-server-tools-section";
 import { mcpServerVariant, runsInEnvironment } from "../_parts/mcp-server-type";
 import { McpServerPagedUsageTab } from "../_parts/mcp-server-usage-tab";
+import { PlaywrightEnvironmentBrowsersSection } from "../_parts/playwright-environment-browsers-section";
 import { PlaywrightSavedLoginsTab } from "../_parts/playwright-saved-logins-tab";
 import {
   SERVER_RULES_LABEL,
@@ -472,9 +473,11 @@ function CatalogItemDetails({
   const spec = useMcpServerSpec({
     item,
     appName,
-    environmentName: runsInEnvironment(item.serverType)
-      ? (environmentLabel ?? defaultEnvironment.name)
-      : null,
+    // Playwright runs one browser in every environment, listed further down.
+    environmentName:
+      runsInEnvironment(item.serverType) && !isPlaywright
+        ? (environmentLabel ?? defaultEnvironment.name)
+        : null,
   });
 
   const tabHref = (tab: DetailTab) =>
@@ -872,8 +875,10 @@ function CatalogItemDetails({
                   onDirtyChange={setPermissionsDirty}
                 />
               )}
-              {/* Playwright has no installations or access to manage, so its
-                  tools fill the page instead. */}
+              {/* Playwright has no installations or access to manage: the
+                  browser of each environment and its tools fill the page
+                  instead. */}
+              {isPlaywright && <PlaywrightEnvironmentBrowsersSection />}
               {isPlaywright && <McpServerToolsSection catalogId={item.id} />}
             </SettingsSectionGroup>
           </div>

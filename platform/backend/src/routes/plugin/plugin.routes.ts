@@ -14,6 +14,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { isGlobalAdmin } from "@/auth/utils";
 import type { GitAccess } from "@/git-hosts/git-access";
@@ -652,6 +653,11 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
         pluginId: params.id,
         action: "update",
       });
+      await assertNotManaged({
+        organizationId,
+        kind: "plugin",
+        ids: [params.id],
+      });
       const internal = await PluginModel.findByIdForSync(params.id);
       if (
         !internal ||
@@ -709,6 +715,11 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         pluginId: params.id,
         action: "update",
+      });
+      await assertNotManaged({
+        organizationId,
+        kind: "plugin",
+        ids: [params.id],
       });
       const existing = await PluginModel.findById({
         id: params.id,

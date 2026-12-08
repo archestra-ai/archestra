@@ -17,6 +17,7 @@ import {
   OAuthClientScopeSchema,
 } from "@archestra/shared/oauth";
 import { z } from "zod";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
 import {
   LlmProviderApiKeyModel,
@@ -386,6 +387,12 @@ export async function updateOauthClient(params: {
     resource: "oauthClient",
     id: params.id,
     action: "update",
+  });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "oauthClient",
+    currentIds: [params.id],
+    nextLabels: body.labels,
   });
 
   const existing = await ManagedOauthClientModel.findById({

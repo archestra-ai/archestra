@@ -28,6 +28,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
@@ -344,6 +345,14 @@ class InternalMcpCatalogModel {
     },
   ): Promise<InternalMcpCatalog> {
     const { labels, teams, ...dbValues } = catalogItem;
+    if (context?.organizationId) {
+      await assertLabelsWritable({
+        organizationId: context.organizationId,
+        kind: "mcpCatalog",
+        currentIds: [],
+        nextLabels: labels,
+      });
+    }
 
     // Multitenant catalogs own one shared K8s deployment; freeze its name at
     // creation (needs the id up front — supplying one is equivalent to the

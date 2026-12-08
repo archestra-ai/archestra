@@ -12,6 +12,10 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import config from "@/config";
 import { extractText } from "@/knowledge-base/file-upload/extract";
 import {
@@ -259,6 +263,12 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // SPDX-SnippetEnd
       }
 
+      await assertLabelsWritable({
+        organizationId,
+        kind: "knowledgeFile",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
       let file: Awaited<ReturnType<typeof KbFileModel.create>>;
       try {
         file = await KbFileModel.create({
@@ -654,6 +664,17 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // `labels` lives in its own junction table, so it must not reach the
       // column update below.
       const { labels: bodyLabels, ...columns } = body;
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeFile",
+        ids: [params.fileId],
+      });
+      await assertLabelsWritable({
+        organizationId,
+        kind: "knowledgeFile",
+        currentIds: [params.fileId],
+        nextLabels: bodyLabels,
+      });
 
       let file: Awaited<ReturnType<typeof KbFileModel.update>>;
       try {
@@ -734,6 +755,12 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ).map((file) => [file.id, file]),
           ),
         describe: (file) => file.filename,
+        authorize: (_file, id) =>
+          assertNotManaged({
+            organizationId,
+            kind: "knowledgeFile",
+            ids: [id],
+          }),
         applyEach: async (_file, id) => {
           const deleted = await KbFileModel.delete({ id, organizationId });
           if (!deleted) throw new ApiError(404, "File not found");
@@ -767,6 +794,11 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params, organizationId }) => {
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeFile",
+        ids: [params.fileId],
+      });
       const deleted = await KbFileModel.delete({
         id: params.fileId,
         organizationId,

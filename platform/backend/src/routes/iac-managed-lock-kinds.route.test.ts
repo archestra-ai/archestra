@@ -1,0 +1,250 @@
+import { vi } from "vitest";
+import { auth as betterAuth } from "@/auth/better-auth";
+import { authPlugin } from "@/auth/fastify-plugin";
+import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import { createFastifyInstance } from "@/fastify-instance";
+import {
+  AppEntityLabelModel,
+  EnvironmentLabelModel,
+  LimitLabelModel,
+  ServiceAccountLabelModel,
+  SkillLabelModel,
+  TeamEntityLabelModel,
+  VirtualApiKeyLabelModel,
+} from "@/models/entity-labels";
+import EnvironmentModel from "@/models/environment";
+import LimitModel from "@/models/limit";
+import OrganizationModel from "@/models/organization";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import appRoutes from "./app/app.routes";
+import environmentRoutes from "./environment";
+import limitsRoutes from "./limits";
+import serviceAccountRoutes from "./service-account";
+import skillRoutes from "./skill/skill.routes";
+import teamRoutes from "./team";
+import virtualApiKeysRoutes from "./virtual-api-key/virtual-api-key.routes";
+
+vi.mock("@/observability");
+
+const LOCK = { key: "managed-by", value: "terraform" };
+
+type Method = "POST" | "PUT" | "PATCH" | "DELETE";
+
+/**
+ * The lock across object kinds, beyond agents (iac-managed-lock.route.test.ts).
+ * Every request runs twice against the same object: refused while it carries
+ * the label, accepted once the label is gone, so the refusal is the lock's.
+ */
+describe("IaC-managed label lock across kinds", () => {
+  let app: FastifyInstanceWithZod;
+  let organizationId: string;
+  let adminUserId: string;
+
+  const asSession = (method: Method, url: string, payload?: object) =>
+    app.inject({ method, url, ...(payload ? { payload } : {}) });
+
+  const expectLocked = (response: { statusCode: number; body: string }) => {
+    expect(response.statusCode, response.body).toBe(409);
+    expect(JSON.parse(response.body).error).toMatchObject({
+      internal_code: "iac_managed_locked",
+    });
+  };
+
+  /** Refused with the label, then accepted on the same object without it. */
+  const expectLockedThenAllowed = async (params: {
+    labels: { syncLabels: (id: string, labels: (typeof LOCK)[]) => unknown };
+    id: string;
+    request: () => ReturnType<typeof asSession>;
+  }) => {
+    // Internal work has no caller, so the label goes on as it would from code.
+    await params.labels.syncLabels(params.id, [LOCK]);
+    expectLocked(await params.request());
+    await params.labels.syncLabels(params.id, []);
+    const allowed = await params.request();
+    expect(allowed.statusCode, allowed.body).toBeLessThan(300);
+  };
+
+  beforeEach(
+    async ({ makeAdmin, makeMember, makeOrganization, makeSession }) => {
+      const organization = await makeOrganization();
+      organizationId = organization.id;
+      await OrganizationModel.patch(organizationId, { iacManagedLabel: LOCK });
+      const admin = await makeAdmin();
+      adminUserId = admin.id;
+      await makeMember(admin.id, organizationId, { role: "admin" });
+      const session = await makeSession(admin.id, {
+        activeOrganizationId: organizationId,
+      });
+      vi.spyOn(betterAuth.api, "getSession").mockResolvedValue({
+        response: { user: admin, session },
+        headers: new Headers(),
+      } as never);
+
+      app = createFastifyInstance();
+      await app.register(authPlugin);
+      for (const routes of [
+        appRoutes,
+        environmentRoutes,
+        limitsRoutes,
+        serviceAccountRoutes,
+        skillRoutes,
+        teamRoutes,
+        virtualApiKeysRoutes,
+      ]) {
+        await app.register(routes);
+      }
+    },
+  );
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await app.close();
+  });
+
+  test("a skill: its delete, one at a time and in bulk", async ({
+    makeSkill,
+  }) => {
+    const skill = await makeSkill(organizationId, { authorId: adminUserId });
+    await SkillLabelModel.syncLabels(skill.id, [LOCK]);
+    const bulk = await asSession("POST", "/api/skills/bulk-delete", {
+      skillIds: [skill.id],
+    });
+    expect(bulk.statusCode, bulk.body).toBe(200);
+    expect(bulk.json().failed).toEqual([
+      expect.objectContaining({
+        id: skill.id,
+        error: expect.stringContaining("managed as code"),
+      }),
+    ]);
+
+    await expectLockedThenAllowed({
+      labels: SkillLabelModel,
+      id: skill.id,
+      request: () => asSession("DELETE", `/api/skills/${skill.id}`),
+    });
+  });
+
+  test("a team: its settings and its members", async ({
+    makeTeam,
+    makeUser,
+    makeMember,
+  }) => {
+    const team = await makeTeam(organizationId, adminUserId);
+    const member = await makeUser();
+    await makeMember(member.id, organizationId, { role: "member" });
+
+    await expectLockedThenAllowed({
+      labels: TeamEntityLabelModel,
+      id: team.id,
+      request: () =>
+        asSession("POST", `/api/teams/${team.id}/members`, {
+          userId: member.id,
+          role: "member",
+        }),
+    });
+    await expectLockedThenAllowed({
+      labels: TeamEntityLabelModel,
+      id: team.id,
+      request: () =>
+        asSession("PUT", `/api/teams/${team.id}`, { name: "Renamed" }),
+    });
+  });
+
+  test("a service account: its settings and its keys", async ({
+    makeServiceAccount,
+  }) => {
+    const account = await makeServiceAccount(organizationId);
+
+    await expectLockedThenAllowed({
+      labels: ServiceAccountLabelModel,
+      id: account.id,
+      request: () =>
+        asSession("POST", `/api/service-accounts/${account.id}/tokens`, {
+          name: "By hand",
+        }),
+    });
+    await expectLockedThenAllowed({
+      labels: ServiceAccountLabelModel,
+      id: account.id,
+      request: () =>
+        asSession("PATCH", `/api/service-accounts/${account.id}`, {
+          name: "Renamed",
+        }),
+    });
+  });
+
+  test("a virtual key", async ({ makeVirtualApiKey }) => {
+    const virtualKey = await makeVirtualApiKey(organizationId);
+
+    await expectLockedThenAllowed({
+      labels: VirtualApiKeyLabelModel,
+      id: virtualKey.id,
+      request: () =>
+        asSession("DELETE", `/api/llm-virtual-keys/${virtualKey.id}`),
+    });
+  });
+
+  test("a limit: its value is locked, resetting its usage is not", async () => {
+    const limit = await LimitModel.create({
+      entityType: "organization",
+      entityId: organizationId,
+      limitType: "token_cost",
+      limitValue: 100,
+    });
+    await LimitLabelModel.syncLabels(limit.id, [LOCK]);
+    const reset = await asSession("POST", `/api/limits/${limit.id}/reset`);
+    expect(reset.statusCode, reset.body).toBe(200);
+
+    await expectLockedThenAllowed({
+      labels: LimitLabelModel,
+      id: limit.id,
+      request: () =>
+        asSession("PATCH", `/api/limits/${limit.id}`, { limitValue: 50 }),
+    });
+  });
+
+  test("an environment", async () => {
+    const environment = await EnvironmentModel.create({
+      organizationId,
+      name: "staging",
+    });
+
+    await expectLockedThenAllowed({
+      labels: EnvironmentLabelModel,
+      id: environment.id,
+      request: () =>
+        asSession("PATCH", `/api/environments/${environment.id}`, {
+          description: "Hand edited",
+        }),
+    });
+  });
+
+  test("an app: its settings are locked, pinning it is not", async ({
+    makeApp,
+  }) => {
+    const created = await makeApp({ organizationId, authorId: adminUserId });
+    await AppEntityLabelModel.syncLabels(created.id, [LOCK]);
+    const pinned = await asSession("PUT", `/api/apps/${created.id}/pin`);
+    expect(pinned.statusCode, pinned.body).toBe(200);
+
+    await expectLockedThenAllowed({
+      labels: AppEntityLabelModel,
+      id: created.id,
+      request: () =>
+        asSession("PATCH", `/api/apps/${created.id}`, { name: "Renamed" }),
+    });
+  });
+
+  test("a person cannot put the label on an object", async ({ makeTeam }) => {
+    const team = await makeTeam(organizationId, adminUserId);
+    expectLocked(
+      await asSession("PUT", `/api/teams/${team.id}`, { labels: [LOCK] }),
+    );
+    expectLocked(
+      await asSession("POST", "/api/environments", {
+        name: "sneaky",
+        labels: [LOCK],
+      }),
+    );
+  });
+});

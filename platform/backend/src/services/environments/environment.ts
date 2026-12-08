@@ -5,6 +5,10 @@ import {
   type EnvironmentDeployKind,
   hasScopedPermission,
 } from "@archestra/shared";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
@@ -238,6 +242,12 @@ export async function createEnvironment(params: {
   data: CreateEnvironment;
 }): Promise<Environment> {
   const { organizationId, userId, data } = params;
+  await assertLabelsWritable({
+    organizationId,
+    kind: "environment",
+    currentIds: [],
+    nextLabels: data.labels,
+  });
   const existing = await EnvironmentModel.listForOrganization(organizationId);
   if (existing.some((e) => e.name === data.name)) {
     throw new ApiError(409, "An environment with this name already exists.");
@@ -268,6 +278,13 @@ export async function updateEnvironment(params: {
   data: UpdateEnvironment;
 }): Promise<Environment> {
   const { id, organizationId, data } = params;
+  await assertNotManaged({ organizationId, kind: "environment", ids: [id] });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "environment",
+    currentIds: [id],
+    nextLabels: data.labels,
+  });
 
   if (data.name !== undefined) {
     const existing = await EnvironmentModel.listForOrganization(organizationId);
@@ -468,6 +485,7 @@ export async function deleteEnvironment(params: {
   if (!environment) {
     throw new ApiError(404, "Environment not found");
   }
+  await assertNotManaged({ organizationId, kind: "environment", ids: [id] });
 
   const assignedCount = await EnvironmentModel.countAssignedCatalogItems(id);
   if (assignedCount > 0) {

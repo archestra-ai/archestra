@@ -21,7 +21,9 @@ export const useAcceptInvitation = vi.fn();
 export const useInvitationsList = vi.fn();
 export const useCancelInvitation = vi.fn();
 export const useCreateInvitation = vi.fn();
-export const useOrganization = vi.fn();
+// Defaults to "not loaded yet": many components read one setting from it
+// (the IaC-managed label) without the test caring about the organization.
+export const useOrganization = vi.fn(() => ({ data: undefined }));
 export const useOrganizationWithImages = vi.fn();
 export const useOrganizationDefaultModelSummary = vi.fn();
 export const useOrganizationOnboardingStatus = vi.fn();

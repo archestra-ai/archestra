@@ -268,16 +268,21 @@ describe("IaC-managed label lock", () => {
     ).toContain(LOCK.key);
   });
 
-  test("a managed agent the code deleted can be emptied from the trash by hand", async () => {
+  test("the trash is not locked: a person restores a deleted managed agent, which is locked again", async () => {
     expect((await setLock(LOCK)).statusCode).toBe(200);
     const agent = await createManagedAgent();
-    const destroyed = await asServiceAccount(
-      "DELETE",
-      `/api/agents/${agent.id}`,
-    );
-    expect(destroyed.statusCode, destroyed.body).toBe(200);
+    const destroy = () => asServiceAccount("DELETE", `/api/agents/${agent.id}`);
+    expect((await destroy()).statusCode).toBe(200);
 
-    expectLocked(await asSession("POST", `/api/agents/${agent.id}/restore`));
+    const restored = await asSession("POST", `/api/agents/${agent.id}/restore`);
+    expect(restored.statusCode, restored.body).toBe(200);
+    expectLocked(
+      await asSession("PUT", `/api/agents/${agent.id}`, {
+        name: "Hand edited",
+      }),
+    );
+
+    expect((await destroy()).statusCode).toBe(200);
     const purged = await asSession(
       "DELETE",
       `/api/agents/${agent.id}/permanent`,

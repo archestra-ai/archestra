@@ -106,6 +106,10 @@ import { useEnvironments } from "@/lib/environment.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import {
   useBulkDeleteLimits,
@@ -306,6 +310,7 @@ import {
 export default function LimitsPage() {
   const setActionButton = useSetCostsAction();
   const access = useTeamLimitAccess();
+  const iacManagedLabel = useIacManagedLabel();
   const {
     data: limits = [],
     isPending,
@@ -967,6 +972,15 @@ export default function LimitsPage() {
           const lockedState = locked
             ? { disabled: true, disabledTooltip: ORG_SET_LIMIT_HINT }
             : {};
+          // A limit managed as code: its value and its existence are the
+          // code's, while resetting its usage stays open.
+          const iacLockedReason = iacManagedLockReason(
+            limit.labels,
+            iacManagedLabel,
+          );
+          const configState = iacLockedReason
+            ? { disabled: true, disabledTooltip: iacLockedReason }
+            : lockedState;
           return (
             <TableRowActions
               size="sm"
@@ -979,7 +993,7 @@ export default function LimitsPage() {
                     locked || access.allows("update", limit)
                       ? {}
                       : { llmLimit: ["update"] },
-                  ...lockedState,
+                  ...configState,
                   onClick: () => openEditDialog(limit),
                 },
                 ...(isResettableLimit(limit)
@@ -1004,7 +1018,7 @@ export default function LimitsPage() {
                     locked || access.allows("delete", limit)
                       ? {}
                       : { llmLimit: ["delete"] },
-                  ...lockedState,
+                  ...configState,
                   onClick: () => setLimitToDelete(limit),
                 },
               ]}
@@ -1024,6 +1038,7 @@ export default function LimitsPage() {
       environments,
       userUsageSummary,
       access,
+      iacManagedLabel,
     ],
   );
 

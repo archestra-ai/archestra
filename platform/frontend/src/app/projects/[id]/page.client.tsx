@@ -42,6 +42,7 @@ import { SelectableFileList } from "@/components/chat/selectable-file-list";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
+import { KebabItem } from "@/components/kebab-item";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
@@ -65,6 +66,7 @@ import { setPendingChatHandoffFiles } from "@/lib/chat/pending-chat-handoff-file
 import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
 import { useFileDeletion } from "@/lib/chat/use-file-deletion";
 import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { useParams, useRouter } from "@/lib/navigation";
 import {
@@ -116,6 +118,8 @@ function ProjectDetail() {
     { project: ["update"] },
     "*",
   );
+  // A project managed as code: chatting in it stays open, changing it does not.
+  const lockedReason = useIacManagedLockReason(project?.labels);
 
   // Same as /chat: the Files sidebar owns the bottom edge, so the app shell's
   // version footer would float in the left column — hide it.
@@ -155,6 +159,7 @@ function ProjectDetail() {
   // with them, or another member's they oversee (edit / delete / sharing /
   // instructions), matching the backend's requireManageable.
   const canManage = canManageProject(project.viewerRole, !!isProjectAdmin);
+  const canChange = canManage && !lockedReason;
   const canDelete = canDeleteProject({
     viewerRole: project.viewerRole,
     isProjectAdmin: !!isProjectAdmin,
@@ -222,19 +227,21 @@ function ProjectDetail() {
                     </DropdownMenuItem>
                   )}
                   {canManage && (
-                    <DropdownMenuItem onSelect={() => setEditOpen(true)}>
-                      <Pencil className="h-4 w-4" />
-                      Edit details
-                    </DropdownMenuItem>
+                    <KebabItem
+                      icon={<Pencil className="h-4 w-4" />}
+                      label="Edit details"
+                      reason={lockedReason}
+                      onSelect={() => setEditOpen(true)}
+                    />
                   )}
                   {canManage && canDelete && (
-                    <DropdownMenuItem
+                    <KebabItem
                       variant="destructive"
+                      icon={<Trash2 className="h-4 w-4" />}
+                      label="Delete"
+                      reason={lockedReason}
                       onSelect={() => setConfirmDelete(true)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      Delete
-                    </DropdownMenuItem>
+                    />
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -288,7 +295,7 @@ function ProjectDetail() {
             projectId={project.id}
             canCreateSchedules={canChat}
             defaultAgentId={project.defaultAgent?.id ?? null}
-            canManageProject={canManage}
+            canManageProject={canChange}
             // Anyone with real project access (owner or shared) may edit its text
             // files; the admin-oversight view is read-only.
             canEditFiles={!isAdminView}

@@ -244,3 +244,82 @@ export const EnvironmentLabelModel = createEntityLabelModel({
       eq(schema.environmentsTable.organizationId, organizationId),
   },
 });
+
+/**
+ * Agents, apps, MCP catalog entries and teams write their labels through their
+ * own hand-written models (see the note at the top). These instances exist for
+ * the lookups those models lack, such as `findOwnersWithLabel` for the IaC
+ * lock; do not sync labels through them.
+ */
+export const AgentEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.agentLabelsTable,
+    keyId: schema.agentLabelsTable.keyId,
+    valueId: schema.agentLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.agentLabelsTable.agentId,
+  ownerIdKey: "agentId",
+  owner: {
+    table: schema.agentsTable,
+    idColumn: schema.agentsTable.id,
+    organizationScope: (organizationId) =>
+      and(
+        eq(schema.agentsTable.organizationId, organizationId),
+        isNull(schema.agentsTable.deletedAt),
+      ),
+  },
+});
+
+export const AppEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.appLabelsTable,
+    keyId: schema.appLabelsTable.keyId,
+    valueId: schema.appLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.appLabelsTable.appId,
+  ownerIdKey: "appId",
+  owner: {
+    table: schema.appsTable,
+    idColumn: schema.appsTable.id,
+    organizationScope: (organizationId) =>
+      and(
+        eq(schema.appsTable.organizationId, organizationId),
+        isNull(schema.appsTable.deletedAt),
+      ),
+  },
+});
+
+export const McpCatalogEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.mcpCatalogLabelsTable,
+    keyId: schema.mcpCatalogLabelsTable.keyId,
+    valueId: schema.mcpCatalogLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.mcpCatalogLabelsTable.catalogId,
+  ownerIdKey: "catalogId",
+  owner: {
+    table: schema.internalMcpCatalogTable,
+    idColumn: schema.internalMcpCatalogTable.id,
+    organizationScope: (organizationId) =>
+      and(
+        eq(schema.internalMcpCatalogTable.organizationId, organizationId),
+        isNull(schema.internalMcpCatalogTable.deletedAt),
+      ),
+  },
+});
+
+export const TeamEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.teamLabelsTable,
+    keyId: schema.teamLabelsTable.keyId,
+    valueId: schema.teamLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.teamLabelsTable.teamId,
+  ownerIdKey: "teamId",
+  owner: {
+    table: schema.teamsTable,
+    idColumn: schema.teamsTable.id,
+    organizationScope: (organizationId) =>
+      eq(schema.teamsTable.organizationId, organizationId),
+  },
+});

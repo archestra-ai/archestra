@@ -20,6 +20,7 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { DEFAULT_APP_TEMPLATE_ID, resolveCreateAppHtml } from "@/app-templates";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import logger from "@/logging";
@@ -657,6 +658,12 @@ const registry = defineArchestraTools([
       // selection to the REST/UI path, so no teams here; the environment is the
       // authoring agent's (resolved above).
       const appName = args.name;
+      await assertLabelsWritable({
+        organizationId,
+        kind: "app",
+        currentIds: [],
+        nextLabels: args.labels,
+      });
       const lifecycleDefaults =
         await resolveNewAppLifecycleDefaults(organizationId);
       let app: App | null;
@@ -1575,6 +1582,12 @@ const registry = defineArchestraTools([
       // One value per key is a table invariant (PK is (app_id, key_id)), so
       // collapse repeats before the write rather than failing the call.
       const labels = deduplicateLabels(args.labels);
+      await assertLabelsWritable({
+        organizationId: app.organizationId,
+        kind: "app",
+        currentIds: [app.id],
+        nextLabels: labels,
+      });
       await AppLabelModel.syncAppLabels(app.id, labels);
 
       return structuredSuccessResult(

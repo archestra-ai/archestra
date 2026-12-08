@@ -71,6 +71,10 @@ import {
   useUpdateEnvironment,
 } from "@/lib/environment.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
@@ -133,6 +137,7 @@ export function EnvironmentsSection({
   canDelete: boolean;
 }) {
   const { data: environmentList, isFetching: isLoading } = useEnvironments();
+  const iacManagedLabel = useIacManagedLabel();
   const environments = useMemo(
     () => environmentList?.environments ?? [],
     [environmentList?.environments],
@@ -363,13 +368,19 @@ export function EnvironmentsSection({
         header: "Actions",
         cell: ({ row }) => {
           const item = row.original;
+          // The default row is a sentinel with no labels of its own.
+          const lockedReason =
+            item.kind === "environment"
+              ? iacManagedLockReason(item.labels, iacManagedLabel)
+              : undefined;
           return (
             <TableRowActions
               actions={[
                 {
                   icon: <Pencil className="h-4 w-4" />,
                   label: `Edit ${item.name}`,
-                  disabled: !canEdit,
+                  disabled: !canEdit || !!lockedReason,
+                  disabledTooltip: lockedReason,
                   // item.id is the `"default"` sentinel for the default row.
                   onClick: () => openEditor(item.id),
                 },
@@ -379,10 +390,12 @@ export function EnvironmentsSection({
                         icon: <Trash2 className="h-4 w-4" />,
                         label: `Delete ${item.name}`,
                         variant: "destructive" as const,
-                        disabled: !canDelete || item.builtIn,
-                        disabledTooltip: item.builtIn
-                          ? BUILT_IN_ENVIRONMENT_REASON
-                          : undefined,
+                        disabled: !canDelete || item.builtIn || !!lockedReason,
+                        disabledTooltip:
+                          lockedReason ??
+                          (item.builtIn
+                            ? BUILT_IN_ENVIRONMENT_REASON
+                            : undefined),
                         onClick: () => setDeleteTarget(item),
                       },
                     ]
@@ -393,7 +406,7 @@ export function EnvironmentsSection({
         },
       },
     ],
-    [canEdit, canDelete, openEditor],
+    [canEdit, canDelete, openEditor, iacManagedLabel],
   );
 
   return (

@@ -89,6 +89,10 @@ import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import {
   type ModelWithApiKeys,
   useBulkUpdateModelVisibility,
   useDeleteModel,
@@ -141,6 +145,7 @@ export default function ModelsPage() {
   );
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
   const { data: baseCanUpdate } = useHasPermissions({ llmModel: ["update"] });
+  const iacManagedLabel = useIacManagedLabel();
   const { data: scopedCapabilities } = useScopedCapabilities();
   const canUpdateModel = useCallback(
     (id: string) =>
@@ -609,51 +614,67 @@ export default function ModelsPage() {
       {
         id: "actions",
         header: "Actions",
-        cell: ({ row }) => (
-          <TableRowActions
-            itemName={row.original.modelId}
-            actions={[
-              {
-                icon: row.original.ignored ? (
-                  <Eye className="h-4 w-4" />
-                ) : (
-                  <EyeOff className="h-4 w-4" />
-                ),
-                label: row.original.ignored ? "Show model" : "Hide model",
-                tooltip: row.original.ignored
-                  ? "Enable model selection and requests, subject to its permissions"
-                  : "Hide from selection and block new requests, including direct API calls",
-                onClick: () =>
-                  updateModel.mutate({
-                    id: row.original.id,
-                    ignored: !row.original.ignored,
-                  }),
-                disabled:
-                  updateModel.isPending || !canUpdateModel(row.original.id),
-              },
-              {
-                icon: <Pencil className="h-4 w-4" />,
-                label: "Edit",
-                disabled: !canUpdateModel(row.original.id),
-                onClick: () => openEditDialog(row.original),
-              },
-            ]}
-            dropdownActions={[
-              {
-                icon: <Trash2 className="h-4 w-4" />,
-                label: "Delete",
-                variant: "destructive",
-                disabled: !baseCanUpdate,
-                disabledTooltip:
-                  "Requires organization-wide model management permission",
-                onClick: () => setDeletingModel(row.original),
-              },
-            ]}
-          />
-        ),
+        cell: ({ row }) => {
+          const lockedReason = iacManagedLockReason(
+            row.original.labels,
+            iacManagedLabel,
+          );
+          return (
+            <TableRowActions
+              itemName={row.original.modelId}
+              actions={[
+                {
+                  icon: row.original.ignored ? (
+                    <Eye className="h-4 w-4" />
+                  ) : (
+                    <EyeOff className="h-4 w-4" />
+                  ),
+                  label: row.original.ignored ? "Show model" : "Hide model",
+                  tooltip: row.original.ignored
+                    ? "Enable model selection and requests, subject to its permissions"
+                    : "Hide from selection and block new requests, including direct API calls",
+                  onClick: () =>
+                    updateModel.mutate({
+                      id: row.original.id,
+                      ignored: !row.original.ignored,
+                    }),
+                  disabled:
+                    updateModel.isPending ||
+                    !canUpdateModel(row.original.id) ||
+                    !!lockedReason,
+                  disabledTooltip: lockedReason,
+                },
+                {
+                  icon: <Pencil className="h-4 w-4" />,
+                  label: "Edit",
+                  disabled: !canUpdateModel(row.original.id) || !!lockedReason,
+                  disabledTooltip: lockedReason,
+                  onClick: () => openEditDialog(row.original),
+                },
+              ]}
+              dropdownActions={[
+                {
+                  icon: <Trash2 className="h-4 w-4" />,
+                  label: "Delete",
+                  variant: "destructive",
+                  disabled: !baseCanUpdate,
+                  disabledTooltip:
+                    "Requires organization-wide model management permission",
+                  onClick: () => setDeletingModel(row.original),
+                },
+              ]}
+            />
+          );
+        },
       },
     ],
-    [updateModel, openEditDialog, canUpdateModel, baseCanUpdate],
+    [
+      updateModel,
+      openEditDialog,
+      canUpdateModel,
+      baseCanUpdate,
+      iacManagedLabel,
+    ],
   );
 
   if (isModelsLoadError) {

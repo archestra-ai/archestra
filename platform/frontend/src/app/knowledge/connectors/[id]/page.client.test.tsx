@@ -24,6 +24,8 @@ const noopMutation = () => ({
   isPending: false,
 });
 
+// The page reads the IaC-managed label from the organization.
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/hooks/use-app-name");
 
 vi.mock("@/lib/knowledge/connector.query", () => ({

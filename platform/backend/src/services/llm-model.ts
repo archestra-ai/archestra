@@ -4,6 +4,10 @@ import type { z } from "zod";
  * built-in tools alike. Model rows are global; who may edit one is decided
  * per model, and removing one needs organization-wide llmModel:update.
  */
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import { getEmbeddingClientInputModalities } from "@/knowledge-base/embedding-clients";
 import { ModelLabelModel, ModelModel, OrganizationModel } from "@/models";
@@ -51,6 +55,13 @@ export async function updateLlmModel(params: {
     userId: userId,
     organizationId,
   });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "model",
+    currentIds: [id],
+    nextLabels: body.labels,
+  });
+  await assertNotManaged({ organizationId, kind: "model", ids: [id] });
 
   // Validated here rather than in the body schema, which carries neither the
   // provider nor the context length. The route gate (`llmModel:update`) is

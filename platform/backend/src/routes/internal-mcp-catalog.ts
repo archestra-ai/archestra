@@ -20,6 +20,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasPermission } from "@/auth";
+import { assertNotManaged, labelsForCopy } from "@/auth/iac-managed-lock";
 import {
   getMcpCatalogPermissionChecker,
   isMcpInstallationAdmin,
@@ -1187,6 +1188,12 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
           scope: cloneSource.id,
           action: "update",
         });
+        if (restBody.labels) {
+          restBody.labels = await labelsForCopy(
+            request.organizationId,
+            restBody.labels,
+          );
+        }
       }
 
       const catalogItem = await withCatalogTeamFkErrorMapped(() =>
@@ -1960,6 +1967,11 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Deployment YAML reset is only available for local MCP servers",
         );
       }
+      await assertNotManaged({
+        organizationId: request.organizationId,
+        kind: "mcpCatalog",
+        ids: [id],
+      });
 
       // Clear the custom deployment YAML
       const updated = await InternalMcpCatalogModel.update(id, {

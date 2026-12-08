@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import type { archestraApiTypes, ScopedPermission } from "@archestra/shared";
+import type {
+  archestraApiTypes,
+  IacManagedLabel,
+  ScopedPermission,
+} from "@archestra/shared";
 import { useMemo } from "react";
 import { useScopedCapabilities } from "@/lib/auth/auth.query";
 import { notYoursToChange } from "@/lib/design/resource-lexicon";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 
 type AppListItem = archestraApiTypes.GetAppsResponses["200"]["data"][number];
 type OwnedApp = Extract<AppListItem, { source: "owned" }>;
@@ -12,6 +20,8 @@ type OwnedApp = Extract<AppListItem, { source: "owned" }>;
 export interface AppAccessContext {
   scopedGrants: readonly ScopedPermission[];
   isPending: boolean;
+  /** The organization's IaC-managed label: an app carrying it is read-only. */
+  iacManagedLabel?: IacManagedLabel | null;
 }
 
 /**
@@ -19,7 +29,13 @@ export interface AppAccessContext {
  * granted per app (or `*`) by the backend's scoped grants, never by role.
  */
 export function computeAppAccess(
-  app: { id?: string } | null | undefined,
+  app:
+    | {
+        id?: string;
+        labels?: ReadonlyArray<{ key: string; value: string }>;
+      }
+    | null
+    | undefined,
   context: AppAccessContext,
 ) {
   const actions = context.scopedGrants
@@ -30,9 +46,14 @@ export function computeAppAccess(
           (app?.id !== undefined && grant.scope === app.id)),
     )
     .map((grant) => grant.action);
-  const canEdit = actions.includes("update");
-  const canDeleteApp = actions.includes("delete");
-  return { isPending: context.isPending, canEdit, canDeleteApp };
+  // Managed as code: running the app stays open, changing it does not.
+  const lockedReason = iacManagedLockReason(
+    app?.labels,
+    context.iacManagedLabel,
+  );
+  const canEdit = actions.includes("update") && !lockedReason;
+  const canDeleteApp = actions.includes("delete") && !lockedReason;
+  return { isPending: context.isPending, canEdit, canDeleteApp, lockedReason };
 }
 
 export function appActionDisabledReason({
@@ -45,6 +66,7 @@ export function appActionDisabledReason({
   action: "update" | "delete";
 }): string | undefined {
   if (access.isPending) return "Checking permissions…";
+  if (access.lockedReason) return access.lockedReason;
   const allowed = action === "update" ? access.canEdit : access.canDeleteApp;
   return allowed
     ? undefined
@@ -54,13 +76,14 @@ export function appActionDisabledReason({
 /** Fetch the caller-level facts once for collections such as the Apps table. */
 export function useAppAccessContext(): AppAccessContext {
   const { data, isPending } = useScopedCapabilities();
+  const iacManagedLabel = useIacManagedLabel();
   return useMemo(
-    () => ({ scopedGrants: data ?? EMPTY_GRANTS, isPending }),
-    [data, isPending],
+    () => ({ scopedGrants: data ?? EMPTY_GRANTS, isPending, iacManagedLabel }),
+    [data, isPending, iacManagedLabel],
   );
 }
 
-export function useAppAccess(app: { id?: string } | null | undefined) {
+export function useAppAccess(app: Parameters<typeof computeAppAccess>[0]) {
   return computeAppAccess(app, useAppAccessContext());
 }
 

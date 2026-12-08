@@ -55,6 +55,10 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter } from "@/lib/navigation";
 import {
   ACCOUNT_HEALTH_LABELS,
@@ -209,53 +213,66 @@ export default function ServiceAccountsSettingsPage() {
       canOnAccount(account, "update") || canOnAccount(account, "delete"),
   );
 
+  const iacManagedLabel = useIacManagedLabel();
   const setDisabled = bulkSetDisabled.mutate;
   const renderRowActions = useCallback(
-    (account: ServiceAccount) => (
-      <TableRowActions
-        itemName={account.name}
-        actions={[
-          ...(canOnAccount(account, "update")
-            ? [
-                {
-                  icon: <Pencil className="h-4 w-4" />,
-                  label: "Edit service account",
-                  onClick: () =>
-                    router.push(
-                      `/settings/service-accounts/${account.id}/edit`,
+    (account: ServiceAccount) => {
+      const lockedReason = iacManagedLockReason(
+        account.labels,
+        iacManagedLabel,
+      );
+      const lockedState = lockedReason
+        ? { disabled: true, disabledTooltip: lockedReason }
+        : {};
+      return (
+        <TableRowActions
+          itemName={account.name}
+          actions={[
+            ...(canOnAccount(account, "update")
+              ? [
+                  {
+                    icon: <Pencil className="h-4 w-4" />,
+                    label: "Edit service account",
+                    ...lockedState,
+                    onClick: () =>
+                      router.push(
+                        `/settings/service-accounts/${account.id}/edit`,
+                      ),
+                  },
+                  {
+                    icon: account.disabled ? (
+                      <Power className="h-4 w-4" />
+                    ) : (
+                      <PowerOff className="h-4 w-4" />
                     ),
-                },
-                {
-                  icon: account.disabled ? (
-                    <Power className="h-4 w-4" />
-                  ) : (
-                    <PowerOff className="h-4 w-4" />
-                  ),
-                  label: account.disabled
-                    ? "Enable service account"
-                    : "Disable service account",
-                  onClick: () =>
-                    setDisabled({
-                      accounts: [account],
-                      disabled: !account.disabled,
-                    }),
-                },
-              ]
-            : []),
-          ...(canOnAccount(account, "delete")
-            ? [
-                {
-                  icon: <Trash2 className="h-4 w-4" />,
-                  label: "Delete service account",
-                  onClick: () => setAccountToDelete(account),
-                  variant: "destructive" as const,
-                },
-              ]
-            : []),
-        ]}
-      />
-    ),
-    [canOnAccount, setDisabled, router],
+                    label: account.disabled
+                      ? "Enable service account"
+                      : "Disable service account",
+                    ...lockedState,
+                    onClick: () =>
+                      setDisabled({
+                        accounts: [account],
+                        disabled: !account.disabled,
+                      }),
+                  },
+                ]
+              : []),
+            ...(canOnAccount(account, "delete")
+              ? [
+                  {
+                    icon: <Trash2 className="h-4 w-4" />,
+                    label: "Delete service account",
+                    ...lockedState,
+                    onClick: () => setAccountToDelete(account),
+                    variant: "destructive" as const,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      );
+    },
+    [canOnAccount, setDisabled, router, iacManagedLabel],
   );
 
   // `DataTable` sets the table's `minWidth` to the sum of these sizes, so the

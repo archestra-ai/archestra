@@ -178,6 +178,7 @@ const layerTable = [
       "src/models/user.ts",
       // The access checks the agent models make and the enterprise tier
       // they count users for.
+      "src/auth/iac-managed-lock.ts",
       "src/auth/permission-gated.ts",
       "src/auth/utils.ts",
       "src/enterprise-tier.ts",

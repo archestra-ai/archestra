@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 import { BetaBadge } from "@/components/beta-badge";
+import { KebabItem } from "@/components/kebab-item";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { OpenAppaIcon } from "@/components/openappa-icon";
@@ -54,6 +55,11 @@ import {
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   UnsavedChangesDialog,
   useBeforeUnloadWhileDirty,
   useGuardedInAppNavigation,
@@ -65,6 +71,7 @@ import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { typeRole } from "@/lib/design/type-scale";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useRefreshInternalMcpCatalogImage } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpUsageSummary } from "@/lib/mcp/mcp-agent-usage.query";
@@ -304,6 +311,8 @@ function CatalogItemDetails({
   const { canModify } = useCanModifyCatalogItem(
     variant !== "builtin" ? item : null,
   );
+  // A server managed as code is edited and deleted only through that code.
+  const lockedReason = useIacManagedLockReason(item.labels);
   const { data: userCanCreateCatalogItem } = useHasPermissions({
     mcpRegistry: ["create"],
   });
@@ -679,14 +688,30 @@ function CatalogItemDetails({
               </span>
             </Button>
           )}
-          {canModify && effectiveTab !== "yaml" && (
-            <Button size="sm" asChild>
-              <Link href={mcpServerActionHref(editAction)}>
-                <Pencil className="h-4 w-4" />
-                <span className="max-sm:sr-only">{editAction.label}</span>
-              </Link>
-            </Button>
-          )}
+          {canModify &&
+            effectiveTab !== "yaml" &&
+            (lockedReason ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="cursor-not-allowed">
+                    <Button size="sm" disabled>
+                      <Pencil className="h-4 w-4" />
+                      <span className="max-sm:sr-only">{editAction.label}</span>
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">
+                  {lockedReason}
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              <Button size="sm" asChild>
+                <Link href={mcpServerActionHref(editAction)}>
+                  <Pencil className="h-4 w-4" />
+                  <span className="max-sm:sr-only">{editAction.label}</span>
+                </Link>
+              </Button>
+            ))}
           {/* Two actions lead the header: use the server, change it.
               Everything else is one menu, so the title keeps its room. */}
           {(showChatButton ||
@@ -756,13 +781,13 @@ function CatalogItemDetails({
                 {canModify && !isPlaywright && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem
+                    <KebabItem
                       variant="destructive"
-                      onClick={() => setDeleteRequested(true)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      {deleteAction.label}
-                    </DropdownMenuItem>
+                      icon={<Trash2 className="h-4 w-4" />}
+                      label={deleteAction.label}
+                      reason={lockedReason}
+                      onSelect={() => setDeleteRequested(true)}
+                    />
                   </>
                 )}
               </DropdownMenuContent>

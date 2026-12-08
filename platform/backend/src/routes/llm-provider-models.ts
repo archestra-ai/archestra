@@ -13,6 +13,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getEmbeddingClientInputModalities } from "@/knowledge-base/embedding-clients";
 import logger from "@/logging";
 import {
@@ -461,6 +462,11 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
               403,
               "You do not have permission to modify this model",
             );
+          await assertNotManaged({
+            organizationId: request.organizationId,
+            kind: "model",
+            ids: [model.id],
+          });
         },
         // The row's own name, as the pickers show it.
         describe: (model) => model.modelId,

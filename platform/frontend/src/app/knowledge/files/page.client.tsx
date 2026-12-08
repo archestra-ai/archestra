@@ -53,6 +53,10 @@ import {
 } from "@/lib/entity-labels.query";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
 import {
   type KnowledgeDirectory,
@@ -95,6 +99,7 @@ function _rowCreatedBy(row: Row) {
 
 export default function KnowledgeFilesPage() {
   const queryParamsAdapter = useQueryParamsAdapter();
+  const iacManagedLabel = useIacManagedLabel();
   const replaceLocation = queryParamsAdapter.updateQueryParams;
   const {
     pageIndex,
@@ -480,6 +485,13 @@ export default function KnowledgeFilesPage() {
               />
             );
           }
+          const lockedReason = iacManagedLockReason(
+            item.file.labels,
+            iacManagedLabel,
+          );
+          const lockedState = lockedReason
+            ? { disabled: true, disabledTooltip: lockedReason }
+            : {};
           return (
             <TableRowActions
               itemName={item.file.filename}
@@ -488,6 +500,7 @@ export default function KnowledgeFilesPage() {
                   icon: <Pencil className="h-4 w-4" />,
                   label: "Edit",
                   permissions: { knowledgeSource: ["update"] },
+                  ...lockedState,
                   onClick: () => setEditFile(item.file),
                 },
                 {
@@ -495,6 +508,7 @@ export default function KnowledgeFilesPage() {
                   label: "Delete",
                   variant: "destructive",
                   permissions: { knowledgeSource: ["delete"] },
+                  ...lockedState,
                   onClick: () => deleteFile.mutate(item.file.id),
                 },
               ]}
@@ -503,7 +517,7 @@ export default function KnowledgeFilesPage() {
         },
       },
     ],
-    [deleteFile, deleteDirectory, updateQueryParams],
+    [deleteFile, deleteDirectory, updateQueryParams, iacManagedLabel],
   );
 
   return (

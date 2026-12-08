@@ -47,6 +47,7 @@ import {
   filterControlClass,
 } from "@/components/filter-bar";
 import { FormDialog } from "@/components/form-dialog";
+import { KebabItem } from "@/components/kebab-item";
 import { LoadingWrapper } from "@/components/loading";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
@@ -82,6 +83,7 @@ import {
   useDialogFlagUrlParam,
   useDialogUrlParam,
 } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import {
   useCancelConnectorRun,
   useConnector,
@@ -165,6 +167,9 @@ function ConnectorDetail({ connectorId }: { connectorId: string }) {
     isLoadingError,
     refetch,
   } = useConnector(connectorId);
+  // Syncing and testing stay open on a connector managed as code; editing it
+  // does not.
+  const lockedReason = useIacManagedLockReason(connector?.labels);
 
   // Content and permission runs share the one Sync Runs tab (a Type column
   // tells them apart, a filter narrows to one family); permission-only views
@@ -626,10 +631,12 @@ function ConnectorDetail({ connectorId }: { connectorId: string }) {
                 <Plug className="h-4 w-4" />
                 {testConnection.isPending ? "Testing..." : "Test Connection"}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setIsEditOpen(true)}>
-                <Pencil className="h-4 w-4" />
-                Edit
-              </DropdownMenuItem>
+              <KebabItem
+                icon={<Pencil className="h-4 w-4" />}
+                label="Edit"
+                reason={lockedReason}
+                onSelect={() => setIsEditOpen(true)}
+              />
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"

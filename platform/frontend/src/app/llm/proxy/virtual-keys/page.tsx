@@ -90,6 +90,7 @@ import {
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
@@ -380,24 +381,10 @@ function VirtualKeysTable() {
       header: "Actions",
       size: 100,
       cell: ({ row }) => (
-        <TableRowActions
-          itemName={row.original.name}
-          permissionScope={row.original.id}
-          actions={[
-            {
-              icon: <Pencil className="h-4 w-4" />,
-              label: "Edit",
-              permissions: { llmVirtualKey: ["update"] },
-              onClick: () => openEditDialog(row.original),
-            },
-            {
-              icon: <Trash2 className="h-4 w-4" />,
-              label: "Delete",
-              permissions: { llmVirtualKey: ["delete"] },
-              variant: "destructive",
-              onClick: () => setDeletingKey(row.original),
-            },
-          ]}
+        <VirtualKeyRowActions
+          virtualKey={row.original}
+          onEdit={() => openEditDialog(row.original)}
+          onDelete={() => setDeletingKey(row.original)}
         />
       ),
     },
@@ -589,24 +576,10 @@ function VirtualKeysTable() {
                   {...cardSelection(key)}
                   selectionLabel={`Select ${key.name}`}
                   actions={
-                    <TableRowActions
-                      itemName={key.name}
-                      permissionScope={key.id}
-                      actions={[
-                        {
-                          icon: <Pencil className="h-4 w-4" />,
-                          label: "Edit",
-                          permissions: { llmVirtualKey: ["update"] },
-                          onClick: () => openEditDialog(key),
-                        },
-                        {
-                          icon: <Trash2 className="h-4 w-4" />,
-                          label: "Delete",
-                          permissions: { llmVirtualKey: ["delete"] },
-                          variant: "destructive",
-                          onClick: () => setDeletingKey(key),
-                        },
-                      ]}
+                    <VirtualKeyRowActions
+                      virtualKey={key}
+                      onEdit={() => openEditDialog(key)}
+                      onDelete={() => setDeletingKey(key)}
                     />
                   }
                   footer={
@@ -941,4 +914,46 @@ function VirtualKeyValueCell({
 
 function isKeyType(value: string | null): value is KeyTypeFilter {
   return value === "standard" || value === "passthrough";
+}
+
+/** Edit and Delete for one key; a key managed as code offers neither. */
+function VirtualKeyRowActions({
+  virtualKey,
+  onEdit,
+  onDelete,
+}: {
+  virtualKey: {
+    id: string;
+    name: string;
+    labels: ReadonlyArray<{ key: string; value: string }>;
+  };
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const lockedReason = useIacManagedLockReason(virtualKey.labels);
+  return (
+    <TableRowActions
+      itemName={virtualKey.name}
+      permissionScope={virtualKey.id}
+      actions={[
+        {
+          icon: <Pencil className="h-4 w-4" />,
+          label: "Edit",
+          permissions: { llmVirtualKey: ["update"] },
+          disabled: !!lockedReason,
+          disabledTooltip: lockedReason,
+          onClick: onEdit,
+        },
+        {
+          icon: <Trash2 className="h-4 w-4" />,
+          label: "Delete",
+          permissions: { llmVirtualKey: ["delete"] },
+          variant: "destructive",
+          disabled: !!lockedReason,
+          disabledTooltip: lockedReason,
+          onClick: onDelete,
+        },
+      ]}
+    />
+  );
 }

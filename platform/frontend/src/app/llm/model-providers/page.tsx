@@ -97,6 +97,7 @@ import {
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { iacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
   useBulkDeleteLlmProviderApiKeys,
@@ -774,6 +775,10 @@ export default function ApiKeysPage() {
           const isSystem = credential.isSystem;
           const keyUsage = getKeyUsage(credential.id);
           const isInUse = !!keyUsage;
+          const lockedReason = iacManagedLockReason(
+            credential.labels,
+            organization?.iacManagedLabel,
+          );
           return (
             <TableRowActions
               itemName={credential.name}
@@ -785,6 +790,8 @@ export default function ApiKeysPage() {
                   permissions: {
                     llmProviderApiKey: ["update"],
                   },
+                  disabled: !!lockedReason,
+                  disabledTooltip: lockedReason,
                   onClick: () => openEditDialog(credential),
                   testId: `${E2eTestId.EditChatApiKeyButton}-${credential.name}`,
                 },
@@ -797,10 +804,12 @@ export default function ApiKeysPage() {
                   permissions: isOwnSubscriptionCredential(credential)
                     ? {}
                     : { llmProviderApiKey: ["delete"] },
-                  disabled: isSystem || isInUse,
-                  disabledTooltip: isInUse
-                    ? `${keyUsage}. Remove it from Settings > Knowledge before deleting.`
-                    : "System keys cannot be deleted",
+                  disabled: isSystem || isInUse || !!lockedReason,
+                  disabledTooltip:
+                    lockedReason ??
+                    (isInUse
+                      ? `${keyUsage}. Remove it from Settings > Knowledge before deleting.`
+                      : "System keys cannot be deleted"),
                   onClick: () => openDeleteDialog(credential),
                   testId: `${E2eTestId.DeleteChatApiKeyButton}-${credential.name}`,
                 },
@@ -819,6 +828,7 @@ export default function ApiKeysPage() {
       anthropicKeylessAuthEnabled,
       providerCatalog,
       isOwnSubscriptionCredential,
+      organization?.iacManagedLabel,
     ],
   );
 

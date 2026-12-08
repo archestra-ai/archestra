@@ -18,6 +18,7 @@ import {
   getAppTemplates,
   resolveCreateAppHtml,
 } from "@/app-templates";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import logger from "@/logging";
 import {
@@ -691,6 +692,12 @@ const appRoutes: FastifyPluginAsyncZod = async (fastify) => {
           name: body.name,
           organizationId,
         }));
+      await assertLabelsWritable({
+        organizationId,
+        kind: "app",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
       const lifecycleDefaults =
         await resolveNewAppLifecycleDefaults(organizationId);
       // Names are unique per author and slugs per org; a duplicate of either
@@ -1029,6 +1036,12 @@ const appRoutes: FastifyPluginAsyncZod = async (fastify) => {
         appId: app.id,
         userId: user.id,
         organizationId,
+      });
+      await assertLabelsWritable({
+        organizationId,
+        kind: "app",
+        currentIds: [app.id],
+        nextLabels: body.labels,
       });
       // Changing the html is editing the app itself, not its settings — hold it
       // to the stricter chat-authoring gate so an admin who only sees the app

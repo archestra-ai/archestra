@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// SPDX-FileCopyrightText: 2026 Archestra Inc.
 import {
   hasScopedPermission,
   type ResourcePermissionAction,
 } from "@archestra/shared";
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// SPDX-FileCopyrightText: 2026 Archestra Inc.
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 
@@ -27,6 +28,14 @@ export async function requireServiceAccountAccess(params: {
 }): Promise<void> {
   if (!(await reaches(params)))
     throw new ApiError(404, "Service account not found");
+  // Changing the account, its keys or its federated credentials.
+  if (params.action === "update" || params.action === "delete") {
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "serviceAccount",
+      ids: [params.id],
+    });
+  }
 }
 
 /** The subset of a bulk batch this caller may act on. */

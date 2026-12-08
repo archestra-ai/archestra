@@ -78,6 +78,10 @@ import {
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
+import {
   useConnectors as useAllConnectors,
   useAssignConnectorToKnowledgeBases,
   useConnector,
@@ -301,9 +305,16 @@ function KnowledgeBasesList() {
 
   // Shared by the card grid and the table view, so an action behaves the same
   // whichever one the user is looking at.
+  const iacManagedLabel = useIacManagedLabel();
   const rowActions = useCallback(
     (kb: KnowledgeBaseItem): TableRowAction[] => {
       const hasDocs = kb.totalDocsIndexed > 0;
+      // Chatting stays open on a knowledge base managed as code; changing
+      // it or which connectors feed it does not.
+      const lockedReason = iacManagedLockReason(kb.labels, iacManagedLabel);
+      const lockedState = lockedReason
+        ? { disabled: true, disabledTooltip: lockedReason }
+        : {};
       return [
         {
           icon: <MessageSquare className="h-4 w-4" />,
@@ -317,22 +328,25 @@ function KnowledgeBasesList() {
         {
           icon: <Plus className="h-4 w-4" />,
           label: "Add connector",
+          ...lockedState,
           onClick: () => setAddConnectorKbId(kb.id),
         },
         {
           icon: <Pencil className="h-4 w-4" />,
           label: "Edit",
+          ...lockedState,
           onClick: () => openEditDialog(kb),
         },
         {
           icon: <Trash2 className="h-4 w-4" />,
           label: "Delete",
           variant: "destructive",
+          ...lockedState,
           onClick: () => setDeletingId(kb.id),
         },
       ];
     },
-    [startChat, isChatCreating, openEditDialog],
+    [startChat, isChatCreating, openEditDialog, iacManagedLabel],
   );
 
   // The table view is the same information in rows, for anyone scanning many

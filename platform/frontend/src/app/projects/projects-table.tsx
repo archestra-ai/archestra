@@ -20,6 +20,11 @@ import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { DataTable } from "@/components/ui/data-table";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { BulkRangeSelectionController } from "@/lib/bulk-range-selection";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+  useIacManagedLockReason,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
@@ -68,6 +73,7 @@ export function ProjectsTable({
     { project: ["update"] },
     "*",
   );
+  const iacManagedLabel = useIacManagedLabel();
 
   const columns: ColumnDef<ProjectListItem>[] = [
     createSelectColumn<ProjectListItem>({
@@ -121,12 +127,18 @@ export function ProjectsTable({
           viewerRole: project.viewerRole,
           isProjectAdmin: !!isProjectAdmin,
         });
+        const lockedReason = iacManagedLockReason(
+          project.labels,
+          iacManagedLabel,
+        );
         const actions: TableRowAction[] = [
           ...(canManage
             ? [
                 {
                   icon: <Pencil className="h-4 w-4" />,
                   label: "Edit details",
+                  disabled: !!lockedReason,
+                  disabledTooltip: lockedReason,
                   onClick: () => onEdit(project),
                 } satisfies TableRowAction,
               ]
@@ -137,6 +149,8 @@ export function ProjectsTable({
                   icon: <Trash2 className="h-4 w-4" />,
                   label: "Delete",
                   variant: "destructive",
+                  disabled: !!lockedReason,
+                  disabledTooltip: lockedReason,
                   onClick: () => onDelete(project),
                 } satisfies TableRowAction,
               ]
@@ -314,12 +328,15 @@ export function ProjectActionsMenu({
     viewerRole: project.viewerRole,
     isProjectAdmin: !!isProjectAdmin,
   });
+  const lockedReason = useIacManagedLockReason(project.labels);
   const dropdownActions: TableRowAction[] = [
     ...(canManage
       ? [
           {
             icon: <Pencil className="h-4 w-4" />,
             label: "Edit details",
+            disabled: !!lockedReason,
+            disabledTooltip: lockedReason,
             onClick: () => onEdit(project),
           } satisfies TableRowAction,
         ]
@@ -330,6 +347,8 @@ export function ProjectActionsMenu({
             icon: <Trash2 className="h-4 w-4" />,
             label: "Delete",
             variant: "destructive",
+            disabled: !!lockedReason,
+            disabledTooltip: lockedReason,
             onClick: () => onDelete(project),
           } satisfies TableRowAction,
         ]

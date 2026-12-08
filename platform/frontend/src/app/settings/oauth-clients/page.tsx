@@ -54,6 +54,10 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter } from "@/lib/navigation";
 import {
   useBulkDeleteOauthClients,
@@ -119,6 +123,7 @@ function OauthClientsList() {
     toastOnError: false,
   });
   const clients = query.data?.data ?? [];
+  const iacManagedLabel = useIacManagedLabel();
   const rotate = useRotateOauthClientSecret();
   const remove = useDeleteOauthClient();
   const bulkDelete = useBulkDeleteOauthClients();
@@ -233,43 +238,55 @@ function OauthClientsList() {
         id: "actions",
         header: "Actions",
         size: 100,
-        cell: ({ row }) => (
-          <TableRowActions
-            itemName={row.original.name}
-            permissionScope={row.original.id}
-            actions={[
-              {
-                icon: <Pencil className="size-4" />,
-                label: "Edit",
-                permissions: { oauthClient: ["update"] },
-                // The edit page's back link returns here, not to the
-                // client's page, when it was opened from the list.
-                onClick: () =>
-                  router.push(
-                    `/settings/oauth-clients/${row.original.id}/edit?from=list`,
-                  ),
-              },
-            ]}
-            dropdownActions={[
-              {
-                icon: <RefreshCw className="size-4" />,
-                label: "Rotate secret",
-                permissions: { oauthClient: ["update"] },
-                onClick: () => setRotating(row.original),
-              },
-              {
-                icon: <Trash2 className="size-4" />,
-                label: "Delete",
-                permissions: { oauthClient: ["delete"] },
-                variant: "destructive",
-                onClick: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
+        cell: ({ row }) => {
+          const lockedReason = iacManagedLockReason(
+            row.original.labels,
+            iacManagedLabel,
+          );
+          const lockedState = lockedReason
+            ? { disabled: true, disabledTooltip: lockedReason }
+            : {};
+          return (
+            <TableRowActions
+              itemName={row.original.name}
+              permissionScope={row.original.id}
+              actions={[
+                {
+                  icon: <Pencil className="size-4" />,
+                  label: "Edit",
+                  permissions: { oauthClient: ["update"] },
+                  ...lockedState,
+                  // The edit page's back link returns here, not to the
+                  // client's page, when it was opened from the list.
+                  onClick: () =>
+                    router.push(
+                      `/settings/oauth-clients/${row.original.id}/edit?from=list`,
+                    ),
+                },
+              ]}
+              dropdownActions={[
+                {
+                  icon: <RefreshCw className="size-4" />,
+                  label: "Rotate secret",
+                  permissions: { oauthClient: ["update"] },
+                  ...lockedState,
+                  onClick: () => setRotating(row.original),
+                },
+                {
+                  icon: <Trash2 className="size-4" />,
+                  label: "Delete",
+                  permissions: { oauthClient: ["delete"] },
+                  variant: "destructive",
+                  ...lockedState,
+                  onClick: () => setDeleting(row.original),
+                },
+              ]}
+            />
+          );
+        },
       },
     ],
-    [router],
+    [router, iacManagedLabel],
   );
 
   if (query.isLoadingError)

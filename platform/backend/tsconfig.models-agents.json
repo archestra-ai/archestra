@@ -7,6 +7,7 @@
     "tsBuildInfoFile": "./.tsbuild/models-agents.tsbuildinfo"
   },
   "files": [
+    "src/auth/iac-managed-lock.ts",
     "src/auth/permission-gated.ts",
     "src/auth/utils.ts",
     "src/enterprise-tier.ts",

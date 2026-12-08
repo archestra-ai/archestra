@@ -13,6 +13,10 @@ import {
   SupportedProvidersSchema,
 } from "@archestra/shared";
 import { z } from "zod";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import {
   CreatedByModel,
@@ -294,6 +298,12 @@ export async function createVirtualApiKey(params: {
   if (body.expiresAt && body.expiresAt <= new Date()) {
     throw new ApiError(400, "Expiration date must be in the future");
   }
+  await assertLabelsWritable({
+    organizationId,
+    kind: "llmVirtualKey",
+    currentIds: [],
+    nextLabels: body.labels,
+  });
 
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -517,6 +527,12 @@ export async function updateVirtualApiKey(params: {
     virtualKey: accessContext,
     userId: user.id,
     organizationId,
+  });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "llmVirtualKey",
+    currentIds: [id],
+    nextLabels: body.labels,
   });
 
   // The key type is fixed at creation; only its own configuration is editable.
@@ -910,17 +926,22 @@ export async function requireVirtualKeyModifyPermission(params: {
   organizationId: string;
 }): Promise<void> {
   if (
-    (await VirtualApiKeyModel.getTeamManagedIds(params)).includes(
+    !(await VirtualApiKeyModel.getTeamManagedIds(params)).includes(
       params.virtualKey.id,
     )
-  )
-    return;
-  await ResourcePermissions.require({
+  ) {
+    await ResourcePermissions.require({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      resource: "llmVirtualKey",
+      scope: params.virtualKey.id,
+      action: params.action ?? "update",
+    });
+  }
+  await assertNotManaged({
     organizationId: params.organizationId,
-    userId: params.userId,
-    resource: "llmVirtualKey",
-    scope: params.virtualKey.id,
-    action: params.action ?? "update",
+    kind: "llmVirtualKey",
+    ids: [params.virtualKey.id],
   });
 }
 // SPDX-SnippetEnd

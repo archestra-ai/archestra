@@ -1,4 +1,3 @@
-// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import { randomUUID } from "node:crypto";
 import {
   CreatedByNullableSchema,
@@ -15,6 +14,11 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import ResourcePermissionSubjectModel, {
   resourceAccessSelection,
 } from "@/models/resource-permission-subject";
@@ -502,6 +506,12 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         });
         // SPDX-SnippetEnd
       }
+      await assertLabelsWritable({
+        organizationId,
+        kind: "knowledgeBase",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
       const kg = await KnowledgeBaseModel.create(
         {
           organizationId,
@@ -595,6 +605,17 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
       });
       const { labels, visibility: _v, teamIds: _t, ...columns } = body;
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeBase",
+        ids: [id],
+      });
+      await assertLabelsWritable({
+        organizationId,
+        kind: "knowledgeBase",
+        currentIds: [id],
+        nextLabels: labels,
+      });
       if (body.uploadedFilesEnvironmentId !== undefined) {
         await ResourcePermissions.require({
           organizationId,
@@ -688,6 +709,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         },
         describe: (kb) => kb.name,
         applyEach: async (_kb, id) => {
+          await assertNotManaged({
+            organizationId: organizationId,
+            kind: "knowledgeBase",
+            ids: [id],
+          });
           const success = await deleteKnowledgeBase(id);
           if (!success) {
             throw new ApiError(404, "Knowledge base not found");
@@ -723,6 +749,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // knowledge-source cache). A re-delete 404s at findKnowledgeBaseOrThrow
       // above, since findById is now notDeleted-filtered — matching the prior
       // hard-delete's non-idempotent behavior.
+      await assertNotManaged({
+        organizationId: organizationId,
+        kind: "knowledgeBase",
+        ids: [id],
+      });
       const success = await deleteKnowledgeBase(id);
       if (!success) {
         throw new ApiError(404, "Knowledge base not found");
@@ -1510,6 +1541,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
             );
           }
           // SPDX-SnippetEnd
+          await assertNotManaged({
+            organizationId,
+            kind: "knowledgeConnector",
+            ids: [connector.id],
+          });
         },
         applyEach: async (connector, id) => {
           const updated = await KnowledgeBaseConnectorModel.update(id, {
@@ -1605,6 +1641,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         },
         describe: (connector) => connector.name,
         applyEach: async (_connector, id) => {
+          await assertNotManaged({
+            organizationId: organizationId,
+            kind: "knowledgeConnector",
+            ids: [id],
+          });
           const success = await deleteConnector(id);
           if (!success) {
             throw new ApiError(404, "Connector not found");
@@ -1645,6 +1686,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // revokeConnectorSecret in the service): a stamped connector 404s from
       // every route, so the secret could never be rotated or revoked afterwards.
       // A restored connector comes back disabled and re-authenticates instead.
+      await assertNotManaged({
+        organizationId: organizationId,
+        kind: "knowledgeConnector",
+        ids: [id],
+      });
       const success = await deleteConnector(id);
       if (!success) {
         throw new ApiError(404, "Connector not found");
@@ -2130,6 +2176,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         userId: user.id,
       });
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeConnector",
+        ids: [id],
+      });
 
       if (!connector.syncPermissionsFromSource) {
         throw new ApiError(
@@ -2188,6 +2239,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
       assertAutoSyncPermissionsLicensed();
 
       await findConnectorOrThrow({ id, organizationId, userId: user.id });
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeConnector",
+        ids: [id],
+      });
 
       const deleted = await KbMemberOverrideModel.deleteByConnectorAndAccount({
         connectorId: id,
@@ -2530,6 +2586,12 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         scope: id,
         action: "manage-permissions",
       });
+      // Which sources feed a knowledge base is part of its configuration.
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeBase",
+        ids: body.knowledgeBaseIds,
+      });
 
       for (const kbId of body.knowledgeBaseIds) {
         await findKnowledgeBaseOrThrow({
@@ -2569,6 +2631,11 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: kbId,
         organizationId,
         userId: user.id,
+      });
+      await assertNotManaged({
+        organizationId,
+        kind: "knowledgeBase",
+        ids: [kbId],
       });
 
       const success =

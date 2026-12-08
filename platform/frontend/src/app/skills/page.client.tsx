@@ -101,6 +101,10 @@ import {
   useBulkSelection,
   useControlledRowSelection,
 } from "@/lib/hooks/use-bulk-selection";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
@@ -420,6 +424,7 @@ function SkillsList() {
     [restoreSkill],
   );
   const admin = useIsGlobalAdmin();
+  const iacManagedLabel = useIacManagedLabel();
 
   const setSourceRepoFilter = useCallback(
     (value: string) => {
@@ -760,6 +765,14 @@ function SkillsList() {
       currentUserId,
       userTeamIds: userTeamIdSet,
     });
+    const lockedReason = iacManagedLockReason(skill.labels, iacManagedLabel);
+    const canChange = canModify && !lockedReason;
+    const refusal =
+      lockedReason ??
+      notYoursToChange({
+        resource: "skill",
+        scope: skill.scope,
+      });
     const notYours = notYoursToChange({
       resource: "skill",
       scope: skill.scope,
@@ -796,8 +809,8 @@ function SkillsList() {
             icon: <Pencil className="h-4 w-4" />,
             label: editAction.label,
             permissions: editAction.permissions,
-            disabled: !canModify,
-            disabledTooltip: notYours,
+            disabled: !canChange,
+            disabledTooltip: refusal,
             href: skillActionHref(editAction),
           },
         ];
@@ -821,8 +834,8 @@ function SkillsList() {
             label: deleteAction.label,
             variant: "destructive",
             permissions: deleteAction.permissions,
-            disabled: !canModify,
-            disabledTooltip: notYours,
+            disabled: !canChange,
+            disabledTooltip: refusal,
             onClick: () => setDeletingSkill(skill),
           },
         ];

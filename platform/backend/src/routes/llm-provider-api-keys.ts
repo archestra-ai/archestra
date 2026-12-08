@@ -16,6 +16,10 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
@@ -235,6 +239,12 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async ({ body, organizationId, user }, reply) => {
       assertNoGithubAppReference(body.apiKey);
+      await assertLabelsWritable({
+        organizationId,
+        kind: "llmProviderApiKey",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
       // A service account acts under a synthetic user id with no `users` row,
       // so it cannot be the owner (`user_id`) of a key. Refuse before the key
       // is tested or its secret is stored.
@@ -255,6 +265,18 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // audience). The retired column mirrors that until it is dropped.
       const ownerId = body.shared ? null : user.id;
       const scope: ResourceVisibilityScope = body.shared ? "org" : "personal";
+      if (body.isPrimary) {
+        // A new primary demotes the current one, which code may own.
+        await assertNotManaged({
+          organizationId,
+          kind: "llmProviderApiKey",
+          ids: await LlmProviderApiKeyModel.findPrimaryIds({
+            organizationId,
+            provider: body.provider,
+            userId: ownerId,
+          }),
+        });
+      }
       CredentialResourcePermissions.validateProvider({
         provider: body.provider,
         apiKey: body.apiKey,

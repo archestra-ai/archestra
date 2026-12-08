@@ -37,7 +37,7 @@ export function IacManagedLabelSection({
     <SettingsBlock
       id="iac-lock"
       title="Lock Objects Managed as Code"
-      description="Agents and MCP gateways with this label are read-only in the app. Only a service account, such as the one Terraform or Crossplane uses, can change them."
+      description="Objects with this label are read-only in the app, though anyone can still use them. Only a service account, such as the one Terraform or Crossplane uses, can change them."
       control={
         <FormField
           control={form.control}

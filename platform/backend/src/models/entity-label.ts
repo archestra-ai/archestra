@@ -253,6 +253,16 @@ export interface EntityLabelModel {
     ownerIds?: string[];
   }): Promise<string[]>;
   getAllValues(organizationId: string, ownerIds?: string[]): Promise<string[]>;
+  /**
+   * The ids among `ownerIds`, in rows the organization can see, that carry the
+   * label `key=value` (the IaC lock, `auth/iac-managed-lock.ts`).
+   */
+  findOwnersWithLabel(params: {
+    organizationId: string;
+    ownerIds: readonly string[];
+    key: string;
+    value: string;
+  }): Promise<string[]>;
 }
 
 /**
@@ -493,6 +503,31 @@ export function createEntityLabelModel(
         )
         .orderBy(asc(schema.labelValuesTable.value));
       return rows.map((row) => row.value);
+    },
+
+    async findOwnersWithLabel({ organizationId, ownerIds, key, value }) {
+      if (ownerIds.length === 0) return [];
+      const rows = await db
+        .select({ ownerId: ownerIdColumn })
+        .from(junction.table)
+        .innerJoin(owner.table, eq(ownerIdColumn, owner.idColumn))
+        .innerJoin(
+          schema.labelKeysTable,
+          eq(junction.keyId, schema.labelKeysTable.id),
+        )
+        .innerJoin(
+          schema.labelValuesTable,
+          eq(junction.valueId, schema.labelValuesTable.id),
+        )
+        .where(
+          and(
+            inArray(ownerIdColumn, [...ownerIds]),
+            owner.organizationScope(organizationId),
+            eq(schema.labelKeysTable.key, key),
+            eq(schema.labelValuesTable.value, value),
+          ),
+        );
+      return rows.map((row) => String(row.ownerId));
     },
   };
 }

@@ -1,6 +1,7 @@
 import { MAX_BULK_IDS, parseLabelsParam, RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { LimitLabelModel, LimitModel } from "@/models";
 import {
   createLimitForCaller,
@@ -309,6 +310,8 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .map((limit) => [limit.id, limit]),
           ),
         describe: (limit) => `${limit.entityType} limit`,
+        authorize: (_limit, id) =>
+          assertNotManaged({ organizationId, kind: "limit", ids: [id] }),
         applyAll: (entries) =>
           LimitModel.deleteMany(entries.map(({ id }) => id)),
         audit: {

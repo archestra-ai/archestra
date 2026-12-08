@@ -36,6 +36,7 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import type { BulkRangeSelectionController } from "@/lib/bulk-range-selection";
 import { useFeature } from "@/lib/config/config.query";
 import { typeRole } from "@/lib/design/type-scale";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
@@ -523,6 +524,7 @@ const McpServerRowActions = memo(function McpServerRowActions({
   const { canModify: canEditCatalog } = useCanModifyCatalogItem(
     !isBuiltin ? item : null,
   );
+  const lockedReason = useIacManagedLockReason(item.labels);
   const serverRulesHref = useServerRulesHref(item);
   const reinstallCatalogMutation = useReinstallInternalMcpCatalogItem();
   const [uninstallOpen, setUninstallOpen] = useState(false);
@@ -782,6 +784,8 @@ const McpServerRowActions = memo(function McpServerRowActions({
       icon: <Pencil className="h-4 w-4" />,
       label: editAction.label,
       href: editAction.href,
+      disabled: !!lockedReason,
+      disabledTooltip: lockedReason,
     });
   }
   if (!isBuiltin) {

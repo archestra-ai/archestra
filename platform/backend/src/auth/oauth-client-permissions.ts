@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
   hasScopedPermission,
   type ResourcePermissionAction,
   type ScopedPermission,
 } from "@archestra/shared";
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 
@@ -44,7 +45,18 @@ export async function requireOauthClientAccess(params: {
   }
   const holds = (action: ResourcePermissionAction) =>
     hasScopedPermission({ grants, required: { ...context, action } });
-  if (holds(params.action)) return;
+  if (holds(params.action)) {
+    // Issuing tokens never comes through here, so every write that does
+    // changes the client's configuration.
+    if (params.action === "update" || params.action === "delete") {
+      await assertNotManaged({
+        organizationId: params.organizationId,
+        kind: "oauthClient",
+        ids: [params.id],
+      });
+    }
+    return;
+  }
   // A client the caller cannot even see answers exactly as a missing one
   // does: which of the two it is is itself not theirs to learn.
   if (!holds("read")) throw new ApiError(404, notFound);

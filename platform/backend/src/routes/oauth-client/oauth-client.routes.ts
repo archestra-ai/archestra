@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createPaginatedResponseSchema, RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
 import { ManagedOauthClientModel, OauthClientLabelModel } from "@/models";
 import { assertCanGrantAutoRouters } from "@/services/auto-router-grants";
@@ -77,6 +78,12 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ body, user, organizationId }, reply) => {
+      await assertLabelsWritable({
+        organizationId,
+        kind: "oauthClient",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

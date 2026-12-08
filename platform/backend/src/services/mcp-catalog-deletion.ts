@@ -5,6 +5,7 @@
  * broadcast the change this returns.
  */
 import { isBuiltInCatalogId } from "@archestra/shared";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
 import { InternalMcpCatalogModel } from "@/models";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -97,6 +98,11 @@ async function applyCatalogItemDelete(params: {
     action: "delete",
   });
   // SPDX-SnippetEnd
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "mcpCatalog",
+    ids: [catalogItem.id],
+  });
 
   const affectedSources =
     await InternalMcpCatalogModel.findDeleteCascadeSourceIds(catalogItem.id);

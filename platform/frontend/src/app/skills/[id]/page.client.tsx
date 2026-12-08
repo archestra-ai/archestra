@@ -172,6 +172,7 @@ function SkillDetailView({
     canUpdate,
     canEdit,
     canDelete,
+    lockedReason,
     isPending: isAccessPending,
   } = useSkillAccess(skill);
   // Undecided is not refused. Reading the permissions as "no" while they load
@@ -200,9 +201,10 @@ function SkillDetailView({
   // two refused decides which sentence is the true one.
   const deleteReason = canDelete
     ? undefined
-    : canModify
-      ? formatPermissionConstraint({ skill: ["delete"] })
-      : notYours;
+    : (lockedReason ??
+      (canModify
+        ? formatPermissionConstraint({ skill: ["delete"] })
+        : notYours));
 
   // A `?section=` this page has none of (a typo, or a section that has since
   // been removed) silently resolves to the first. `?tab=usage` is the shape
@@ -517,7 +519,12 @@ function SkillDetailView({
                 <Info className="h-4 w-4" />
                 <AlertDescription>
                   You can view this skill&apos;s configuration but not change
-                  it. {canUpdate ? `${notYours}.` : ""}
+                  it.{" "}
+                  {lockedReason
+                    ? `${lockedReason}.`
+                    : canUpdate
+                      ? `${notYours}.`
+                      : ""}
                 </AlertDescription>
               </Alert>
             )

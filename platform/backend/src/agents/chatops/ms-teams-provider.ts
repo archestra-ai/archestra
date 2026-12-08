@@ -1234,6 +1234,13 @@ class MSTeamsProvider implements ChatOpsProvider {
     delete metadata?.placeholderActivityId;
   }
 
+  async removeRunPlaceholder(
+    metadata?: Record<string, unknown>,
+  ): Promise<void> {
+    // The placeholder is the run's own message; nothing else in the thread.
+    await this.clearTypingStatus("", "", metadata);
+  }
+
   async processActivity(
     req: {
       body: unknown;

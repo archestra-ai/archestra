@@ -584,6 +584,14 @@ export interface ChatOpsProvider {
   ): Promise<void>;
 
   /**
+   * Remove the working placeholder this message's run posted, leaving any
+   * thread-wide status alone (optional). Called when a newer message
+   * supersedes the run: Slack's status belongs to the thread, so the newer run
+   * keeps it, but an MS Teams "Thinking..." message belongs to one run.
+   */
+  removeRunPlaceholder?(metadata?: Record<string, unknown>): Promise<void>;
+
+  /**
    * Open a reply stream for this message (optional). The stream posts nothing
    * until the run produces content, so opening one is free when the agent ends
    * up silent.

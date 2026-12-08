@@ -3115,6 +3115,10 @@ export class ChatOpsManager {
           await provider
             .clearTypingStatus?.(message.channelId, message.threadId ?? "")
             ?.catch(() => {});
+        } else if (sendReply) {
+          await provider
+            .removeRunPlaceholder?.(message.metadata)
+            ?.catch(() => {});
         }
       } finally {
         // Last, so a follow-up that superseded this run starts after the

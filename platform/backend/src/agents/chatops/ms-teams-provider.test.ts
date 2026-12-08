@@ -2975,6 +2975,25 @@ describe("MSTeamsProvider working indicator", () => {
       requesterId: "aad-user-1",
     });
   });
+
+  test("a superseded run deletes its own Thinking card, and only that one", async () => {
+    const provider = createProvider();
+    const turns = { first: turnIn("channel"), second: turnIn("channel") };
+    const deleted: string[] = [];
+    for (const [name, turn] of Object.entries(turns)) {
+      const context = turn.metadata.turnContext as TurnContext;
+      context.adapter.deleteActivity = async (_context, reference) => {
+        deleted.push(`${name}:${reference.activityId}`);
+      };
+      await provider.setTypingStatus("19:abc@thread.tacv2", "1", turn.metadata);
+    }
+
+    await provider.removeRunPlaceholder(turns.first.metadata);
+
+    expect(deleted).toEqual(["first:sent-1"]);
+    expect(turns.first.metadata.placeholderActivityId).toBeUndefined();
+    expect(turns.second.metadata.placeholderActivityId).toBe("sent-1");
+  });
 });
 
 describe("MSTeamsProvider message links and Stop", () => {

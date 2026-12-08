@@ -5932,6 +5932,9 @@ describe("ChatOpsManager server-side sessions", () => {
       metadata?: Record<string, unknown>,
     ) => Promise<void>;
     typingRefreshIntervalMs?: number;
+    removeRunPlaceholder?: (
+      metadata?: Record<string, unknown>,
+    ) => Promise<void>;
   }): ChatOpsProvider {
     return {
       providerId: "telegram",
@@ -5960,6 +5963,9 @@ describe("ChatOpsManager server-side sessions", () => {
       discoverChannels: async () => null,
       addApprovalRequestForm: async () => {},
       updateApprovalRequest: async () => {},
+      ...(overrides.removeRunPlaceholder && {
+        removeRunPlaceholder: overrides.removeRunPlaceholder,
+      }),
       ...(overrides.setTypingStatus && {
         setTypingStatus: overrides.setTypingStatus,
       }),
@@ -6299,9 +6305,11 @@ describe("ChatOpsManager server-side sessions", () => {
       });
 
     const sendReplySpy = vi.fn().mockResolvedValue("reply-id");
+    const removeRunPlaceholder = vi.fn().mockResolvedValue(undefined);
     const provider = createSessionProvider({
       getUserEmail: async () => senderEmail,
       sendReply: sendReplySpy,
+      removeRunPlaceholder,
     });
     const manager = new ChatOpsManager();
 
@@ -6341,6 +6349,12 @@ describe("ChatOpsManager server-side sessions", () => {
     expect(firstResult.agentResponse).toBe("");
     expect(sendReplySpy).toHaveBeenCalledTimes(1);
     expect(sendReplySpy.mock.calls[0][0].text).toContain("Second reply");
+    // Its own working placeholder goes (an MS Teams "Thinking..." message
+    // would otherwise stay in the thread); the follow-up's does not.
+    expect(removeRunPlaceholder).toHaveBeenCalledTimes(1);
+    expect(removeRunPlaceholder.mock.calls[0][0]).toMatchObject({
+      telegramMessageId: 100,
+    });
 
     const secondCall = executeSpy.mock.calls[1][0];
     expect(JSON.stringify(secondCall.messages)).toContain("first message");

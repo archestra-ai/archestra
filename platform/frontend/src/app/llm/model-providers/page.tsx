@@ -252,16 +252,14 @@ export default function ApiKeysPage() {
   const { data: blockingVirtualKeys, isPending: isLoadingVirtualKeys } =
     useAllVirtualApiKeys({
       providerApiKeyId: selectedApiKeyId ?? undefined,
-      limit: 100,
-      offset: 0,
+      everyPage: true,
       enabled: !!selectedApiKeyId && isDeleteDialogOpen,
     });
   const { data: blockingOauthClientsData, isPending: isLoadingOauthClients } =
     useOauthClients({
       capability: "llm:proxy",
       providerApiKeyId: selectedApiKeyId ?? undefined,
-      limit: 100,
-      offset: 0,
+      everyPage: true,
       enabled: !!selectedApiKeyId && isDeleteDialogOpen,
     });
   const blockingOauthClients = blockingOauthClientsData?.data ?? [];

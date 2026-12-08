@@ -198,7 +198,7 @@ import { useOrganization } from "@/lib/organization.query";
 import { useProject, useProjectFiles } from "@/lib/projects/projects.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { useScheduleTriggerRun } from "@/lib/schedule-trigger.query";
-import { useSkill, useSkillsPaginated } from "@/lib/skills/skill.query";
+import { useSkill, useSkillsList } from "@/lib/skills/skill.query";
 import { cn } from "@/lib/utils/tailwind";
 import { ViewTransition } from "@/lib/view-transition";
 import {
@@ -673,9 +673,8 @@ export function ChatPageContent({
   // composer's agent is the initial agent — so the same environment filter
   // (forAgentId) applies here; a cross-environment skill resolves
   // "unavailable" rather than prefilling a token the composer can't parse.
-  const urlSkillCommandsQuery = useSkillsPaginated(
+  const urlSkillCommandsQuery = useSkillsList(
     {
-      limit: 100,
       forAgentId: initialAgentId ?? undefined,
       includeContent: false,
     },
@@ -713,8 +712,8 @@ export function ChatPageContent({
     const action = resolveUrlSkillAction({
       skill: urlSkillQuery.data ?? null,
       isError: urlSkillQuery.isError,
-      skillCommands: urlSkillCommandsQuery.data?.data
-        ? buildSkillCommands(urlSkillCommandsQuery.data.data)
+      skillCommands: urlSkillCommandsQuery.data
+        ? buildSkillCommands(urlSkillCommandsQuery.data)
         : [],
     });
     if (action.kind === "prefill") {
@@ -780,8 +779,8 @@ export function ChatPageContent({
           name: urlExternalMcpSkillName,
           serverName: urlExternalMcpServerName,
         },
-        skillCommands: urlSkillCommandsQuery.data?.data
-          ? buildSkillCommands(urlSkillCommandsQuery.data.data)
+        skillCommands: urlSkillCommandsQuery.data
+          ? buildSkillCommands(urlSkillCommandsQuery.data)
           : [],
       }),
       displayName: urlExternalMcpSkillDisplayName,

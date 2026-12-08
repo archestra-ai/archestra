@@ -6,6 +6,7 @@ import { useAllMatching } from "@/lib/hooks/use-all-matching";
 import { fetchInIdChunks } from "@/lib/knowledge/fetch-in-id-chunks";
 import { useOrganization } from "@/lib/organization.query";
 import { handleApiError, throwOnApiError } from "@/lib/utils/api";
+import { fetchAllPages } from "@/lib/utils/fetch-all-pages";
 
 const {
   bulkDeleteKnowledgeBases,
@@ -66,21 +67,33 @@ export function useKnowledgeBaseConfigStatus() {
 
 // ===== Query hooks =====
 
+/**
+ * Knowledge bases for a picker. With no `limit`, every one in the
+ * organization, read page by page; with a `limit`, that one page (search
+ * results that show only the top matches).
+ */
 export function useKnowledgeBases(params?: KnowledgeBasesListParams) {
   return useQuery({
     queryKey: ["knowledge-bases", "all", params?.query],
     queryFn: async () => {
-      const { data, error } = await getKnowledgeBases({
-        query: {
-          limit: params?.query?.limit ?? 100,
-          offset: params?.query?.offset ?? 0,
-          search: params?.query?.search,
-          // No caller here shows which agents use a knowledge base.
-          includeAssignedAgents: false,
-        },
-      });
-      throwOnApiError(error);
-      return data?.data ?? [];
+      const fetchPage = async (page: { limit: number; offset: number }) => {
+        const { data, error } = await getKnowledgeBases({
+          query: {
+            ...page,
+            search: params?.query?.search,
+            // No caller here shows which agents use a knowledge base.
+            includeAssignedAgents: false,
+          },
+        });
+        throwOnApiError(error);
+        return { data: data?.data ?? [], total: data?.pagination?.total };
+      };
+      const limit = params?.query?.limit;
+      if (limit !== undefined) {
+        return (await fetchPage({ limit, offset: params?.query?.offset ?? 0 }))
+          .data;
+      }
+      return fetchAllPages(fetchPage);
     },
     enabled: params?.enabled,
   });

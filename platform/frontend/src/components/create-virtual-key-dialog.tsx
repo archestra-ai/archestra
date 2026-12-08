@@ -77,8 +77,7 @@ export function CreateVirtualKeyDialogWithData({
   const connectionBaseUrl = useConnectionBaseUrl();
   const { data: existingKeys } = useAllVirtualApiKeys({
     keyType,
-    limit: 100,
-    offset: 0,
+    everyPage: true,
     enabled: open && keyType === "standard",
     toastOnError: false,
   });

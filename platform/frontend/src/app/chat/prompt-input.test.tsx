@@ -16,7 +16,7 @@ import { NEW_CHAT_DRAFT_STORAGE_KEY } from "@/lib/chat/chat-utils";
 
 const {
   mockUseChatPlaceholder,
-  mockUseSkillsPaginated,
+  mockUseSkillsList,
   mockTextInputSetInput,
   mockTextInputClear,
   mockControllerState,
@@ -27,7 +27,7 @@ const {
   mockConversationState,
 } = vi.hoisted(() => ({
   mockUseChatPlaceholder: vi.fn(),
-  mockUseSkillsPaginated: vi.fn(),
+  mockUseSkillsList: vi.fn(),
   mockTextInputSetInput: vi.fn(),
   mockTextInputClear: vi.fn(),
   mockControllerState: { value: "", files: [] as { url: string }[] },
@@ -353,7 +353,7 @@ vi.mock("@/lib/chat/chat-placeholder.hook", () => ({
 }));
 
 vi.mock("@/lib/skills/skill.query", () => ({
-  useSkillsPaginated: (...args: unknown[]) => mockUseSkillsPaginated(...args),
+  useSkillsList: (...args: unknown[]) => mockUseSkillsList(...args),
 }));
 
 vi.mock("@/lib/auth/auth.query");
@@ -444,7 +444,7 @@ describe("ArchestraPromptInput", () => {
       placeholder: "Animated placeholder",
       isAnimating: true,
     });
-    mockUseSkillsPaginated.mockReturnValue({
+    mockUseSkillsList.mockReturnValue({
       data: undefined,
       isLoading: false,
     });
@@ -1521,8 +1521,8 @@ describe("ArchestraPromptInput", () => {
         data: { skillToolsEnabled: true },
         isLoading: false,
       } as unknown as ReturnType<typeof useOrganization>);
-      mockUseSkillsPaginated.mockReturnValue({
-        data: { data: [skill] },
+      mockUseSkillsList.mockReturnValue({
+        data: [skill],
         isLoading: false,
       });
     });
@@ -1532,8 +1532,8 @@ describe("ArchestraPromptInput", () => {
 
       render(<ArchestraPromptInput {...defaultProps} />);
 
-      expect(mockUseSkillsPaginated).toHaveBeenCalledWith(
-        { limit: 100, forAgentId: defaultProps.agentId, includeContent: false },
+      expect(mockUseSkillsList).toHaveBeenCalledWith(
+        { forAgentId: defaultProps.agentId, includeContent: false },
         { enabled: false },
       );
     });
@@ -1544,8 +1544,8 @@ describe("ArchestraPromptInput", () => {
       render(<ArchestraPromptInput {...defaultProps} />);
 
       // The command menu needs names and descriptions, never SKILL.md bodies.
-      expect(mockUseSkillsPaginated).toHaveBeenCalledWith(
-        { limit: 100, forAgentId: defaultProps.agentId, includeContent: false },
+      expect(mockUseSkillsList).toHaveBeenCalledWith(
+        { forAgentId: defaultProps.agentId, includeContent: false },
         { enabled: true },
       );
     });
@@ -1654,12 +1654,10 @@ describe("ArchestraPromptInput", () => {
         data: { skillToolsEnabled: true },
         isLoading: false,
       } as unknown as ReturnType<typeof useOrganization>);
-      mockUseSkillsPaginated.mockReturnValue({
-        data: {
-          data: [
-            { id: "local-skill", name: "Local Skill", description: "Local" },
-          ],
-        },
+      mockUseSkillsList.mockReturnValue({
+        data: [
+          { id: "local-skill", name: "Local Skill", description: "Local" },
+        ],
         isLoading: false,
       });
       mockControllerState.value = "/local-skill do the thing";
@@ -1689,16 +1687,14 @@ describe("ArchestraPromptInput", () => {
         data: { skillToolsEnabled: true },
         isLoading: false,
       } as unknown as ReturnType<typeof useOrganization>);
-      mockUseSkillsPaginated.mockReturnValue({
-        data: {
-          data: [
-            {
-              id: "local-collision",
-              name: "TTRPG Helper Fallout RPG",
-              description: "Local collision",
-            },
-          ],
-        },
+      mockUseSkillsList.mockReturnValue({
+        data: [
+          {
+            id: "local-collision",
+            name: "TTRPG Helper Fallout RPG",
+            description: "Local collision",
+          },
+        ],
         isLoading: false,
       });
       mockControllerState.value = "/ttrpg-helper-fallout-rpg-2 local task";

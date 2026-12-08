@@ -53,6 +53,24 @@ pnpm knip   # flags unused exports; part of frontend check:ci
 - Prefer components from `frontend/src/components/ui` over plain HTML elements when a component exists.
 - Use `Input` over raw `<input>`, and the matching UI component for selects and other controls.
 
+## Pickers over records
+
+A picker whose options are records people create (teams, users, projects, virtual keys, OAuth clients, agents, knowledge sources, MCP servers) must be searchable and scroll inside a bounded popover. Never render such a list as a plain `Select`/`SelectItem`: an organization with a few hundred rows gets a full-height, unsearchable wall of names.
+
+Use the canonical picker for the entity, so it looks the same on every screen:
+
+| Entity | Component |
+| --- | --- |
+| Team (one) | `TeamSelect` (`components/team-select.tsx`). `noneOption` adds a pinned "no team" choice; `labelFor` shows e.g. the hierarchy path |
+| User | `RemoteUserSelect`, `UserSearchableMultiSelect` |
+| Virtual key | `VirtualKeySearchableSelect` |
+| Credential on a connect step (key or OAuth client) | `CredentialSelect` (`components/connect-rail.tsx`) |
+| Anything else | `SearchableSelect` / `SearchableMultiSelect`. Use `pinnedItems` for standing choices ("None", "Create automatically") and `footerItems` for actions ("Create new …") |
+
+Add a new entity's canonical picker next to these, then use it everywhere that entity is picked; do not restyle the rows per screen. A plain `Select` stays right for short fixed sets (enums, a scope or format choice).
+
+The options must be the whole list: read it with `fetchAllPages` (`lib/utils/fetch-all-pages.ts`), never one 100-row page, or search on the server.
+
 ## Buttons
 
 Never use a raw `<button>`; use `Button` with a standard size. `tools/biome-plugins/no-raw-button.grit` fails the build on a raw `<button>` outside `components/ui/`, and its diagnostics cannot be suppressed.

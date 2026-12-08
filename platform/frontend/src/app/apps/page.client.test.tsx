@@ -36,10 +36,9 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("@/lib/app.query", () => ({
-  APPS_FIRST_PAGE: { page: 1, limit: 100 },
   useAppLabelKeys: () => ({ data: [] }),
   useAppLabelValues: () => ({ data: [] }),
-  useApps: () => ({
+  useAllApps: () => ({
     data: { data: mocks.apps },
     isPending: false,
     isFetching: false,

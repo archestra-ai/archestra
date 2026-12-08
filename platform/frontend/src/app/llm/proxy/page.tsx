@@ -382,13 +382,12 @@ function ConnectSteps({
 
   const { data: virtualKeys } = useAllVirtualApiKeys({
     keyType: auth === "passthrough" ? "passthrough" : "standard",
-    limit: 100,
-    offset: 0,
+    everyPage: true,
     enabled: auth === "standard" || auth === "passthrough",
     toastOnError: false,
   });
   const { data: oauthClients } = useLlmOauthClients({
-    limit: 100,
+    everyPage: true,
     enabled: auth === "oauth",
     toastOnError: false,
   });

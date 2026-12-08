@@ -51,6 +51,7 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { TableRowActions } from "@/components/table-row-actions";
+import { TeamSelect } from "@/components/team-select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
@@ -135,7 +136,6 @@ const DEFAULT_FORM_STATE: LimitFormState = {
   labels: [],
 };
 
-const LIMITS_ENTITY_SELECTOR_PAGE_SIZE = 100;
 const MAX_VISIBLE_MODEL_BADGES = 3;
 
 const ENTITY_TYPE_ITEMS: Array<{
@@ -236,11 +236,11 @@ export default function LimitsPage() {
   });
   const { data: defaultUserLimits = [] } = useDefaultUserLimits();
   const { data: virtualKeysData } = useAllVirtualApiKeys({
-    limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
+    everyPage: true,
   });
   const virtualKeys = virtualKeysData?.data ?? [];
   const { data: oauthClientsData } = useLlmOauthClients({
-    limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
+    everyPage: true,
   });
   const oauthClients = oauthClientsData?.data ?? [];
   const { data: agents = [] } = useAgentOptionsByIds({
@@ -1024,20 +1024,17 @@ export default function LimitsPage() {
                 />
 
                 {formState.entityType === "team" && (
-                  <SearchableSelect
-                    value={formState.entityId}
+                  <TeamSelect
+                    ariaLabel="Team"
+                    value={formState.entityId || null}
                     onValueChange={(value) =>
                       setFormState((current) => ({
                         ...current,
-                        entityId: value,
+                        entityId: value ?? "",
                       }))
                     }
                     placeholder="Select team"
-                    items={teams.map((team) => ({
-                      value: team.id,
-                      label: team.name,
-                      description: team.description ?? undefined,
-                    }))}
+                    teams={teams}
                     className="w-full sm:flex-1"
                   />
                 )}

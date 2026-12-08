@@ -2333,10 +2333,14 @@ async function handleObservedLLMProxy<
       const row = await LlmProviderApiKeyModel.findById(
         member.providerApiKeyId,
       );
+      // A pool member and a routed tier are both reached on the request's
+      // wire: a Responses call needs its provider's Responses adapter, or its
+      // body goes to the chat endpoint (Azure: "400 Unsupported data type").
+      const memberWire = modelPoolPlan ? poolWire : autoRouteWire;
       const adapter = memberAdapter(
         member.provider,
-        modelPoolPlan ? (poolWire ?? undefined) : undefined,
-        modelPoolPlan ? member.modelId : undefined,
+        memberWire ?? undefined,
+        memberWire ? member.modelId : undefined,
       );
       if (!row || !adapter) {
         throw new ApiError(500, "Model pool member key no longer exists");
@@ -5571,7 +5575,8 @@ async function openUpstream<TRequest, T>(params: {
     } catch (error) {
       ctx.upstreamAttempt.attemptOutcome = "failed";
       ctx.upstreamAttempt.failureReason =
-        poolFailoverReason(error)?.reason ?? "error";
+        poolFailoverReason(error, ctx.upstreamAttempt.provider ?? providerName)
+          ?.reason ?? "error";
       throw error;
     }
   }

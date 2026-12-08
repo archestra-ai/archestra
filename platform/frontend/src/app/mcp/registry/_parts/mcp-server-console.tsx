@@ -137,9 +137,7 @@ export function McpServerConsole({
       : null;
   const status = serverId ? deploymentStatuses[serverId] : undefined;
   const isRunning = status?.state === "running";
-  // The Inspector talks to the live server: a pod once it runs, or a remote
-  // server's URL straight away.
-  const canInspect = !hasPods || isRunning;
+  const isAsleep = status?.state === "hibernated" || status?.state === "waking";
 
   // A shell runs commands inside the server's container in the cluster, so it
   // stays with the people who manage installations; the backend refuses it to
@@ -147,6 +145,32 @@ export function McpServerConsole({
   const { data: canOpenShell } = useHasPermissions({
     mcpServerInstallation: ["update"],
   });
+  // Opening the Shell or the Inspector on a hibernated server wakes it (the
+  // backend runs the same wake a tool call does), so a dormant pod may start a
+  // session too.
+  const shellAllowed = tab === "debug" && !!serverId && !!canOpenShell;
+  const wakeableTab = shellAllowed || (tab === "inspector" && !!serverId);
+  // A tab that started a wake stays on its session through the states a wake
+  // passes through or ends in, so it shows the backend's answer (and a retry)
+  // instead of dropping back to the not-running page mid-wake.
+  const [wakingSession, setWakingSession] = useState<string | null>(null);
+  // Scoped to the tab and the connection: a wake one tab started must not
+  // open the other tab, or another connection, on a failed pod.
+  const sessionKey = serverId ? `${tab}:${serverId}` : null;
+  useEffect(() => {
+    // Kept until the tab is left: a waking pod can report running for a
+    // moment and still fail before the session connects.
+    if (!wakeableTab) setWakingSession(null);
+    else if (isAsleep) setWakingSession(sessionKey);
+    else setWakingSession((prev) => (prev === sessionKey ? prev : null));
+  }, [wakeableTab, isAsleep, sessionKey]);
+  const wakeInProgress =
+    wakingSession === sessionKey &&
+    (status?.state === "pending" || status?.state === "failed");
+  const mayWake = isAsleep || wakeInProgress;
+  // The Inspector talks to the live server: a pod once it runs (waking it
+  // first when it sleeps), or a remote server's URL straight away.
+  const canInspect = !hasPods || isRunning || mayWake;
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -159,8 +183,7 @@ export function McpServerConsole({
     inspectorServerId,
     tab === "inspector" && canInspect,
   );
-  const shellActive =
-    tab === "debug" && !!serverId && !!canOpenShell && isRunning;
+  const shellActive = shellAllowed && (isRunning || mayWake);
   const shell = useShellSession(serverId, shellActive);
 
   let actions: ReactNode = null;
@@ -223,7 +246,7 @@ export function McpServerConsole({
     }
     statusLeft =
       inspectorServerId && canInspect ? (
-        <InspectorStatus inspector={inspector} />
+        <InspectorStatus inspector={inspector} waking={isAsleep} />
       ) : (
         <StatusItem>
           <Pulse tone="off" />
@@ -251,7 +274,7 @@ export function McpServerConsole({
     ) : !canInspect ? (
       <PodNotRunningState status={status} purpose="inspector" />
     ) : (
-      <InspectorBody inspector={inspector} />
+      <InspectorBody inspector={inspector} waking={isAsleep} />
     );
   } else {
     if (shellActive && shell.status === "connected") {
@@ -286,7 +309,7 @@ export function McpServerConsole({
         title="Shell access is limited to installation admins"
         detail="A shell runs commands inside the server's container, so it needs permission to manage MCP server installations."
       />
-    ) : !isRunning ? (
+    ) : !shellActive ? (
       <PodNotRunningState status={status} purpose="shell" />
     ) : (
       <ShellBody shell={shell} />
@@ -802,7 +825,7 @@ function PodNotRunningState({
       <ConsoleState
         tone="info"
         title="Scaled down while idle"
-        detail={`${what}. It wakes automatically on the next tool call.`}
+        detail={`${what}. Opening this tab wakes it.`}
       />
     );
   }

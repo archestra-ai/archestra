@@ -622,6 +622,40 @@ printf '%s' '{"hook_event_name":"Stop","session_id":"main-session","last_assista
     });
   });
 
+  // Claude Code reports a subagent's API failure through StopFailure with the
+  // parent's session_id; only agent_id tells the two apart.
+  test.each(["one_shot", "interactive"] as const)(
+    "keeps the turn running when a subagent's API call fails in %s mode",
+    async (mode) => {
+      await withClaudeHookSequence({
+        mode,
+        payloads: {},
+        script: `printf '%s' '{"hook_event_name":"SessionStart","session_id":"main-session"}' | "$session_hook"
+printf '%s' '{"hook_event_name":"StopFailure","session_id":"main-session","agent_id":"a439f9d19be6fcbaa","agent_type":"code-review","error":"model_not_found"}' | "$failure_hook"
+for marker in turn-complete turn-complete.failed final-answer.txt test-turn.failure attention; do
+  if [ -e "$ARCHESTRA_AGENT_RUNTIME_DIR/$marker" ]; then
+    touch "$ARCHESTRA_AGENT_RUNTIME_DIR/premature-completion"
+  fi
+done
+printf '%s' '{"hook_event_name":"Stop","session_id":"main-session","last_assistant_message":"Main session finished.","background_tasks":[],"session_crons":[]}' | "$stop_hook"`,
+        verify: async ({ runtime, result }) => {
+          expect(result.code).toBe(0);
+          expect(result.killed).not.toBe(true);
+          await expect(
+            readFile(path.join(runtime, "premature-completion")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          await expect(
+            readFile(path.join(runtime, "test-turn.failure")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          if (mode === "one_shot") {
+            expect(result.stdout).toContain("Main session finished.");
+            expect(result.stdout).not.toContain("Claude Code rejected");
+          }
+        },
+      });
+    },
+  );
+
   test.each([
     ["Bash", { backgroundTaskId: "review-1" }],
     ["Agent", { isAsync: true, agentId: "review-1" }],

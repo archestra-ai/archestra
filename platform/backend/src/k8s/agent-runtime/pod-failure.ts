@@ -143,6 +143,64 @@ export function classifyAgentRuntimePodFailure(
   return "pod.failed";
 }
 
+/** The Agent Sandbox `Finished` reason for a pod that exited with status 0. */
+export const AGENT_SANDBOX_POD_SUCCEEDED_REASON = "PodSucceeded";
+
+/**
+ * Why a turn ended when its pod finished cleanly before the turn published a
+ * result. The runtime's supervisor does not exit on its own while a turn runs,
+ * so a clean exit means something outside the run stopped the pod. Usually
+ * its node shut down (a Spot VM preemption, a node upgrade) and the kubelet
+ * stopped the pod gracefully. Kubernetes then calls the pod Succeeded and the
+ * Sandbox says "Pod completed successfully", which says the opposite of what
+ * happened. The pod is often gone by the time the turn is read: without it,
+ * the turn is `turn.interrupted`; with a disruption on record it is
+ * `pod.evicted`. Both are retriable and auto-continue picks them up.
+ */
+export function describeAgentRuntimePodStop(
+  pod: V1Pod | null,
+  namespace: string,
+): {
+  reason: string;
+  code: Extract<AgentRunFailureCode, "pod.evicted" | "turn.interrupted">;
+} {
+  const details: string[] = [];
+  const reason = diagnosticText(pod?.status?.reason);
+  const message = diagnosticText(pod?.status?.message);
+  if (reason) details.push(`Reason: ${reason}`);
+  if (message) details.push(message);
+  let disrupted = false;
+  for (const condition of pod?.status?.conditions ?? []) {
+    if (condition.type !== "DisruptionTarget" || condition.status !== "True")
+      continue;
+    disrupted = true;
+    const disruption = [
+      diagnosticText(condition.reason),
+      diagnosticText(condition.message),
+    ]
+      .filter(Boolean)
+      .join(": ");
+    if (disruption) details.push(disruption);
+  }
+  const name = diagnosticText(pod?.metadata?.name);
+  const summary = [
+    "The run's pod stopped before the turn finished. Kubernetes reported it as completed, but the turn saved no result, so something outside the run stopped it. This usually means its node shut down or was reclaimed, for example a Spot VM preemption.",
+    "The run's files and conversation are kept. Continue the run to pick up where it stopped.",
+    ...(name ? [`Pod: ${diagnosticText(namespace)}/${name}`] : []),
+    ...details,
+  ].join("\n");
+  return {
+    reason:
+      summary.length > 4096
+        ? `${summary.slice(0, 4096 - TRUNCATED.length - 1)}\n${TRUNCATED}`
+        : summary,
+    code:
+      disrupted || reason === "Evicted" || reason === "Terminated"
+        ? "pod.evicted"
+        : "turn.interrupted",
+  };
+}
+
 /**
  * The runtime tier a pod runs at, from its container's environment: a cold
  * pod gets it with the run's variables, a warm pool's pod with its template.

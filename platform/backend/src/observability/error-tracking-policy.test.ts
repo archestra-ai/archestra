@@ -247,12 +247,25 @@ describe("classifyErrorForTracking", () => {
     });
   });
 
-  test("groups database resource exhaustion by root cause", () => {
-    // One full disk (or exhausted memory/connection slots) fails every
-    // in-flight query; per-statement wrappers must not fragment it.
+  test("does not report a full database disk", () => {
+    // The operator's capacity to free or expand, not a defect of ours.
     const pgError = Object.assign(
       new Error("could not write init file: No space left on device"),
       { code: "53100" },
+    );
+    const dbError = new Error(
+      'Failed query: select "id" from "agents" where "slug" = $1',
+      { cause: pgError },
+    );
+    expect(classifyErrorForTracking(dbError).report).toBe(false);
+  });
+
+  test("groups other database resource exhaustion by root cause", () => {
+    // Exhausted connection slots fail every in-flight query; per-statement
+    // wrappers must not fragment it.
+    const pgError = Object.assign(
+      new Error("sorry, too many clients already"),
+      { code: "53300" },
     );
     const dbError = new Error(
       'Failed query: select "id" from "agents" where "slug" = $1',
@@ -262,11 +275,11 @@ describe("classifyErrorForTracking", () => {
     expect(decision.report).toBe(true);
     expect(decision.fingerprint).toEqual([
       "db-resource-exhaustion",
-      "disk_full",
+      "too_many_connections",
     ]);
     expect(decision.tags).toMatchObject({
       error_type: "db_resource_exhaustion",
-      db_error_code: "disk_full",
+      db_error_code: "too_many_connections",
     });
   });
 

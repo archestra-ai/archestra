@@ -33,6 +33,20 @@ const anthropicCredit = () =>
     undefined,
     new Headers(),
   );
+const anthropicUsageLimit = () =>
+  new AnthropicAPIError(
+    400,
+    {
+      type: "error",
+      error: {
+        type: "api_validation_error",
+        message:
+          "You have reached your specified API usage limits. You will regain access on 2026-08-01 at 00:00 UTC.",
+      },
+    },
+    undefined,
+    new Headers(),
+  );
 
 test("classifies provider credit refusals without broad 400 or rate-limit matches", () => {
   expect(poolFailoverReason(credit(402, {}), "openai")?.reason).toBe(
@@ -46,6 +60,10 @@ test("classifies provider credit refusals without broad 400 or rate-limit matche
       ?.reason,
   ).toBe("credit_exhausted (429)");
   expect(poolFailoverReason(anthropicCredit(), "anthropic")?.reason).toBe(
+    "credit_exhausted (400)",
+  );
+  // A key over the usage limit set for it is refused with a plain 400 too.
+  expect(poolFailoverReason(anthropicUsageLimit(), "anthropic")?.reason).toBe(
     "credit_exhausted (400)",
   );
   expect(poolFailoverReason(anthropicCredit(), "openai")).toBeUndefined();
@@ -73,6 +91,42 @@ test("classifies provider credit refusals without broad 400 or rate-limit matche
       "openai",
     ),
   ).toBeUndefined();
+});
+
+test("classifies a subscription that used up its plan's usage as exhausted, and a request-rate limit as transient", () => {
+  // ChatGPT plan usage, as the Codex backend reports it.
+  expect(
+    poolFailoverReason(
+      credit(429, { type: "usage_limit_reached", message: "limit" }),
+      "openai",
+    )?.reason,
+  ).toBe("credit_exhausted (429)");
+  // A Claude subscription whose unified usage limit is rejected.
+  const claude429 = (unifiedStatus: string) =>
+    new AnthropicAPIError(
+      429,
+      { type: "error", error: { type: "rate_limit_error", message: "x" } },
+      undefined,
+      new Headers({ "anthropic-ratelimit-unified-status": unifiedStatus }),
+    );
+  expect(poolFailoverReason(claude429("rejected"), "anthropic")?.reason).toBe(
+    "credit_exhausted (429)",
+  );
+  expect(poolFailoverReason(claude429("allowed"), "anthropic")?.reason).toBe(
+    "rate_limited (429)",
+  );
+  // The header on another status is no exhaustion.
+  expect(
+    poolFailoverReason(
+      new AnthropicAPIError(
+        529,
+        { type: "error", error: { type: "overloaded_error", message: "x" } },
+        undefined,
+        new Headers({ "anthropic-ratelimit-unified-status": "rejected" }),
+      ),
+      "anthropic",
+    )?.reason,
+  ).toBe("server_error (529)");
 });
 
 for (const cooldownSeconds of [undefined, 120]) {

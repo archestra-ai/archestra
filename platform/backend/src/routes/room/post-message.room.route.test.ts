@@ -17,7 +17,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
     ).json().messages as { seq: number; body: string }[];
 
   test("posts a message with the sender's name and the next seq, without an audit row", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
 
     const first = await ctx.post(ctx.alice, roomId, {
       body: "the build is red",
@@ -48,25 +48,27 @@ describe("POST /api/rooms/:roomId/messages", () => {
     expect(audit.data).toEqual([]);
   });
 
-  test("a non-member, a missing room and another organization's user get the same 404", async ({
+  test("a private room someone else made, a missing room and another organization's room get the same 404", async ({
     makeOrganization,
     makeUser,
     makeMember,
   }) => {
     const roomId = await ctx.makeRoom();
+    const privateRoomId = await ctx.makeRoom({ name: "notes", private: true });
     const outsider = await makeUser();
     await makeMember(outsider.id, (await makeOrganization()).id);
 
-    const nonMember = await ctx.post(ctx.bob, roomId, { body: "hi" });
+    const notTheirs = await ctx.post(ctx.bob, privateRoomId, { body: "hi" });
     const missingRoom = await ctx.post(ctx.bob, randomUUID(), { body: "hi" });
     const otherOrganization = await ctx.post(outsider, roomId, { body: "hi" });
 
-    expect(nonMember.statusCode).toBe(404);
+    expect(notTheirs.statusCode).toBe(404);
     expect(missingRoom.statusCode).toBe(404);
     expect(otherOrganization.statusCode).toBe(404);
-    expect(nonMember.json()).toEqual(missingRoom.json());
+    expect(notTheirs.json()).toEqual(missingRoom.json());
     expect(otherOrganization.json()).toEqual(missingRoom.json());
     expect(await read(roomId)).toEqual([]);
+    expect(await read(privateRoomId)).toEqual([]);
   });
 
   test("a retry with the same request id and content returns the first message", async () => {
@@ -88,7 +90,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
   });
 
   test("the same request id with other content is a conflict", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, { clientRequestId: "r1", body: "once" });
 
     const otherBody = await ctx.post(ctx.alice, roomId, {
@@ -130,7 +132,7 @@ describe("POST /api/rooms/:roomId/messages", () => {
   });
 
   test("concurrent posts get distinct consecutive seqs", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
 
     const responses = await Promise.all(
       Array.from({ length: 6 }, (_, index) =>

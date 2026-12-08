@@ -66,9 +66,6 @@ workflows:
     '.github/workflows/deploy-dev-platform-images.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.46.2'
-    '.github/workflows/deploy-platform-environment.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'archestra-ai/.github@v1.46.2'
     '.github/workflows/docker-image-scanning.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
@@ -133,6 +130,7 @@ workflows:
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+        - 'archestra-ai/.github@v1.46.2'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'

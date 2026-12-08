@@ -21,8 +21,8 @@ describe("GET /api/rooms/waiting", () => {
   };
 
   test("lists the open asks addressed to the caller across their rooms, oldest first", async () => {
-    const design = await ctx.makeRoom({ name: "design", withBob: true });
-    const build = await ctx.makeRoom({ name: "build", withBob: true });
+    const design = await ctx.makeRoom({ name: "design" });
+    const build = await ctx.makeRoom({ name: "build" });
     const file = (
       await ctx.upload(ctx.alice, design, {
         name: "plan.md",
@@ -80,7 +80,7 @@ describe("GET /api/rooms/waiting", () => {
   });
 
   test("an ask leaves the list when it is answered in its thread or closed", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     for (const body of ["first?", "second?", "third?"]) {
       await ctx.post(ctx.alice, roomId, { body, askEmail: ctx.bob.email });
     }
@@ -98,18 +98,19 @@ describe("GET /api/rooms/waiting", () => {
     ]);
   });
 
-  test("shows nothing from a room the caller is no longer a member of", async () => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+  test("shows nothing from a private room someone else made", async () => {
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, {
       body: "still there?",
       askEmail: ctx.bob.email,
     });
     expect(await waiting(ctx.bob)).toHaveLength(1);
 
-    // No route removes a member yet; the list must follow membership anyway.
+    // No route makes a room private yet; the list must follow the room anyway.
     await db
-      .delete(schema.roomMembersTable)
-      .where(eq(schema.roomMembersTable.userId, ctx.bob.id));
+      .update(schema.roomsTable)
+      .set({ isPrivate: true })
+      .where(eq(schema.roomsTable.id, roomId));
 
     expect(await waiting(ctx.bob)).toEqual([]);
   });
@@ -118,7 +119,7 @@ describe("GET /api/rooms/waiting", () => {
     makeUser,
     makeMember,
   }) => {
-    const roomId = await ctx.makeRoom({ withBob: true });
+    const roomId = await ctx.makeRoom();
     await ctx.post(ctx.alice, roomId, {
       body: "review?",
       askEmail: ctx.bob.email,

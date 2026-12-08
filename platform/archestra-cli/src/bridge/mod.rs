@@ -30,7 +30,7 @@ pub mod config;
 mod control;
 pub mod control_plane;
 mod dispatcher;
-mod files;
+pub(crate) mod files;
 mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
 mod instance;

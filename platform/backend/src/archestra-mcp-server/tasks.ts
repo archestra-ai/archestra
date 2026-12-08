@@ -245,6 +245,14 @@ export async function resolveTargetAgentId(params: {
 export async function checkCallerSubagentAccess(
   callerAgentId: string,
   targetAgent: Pick<Agent, "id" | "name" | "environmentId">,
+  /**
+   * `existing_run` when the caller reads or steers a run that already exists,
+   * not starts one. A run reached through an assigned orchestrator is the
+   * caller's to follow whether that orchestrator balances load or picks the
+   * worker with its own model; only starting one directly needs the balancer,
+   * which starts it in the orchestrator's place.
+   */
+  reach: "start" | "existing_run" = "start",
 ): Promise<
   | { allowed: true }
   | {
@@ -297,7 +305,7 @@ export async function checkCallerSubagentAccess(
         const routerLbConfig = normalizeSubagentLoadBalancingConfig(
           routerAgent.subagentLoadBalancing,
         );
-        if (!routerLbConfig?.enabled) {
+        if (!routerLbConfig?.enabled && reach === "start") {
           continue;
         }
         const routerExcludedIds =
@@ -1400,6 +1408,7 @@ const registry = defineArchestraTools([
             const subagentAccess = await checkCallerSubagentAccess(
               context.agent.id,
               targetAgent,
+              "existing_run",
             );
             if (!subagentAccess.allowed) {
               return errorResult("Saved run not found");
@@ -1689,6 +1698,7 @@ const registry = defineArchestraTools([
           context,
           actor,
           taskId: args.run_id,
+          bytes: "in",
         });
         if (access.kind === "error") return access.result;
         direct = access.kind !== "parent";
@@ -2030,6 +2040,7 @@ const registry = defineArchestraTools([
           const subagentAccess = await checkCallerSubagentAccess(
             context.agent.id,
             agent,
+            "existing_run",
           );
           if (!subagentAccess.allowed) {
             return errorResult(
@@ -2436,6 +2447,7 @@ const registry = defineArchestraTools([
           context,
           actor,
           taskId: task.row.id,
+          bytes: "in",
         });
         if (access.kind === "error") return access.result;
         if (access.kind === "parent") {
@@ -2984,6 +2996,7 @@ async function requireAccessibleTask({
       const subagentAccess = await checkCallerSubagentAccess(
         callerAgentId,
         agent,
+        "existing_run",
       );
       if (!subagentAccess.allowed) {
         return notFound;
@@ -3270,6 +3283,8 @@ async function protectedFileAccess(params: {
   context: Pick<ArchestraContext, "agent" | "openappaRuntimeCall">;
   actor: A2AActor;
   taskId: string;
+  /** `in` when the call only writes into the run; anything else may read from it. */
+  bytes?: "in";
 }): Promise<
   | { kind: "open" }
   | { kind: "producer" }
@@ -3288,6 +3303,7 @@ async function protectedFileAccess(params: {
       const subagentAccess = await checkCallerSubagentAccess(
         params.context.agent.id,
         targetAgent,
+        "existing_run",
       );
       if (!subagentAccess.allowed) {
         return { kind: "error", result: errorResult("Saved run not found") };
@@ -3321,6 +3337,17 @@ async function protectedFileAccess(params: {
     return { kind: "error", result: errorResult(relation.reason) };
   }
   if (relation.kind === "producer") return { kind: "producer" };
+  // File bytes cross straight between a run and the session that started it.
+  // Through a helper only input does (see admitRuntimeSteer), so a read or a
+  // transfer is refused here before any byte is pinned.
+  if (relation.via.length > 0 && params.bytes !== "in") {
+    return {
+      kind: "error",
+      result: errorResult(
+        `A subagent of this conversation started this run, so this conversation cannot read or transfer its files directly; nothing was read. Ask the run for what you need with steer_agent_run and read its answer with get_agent_run, or open the files on the run page: ${agentRunUrl(params.taskId)}.`,
+      ),
+    };
+  }
   return {
     kind: "parent",
     child: relation.child,

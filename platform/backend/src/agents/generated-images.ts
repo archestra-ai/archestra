@@ -4,7 +4,6 @@ import logger from "@/logging";
 import A2ATaskFileModel from "@/models/a2a/task-file";
 import { fileStore } from "@/skills-sandbox/file-store";
 import type { GeneratedImage } from "@/types/generated-image";
-import { isUuid } from "@/utils/uuid";
 
 export type { GeneratedImage };
 
@@ -96,8 +95,10 @@ async function saveImage(params: {
   data: Buffer;
   index: number;
 }): Promise<GeneratedImage | null> {
-  // A run with no user behind it (a system schedule) has nowhere to keep it.
-  if (!isUuid(params.userId)) return null;
+  // A run with no user behind it (team and organization tokens run as
+  // "system") has nowhere to keep it. User ids are not UUIDs: better-auth
+  // makes random strings.
+  if (!params.userId || params.userId === "system") return null;
   const filename = `${slug(params.agentName)}-${crypto.randomUUID().slice(0, 8)}.${extension(params.mimeType)}`;
   try {
     const row = await fileStore.put({

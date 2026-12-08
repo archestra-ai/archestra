@@ -14,10 +14,6 @@
       "dependsOn": ["^build"],
       "cache": false
     },
-    "@archestra/sandbox-rs#build": {
-      "dependsOn": ["^build"],
-      "cache": false
-    },
     "@archestra/image-rs#build": {
       "dependsOn": ["^build"],
       "cache": false

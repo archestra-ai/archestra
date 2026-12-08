@@ -61,15 +61,15 @@ const sandboxTest = test.extend<{ spillContext: SpillContext }>({
 // enabling the runtime flags is enough (no container is built).
 describe("capChatToolResult", () => {
   const originalSkills = config.skillsSandbox.enabled;
-  const originalDagger = config.daggerRuntime.enabled;
+  const originalSandbox = config.codeRuntime.enabled;
 
   beforeEach(() => {
     (config.skillsSandbox as { enabled: boolean }).enabled = true;
-    (config.daggerRuntime as { enabled: boolean }).enabled = true;
+    (config.codeRuntime as { enabled: boolean }).enabled = true;
   });
   afterAll(() => {
     (config.skillsSandbox as { enabled: boolean }).enabled = originalSkills;
-    (config.daggerRuntime as { enabled: boolean }).enabled = originalDagger;
+    (config.codeRuntime as { enabled: boolean }).enabled = originalSandbox;
   });
 
   const oversized = `${"row,".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES / 2)}END`;

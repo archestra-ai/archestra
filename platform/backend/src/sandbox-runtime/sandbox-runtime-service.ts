@@ -1,30 +1,10 @@
-import type {
-  EnvironmentTarget,
-  ReplayEntry,
-  SecretEnvVar,
-} from "@archestra/sandbox-rs";
-import {
-  context as otelContext,
-  propagation as otelPropagation,
-} from "@opentelemetry/api";
 import config from "@/config";
 import logger from "@/logging";
 import * as metrics from "@/observability/metrics";
 import { podSandboxBackend } from "./pod-backend";
-import {
-  type NativeSandboxErrorCode,
-  SandboxRuntimeError,
-} from "./sandbox-runtime-error";
-
-// lazy-load the native addon: importing this module for codegen / openapi
-// generation, or running with the runtime disabled, must not require the
-// platform-specific `.node` binary to be present.
-type NativeBindings = typeof import("@archestra/sandbox-rs");
-let nativeBindings: Promise<NativeBindings> | null = null;
-function loadNative(): Promise<NativeBindings> {
-  nativeBindings ??= import("@archestra/sandbox-rs");
-  return nativeBindings;
-}
+import { SandboxRuntimeError } from "./sandbox-runtime-error";
+import type { EnvironmentTarget, ReplayEntry, SecretEnvVar } from "./types";
+import { validateArtifactRead, validateRun } from "./validation";
 
 export type SandboxRuntimeStatus =
   | "disabled"
@@ -52,30 +32,25 @@ interface RunCommandParams extends SandboxLimits {
    * resolve under. Required whenever `replayEntries` carry a `hostPath`.
    */
   spoolRoot?: string;
-  /**
-   * The environment isolation target. When set, the native session pool runs
-   * this command on that environment's engine; omitted uses the process-default
-   * engine.
-   */
+  /** The environment the sandbox runs in: its namespace and egress policy. */
   environment?: EnvironmentTarget;
   /**
-   * Environment variables handed to the live command as Dagger secrets: never
-   * written to a filesystem layer, never part of the replay log. Names must be
-   * upper-case POSIX identifiers and may not shadow the sandbox's own variables.
+   * Environment variables only the live command sees: never written to the
+   * sandbox's files, never part of its history. Names must be upper-case POSIX
+   * identifiers and may not shadow the sandbox's own variables.
    */
   secretEnv?: SecretEnvVar[];
   /** Bytes written to the live command's standard input. */
   stdin?: string;
   /**
-   * The id the command will be persisted under. Replaying it later with the
-   * same id reuses this run's cached result. Omit for a run that is never
-   * replayed: the native layer mints a fresh id, so the command always runs.
+   * The id the command will be persisted under. Omit for a run that is never
+   * part of a sandbox's history.
    */
   commandId?: string;
   /**
    * Names the sandbox this run continues. The pod backend keeps one pod per
    * key and applies only the replay entries it is missing; without a key the
-   * run gets a pod of its own. The Dagger backend ignores it.
+   * run gets a pod of its own.
    */
   sandboxKey?: string;
 }
@@ -101,9 +76,8 @@ interface ReadArtifactParams extends SandboxLimits {
   /** See {@link RunCommandParams.spoolRoot}. */
   spoolRoot?: string;
   /**
-   * The environment isolation target. Artifact extraction replays the recorded
-   * commands, so it must run on the same per-environment engine the sandbox ran
-   * on (else the replay bypasses the environment's egress policy).
+   * The environment the sandbox runs in. A read that has to rebuild the
+   * sandbox runs its history, so it must run under the same egress policy.
    */
   environment?: EnvironmentTarget;
   /** See {@link RunCommandParams.sandboxKey}. */
@@ -116,11 +90,9 @@ interface ReadArtifactResult {
 }
 
 /**
- * Process-singleton sandbox runtime — every shell command (skill sandbox or
- * python script) flows through this service. The native side keeps one
- * long-lived session with a pre-warmed base container, so per-call overhead is
- * dominated by the command itself rather than session/image setup. The backend
- * is currently Dagger; this wrapper is the seam where another could slot in.
+ * Process-singleton sandbox runtime: every shell command (skill sandbox or
+ * python script) flows through this service, which bounds how many run at once
+ * and hands each to the pod backend.
  */
 interface Waiter {
   resolve: () => void;
@@ -131,8 +103,6 @@ class SandboxRuntimeService {
   private status: SandboxRuntimeStatus = "disabled";
   private initPromise: Promise<void> | null = null;
   private lastInitAttemptAt = 0;
-  // Keep a base-image pull or setup failure actionable during the init cooldown.
-  private initBaseFailure: SandboxRuntimeError | null = null;
   private activeRuns = 0;
   private readonly waiters: Waiter[] = [];
   // consumers attached to the shared service. shutdown only fires when the
@@ -141,27 +111,22 @@ class SandboxRuntimeService {
   private readonly consumers = new Set<string>();
 
   get isEnabled(): boolean {
-    return config.daggerRuntime.enabled;
-  }
-
-  /** Pods carry their own timeouts and need neither the addon nor an engine. */
-  private get usesPods(): boolean {
-    return config.daggerRuntime.backend === "pod";
+    return config.codeRuntime.enabled;
   }
 
   get isReady(): boolean {
     return this.status === "ready";
   }
 
-  // Cached boot status for the /ready healthcheck. Never triggers init() or
-  // checkSession() — the poller reads a frozen snapshot, so an `error` here is
+  // Cached boot status for the /ready healthcheck. Never triggers init(): the
+  // poller reads a frozen snapshot, so an `error` here is
   // terminal (nothing re-runs the 10s retry during a readiness poll).
   get bootStatus(): SandboxRuntimeStatus {
     return this.status;
   }
 
   async init(): Promise<void> {
-    if (!config.daggerRuntime.enabled) {
+    if (!config.codeRuntime.enabled) {
       this.setStatus("disabled");
       return;
     }
@@ -188,37 +153,11 @@ class SandboxRuntimeService {
 
   async runCommand(params: RunCommandParams): Promise<RunCommandResult> {
     await this.ensureReady();
-    if (this.usesPods) {
-      await this.acquire();
-      try {
-        return await podSandboxBackend.run({
-          ...params,
-          replayEntries: params.replayEntries ?? [],
-        });
-      } catch (error) {
-        throw this.normalizeError(error);
-      } finally {
-        this.release();
-      }
-    }
-    const { runSandbox } = await loadNative();
+    const replayEntries = params.replayEntries ?? [];
+    validateRun({ ...params, replayEntries });
     await this.acquire();
     try {
-      return await this.withBackstop(params.timeoutSeconds, () =>
-        runSandbox({
-          traceparent: getTraceparent(),
-          replayEntries: params.replayEntries ?? [],
-          limits: this.limits(params),
-          spoolRoot: params.spoolRoot,
-          command: params.command,
-          cwd: params.cwd,
-          timeoutSeconds: params.timeoutSeconds,
-          environment: params.environment,
-          secretEnv: params.secretEnv,
-          stdin: params.stdin,
-          commandId: params.commandId,
-        }),
-      );
+      return await podSandboxBackend.run({ ...params, replayEntries });
     } catch (error) {
       throw this.normalizeError(error);
     } finally {
@@ -228,33 +167,14 @@ class SandboxRuntimeService {
 
   async readArtifact(params: ReadArtifactParams): Promise<ReadArtifactResult> {
     await this.ensureReady();
-    if (this.usesPods) {
-      await this.acquire();
-      try {
-        return await podSandboxBackend.readArtifact({
-          ...params,
-          replayEntries: params.replayEntries ?? [],
-        });
-      } catch (error) {
-        throw this.normalizeError(error);
-      } finally {
-        this.release();
-      }
-    }
-    const { readArtifact } = await loadNative();
+    const replayEntries = params.replayEntries ?? [];
+    validateArtifactRead({ ...params, replayEntries });
     await this.acquire();
     try {
-      return await this.withBackstop(ARTIFACT_BUDGET_SECONDS, () =>
-        readArtifact({
-          traceparent: getTraceparent(),
-          replayEntries: params.replayEntries ?? [],
-          limits: this.limits(params),
-          spoolRoot: params.spoolRoot,
-          path: params.path,
-          defaultCwd: params.defaultCwd,
-          environment: params.environment,
-        }),
-      );
+      return await podSandboxBackend.readArtifact({
+        ...params,
+        replayEntries,
+      });
     } catch (error) {
       throw this.normalizeError(error);
     } finally {
@@ -286,18 +206,6 @@ class SandboxRuntimeService {
         "ARCHESTRA_ENGINE_UNREACHABLE",
       ),
     );
-    // best-effort flush of the native OTLP batch so the last spans/logs aren't
-    // lost on process exit. force_flush is idempotent, so it's safe even when
-    // shutdown fires on the last consumer detaching mid-process. only meaningful
-    // if the addon was ever loaded (telemetry inits lazily on first sandbox use).
-    if (nativeBindings) {
-      try {
-        const native = await nativeBindings;
-        await native.flushTelemetry();
-      } catch (error) {
-        logger.warn({ error }, "sandbox-rs telemetry flush failed");
-      }
-    }
   }
 
   // === private ===
@@ -313,7 +221,7 @@ class SandboxRuntimeService {
   }
 
   private async ensureReady(): Promise<void> {
-    if (!config.daggerRuntime.enabled) {
+    if (!config.codeRuntime.enabled) {
       throw new SandboxRuntimeError(
         "the sandbox runtime is not enabled",
         "ARCHESTRA_INVALID_INPUT",
@@ -329,124 +237,44 @@ class SandboxRuntimeService {
       case "ready":
         return;
       default:
-        throw (
-          this.initBaseFailure ??
-          new SandboxRuntimeError(
-            "the sandbox runtime is not available (engine unreachable)",
-            "ARCHESTRA_ENGINE_UNREACHABLE",
-          )
+        throw new SandboxRuntimeError(
+          "the sandbox runtime is not available (the Kubernetes API is unreachable)",
+          "ARCHESTRA_ENGINE_UNREACHABLE",
         );
     }
   }
 
   private async doInit(): Promise<void> {
-    if (!config.daggerRuntime.enabled) {
+    if (!config.codeRuntime.enabled) {
       this.setStatus("disabled");
       return;
     }
     this.lastInitAttemptAt = Date.now();
     this.setStatus("initializing");
 
-    if (this.usesPods) {
-      try {
-        await podSandboxBackend.check();
-        if ((this.status as SandboxRuntimeStatus) === "stopped") return;
-        this.setStatus("ready");
-        logger.debug("[SandboxRuntime] ready — sandboxes run as pods");
-      } catch (error) {
-        if ((this.status as SandboxRuntimeStatus) !== "stopped") {
-          this.setStatus("error");
-        }
-        logger.error(
-          { err: error },
-          "[SandboxRuntime] the Kubernetes API is unreachable — sandbox execution unavailable",
-        );
-        throw error;
-      }
-      return;
-    }
-    this.applyDaggerEnv();
-
-    // Per-organization mode (no explicit runner host): there is no process-
-    // default engine to warm, so there is no session to health-check. Still load
-    // the native addon, so a missing or broken build fails here instead of on the
-    // first sandbox call while the runtime reports itself ready. A broken per-org
-    // engine surfaces at the run that targets it.
-    if (!config.daggerRuntime.runnerHost) {
-      try {
-        await loadNative();
-        if ((this.status as SandboxRuntimeStatus) === "stopped") return;
-        this.setStatus("ready");
-        logger.debug(
-          "[SandboxRuntime] ready — per-organization engines warm on first use",
-        );
-      } catch (error) {
-        if ((this.status as SandboxRuntimeStatus) !== "stopped") {
-          this.setStatus("error");
-        }
-        logger.error(
-          { err: error },
-          "[SandboxRuntime] failed to load the sandbox addon — sandbox execution unavailable",
-        );
-        throw error;
-      }
-      return;
-    }
-
     try {
-      const { checkSession } = await loadNative();
-      await checkSession({ traceparent: getTraceparent() });
-      // shutdown() may have fired while we were awaiting; don't revive it.
-      // re-read status as the union type since TS narrows past the await.
+      await podSandboxBackend.check();
       if ((this.status as SandboxRuntimeStatus) === "stopped") return;
-      this.initBaseFailure = null;
       this.setStatus("ready");
-      logger.debug(
-        "[SandboxRuntime] ready — shared session + warm base online",
-      );
+      logger.debug("[SandboxRuntime] ready — sandboxes run as pods");
     } catch (error) {
       if ((this.status as SandboxRuntimeStatus) !== "stopped") {
         this.setStatus("error");
       }
       logger.error(
         { err: error },
-        "[SandboxRuntime] failed to initialize — sandbox execution unavailable",
+        "[SandboxRuntime] the Kubernetes API is unreachable — sandbox execution unavailable",
       );
-      const native = getNativeSandboxError(error);
-      this.initBaseFailure =
-        native.code === "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED" ||
-        native.code === "ARCHESTRA_COMMAND_FAILED"
-          ? new SandboxRuntimeError(native.message, native.code)
-          : null;
-      throw this.initBaseFailure ?? error;
+      throw error;
     }
-  }
-
-  private applyDaggerEnv(): void {
-    const { runnerHost, cliBin } = config.daggerRuntime;
-    if (runnerHost) {
-      process.env._EXPERIMENTAL_DAGGER_RUNNER_HOST = runnerHost;
-    }
-    if (cliBin) {
-      process.env._EXPERIMENTAL_DAGGER_CLI_BIN = cliBin;
-    }
-  }
-
-  private limits({
-    outputBytesLimit,
-    fileSizeLimitBytes,
-    cpuSeconds,
-    memoryBytes,
-  }: SandboxLimits): SandboxLimits {
-    return { outputBytesLimit, fileSizeLimitBytes, cpuSeconds, memoryBytes };
   }
 
   private async acquire(): Promise<void> {
-    if (this.activeRuns < config.daggerRuntime.maxConcurrent) {
+    if (this.activeRuns < config.codeRuntime.maxConcurrent) {
       this.activeRuns++;
       return;
     }
-    if (this.waiters.length >= config.daggerRuntime.maxQueueLength) {
+    if (this.waiters.length >= config.codeRuntime.maxQueueLength) {
       throw new SandboxRuntimeError(
         "the sandbox runtime is at capacity — too many runs are already queued",
         "ARCHESTRA_ENGINE_UNREACHABLE",
@@ -473,127 +301,21 @@ class SandboxRuntimeService {
     }
   }
 
-  /**
-   * JS-side backstop: if the native call doesn't return within the request's
-   * own budget plus a config buffer, assume the engine is wedged. The buffer
-   * has to cover cold-image pull + warm-base build for the very first request.
-   */
-  private async withBackstop<T>(
-    budgetSeconds: number,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    const totalMs = (budgetSeconds + NATIVE_BACKSTOP_BUFFER_SECONDS) * 1000;
-    let backstopHandle: NodeJS.Timeout | undefined;
-    try {
-      return await new Promise<T>((resolve, reject) => {
-        backstopHandle = setTimeout(() => {
-          if (this.status !== "stopped") this.setStatus("error");
-          // Count it here: the rejection below is already a SandboxRuntimeError,
-          // so normalizeError short-circuits and never reaches its
-          // engine_unreachable counter for the backstop path.
-          metrics.sandbox.reportRuntimeError({ code: "engine_unreachable" });
-          logger.error(
-            { totalMs },
-            "[SandboxRuntime] native call exceeded backstop — engine assumed wedged",
-          );
-          reject(
-            new SandboxRuntimeError(
-              "the sandbox runtime native call did not return within the backstop window",
-              "ARCHESTRA_ENGINE_UNREACHABLE",
-            ),
-          );
-        }, totalMs);
-        fn().then(resolve, reject);
-      });
-    } finally {
-      if (backstopHandle) clearTimeout(backstopHandle);
-    }
-  }
-
   private normalizeError(error: unknown): SandboxRuntimeError {
     if (error instanceof SandboxRuntimeError) return error;
-    const native = getNativeSandboxError(error);
-    switch (native.code) {
-      case "ARCHESTRA_ARTIFACT_NOT_FOUND":
-      case "ARCHESTRA_ARTIFACT_TOO_LARGE":
-      case "ARCHESTRA_COMMAND_FAILED":
-      case "ARCHESTRA_INVALID_INPUT":
-      // a per-session replay limit, not an engine outage — surface the actionable
-      // message and leave runtime status untouched (no cooldown gate).
-      case "ARCHESTRA_SANDBOX_HISTORY_LIMIT":
-      // the engine answered but could not pull the base image (typically a
-      // blocked registry): name it, and leave runtime status untouched.
-      case "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED":
-        return new SandboxRuntimeError(native.message, native.code);
-      case "ARCHESTRA_ENGINE_UNREACHABLE":
-        // genuine engine outage — flip status so the cooldown gate kicks in.
-        // never overwrite 'stopped': shutdown is the terminal state and
-        // late-arriving errors must not silently re-enable retries.
-        if (this.status !== "stopped") this.setStatus("error");
-        metrics.sandbox.reportRuntimeError({ code: "engine_unreachable" });
-        logger.error(
-          { err: error, code: native.code },
-          "[SandboxRuntime] engine unreachable",
-        );
-        return new SandboxRuntimeError(
-          "the sandbox runtime is not available (engine unreachable)",
-          "ARCHESTRA_ENGINE_UNREACHABLE",
-        );
-      case "ARCHESTRA_INTERNAL":
-      case null:
-        // per-call failure that doesn't necessarily mean the engine is gone.
-        // surface the original message and leave runtime status untouched.
-        metrics.sandbox.reportRuntimeError({ code: "internal" });
-        logger.warn(
-          { err: error, code: native.code },
-          "[SandboxRuntime] execution failed",
-        );
-        return new SandboxRuntimeError(
-          native.message || "the sandbox runtime call failed",
-          "ARCHESTRA_INTERNAL",
-        );
-    }
+    // A failure the backend did not name is this call's, not an outage:
+    // surface it and leave the runtime's status alone.
+    metrics.sandbox.reportRuntimeError({ code: "internal" });
+    logger.warn({ err: error }, "[SandboxRuntime] execution failed");
+    return new SandboxRuntimeError(
+      error instanceof Error && error.message
+        ? error.message
+        : "the sandbox runtime call failed",
+      "ARCHESTRA_INTERNAL",
+    );
   }
 }
 
 export const sandboxRuntimeService = new SandboxRuntimeService();
 
 const INIT_RETRY_COOLDOWN_MS = 10_000;
-// artifact reads have no per-call timeout; cap their backstop budget here.
-const ARTIFACT_BUDGET_SECONDS = 60;
-// extra wall-clock budget added to a request's own timeout before the JS-side
-// backstop assumes the engine is wedged. has to cover the first request's cold
-// image pull + warm-base build, so it's generous; not an operator-facing knob.
-const NATIVE_BACKSTOP_BUFFER_SECONDS = 180;
-
-function getTraceparent(): string | undefined {
-  const carrier: Record<string, string> = {};
-  otelPropagation.inject(otelContext.active(), carrier);
-  return carrier.traceparent;
-}
-
-function getNativeSandboxError(error: unknown): {
-  code: NativeSandboxErrorCode | null;
-  message: string;
-} {
-  if (!(error instanceof Error)) {
-    return { code: null, message: String(error) };
-  }
-  const code =
-    typeof (error as Error & { code?: unknown }).code === "string"
-      ? (error as Error & { code: string }).code
-      : null;
-  switch (code) {
-    case "ARCHESTRA_ARTIFACT_NOT_FOUND":
-    case "ARCHESTRA_ARTIFACT_TOO_LARGE":
-    case "ARCHESTRA_COMMAND_FAILED":
-    case "ARCHESTRA_ENGINE_UNREACHABLE":
-    case "ARCHESTRA_INTERNAL":
-    case "ARCHESTRA_INVALID_INPUT":
-    case "ARCHESTRA_SANDBOX_HISTORY_LIMIT":
-    case "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED":
-      return { code, message: error.message };
-    default:
-      return { code: null, message: error.message };
-  }
-}

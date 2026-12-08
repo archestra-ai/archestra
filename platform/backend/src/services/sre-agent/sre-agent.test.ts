@@ -15,7 +15,7 @@ import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import config from "@/config";
 import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
-import { buildDaggerEgressPolicies } from "@/k8s/dagger-environment-runtime/network-policy";
+import { buildSandboxEgressPolicies } from "@/k8s/code-sandbox/network-policy";
 import {
   AgentModel,
   AgentTeamModel,
@@ -127,14 +127,14 @@ describe("sreAgentService", () => {
     await seedSreInstall({ makeOrganization, makeUser, makeMember });
     const environment = await EnvironmentModel.findById(SRE_ENVIRONMENT_ID);
 
-    const [policy] = buildDaggerEgressPolicies({
+    const [policy] = buildSandboxEgressPolicies({
       environmentId: SRE_ENVIRONMENT_ID,
       effectivePolicy: {
         source: "environment",
         policy: environment?.networkPolicy ?? null,
       },
     });
-    const [builtIn] = buildDaggerEgressPolicies({
+    const [builtIn] = buildSandboxEgressPolicies({
       environmentId: SRE_ENVIRONMENT_ID,
       effectivePolicy: { source: "built_in", policy: null },
     });

@@ -4,7 +4,7 @@ import {
   PLAYWRIGHT_MCP_CATALOG_ID,
 } from "@archestra/shared";
 import { describe, expect, vi } from "vitest";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import {
   EnvironmentModel,
   InternalMcpCatalogModel,
@@ -193,7 +193,7 @@ describe("EnvironmentService", () => {
     makeOrganization,
   }) => {
     const teardown = vi
-      .spyOn(daggerEnvironmentRuntimeManager, "teardownEnvironmentEngine")
+      .spyOn(codeSandboxManager, "teardownEnvironmentEngine")
       .mockResolvedValue();
     try {
       const org = await makeOrganization();

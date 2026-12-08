@@ -310,14 +310,10 @@ jobs:
       # Backend unit tests run in the parallel sharded "Backend Unit Tests"
       # jobs below; here the backend runs check:commit (same checks minus
       # vitest) so this job stops being serialized behind the largest suite.
-      # The Dagger version sync reads the Dockerfile, backend, quickstart and
-      # Rust pins, so it runs here on every queue entry rather than in the
-      # Rust checks, which skip when no Rust input changed.
       - name: Fast static and copy checks
         run: |
           pnpm exec turbo check:commit --filter=@backend
           pnpm check:white-label
-          ./scripts/check-dagger-version-sync.sh
 
       # Cold Rust NAPI builds invoke cargo. Sync the
       # pinned toolchain (rust-toolchain.toml) serially first — otherwise
@@ -428,26 +424,15 @@ jobs:
   #
   # Rust toolchain checks, split out of the lint job so cargo work runs in
   # parallel with the pnpm work instead of serializing ~1.5-2 min ahead of it.
-  # Needs no pnpm/setup-env: the Dagger sync script is pure shell and cargo
-  # operates on the committed lockfile.
+  # Needs no pnpm/setup-env: cargo operates on the committed lockfile.
   # Rust workspace checks are owned here, once. The package-level check:ci
   # tasks in Platform Lint and Unit Tests retain only NAPI build/load smokes;
-  # sandbox-rs's workspace suite previously repeated app-runtime and image
-  # core tests after this job had already covered them.
-  dagger-sdk-integration:
-    name: Dagger SDK Integration
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    permissions:
-      contents: read
-    uses: $/.github/workflows/on-pull-requests-dagger-sdk.yml
 
   platform-rust-checks:
     name: Platform Rust Checks
-    needs: [dagger-sdk-integration, changed-inputs]
-    # Skips only when the classification succeeded, found no Rust input, and
-    # the Dagger SDK integration this job enforces passed. Any other outcome
-    # runs it, so a failed SDK integration still fails this required check.
-    if: always() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.platform_rust != 'false' || needs.dagger-sdk-integration.result != 'success')
+    needs: [changed-inputs]
+    # Skips only when the classification succeeded and found no Rust input.
+    if: always() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.platform_rust != 'false')
     runs-on: ${{ github.event_name == 'merge_group' && vars.MAC_MINI_CI == 'on' && fromJSON('["self-hosted", "mac-mini-1"]') || vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] merge-queue only, behind the MAC_MINI_CI kill switch.
     timeout-minutes: 15
     permissions:
@@ -456,13 +441,6 @@ jobs:
       run:
         working-directory: ./platform
     steps:
-      - name: Require Dagger SDK integration
-        if: needs.dagger-sdk-integration.result != 'success'
-        working-directory: .
-        run: |
-          echo "::error::Dagger SDK integration did not succeed."
-          exit 1
-
       - name: Checkout project
         uses: actions/checkout@v7.0.1
         with:
@@ -890,7 +868,7 @@ jobs:
         run: |
           node ../.github/scripts/verify-backend-napi.cjs
           tar -czf /tmp/backend-test-napi.tar.gz \
-            archestra-rs/{app-runtime-rs,sandbox-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
+            archestra-rs/{app-runtime-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
           echo "artifact-name=backend-test-napi-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       # A same-run artifact works even on a cold cache. Merge-group cache

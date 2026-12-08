@@ -5,7 +5,7 @@ import {
   type EnvironmentDeployKind,
   hasScopedPermission,
 } from "@archestra/shared";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
@@ -39,18 +39,18 @@ import { validateValuesAgainstRegex } from "@/utils/validate-values-against-rege
 import { evaluateRemoteServerUrlAgainstNetworkPolicy } from "./remote-server-network-policy";
 
 /**
- * Provision (or update) the environment's per-env Dagger engine + egress
+ * Apply (or update) the environment's code sandbox egress
  * NetworkPolicy in the background. Fire-and-forget: a k8s hiccup must not fail
  * environment CRUD, and the manager no-ops when code-runtime/k8s is off.
  */
 function reconcileEnvironmentEngine(environment: Environment): void {
   trackBackgroundWork(
-    daggerEnvironmentRuntimeManager
+    codeSandboxManager
       .reconcileEnvironment(environment)
       .catch((err) =>
         logger.error(
           { err, environmentId: environment.id },
-          "[DaggerEnvRuntime] background reconcile failed",
+          "[CodeSandbox] background reconcile failed",
         ),
       ),
   );
@@ -77,20 +77,20 @@ async function reconcilePlaywrightRuntime(
 }
 
 /**
- * Tear down the environment's Dagger engine after the environment is deleted,
- * so it does not leave a privileged pod and retained cache PVC behind.
+ * Tear down the environment's code sandboxes and policy after the environment
+ * is deleted, so nothing it ran stays behind.
  * Fire-and-forget for symmetry with reconcile: the row is already gone, a k8s
  * hiccup must not fail the deletion, and the manager no-ops when
  * code-runtime/k8s is off.
  */
 function teardownEnvironmentEngine(environment: Environment): void {
   trackBackgroundWork(
-    daggerEnvironmentRuntimeManager
+    codeSandboxManager
       .teardownEnvironmentEngine(environment)
       .catch((err) =>
         logger.error(
           { err, environmentId: environment.id },
-          "[DaggerEnvRuntime] background teardown failed",
+          "[CodeSandbox] background teardown failed",
         ),
       ),
   );
@@ -106,12 +106,12 @@ function reconcileAgentEngines(filter: {
   environmentId?: string;
 }): void {
   trackBackgroundWork(
-    daggerEnvironmentRuntimeManager
+    codeSandboxManager
       .reconcileAgentEngines(filter)
       .catch((err) =>
         logger.error(
           { err, ...filter },
-          "[DaggerEnvRuntime] background agent engine reconcile failed",
+          "[CodeSandbox] background agent engine reconcile failed",
         ),
       ),
   );

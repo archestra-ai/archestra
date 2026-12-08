@@ -250,18 +250,13 @@ tests:
             mountPath: /var/diagnostics
             readOnly: false
 
-  - it: worker receives code runtime enabled env var but no runner host by default
+  - it: worker receives code runtime enabled env var by default
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "true"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
   - it: worker receives the code runtime kill switch when disabled
     set:
@@ -272,11 +267,6 @@ tests:
           content:
             name: ARCHESTRA_CODE_RUNTIME_ENABLED
             value: "false"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
 
   - it: worker sets ARCHESTRA_KNOWLEDGE_BASE_PERFORCE_SHIM_IMAGE env var when perforceShim image is configured
     set:

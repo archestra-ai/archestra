@@ -138,7 +138,7 @@ KEYCLOAK_VERSION=26.8.1
 KEYCLOAK_SHA256=4e2740b181faa2ea623a1c2ecf00855935311e546046e2f857615a47ed24cbe8
 KEYCLOAK_REALM_FILE="$PLATFORM_DIR/helm/e2e-tests/files/archestra-realm.json"
 TMUX_SOCKET=archestra-dev-lite
-CRATES=(app-runtime-rs image-rs openappa-rs router-rs sandbox-rs)
+CRATES=(app-runtime-rs image-rs openappa-rs router-rs)
 
 usage() {
   sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'

@@ -5,6 +5,18 @@ import { useMswServer } from "@/test/msw";
 import manager from "./manager";
 import { agentSandboxApi } from "./sandbox-api";
 
+// The manager's own requests, as the cluster sees them: the built-in
+// controller that serves these kinds has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
+
 // The manager caches clients; isolate the fake cluster from shared workers.
 vi.mock("@/config", async () =>
   (await import("@/test/mocks/config")).configModuleMock({
@@ -45,7 +57,7 @@ test.for([403, 503])(
   },
 );
 
-test("omits connection hints when the Agent Sandbox controller is not installed", async () => {
+test("omits connection hints when Agent Runtime is unavailable", async () => {
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
   await expect(manager.getWorkspaceConnection(SESSION)).resolves.toBeNull();
 });

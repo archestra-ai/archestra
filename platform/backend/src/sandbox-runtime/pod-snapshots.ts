@@ -5,7 +5,7 @@ import {
   execAgentRuntimeCommand,
   streamAgentRuntimeCommand,
 } from "@/k8s/agent-runtime/exec";
-import { sandboxScheduling } from "@/k8s/dagger-environment-runtime/scheduling";
+import { sandboxScheduling } from "@/k8s/code-sandbox/scheduling";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
   type createK8sClients,
@@ -22,7 +22,7 @@ import { parseLayer, restorePlan } from "./pod-layers";
 
 /**
  * Where pod sandboxes keep their snapshot layers: one unprivileged pod per
- * namespace with a disk of its own, as a Dagger engine keeps its cache. A
+ * namespace with a disk of its own. A
  * layer is what one request changed in a sandbox; the platform copies each
  * from the sandbox's pod into the store as soon as the request ends, and a new
  * pod for the sandbox is built from them, so a sandbox that loses its pod
@@ -533,7 +533,7 @@ export class PodSnapshotStore {
       rbacApi,
       namespace,
     ).catch(() => undefined);
-    const settings = config.daggerRuntime.pod.snapshots;
+    const settings = config.codeRuntime.snapshots;
     // The store needs no network: everything reaches it over exec.
     await networkingApi
       .createNamespacedNetworkPolicy({
@@ -583,7 +583,7 @@ export class PodSnapshotStore {
                 containers: [
                   {
                     name: STORE_CONTAINER,
-                    image: config.daggerRuntime.pod.image,
+                    image: config.codeRuntime.image,
                     imagePullPolicy: "IfNotPresent",
                     command: [SANDBOX_PYTHON, "-I", "-S", "-c", STORE_INIT_PY],
                     env: [

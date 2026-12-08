@@ -35,4 +35,4 @@ What to know:
 - **Network access** follows the [egress policy](/docs/admin/environments#network-egress-policies) of the agent's environment, unless the agent [sets its own](/docs/admin/environments#give-one-agent-its-own-policy).
 - Files stay between commands. Running processes do not.
 - Without the sandbox, or in an encrypted chat, a large tool result is cut to its first 32 KB.
-- The sandbox is on by default. To turn it off, set [`ARCHESTRA_CODE_RUNTIME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED). For setup, see [Code Sandbox deployment](/docs/admin/deployment/networking#code-sandbox-requirements).
+- The sandbox is on by default. To turn it off, set [`ARCHESTRA_CODE_RUNTIME_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_ENABLED). For its settings, see [Code Sandbox configuration](/docs/admin/deployment/configuration#code-sandbox).

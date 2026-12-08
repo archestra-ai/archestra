@@ -416,9 +416,12 @@ the injection.
 - name: ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE
   value: {{ .Values.archestra.orchestrator.kubernetes.agentRuntimeNamespace | quote }}
 {{- end }}
-{{- if and .Values.archestra.orchestrator.kubernetes.daggerRuntimeNamespace (not (hasKey .Values.archestra.env "ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE")) }}
-- name: ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE
-  value: {{ .Values.archestra.orchestrator.kubernetes.daggerRuntimeNamespace | quote }}
+{{- if .Values.archestra.orchestrator.kubernetes.daggerRuntimeNamespace }}
+{{- fail "Configuration error: archestra.orchestrator.kubernetes.daggerRuntimeNamespace was renamed to archestra.orchestrator.kubernetes.codeRuntimeNamespace." }}
+{{- end }}
+{{- if and .Values.archestra.orchestrator.kubernetes.codeRuntimeNamespace (not (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE")) }}
+- name: ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE
+  value: {{ .Values.archestra.orchestrator.kubernetes.codeRuntimeNamespace | quote }}
 {{- end }}
 {{/* The release name, told to the backend rather than left for it to infer.
      Cluster objects the backend creates for ITSELF (the MCP image pre-pull
@@ -565,21 +568,13 @@ the injection.
   value: {{ join "," .Values.archestra.sre.apiServerCidrs | quote }}
 {{- end }}
 {{- end }}
-{{/* always emitted: "false" is the backend kill switch, and it must reach the
-     backend even when a runner host arrives through archestra.env. */}}
+{{/* always emitted: "false" is the backend kill switch. */}}
 {{- if not (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_ENABLED") }}
 - name: ARCHESTRA_CODE_RUNTIME_ENABLED
   value: {{ .Values.archestra.codeRuntime.enabled | quote }}
 {{- end }}
-{{/* Back-compat: the removed chart-deployed engine's bring-your-own pointer
-     lived at archestra.codeRuntime.dagger.runnerHost. Carry a leftover value
-     into the env var so an upgrade keeps routing to that engine instead of
-     silently dropping it and provisioning engines in-cluster. An explicit
-     archestra.env entry wins. */}}
-{{- $leftoverRunnerHost := dig "dagger" "runnerHost" "" .Values.archestra.codeRuntime }}
-{{- if and $leftoverRunnerHost (not (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST")) }}
-- name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-  value: {{ $leftoverRunnerHost | quote }}
+{{- if or (dig "dagger" "runnerHost" "" .Values.archestra.codeRuntime) (hasKey .Values.archestra.env "ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST") }}
+{{- fail "Configuration error: an external Dagger engine is not supported. Code sandboxes run as pods; remove archestra.codeRuntime.dagger.runnerHost and ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST." }}
 {{- end }}
 {{- if .Values.archestra.diagnostics.enabled }}
 - name: ARCHESTRA_NODE_DIAGNOSTIC_DIR
@@ -810,10 +805,9 @@ ServiceAccount name for the Archestra Platform
 
 {{/*
 RBAC rules granting the platform ServiceAccount the permissions it needs to
-manage MCP server workloads AND the Dagger sandbox engines it provisions per
-environment and per organization (StatefulSet + engine-config ConfigMap + egress
-NetworkPolicy, reached via pods/exec + pods/attach) in a namespace. The chart
-deploys no engine itself; this Role is what lets the backend create them. Shared
+manage MCP server workloads, Agent Runtime workspaces and code sandboxes (pods
+reached via pods/exec + pods/attach, their egress NetworkPolicies and each
+namespace's snapshot store) in a namespace. Shared
 by the release-namespace Role and the per-namespace Roles generated from
 rbac.environmentNamespaces, so both grant exactly the same access (no drift).
 */}}
@@ -874,41 +868,25 @@ another one (templates/sre-serviceaccount.yaml).
   resources: ["serviceaccounts"]
   resourceNames: ["default"]
   verbs: ["get"]
-# ConfigMaps for the per-environment Dagger engine config (engine.json).
+# ConfigMaps hold Agent Runtime's sandbox objects and the code sandbox's
+# network-policy markers.
 - apiGroups: [""]
   resources: ["configmaps"]
   verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
-# Deployments for MCP servers; StatefulSets for the per-environment Dagger engine.
+# Deployments for MCP servers; a StatefulSet for each sandbox namespace's
+# snapshot store.
 - apiGroups: ["apps"]
   resources: ["deployments", "statefulsets"]
   verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
-# Agent Sandbox owns persistent workspaces; transcript recovery reads them.
-# Dagger owns rebuildable engine caches and lists/deletes orphaned cache claims.
-{{- if eq (toString (get .Values.archestra.env "ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES")) "true" }}
-# With pod sandboxes the platform reconciles workspaces itself: it creates each
-# workspace's claim, and ties its Pod, claim and Service to the ConfigMap that
-# owns them, which clusters that check owner references allow only with
-# configmaps/finalizers.
+# Agent Runtime's persistent workspaces. Each workspace's Pod, claim and
+# Service are owned by the ConfigMap that holds it, which clusters that check
+# owner references allow only with configmaps/finalizers.
 - apiGroups: [""]
   resources: ["persistentvolumeclaims"]
   verbs: ["get", "list", "create", "delete"]
 - apiGroups: [""]
   resources: ["configmaps/finalizers"]
   verbs: ["update"]
-{{- else }}
-- apiGroups: [""]
-  resources: ["persistentvolumeclaims"]
-  verbs: ["get", "list", "delete"]
-{{- end }}
-- apiGroups: ["agents.x-k8s.io"]
-  resources: ["sandboxes"]
-  verbs: ["get", "list", "create", "patch", "delete"]
-- apiGroups: ["agents.x-k8s.io"]
-  resources: ["sandboxes/status"]
-  verbs: ["get"]
-- apiGroups: ["extensions.agents.x-k8s.io"]
-  resources: ["sandboxclaims", "sandboxtemplates", "sandboxwarmpools"]
-  verbs: ["get", "list", "create", "patch", "delete"]
 # DaemonSet for the MCP image pre-puller, which keeps every node's image cache
 # warm so a hibernated MCP server wakes without reaching the registry. Narrower
 # than the rule above on purpose: the reconciler only reads and rewrites its own

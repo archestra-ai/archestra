@@ -1,4 +1,3 @@
-import type { EnvironmentTarget } from "@archestra/sandbox-rs";
 import {
   MAX_PROJECT_UPLOAD_BYTES,
   PROJECT_INSTRUCTIONS_FILENAME,
@@ -21,6 +20,7 @@ import {
   SkillSandboxConversationGoneError,
   SkillSandboxModel,
 } from "@/models";
+import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import { loadConversationAttachmentSource } from "@/services/conversation-attachment-source";
 import { projectService } from "@/services/project";
 import { resolveAgentSandboxTarget } from "@/skills-sandbox/agent-sandbox-target";
@@ -73,7 +73,7 @@ import type { ArchestraContext } from "./types";
  * Each conversation has an implicit default sandbox, created lazily on first
  * use — there is no create step. Commands, uploads, and activated skills all
  * accumulate in one durable, replayable recipe (Postgres is the source of
- * truth; Dagger materializes it on demand). `target` lets advanced callers run
+ * truth; a sandbox pod materializes it on demand). `target` lets advanced callers run
  * against a fresh isolated sandbox or an explicit one instead of the default.
  *
  * RBAC (see `rbac.ts`, enforced in the dispatch path before the handler runs):
@@ -1947,7 +1947,7 @@ function sandboxInspectHint(verb: "inspect" | "process"): string {
 
 /**
  * Guard for the code runtime tools (run_command/upload_file/download_file),
- * which materialize a Dagger container: the runtime must be on, then the same
+ * which run in a sandbox pod: the runtime must be on, then the same
  * user check as {@link ensureUsable}.
  */
 function ensureRuntimeUsable(

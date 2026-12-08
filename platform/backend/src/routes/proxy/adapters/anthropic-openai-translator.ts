@@ -45,7 +45,17 @@ export interface AnthropicOpenaiContext {
   requestedModel: string;
 }
 
-export function openaiToAnthropic(req: OpenAiRequest): {
+export function openaiToAnthropic(
+  req: OpenAiRequest,
+  options?: {
+    /**
+     * Add prompt-cache breakpoints when the client set none: one at the end
+     * of the static prefix and one on the conversation's last block. For a
+     * client that loops over a long conversation without caching it.
+     */
+    addCacheBreakpoints?: boolean;
+  },
+): {
   anthropicBody: AnthropicRequest;
   openaiContext: AnthropicOpenaiContext;
 } {
@@ -264,6 +274,9 @@ export function openaiToAnthropic(req: OpenAiRequest): {
     anthropicBody.tool_choice = toAnthropicToolChoice(req.tool_choice);
   }
 
+  if (options?.addCacheBreakpoints && !carriesCacheControl(anthropicBody))
+    addCacheBreakpoints(anthropicBody);
+
   return {
     anthropicBody,
     openaiContext: {
@@ -426,6 +439,101 @@ type AnthropicToolResultContent = NonNullable<
     { type: "tool_result" }
   >["content"]
 >;
+
+/** Whether any part of a translated request asks for prompt caching. */
+function carriesCacheControl(body: AnthropicRequest): boolean {
+  const marked = (value: unknown): boolean =>
+    !!value &&
+    typeof value === "object" &&
+    "cache_control" in value &&
+    value.cache_control !== undefined &&
+    value.cache_control !== null;
+  const markedBlocks = (content: unknown): boolean =>
+    Array.isArray(content) &&
+    content.some(
+      (block) =>
+        marked(block) ||
+        (block?.type === "tool_result" && markedBlocks(block.content)),
+    );
+  return (
+    marked(body) ||
+    markedBlocks(body.system) ||
+    body.messages.some((message) => markedBlocks(message.content)) ||
+    (body.tools ?? []).some(marked)
+  );
+}
+
+/**
+ * Two explicit breakpoints with the default 5-minute lifetime (never the
+ * top-level automatic field, which some Bedrock-served models reject). The
+ * cache prefix runs tools, then system, then messages: the first breakpoint
+ * ends the static prefix on the last system block, or on the last tool
+ * without one. The second sits on the last cacheable block of the
+ * conversation, so each request of an agent loop reads what the one before
+ * it wrote. Plain-string messages are sent as one text block, so the shared
+ * prefix has the same shape from one request to the next.
+ */
+function addCacheBreakpoints(body: AnthropicRequest): void {
+  const marker = { type: "ephemeral" as const };
+  const markSystem = (): boolean => {
+    if (typeof body.system === "string") {
+      if (body.system.trim() === "") return false;
+      body.system = [
+        { type: "text", text: body.system, cache_control: marker },
+      ] as AnthropicRequest["system"];
+      return true;
+    }
+    return markLastCacheableBlock(body.system, marker);
+  };
+  if (!markSystem() && body.tools && body.tools.length > 0) {
+    const last = body.tools.length - 1;
+    body.tools[last] = { ...body.tools[last], cache_control: marker };
+  }
+  // Every message keeps one form on every request of the loop: a plain
+  // string is sent as one text block whether or not it holds the marker, so
+  // only the marker moves (the documented multi-turn pattern).
+  for (const message of body.messages) {
+    if (typeof message.content === "string" && message.content.trim() !== "")
+      message.content = [{ type: "text", text: message.content }];
+  }
+  for (let index = body.messages.length - 1; index >= 0; index--) {
+    if (markLastCacheableBlock(body.messages[index].content, marker)) return;
+  }
+}
+
+/**
+ * Marks the last block a breakpoint can sit on, walking back past empty
+ * text and thinking blocks. The block is replaced, never changed in place:
+ * it may be the client's own object.
+ */
+function markLastCacheableBlock(
+  blocks: unknown,
+  marker: { type: "ephemeral" },
+): boolean {
+  if (!Array.isArray(blocks)) return false;
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index] as { type?: unknown; text?: unknown };
+    if (
+      typeof block?.type !== "string" ||
+      !CACHEABLE_BLOCK_TYPES.has(block.type) ||
+      (block.type === "text" &&
+        (typeof block.text !== "string" || block.text.trim() === ""))
+    )
+      continue;
+    blocks[index] = { ...block, cache_control: marker };
+    return true;
+  }
+  return false;
+}
+
+/** Blocks Anthropic lets a cache breakpoint sit on. */
+const CACHEABLE_BLOCK_TYPES = new Set([
+  "text",
+  "image",
+  "tool_use",
+  "tool_result",
+  "document",
+]);
 
 function readCacheControl(
   value: unknown,

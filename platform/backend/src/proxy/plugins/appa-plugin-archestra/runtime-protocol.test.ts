@@ -637,7 +637,7 @@ describe("protected runtime protocol", () => {
     });
 
     expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
-      "No run was recorded for this launch, so there is no run ID to check. Start the run again.",
+      "The run did not start. Try starting it again.",
     );
   });
 
@@ -664,7 +664,7 @@ describe("protected runtime protocol", () => {
     });
 
     expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
-      "The agent ended without a result. It failed, was stopped, or gave no final answer that could be returned, so none of its output is available. Delegate the task again to retry.",
+      "This agent did not return an answer. It may have hit an error or been stopped. Try again. If it fails again, tell the user the agent could not complete the task.",
     );
   });
 

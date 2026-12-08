@@ -3738,10 +3738,9 @@ function runtimeLaunchResult(
 }
 
 const NO_DELEGATION_RESULT =
-  "The agent ended without a result. It failed, was stopped, or gave no final answer that could be returned, so none of its output is available. Delegate the task again to retry.";
+  "This agent did not return an answer. It may have hit an error or been stopped. Try again. If it fails again, tell the user the agent could not complete the task.";
 
-const NO_RECORDED_RUN =
-  "No run was recorded for this launch, so there is no run ID to check. Start the run again.";
+const NO_RECORDED_RUN = "The run did not start. Try starting it again.";
 
 /** One entry for each reason, so a new reason does not compile without text. */
 const RUNTIME_LAUNCH_FAILURE_TEXT: Record<RuntimeLaunchFailureReason, string> =

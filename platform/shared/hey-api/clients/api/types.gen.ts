@@ -52268,6 +52268,22 @@ export type GetApiWebhooksChatopsMsTeamsSignInCallbackResponses = {
     200: unknown;
 };
 
+export type GetApiWebhooksChatopsMsTeamsImagesByTokenData = {
+    body?: never;
+    path: {
+        token: string;
+    };
+    query?: never;
+    url: '/api/webhooks/chatops/ms-teams/images/{token}';
+};
+
+export type GetApiWebhooksChatopsMsTeamsImagesByTokenResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
 export type PostApiWebhooksChatopsSlackData = {
     body: unknown;
     path?: never;

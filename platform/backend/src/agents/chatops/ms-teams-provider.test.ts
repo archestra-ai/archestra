@@ -10,6 +10,7 @@ import type {
   IncomingChatMessage,
   ThreadFileOutcome,
 } from "@/types";
+import { readGeneratedImageToken } from "./generated-image-links";
 import MSTeamsProvider, {
   buildApprovalDecisionCard,
   buildTeamsMessageLink,
@@ -2901,6 +2902,73 @@ describe("MSTeamsProvider follow-ups", () => {
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — Graph stand-in
     (provider as any).graphClient = {};
     expect(provider.supersedesFollowUpsFor(messageIn("channel"))).toBe(true);
+  });
+});
+
+describe("MSTeamsProvider.postGeneratedImages", () => {
+  test("shows the images a run drew in a card, each from its signed link", async () => {
+    const provider = createProvider();
+    const sent: Activity[] = [];
+    const adapter = new CloudAdapter();
+    adapter.sendActivities = async (_context, activities) => {
+      sent.push(...activities);
+      return activities.map(() => ({ id: "sent-1" }));
+    };
+    const context = new TurnContext(
+      adapter,
+      Activity.fromObject({
+        type: "message",
+        channelId: "msteams",
+        serviceUrl: "https://smba.trafficmanager.net/amer/",
+        conversation: {
+          id: "19:abc@thread.tacv2",
+          conversationType: "channel",
+        },
+        from: { id: "29:user-1", aadObjectId: "aad-user-1" },
+        recipient: { id: "28:app-id-123", name: "TestBot" },
+      }),
+    );
+
+    await provider.postGeneratedImages({
+      originalMessage: {
+        messageId: "1700000000001",
+        channelId: "19:abc@thread.tacv2",
+        workspaceId: null,
+        senderId: "aad-user-1",
+        senderName: "Test User",
+        text: "draw a banana",
+        rawText: "draw a banana",
+        timestamp: new Date(),
+        isThreadReply: false,
+        metadata: { turnContext: context },
+      },
+      images: [
+        {
+          fileId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+          organizationId: "org-1",
+          userId: "user-1",
+          filename: "banana.png",
+          mimeType: "image/png",
+          data: Buffer.from("png"),
+        },
+      ],
+    });
+
+    expect(sent).toHaveLength(1);
+    const card = sent[0].attachments?.[0]?.content as {
+      body: { type: string; url: string; altText: string }[];
+    };
+    expect(card.body).toHaveLength(1);
+    expect(card.body[0]).toMatchObject({
+      type: "Image",
+      altText: "banana.png",
+    });
+    const token = card.body[0].url.split("/images/")[1];
+    expect(readGeneratedImageToken(token)).toEqual({
+      fileId: "6f0b7c1e-8a33-4c4b-9d4b-0c6f0f9d2f11",
+      organizationId: "org-1",
+      userId: "user-1",
+    });
   });
 });
 

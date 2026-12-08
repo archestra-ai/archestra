@@ -198677,6 +198677,30 @@
         }
       }
     },
+    "/api/webhooks/chatops/ms-teams/images/{token}": {
+      "get": {
+        "tags": [
+          "ChatOps Webhooks"
+        ],
+        "description": "Serve an image a model drew, for a Teams message",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "in": "path",
+            "name": "token",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/webhooks/chatops/slack": {
       "post": {
         "tags": [

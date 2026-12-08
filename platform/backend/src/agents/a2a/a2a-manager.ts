@@ -10,6 +10,7 @@ import {
   type UIMessageChunk,
 } from "ai";
 import { z } from "zod";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import { ensureToolCallsHaveResults } from "@/agents/tool-call-results";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
@@ -314,6 +315,8 @@ export class A2AManager {
      * person it answers (buttons in a Slack thread). Tasked runs ignore it.
      */
     questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+    /** Collects the images the run (and its subagents) draws. */
+    generatedImages?: GeneratedImageSink;
     /**
      * Cancellation signal forwarded into the agent run (approval-only mode:
      * chatops aborts a muted thread's in-flight model requests). Full-mode
@@ -799,6 +802,7 @@ export class A2AManager {
               questionElicitation: runOpts.taskId
                 ? undefined
                 : params.questionElicitation,
+              generatedImages: params.generatedImages,
               abortSignal: runOpts.abortSignal,
             });
           },

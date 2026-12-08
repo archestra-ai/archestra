@@ -588,7 +588,7 @@ export async function buildAgentRunLaunchSpec(params: {
     // A key the runtime gets anyway (through an alias of another credential,
     // or from the Agent's own environment) is not missing.
     unavailableCredentials: credentials.unavailable.filter(
-      ({ key }) => !(key in nonSecretEnv) && !(key in secretEnv),
+      ({ key }) => !nonSecretEnv[key] && !secretEnv[key],
     ),
     virtualApiKeyId: virtualKey?.virtualKey.id ?? null,
     gatewayTokenId: accountToken?.id ?? null,

@@ -2068,11 +2068,16 @@ describe("buildAgentRunLaunchSpec", () => {
       makeAgent,
     });
     const configuredRuntime = runtime(setup.agent, "anthropic");
-    configuredRuntime.environment = [{ key: "DOCS_TOKEN", value: "docs" }];
+    configuredRuntime.environment = [
+      { key: "DOCS_TOKEN", value: "docs" },
+      // An empty value gives the runtime nothing to use.
+      { key: "WIKI_TOKEN", value: "" },
+    ];
     configuredRuntime.credentials = [
       "GITHUB_TOKEN",
       "GH_TOKEN",
       "DOCS_TOKEN",
+      "WIKI_TOKEN",
     ].map((key) => ({
       key,
       scope: "per_user" as const,
@@ -2091,7 +2096,9 @@ describe("buildAgentRunLaunchSpec", () => {
       launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
     );
 
-    expect(unavailableCredentials).toEqual([]);
+    expect(unavailableCredentials).toEqual([
+      { key: "WIKI_TOKEN", label: "WIKI_TOKEN" },
+    ]);
   });
 
   test("does not inject a Claude subscription token into a custom runtime", async ({

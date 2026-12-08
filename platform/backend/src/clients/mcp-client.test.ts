@@ -8159,6 +8159,128 @@ describe("McpClient", () => {
       });
     });
 
+    describe("App tool call when the server refuses the credential", () => {
+      const makePersonalInstall = async (ownerId: string) => {
+        const catalog = await InternalMcpCatalogModel.create({
+          name: "board-app-server",
+          serverType: "remote",
+          serverUrl: "https://board.example.com/mcp/",
+        });
+        const secret = await secretManager().createSecret(
+          { access_token: "revoked-token" },
+          "board-app-secret",
+        );
+        const server = await McpServerModel.create({
+          name: "board-app-server",
+          catalogId: catalog.id,
+          secretId: secret.id,
+          serverType: "remote",
+          ownerId,
+        });
+        return { catalogId: catalog.id, mcpServerId: server.id };
+      };
+
+      beforeEach(() => {
+        mockConnect.mockResolvedValue(undefined);
+        mockClose.mockResolvedValue(undefined);
+      });
+
+      test.for([
+        {
+          refusal: "with HTTP 401",
+          refuse: async () => {
+            const { StreamableHTTPError } =
+              await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+            mockCallTool.mockRejectedValueOnce(
+              new StreamableHTTPError(
+                401,
+                'Error POSTing to endpoint: {"error":"invalid_token"}',
+              ),
+            );
+          },
+        },
+        {
+          refusal: "in its tool result",
+          refuse: async () => {
+            mockCallTool.mockResolvedValueOnce({
+              isError: true,
+              content: [{ type: "text", text: "invalid_token" }],
+            });
+          },
+        },
+      ])(
+        "gives the owner a re-authentication link when the server refuses $refusal",
+        async ({ refuse }, { makeUser }) => {
+          const owner = await makeUser();
+          const install = await makePersonalInstall(owner.id);
+          await refuse();
+
+          const result = await mcpClient.callToolForServer({
+            caller: { kind: "caller", userId: owner.id },
+            mcpServerId: install.mcpServerId,
+            name: "show_board",
+          });
+
+          const reauthUrl = `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_REAUTH_QUERY_PARAM}=${install.catalogId}&${MCP_CATALOG_SERVER_QUERY_PARAM}=${install.mcpServerId}`;
+          const archestraError = {
+            type: "auth_expired",
+            catalogId: install.catalogId,
+            serverId: install.mcpServerId,
+            reauthUrl,
+            credentialScope: "personal",
+          };
+          expect(result).toMatchObject({
+            isError: true,
+            _meta: { archestraError },
+            structuredContent: { archestraError },
+          });
+        },
+      );
+
+      test("tells another user to ask the owner, without a link", async ({
+        makeUser,
+      }) => {
+        const owner = await makeUser();
+        const otherUser = await makeUser();
+        const install = await makePersonalInstall(owner.id);
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
+        mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
+
+        const result = await mcpClient.callToolForServer({
+          caller: { kind: "caller", userId: otherUser.id },
+          mcpServerId: install.mcpServerId,
+          name: "show_board",
+        });
+
+        expect(result).toMatchObject({
+          isError: true,
+          _meta: {
+            archestraError: {
+              type: "assigned_credential_unavailable",
+              catalogId: install.catalogId,
+            },
+          },
+        });
+      });
+
+      test("still fails a call that broke for another reason", async ({
+        makeUser,
+      }) => {
+        const owner = await makeUser();
+        const install = await makePersonalInstall(owner.id);
+        mockCallTool.mockRejectedValueOnce(new Error("Tool call timeout"));
+
+        await expect(
+          mcpClient.callToolForServer({
+            caller: { kind: "caller", userId: owner.id },
+            mcpServerId: install.mcpServerId,
+            name: "show_board",
+          }),
+        ).rejects.toThrow("Tool call timeout");
+      });
+    });
+
     describe("Stale session retry", () => {
       let localMcpServerId: string;
       let localCatalogId: string;

@@ -34,6 +34,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
+  type CallToolResult,
   type ContentBlock,
   ErrorCode,
   McpError,
@@ -432,6 +433,14 @@ export type TokenAuthContext = {
   /** The model's own id for the tool call being executed, when known. */
   llmToolCallId?: string;
 };
+
+/**
+ * The caller identity an authentication error describes. Server-scoped app
+ * calls have a user but no gateway token.
+ */
+type AuthErrorIdentity = Partial<
+  Pick<TokenAuthContext, "userId" | "serviceAccountId" | "teamId">
+>;
 
 /**
  * The ownership fields of the install a tool call resolved to — everything
@@ -1822,36 +1831,11 @@ class McpClient {
             const catalogDisplayName = tool.catalogName || catalogItem.name;
             // Credentials exist but failed → "expired/invalid" message with manage link
             if (targetMcpServerId) {
-              const [targetServer] = await McpServerModel.findByIdsBasic([
-                targetMcpServerId,
-              ]);
-              if (
-                targetServer?.ownerId &&
-                !targetServer.teamId &&
-                tokenAuth?.userId !== targetServer.ownerId
-              ) {
-                const assignmentError =
-                  this.buildAssignedCredentialUnavailableMessage(
-                    catalogDisplayName,
-                    tool.catalogId,
-                  );
-                return await this.createErrorResult({
-                  toolCall,
-                  owner,
-                  error: assignmentError.message,
-                  mcpServerName,
-                  authInfo,
-                  structuredError: assignmentError,
-                  encryptedChatContent,
-                  startedAt,
-                });
-              }
-              const authError = await this.buildExpiredAuthMessage({
+              const authError = await this.buildInstallCredentialFailedError({
                 catalogDisplayName,
                 catalogId: tool.catalogId,
                 mcpServerId: targetMcpServerId,
                 tokenAuth,
-                resolvedServer: targetServer,
               });
               return await this.createErrorResult({
                 toolCall,
@@ -4423,6 +4407,73 @@ class McpClient {
   }
 
   /**
+   * The error for an install whose stored credential the upstream server
+   * refused. Only the owner can re-authenticate a personal install, so any
+   * other caller is told to ask for it instead of getting a link.
+   */
+  private async buildInstallCredentialFailedError(params: {
+    catalogDisplayName: string;
+    catalogId: string;
+    mcpServerId: string;
+    tokenAuth?: AuthErrorIdentity;
+  }): Promise<
+    AuthExpiredMcpToolError | AssignedCredentialUnavailableMcpToolError
+  > {
+    const { catalogDisplayName, catalogId, mcpServerId, tokenAuth } = params;
+    const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
+    if (
+      server?.ownerId &&
+      !server.teamId &&
+      tokenAuth?.userId !== server.ownerId
+    ) {
+      return this.buildAssignedCredentialUnavailableMessage(
+        catalogDisplayName,
+        catalogId,
+      );
+    }
+    return this.buildExpiredAuthMessage({
+      catalogDisplayName,
+      catalogId,
+      mcpServerId,
+      tokenAuth,
+      resolvedServer: server,
+    });
+  }
+
+  /**
+   * The tool result for a server-scoped call the upstream server refused,
+   * shaped like {@link createErrorResult}'s. Returns null when the install
+   * or its catalog no longer exists.
+   */
+  private async buildServerScopedAuthErrorResult(params: {
+    caller: GatedCaller;
+    mcpServerId: string;
+  }): Promise<CallToolResult | null> {
+    const { caller, mcpServerId } = params;
+    const [server] = await McpServerModel.findByIdsBasic([mcpServerId]);
+    const catalogItem = server?.catalogId
+      ? await InternalMcpCatalogModel.findById(server.catalogId)
+      : null;
+    if (!catalogItem) {
+      return null;
+    }
+    const authError = await this.buildInstallCredentialFailedError({
+      catalogDisplayName: catalogItem.name,
+      catalogId: catalogItem.id,
+      mcpServerId,
+      tokenAuth: {
+        userId: (caller.kind === "caller" && caller.userId) || undefined,
+      },
+    });
+    return {
+      content: [{ type: "text", text: authError.message }],
+      isError: true,
+      _meta: { archestraError: authError },
+      structuredContent: { archestraError: authError },
+    };
+  }
+
+  /**
    * Build an actionable error message for expired or invalid credentials,
    * with a deep link to the re-authentication dialog.
    */
@@ -4430,7 +4481,7 @@ class McpClient {
     catalogDisplayName: string;
     catalogId: string;
     mcpServerId: string;
-    tokenAuth?: TokenAuthContext;
+    tokenAuth?: AuthErrorIdentity;
     detailOverride?: string;
     // Pass the already-loaded install to avoid a redundant lookup when the
     // caller has resolved it (otherwise the scope is fetched by id).
@@ -4485,7 +4536,7 @@ class McpClient {
    */
   private async describeResolvedCredentialScope(
     mcpServerId: string,
-    tokenAuth: TokenAuthContext | undefined,
+    tokenAuth: AuthErrorIdentity | undefined,
     preloadedServer?: Pick<McpServer, "scope" | "teamId" | "ownerId">,
   ): Promise<{
     credentialScope: ResourceVisibilityScope;
@@ -4693,7 +4744,7 @@ class McpClient {
     return "/chat";
   }
 
-  private formatAuthContext(tokenAuth?: TokenAuthContext): string {
+  private formatAuthContext(tokenAuth?: AuthErrorIdentity): string {
     if (tokenAuth?.userId) return `user: ${tokenAuth.userId}`;
     if (tokenAuth?.serviceAccountId)
       return `service account: ${tokenAuth.serviceAccountId}`;
@@ -5478,30 +5529,61 @@ class McpClient {
     });
   }
 
-  /** Call a tool directly on one installed server (server-scoped run path). */
+  /**
+   * Call a tool directly on one installed server (server-scoped run path).
+   * When the server refuses the install's credential, the result carries the
+   * same structured error as the agent path, so the app's host can offer
+   * re-authentication. A thrown refusal would reach the app as a bare
+   * JSON-RPC error without a link.
+   */
   async callToolForServer(params: {
     caller: GatedCaller;
     mcpServerId: string;
     name: string;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
-    return this.withDirectServerClient(
-      params.mcpServerId,
-      (client) =>
-        this.raceWithTimeout(
-          client.callTool(
-            {
-              name: params.name,
-              arguments: params.arguments ?? {},
-            },
-            undefined,
-            { timeout: config.mcpGateway.toolCallTimeoutMs },
+    const { caller, mcpServerId } = params;
+    let result: Awaited<ReturnType<Client["callTool"]>>;
+    try {
+      result = await this.withDirectServerClient(
+        mcpServerId,
+        (client) =>
+          this.raceWithTimeout(
+            client.callTool(
+              {
+                name: params.name,
+                arguments: params.arguments ?? {},
+              },
+              undefined,
+              { timeout: config.mcpGateway.toolCallTimeoutMs },
+            ),
+            config.mcpGateway.toolCallTimeoutMs,
+            "Tool call timeout",
           ),
-          config.mcpGateway.toolCallTimeoutMs,
-          "Tool call timeout",
-        ),
-      { caller: params.caller },
-    );
+        { caller },
+      );
+    } catch (error) {
+      if (!isCredentialRefusal(error)) throw error;
+      const authErrorResult = await this.buildServerScopedAuthErrorResult({
+        caller,
+        mcpServerId,
+      });
+      if (!authErrorResult) throw error;
+      return authErrorResult;
+    }
+    if (
+      isAuthRelatedToolResult(
+        result as Parameters<typeof isAuthRelatedToolResult>[0],
+      )
+    ) {
+      return (
+        (await this.buildServerScopedAuthErrorResult({
+          caller,
+          mcpServerId,
+        })) ?? result
+      );
+    }
+    return result;
   }
 
   /**
@@ -6826,6 +6908,15 @@ function isAuthRelatedError(errorMessage: string): boolean {
     lower.includes("access denied") ||
     lower.includes("invalid credentials") ||
     lower.includes("credentials expired")
+  );
+}
+
+/** Whether a thrown upstream error means the server refused the credential. */
+function isCredentialRefusal(error: unknown): boolean {
+  return (
+    error instanceof UnauthorizedError ||
+    (error instanceof StreamableHTTPError && error.code === 401) ||
+    isAuthRelatedError(error instanceof Error ? error.message : String(error))
   );
 }
 

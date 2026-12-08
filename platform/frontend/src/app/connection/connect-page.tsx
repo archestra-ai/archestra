@@ -1598,7 +1598,7 @@ function ProfileCard({
         <span key={`icon-${client.id}`} className="connect-icon">
           <ClientIcon client={client} size={16} />
         </span>
-        <span>What {client.label} gets</span>
+        <span key={`label-${client.id}`}>What {client.label} gets</span>
       </StepPill>
 
       <div className="px-5 pt-6 pb-5">

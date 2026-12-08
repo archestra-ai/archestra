@@ -7311,7 +7311,7 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
-  describe("Break the glass at the proxy", () => {
+  describe("unattended sessions at the proxy", () => {
     type Deployment = Awaited<
       ReturnType<typeof guardrailsDeployment.getGuardrailsDeployment>
     >;
@@ -7436,21 +7436,18 @@ describe("rendering runtime text for this client", () => {
           .from(schema.openappaYellsTable)
           .where(eq(schema.openappaYellsTable.organizationId, organizationId))
       )
-        .map(({ sessionId, kind }) => ({ sessionId, kind }))
-        .sort((a, b) =>
-          `${a.sessionId}${a.kind}`.localeCompare(`${b.sessionId}${b.kind}`),
-        );
+        .map(({ sessionId }) => sessionId)
+        .sort();
     const session = (organizationId: string, sessionId: string) => ({
       organization_id: organizationId,
       session_id: sessionId,
     });
-    test("neither the unattended header, a runtime credential nor the soft-block settings let a denied call through", async ({
+    test("neither the unattended header, a runtime credential nor the legacy approval settings let a denied call through", async ({
       makeOrganization,
     }) => {
       const organizationId = (await makeOrganization()).id;
       const { run, restore } = await harness(organizationId, {
         humanApprovalMode: "everywhere",
-        breakTheGlassEnabled: true,
       });
       try {
         for (const [sessionId, how] of [
@@ -14900,7 +14897,7 @@ describe("withdrawal observation", () => {
   test.for(["openai:chatCompletions", "github-copilot:chatCompletions"])(
     "delivers advisory withdrawal on a valid %s request",
     async (interactionType) => {
-      const context = requestContext({ sessionId: "waived-child" });
+      const context = requestContext({ sessionId: "withdrawn-child" });
       context.resources.delete(APPA_PLUGIN_TRUSTED_CONTEXT);
       context.resources.set(APPA_WITHDRAWN_CHILD_RETURN, true);
       const request = {
@@ -14920,19 +14917,10 @@ describe("withdrawal observation", () => {
     },
   );
 
-  test.for([
-    { client: "claude-code", allowSoftBlocks: false },
-    { client: "claude-code", allowSoftBlocks: true },
-    { client: "codex", allowSoftBlocks: false },
-    { client: "codex", allowSoftBlocks: true },
-  ] as const)(
-    "keeps invalid $client lineage advisory while inactive (soft override=$allowSoftBlocks)",
-    async ({ client, allowSoftBlocks }, { makeOrganization }) => {
+  test.for(["claude-code", "codex"] as const)(
+    "keeps invalid %s lineage advisory while inactive",
+    async (client, { makeOrganization }) => {
       const organizationId = (await makeOrganization()).id;
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: allowSoftBlocks ? "allow" : "refuse",
-      };
       const context = requestContext({
         organizationId,
         sessionId: "observed-unverified-child",
@@ -14975,12 +14963,8 @@ describe("withdrawal observation", () => {
   );
 });
 
-describe("the removed soft-block override", () => {
+describe("a withheld or unjudged call stays held", () => {
   beforeEach(() => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     config.openappa.yellEnabled = false;
   });
 
@@ -15006,7 +14990,7 @@ describe("the removed soft-block override", () => {
     return { context, trusted, plugin };
   }
 
-  test("a soft-block setting no longer releases a withheld provider-hosted result", async ({
+  test("a withheld provider-hosted result is not released", async ({
     makeOrganization,
   }) => {
     const { context, trusted, plugin } = await setup(
@@ -15029,7 +15013,7 @@ describe("the removed soft-block override", () => {
     }
   });
 
-  test("a soft-block setting no longer releases a call the runtime could not judge", async ({
+  test("a call the runtime could not judge is not released", async ({
     makeOrganization,
   }) => {
     const { context, trusted, plugin } = await setup(

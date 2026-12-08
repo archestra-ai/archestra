@@ -7,7 +7,7 @@
 //! file has a lock beside it. The lock is never held while Archestra is
 //! asked.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,8 +42,6 @@ pub(crate) struct Session {
     pub harness: String,
     /// The word it named itself with; "" until it does.
     pub name: String,
-    /// The names it had before: a mention of one of them is still for it.
-    pub was: Vec<String>,
     /// Room id -> the seq of the message that says it joined.
     pub joined: BTreeMap<String, u64>,
     /// Room id -> the name the room had when the session joined: a
@@ -51,8 +49,6 @@ pub(crate) struct Session {
     pub names: BTreeMap<String, String>,
     /// Room id -> the seq of the last message the hook gave the session.
     pub shown: BTreeMap<String, u64>,
-    /// The rooms the hook asked the session to join: each is asked once.
-    pub asked: BTreeSet<String>,
     /// The hook that waits after the session's last turn: an older one
     /// sees that it is not this one, and ends.
     pub waiter: String,

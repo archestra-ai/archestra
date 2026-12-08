@@ -22,6 +22,7 @@ import {
   cacheManager,
   LRUCacheManager,
 } from "@/cache-manager";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -74,9 +75,16 @@ import {
 import { slackAppFactory } from "./slack-app-factory";
 import {
   escapeSlackText,
+  extractMarkdownImages,
+  type MarkdownImage,
   slackMessageText,
   slackThreadMessageText,
 } from "./slack-message-text";
+import {
+  createSlackQuestionElicitation,
+  handleSlackQuestionAction,
+  isSlackQuestionAction,
+} from "./slack-question";
 import { SlackReplyStream, updatePausedTasks } from "./slack-reply-stream";
 import {
   isSlackMessageMissing,
@@ -241,6 +249,12 @@ class SlackProvider implements ChatOpsProvider {
   }
 
   async handleInteractivePayload(payload: unknown): Promise<void> {
+    if (isSlackQuestionAction(payload)) {
+      if (!this.client) return;
+      await handleSlackQuestionAction({ client: this.client, payload });
+      return;
+    }
+
     const argumentsView = this.parseViewArgumentsPayload(payload);
     if (argumentsView) {
       await this.openApprovalArgumentsView(argumentsView);
@@ -954,6 +968,64 @@ class SlackProvider implements ChatOpsProvider {
     return firstTs;
   }
 
+  /**
+   * Show the images a reply links with Markdown image syntax, in one message
+   * under it: Slack's markdown block shows that syntax only as a link. Slack
+   * fetches each image itself and refuses a message whose image it cannot
+   * fetch, so on a refusal each image is tried alone and the ones it still
+   * refuses stay links in the reply.
+   */
+  async postReplyImages(options: {
+    originalMessage: IncomingChatMessage;
+    text: string;
+  }): Promise<void> {
+    const client = this.client;
+    if (!client) return;
+    const images = extractMarkdownImages(options.text);
+    if (images.length === 0) return;
+    const target = new SlackReplyTarget({
+      client,
+      message: options.originalMessage,
+      workspaceId: options.originalMessage.workspaceId ?? this.teamId,
+    });
+    if (!(await target.isAvailable())) return;
+    const post = (batch: MarkdownImage[]) =>
+      client.chat.postMessage({
+        channel: options.originalMessage.channelId,
+        ...(target.threadTs && { thread_ts: target.threadTs }),
+        text: batch.map((image) => image.alt).join(", "),
+        blocks: batch.map((image) => ({
+          type: "image" as const,
+          image_url: image.url,
+          alt_text: image.alt,
+        })),
+        unfurl_links: false,
+        unfurl_media: false,
+      });
+    try {
+      await post(images);
+      return;
+    } catch (error) {
+      if (images.length === 1) {
+        logger.info(
+          { error: errorMessage(error) },
+          "[SlackProvider] Slack could not show a reply's image",
+        );
+        return;
+      }
+    }
+    for (const image of images) {
+      try {
+        await post([image]);
+      } catch (error) {
+        logger.info(
+          { error: errorMessage(error) },
+          "[SlackProvider] Slack could not show a reply's image",
+        );
+      }
+    }
+  }
+
   async uploadFileToThread(options: {
     channelId: string;
     threadId: string;
@@ -972,6 +1044,29 @@ class SlackProvider implements ChatOpsProvider {
       filename: options.filename,
       file: options.data,
       ...(options.comment ? { initial_comment: options.comment } : {}),
+    });
+  }
+
+  /**
+   * Show the run's ordinary ask_user questions in the sender's thread as
+   * buttons, answerable only by that sender. Undefined when the message has
+   * no thread to post into or the provider is not connected.
+   */
+  createQuestionElicitation(params: {
+    message: IncomingChatMessage;
+    abortSignal?: AbortSignal;
+    beforeQuestion?: () => Promise<void>;
+  }): Pick<ChatMcpElicitationBridge, "elicit"> | undefined {
+    const { message } = params;
+    const threadTs = message.threadId ?? message.messageId;
+    if (!this.client || !threadTs || !message.senderId) return undefined;
+    return createSlackQuestionElicitation({
+      client: this.client,
+      channelId: message.channelId,
+      threadTs,
+      requesterId: message.senderId,
+      abortSignal: params.abortSignal,
+      beforeQuestion: params.beforeQuestion,
     });
   }
 

@@ -396,6 +396,10 @@ test("a connection made with a replaced GitHub App withholds the stale token wit
   });
   expect(optionalLaunch.env.GITHUB_TOKEN).toBeUndefined();
   expect(optionalLaunch.missing).toEqual([]);
+  // The run starts without it, and its reply asks to connect it again.
+  expect(optionalLaunch.unavailable).toEqual([
+    { key: "GITHUB_TOKEN", label: "GitHub", reconnect: true },
+  ]);
 
   const requiredLaunchCheck = await preflightAgentRuntimeCredentials({
     runtime: requiredRuntime,

@@ -259,6 +259,8 @@ type AppaPluginBinding = {
   requestBody: unknown;
   runtimeSessionId?: string;
   runtimeTaskId?: string;
+  /** The request is an Agent Runtime run's own, not an in-process subagent's. */
+  agentRuntimeRun?: true;
   sessionInitialized?: boolean;
   /** True when the model's response contained tool calls awaiting client execution. */
   turnOpen: boolean;
@@ -420,6 +422,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       requestBody: context.requestBody,
       runtimeSessionId: trustedContext.runtimeSessionId,
       runtimeTaskId: trustedContext.runtimeTaskId,
+      ...(trustedContext.agentRuntimeRun ? { agentRuntimeRun: true } : {}),
       turnOpen: false,
       pendingBackgroundSpawns: 0,
       answeredCallIds: [],
@@ -796,9 +799,16 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // background runtime launch whose open dispatch must close before an
     // ephemeral child trajectory ends via endChild. What the gateway recorded
     // about the launch is host-authored metadata, not child output, so restore it.
+    // An in-process subagent is such a child too: it returns by its spawn call
+    // as a runtime workspace does, but its errand ends with its answer, and
+    // that answer cannot cross while the launch it made is still open. Only a
+    // run's own workspace lives on to read what the run it started returns.
     const settlesDetachedRuntimeLaunches =
       Boolean(governed.parent_id) &&
-      binding.runtimeSessionId !== governed.session_id;
+      !(
+        binding.agentRuntimeRun &&
+        binding.runtimeSessionId === governed.session_id
+      );
     const preservedLaunchResults: Record<string, string> = {};
     const nonHandbackResults = results
       .filter(
@@ -4569,7 +4579,7 @@ function childReturnRefusal(params: {
 
 const CHILD_RETURN_CONTINUE_RECOVERY =
   "To continue other work, start a new session, or rewind the conversation to a message you sent before this subagent started.";
-const CHILD_RETURN_RECOVERY = `You can ask your agent to report this failure, or to report it and turn OpenAPPA off for this session. ${CHILD_RETURN_CONTINUE_RECOVERY}`;
+const CHILD_RETURN_RECOVERY = `You can ask your agent to report this failure. ${CHILD_RETURN_CONTINUE_RECOVERY}`;
 const FORKED_CHILD_RETURN_RECOVERY =
   "To keep this context, resume the original session. Otherwise, start a new session, or rewind the conversation to a message you sent before this subagent started.";
 const UNRECORDED_CHILD_RETURN =

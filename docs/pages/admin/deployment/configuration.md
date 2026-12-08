@@ -139,10 +139,6 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Values: `true`, `false`
   - Instances with fewer than 30 users get these features without it.
 
-- **`ARCHESTRA_ENTERPRISE_LICENSE_AI_SECURITY_ACTIVATED`** - Activates the Platform + AI Security tier: the OpenAPPA integration behind [Guardrails](/docs/agents/guardrails). Instances with fewer than 30 users get it without this flag.
-  - Default: `false`
-  - Values: `true`, `false`
-
 - **`ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING`** - Removes the "Powered by Archestra" branding and the community links.
   - Default: `false`
   - Values: `true`, `false`
@@ -1593,7 +1589,7 @@ The backend does not start when a window is set without an Enterprise license. E
   - At least `35`: auto-routing learns from the last 35 days of sessions.
   - An alternative to [`ARCHESTRA_LLM_LOGS_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_LLM_LOGS_RETENTION_DAYS) and [`ARCHESTRA_MCP_LOGS_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_MCP_LOGS_RETENTION_DAYS), not an addition: with either of them set, the backend does not start. To delete archived content after a while, add a lifecycle rule to the bucket.
 
-- **`ARCHESTRA_AUDIT_LOG_OTEL_ENABLED`** - Set to `true` to export persisted administrative audit event metadata as OTLP logs through the configured OpenTelemetry endpoint. Default: `false`. Delivery is best-effort; see [Audit log export](/docs/admin/observability/audit-logs).
+- **`ARCHESTRA_AUDIT_LOG_OTEL_ENABLED`** - Set to `true` to export persisted administrative audit event metadata as OTLP logs through the configured OpenTelemetry endpoint. Default: `false`. Delivery is at least once; see [Audit log export](/docs/admin/observability/audit-logs#delivery).
 
 - **`ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT`** - OTLP/HTTP endpoint that receives the audit export instead of [`ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT). Set it to keep audit records apart from backend logs and traces, such as in a collector only your security team reads.
   - Default: unset (audit records use the shared endpoint)
@@ -1615,6 +1611,7 @@ The backend does not start when a window is set without an Enterprise license. E
 
 - **`ARCHESTRA_AUDIT_LOG_RETENTION_DAYS`** - Days to keep audit log records.
   - Default: `0` (keep forever)
+  - While [audit export](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_ENABLED) is on, records the collector has not accepted yet are kept until it does.
 
 ## Guardrails
 
@@ -1625,7 +1622,7 @@ The backend does not start when a window is set without an Enterprise license. E
   - Values: at least 32 characters, the same on every replica. A shorter value stops startup.
   - Set it to rotate this key separately from the session secret. See [Guardrails Signing Key](/docs/admin/deployment/secret-rotation#guardrails-signing-key).
 
-- **`ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME`** - Name of the check Archestra posts on the policy repository's pull requests with [Git sync](/docs/agents/guardrails/git-sync#the-check-and-the-ruleset), and of the branch ruleset you import to require it.
+- **`ARCHESTRA_OPENAPPA_POLICY_CHECK_NAME`** - Name of the check Archestra posts on the policy repository's pull requests with [Git sync](/docs/agents/guardrails/git-sync), and of the branch ruleset you import to require it.
   - Default: `Check OpenAPPA Guardrails`.
   - Values: up to 100 characters. After a rename, edit the imported ruleset so it requires the check under the new name.
 
@@ -1641,10 +1638,6 @@ The backend does not start when a window is set without an Enterprise license. E
   - Default: unset (the saved setting applies, `block` unless changed)
   - Values: `block` (`ask`), `unattended` (`auto_unattended`), `everywhere` (`auto_everywhere`). Other values stop startup.
   - Release 1.4 configures this setting only with this variable. Keep it set when you upgrade from 1.4 to keep the same setting.
-
-- **`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE`** - Still read, so a deployment configured with it keeps starting, but it waives nothing: a refused call stays refused, and Guardrails stay on for the session. While it is set, the API refuses to change `unapprovableBlockMode`.
-  - Default: unset
-  - Values: `refuse`, `allow`. Other values stop startup.
 
 - **`ARCHESTRA_OPENAPPA_YELL_ENABLED`** - Lets agents report confusing blocks with the [`yell`](/docs/reference/archestra-mcp-server#yell) tool. Reports are stored locally.
   - Default: `true`

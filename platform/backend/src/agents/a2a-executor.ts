@@ -39,6 +39,7 @@ import { subagentRunTracker } from "@/agents/subagent-run-tracker";
 import { canUseAgent } from "@/auth/permission-gated";
 import { agentAutoRouterId } from "@/auto-routing/organization-default";
 import { closeChatMcpClient, getChatMcpTools } from "@/clients/chat-mcp-client";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import { createLLMModelForAgent, type LLMModel } from "@/clients/llm-client";
 import mcpClient from "@/clients/mcp-client";
 import type { SubagentToolStreamBridge } from "@/clients/subagent-tool-stream";
@@ -223,6 +224,12 @@ interface A2AExecuteParamsBase {
 
   /** Persist live chat events for a background run, including tool activity. */
   onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
+
+  /**
+   * Shows the run's ordinary ask_user questions to the person it answers, as
+   * buttons in their Slack thread. Absent where no one can answer one.
+   */
+  questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
 }
 
 /** @public — exported for testability */
@@ -416,6 +423,7 @@ export async function executeA2AMessage(
       parentLlm: resolvedModelId
         ? { modelId: resolvedModelId, apiKeyId: resolvedApiKeyId }
         : undefined,
+      questionElicitation: params.questionElicitation,
       // A delegated run's pause would never reach whoever answers the root.
       openappaReviewPause:
         params.openappaReviewPause === true &&
@@ -431,6 +439,7 @@ export async function executeA2AMessage(
       oauthClientId: params.oauthExecution?.clientId,
       agentId: agent.id,
       isFork: params.selfFork === true,
+      canAskChoiceQuestions: params.questionElicitation !== undefined,
     });
 
     logger.info(

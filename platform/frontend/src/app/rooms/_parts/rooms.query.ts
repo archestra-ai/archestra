@@ -10,18 +10,12 @@ export type Room = {
   id: string;
   name: string;
   topic: string;
-  /** Coding sessions are told to join it by themselves. */
-  autoJoin: boolean;
   /** Available only to the person who made it. */
   private: boolean;
   /** Who made the room; null when that person is gone. */
   createdByName: string | null;
-};
-
-/** The rooms the caller is in, and who the caller is there. */
-type Membership = {
-  me: { userName: string; email: string };
-  rooms: (Omit<Room, "createdByName"> & { members: string[] })[];
+  /** The person made the room: only they may delete it. */
+  mine: boolean;
 };
 
 export type RoomMessage = {
@@ -49,13 +43,11 @@ type PostRoomMessageBody = {
   body: string;
   replyToSeq?: number;
   fileIds?: string[];
-  askEmail?: string;
 };
 
 const roomKeys = {
   all: ["rooms"] as const,
   directory: ["rooms", "directory"] as const,
-  membership: ["rooms", "membership"] as const,
   waiting: ["rooms", "waiting"] as const,
   messages: (roomId: string | null) => ["rooms", "messages", roomId] as const,
 };
@@ -78,32 +70,16 @@ export function useRooms({ enabled }: { enabled: boolean }) {
   });
 }
 
-/** The rooms the person is in, each with the names of the people in it. */
-export function useRoomMembership({ enabled }: { enabled: boolean }) {
-  return useQuery({
-    queryKey: roomKeys.membership,
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: Membership;
-      }>({ url: "/api/rooms" });
-      throwOnApiError(error);
-      return data ?? null;
-    },
-    enabled,
-  });
-}
-
 export function useCreateRoom() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: {
       name: string;
       topic?: string;
-      autoJoin?: boolean;
       private?: boolean;
     }) => {
       const { data, error } = await archestraApiClient.post<{
-        200: Omit<Room, "createdByName">;
+        200: Omit<Room, "createdByName" | "mine">;
       }>({
         url: "/api/rooms",
         body,
@@ -118,30 +94,6 @@ export function useCreateRoom() {
     onSuccess: () => {
       toast.success("Room created");
       queryClient.invalidateQueries({ queryKey: roomKeys.all });
-    },
-  });
-}
-
-export function useUpdateRoom() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (params: { roomId: string; autoJoin: boolean }) => {
-      const { data, error } = await archestraApiClient.patch<{
-        200: Omit<Room, "createdByName">;
-      }>({
-        url: `/api/rooms/${params.roomId}`,
-        body: { autoJoin: params.autoJoin },
-        headers: { "Content-Type": "application/json" },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roomKeys.directory });
-      queryClient.invalidateQueries({ queryKey: roomKeys.membership });
     },
   });
 }
@@ -263,7 +215,8 @@ export function usePostRoomMessage(roomId: string) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: roomKeys.messages(roomId) });
-      // A reply closes the message it answers.
+      // A reply closes the message it answers, and a message that mentions
+      // the person's own name from a session of theirs waits for them.
       queryClient.invalidateQueries({ queryKey: roomKeys.waiting });
     },
   });
@@ -308,13 +261,25 @@ export function useRoomsWaiting({ enabled }: { enabled: boolean }) {
   });
 }
 
-export function useCloseRoomAsk() {
+/** Change a room's description, or open a private room to everyone. */
+export function useUpdateRoom() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (params: { roomId: string; seq: number }) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: RoomMessage;
-      }>({ url: `/api/rooms/${params.roomId}/messages/${params.seq}/close` });
+    mutationFn: async ({
+      roomId,
+      ...body
+    }: {
+      roomId: string;
+      topic?: string;
+      private?: false;
+    }) => {
+      const { data, error } = await archestraApiClient.patch<{
+        200: Omit<Room, "createdByName" | "mine">;
+      }>({
+        url: `/api/rooms/${roomId}`,
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
       if (error) {
         handleApiError(error);
         throw toApiError(error);
@@ -322,7 +287,28 @@ export function useCloseRoomAsk() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: roomKeys.waiting });
+      toast.success("Room saved");
+      queryClient.invalidateQueries({ queryKey: roomKeys.all });
+    },
+  });
+}
+
+/** Delete a room with its messages and files. */
+export function useDeleteRoom() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (roomId: string) => {
+      const { error } = await archestraApiClient.delete<{
+        200: { success: boolean };
+      }>({ url: `/api/rooms/${roomId}` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+    },
+    onSuccess: () => {
+      toast.success("Room deleted");
+      queryClient.invalidateQueries({ queryKey: roomKeys.all });
     },
   });
 }

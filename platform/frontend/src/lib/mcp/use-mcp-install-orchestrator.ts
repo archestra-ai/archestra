@@ -50,7 +50,16 @@ type DialogKey =
  * @param options.enabled Whether to load the issue index up front. Disabled
  *   callers still work: a trigger loads the catalog item it opens.
  */
-export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
+export function useMcpInstallOrchestrator(options?: {
+  enabled?: boolean;
+  /**
+   * Called once a dialog opened here has saved credentials: new ones for a
+   * connection, or the first ones for a new connection. OAuth leaves the page
+   * and comes back instead. A desktop server is not called for: it works only
+   * once the user's computer adds it, which its own dialog follows.
+   */
+  onCredentialsSaved?: () => void;
+}) {
   // Every visible install's scope and owner, from the registry's slim issue
   // index; the item a flow opens is loaded by id when it opens.
   const queryClient = useQueryClient();
@@ -301,6 +310,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       closeDialog("remote-install");
       setSelectedCatalogItem(null);
       setReauthServerId(null);
+      options?.onCredentialsSaved?.();
       return;
     }
 
@@ -312,6 +322,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       teamId:
         result.scope === "team" ? (result.teamId ?? undefined) : undefined,
     });
+    options?.onCredentialsSaved?.();
   };
 
   const handleLocalServerInstallConfirm = async (
@@ -331,6 +342,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
       closeDialog("local-install");
       setLocalServerCatalogItem(null);
       setReauthServerId(null);
+      options?.onCredentialsSaved?.();
       return;
     }
 
@@ -386,6 +398,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
 
     closeDialog("local-install");
     setLocalServerCatalogItem(null);
+    options?.onCredentialsSaved?.();
   };
 
   const handleNoAuthConfirm = async (result: NoAuthInstallResult) => {
@@ -400,6 +413,7 @@ export function useMcpInstallOrchestrator(options?: { enabled?: boolean }) {
     });
     closeDialog("no-auth");
     setNoAuthCatalogItem(null);
+    options?.onCredentialsSaved?.();
   };
 
   /**

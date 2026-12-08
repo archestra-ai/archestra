@@ -7,11 +7,16 @@ import config from "@/config";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import { AuditLogModel } from "@/models";
+import { auditLogExporter } from "@/observability/audit-log-export";
 import { beforeEach, describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import { handleAuditLogCleanup } from "./audit-log-cleanup-handler";
 
-async function seedAuditLog(organizationId: string, createdAt: Date) {
+async function seedAuditLog(
+  organizationId: string,
+  createdAt: Date,
+  exportPending = false,
+) {
   await db.insert(schema.auditLogsTable).values({
     organizationId,
     occurredAt: createdAt,
@@ -19,6 +24,7 @@ async function seedAuditLog(organizationId: string, createdAt: Date) {
     actorType: "user",
     action: "agent.created",
     outcome: "success",
+    exportPending,
   });
 }
 
@@ -98,6 +104,41 @@ describe("handleAuditLogCleanup", () => {
     expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
       expect.objectContaining({ error: "DB error", retentionDays: 180 }),
       "audit-log retention sweep: failed",
+    );
+  });
+
+  test("keeps undelivered rows past retention while export is active", async ({
+    makeOrganization,
+  }) => {
+    vi.spyOn(auditLogExporter, "isActive").mockReturnValueOnce(true);
+    const org = await makeOrganization();
+    await seedAuditLog(org.id, new Date(Date.now() - 200 * DAY_MS), true);
+    await seedAuditLog(org.id, new Date(Date.now() - 200 * DAY_MS), false);
+
+    await handleAuditLogCleanup();
+
+    const [kept] = await db.select().from(schema.auditLogsTable);
+    expect(await countAuditLogs()).toBe(1);
+    expect(kept.exportPending).toBe(true);
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+      expect.objectContaining({ undelivered: 1, exportActive: true }),
+      expect.stringContaining("keeping rows past retention"),
+    );
+  });
+
+  test("deletes undelivered rows with a warning once export is off", async ({
+    makeOrganization,
+  }) => {
+    vi.spyOn(auditLogExporter, "isActive").mockReturnValueOnce(false);
+    const org = await makeOrganization();
+    await seedAuditLog(org.id, new Date(Date.now() - 200 * DAY_MS), true);
+
+    await handleAuditLogCleanup();
+
+    expect(await countAuditLogs()).toBe(0);
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+      expect.objectContaining({ undelivered: 1, exportActive: false }),
+      expect.stringContaining("never delivered"),
     );
   });
 

@@ -7,7 +7,7 @@
 //! A person connects the device with their API key (`rooms connect`). A
 //! session joins a room by its name, and then reads it, posts to it and
 //! waits for replies. The rule file of each coding agent tells its sessions
-//! to join the rooms of their person that have auto-join on.
+//! how: they offer their person to join a room that fits the work.
 //!
 //! The feature is off by default. It is on for a device whose
 //! `~/.archestra/config.yaml` says so:
@@ -36,8 +36,7 @@ pub use text::Harness;
 use api::{Client, Fields, NewMessage, POST_BYTES_MAX, READ, READ_MAX, Room, WRITE};
 use state::{Connection, State, Store};
 use text::{
-    Message, handle, is_name_word, listed_for, mentioned, named, one_line, person_handle, show,
-    squash,
+    Message, handle, is_name_word, mentioned, named, one_line, person_handle, show, squash,
 };
 
 /// The variable `rooms connect` reads the API key from, when it is set.
@@ -75,12 +74,10 @@ pub enum RoomsCommand {
         name: String,
         description: Option<String>,
         private: bool,
-        auto_join: bool,
     },
     Set {
         room: String,
         description: Option<String>,
-        auto_join: Option<bool>,
     },
     Join {
         room: String,
@@ -341,19 +338,15 @@ impl Rooms {
                 name,
                 description,
                 private,
-                auto_join,
             } => {
-                self.create(&name, description.as_deref(), private, auto_join)
-                    .await?;
+                self.create(&name, description.as_deref(), private).await?;
             }
-            RoomsCommand::Set {
-                room,
-                description,
-                auto_join,
-            } => self.set(&room, description.as_deref(), auto_join).await?,
+            RoomsCommand::Set { room, description } => {
+                self.set(&room, description.as_deref()).await?;
+            }
             RoomsCommand::Join { room } => self.join(&room).await?,
             RoomsCommand::Leave { room } => self.leave(&room)?,
-            RoomsCommand::Name { name } => self.name(&name).await?,
+            RoomsCommand::Name { name } => self.name(&name)?,
             // `run` answers the hook itself.
             RoomsCommand::Hook { .. } => {}
             RoomsCommand::Post {
@@ -441,7 +434,7 @@ impl Rooms {
             println!("{line}");
         }
         println!(
-            "With each prompt, the sessions of your coding agents get the new messages of their rooms, and are asked once to join each room that has auto-join on."
+            "With each prompt, the sessions of your coding agents get the new messages of the rooms they joined. A session lists the rooms when you start a task, and offers you one that fits what you work on."
         );
     }
 
@@ -509,7 +502,8 @@ impl Rooms {
             return Ok(());
         }
         fail(format!(
-            "this session is in no room {name:?}: join with `archestra rooms join {name}`"
+            "this session is in no room {name:?}: join with `archestra rooms join {}`",
+            shell_word(name)
         ))
     }
 
@@ -519,9 +513,21 @@ impl Rooms {
             return String::new();
         }
         match state.sessions.get(&self.caller.session) {
-            Some(session) if !session.name.is_empty() => named(&session.name, &self.caller.session),
+            Some(session) if !session.name.is_empty() => {
+                named(self.harness(state), &self.caller.session, &session.name)
+            }
             _ => handle(self.harness(state), &self.caller.session),
         }
+    }
+
+    /// The name the session has before the word it chose, which a mention
+    /// may use for it as well: `@claude-8e82` reaches `@claude-8e82-tests`.
+    /// "" for the person.
+    fn short_name(&self, state: &State) -> String {
+        if !self.caller.is_session() {
+            return String::new();
+        }
+        handle(self.harness(state), &self.caller.session)
     }
 
     /// What runs the session: as it was when the session was first seen.
@@ -532,10 +538,10 @@ impl Rooms {
         }
     }
 
-    /// The session names itself with a word that says what it works on. Its
-    /// name is that word and the tag of its id. The rooms it joined get a
-    /// message that says so, and a mention of a name it had is still for it.
-    async fn name(&self, word: &str) -> Result<()> {
+    /// The session names itself with a word that says what it works on. The
+    /// word comes after the name it has: `claude-8e82-tests`. A mention of
+    /// the name without the word is still for it.
+    fn name(&self, word: &str) -> Result<()> {
         if !self.caller.is_session() {
             return fail("only a session names itself");
         }
@@ -545,36 +551,17 @@ impl Rooms {
             );
         }
         let state = self.store.load()?;
-        let client = Self::client(&state, WRITE)?;
-        let before = self.sender(&state);
-        let now = named(word, &self.caller.session);
-        if before == now {
+        let harness = self.harness(&state);
+        let now = named(harness, &self.caller.session, word);
+        if self.sender(&state) == now {
             println!("You are @{now} already.");
             return Ok(());
         }
-        let harness = self.harness(&state);
-        let rooms = self.store.update(|state| {
+        self.store.update(|state| {
             let session = state.session(&self.caller.session, &self.caller.folder, harness.word());
             session.name = word.to_owned();
-            if !session.was.contains(&before) {
-                session.was.push(before.clone());
-            }
-            session.joined.keys().cloned().collect::<Vec<_>>()
         })?;
-        let text = format!("is now @{now} (was @{before})");
-        for room in rooms {
-            let message = NewMessage {
-                client_request_id: &new_id(),
-                sender_label: &now,
-                body: &text,
-                reply_to_seq: None,
-                file_ids: Vec::new(),
-                ask_email: None,
-            };
-            // A room that does not answer is not told; the name holds.
-            let _ = client.post(&room, &message).await;
-        }
-        println!("You are @{now} now. The rooms you joined were told.");
+        println!("You are @{now} now.");
         Ok(())
     }
 
@@ -591,11 +578,7 @@ impl Rooms {
             println!("  none");
         }
         for room in &mine.rooms {
-            let mut notes = vec![if room.auto_join {
-                "auto-join on"
-            } else {
-                "auto-join off"
-            }];
+            let mut notes = Vec::new();
             if room.private {
                 notes.push("only you");
             }
@@ -607,19 +590,12 @@ impl Rooms {
         Ok(())
     }
 
-    async fn create(
-        &self,
-        name: &str,
-        description: Option<&str>,
-        private: bool,
-        auto_join: bool,
-    ) -> Result<()> {
+    async fn create(&self, name: &str, description: Option<&str>, private: bool) -> Result<()> {
         check_description(description)?;
         let state = self.store.load()?;
         let fields = Fields {
             name: Some(name),
-            intro: description,
-            auto_join: Some(auto_join),
+            topic: description,
             private: Some(private),
         };
         let made = match Self::client(&state, WRITE)?.create(&fields).await {
@@ -637,26 +613,20 @@ impl Rooms {
         println!(
             "Room {} is made; {who}. A session joins it with `archestra rooms join {}`.",
             one_line(&made.name, 100),
-            one_line(&made.name, 100)
+            shell_word(&one_line(&made.name, 100))
         );
         Ok(())
     }
 
-    async fn set(
-        &self,
-        name: &str,
-        description: Option<&str>,
-        auto_join: Option<bool>,
-    ) -> Result<()> {
+    async fn set(&self, name: &str, description: Option<&str>) -> Result<()> {
         check_description(description)?;
-        if description.is_none() && auto_join.is_none() {
-            return fail("say what to set: --description or --auto-join");
+        if description.is_none() {
+            return fail("say what to set: --description");
         }
         let state = self.store.load()?;
         let room = Self::mine(&Self::client(&state, READ)?, name).await?;
         let fields = Fields {
-            intro: description,
-            auto_join,
+            topic: description,
             ..Fields::default()
         };
         Self::client(&state, WRITE)?.set(&room.id, &fields).await?;
@@ -685,26 +655,9 @@ impl Rooms {
             return Ok(());
         }
         let harness = self.harness(&state);
-        let folder = session.map_or(self.caller.folder.as_str(), |session| &session.folder);
-        let folder = Path::new(folder)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let text = format!("joined ({}, {folder})", harness.name());
-        let request = new_id();
-        let seq = client
-            .post(
-                &room.id,
-                &NewMessage {
-                    client_request_id: &request,
-                    sender_label: &me,
-                    body: &text,
-                    reply_to_seq: None,
-                    file_ids: Vec::new(),
-                    ask_email: None,
-                },
-            )
-            .await?;
+        // The session reads the room from here on: what was posted before
+        // it joined is not given to it with its prompts.
+        let seq = client.messages(&room.id, 0, 1, None).await?.head;
         self.store.update(|state| {
             let session = state.session(&self.caller.session, &self.caller.folder, harness.word());
             // A join that ran beside this one keeps its place.
@@ -713,7 +666,7 @@ impl Rooms {
         })?;
         print!(
             "You joined room {shown} as @{me}.\n{}",
-            about(&room.name, room.description(), &connection.user)
+            about(&room.name, &room.topic, &connection.user)
         );
         Ok(())
     }
@@ -770,24 +723,17 @@ impl Rooms {
         }
         let state = self.store.load()?;
         self.check_joined(&state, name)?;
-        let connection = Self::connection(&state)?;
         let reader = Self::client(&state, READ)?;
         let room = Self::mine(&reader, name).await?;
         let me = self.sender(&state);
         let session = state.sessions.get(&self.caller.session);
         let folder = session.map(|session| PathBuf::from(&session.folder));
         let uploads = read_uploads(files, folder.as_deref())?;
-        let parent = match reply {
-            Some(to) => Some(Self::message(&reader, &room, to).await?),
-            None => None,
-        };
-        let ask = listed_for(
-            text,
-            &room.members,
-            &connection.user,
-            !self.caller.is_session(),
-            parent.as_ref(),
-        );
+        // A reply to a message the room does not have is said here, in
+        // the words of the room.
+        if let Some(to) = reply {
+            Self::message(&reader, &room, to).await?;
+        }
         let request_id = request_id.unwrap_or_else(new_id);
         let client = Self::client(&state, WRITE)?;
         let sent = async {
@@ -805,7 +751,6 @@ impl Rooms {
                 body: text,
                 reply_to_seq: reply,
                 file_ids: ids,
-                ask_email: ask.as_deref(),
             };
             client.post(&room.id, &message).await
         };
@@ -958,16 +903,15 @@ impl Rooms {
                 }
             }
         }
-        let was = state
-            .sessions
-            .get(&self.caller.session)
-            .map_or(&[][..], |session| session.was.as_slice());
-        let names: Vec<String> = [me.clone(), person_handle(&connection.user)]
-            .iter()
-            .chain(was)
-            .map(|name| squash(name))
-            .filter(|name| !name.is_empty())
-            .collect();
+        let names: Vec<String> = [
+            me.clone(),
+            self.short_name(&state),
+            person_handle(&connection.user),
+        ]
+        .iter()
+        .map(|name| squash(name))
+        .filter(|name| !name.is_empty())
+        .collect();
         let wanted = |message: &&Message| {
             (me.is_empty() || message.sender_label != me)
                 && (!wait.mentions
@@ -1018,9 +962,8 @@ impl Rooms {
         }
     }
 
-    /// What the hook adds to a prompt of the session: once for each room
-    /// with auto-join on, a line that asks the session to join it; and the
-    /// new messages of the rooms it joined. A message that mentions the
+    /// What the hook adds to a prompt of the session: the new messages of
+    /// the rooms it joined. A message that mentions the
     /// session, its person or no one is given whole; one for someone else
     /// is only counted. "" for nothing, and where rooms are not connected.
     async fn deliver(&self, start: bool) -> Result<String> {
@@ -1044,25 +987,15 @@ impl Rooms {
                 names.join(", ")
             ));
         }
-        let mut asked = Vec::new();
-        for room in &rooms {
-            if room.auto_join
-                && !session.joined.contains_key(&room.id)
-                && !session.asked.contains(&room.id)
-            {
-                let name = one_line(&room.name, 100);
-                said.push(format!(
-                    "Room {name} has auto-join on. Join it: `archestra rooms join {name}`."
-                ));
-                asked.push(room.id.clone());
-            }
-        }
-        let names: Vec<String> = [me.clone(), person_handle(&connection.user)]
-            .iter()
-            .chain(&session.was)
-            .map(|name| squash(name))
-            .filter(|name| !name.is_empty())
-            .collect();
+        let names: Vec<String> = [
+            me.clone(),
+            self.short_name(&state),
+            person_handle(&connection.user),
+        ]
+        .iter()
+        .map(|name| squash(name))
+        .filter(|name| !name.is_empty())
+        .collect();
         let mut left = HOOK_MESSAGES;
         let mut shown = Vec::new();
         for room in &rooms {
@@ -1100,11 +1033,10 @@ impl Rooms {
                 ));
             }
         }
-        if !asked.is_empty() || !shown.is_empty() {
+        if !shown.is_empty() {
             self.store.update(|state| {
                 let harness = self.caller.harness.word();
                 let session = state.session(&self.caller.session, &self.caller.folder, harness);
-                session.asked.extend(asked);
                 session.shown.extend(shown);
             })?;
         }
@@ -1145,11 +1077,7 @@ impl Rooms {
             }
             let client = Self::client(&state, HOOK).ok()?;
             let me = self.sender(&state);
-            let names: Vec<String> = [me.clone()]
-                .iter()
-                .chain(&session.was)
-                .map(|name| squash(name))
-                .collect();
+            let names = [squash(&me), squash(&self.short_name(&state))];
             let mut found = false;
             for (room, joined) in &session.joined {
                 let after = *session.shown.get(room).unwrap_or(joined);
@@ -1229,6 +1157,20 @@ fn about(room: &str, description: &str, user: &str) -> String {
     out
 }
 
+/// A name as one word of a shell command: in single quotes unless it is
+/// plain.
+fn shell_word(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+    if plain {
+        name.to_owned()
+    } else {
+        format!("'{}'", name.replace('\'', "'\\''"))
+    }
+}
+
 fn no_room(name: &str) -> RoomsError {
     RoomsError::Message(format!(
         "no room {name:?}; `archestra rooms list` shows the rooms"
@@ -1250,7 +1192,7 @@ fn room_line(room: &Room, notes: &str) -> String {
     if !notes.is_empty() {
         line += &format!(" ({notes})");
     }
-    let about = one_line(room.description(), 200);
+    let about = one_line(&room.topic, 200);
     if !about.is_empty() {
         line += &format!(": {about}");
     }
@@ -1393,9 +1335,8 @@ mod tests {
     type MockState = Arc<Mutex<Mock>>;
 
     fn room_json() -> Value {
-        json!({"id": "r1", "name": "design", "topic": "the design of the app", "intro": "",
-            "autoJoin": true, "private": false,
-            "members": ["Grace Hopper", "Ada Lovelace"]})
+        json!({"id": "r1", "name": "design", "topic": "the design of the app",
+            "private": false})
     }
 
     async fn mock_archestra() -> (String, MockState) {
@@ -1412,16 +1353,13 @@ mod tests {
             let seq = mock.messages.len() + 1;
             let mut message = json!({"seq": seq, "userName": "Grace Hopper", "files": [], "ask": null,
                 "createdAt": "2026-01-01T00:00:00.000Z"});
-            for key in ["senderLabel", "body", "replyToSeq", "askEmail"] {
+            for key in ["senderLabel", "body", "replyToSeq"] {
                 message[key] = body.get(key).cloned().unwrap_or(Value::Null);
             }
             // A reply to a reply is a reply to the start of its thread.
             if let Some(to) = message["replyToSeq"].as_u64() {
                 let parent = &mock.messages[to as usize - 1];
                 message["replyToSeq"] = json!(parent["replyToSeq"].as_u64().unwrap_or(to));
-            }
-            if let Some(asked) = body.get("askEmail") {
-                message["ask"] = json!({"userName": asked, "closed": false});
             }
             mock.messages.push(message.clone());
             Json(message)
@@ -1506,6 +1444,12 @@ mod tests {
         assert!(enabled_in(home.path()));
     }
 
+    #[test]
+    fn a_room_name_with_spaces_is_quoted_in_a_command() {
+        assert_eq!(shell_word("design"), "design");
+        assert_eq!(shell_word("flaky e2e"), "'flaky e2e'");
+    }
+
     /// A device that is connected to the mock, and the commands of one
     /// session on it.
     fn session_on(home: &Path, url: &str, session: &str, harness: Harness) -> Rooms {
@@ -1555,19 +1499,18 @@ mod tests {
         claude.join("design").await.unwrap();
         codex.join("design").await.unwrap();
         claude.read("design", None, None).await.unwrap();
-        {
-            let mock = mock.lock().unwrap();
-            assert_eq!(mock.messages[0]["senderLabel"], me.as_str());
-            assert_eq!(mock.messages[0]["body"], "joined (Claude Code, blog)");
-            assert_eq!(mock.messages[1]["body"], "joined (Codex, blog)");
-        }
+        // A session that joins posts nothing.
+        assert!(mock.lock().unwrap().messages.is_empty());
 
         codex
             .post("design", "@AdaLovelace which branch?", None, &[], None)
             .await
             .unwrap();
-        // It is in the list of the person it mentions.
-        assert_eq!(mock.lock().unwrap().messages[2]["askEmail"], "Ada Lovelace");
+        // Archestra works out whose list it is in: the post names no one.
+        assert_eq!(
+            mock.lock().unwrap().messages[0]["body"],
+            "@AdaLovelace which branch?"
+        );
 
         // Claude asks, Codex answers, and the wait gets the answer.
         claude
@@ -1575,7 +1518,7 @@ mod tests {
             .await
             .unwrap();
         codex
-            .post("design", "yes, until Friday", Some(4), &[], None)
+            .post("design", "yes, until Friday", Some(2), &[], None)
             .await
             .unwrap();
         let in_thread = |seq| Wait {
@@ -1585,7 +1528,7 @@ mod tests {
             after: None,
         };
         let waited = claude
-            .wait(&in_thread(4), Duration::from_millis(50))
+            .wait(&in_thread(2), Duration::from_millis(50))
             .await
             .unwrap();
         assert_eq!(waited, ExitCode::SUCCESS);
@@ -1593,21 +1536,21 @@ mod tests {
         // A reply to the reply is in the same thread, and a wait on the
         // reply gets it.
         claude
-            .post("design", "thanks", Some(5), &[], None)
+            .post("design", "thanks", Some(3), &[], None)
             .await
             .unwrap();
-        assert_eq!(mock.lock().unwrap().messages[5]["replyToSeq"], 4);
+        assert_eq!(mock.lock().unwrap().messages[3]["replyToSeq"], 2);
         let waited = codex
-            .wait(&in_thread(5), Duration::from_millis(50))
+            .wait(&in_thread(3), Duration::from_millis(50))
             .await
             .unwrap();
         assert_eq!(waited, ExitCode::SUCCESS);
-        claude.read("design", Some(5), None).await.unwrap();
-        claude.read("design", None, Some(4)).await.unwrap();
+        claude.read("design", Some(3), None).await.unwrap();
+        claude.read("design", None, Some(2)).await.unwrap();
 
         // No reply in time ends the wait with a failure.
         let waited = codex
-            .wait(&in_thread(6), Duration::from_millis(20))
+            .wait(&in_thread(4), Duration::from_millis(20))
             .await
             .unwrap();
         assert_eq!(waited, ExitCode::FAILURE);
@@ -1623,7 +1566,7 @@ mod tests {
                 room,
                 seq: None,
                 mentions: true,
-                after: room.is_some().then_some(6),
+                after: room.is_some().then_some(4),
             };
             codex
                 .post("design", "@AdaLovelace hello", None, &[], None)
@@ -1640,11 +1583,11 @@ mod tests {
             assert_eq!(waiting.unwrap(), ExitCode::SUCCESS, "{text}");
         }
 
-        // A session names itself: it posts under the new name, the room is
-        // told, and a mention of the old name still ends its wait.
-        claude.name("Tests!").await.unwrap_err();
-        claude.name("tests").await.unwrap();
-        let renamed = named("tests", "s1");
+        // A session names itself: it posts under the new name, and a mention
+        // of its name without the word still ends its wait.
+        claude.name("Tests!").unwrap_err();
+        claude.name("tests").unwrap();
+        let renamed = named(Harness::Claude, "s1", "tests");
         claude
             .post("design", "suite is running", None, &[], None)
             .await
@@ -1652,10 +1595,6 @@ mod tests {
         {
             let mock = mock.lock().unwrap();
             let last = mock.messages.len();
-            assert_eq!(
-                mock.messages[last - 2]["body"],
-                format!("is now @{renamed} (was @{me})")
-            );
             assert_eq!(mock.messages[last - 1]["senderLabel"], renamed.as_str());
         }
         let last = mock.lock().unwrap().messages.len() as u64;
@@ -1672,14 +1611,9 @@ mod tests {
         let waited = claude.wait(&old_name, Duration::from_millis(20)).await;
         assert_eq!(waited.unwrap(), ExitCode::SUCCESS);
 
-        // The hook asks a new session once to join the room, and gives a
-        // session that joined what is new for it, once.
+        // The hook gives a session that joined no room nothing, and one
+        // that joined what is new for it, once.
         let new = session_on(home.path(), &url, "s3", Harness::Claude);
-        let asked = new.deliver(false).await.unwrap();
-        assert_eq!(
-            asked,
-            "Room design has auto-join on. Join it: `archestra rooms join design`."
-        );
         assert_eq!(new.deliver(false).await.unwrap(), "");
         let given = claude.deliver(false).await.unwrap();
         assert!(given.starts_with("New in room design."), "{given}");

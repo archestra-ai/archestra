@@ -2720,8 +2720,9 @@ for (const [background, chat] of [
         organizationId,
         parentSessionId: session.session_id,
       });
-      // Retained child-rejection receipts must not waive the parent when
-      // replayed. Nor may a waiver release an unrecorded or foreign resume.
+      // Retained child-rejection receipts must not release the parent when
+      // replayed. Nor may the legacy block column release an unrecorded or
+      // foreign resume.
       config.openappa.yellEnabled = true;
       await GuardrailsDeploymentModel.set({ unapprovableBlockMode: "allow" });
       for (const foreignParent of [false, true]) {
@@ -2749,7 +2750,7 @@ for (const [background, chat] of [
           ),
           JSON.stringify({
             output: refusedOutput,
-            waivers: await OpenAppaYellModel.list({
+            yells: await OpenAppaYellModel.list({
               organizationId,
               limit: 20,
               status: "all",
@@ -2967,7 +2968,7 @@ for (const [background, chat] of [
           output: `Subagent started in background.\nsubagent_id: ${voidId}\ndescription: Synthetic`,
         });
         // Replaying the resolved denial is history, not a new refusal. The
-        // retired waiver settings stay set: they must waive nothing.
+        // legacy block column stays at allow: it must release nothing.
         for (let replay = 0; replay < 2; replay++) {
           planned = [message("The background child is still running.")];
           const waiting = await post(rootId, rootHistory);
@@ -3038,7 +3039,7 @@ for (const [background, chat] of [
         planned = [message("The child returned nothing.")];
         const before = providerBodies.length;
         const parentReturn = await post(rootId, rootHistory);
-        // The runtime released no child return, and no waiver stands in for
+        // The runtime released no child return, and nothing stands in for
         // one: the parent's request is refused before its model sees the text.
         expect(parentReturn.statusCode, parentReturn.body).toBe(409);
         expect(providerBodies).toHaveLength(before);

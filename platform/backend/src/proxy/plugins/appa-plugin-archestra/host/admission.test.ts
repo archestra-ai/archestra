@@ -68,11 +68,6 @@ async function admission(params: {
   };
 }
 
-/** The soft-block setting that used to waive client refusals. */
-function waiveClientRefusals() {
-  config.openappa.breakTheGlassOverrides = { unapprovableBlockMode: "allow" };
-}
-
 function sessionOf(
   agent: { id: string; organizationId: string },
   callerId: string,
@@ -85,7 +80,7 @@ function sessionOf(
   };
 }
 
-test("an unrecognized client is blocked whatever the soft-block setting says, and bypassed without a session when allowed", async ({
+test("an unrecognized client is blocked, and bypassed without a session when allowed", async ({
   makeAgent,
   makeUser,
 }) => {
@@ -102,13 +97,10 @@ test("an unrecognized client is blocked whatever the soft-block setting says, an
       },
     });
   const session = sessionOf(agent, `user:${user.id}`);
-  for (const mode of ["refuse", "allow"] as const) {
-    config.openappa.breakTheGlassOverrides = { unapprovableBlockMode: mode };
-    await expect(
-      admitOpenappaRequest(await unrecognizedClient("block")),
-    ).rejects.toMatchObject({ statusCode: 400 });
-    expect(await isUnenforcedSession(session), mode).toBe(false);
-  }
+  await expect(
+    admitOpenappaRequest(await unrecognizedClient("block")),
+  ).rejects.toMatchObject({ statusCode: 400 });
+  expect(await isUnenforcedSession(session)).toBe(false);
 
   expect(
     await admitOpenappaRequest(await unrecognizedClient("bypass")),
@@ -120,7 +112,6 @@ test("a server or storage failure during admission propagates and the session st
   makeAgent,
 }) => {
   const agent = await makeAgent();
-  waiveClientRefusals();
   const virtualKeyId = randomUUID();
   for (const failure of [
     new ApiError(503, "runtime identity store unavailable"),
@@ -146,13 +137,12 @@ test("a server or storage failure during admission propagates and the session st
   }
 });
 
-test("a platform authentication refusal is never waived", async ({
+test("a platform authentication refusal leaves the session enforced", async ({
   makeAgent,
   makeUser,
 }) => {
   const agent = await makeAgent();
   const user = await makeUser();
-  waiveClientRefusals();
   const virtualKeyId = randomUUID();
   const workloadName = `workload-${randomUUID()}`;
   const actor = {
@@ -188,13 +178,12 @@ test("a platform authentication refusal is never waived", async ({
   );
 });
 
-test("a Chat request for a conversation its user does not own is never waived", async ({
+test("a Chat request for a conversation its user does not own is refused, and the session stays enforced", async ({
   makeAgent,
   makeUser,
 }) => {
   const agent = await makeAgent();
   const user = await makeUser();
-  waiveClientRefusals();
   const conversationId = randomUUID();
   await expect(
     admitOpenappaRequest(
@@ -235,9 +224,6 @@ test("admits and observes Grok Agent Runtime sessions under the bound workspace 
     };
 
     // Without a runtime binding, mismatched X-Appa-Session-ID vs X-Grok-Session-Id is rejected.
-    config.openappa.breakTheGlassOverrides = {
-      unapprovableBlockMode: "refuse",
-    };
     await expect(
       admitOpenappaRequest(
         await admission({

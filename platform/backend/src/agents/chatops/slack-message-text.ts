@@ -173,3 +173,52 @@ export function escapeSlackText(text: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
+
+/** An image a reply shows with Markdown image syntax. */
+export interface MarkdownImage {
+  url: string;
+  alt: string;
+}
+
+/**
+ * The images a reply links with Markdown image syntax, `![alt](url)`, in
+ * order and without repeats. Slack's markdown block shows that syntax as a
+ * link, so the images are shown separately. Only http(s) addresses qualify:
+ * Slack fetches the image itself. Code spans and fenced blocks are skipped.
+ */
+export function extractMarkdownImages(
+  text: string,
+  max = MAX_REPLY_IMAGES,
+): MarkdownImage[] {
+  const prose = text.replace(/(`{3,}|~{3,})[\s\S]*?\1|`[^`\n]*`/g, " ");
+  const images: MarkdownImage[] = [];
+  const seen = new Set<string>();
+  for (const match of prose.matchAll(MARKDOWN_IMAGE)) {
+    const url = match[2];
+    if (seen.has(url) || url.length > SLACK_IMAGE_URL_MAX) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    seen.add(url);
+    images.push({
+      url,
+      alt: match[1].trim().slice(0, SLACK_IMAGE_ALT_MAX) || "Image",
+    });
+    if (images.length >= max) break;
+  }
+  return images;
+}
+
+/** `![alt](url)` or `![alt](url "title")`; the url has no spaces or `)`. */
+const MARKDOWN_IMAGE =
+  /!\[([^\]\n]*)\]\(\s*<?(https?:\/\/[^\s)>]+)>?(?:\s+"[^"\n]*")?\s*\)/g;
+/** Images shown under one reply; Slack allows 50 blocks per message. */
+const MAX_REPLY_IMAGES = 10;
+/** Slack's limits on an image block's URL and alt text. */
+const SLACK_IMAGE_URL_MAX = 3000;
+const SLACK_IMAGE_ALT_MAX = 2000;

@@ -3,7 +3,11 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import { roomsService } from "@/services/rooms";
-import { ApiError, constructResponseSchema } from "@/types";
+import {
+  ApiError,
+  constructResponseSchema,
+  DeleteObjectResponseSchema,
+} from "@/types";
 import {
   CreateRoomBodySchema,
   ListRoomMessagesQuerySchema,
@@ -71,7 +75,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetRooms,
         hide: true,
         description:
-          "List the rooms the caller is in, each with the names of the people in it, and who the caller is: every room of the organization that is not private, and the private ones the caller made",
+          "List the rooms the caller is in, and who the caller is: every room of the organization that is not private, and the private ones the caller made",
         tags: ["Rooms"],
         response: constructResponseSchema(RoomListSchema),
       },
@@ -126,7 +130,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.UpdateRoom,
         hide: true,
         description:
-          "Change a room's topic, intro, reminder interval or auto-join. Anyone in the room may.",
+          "Change a room's topic, or open a private room to everyone. Anyone in the room may.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: UpdateRoomBodySchema,
@@ -143,6 +147,28 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ),
   );
 
+  fastify.delete(
+    "/api/rooms/:roomId",
+    {
+      schema: {
+        operationId: RouteId.DeleteRoom,
+        hide: true,
+        description:
+          "Delete a room with its messages and files. Only the person who made it may.",
+        tags: ["Rooms"],
+        params: RoomParamsSchema,
+        response: constructResponseSchema(DeleteObjectResponseSchema),
+      },
+    },
+    async (request, reply) => {
+      await roomsService.delete({
+        caller: callerOf(request),
+        roomId: request.params.roomId,
+      });
+      return reply.send({ success: true });
+    },
+  );
+
   fastify.post(
     "/api/rooms/:roomId/messages",
     {
@@ -150,7 +176,7 @@ const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PostRoomMessage,
         hide: true,
         description:
-          "Post a message to a room. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
+          "Post a message to a room. It waits for the first person in the room it mentions as @Name. A retry with the same clientRequestId and the same content returns the first message; the same id with other content fails with 409.",
         tags: ["Rooms"],
         params: RoomParamsSchema,
         body: PostRoomMessageBodySchema,

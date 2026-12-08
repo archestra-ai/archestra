@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 
 /**
@@ -21,9 +21,6 @@ class RoomModel {
     name: string;
     createdBy: string;
     topic?: string;
-    intro?: string;
-    remindEvery?: number;
-    autoJoin?: boolean;
     isPrivate?: boolean;
   }) {
     const [room] = await db
@@ -45,9 +42,7 @@ class RoomModel {
     id: string,
     changes: {
       topic?: string;
-      intro?: string;
-      remindEvery?: number;
-      autoJoin?: boolean;
+      isPrivate?: false;
     },
   ) {
     const [room] = await db
@@ -94,7 +89,11 @@ class RoomModel {
     userId: string;
   }) {
     return db
-      .select({ ...roomColumns, createdByName: schema.usersTable.name })
+      .select({
+        ...roomColumns,
+        createdBy: schema.roomsTable.createdBy,
+        createdByName: schema.usersTable.name,
+      })
       .from(schema.roomsTable)
       .leftJoin(
         schema.usersTable,
@@ -110,22 +109,58 @@ class RoomModel {
   }
 
   /**
-   * The names of the people of the organization, by name: the people who are
-   * in each of its rooms that is not private.
+   * Delete a room the user made, with its messages and files. False when
+   * the room is not theirs or does not exist.
    */
-  static async findOrganizationPeopleNames(
-    organizationId: string,
-  ): Promise<string[]> {
-    const people = await db
-      .select({ name: schema.usersTable.name })
-      .from(schema.membersTable)
+  static async deleteByCreator(params: {
+    roomId: string;
+    organizationId: string;
+    userId: string;
+  }): Promise<boolean> {
+    const deleted = await db
+      .delete(schema.roomsTable)
+      .where(
+        and(
+          eq(schema.roomsTable.id, params.roomId),
+          eq(schema.roomsTable.organizationId, params.organizationId),
+          eq(schema.roomsTable.createdBy, params.userId),
+        ),
+      )
+      .returning({ id: schema.roomsTable.id });
+    return deleted.length > 0;
+  }
+
+  /**
+   * The people in the room whose name, without white space and case, is one
+   * of `handles`: how a message mentions a person, as `@AdaLovelace`.
+   */
+  static async findPeopleByHandles(params: {
+    roomId: string;
+    handles: string[];
+  }) {
+    if (params.handles.length === 0) return [];
+    const handle = sql<string>`lower(regexp_replace(${schema.usersTable.name}, '\\s+', '', 'g'))`;
+    return db
+      .select({ id: schema.usersTable.id, handle })
+      .from(schema.roomsTable)
+      .innerJoin(
+        schema.membersTable,
+        eq(
+          schema.membersTable.organizationId,
+          schema.roomsTable.organizationId,
+        ),
+      )
       .innerJoin(
         schema.usersTable,
         eq(schema.usersTable.id, schema.membersTable.userId),
       )
-      .where(eq(schema.membersTable.organizationId, organizationId))
-      .orderBy(asc(schema.usersTable.name));
-    return people.map((person) => person.name);
+      .where(
+        and(
+          eq(schema.roomsTable.id, params.roomId),
+          roomHasUser(schema.usersTable.id),
+          inArray(handle, params.handles),
+        ),
+      );
   }
 
   /**
@@ -180,8 +215,5 @@ const roomColumns = {
   id: schema.roomsTable.id,
   name: schema.roomsTable.name,
   topic: schema.roomsTable.topic,
-  intro: schema.roomsTable.intro,
-  remindEvery: schema.roomsTable.remindEvery,
-  autoJoin: schema.roomsTable.autoJoin,
   private: schema.roomsTable.isPrivate,
 };

@@ -13,6 +13,16 @@ ignore = [
   # it needs those crates to move to jiff or time first. Remove this entry
   # once `cargo tree -i chrono` is empty.
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no fixed release; rmcp and schemars still depend on it" },
+  # serde_json 1.0.154 has three advisories, fixed in 1.0.157. That release was
+  # published on 2026-12-07, inside the 7-day Cargo release-age rule. 0649 needs
+  # a RawValue deserialized from a serde_json::Map, which only openappa-rs tests
+  # do; production parses tool arguments from text. 0650 is a stack-overflow
+  # DoS on untrusted input with the raw_value feature, which openappa-rs enables.
+  # 0659 needs a map with bool keys, which no crate here declares. Remove these
+  # entries and run `cargo update -p serde_json` on or after 2026-12-14.
+  { id = "RUSTSEC-2026-0649", reason = "serde_json fix 1.0.157 is younger than the release-age rule until 2026-12-14; only tests deserialize RawValue from a Map" },
+  { id = "RUSTSEC-2026-0650", reason = "serde_json fix 1.0.157 is younger than the release-age rule until 2026-12-14" },
+  { id = "RUSTSEC-2026-0659", reason = "serde_json fix 1.0.157 is younger than the release-age rule until 2026-12-14; no bool-keyed maps are deserialized" },
 ]
 
 [bans]

@@ -2,18 +2,10 @@
 
 import { Hash, Lock, Paperclip } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CopyableCode } from "@/components/copyable-code";
 import { LoadingState } from "@/components/loading";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/utils/date-time";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
@@ -24,27 +16,15 @@ import {
   roomFileUrl,
   useEarlierRoomMessages,
   useRoomMessages,
-  useUpdateRoom,
 } from "./rooms.query";
-import {
-  roomDay,
-  roomMessageSender,
-  roomThreads,
-  shellArgument,
-} from "./rooms.utils";
+import { roomDay, roomMessageSender, roomThreads } from "./rooms.utils";
 
 /** A room's header, its messages and the box to write one. */
 export function RoomFeed({
   room,
-  members,
-  me,
   seq,
 }: {
   room: Room;
-  /** The names of the room's members. */
-  members: string[];
-  /** The person's own name. */
-  me: string;
   /** A message to show first, instead of the last one. */
   seq: number | null;
 }) {
@@ -85,6 +65,17 @@ export function RoomFeed({
     }
     if (atEndRef.current) scroller.scrollTop = scroller.scrollHeight;
   }, [lastSeq, firstSeq, seq]);
+
+  // A message the person was sent to is one to answer: the box to write in
+  // is set to reply to it, once.
+  const asked = seq === null ? undefined : messages.find((m) => m.seq === seq);
+  const askedRef = useRef(false);
+  useEffect(() => {
+    if (!asked || askedRef.current) return;
+    askedRef.current = true;
+    setReplyTo(asked);
+    inputRef.current?.focus();
+  }, [asked]);
 
   let shownDay: string | null = null;
 
@@ -184,8 +175,6 @@ export function RoomFeed({
       </div>
       <RoomComposer
         roomId={room.id}
-        members={members}
-        me={me}
         inputRef={inputRef}
         replyTo={replyTo}
         onReplyToChange={setReplyTo}
@@ -198,8 +187,6 @@ export function RoomFeed({
 }
 
 function RoomHeader({ room }: { room: Room }) {
-  const updateRoom = useUpdateRoom();
-  const autoJoinId = `room-auto-join-${room.id}`;
   const about = [
     room.topic,
     room.createdByName ? `Made by ${room.createdByName}` : "",
@@ -226,39 +213,6 @@ function RoomHeader({ room }: { room: Room }) {
           </p>
         ) : null}
       </div>
-      <div className="flex items-center gap-2">
-        <Switch
-          id={autoJoinId}
-          checked={room.autoJoin}
-          disabled={updateRoom.isPending}
-          onCheckedChange={(autoJoin) =>
-            updateRoom.mutate({ roomId: room.id, autoJoin })
-          }
-        />
-        <Label htmlFor={autoJoinId}>Auto-join</Label>
-      </div>
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="sm">
-            Join command
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-96 space-y-1.5">
-          <div className="text-xs text-muted-foreground">
-            <span>A session joins with this command.</span>
-            {room.autoJoin ? (
-              <span>
-                {" "}
-                Auto-join is on: coding sessions are told to join by themselves.
-              </span>
-            ) : null}
-          </div>
-          <CopyableCode
-            value={`archestra rooms join ${shellArgument(room.name)}`}
-            toastMessage="Join command copied"
-          />
-        </PopoverContent>
-      </Popover>
     </div>
   );
 }

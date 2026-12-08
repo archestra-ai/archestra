@@ -139,7 +139,6 @@ for (const viewport of [
           featureEnabled: true,
           active: false,
           unsupportedClientAction: "bypass",
-          breakTheGlassEnabled: true,
           humanApprovalMode: "block",
           unapprovableBlockMode: "refuse",
           environmentOverrides: [],

@@ -1,6 +1,5 @@
 "use client";
 
-import { getArchestraToolShortName } from "@archestra/shared";
 import { ArrowUpRight } from "lucide-react";
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Link from "@/components/link";
@@ -8,7 +7,6 @@ import {
   OpenAppaAsleepIcon,
   OpenAppaCalmIcon,
   OpenAppaOffIcon,
-  OpenAppaShadesIcon,
   OpenAppaSuspiciousIcon,
   OpenAppaZzzIcon,
 } from "@/components/openappa-icon";
@@ -19,12 +17,9 @@ import {
 } from "@/components/ui/popover";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { chatBrokeTheGlass } from "@/lib/chat/broke-the-glass";
 import { useConversation, useOpenappaStatus } from "@/lib/chat/chat.query";
-import appConfig from "@/lib/config/config";
 import { useFeature } from "@/lib/config/config.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
-import { useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 import styles from "./chat-composer-security.module.css";
 
@@ -32,8 +27,8 @@ import styles from "./chat-composer-security.module.css";
  * Wraps the chat composer. APPA peeks over its top-right corner and reports
  * the session's guardrail labels: calm while `trust` is `trusted`, suspicious
  * otherwise, dashed when enforcement is off. A chat that guardrails don't
- * check shows why: asleep when it started while enforcement was off, in shades
- * when a yell broke the glass. A new chat has no session yet, so it shows calm
+ * check shows asleep: it started while enforcement was off. A new chat has no
+ * session yet, so it shows calm
  * without labels. On the new-chat page the strip APPA peeks from is reserved,
  * so the composer never shifts when APPA appears. In a started chat it floats
  * above the composer dock instead: reserving it there would widen the dock's
@@ -62,7 +57,7 @@ export const ChatComposerSecurity = memo(function ChatComposerSecurity({
 
 // === Internal ===
 
-type Mood = "calm" | "suspicious" | "off" | "asleep" | "shades";
+type Mood = "calm" | "suspicious" | "off" | "asleep";
 
 function GuardrailPeek({ conversationId }: { conversationId?: string }) {
   const enabled = useFeature("openappaEnabled") === true;
@@ -89,7 +84,6 @@ function GuardrailPeek({ conversationId }: { conversationId?: string }) {
   useEffect(() => {
     if (statusPredatesReply) void refetchStatus();
   }, [statusPredatesReply, refetchStatus]);
-  const appName = useAppName();
   const { data: canReadPolicy } = useHasPermissions({
     guardrailsPolicy: ["read"],
   });
@@ -130,18 +124,7 @@ function GuardrailPeek({ conversationId }: { conversationId?: string }) {
           ? "calm"
           : "suspicious"
         : uncovered
-          ? chatBrokeTheGlass({
-              messages: conversation?.messages,
-              getToolShortName: (toolName) =>
-                getArchestraToolShortName(toolName, {
-                  appName,
-                  fullWhiteLabeling:
-                    appConfig.enterpriseFeatures.fullWhiteLabeling,
-                  includeDefaultPrefix: true,
-                }),
-            })
-            ? "shades"
-            : "asleep"
+          ? "asleep"
           : (!conversationId && active) || awaitingSession
             ? "calm"
             : null;
@@ -203,8 +186,7 @@ function GuardrailPeek({ conversationId }: { conversationId?: string }) {
                 popping.active && styles.pop,
                 (mood === "calm" || mood === "asleep") &&
                   "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
-                (mood === "suspicious" || mood === "shades") &&
-                  "text-foreground",
+                mood === "suspicious" && "text-foreground",
                 mood === "off" && "text-muted-foreground/80",
               )}
             >
@@ -341,7 +323,6 @@ const MOOD_ICON = {
   suspicious: OpenAppaSuspiciousIcon,
   off: OpenAppaOffIcon,
   asleep: OpenAppaAsleepIcon,
-  shades: OpenAppaShadesIcon,
 } as const;
 
 type MoodCopy = { title: string; body?: string };
@@ -358,9 +339,5 @@ const MOOD_COPY: Record<Mood, MoodCopy> = {
   asleep: {
     title: "Guardrails don't check this chat",
     body: "It started while enforcement was off. New chats are checked.",
-  },
-  shades: {
-    title: "Guardrails are off in this chat",
-    body: "The glass was broken: guardrails turned off for the rest of this chat.",
   },
 };

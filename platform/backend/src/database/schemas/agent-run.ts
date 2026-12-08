@@ -14,6 +14,7 @@ import type {
   AgentRunAttentionState,
   AgentRunCompletionTarget,
   AgentRunLimits,
+  AgentRunUnavailableCredential,
   AgentRuntimeBackend,
 } from "@/types/agent-runtime";
 import a2aTasksTable from "./a2a-task";
@@ -91,6 +92,14 @@ const agentRunsTable = pgTable(
     ),
     /** Set after the provider accepts the terminal reply. */
     completionNotifiedAt: timestamp("completion_notified_at", { mode: "date" }),
+    /**
+     * Optional personal credentials the run started without. Recorded at
+     * launch, when the platform knows what the run got, so the terminal reply
+     * can carry the setup link whatever the model wrote.
+     */
+    unavailableCredentials: jsonb("unavailable_credentials").$type<
+      AgentRunUnavailableCredential[]
+    >(),
     /**
      * The LLM session that handed this run its work (the caller's session when
      * a client started it through start_agent_run). It links a local client's

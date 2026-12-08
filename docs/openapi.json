@@ -254316,9 +254316,6 @@
                         "block"
                       ]
                     },
-                    "breakTheGlassEnabled": {
-                      "type": "boolean"
-                    },
                     "humanApprovalMode": {
                       "type": "string",
                       "enum": [
@@ -254343,8 +254340,7 @@
                             "type": "string",
                             "enum": [
                               "humanApprovalMode",
-                              "personApproval",
-                              "unapprovableBlockMode"
+                              "personApproval"
                             ]
                           },
                           "variable": {
@@ -254395,7 +254391,6 @@
                     "enforcedMarks",
                     "enabled",
                     "unsupportedClientAction",
-                    "breakTheGlassEnabled",
                     "humanApprovalMode",
                     "unapprovableBlockMode",
                     "environmentOverrides",
@@ -254698,9 +254693,6 @@
                       "block"
                     ]
                   },
-                  "breakTheGlassEnabled": {
-                    "type": "boolean"
-                  },
                   "humanApprovalMode": {
                     "type": "string",
                     "enum": [
@@ -254786,9 +254778,6 @@
                         "block"
                       ]
                     },
-                    "breakTheGlassEnabled": {
-                      "type": "boolean"
-                    },
                     "humanApprovalMode": {
                       "type": "string",
                       "enum": [
@@ -254813,8 +254802,7 @@
                             "type": "string",
                             "enum": [
                               "humanApprovalMode",
-                              "personApproval",
-                              "unapprovableBlockMode"
+                              "personApproval"
                             ]
                           },
                           "variable": {
@@ -254871,7 +254859,6 @@
                     "enforcedMarks",
                     "enabled",
                     "unsupportedClientAction",
-                    "breakTheGlassEnabled",
                     "humanApprovalMode",
                     "unapprovableBlockMode",
                     "environmentOverrides",
@@ -497847,22 +497834,6 @@
                                   "withTrajectory": {
                                     "type": "boolean"
                                   },
-                                  "superyell": {
-                                    "type": "boolean"
-                                  },
-                                  "kind": {
-                                    "type": "string",
-                                    "enum": [
-                                      "agent",
-                                      "approval_waived",
-                                      "block_waived"
-                                    ]
-                                  },
-                                  "count": {
-                                    "type": "integer",
-                                    "minimum": -2147483648,
-                                    "maximum": 2147483647
-                                  },
                                   "createdAt": {
                                     "type": "string",
                                     "format": "date-time"
@@ -498018,9 +497989,6 @@
                                   "toolCallId",
                                   "message",
                                   "withTrajectory",
-                                  "superyell",
-                                  "kind",
-                                  "count",
                                   "createdAt",
                                   "reportedAt",
                                   "reportFailed",
@@ -502159,6 +502127,322 @@
                             ]
                           },
                           "granted": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "granted"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "url",
+                    "settingsUrl",
+                    "installationUrl",
+                    "repositoryAccess",
+                    "permissions"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "organizationSettings:read"
+          ]
+        }
+      }
+    },
+    "/api/openappa/github-sync/app-permissions": {
+      "get": {
+        "operationId": "getAppaGithubAppPermissions",
+        "tags": [
+          "OpenAPPA"
+        ],
+        "description": "The GitHub App's permissions against what self-service needs: which its installation holds, and which its settings ask for now\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`organizationSettings:read`](/docs/reference/permissions#organizationSettings:read): View every organization settings page, including messaging channels",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "settingsUrl": {
+                      "type": "string"
+                    },
+                    "installationUrl": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "repositoryAccess": {
+                      "type": "boolean"
+                    },
+                    "permissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "enum": [
+                              "contents",
+                              "pull_requests",
+                              "checks",
+                              "workflows"
+                            ]
+                          },
+                          "granted": {
+                            "type": "boolean"
+                          },
+                          "requested": {
                             "type": "boolean"
                           }
                         },
@@ -511085,22 +511369,6 @@
                           "withTrajectory": {
                             "type": "boolean"
                           },
-                          "superyell": {
-                            "type": "boolean"
-                          },
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "agent",
-                              "approval_waived",
-                              "block_waived"
-                            ]
-                          },
-                          "count": {
-                            "type": "integer",
-                            "minimum": -2147483648,
-                            "maximum": 2147483647
-                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -511256,9 +511524,6 @@
                           "toolCallId",
                           "message",
                           "withTrajectory",
-                          "superyell",
-                          "kind",
-                          "count",
                           "createdAt",
                           "reportedAt",
                           "reportFailed",
@@ -511566,14 +511831,10 @@
                   "properties": {
                     "unresolved": {
                       "type": "number"
-                    },
-                    "superyells": {
-                      "type": "number"
                     }
                   },
                   "required": [
-                    "unresolved",
-                    "superyells"
+                    "unresolved"
                   ],
                   "additionalProperties": false
                 }
@@ -511878,22 +512139,6 @@
                     "withTrajectory": {
                       "type": "boolean"
                     },
-                    "superyell": {
-                      "type": "boolean"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "agent",
-                        "approval_waived",
-                        "block_waived"
-                      ]
-                    },
-                    "count": {
-                      "type": "integer",
-                      "minimum": -2147483648,
-                      "maximum": 2147483647
-                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -512049,9 +512294,6 @@
                     "toolCallId",
                     "message",
                     "withTrajectory",
-                    "superyell",
-                    "kind",
-                    "count",
                     "createdAt",
                     "reportedAt",
                     "reportFailed",
@@ -512383,22 +512625,6 @@
                     "withTrajectory": {
                       "type": "boolean"
                     },
-                    "superyell": {
-                      "type": "boolean"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "agent",
-                        "approval_waived",
-                        "block_waived"
-                      ]
-                    },
-                    "count": {
-                      "type": "integer",
-                      "minimum": -2147483648,
-                      "maximum": 2147483647
-                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -512554,9 +512780,6 @@
                     "toolCallId",
                     "message",
                     "withTrajectory",
-                    "superyell",
-                    "kind",
-                    "count",
                     "createdAt",
                     "reportedAt",
                     "reportFailed",

@@ -6,9 +6,13 @@ import type { GuardrailsMode } from "@/types/guardrails-policy";
 
 const table = schema.guardrailsDeploymentTable;
 const id = "global";
-export type GuardrailsDeploymentRow = typeof table.$inferSelect;
+/** `unusedYellSwitch` is an unused column a later migration drops. */
+export type GuardrailsDeploymentRow = Omit<
+  typeof table.$inferSelect,
+  "unusedYellSwitch"
+>;
 export type GuardrailsDeploymentUpdate = Partial<
-  Omit<typeof table.$inferInsert, "id">
+  Omit<typeof table.$inferInsert, "id" | "unusedYellSwitch">
 >;
 class GuardrailsDeploymentModel {
   static async get(snapshot?: { row: GuardrailsDeploymentRow | null }) {
@@ -23,7 +27,6 @@ class GuardrailsDeploymentModel {
         enforcedMarks: null,
         enabled: false,
         unsupportedClientAction: "bypass" as const,
-        breakTheGlassEnabled: true,
         humanApprovalMode: "block" as const,
         unapprovableBlockMode: "refuse" as const,
         annotatorModelId: null,
@@ -90,7 +93,7 @@ class GuardrailsDeploymentModel {
    * in one conditional write. Whether it wrote.
    */
   static async turnOnIfNeverSet(): Promise<boolean> {
-    // The legacy waiver column as Enforce writes it, for an older replica.
+    // The legacy block column as Enforce writes it, for an older replica.
     const set = {
       mode: "enforce" as const,
       enabled: true,

@@ -237,7 +237,13 @@ const registry = defineArchestraTools([
       // A guardrail review is a decision, so only ordinary questions take text.
       const allowText = !hitlArgs;
 
-      const elicitation = context.elicitation;
+      // A messaging thread (Slack) can show an ordinary question as buttons,
+      // but a guardrail review there keeps its own approval flow.
+      const elicitation =
+        context.elicitation ??
+        (hitlArgs || (args.remedy_offer_ids?.length ?? 0) > 0
+          ? undefined
+          : context.questionElicitation);
       // The live review text is gone once the review is closed. The offer id
       // still identifies that closure, so do not open another form.
       if (session && liveOffers.length === 1) {

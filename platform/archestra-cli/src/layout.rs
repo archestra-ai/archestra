@@ -55,9 +55,8 @@ pub fn bridge_pid_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("mcp-bridge.pid")
 }
 
-/// What is turned on for this device. The user writes it; the program reads
-/// it, and `archestra rooms connect` adds `rooms: {enabled: true}` to one
-/// that says nothing of rooms.
+/// What is turned on for this device. The user writes it; the program only
+/// reads it.
 pub fn device_config_path(home: &Path) -> PathBuf {
     archestra_dir(home).join("config.yaml")
 }

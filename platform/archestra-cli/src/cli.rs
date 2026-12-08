@@ -172,9 +172,8 @@ Rooms are feeds of messages, with files, that your coding sessions and your
 teammates' sessions share. Archestra keeps them.
 
 Actions:
-  connect --url <url>     Connect this device to Archestra for rooms, and turn
-                          rooms on for it. The API key is read from standard
-                          input or ARCHESTRA_API_KEY.
+  connect --url <url>     Connect this device to Archestra for rooms. The API
+                          key is read from standard input or ARCHESTRA_API_KEY.
                           It writes a few lines about rooms into the rule
                           files of Claude Code, Codex and Antigravity, where
                           they are installed, and the archestra-rooms skill

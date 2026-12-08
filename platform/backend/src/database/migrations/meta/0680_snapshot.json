@@ -1,5 +1,5 @@
 {
-  "id": "692335a3-ca45-4c90-9b8c-31fffb68b57c",
+  "id": "a98022a6-7821-44d2-a0fe-7f9c088ded3f",
   "prevId": "4aa8e65d-9770-4dd9-99e9-18fa9239eb9c",
   "version": "7",
   "dialect": "postgresql",
@@ -3782,12 +3782,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "unavailable_credentials": {
-          "name": "unavailable_credentials",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "origin_llm_session_id": {
           "name": "origin_llm_session_id",
           "type": "text",
@@ -7319,6 +7313,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "export_pending": {
+          "name": "export_pending",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -7547,6 +7548,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_logs_export_pending_seq_idx": {
+          "name": "audit_logs_export_pending_seq_idx",
+          "columns": [
+            {
+              "expression": "event_sequence",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"audit_logs\".\"export_pending\"",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -44,6 +44,8 @@ export class SlackReplyStream implements ChatOpsReplyStream {
   private readonly tasksWithDetails = new Set<string>();
   /** Open tool calls paused on a human approval. */
   private readonly awaitingApproval = new Set<string>();
+  /** Text shown in earlier messages this stream ended (startNewMessage). */
+  private earlierText = "";
 
   constructor(private readonly deps: SlackReplyStreamDeps) {}
 
@@ -143,12 +145,20 @@ export class SlackReplyStream implements ChatOpsReplyStream {
     this.closed = true;
     this.queue = [];
 
-    const finalText = options.footer
-      ? stripDuplicateAgentFooter(options.text, options.footer)
-      : options.text;
+    const finalText = withoutEarlierText(
+      options.footer
+        ? stripDuplicateAgentFooter(options.text, options.footer)
+        : options.text,
+      this.earlierText,
+    );
+    // Text an earlier message already shows is not posted again.
+    const reply = this.earlierText ? { ...options, text: finalText } : options;
 
     if (!this.ts) {
-      await this.deps.postReply(options);
+      // Everything was said before the question: nothing is left to post.
+      if (!this.earlierText || reply.text.trim()) {
+        await this.deps.postReply(reply);
+      }
       return;
     }
     const ts = this.ts;
@@ -202,7 +212,7 @@ export class SlackReplyStream implements ChatOpsReplyStream {
 
     await this.stopQuietly(ts);
     try {
-      if ((await this.deps.postReply(options, ts)) === false) {
+      if ((await this.deps.postReply(reply, ts)) === false) {
         await this.removeReply();
       }
     } catch (error) {
@@ -214,10 +224,28 @@ export class SlackReplyStream implements ChatOpsReplyStream {
         { error: errorMessage(error), channelId: this.deps.channelId },
         "[SlackReplyStream] Could not replace the streamed message; posting the reply anew",
       );
-      if ((await this.deps.postReply(options)) === false) {
+      if ((await this.deps.postReply(reply)) === false) {
         await this.removeReply();
       }
     }
+  }
+
+  async startNewMessage(): Promise<void> {
+    if (this.closed) return;
+    // Whatever the run wrote so far lands in the current message first.
+    await this.drain();
+    if (this.closed || !this.ts) return;
+    const ts = this.ts;
+    // Calls still open (the question itself) close as done here; their
+    // later results belong to a message that no longer shows them.
+    await this.stopQuietly(ts, this.closeOpenTasks({ status: "complete" }));
+    this.awaitingApproval.clear();
+    this.earlierText += this.shownText;
+    this.ts = null;
+    this.broken = false;
+    this.rawText = "";
+    this.shownText = "";
+    this.textDiverged = false;
   }
 
   async abandon(options: { keepContent: boolean }): Promise<void> {
@@ -590,6 +618,17 @@ function appendableTail(shown: string, final: string): string | null {
   if (final.startsWith(shown)) return final.slice(shown.length);
   if (shown.trimEnd() === final) return "";
   return null;
+}
+
+/**
+ * The final reply without the text earlier messages already show. A reply
+ * that does not start with that text is kept whole.
+ */
+function withoutEarlierText(final: string, earlier: string): string {
+  const shown = earlier.trim();
+  if (!shown) return final;
+  const text = final.trimStart();
+  return text.startsWith(shown) ? text.slice(shown.length).trimStart() : final;
 }
 
 /** Merge adjacent markdown_text chunks so a flush carries one per run. */

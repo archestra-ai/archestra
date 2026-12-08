@@ -57,6 +57,7 @@ import { LlmModelPicker } from "@/components/llm-model-picker";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { TableRowActions } from "@/components/table-row-actions";
+import { TeamSelect } from "@/components/team-select";
 import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
@@ -171,7 +172,6 @@ const DEFAULT_FORM_STATE: LimitFormState = {
   reason: "",
 };
 
-const LIMITS_ENTITY_SELECTOR_PAGE_SIZE = 100;
 const MAX_VISIBLE_MODEL_BADGES = 3;
 
 const ENTITY_TYPE_ITEMS: Array<{
@@ -345,7 +345,7 @@ export default function LimitsPage() {
   );
   const userUsageSummary = userUsage?.summary;
   const { data: virtualKeysData } = useAllVirtualApiKeys({
-    limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
+    everyPage: true,
     enabled: access.globalRead,
   });
   const virtualKeys = useMemo(
@@ -353,7 +353,7 @@ export default function LimitsPage() {
     [virtualKeysData?.data],
   );
   const { data: oauthClientsData } = useOauthClients({
-    limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
+    everyPage: true,
     capability: "llm:proxy",
     enabled: access.globalRead,
   });
@@ -1611,22 +1611,17 @@ export default function LimitsPage() {
                   )}
 
                   {formState.entityType === "team" && (
-                    <SearchableSelect
-                      value={formState.entityId}
+                    <TeamSelect
+                      ariaLabel="Team"
+                      value={formState.entityId || null}
                       onValueChange={(value) =>
                         setFormState((current) => ({
                           ...current,
-                          entityId: value,
+                          entityId: value ?? "",
                         }))
                       }
                       placeholder="Select team"
-                      items={(editingLimit ? teams : createTeams).map(
-                        (team) => ({
-                          value: team.id,
-                          label: team.name,
-                          description: team.description ?? undefined,
-                        }),
-                      )}
+                      teams={editingLimit ? teams : createTeams}
                       className="w-full sm:flex-1"
                       disabled={Boolean(editingLimit)}
                     />

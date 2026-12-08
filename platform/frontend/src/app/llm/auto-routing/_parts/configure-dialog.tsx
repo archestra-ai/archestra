@@ -42,9 +42,7 @@ import {
   useSimulateAutoRouting,
   useUpdateAutoRouter,
 } from "@/lib/auto-routing.query";
-import { useFeature } from "@/lib/config/config.query";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
-import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { formatCurrency } from "@/lib/utils/format-currency";
@@ -187,27 +185,21 @@ function ConfigureForm({
   const noOrganizationKey =
     options.keysLoaded &&
     !options.keys.some((key) => options.eligible.has(key.id));
-  const missingKeyProblem =
-    noOrganizationKey && tiersEdited
-      ? "Add a provider key shared with the whole organization first."
-      : null;
   const problem =
     nameError ??
-    (missingKeyProblem
-      ? missingKeyProblem
-      : missingTier && tiersEdited
-        ? `Choose a ${missingTier} model and key.`
-        : unsharedKey && tiersEdited
-          ? `Share "${unsharedKey.name}" with the whole organization, or pick another key.`
-          : !values.decision.model
-            ? "Choose a decision model."
-            : (budgetError ?? factorError));
+    (missingTier && tiersEdited
+      ? `Choose a ${missingTier} model and key.`
+      : unsharedKey && tiersEdited
+        ? `Share "${unsharedKey.name}" with the whole organization, or pick another key.`
+        : !values.decision.model
+          ? "Choose a decision model."
+          : (budgetError ?? factorError));
+  const blockedByMissingKey = noOrganizationKey && tiersEdited;
   const isDirty = form.formState.isDirty;
-  // Without an organization key no edit can fix the form, so say why Create
-  // is off before any edit.
-  const footerProblem = isDirty ? problem : missingKeyProblem;
+  const footerProblem = isDirty && !blockedByMissingKey ? problem : null;
 
   const onSubmit = form.handleSubmit((submitted) => {
+    if (blockedByMissingKey) return;
     const close = (saved: unknown) => {
       if (saved) onOpenChange(false);
     };
@@ -252,7 +244,7 @@ function ConfigureForm({
               )}
             </div>
             {noOrganizationKey && (
-              <NoOrganizationKeyNotice personalKeys={options.personalKeys} />
+              <NoOrganizationKeyNotice editing={!!router} />
             )}
             <ul className="divide-y rounded-md border">
               {TIER_NAMES.map((tier) => (
@@ -333,7 +325,9 @@ function ConfigureForm({
           <DialogCancelButton>Cancel</DialogCancelButton>
           <Button
             type="submit"
-            disabled={!isDirty || problem !== null || isPending}
+            disabled={
+              !isDirty || blockedByMissingKey || problem !== null || isPending
+            }
           >
             {isPending && <Loader2 className="animate-spin" />}
             <span>{router ? "Save" : "Create"}</span>
@@ -926,27 +920,7 @@ function TierSplit({
 
 type TierOptions = ReturnType<typeof useTierOptions>;
 
-/**
- * Why no tier can be picked, and the way forward: a router runs every caller
- * on its tiers' keys, so a personal subscription or key cannot back one. A
- * caller holding one is offered an API key of the same provider, shared with
- * the organization.
- */
-function NoOrganizationKeyNotice({
-  personalKeys,
-}: {
-  personalKeys: TierOptions["personalKeys"];
-}) {
-  // Fresh, as Model providers reads it, so the link never names a provider
-  // the admins just turned off.
-  const catalog = useModelProviderCatalog({ fresh: true });
-  const geminiVertexAiEnabled = useFeature("geminiVertexAiEnabled");
-  const provider = personalKeys.find(
-    (key) =>
-      catalog.canAddApiKey(key.provider) &&
-      !(key.provider === "gemini" && geminiVertexAiEnabled),
-  )?.provider;
-  const names = [...new Set(personalKeys.map((key) => key.name))];
+function NoOrganizationKeyNotice({ editing }: { editing: boolean }) {
   return (
     <InlineNotice variant="warning" data-testid="auto-routing-no-org-key">
       <TriangleAlert aria-hidden />
@@ -955,36 +929,19 @@ function NoOrganizationKeyNotice({
           No provider key is shared with the whole organization
         </span>
         <InlineNoticeText>
-          Every chat, agent and virtual key on a router runs on its tiers' keys.{" "}
-          {names.length > 0 ? (
-            <span>
-              {formatList(names)} {names.length === 1 ? "is" : "are"} only
-              yours, so {names.length === 1 ? "it" : "they"} can't run a
-              router.{" "}
-            </span>
-          ) : null}
-          Add an API key or an enterprise plan for the whole organization.
+          {editing
+            ? "To change the router's tiers"
+            : "To create an auto router"}
+          , add a provider API key shared with everyone in your organization.
         </InlineNoticeText>
       </InlineNoticeBody>
       <Button asChild variant="outline" size="xs" className="ml-auto">
-        <Link
-          href={
-            provider
-              ? `/llm/model-providers?create=${provider}&access=organization`
-              : "/llm/model-providers?create=any&access=organization"
-          }
-        >
-          {provider
-            ? `Add ${catalog.label(provider)} API key`
-            : "Add a provider key"}
+        <Link href="/llm/model-providers?create=any&access=organization">
+          Add provider API key
         </Link>
       </Button>
     </InlineNotice>
   );
-}
-
-function formatList(items: string[]): string {
-  return new Intl.ListFormat("en", { type: "conjunction" }).format(items);
 }
 
 function TierRow({
@@ -1115,26 +1072,7 @@ function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
       ),
     [models],
   );
-  // The caller's own chat credentials (personal subscriptions and keys): they
-  // cannot run a router, which every caller on it would spend.
-  const personalKeys = useMemo(
-    () =>
-      allKeys.filter(
-        (key) =>
-          key.scope === "personal" &&
-          !eligible.has(key.id) &&
-          providerSupportsChat(key.provider),
-      ),
-    [allKeys, eligible],
-  );
-  return {
-    keys,
-    keysLoaded,
-    eligible,
-    modelsByKey,
-    chatLimits,
-    personalKeys,
-  };
+  return { keys, keysLoaded, eligible, modelsByKey, chatLimits };
 }
 
 /**

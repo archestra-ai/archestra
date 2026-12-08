@@ -19,7 +19,6 @@ import type {
   AutoRouterCreate,
   AutoRoutingState,
 } from "@/lib/auto-routing.query";
-import { useFeature } from "@/lib/config/config.query";
 import {
   useAppearanceSettings,
   useOrganization,
@@ -156,7 +155,6 @@ beforeEach(() => {
   vi.mocked(useAppearanceSettings).mockReturnValue({
     data: null,
   } as unknown as ReturnType<typeof useAppearanceSettings>);
-  vi.mocked(useFeature).mockReturnValue(undefined);
   created.length = 0;
 });
 afterEach(() => server.resetHandlers());
@@ -445,18 +443,17 @@ describe("ConfigureAutoRoutingDialog", () => {
     renderDialog(null, ["auto"]);
 
     const notice = await screen.findByTestId("auto-routing-no-org-key");
-    await waitFor(() =>
-      expect(notice).toHaveTextContent(
-        "ChatGPT Subscription is only yours, so it can't run a router.",
-      ),
+    expect(notice).toHaveTextContent(
+      "To create an auto router, add a provider API key shared with everyone in your organization.",
     );
+    expect(notice).not.toHaveTextContent("Subscription");
     expect(
       within(notice).getByRole("link", {
-        name: "Add OpenAI API key",
+        name: "Add provider API key",
       }),
     ).toHaveAttribute(
       "href",
-      "/llm/model-providers?create=openai&access=organization",
+      "/llm/model-providers?create=any&access=organization",
     );
     for (const tier of ["Fast", "Normal", "Smart"]) {
       expect(
@@ -464,11 +461,19 @@ describe("ConfigureAutoRoutingDialog", () => {
       ).toBeDisabled();
     }
     expect(
-      await screen.findByText(
+      screen.queryByText(
         "Add a provider key shared with the whole organization first.",
       ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    ).not.toBeInTheDocument();
+    const create = screen.getByRole("button", { name: "Create" });
+    expect(create).toBeDisabled();
+    await userEvent
+      .setup()
+      .type(screen.getByRole("textbox", { name: "Name" }), "support");
+    expect(create).toBeDisabled();
+    expect(
+      screen.queryByText("Choose a fast model and key."),
+    ).not.toBeInTheDocument();
   });
 
   it("points to the model providers page when no credential is connected at all", async () => {
@@ -485,41 +490,7 @@ describe("ConfigureAutoRoutingDialog", () => {
     const notice = await screen.findByTestId("auto-routing-no-org-key");
     expect(notice).not.toHaveTextContent("only yours");
     expect(
-      within(notice).getByRole("link", { name: "Add a provider key" }),
-    ).toHaveAttribute(
-      "href",
-      "/llm/model-providers?create=any&access=organization",
-    );
-  });
-
-  it("does not suggest a Gemini API key while Vertex AI serves Gemini", async () => {
-    vi.mocked(useFeature).mockImplementation(
-      ((flag: string) =>
-        flag === "geminiVertexAiEnabled") as unknown as typeof useFeature,
-    );
-    server.use(
-      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
-        HttpResponse.json({ ...state, eligibleApiKeyIds: [] }),
-      ),
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([
-          {
-            ...GEMINI_KEY,
-            name: "My Gemini",
-            scope: "personal",
-            provider: "gemini",
-          },
-        ]),
-      ),
-    );
-    renderDialog(null, []);
-
-    const notice = await screen.findByTestId("auto-routing-no-org-key");
-    await waitFor(() =>
-      expect(notice).toHaveTextContent("My Gemini is only yours"),
-    );
-    expect(
-      within(notice).getByRole("link", { name: "Add a provider key" }),
+      within(notice).getByRole("link", { name: "Add provider API key" }),
     ).toHaveAttribute(
       "href",
       "/llm/model-providers?create=any&access=organization",
@@ -552,11 +523,6 @@ describe("ConfigureAutoRoutingDialog", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.queryByText("No organization key yet"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "Add a provider key shared with the whole organization first.",
-      ),
     ).not.toBeInTheDocument();
   });
 });

@@ -61,6 +61,7 @@ import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import {
+  checkGrantsAfterRefusal,
   githubFetch,
   githubJson,
   githubSetupRead,
@@ -5042,7 +5043,8 @@ async function defaultBranch(params: { token: string; base: string }) {
 
 /**
  * One GitHub request whose refusal the caller reads: the status and GitHub's
- * own message rather than an error.
+ * own message rather than an error. A refusal of a token that lost its
+ * repository or a permission still throws, with what the App lacks.
  */
 async function githubCall<T = unknown>(params: {
   token: string;
@@ -5068,6 +5070,7 @@ async function githubCall<T = unknown>(params: {
     parsed = null;
   }
   if (!response.ok) {
+    await checkGrantsAfterRefusal(params.token, response.status);
     const message = asRecord(parsed)?.message;
     return {
       ok: false,

@@ -44,6 +44,17 @@ export function checkGrantsOnRefusal(
 /** Statuses GitHub gives a token that lost its repository or a permission. */
 const TOKEN_REFUSALS = new Set([401, 403, 404]);
 
+/**
+ * When GitHub refused a request made with `token`, checks the token's grants:
+ * throws what the App lacks now, if anything.
+ */
+export async function checkGrantsAfterRefusal(
+  token: string | undefined,
+  status: number,
+): Promise<void> {
+  if (token && TOKEN_REFUSALS.has(status)) await tokenChecks.get(token)?.();
+}
+
 export function githubFetch(request: GithubRequest): Promise<Response> {
   return fetch(request.url, {
     method: request.method ?? "GET",
@@ -73,8 +84,7 @@ export async function githubJson<T = unknown>(
     throw new ApiError(502, "Could not reach GitHub");
   }
   if (!response.ok) {
-    if (request.token && TOKEN_REFUSALS.has(response.status))
-      await tokenChecks.get(request.token)?.();
+    await checkGrantsAfterRefusal(request.token, response.status);
     throw await request.errors(response);
   }
   const bytes = await readResponseBodyWithLimit(response, 2 * 1024 * 1024);
@@ -126,8 +136,8 @@ export async function githubSourceFetch(
   notFound?: string,
 ): Promise<Response> {
   const response = await githubFetch(request);
-  if (!response.ok && request.token && TOKEN_REFUSALS.has(response.status))
-    await tokenChecks.get(request.token)?.();
+  if (!response.ok)
+    await checkGrantsAfterRefusal(request.token, response.status);
   if (response.status === 404 && notFound) throw new ApiError(400, notFound);
   if (!response.ok)
     throw new ApiError(

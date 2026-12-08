@@ -285,6 +285,9 @@ function delegationTargetNotDeleted(): SQL {
   ) as SQL;
 }
 
+/** Agents checked per statement by the OpenAPPA tool backfill. */
+const OPENAPPA_TOOL_BACKFILL_PAGE_SIZE = 1000;
+
 class ToolModel {
   /**
    * Slugify a tool name to get a unique name for the MCP server's tool.
@@ -1618,9 +1621,15 @@ class ToolModel {
    * When OpenAPPA is on, every existing agent gets the notice and control
    * tools. New agents inherit them via {@link assignDefaultArchestraToolsToAgent}.
    * Idempotent (`createManyIfNotExists`).
+   *
+   * Checks agents a page at a time: with ~130k agents, checking them all in
+   * one statement took ~45s and hit the statement timeout.
    */
-  static async backfillOpenAppaToolsToAllAgents(): Promise<void> {
+  static async backfillOpenAppaToolsToAllAgents(
+    params: { pageSize?: number } = {},
+  ): Promise<void> {
     if (!enterpriseTier.isOpenappaActive()) return;
+    const pageSize = params.pageSize ?? OPENAPPA_TOOL_BACKFILL_PAGE_SIZE;
     const organizationIds = await OrganizationModel.findAllIds();
     for (const organizationId of organizationIds) {
       const toolIds = await ToolModel.getToolIdsForOrgByShortNames(
@@ -1628,14 +1637,25 @@ class ToolModel {
         REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
       );
       if (toolIds.length === 0) continue;
-      const agentIds = await AgentModel.findNonBuiltInIdsMissingToolAssignments(
-        {
+      let afterId: string | undefined;
+      for (;;) {
+        const page = await AgentModel.findNonBuiltInIdPage({
           organizationId,
-          toolIds,
-        },
-      );
-      for (const agentId of agentIds) {
-        await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+          afterId,
+          limit: pageSize,
+        });
+        if (page.length === 0) break;
+        afterId = page[page.length - 1];
+        const agentIds =
+          await AgentModel.findNonBuiltInIdsMissingToolAssignments({
+            organizationId,
+            toolIds,
+            agentIds: page,
+          });
+        for (const agentId of agentIds) {
+          await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+        }
+        if (page.length < pageSize) break;
       }
     }
   }

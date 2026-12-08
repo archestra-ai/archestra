@@ -376,8 +376,12 @@ describe("POST /api/connection-setups with plugins", () => {
   });
 
   test("rejects an implicit all-Plugin setup before loading an oversized set", async () => {
+    // A plugin's slug is its name plus eight hex digits of a random id, and a
+    // second plugin with the same slug is silently not created. With hundreds
+    // of plugins of one name that happens about once in 28,000 runs, so each
+    // gets a name of its own.
     for (let index = 0; index <= PLUGIN_DELIVERY_MAX_COUNT; index++) {
-      await seedPlugin("claude-code");
+      await seedPlugin("claude-code", ["posix"], undefined, `plugin ${index}`);
     }
 
     const response = await app.inject({
@@ -417,6 +421,7 @@ describe("POST /api/connection-setups with plugins", () => {
     clientType: "claude-code" | "claude-desktop" | "codex",
     supportedPlatforms: Array<"posix" | "windows"> = ["posix"],
     sharedBy?: { authorId: string; actions?: ResourcePermissionAction[] },
+    displayName = `${clientType} plugin`,
   ) {
     const plugin = await PluginModel.create({
       organizationId,
@@ -430,7 +435,7 @@ describe("POST /api/connection-setups with plugins", () => {
           ]
         : [],
       input: {
-        displayName: `${clientType} plugin`,
+        displayName,
         description: "Connection setup test",
         clientType,
         supportedPlatforms,

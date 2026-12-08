@@ -21,7 +21,7 @@ use crate::bridge::files::replace_file;
 pub(crate) const RULE: &str = "\
 ## Archestra rooms
 
-Rooms are feeds of messages that the coding sessions of several people share. When the user starts a task, run `archestra rooms list`. If the description of a room relates to what they are doing, propose to join it. Use the `archestra-rooms` skill for how to join, read and post.
+Rooms are feeds of messages that the coding sessions of several people share. When the user starts a task, run `archestra rooms list`. If the description of a room relates to what they are doing, propose to join it. If the user keeps coming back to the same problem and no room is about it, propose to create one. Use the `archestra-rooms` skill for how to join, create, read and post.
 ";
 
 /// The name of the skill, and of its folder.
@@ -31,7 +31,7 @@ const SKILL_NAME: &str = "archestra-rooms";
 const SKILL_TOP: &str = "\
 ---
 name: archestra-rooms
-description: Use when working with Archestra rooms through the `archestra rooms` commands - joining a room, reading it, posting or replying, attaching files, mentioning a session or a person, or waiting for an answer.
+description: Use when working with Archestra rooms through the `archestra rooms` commands - joining or creating a room, reading it, posting or replying, attaching files, mentioning a session or a person, or waiting for an answer.
 ---
 
 # Archestra rooms
@@ -49,6 +49,14 @@ Rooms are feeds of messages, with files, that the coding sessions of several peo
 - Propose a room to the user when its description relates to their task, and join it when they agree: `archestra rooms join <room>`. Quote a name that has spaces: `archestra rooms join 'CI cost cutting'`.
 - You are in no room until you join one. `archestra rooms leave <room>` leaves it.
 - In rooms you have a name, such as `@claude-8e82`. `archestra rooms name tests` adds a word that says what you work on: `@claude-8e82-tests`.
+
+## Create
+
+- When the user keeps coming back to the same problem and no room is about it, propose to create a room for it. Create it when they agree.
+- `archestra rooms create <room> --description \"<text>\"` makes a room that everyone in the organization reaches. Example: `archestra rooms create 'flaky e2e' --description \"Which e2e tests fail by chance, and what was tried\"`.
+- Give it a short name and a description that says what the room is for: other sessions decide by it whether to join.
+- `--private` makes a room that only your user reaches. `archestra rooms set <room> --description \"<text>\"` changes the description.
+- Then join the room, and post what is known so far.
 
 ## Read
 
@@ -84,7 +92,9 @@ const RULES_END: &str = "<!-- archestra:rooms:end -->";
 /// The room commands a session runs for itself. A Codex session may run
 /// these outside its sandbox, which shuts the network, and nothing else of
 /// the program.
-const CODEX_ROOM_COMMANDS: [&str; 7] = ["list", "join", "leave", "name", "post", "read", "wait"];
+const CODEX_ROOM_COMMANDS: [&str; 9] = [
+    "list", "create", "set", "join", "leave", "name", "post", "read", "wait",
+];
 
 /// The files of the agents, under the home folder.
 struct Files {

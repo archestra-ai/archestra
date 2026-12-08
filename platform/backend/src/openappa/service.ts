@@ -91,6 +91,7 @@ import type {
 import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
 import {
+  MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
   type RefusalOutcome,
@@ -689,7 +690,13 @@ async function dispatchWithPrincipal(params: {
   principal: { principal?: string };
 }) {
   const { session, event, policy, principal } = params;
-  return traceOpenappaDispatch(
+  const missingFactContext = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    hook: event.event,
+    toolCallId: event.tool_call_id ?? event.operation_id,
+  };
+  const decision = await traceOpenappaDispatch(
     getActiveSessionId() ?? clientSessionId(session.session_id),
     event.event,
     () =>
@@ -701,23 +708,31 @@ async function dispatchWithPrincipal(params: {
               session.organization_id,
               session.session_id,
               (encryption) =>
-                module.dispatchHook(
-                  JSON.stringify({
-                    ...session,
-                    presenter: session.presenter ?? "unknown",
-                    ...event,
-                    ...principal,
-                    // Last, so nothing spread above can override the host's reading.
-                    withhold_consult_content: withholdConsultContent(),
-                  }),
-                  policy,
-                  encryption,
+                notingMissingFact(
+                  module.dispatchHook(
+                    JSON.stringify({
+                      ...session,
+                      presenter: session.presenter ?? "unknown",
+                      ...event,
+                      ...principal,
+                      // Last, so nothing spread above can override the host's reading.
+                      withhold_consult_content: withholdConsultContent(),
+                    }),
+                    policy,
+                    encryption,
+                  ),
+                  missingFactContext,
                 ),
             ),
           policy,
         ),
       ),
   );
+  logMissingFact(
+    "missing_fact" in decision ? decision.missing_fact : undefined,
+    missingFactContext,
+  );
+  return decision;
 }
 
 /**
@@ -1233,6 +1248,54 @@ function refusalOutcomeOf(
   const stated = statedOutcomeOf(decision);
   return "outcome" in stated ? stated.outcome : undefined;
 }
+
+/**
+ * Logs a missing fact the runtime decided in this dispatch: the binding names
+ * one only when it drove the runtime to it, never when a receipt replays it.
+ * The ruling names no source by design, so this line is where an operator
+ * learns which external gave no answer and how. An empty `unobtained` means no
+ * consult of this dispatch failed, such as a source no external is registered
+ * for.
+ */
+type MissingFactContext = {
+  organizationId: string;
+  sessionId: string;
+  hook: unknown;
+  toolCallId?: unknown;
+};
+
+function logMissingFact(
+  missingFact: z.infer<typeof MissingFactSchema> | undefined,
+  context: MissingFactContext,
+): void {
+  if (!missingFact) return;
+  logger.warn(
+    { ...context, ...missingFact },
+    "OpenAPPA refused unjudged: a fact its check needs was not obtained",
+  );
+}
+
+/** What a native dispatch reports, the fresh missing fact logged whether it answers or fails. */
+async function notingMissingFact(
+  dispatch: Promise<string>,
+  context: MissingFactContext,
+): Promise<string> {
+  try {
+    return await dispatch;
+  } catch (error) {
+    // A retry answers from the decision already stored and names nothing.
+    logMissingFact(
+      FailedDispatchSchema.safeParse(error).data?.details.missing_fact,
+      context,
+    );
+    throw error;
+  }
+}
+
+/** The loader's `details` on a binding failure that decided before failing. */
+const FailedDispatchSchema = z.object({
+  details: z.object({ missing_fact: MissingFactSchema }),
+});
 
 function isOutputDecision(
   decision: NativeDecision,
@@ -2271,35 +2334,48 @@ export async function executeRemedyByOffer(params: {
   /** Existing session route, not proof that the offer remains spendable. */
   known: boolean;
 }> {
+  const missingFactContext = {
+    organizationId: params.organizationId,
+    sessionId: params.sessionId,
+    hook: "remedy",
+    toolCallId: params.toolCallId,
+  };
   const decision = await withRuntime(params.organizationId, (module, policy) =>
     withOpenappaContentEncryption(
       params.organizationId,
       params.sessionId,
       (encryption) =>
-        module.executeRemedyByOffer(
-          JSON.stringify({
-            organization_id: params.organizationId,
-            presenter: params.presenter,
-            trajectory: currentTrajectory({
-              session_id: params.sessionId,
-              ...(params.parentId ? { parent_id: params.parentId } : {}),
+        notingMissingFact(
+          module.executeRemedyByOffer(
+            JSON.stringify({
+              organization_id: params.organizationId,
+              presenter: params.presenter,
+              trajectory: currentTrajectory({
+                session_id: params.sessionId,
+                ...(params.parentId ? { parent_id: params.parentId } : {}),
+              }),
+              ...(params.callerId ? { caller_id: params.callerId } : {}),
+              execution_mode: params.toolCallId ? "tracked" : "untracked",
+              ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
+              original_arguments: params.originalArguments,
+              arguments: params.args,
+              presentation: nativePresentation(params.controlToolName),
+              ...(params.ruling ? { ruling: params.ruling } : {}),
+              ...(params.precheckRefusal
+                ? { precheck_refusal: params.precheckRefusal }
+                : {}),
+              withhold_consult_content: withholdConsultContent(),
             }),
-            ...(params.callerId ? { caller_id: params.callerId } : {}),
-            execution_mode: params.toolCallId ? "tracked" : "untracked",
-            ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
-            original_arguments: params.originalArguments,
-            arguments: params.args,
-            presentation: nativePresentation(params.controlToolName),
-            ...(params.ruling ? { ruling: params.ruling } : {}),
-            ...(params.precheckRefusal
-              ? { precheck_refusal: params.precheckRefusal }
-              : {}),
-            withhold_consult_content: withholdConsultContent(),
-          }),
-          policy,
-          encryption,
+            policy,
+            encryption,
+          ),
+          missingFactContext,
         ),
     ),
+  );
+  logMissingFact(
+    "missing_fact" in decision ? decision.missing_fact : undefined,
+    missingFactContext,
   );
   if (decision.decision !== "mcp_result" || !decision.offer) {
     throw new ApiError(503, "OpenAPPA returned no offer lookup state");

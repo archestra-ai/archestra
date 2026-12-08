@@ -5575,7 +5575,8 @@ async function openUpstream<TRequest, T>(params: {
     } catch (error) {
       ctx.upstreamAttempt.attemptOutcome = "failed";
       ctx.upstreamAttempt.failureReason =
-        poolFailoverReason(error)?.reason ?? "error";
+        poolFailoverReason(error, ctx.upstreamAttempt.provider ?? providerName)
+          ?.reason ?? "error";
       throw error;
     }
   }

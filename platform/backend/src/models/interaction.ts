@@ -672,6 +672,40 @@ class InteractionModel {
   }
 
   /**
+   * Why the latest request a virtual key made since `since` failed upstream
+   * (`failure_reason`), or null when it did not fail, had no reason, or the
+   * key made none. The key may be the request's credential or its
+   * passthrough identity. Bounded by `since` so the read stays on the recent
+   * end of the created-at index.
+   */
+  static async findLatestFailureReasonForVirtualKey(params: {
+    virtualKeyId: string;
+    since: Date;
+  }): Promise<string | null> {
+    const [row] = await db
+      .select({ failureReason: schema.interactionsTable.failureReason })
+      .from(schema.interactionsTable)
+      .where(
+        and(
+          gte(schema.interactionsTable.createdAt, params.since),
+          or(
+            eq(schema.interactionsTable.virtualKeyId, params.virtualKeyId),
+            eq(
+              schema.interactionsTable.passthroughVirtualKeyId,
+              params.virtualKeyId,
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        desc(schema.interactionsTable.createdAt),
+        desc(schema.interactionsTable.id),
+      )
+      .limit(1);
+    return row?.failureReason ?? null;
+  }
+
+  /**
    * @param auditContext when present, this interaction belongs to an encrypted-chat
    * conversation: its content columns are encrypted under that conversation's
    * browser-held key and the row is stamped with the discriminator, instead of

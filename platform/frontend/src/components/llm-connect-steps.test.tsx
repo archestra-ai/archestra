@@ -21,6 +21,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useProviderBaseUrls } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
@@ -40,6 +41,9 @@ Element.prototype.releasePointerCapture = vi.fn();
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/config/config.query");
+// The Endpoint card reads the address for a key to show; the create-key
+// dialog opens the LLM Proxy page unless handed `onCreated`.
+vi.mock("@/lib/navigation");
 
 const server = setupServer(
   http.get(`${API_ORIGIN}/api/llm-proxy`, () =>
@@ -82,6 +86,12 @@ function renderSteps(
 describe("LlmConnectSteps", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useRouter).mockReturnValue({
+      push: vi.fn(),
+      replace: vi.fn(),
+    } as unknown as ReturnType<typeof useRouter>);
+    vi.mocked(usePathname).mockReturnValue("/llm/proxy");
+    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams());
     vi.mocked(useAppearanceSettings).mockReturnValue({
       data: undefined,
       isLoading: false,

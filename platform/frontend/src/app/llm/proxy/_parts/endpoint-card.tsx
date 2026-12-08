@@ -1,8 +1,18 @@
 "use client";
 
-import { LLM_PROXY_OAUTH_SCOPE } from "@archestra/shared";
+import {
+  isModelRouterSupportedProvider,
+  LLM_PROXY_OAUTH_SCOPE,
+} from "@archestra/shared";
 import { Plus, ShieldCheck, Waypoints } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import {
   getProxyEndpointProviders,
   type ProxyEndpointProvider,
@@ -11,6 +21,10 @@ import {
   credentialSelectItems,
   OauthTokenRequest,
 } from "@/components/connect-rail";
+import {
+  type CreatedVirtualKey,
+  SHOW_KEY_PARAM,
+} from "@/components/create-virtual-key-dialog";
 import { IdentityProviderSelect } from "@/components/identity-provider-select";
 import Link from "@/components/link";
 import { LlmConnectionDialogs } from "@/components/llm-connect-steps";
@@ -38,7 +52,9 @@ import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useLlmProxy, useUpdateLlmProxy } from "@/lib/llm-proxy.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
+import { useHandedOffVirtualKey } from "@/lib/virtual-api-keys.query";
 import { DashboardCard, ProviderLogo } from "./dashboard-card";
 
 type Target = "model-router" | ProxyEndpointProvider;
@@ -52,28 +68,78 @@ const AUTH_OPTIONS: Array<{ value: LlmAuthMethod; label: string }> = [
 
 const CREATE_VALUE = "__create__";
 const NONE_VALUE = "__none__";
+const CARD_ID = "llm-proxy-endpoint";
 
-/** Build the request for the selected auth method, even on an empty org. */
+/**
+ * Build the request for the selected auth method, even on an empty org. A key
+ * named in the URL (one just created) is picked, in a format and auth method
+ * it works with, and the card scrolls into view.
+ */
 export function EndpointCard({ baseUrl }: { baseUrl: string }) {
+  const { providers, pending: providersPending } = useEndpointProviders();
+  const fallbackProvider = providers[0] ?? "openai";
   const [selected, setSelected] = useState<Target>("model-router");
   const [auth, setAuth] = useState<LlmAuthMethod>("standard");
+  // Picked again in every format, for as long as the auth method fits it.
+  const [shownKey, setShownKey] = useState<CreatedVirtualKey | null>(null);
 
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const keyId = searchParams.get(SHOW_KEY_PARAM);
+  const { data: handedOffKey, isPending: handedOffPending } =
+    useHandedOffVirtualKey(keyId);
+  // Shown once: a reload starts the card over.
+  const dropKeyParam = useCallback(() => {
+    const rest = new URLSearchParams(searchParams);
+    rest.delete(SHOW_KEY_PARAM);
+    router.replace(rest.size > 0 ? `${pathname}?${rest}` : pathname, {
+      scroll: false,
+    });
+  }, [searchParams, pathname, router]);
+  useEffect(() => {
+    if (!keyId || handedOffPending || providersPending) return;
+    if (handedOffKey) {
+      const endpoint = endpointFor(handedOffKey, providers);
+      setSelected(endpoint.selected);
+      setAuth(endpoint.auth);
+      setShownKey(handedOffKey);
+    }
+    dropKeyParam();
+  }, [
+    keyId,
+    handedOffKey,
+    handedOffPending,
+    providersPending,
+    providers,
+    dropKeyParam,
+  ]);
+  // The key handed over is why the page opened: bring the card into view.
+  useEffect(() => {
+    if (!shownKey) return;
+    return keepInView(document.getElementById(CARD_ID)?.closest("section"));
+  }, [shownKey]);
   return (
-    <DashboardCard id="llm-proxy-endpoint" title="Endpoint">
+    <DashboardCard id={CARD_ID} title="Endpoint">
       <EndpointRequest
         // A credential belongs to one format and auth method; start over
-        // when either changes.
-        key={`${selected}:${auth}`}
+        // when either changes, or when a key is handed over.
+        key={`${selected}:${auth}:${shownKey?.id ?? ""}`}
         baseUrl={baseUrl}
+        providers={providers}
         selected={selected}
         auth={auth}
+        initialKey={shownKey?.keyType === auth ? shownKey : null}
         onSelectedChange={(next) => {
+          // A choice made while the key still loads stands.
+          if (keyId) dropKeyParam();
           setSelected(next);
           if (next === "model-router" && usesNativeFormat(auth)) {
             setAuth("standard");
           }
         }}
-        onAuthChange={(next, fallbackProvider) => {
+        onAuthChange={(next) => {
+          if (keyId) dropKeyParam();
           setAuth(next);
           if (usesNativeFormat(next) && selected === "model-router") {
             setSelected(fallbackProvider);
@@ -88,35 +154,100 @@ function usesNativeFormat(auth: LlmAuthMethod) {
   return auth === "passthrough" || auth === "idp";
 }
 
+/**
+ * Scrolls `section` to the top of the view, and again each time it or the
+ * page around it grows: the page is too short to reach it until its request
+ * loads, and the cards above it load too. Stops once the code shows or the
+ * reader scrolls, clicks or types. Returns the cleanup.
+ */
+function keepInView(section: Element | null | undefined) {
+  if (!section) return;
+  const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+  const observer = new ResizeObserver(() => {
+    section.scrollIntoView({ block: "start", behavior });
+    if (section.querySelector("pre")) stop();
+  });
+  const events = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+  function stop() {
+    observer.disconnect();
+    for (const event of events) window.removeEventListener(event, stop);
+  }
+  for (const event of events) {
+    window.addEventListener(event, stop, { passive: true });
+  }
+  observer.observe(section);
+  if (section.parentElement) observer.observe(section.parentElement);
+  return stop;
+}
+
+/** The formats to offer: providers with a key lead, as clients can reach them. */
+function useEndpointProviders() {
+  const { data: organization } = useOrganization();
+  const { data: providerKeys, isPending } = useLlmProviderApiKeys();
+  const providers = useMemo(() => {
+    const allProviders = getProxyEndpointProviders(organization);
+    const hasKey = (provider: ProxyEndpointProvider) =>
+      providerKeys?.some((key) => key.provider === provider) ?? false;
+    return [
+      ...allProviders.filter(hasKey),
+      ...allProviders.filter((provider) => !hasKey(provider)),
+    ];
+  }, [organization, providerKeys]);
+  return { providers, pending: isPending };
+}
+
+/**
+ * Where a key works: a passthrough key on a provider's own API; a standard key
+ * on the Unified Model API, unless it maps only providers that API does not
+ * serve.
+ */
+function endpointFor(
+  key: CreatedVirtualKey,
+  providers: ProxyEndpointProvider[],
+): { selected: Target; auth: LlmAuthMethod } {
+  if (key.keyType === "passthrough") {
+    return { selected: providers[0] ?? "openai", auth: "passthrough" };
+  }
+  const mapped = key.providerApiKeys.map((mapping) => mapping.provider);
+  const routable =
+    key.includeFutureProviders ||
+    mapped.length === 0 ||
+    mapped.some(isModelRouterSupportedProvider);
+  const native = providers.find((provider) => mapped.includes(provider));
+  return {
+    selected: routable || !native ? "model-router" : native,
+    auth: "standard",
+  };
+}
+
 function EndpointRequest({
   baseUrl,
+  providers,
   selected,
   auth,
+  initialKey,
   onSelectedChange,
   onAuthChange,
 }: {
   baseUrl: string;
+  providers: ProxyEndpointProvider[];
   selected: Target;
   auth: LlmAuthMethod;
+  initialKey: CreatedVirtualKey | null;
   onSelectedChange: (next: Target) => void;
-  onAuthChange: (next: LlmAuthMethod, fallback: ProxyEndpointProvider) => void;
+  onAuthChange: (next: LlmAuthMethod) => void;
 }) {
   const providerCatalog = useModelProviderCatalog({ fresh: true });
-  const { data: organization } = useOrganization();
-  const { data: providerKeys = [] } = useLlmProviderApiKeys();
-  const connection = useLlmConnection({ selected, auth, offerAutoModel: true });
+  const connection = useLlmConnection({
+    selected,
+    auth,
+    offerAutoModel: true,
+    initialKey,
+  });
   const keyWithoutAccess = connection.createdWithoutEndpointAccess;
   const ids = { format: useId(), auth: useId(), credential: useId() };
-
-  // Providers with a key lead, as clients can reach them.
-  const allProviders = getProxyEndpointProviders(organization);
-  const hasKey = (provider: ProxyEndpointProvider) =>
-    providerKeys.some((key) => key.provider === provider);
-  const providers = [
-    ...allProviders.filter(hasKey),
-    ...allProviders.filter((provider) => !hasKey(provider)),
-  ];
-  const fallbackProvider = providers[0] ?? "openai";
   const targetLabel =
     selected === "model-router"
       ? "Unified Model API"
@@ -164,9 +295,7 @@ function EndpointRequest({
       <Field id={ids.auth} label="Authentication">
         <Select
           value={auth}
-          onValueChange={(value) =>
-            onAuthChange(value as LlmAuthMethod, fallbackProvider)
-          }
+          onValueChange={(value) => onAuthChange(value as LlmAuthMethod)}
         >
           <SelectTrigger
             id={ids.auth}

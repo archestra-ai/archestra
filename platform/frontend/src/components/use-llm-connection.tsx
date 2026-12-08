@@ -55,6 +55,7 @@ export function useLlmConnection({
   auth,
   pool,
   offerAutoModel = false,
+  initialKey,
 }: {
   selected: "model-router" | ProxyEndpointProvider;
   auth: LlmAuthMethod;
@@ -62,6 +63,11 @@ export function useLlmConnection({
   pool?: ModelPool;
   /** Offer the auto routers the picked credential can call. */
   offerAutoModel?: boolean;
+  /**
+   * A key created elsewhere to start with, picked as if created here; with
+   * its value, the request can reveal it even to someone not its author.
+   */
+  initialKey?: CreatedVirtualKey | null;
 }) {
   const isRouter = selected === "model-router";
   const servesTarget = (provider: SupportedProvider) =>
@@ -107,9 +113,13 @@ export function useLlmConnection({
   );
   const [oauthCreateOpen, setOauthCreateOpen] = useState(false);
   const [addProviderKeyOpen, setAddProviderKeyOpen] = useState(false);
-  const [created, setCreated] = useState<CreatedVirtualKey | null>(null);
+  const [created, setCreated] = useState<CreatedVirtualKey | null>(
+    initialKey ?? null,
+  );
   // undefined: nothing picked yet; null: "None" picked.
-  const [pickedId, setPickedId] = useState<string | null | undefined>();
+  const [pickedId, setPickedId] = useState<string | null | undefined>(
+    initialKey?.id,
+  );
   // The request remounts with each key; the model picked survives it.
   const [pickedModel, setPickedModel] = useState<string>();
 
@@ -299,7 +309,9 @@ export function useLlmConnection({
   // created here); anyone else's key is read from an env var.
   const isVirtualKey = auth === "standard" || auth === "passthrough";
   const fetchKeyValue = useFetchVirtualApiKeyValue();
-  const createdHere = created && picked?.id === created.id ? created : null;
+  // Only creation returns the value; a key read back has none to show.
+  const createdHere =
+    created?.value && picked?.id === created.id ? created : null;
   const [revealed, setRevealed] = useState<string | null>(null);
   const secret: RevealableSecret | undefined =
     isVirtualKey &&

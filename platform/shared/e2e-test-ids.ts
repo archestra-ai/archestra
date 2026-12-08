@@ -125,7 +125,6 @@ export const E2eTestId = {
   VirtualKeyDeleteDialog: "virtual-key-delete-dialog",
   VirtualKeyProviderSelect: "virtual-key-provider-select",
   ProviderKeyPickerAvailableProvider: "provider-key-picker-available-provider",
-  VirtualKeyValue: "virtual-key-value",
   // Chat Prompt Input
   ChatFileUploadButton: "chat-file-upload-button",
   ChatDisabledFileUploadButton: "chat-disabled-file-upload-button",

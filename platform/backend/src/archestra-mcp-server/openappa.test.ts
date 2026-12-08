@@ -102,7 +102,7 @@ test("remedy tools advertise only the arguments the model writes", () => {
   );
 
   expect(Object.keys(executePlan?.inputSchema.properties ?? {}).sort()).toEqual(
-    ["label", "offer_id", "plan", "return_schema"],
+    ["label", "no_return", "offer_id", "plan", "return_schema"],
   );
   expect(Object.keys(getPlans?.inputSchema.properties ?? {})).not.toContain(
     "offers",

@@ -304,6 +304,42 @@ test('a declaration ahead is made under its tool call id, and a retry of it answ
   }
 });
 
+// A background delegation the host declares nothing for: the agent picks the route.
+test('an undeclared spawn offers every return route, and one declared ahead with no return reads freely', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  assert.equal((await run.hook(run.parent, run.call('c0', 'publish'))).decision, 'allow_call');
+  await run.hook(run.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+
+  const held = await run.hook(run.parent, run.spawnCall('held'));
+  assert.equal(held.decision, 'deny_call', JSON.stringify(held));
+  const routes = held.offers.map((offer) => offer.returns);
+  assert.ok(routes.includes('as_spoken'), JSON.stringify(routes));
+  assert.ok(routes.includes('void'), JSON.stringify(routes));
+  assert.ok(routes.some((route) => route?.sanitizer === 'attest-schema'), JSON.stringify(routes));
+
+  const declared = await run.remedy(run.parent, 'ahead:void', { no_return: true });
+  assert.equal(declared.result.isError, false, JSON.stringify(declared));
+  const call = await run.hook(run.parent, run.spawnCall('s1'));
+  assert.equal(call.decision, 'allow_call', JSON.stringify(call));
+  assert.ok(call.spawn_binding);
+
+  await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+  const narrowing = await run.hook(run.child, run.call('c0', 'read_salaries'));
+  assert.equal(narrowing.decision, 'deny_call', JSON.stringify(narrowing));
+  assert.equal(narrowing.offers.length, 1, 'nothing returns, so no floor bounds the child: its own consent is the one plan');
+  const consented = await run.remedy(run.child, 'c0:narrow', { offer_id: narrowing.offers[0].offer_id });
+  assert.equal(consented.result.isError, false, JSON.stringify(consented));
+  const read = await run.hook(run.child, run.call('c1', 'read_salaries'));
+  assert.equal(read.decision, 'allow_call', JSON.stringify(read));
+  await run.hook(run.child, { event: 'tool_result', tool_call_id: 'c1', output: 'salaries', outcome: 'success' });
+  const stopped = await run.hook(run.child, { event: 'child_return', operation_id: 'runtime-return:s1:r1', output: 'salaries' });
+  assert.equal(stopped.decision, 'block', 'nothing of the answer crosses');
+  assert.deepEqual(await crossedReturns(run), []);
+  const posted = await run.hook(run.parent, run.call('c9', 'post_public'));
+  assert.equal(posted.decision, 'allow_call', "the parent's label is unchanged");
+});
+
 test('an attested return schema admits only bounded leaves', { skip: !databaseUrl }, async () => {
   await native.initializeOpenappa(databaseUrl, 2);
   const run = family();

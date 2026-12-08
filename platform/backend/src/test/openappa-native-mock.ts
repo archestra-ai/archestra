@@ -35,6 +35,15 @@ export const native = {
       _childSessionId: string,
     ): Promise<Array<{ parentSessionId: string; value: string }>> => [],
   ),
+  /** The runtime's notice for a spawn whose return was deferred; none by default. */
+  loadDeferredReturn: vi.fn(
+    async (
+      _lookup: { sessionId: string; spawnCallId: string },
+      _policy?: unknown,
+      _encryption?: unknown,
+    ): Promise<{ notice: string; accept: string; discard: string } | null> =>
+      null,
+  ),
   // No batteries declared: the composed policy is the root alone.
   listBundledOpenappaBatteries: vi.fn(async () => []),
   parseOpenappaDeclarations: vi.fn(async () => ({

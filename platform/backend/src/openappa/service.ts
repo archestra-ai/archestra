@@ -1501,7 +1501,15 @@ export async function evaluateToolCalls(
       id: string;
       name: string;
       namespace?: string;
+      arguments: string | object;
     }) => SpawnReturnDeclaration | undefined;
+    /** How a spawn's child names it; unnamed when absent. */
+    spawnNaming?: (call: {
+      id: string;
+      name: string;
+      namespace?: string;
+      arguments: string | object;
+    }) => SpawnNaming;
   },
   policy: SharedPolicy = sharedPolicy(session.organization_id),
 ): Promise<AppaCallDecision[]> {
@@ -1653,6 +1661,9 @@ export async function evaluateToolCalls(
           ? { child_native_id: options.lineage.childNativeId }
           : {}),
         ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
+        ...(spawn && options.spawnNaming?.(call) === "named"
+          ? { spawn_naming: "named" }
+          : {}),
       };
       let decision: Awaited<ReturnType<typeof dispatchCall>>;
       try {
@@ -1970,6 +1981,8 @@ export async function endChildTurn(params: {
  * An Ack on the echo confirms the bytes crossed the trust boundary.
  * The spawn correlation rides the dispatch so the retained operation is the
  * durable authority the parent later verifies the returned bytes against.
+ * `deferred` when the spawn declared a deferred return and the answer would
+ * narrow the parent: nothing crossed, and the parent decides.
  */
 export async function endChild(params: {
   session: OpenAppaSession;
@@ -1978,20 +1991,8 @@ export async function endChild(params: {
   spawnCallId?: string;
   childNativeId?: string;
   answeredCallIds?: readonly string[];
-}): Promise<ChildEndOutcome | HeldStop> {
-  return undeferred(await crossChildValue({ ...params, event: "child_end" }));
-}
-
-/** Only an in-process subagent's own stop is declared deferred. */
-function undeferred<Outcome extends { decision: string }>(
-  outcome: Outcome | DeferredStop,
-): Outcome {
-  if (outcome.decision === "deferred") {
-    throw openappaFailure(
-      new Error("OpenAPPA deferred a return no spawn declared deferred"),
-    );
-  }
-  return outcome as Outcome;
+}): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
+  return crossChildValue({ ...params, event: "child_end" });
 }
 
 /**
@@ -2172,23 +2173,28 @@ function unjudgedAction(
   return action.kind === "refuse_unjudged" ? action : undefined;
 }
 
-/** How a delegation call's child may return, when the platform declares it. */
+/**
+ * How a spawn's child names the spawn when it starts. `named`: the child
+ * presents a marker minted for the spawn's call id, so it binds to that
+ * spawn's fork, and several such spawns can wait for their children at once.
+ * `unnamed`: the child binds as the family's one spawn in flight.
+ */
+export type SpawnNaming = "named" | "unnamed";
+
+/** How a spawn's child may return, when the platform declares it. */
 export type SpawnReturnDeclaration =
-  | { kind: "as_spoken" }
   | { kind: "attested"; schema: Record<string, unknown> }
   | { kind: "deferred" };
 
 /** The `declares` a spawn's tool call carries, as the runtime reads it. */
 type SpawnReturnDeclares =
-  | { label: Record<string, never>; return_schema?: unknown }
+  | { label: Record<string, never>; return_schema: unknown }
   | { deferred: true };
 
 function spawnReturnDeclares(
   declaration: SpawnReturnDeclaration,
 ): SpawnReturnDeclares {
   switch (declaration.kind) {
-    case "as_spoken":
-      return { label: {} };
     case "attested":
       return {
         label: {},

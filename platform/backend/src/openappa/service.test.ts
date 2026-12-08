@@ -3478,7 +3478,7 @@ describe("APPA feature boundary", () => {
   });
 
   test.each<{ declaration: SpawnReturnDeclaration; declares: unknown }>([
-    { declaration: { kind: "as_spoken" }, declares: { label: {} } },
+    { declaration: { kind: "deferred" }, declares: { deferred: true } },
     {
       declaration: {
         kind: "attested",
@@ -3546,7 +3546,7 @@ describe("APPA feature boundary", () => {
       await evaluateToolCalls(session, [call], {
         canonicalize: (name) => name,
         spawnCallIds: new Set([call.id]),
-        declareSpawnReturn: () => ({ kind: "as_spoken" }),
+        declareSpawnReturn: () => ({ kind: "deferred" }),
       }),
     ).toEqual([
       {

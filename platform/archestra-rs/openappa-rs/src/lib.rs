@@ -42,7 +42,7 @@ use crate::{
     },
     input::{
         ExecutionOutcome, HookEventKind, Input, OfferOwner, RulingInput, open_calls, required,
-        validate,
+        spawn_kind, validate,
     },
     missing_facts::{Refused, missing_fact_retry},
     operations::{
@@ -78,7 +78,7 @@ use appa_runtime::{
 };
 use appa_runtime_api::{
     Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, ProposedCall, RetryHint,
-    Ruling, SessionSettings, SpawnKind, SpawnRef, ToolOutcome, TrajectoryId,
+    Ruling, SessionSettings, SpawnRef, ToolOutcome, TrajectoryId,
 };
 use futures_util::FutureExt;
 use napi_derive::napi;
@@ -1220,7 +1220,7 @@ impl State {
                     actor: actor.clone(),
                     call: proposed(&input)?,
                     call_id: Some(operation.clone()),
-                    spawn: input.spawn.then_some(SpawnKind::Single),
+                    spawn: spawn_kind(input.spawn, input.spawn_naming),
                     prompt: None,
                     ruling: None,
                     declares: input.declares.clone().map(DeclaredReturn::from),
@@ -1684,7 +1684,7 @@ impl State {
             actor: actor.clone(),
             call: proposed_recorded_call(&call)?,
             call_id: Some(operation.operation_id.clone()),
-            spawn: call.spawn.then_some(SpawnKind::Single),
+            spawn: spawn_kind(call.spawn, call.spawn_naming),
             prompt: None,
             ruling: None,
             declares: declares.clone().map(DeclaredReturn::from),

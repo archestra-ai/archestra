@@ -195,6 +195,19 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
     return CHILD_SPAWN_TOOLS.has(localToolName(name));
   }
 
+  isForegroundSpawn(call: { name: string; arguments: unknown }): boolean {
+    if (!this.isSpawnTool(call.name)) return false;
+    const args = argumentRecord(call.arguments) ?? {};
+    // A named call starts a teammate, and a remote one a cloud agent: both
+    // acknowledge the launch and report later, as a background child does.
+    return (
+      args.run_in_background !== true &&
+      args.isolation !== "remote" &&
+      !stringField(args.name)?.trim() &&
+      !stringField(args.team_name)?.trim()
+    );
+  }
+
   relayMessage(call: {
     name: string;
     arguments: unknown;

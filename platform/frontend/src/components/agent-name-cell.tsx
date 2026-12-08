@@ -37,7 +37,11 @@ export function AgentNameCell({
   description?: string | null;
   labels?: AgentLabels;
   extraBadges?: ReactNode;
-  /** Compact trailing affordance that stays visible when metadata badges wrap. */
+  /**
+   * Compact trailing affordance that stays visible when metadata badges wrap.
+   * Beside the name, or on the second line for a built-in row, whose name
+   * line holds the Built-in badge.
+   */
   nameIndicator?: ReactNode;
   /**
    * The entity's icon, rendered inline before the name (as the knowledge
@@ -60,11 +64,12 @@ export function AgentNameCell({
     currentUserId: string | null | undefined;
   };
 }) {
-  const hasMetadata = !!extraBadges || !!labels?.length || builtIn;
-  const nameClass = cn(
-    "max-w-full shrink-0 truncate leading-tight",
-    underlineOnHover && "hover:underline",
+  const hasMetadata = !!extraBadges || !!labels?.length;
+  const baseNameClass = cn(
+    "max-w-full truncate leading-tight",
+    builtIn ? "min-w-0 shrink" : "shrink-0",
   );
+  const nameClass = cn(baseNameClass, underlineOnHover && "hover:underline");
 
   // Two short lines whatever the row holds — name and badges, then owner and
   // description — so rows keep one height and a long description cannot make
@@ -72,11 +77,14 @@ export function AgentNameCell({
   const content = (
     <div className="min-w-0 font-medium">
       <div
-        className={
-          nameIndicator
-            ? "flex min-w-0 items-center gap-2 [&>a]:min-w-0 [&>a]:shrink [&>button]:min-w-0 [&>button]:shrink [&>span]:min-w-0 [&>span]:shrink"
-            : "flex min-w-0 items-center gap-2"
-        }
+        className={cn(
+          "flex min-w-0 items-center gap-2",
+          nameIndicator &&
+            "[&>a]:min-w-0 [&>a]:shrink [&>button]:min-w-0 [&>button]:shrink [&>span]:min-w-0 [&>span]:shrink",
+          // The height of the badge box below, which a built-in row lacks
+          // when it has no other badge.
+          builtIn && "min-h-6",
+        )}
       >
         {href ? (
           // The row itself navigates to the same page; the link stays for
@@ -104,33 +112,32 @@ export function AgentNameCell({
             {name}
           </UnstyledButton>
         ) : (
-          <span
-            className="max-w-full shrink-0 truncate leading-tight"
-            title={name}
-          >
+          <span className={baseNameClass} title={name}>
             {name}
           </span>
         )}
-        {nameIndicator && (
+        {nameIndicator && !builtIn && (
           <RowClickShield className="flex shrink-0 items-center empty:hidden">
             {nameIndicator}
           </RowClickShield>
         )}
+        {builtIn && <BuiltInAgentBadge />}
         {hasMetadata && (
-          // The name comes first and keeps its width; badges take what is
-          // left. One that does not fit wraps onto a second line this box
-          // hides, so a badge is shown whole or not at all, never cut. The
-          // empty first item gives even the first badge a line to wrap from:
-          // a flex line's only item stays on it however wide it is.
+          // The name comes first and keeps its width (a built-in row's name
+          // gives way to its Built-in badge, which stays out of this box);
+          // badges take what is left. One that does not fit wraps onto a
+          // second line this box hides, so a badge is shown whole or not at
+          // all, never cut. The empty first item gives even the first badge
+          // a line to wrap from: a flex line's only item stays on it however
+          // wide it is.
           <RowClickShield className="flex h-6 min-w-0 flex-1 flex-wrap content-start items-center gap-x-1.5 gap-y-2 overflow-hidden [&>*]:shrink-0">
             <span aria-hidden="true" className="-mr-1.5 h-6 w-0" />
-            {builtIn && <BuiltInAgentBadge />}
             {extraBadges}
             {labels && labels.length > 0 && <LabelTags labels={labels} />}
           </RowClickShield>
         )}
       </div>
-      {(owner || description) && (
+      {(owner || description || (builtIn && nameIndicator)) && (
         // One line: the owner and the description each truncate rather
         // than wrap, so a long owner email cannot make the row taller. The
         // owner keeps its width, up to a cap; the description gives way.
@@ -145,6 +152,13 @@ export function AgentNameCell({
             >
               {description}
             </span>
+          )}
+          {builtIn && nameIndicator && (
+            // The negative margin keeps this line as tall as its text, so a
+            // row with a schedule is as tall as one without.
+            <RowClickShield className="-my-0.5 flex shrink-0 items-center empty:hidden">
+              {nameIndicator}
+            </RowClickShield>
           )}
         </div>
       )}

@@ -53,6 +53,12 @@ export type AgentRuntimeRunAccount =
       subscriptionKind: SubscriptionCredentialKind | null;
       /** Set under a `key` lock: the agent's own key, bound as it is. */
       keyId?: string;
+      /**
+       * Each person may choose the account of their runs of this agent, and
+       * this one chose nothing: what a missing subscription is reported with
+       * names the other account they can choose.
+       */
+      eachPersonChooses?: true;
     }
   /**
    * The person chose the company API key. Its connection, where the agent,
@@ -636,8 +642,9 @@ export async function checkCompanyConnection(params: {
 /**
  * The person's own subscription key a run must bind, or null when the run
  * needs none. Refuses a run that needs one when the person has not connected
- * it: the maintained Codex runtime, and anyone who chose their subscription,
- * never fall back to a company key.
+ * it: binding a key never falls back to a company key. Where each person
+ * chooses the account and a company connection fits, resolving the account
+ * has already moved someone who chose nothing and connected none to it.
  */
 export async function requirePersonalSubscriptionKey(params: {
   organizationId: string;
@@ -678,7 +685,9 @@ export function personalSubscriptionReason(params: {
   account: AgentRuntimeRunAccount;
   accountLock: AgentRuntimeAccountLock | null;
 }): "choice" | "lock" | "maintained" {
-  return params.account.source === "choice"
+  // Someone who may choose and chose nothing has the same two ways out as
+  // someone who chose their subscription.
+  return params.account.source === "choice" || params.account.eachPersonChooses
     ? "choice"
     : params.accountLock === "subscription"
       ? "lock"

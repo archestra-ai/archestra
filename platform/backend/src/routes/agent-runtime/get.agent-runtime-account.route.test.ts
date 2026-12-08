@@ -538,6 +538,81 @@ describe("GET /api/agents/:id/runtime/account", () => {
     });
   });
 
+  test("where each person chooses, the company API key is in effect until the caller connects the subscription the agent starts them on", async ({
+    makeAgent,
+  }) => {
+    const company = await makeKeyWithModel({
+      organizationId: ctx.organizationId,
+      provider: "openai",
+      modelId: "gpt-5.4",
+    });
+    const codex = (runtime: AgentRuntime) =>
+      makeAgent({
+        organizationId: ctx.organizationId,
+        authorId: ctx.user.id,
+        agentType: "agent",
+        llmApiKeyId: company.key.id,
+        modelId: company.model.id,
+        runtime,
+      });
+    const eachPersonChooses = runtimeFor({
+      inferenceProtocol: "openai_responses",
+      command: ["archestra-codex"],
+    });
+    const { accountLock: _, ...savedBeforeChoosing } = eachPersonChooses;
+    const agent = await codex(eachPersonChooses);
+    const older = await codex(savedBeforeChoosing);
+    const preflight = async (agentId: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/agents/${agentId}/runtime/preflight`,
+        })
+      ).json();
+
+    // Never signed in to ChatGPT: their runs are on the agent's API key.
+    expect((await read(agent.id)).json()).toMatchObject({
+      agentAccount: {
+        authentication: "provider",
+        llmApiKeyId: company.key.id,
+        modelId: company.model.id,
+      },
+      choice: null,
+      subscription: { kind: "chatgpt", connected: false },
+    });
+    expect(await preflight(agent.id)).toMatchObject({
+      accountError: null,
+      missingSubscription: null,
+    });
+    // An agent saved before people could choose keeps its one way.
+    expect((await read(older.id)).json()).toMatchObject({
+      agentAccount: { authentication: "subscription" },
+    });
+    expect(await preflight(older.id)).toMatchObject({
+      accountError:
+        "Connect your own ChatGPT Subscription before starting this Agent. The maintained runtime never falls back to usage-based API billing.",
+      missingSubscription: "chatgpt",
+    });
+
+    await makeKeyWithModel({
+      organizationId: ctx.organizationId,
+      provider: "openai",
+      modelId: "gpt-5.4",
+      userId: ctx.user.id,
+      apiKeyValue: "chatgpt-oauth:example-subscription",
+    });
+
+    // Signed in, their runs start on their own subscription.
+    expect((await read(agent.id)).json()).toMatchObject({
+      agentAccount: { authentication: "subscription" },
+      subscription: { kind: "chatgpt", connected: true },
+    });
+    expect(await preflight(agent.id)).toMatchObject({
+      accountError: null,
+      missingSubscription: null,
+    });
+  });
+
   test("the preflight asks for ChatGPT on the maintained Codex runtime until it is connected", async ({
     makeAgent,
   }) => {
@@ -560,8 +635,10 @@ describe("GET /api/agents/:id/runtime/account", () => {
     expect(before.statusCode, before.body).toBe(200);
     expect(before.json()).toMatchObject({
       ready: false,
+      // Each person chooses here, and no company connection that fits is
+      // set or the default: the other way out is theirs to choose.
       accountError:
-        "Connect your own ChatGPT Subscription before starting this Agent. The maintained runtime never falls back to usage-based API billing.",
+        "Connect your own ChatGPT Subscription before starting this Agent, or choose an API key as your account.",
       accountErrorFromChoice: false,
       // Named, so every surface can say "Sign in with ChatGPT" the same way.
       missingSubscription: "chatgpt",
@@ -1699,15 +1776,24 @@ describe("GET /api/agents/:id/runtime/account", () => {
         });
         expect(created.statusCode, created.body).toBe(200);
 
-        // The model is not what holds the run back: the person has not signed
-        // in to their subscription yet.
         const ready = await preflight(created.json().id);
         expect(ready).toMatchObject({
           incompatible: null,
           accountErrorFromModel: false,
           accountErrorFromConnection: false,
         });
-        expect(ready.accountError).toMatch(/^Connect your own /);
+        if (runtime().accountLock === "subscription") {
+          // The model is not what holds the run back: the person has not
+          // signed in to the subscription the agent is locked to.
+          expect(ready.accountError).toMatch(/^Connect your own /);
+        } else {
+          // Where each person chooses, someone who never signed in to their
+          // subscription runs on the default, a company connection.
+          expect(ready).toMatchObject({
+            accountError: null,
+            missingSubscription: null,
+          });
+        }
       });
     },
   );

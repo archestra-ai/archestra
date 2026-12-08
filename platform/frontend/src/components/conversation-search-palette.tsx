@@ -314,6 +314,7 @@ export function ConversationSearchPalette({
   const { data: teams = [] } = useTeams({
     includeRelations: false,
     name: entitySearch,
+    firstPage: true,
     enabled: canSearchEntities && canOpenPage("/settings/teams"),
   });
   // MCP servers are searched by the server like skills: the first name

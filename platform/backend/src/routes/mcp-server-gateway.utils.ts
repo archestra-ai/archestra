@@ -13,6 +13,7 @@ import mcpClient from "@/clients/mcp-client";
 import config from "@/config";
 import { McpServerToolDescriptionModel, ToolModel } from "@/models";
 import type { McpServerCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import { withAppFacingAuthErrorText } from "./mcp-app-auth-error.utils";
 import { RESOURCE_NOT_FOUND_ERROR_CODE } from "./mcp-gateway/protocol";
 import { normalizeToolInputSchema } from "./mcp-gateway/utils";
 
@@ -106,12 +107,14 @@ export function createServerScopedServer(params: {
   server.setRequestHandler(
     CallToolRequestSchema,
     async ({ params: { name, arguments: args } }) =>
-      (await mcpClient.callToolForServer({
-        caller,
-        mcpServerId,
-        name,
-        arguments: args,
-      })) as CallToolResult,
+      withAppFacingAuthErrorText(
+        (await mcpClient.callToolForServer({
+          caller,
+          mcpServerId,
+          name,
+          arguments: args,
+        })) as CallToolResult,
+      ),
   );
 
   return { server: mcpServer };

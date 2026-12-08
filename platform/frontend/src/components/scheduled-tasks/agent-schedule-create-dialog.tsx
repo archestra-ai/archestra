@@ -1,17 +1,15 @@
 "use client";
 
+import { Folder, FolderPlus } from "lucide-react";
 import { useState } from "react";
 import { AdvancedSection } from "@/components/advanced-section";
 import { ScheduleDialog } from "@/components/scheduled-tasks/schedule-dialog";
 import { Label } from "@/components/ui/label";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { useCreateProject, useProjects } from "@/lib/projects/projects.query";
+  useAllProjects,
+  useCreateProject,
+} from "@/lib/projects/projects.query";
 import type { ScheduleTrigger } from "@/lib/schedule-trigger.query";
 
 const AUTO_PROJECT = "__create_project__";
@@ -31,7 +29,7 @@ export function AgentScheduleCreateDialog({
 }) {
   const [projectId, setProjectId] = useState(AUTO_PROJECT);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
-  const projects = useProjects({ enabled: open, limit: 100 });
+  const projects = useAllProjects({ enabled: open });
   const createProject = useCreateProject();
   const projectName = `${agentName} schedules`;
   const resolveProjectId = async () => {
@@ -74,29 +72,32 @@ export function AgentScheduleCreateDialog({
                   : `A project named “${projectName}” will be created for this schedule, private to you by default.`}
               </p>
             )}
-            <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger
-                id="agent-schedule-project"
-                className="w-full"
-                aria-describedby={
-                  projectId === AUTO_PROJECT
-                    ? "agent-schedule-project-description"
-                    : undefined
-                }
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={AUTO_PROJECT}>
-                  Create automatically
-                </SelectItem>
-                {(projects.data?.data ?? []).map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              id="agent-schedule-project"
+              ariaLabel="Project"
+              className="w-full"
+              aria-describedby={
+                projectId === AUTO_PROJECT
+                  ? "agent-schedule-project-description"
+                  : undefined
+              }
+              value={projectId}
+              onValueChange={setProjectId}
+              searchPlaceholder="Search projects"
+              emptyMessage="No matching projects."
+              pinnedItems={[
+                {
+                  value: AUTO_PROJECT,
+                  label: "Create automatically",
+                  icon: <FolderPlus />,
+                },
+              ]}
+              items={(projects.data ?? []).map((project) => ({
+                value: project.id,
+                label: project.name,
+                icon: <Folder />,
+              }))}
+            />
           </div>
         </AdvancedSection>
       }

@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import {
   TOOL_GET_AGENT_RUN_FULL_NAME,
   TOOL_LIST_AGENT_RUNS_FULL_NAME,
+  TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_START_AGENT_RUN_FULL_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
@@ -73,6 +74,9 @@ const TOOL_WRITE_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
 );
 const TOOL_TRANSFER_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
   TOOL_TRANSFER_WORKSPACE_FILE_SHORT_NAME,
+);
+const TOOL_READ_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
+  TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
 );
 const OTHER = "user:parent|other-session";
 
@@ -1298,7 +1302,267 @@ describe("model-facing runtime tools", () => {
 
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).not.toContain("RAW ARTIFACT");
-    expect(JSON.stringify(result)).toContain("different session");
+    expect(JSON.stringify(result)).toContain(
+      "Another conversation started this run",
+    );
+    expect(JSON.stringify(result)).toContain(`/chat/runs/${seeded.task.id}`);
+  });
+
+  describe("a run started by a helper subagent of the conversation", () => {
+    // The conversation delegated to an orchestrator, which started the run and
+    // finished: the run is bound to the orchestrator's session.
+    const HELPER = `${PARENT}:agent:toolu-1`;
+
+    async function helperStartedRun(
+      fixtures: Parameters<typeof seededRun>[0],
+      helperParent = PARENT,
+    ) {
+      const seeded = await seededRun({ ...fixtures, parentId: HELPER });
+      await db.insert(schema.openappaSessionsTable).values({
+        organizationId: seeded.organizationId,
+        callerId: "user:parent",
+        sessionId: HELPER,
+        actor: openappaActor(HELPER),
+        root: openappaActor(PARENT),
+        parentId: helperParent,
+        startDecision: { decision: "ack" },
+      });
+      return seeded;
+    }
+
+    test("the conversation's input reaches the run through the helper", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      const address = vi
+        .spyOn(openappa, "addressRuntimeChild")
+        .mockResolvedValue();
+      vi.spyOn(backend, "steer").mockResolvedValue();
+
+      const steered = await executeArchestraTool(
+        TOOL_STEER_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id, message: "promote" },
+        seeded.context,
+      );
+
+      expect(JSON.stringify(steered)).not.toContain("Another conversation");
+      // The conversation addresses its helper, and the helper its run: the
+      // conversation's label reaches the run through both.
+      expect(address.mock.calls.map(([call]) => call)).toEqual([
+        {
+          session: expect.objectContaining({ session_id: PARENT }),
+          childSessionId: HELPER,
+          operationId: "call-1",
+        },
+        {
+          session: expect.objectContaining({
+            session_id: HELPER,
+            parent_id: PARENT,
+            presenter: "delegated",
+          }),
+          childSessionId: seeded.child.session_id,
+          operationId: "relay:call-1",
+        },
+      ]);
+    });
+
+    test("a refused hop delivers nothing to the run", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      vi.spyOn(openappa, "addressRuntimeChild")
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(new ApiError(409, "label refused"));
+      const steer = vi.spyOn(backend, "steer").mockResolvedValue();
+
+      const steered = await executeArchestraTool(
+        TOOL_STEER_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id, message: "SECRET STEER" },
+        seeded.context,
+      );
+
+      expect(steered.isError).toBe(true);
+      expect(JSON.stringify(steered)).toContain("label refused");
+      expect(steer).not.toHaveBeenCalled();
+    });
+
+    test("the run's result reaches the conversation as the helper's own return", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      await db.insert(schema.a2aArtifactsTable).values({
+        taskId: seeded.task.id,
+        name: "agent-response",
+        parts: [{ text: "RAW ARTIFACT" }],
+      });
+      // The run's turn was admitted to the helper that started it.
+      vi.spyOn(openappa, "loadChildReturns").mockImplementation(
+        async ({ parentSessionId }) =>
+          parentSessionId === HELPER
+            ? [
+                {
+                  childSessionId: seeded.child.session_id,
+                  operationId: `runtime-return:${seeded.task.id}:new`,
+                  value: "ADMITTED",
+                },
+              ]
+            : [],
+      );
+      const relay = vi
+        .spyOn(openappa, "returnSubagentValue")
+        .mockResolvedValue({ kind: "admitted", value: "SANITIZED" });
+
+      const result = await executeArchestraTool(
+        TOOL_GET_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id },
+        seeded.context,
+      );
+
+      expect(result.isError).not.toBe(true);
+      // What the conversation's own return contract admitted, not the bytes
+      // the helper was given.
+      expect(result.structuredContent).toMatchObject({ output: "SANITIZED" });
+      expect(relay).toHaveBeenCalledExactlyOnceWith({
+        session: expect.objectContaining({
+          session_id: HELPER,
+          parent_id: PARENT,
+        }),
+        operationId: `relay-runtime-return:${seeded.task.id}:new`,
+        value: "ADMITTED",
+      });
+      expect(JSON.stringify(result)).not.toContain("RAW ARTIFACT");
+    });
+
+    test("a result the conversation's contract holds is not returned", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      vi.spyOn(openappa, "loadChildReturns").mockResolvedValue([
+        {
+          childSessionId: seeded.child.session_id,
+          operationId: `runtime-return:${seeded.task.id}:new`,
+          value: "ADMITTED TO THE HELPER",
+        },
+      ]);
+      vi.spyOn(openappa, "returnSubagentValue").mockResolvedValue({
+        kind: "held",
+        reason: "The return is below the floor this session set.",
+      });
+
+      const result = await executeArchestraTool(
+        TOOL_GET_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id },
+        seeded.context,
+      );
+
+      expect(result.structuredContent).toMatchObject({ output: "" });
+      expect(JSON.stringify(result)).toContain("below the floor");
+      expect(JSON.stringify(result)).not.toContain("ADMITTED TO THE HELPER");
+    });
+
+    test("its files are not read through the helper", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      const seeded = await helperStartedRun({
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      });
+      const read = vi.spyOn(workspaceFiles, "accessAgentWorkspaceFile");
+
+      const result = await executeArchestraTool(
+        TOOL_READ_WORKSPACE_FILE_FULL_NAME,
+        { run_id: seeded.task.id, path: "note.txt" },
+        seeded.context,
+      );
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain(
+        "cannot read or transfer its files directly",
+      );
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    test("a helper of another conversation does not open the run to this one", async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+      seedAndAssignArchestraTools,
+    }) => {
+      // The helper's parent is another conversation of the same user.
+      const seeded = await helperStartedRun(
+        {
+          makeAgent,
+          makeMember,
+          makeOrganization,
+          makeUser,
+          seedAndAssignArchestraTools,
+        },
+        OTHER,
+      );
+      const address = vi.spyOn(openappa, "addressRuntimeChild");
+      const steer = vi.spyOn(backend, "steer").mockResolvedValue();
+
+      const steered = await executeArchestraTool(
+        TOOL_STEER_AGENT_RUN_FULL_NAME,
+        { run_id: seeded.task.id, message: "SECRET STEER" },
+        seeded.context,
+      );
+
+      expect(steered.isError).toBe(true);
+      expect(JSON.stringify(steered)).toContain(
+        "Another conversation started this run",
+      );
+      expect(address).not.toHaveBeenCalled();
+      expect(steer).not.toHaveBeenCalled();
+    });
   });
 
   test("a refused steer or write does not inject bytes", async ({

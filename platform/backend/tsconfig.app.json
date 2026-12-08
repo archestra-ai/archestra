@@ -19,6 +19,7 @@
     "src/routes/chat/encrypted-chat.ts",
     "src/routes/chat/errors.ts",
     "src/routes/chat/token-bucket-refit.ts",
+    "src/routes/mcp-app-auth-error.utils.ts",
     "src/routes/mcp-app-gateway.utils.ts",
     "src/routes/mcp-gateway/built-in-files.ts",
     "src/routes/mcp-gateway/cursor-forms.ts",

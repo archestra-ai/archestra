@@ -112,7 +112,8 @@ describe("PoolDialog", () => {
       screen.getByPlaceholderText("Search or type a model name"),
       "glm-5{Enter}",
     );
-    await user.click(screen.getByRole("button", { name: "Add member" }));
+    await user.click(screen.getByRole("button", { name: "Provider key" }));
+    await user.click(screen.getByRole("option", { name: /Z\.ai/ }));
     const failover = screen.getByRole("button", { name: "Failover" });
     const submit = screen.getByRole("button", { name: "Create pool" });
     expect(
@@ -168,6 +169,20 @@ describe("PoolDialog", () => {
       }),
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
+  });
+
+  it("opens a new pool with its first member row ready to fill in", () => {
+    vi.mocked(useModelPools).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useModelPools>);
+    render(<PoolDialog pool={null} onOpenChange={() => {}} />);
+    expect(screen.getByRole("button", { name: /^Pool/ })).toHaveTextContent(
+      "1 member",
+    );
+    expect(
+      screen.getByRole("button", { name: "Provider key" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create pool" })).toBeDisabled();
   });
 
   it("shows the retry defaults and keeps Save off for out-of-range values", async () => {

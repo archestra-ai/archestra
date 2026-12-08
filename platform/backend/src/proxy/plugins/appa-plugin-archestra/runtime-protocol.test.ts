@@ -637,7 +637,34 @@ describe("protected runtime protocol", () => {
     });
 
     expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
-      "The runtime launch returned no verifiable handle.",
+      "The run did not start. Try starting it again.",
+    );
+  });
+
+  test("tells the model a delegated agent ended without a result", async ({
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const { plugin, context } = await releasedLaunch(
+      org.id,
+      undefined,
+      "Agent",
+    );
+
+    const outcome = await plugin.onToolResults({
+      ...context,
+      toolResults: [
+        {
+          id: "runtime-call",
+          name: "agent__research",
+          content: "The AI provider is experiencing issues.",
+          isError: true,
+        },
+      ],
+    });
+
+    expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
+      "This agent did not return an answer. It may have hit an error or been stopped. Try again. If it fails again, tell the user the agent could not complete the task.",
     );
   });
 
@@ -1252,6 +1279,23 @@ describe("protected runtime protocol", () => {
     expect(
       processed.mock.calls.at(-1)?.[0].classifySpawnResult?.(podReported),
     ).toBe("pending");
+
+    // 4. An in-process subagent returns by its spawn call as a runtime does
+    //    (runtimeSessionId === session.session_id), but it is no run: its
+    //    answer cannot cross while its launch is open, so the launch settles.
+    const subagentCtx = request(org.id, true);
+    const subagentTrusted = subagentCtx.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    delete subagentTrusted.agentRuntimeRun;
+    await plugin.onSessionInit(subagentCtx);
+    await plugin.onToolResults({
+      ...subagentCtx,
+      toolResults: [podReported],
+    });
+    expect(
+      processed.mock.calls.at(-1)?.[0].classifySpawnResult?.(podReported),
+    ).toBe("detached");
   });
 });
 
@@ -1339,7 +1383,11 @@ function request(organizationId: string, runtime = false) {
     profileId: "profile",
     enforcement: "active",
     ...(runtime
-      ? { runtimeSessionId: session.session_id, runtimeTaskId: "task-one" }
+      ? {
+          runtimeSessionId: session.session_id,
+          runtimeTaskId: "task-one",
+          agentRuntimeRun: true as const,
+        }
       : {}),
     claims: { sessionId: "workspace" },
     toolIdentity: {

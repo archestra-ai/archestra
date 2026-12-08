@@ -175,8 +175,7 @@ export async function resolveAgentRuntimeCredentials(params: {
           missing.push({ ...toMissing(declaration), reconnect: true });
         } else {
           unavailable.push({
-            key: declaration.key,
-            label: declaration.label,
+            ...unavailableEntry(declaration),
             reconnect: true,
           });
         }
@@ -198,7 +197,7 @@ export async function resolveAgentRuntimeCredentials(params: {
       } else if (declaration.required) {
         missing.push(toMissing(declaration));
       } else {
-        unavailable.push({ key: declaration.key, label: declaration.label });
+        unavailable.push(unavailableEntry(declaration));
       }
     }
   }
@@ -216,7 +215,17 @@ export async function resolveAgentRuntimeCredentials(params: {
     }
   }
 
-  return { env, renewableCredentials, missing, misconfigured, unavailable };
+  return {
+    env,
+    renewableCredentials,
+    missing,
+    misconfigured,
+    unavailable: await settableByUser({
+      unavailable,
+      organizationId: params.organizationId,
+      userId: params.userId,
+    }),
+  };
 }
 
 /**
@@ -835,6 +844,42 @@ async function resolvePersonalCredential(
 }
 
 const RECONNECT = Symbol("reconnect");
+
+function unavailableEntry(
+  declaration: AgentRuntimeCredentialDeclaration,
+): AgentRunUnavailableCredential & { credentialId?: string } {
+  return {
+    key: declaration.key,
+    label: declaration.label,
+    ...(declaration.credentialId && { credentialId: declaration.credentialId }),
+  };
+}
+
+/**
+ * The unavailable credentials the person can set up themselves. A saved
+ * credential they may not use is one only an administrator can share with
+ * them, so a link to set it up would lead nowhere.
+ */
+async function settableByUser(params: {
+  unavailable: Array<AgentRunUnavailableCredential & { credentialId?: string }>;
+  organizationId: string;
+  userId: string | null;
+}): Promise<AgentRunUnavailableCredential[]> {
+  const saved = params.unavailable.flatMap((entry) =>
+    entry.credentialId ? [entry.credentialId] : [],
+  );
+  const usable =
+    params.userId && saved.length > 0
+      ? await CredentialAccess.usableKeys({
+          organizationId: params.organizationId,
+          userId: params.userId,
+          keys: saved,
+        })
+      : new Set<string>();
+  return params.unavailable.flatMap(({ credentialId, ...entry }) =>
+    credentialId && !usable.has(credentialId) ? [] : [entry],
+  );
+}
 
 function toMissing(
   declaration: AgentRuntimeCredentialDeclaration,

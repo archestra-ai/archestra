@@ -2050,6 +2050,45 @@ describe("buildAgentRunLaunchSpec", () => {
     ]);
   });
 
+  test("does not report a credential the runtime gets through its alias", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "anthropic",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "anthropic");
+    configuredRuntime.credentials = ["GITHUB_TOKEN", "GH_TOKEN"].map((key) => ({
+      key,
+      scope: "per_user" as const,
+      label: key,
+      required: false,
+    }));
+    await UserCredentialModel.upsert({
+      organizationId: setup.agent.organizationId,
+      userId: setup.user.id,
+      agentId: setup.agent.id,
+      key: "GITHUB_TOKEN",
+      value: "github-token",
+    });
+
+    const { unavailableCredentials } = await buildAgentRunLaunchSpec(
+      launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+    );
+
+    expect(unavailableCredentials).toEqual([]);
+  });
+
   test("does not inject a Claude subscription token into a custom runtime", async ({
     makeOrganization,
     makeAdmin,

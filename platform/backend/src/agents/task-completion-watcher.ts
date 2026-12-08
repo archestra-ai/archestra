@@ -2,7 +2,10 @@ import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
 import { CHATOPS_NO_REPLY_SENTINEL } from "@/agents/chatops/constants";
 import { buildTaskCompletionNotification } from "@/agents/task-completion-notification";
-import { credentialsNeededMessage } from "@/archestra-mcp-server/helpers";
+import {
+  agentCredentialSetupUrl,
+  credentialsNeededMessage,
+} from "@/archestra-mcp-server/helpers";
 import logger from "@/logging";
 import {
   A2AArtifactModel,
@@ -52,7 +55,12 @@ export async function watchTaskCompletion(params: {
                 taskId: params.taskId,
                 target: params.target,
                 agentName: params.agentName,
-                text: withCredentialSetupNotice(notification, execution),
+                text: withCredentialSetupNotice({
+                  text: notification,
+                  state: task.state,
+                  run: execution,
+                  plainText: params.target.type === "email",
+                }),
               }),
           });
           reportAgentRunCompletionDelivery(params.target.type, "success");
@@ -138,24 +146,69 @@ export async function notifyRunCredentialReconnect(params: {
 /**
  * The reply with the setup link for the optional personal credentials the run
  * started without. Launch recorded them, so the link reaches the person
- * however the model worded its reply; a reply that already links to the
- * Agent's credential setup is left as it is.
+ * however the model worded its reply; a reply that already carries that exact
+ * link is left as it is.
  */
-function withCredentialSetupNotice(
-  text: string,
-  run: Pick<AgentRunRecord, "agentId" | "unavailableCredentials"> | null,
-): string {
+function withCredentialSetupNotice(params: {
+  text: string;
+  state: string;
+  run: Pick<AgentRunRecord, "agentId" | "unavailableCredentials"> | null;
+  /** Email bodies are plain text: write the address out, not a Markdown link. */
+  plainText: boolean;
+}): string {
+  const { text, run } = params;
   const unavailable = run?.unavailableCredentials ?? [];
-  if (!run || unavailable.length === 0) return text;
+  // Only a run that got going has a reply to add to; a failed launch never
+  // started without anything.
+  if (
+    !run ||
+    unavailable.length === 0 ||
+    params.state !== "TASK_STATE_COMPLETED"
+  )
+    return text;
   // A reply the model chose to keep silent stays silent.
   if (text.includes(CHATOPS_NO_REPLY_SENTINEL)) return text;
-  if (text.includes(`/agents/${run.agentId}?setup=credentials`)) return text;
-  const notice = credentialsNeededMessage({
-    agentId: run.agentId,
-    missing: unavailable,
-    startedWithout: true,
-  });
-  return `${text}\n\n${notice}`;
+  const url = agentCredentialSetupUrl(
+    run.agentId,
+    unavailable.map(({ key }) => key),
+  );
+  if (text.includes(url)) return text;
+  const reconnect = unavailable.filter((entry) => entry.reconnect);
+  const add = unavailable.filter((entry) => !entry.reconnect);
+  const lines: string[] = [];
+  if (add.length > 0)
+    lines.push(
+      `This run started without credentials you have not set up yet: ${inertLabels(add, params.plainText)}.`,
+    );
+  if (reconnect.length > 0)
+    lines.push(
+      `Your ${inertLabels(reconnect, params.plainText)} connection no longer works, so this run started without it. Connect it again.`,
+    );
+  const action = add.length === 0 ? "Reconnect" : "Set up credentials";
+  lines.push(
+    params.plainText
+      ? `${action}: ${url} — then send your message again.`
+      : `[${action}](${url}), then send your message again.`,
+  );
+  return [text, ...lines].join("\n\n");
+}
+
+/**
+ * Credential labels as text that renders as nothing but itself. A person who
+ * may only add a personal credential to an Agent still chooses its label, and
+ * the notice goes out in other people's runs as the bot: in a code span (or,
+ * in plain text, without link syntax) a label cannot turn into a link.
+ */
+function inertLabels(
+  entries: Array<{ label: string }>,
+  plainText: boolean,
+): string {
+  return entries
+    .map(({ label }) => {
+      const plain = label.replace(/[`[\]()<>]/g, "").trim();
+      return plainText ? `"${plain}"` : `\`${plain}\``;
+    })
+    .join(", ");
 }
 
 async function artifactText(taskId: string): Promise<string> {

@@ -236,6 +236,7 @@ export async function buildAgentRunLaunchSpec(params: {
       credentials.missing,
     );
   }
+  const credentialEnv = withNativeClientCredentialAliases(credentials.env);
 
   const boundWorkspace = params.workspaceId
     ? await AgentWorkspaceModel.findById(params.workspaceId)
@@ -565,7 +566,7 @@ export async function buildAgentRunLaunchSpec(params: {
       params.limits.workspaceGiB,
     ),
     ...(task ? { ARCHESTRA_AGENT_RUNTIME_TASK: task } : {}),
-    ...withNativeClientCredentialAliases(credentials.env),
+    ...credentialEnv,
     ...(isClaudeCodeBedrock
       ? { AWS_BEARER_TOKEN_BEDROCK: virtualKeyValue }
       : {}),
@@ -584,7 +585,10 @@ export async function buildAgentRunLaunchSpec(params: {
   };
 
   return {
-    unavailableCredentials: credentials.unavailable,
+    // A key the runtime gets through an alias of another one is not missing.
+    unavailableCredentials: credentials.unavailable.filter(
+      ({ key }) => !(key in credentialEnv),
+    ),
     virtualApiKeyId: virtualKey?.virtualKey.id ?? null,
     gatewayTokenId: accountToken?.id ?? null,
     boundLlm: bound.providerApiKeyId

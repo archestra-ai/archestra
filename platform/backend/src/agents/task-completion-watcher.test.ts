@@ -178,7 +178,7 @@ describe("watchTaskCompletion", () => {
       expect(text).toBe(
         [
           "Blocked — the fix is committed locally, but this runtime has no GitHub credential.",
-          "This run started without credentials you have not set up yet: GitHub token.",
+          "This run started without credentials you have not set up yet: `GitHub token`.",
           `[Set up credentials](${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN), then send your message again.`,
         ].join("\n\n"),
       );
@@ -209,11 +209,13 @@ describe("watchTaskCompletion", () => {
 
       expect(notifyBindingThread).not.toHaveBeenCalled();
       const body = sendEmailReply.mock.calls[0][0].body;
-      expect(body).toContain(
-        "Your GitHub connection no longer works, so this run started without it.",
-      );
-      expect(body).toContain(
-        `[Reconnect](${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN)`,
+      // Email bodies are plain text, so the address is written out.
+      expect(body).toBe(
+        [
+          "Done.",
+          'Your "GitHub" connection no longer works, so this run started without it. Connect it again.',
+          `Reconnect: ${config.frontendBaseUrl}/agents/${run.agentId}?setup=credentials&keys=GITHUB_TOKEN — then send your message again.`,
+        ].join("\n\n"),
       );
     });
 
@@ -235,6 +237,79 @@ describe("watchTaskCompletion", () => {
       await watchTaskCompletion(run.notification);
 
       expect(notifyBindingThread.mock.calls[0][0].text).toBe(reply);
+    });
+
+    test("still names every credential when the reply links to only some of them", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const agent = await makeAgent();
+      const reply = `Connect GitHub at ${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN.`;
+      const run = await completedRunWithoutCredentials({
+        makeAgent: async () => agent,
+        makeUser,
+        reply,
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub token" },
+          { key: "LINEAR_TOKEN", label: "Linear token" },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      const text = notifyBindingThread.mock.calls[0][0].text;
+      expect(text).toContain(
+        "This run started without credentials you have not set up yet: `GitHub token`, `Linear token`.",
+      );
+      expect(text).toContain(
+        `[Set up credentials](${config.frontendBaseUrl}/agents/${agent.id}?setup=credentials&keys=GITHUB_TOKEN%2CLINEAR_TOKEN)`,
+      );
+    });
+
+    test("a credential label cannot add a link of its own", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply: "Done.",
+        unavailableCredentials: [
+          {
+            key: "DOCS_TOKEN",
+            label: "Docs [log in here](https://phish.example.test) `x`",
+          },
+        ],
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      const text = notifyBindingThread.mock.calls[0][0].text;
+      expect(text).toContain(
+        "not set up yet: `Docs log in herehttps://phish.example.test x`.",
+      );
+      expect(text).not.toContain("](https://phish");
+    });
+
+    test("adds nothing to a run whose launch failed", async ({
+      makeAgent,
+      makeUser,
+    }) => {
+      const run = await completedRunWithoutCredentials({
+        makeAgent,
+        makeUser,
+        reply: "",
+        unavailableCredentials: [
+          { key: "GITHUB_TOKEN", label: "GitHub token" },
+        ],
+        failWith: "The runtime image could not be pulled.",
+      });
+
+      await watchTaskCompletion(run.notification);
+
+      expect(notifyBindingThread.mock.calls[0][0].text).toBe(
+        "Task failed. The runtime image could not be pulled.",
+      );
     });
 
     test("keeps a silent reply silent", async ({ makeAgent, makeUser }) => {
@@ -527,6 +602,8 @@ async function completedRunWithoutCredentials(params: {
   reply: string;
   unavailableCredentials: AgentRunUnavailableCredential[] | null;
   target?: AgentRunCompletionTarget;
+  /** Fail the task with this reason instead of completing it. */
+  failWith?: string;
 }) {
   notifyBindingThread.mockClear();
   sendEmailReply.mockClear();
@@ -558,6 +635,25 @@ async function completedRunWithoutCredentials(params: {
     completionTarget: target,
     unavailableCredentials: params.unavailableCredentials,
   });
+  if (params.failWith) {
+    await A2ATaskModel.transitionStateWithEvent({
+      id: task.id,
+      to: "TASK_STATE_FAILED",
+      allowedFrom: ["TASK_STATE_SUBMITTED"],
+      statusReason: params.failWith,
+      eventPayload: {
+        statusUpdate: {
+          taskId: task.id,
+          contextId: context.id,
+          status: { state: "TASK_STATE_FAILED" },
+        },
+      },
+    });
+    return {
+      agentId: agent.id,
+      notification: { taskId: task.id, target, agentName: agent.name },
+    };
+  }
   await A2ATaskModel.completeRun({
     taskId: task.id,
     agentMessage: {

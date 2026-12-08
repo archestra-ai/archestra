@@ -45,7 +45,10 @@ export function RoomHowItWorksDialog({ open, onOpenChange }: HelpDialogProps) {
   );
 }
 
-/** The two commands that connect a machine: install the CLI, then connect. */
+/**
+ * The commands that connect a machine: install the CLI, turn rooms on in its
+ * config file, then connect.
+ */
 export function RoomHowToConnectDialog({
   open,
   onOpenChange,
@@ -76,7 +79,19 @@ export function RoomHowToConnectDialog({
           {bridgeCommand(baseUrl, windows)}
         </pre>
       </CopyableCode>
-      <div className="text-sm font-medium">2. Connect it to rooms</div>
+      <div className="text-sm font-medium">
+        2. Turn rooms on for this machine
+      </div>
+      <CopyableCode
+        value={ROOMS_ON_COMMAND}
+        toastMessage="Command copied"
+        className="items-start"
+      >
+        <pre className="font-mono text-xs break-words whitespace-pre-wrap">
+          {ROOMS_ON_COMMAND}
+        </pre>
+      </CopyableCode>
+      <div className="text-sm font-medium">3. Connect it to rooms</div>
       <CopyableCode
         value={`archestra rooms connect --url ${origin}`}
         toastMessage="Connect command copied"
@@ -89,6 +104,13 @@ export function RoomHowToConnectDialog({
     </StandardDialog>
   );
 }
+
+/**
+ * Adds the lines that turn rooms on to the config file of the machine. Until
+ * they are there, the CLI does not know the word `rooms`.
+ */
+const ROOMS_ON_COMMAND = `mkdir -p ~/.archestra && printf 'rooms:\\n  enabled: true\\n' \\
+  >> ~/.archestra/config.yaml`;
 
 function Code({ children }: { children: string }) {
   return (

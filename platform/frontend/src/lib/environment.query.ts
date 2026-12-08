@@ -1,4 +1,5 @@
 import {
+  archestraApiClient,
   archestraApiSdk,
   type archestraApiTypes,
   type EnvironmentDefaultableResource,
@@ -19,6 +20,8 @@ export const environmentKeys = {
   all: ["environments"] as const,
   list: () => [...environmentKeys.all, "list"] as const,
   k8sCapabilities: () => [...environmentKeys.all, "k8s-capabilities"] as const,
+  playwrightBrowsers: () =>
+    [...environmentKeys.all, "playwright-browsers"] as const,
 };
 
 export type EnvironmentList =
@@ -57,6 +60,28 @@ export function useEnvironments(enabled = true) {
     },
     enabled: enabled && !!canReadEnvironments,
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** The built-in browser of one environment; `environmentId` null is Default. */
+type EnvironmentPlaywrightBrowser = {
+  environmentId: string | null;
+  serverId: string | null;
+};
+
+export function useEnvironmentPlaywrightBrowsers(enabled = true) {
+  return useQuery({
+    queryKey: environmentKeys.playwrightBrowsers(),
+    queryFn: async () => {
+      // The endpoint is not in the API reference, so the generated client has
+      // no function for it.
+      const { data, error } = await archestraApiClient.get<{
+        200: EnvironmentPlaywrightBrowser[];
+      }>({ url: "/api/environments/playwright-browsers" });
+      throwOnApiError(error);
+      return data ?? [];
+    },
+    enabled,
   });
 }
 

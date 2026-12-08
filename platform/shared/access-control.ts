@@ -1378,6 +1378,7 @@ export const requiredEndpointPermissionsMap: Partial<
     environment: ["read"],
   },
   [RouteId.GetEnvironment]: { environment: ["read"] },
+  [RouteId.ListEnvironmentPlaywrightBrowsers]: { environment: ["read"] },
   [RouteId.GetEnvironmentLabelKeys]: { environment: ["read"] },
   [RouteId.GetEnvironmentLabelValues]: { environment: ["read"] },
   [RouteId.CreateEnvironment]: {

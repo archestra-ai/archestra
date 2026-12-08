@@ -91,7 +91,12 @@ import {
   hitlReviewCardAnswer,
 } from "@/openappa/hitl-review-overview";
 import { NO_REMEDY_PLAN_HINT } from "@/openappa/no-remedy-plan-hint";
-import { buildNoticeArguments, type RemedyExecution } from "@/openappa/notice";
+import {
+  buildNoticeArguments,
+  type NoticeAnswer,
+  type RemedyExecution,
+} from "@/openappa/notice";
+import { isSealedNotice, sealNotice } from "@/openappa/notice-seal";
 import {
   PEER_PROOF_ARGUMENT,
   signPeerProof,
@@ -164,6 +169,7 @@ import {
   appaWireFamily,
   latestResponsesToolRound,
   restoreDeferredNativeCalls,
+  type SealedNotice,
 } from "@/openappa/wire";
 import {
   isReportingToolCall,
@@ -772,7 +778,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // the runtime has no record of it. Restore the host-held notice instead of
     // accepting client text or ruling on it as an executed call.
     const unansweredNotices = new Map<string, string>();
+    // A notice the proxy sealed carries the ruling that answers its call's
+    // result; the retained one is only for a client that dropped the notice.
+    const sealedRulings = sealedNoticeRulings({
+      sealed: binding.request.sealedNotices,
+      session: governed,
+    });
     for (const answer of results) {
+      const sealed = sealedRulings.get(answer.id);
+      if (sealed?.answers === "unrecorded") {
+        unansweredNotices.set(answer.id, sealed.ruling);
+        continue;
+      }
       const notice = await cacheManager.get<string>(
         unansweredNoticeKey({ session: governed, callId: answer.id }),
       );
@@ -959,7 +976,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         );
       }
       // Already complete, and with no plan this client could act on.
-      const carried = carriedRulings.get(carriedKeys[index]);
+      const sealed = sealedRulings.get(answer.id);
+      const carried =
+        sealed?.answers === "carried"
+          ? sealed.ruling
+          : carriedRulings.get(carriedKeys[index]);
       if (typeof carried === "string")
         result.toolResultUpdates[answer.id] = {
           content: carried,
@@ -987,15 +1008,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       archestraMcpBranding.serverName,
     ).name;
     // A wait or catalog search can carry the ruling on a different call.
-    // Explain that substitution rather than presenting it as a denied search.
-    const carriedDenials = new Map(
-      toolResults.flatMap((answer) =>
+    // Explain that substitution rather than presenting it as a denied search,
+    // but only for one the proxy released in place of a denied call: the
+    // explanation quotes the client's report, which is no ruling otherwise.
+    const waitCandidates = toolResults.filter(
+      (answer) =>
         (answer.name === waitTool || answer.name === searchTool) &&
         !answer.namespace &&
         result.toolResultUpdates[answer.id]?.denied &&
-        !binding.request.restoredNoticeCallIds?.has(answer.id)
-          ? [[answer.id, answer] as const]
-          : [],
+        !binding.request.restoredNoticeCallIds?.has(answer.id),
+    );
+    const substitutedWaits = await releasedWaits(
+      this.governedSession(binding),
+      waitCandidates,
+    );
+    const carriedDenials = new Map(
+      waitCandidates.flatMap((answer) =>
+        substitutedWaits.has(answer.id) ? [[answer.id, answer] as const] : [],
       ),
     );
     const toolResultUpdates = {
@@ -1525,7 +1554,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         });
     // The client must run the notices, so the turn stays open.
     binding.turnOpen = true;
-    const notices = held.map(({ call, feedback }) => ({
+    const notices = held.map(({ call, feedback, proxyNotice }) => ({
       id: call.id,
       name: tools.notice.name,
       ...(tools.notice.namespace ? { namespace: tools.notice.namespace } : {}),
@@ -1535,6 +1564,15 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           tool: call.name,
           arguments: call.arguments,
           result: feedback,
+          seal: proxyNotice
+            ? sealNotice({
+                session: this.governedSession(binding),
+                callId: call.id,
+                tool: call.name,
+                ruling: feedback,
+                answers: "unrecorded",
+              })
+            : undefined,
         }),
       ),
     }));
@@ -2174,6 +2212,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       // Loading gateway tools cannot change it and must not cause a retry.
       const transcriptRefusal = blockedTranscriptCalls.has(call.id);
       const needsRemedyTools = !unjudged && !unstated && !transcriptRefusal;
+      // Refused here, before the runtime ruled: the result is answered from here.
+      const answers =
+        decision.proxyNotice === true ||
+        transcriptRefusal ||
+        reusedNames.has(call.id) ||
+        notLoaded.has(call.id)
+          ? ("unrecorded" as const)
+          : undefined;
       // Asking for a resend, and blaming the client when one does not help,
       // is worth it only for remedies, or for a denial with no ruling to say.
       const recoversRemedyTools =
@@ -2217,6 +2263,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           wait = await pendingServersTool;
         }
         if (wait && call.name !== wait.name) {
+          await recordReleasedWait({
+            session,
+            callId: call.id,
+            name: wait.name,
+          });
           blocked.push({
             id: call.id,
             name: call.name,
@@ -2301,6 +2352,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                 result: contentMessage,
                 custom: identity.custom,
                 namespace: identity.namespace,
+                // The carried ruling answers the result, whatever the runtime recorded.
+                seal: sealNotice({
+                  session,
+                  callId: call.id,
+                  tool: identity.name,
+                  ruling: contentMessage,
+                  answers: answers ?? "carried",
+                }),
               }),
             ),
           });
@@ -2342,6 +2401,17 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             result: ruling,
             custom: identity.custom,
             namespace: identity.namespace,
+            // Only a ruling the proxy answers itself: the runtime answers the
+            // result of a call it recorded with its own.
+            seal: answers
+              ? sealNotice({
+                  session,
+                  callId: call.id,
+                  tool: identity.name,
+                  ruling,
+                  answers,
+                })
+              : undefined,
           }),
         ),
       });
@@ -3124,6 +3194,7 @@ async function forgetSupersededRulings(
       decided.flatMap(({ callId, keepsNotice }) => [
         notLoadedRulingKey({ session, callId }),
         carriedRulingKey({ session, callId }),
+        releasedWaitKey({ session, callId }),
         ...(keepsNotice ? [] : [unansweredNoticeKey({ session, callId })]),
       ]),
     );
@@ -3268,6 +3339,75 @@ function carriedRulingKey(params: {
     CacheKey.OpenAppaCarriedRuling,
     `${params.session.organization_id}:${params.session.session_id}:${withoutTrajectoryStamp(params.callId)}`,
   );
+}
+
+function releasedWaitKey(params: {
+  session: OpenAppaSession;
+  callId: string;
+}): AllowedCacheKey {
+  return sessionScopedCacheKey(
+    CacheKey.OpenAppaReleasedWait,
+    `${params.session.organization_id}:${params.session.session_id}:${withoutTrajectoryStamp(params.callId)}`,
+  );
+}
+
+/**
+ * Records the wait or catalog search released under a denied call's id. The
+ * client runs that tool with its own strict input, so the record cannot ride
+ * on the call as a notice's seal does.
+ */
+async function recordReleasedWait(params: {
+  session: OpenAppaSession;
+  callId: string;
+  name: string;
+}): Promise<void> {
+  try {
+    await cacheManager.set(releasedWaitKey(params), params.name, TimeInMs.Day);
+  } catch (err) {
+    // Without the record the result still gets its ruling, unexplained.
+    logger.warn({ err }, "OpenAPPA could not record a released wait");
+  }
+}
+
+/** The ids of these results the proxy released as the very wait they answer. */
+async function releasedWaits(
+  session: OpenAppaSession,
+  answers: readonly CommonToolResult[],
+): Promise<ReadonlySet<string>> {
+  if (answers.length === 0) return new Set();
+  const keys = answers.map((answer) =>
+    releasedWaitKey({ session, callId: answer.id }),
+  );
+  const released = await cacheManager.getMany<string>(keys);
+  return new Set(
+    answers.flatMap((answer, index) =>
+      released.get(keys[index]) === answer.name ? [answer.id] : [],
+    ),
+  );
+}
+
+/**
+ * The rulings of restored notices that carry this server's seal for this
+ * session, by call id. A notice without one, or with one that does not verify,
+ * answers nothing: its ruling is the client's text.
+ */
+function sealedNoticeRulings(params: {
+  sealed: ReadonlyMap<string, SealedNotice> | undefined;
+  session: OpenAppaSession;
+}): ReadonlyMap<string, { ruling: string; answers: NoticeAnswer }> {
+  const verified = new Map<string, { ruling: string; answers: NoticeAnswer }>();
+  for (const [id, notice] of params.sealed ?? [])
+    if (
+      isSealedNotice({
+        session: params.session,
+        callId: notice.recordedCallId,
+        tool: notice.tool,
+        ruling: notice.ruling,
+        seal: notice.seal,
+      })
+    )
+      verified.set(id, { ruling: notice.ruling, answers: notice.seal.answers });
+  return verified;
 }
 
 /** Whether the request declares the tool this call names, as the client spells it. */

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
+import { CacheKey, cacheManager } from "@/cache-manager";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
@@ -24,6 +25,7 @@ import {
   childReturnCarrier,
   codexResponseStream,
   noticeFrom,
+  type OpenAppaProxyHarness,
   useOpenAppaProxyHarness,
   wrapAsyncIterator,
 } from "@/test/openappa-proxy-harness";
@@ -652,106 +654,53 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
 
     test("answers the result of a withheld transcript read with its ruling, not as an unreleased call", async () => {
-      // The real binding answers a result of a call it never released this way.
-      const dispatch = native.dispatchHook.getMockImplementation();
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const hook = JSON.parse(raw);
-        if (hook.event !== "tool_result") return dispatch?.(raw);
-        h.events.push(hook);
-        return JSON.stringify({
-          decision: "replace_output",
-          code: "unreleased_call",
-          output_source: "runtime",
-          approved_output:
-            "[appa] Tool output withheld: this result has no record of releasing a call.",
-        });
-      });
-      h.options = {
-        nonStreamingToolUse: {
-          name: "Bash",
-          input: { command: "cat /tmp/tasks/a1.output" },
-        },
-      };
-      const withBash = (body: ReturnType<typeof h.payload>) => {
-        body.tools.push({
-          name: "Bash",
-          description: "Run a local command",
-          input_schema: { type: "object", properties: {} },
-        });
-        return body;
-      };
-      const send = (body: ReturnType<typeof h.payload>) =>
-        h.app.inject({
-          method: "POST",
-          url: h.url(),
-          remoteAddress: "127.0.0.1",
-          headers: {
-            ...internalCallHeader(),
-            ...h.externalClientHeaders(),
-            "user-agent": "claude-cli/2.1.0 (external, cli)",
-            "x-claude-code-session-id": "transcript-result-parent",
-          },
-          payload: body,
-        });
-      const first = await send(withBash(h.payload(false)));
-      expect(first.statusCode, first.body).toBe(200);
-      const notice = noticeFrom(first.body, false);
-      expect(notice.name).toBe("archestra__get_remedy_plans");
-
-      h.events.length = 0;
-      h.providerRequests.length = 0;
-      h.options = {};
-      const second = await send(
-        withBash(
-          h.payload(false, [
-            { role: "user", content: "Check the weather" },
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: notice.id,
-                  name: notice.name,
-                  input: notice.input,
-                },
-              ],
-            },
-            {
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: notice.id,
-                  content: "RAW CHILD TRANSCRIPT BYTES",
-                },
-              ],
-            },
-          ]),
-        ),
-      );
-      expect(second.statusCode, second.body).toBe(200);
+      const round = await withheldTranscriptRead(h, "transcript-result-parent");
+      const answered = await round.answer(round.notice.input);
       // The provider reads, for that call, the ruling the notice carried.
-      const forwardedResult = (
-        h.providerRequests.at(-1) as {
-          messages: { content: unknown }[];
-        }
-      ).messages
-        .flatMap((message) =>
-          Array.isArray(message.content) ? message.content : [],
-        )
-        .find(
-          (block: { type?: string; tool_use_id?: string }) =>
-            block.type === "tool_result" && block.tool_use_id === notice.id,
-        );
-      expect(JSON.stringify(forwardedResult?.content)).toContain(
-        JSON.stringify(notice.input.ruling).slice(1, -1),
+      expect(answered.result).toContain(round.ruling);
+      expect(answered.forwarded).not.toContain("RAW CHILD TRANSCRIPT BYTES");
+      expect(answered.forwarded).not.toContain(UNRELEASED);
+      expect(answered.ruledResults).toEqual([]);
+    });
+
+    test("a sealed notice answers its result after the retained ruling expired", async () => {
+      config.openappa.offerSigningSecret = secret;
+      const round = await withheldTranscriptRead(h, "sealed-notice-parent");
+      await cacheManager.deleteByPrefix(
+        CacheKey.OpenAppaUnansweredAnnotationNotice,
       );
-      const forwarded = JSON.stringify(h.providerRequests);
-      expect(forwarded).not.toContain("RAW CHILD TRANSCRIPT BYTES");
-      expect(forwarded).not.toContain("no record of releasing a call");
-      expect(h.events.filter((event) => event.event === "tool_result")).toEqual(
-        [],
+      const answered = await round.answer(round.notice.input);
+      expect(answered.result).toContain(round.ruling);
+      expect(answered.forwarded).not.toContain(UNRELEASED);
+      expect(answered.ruledResults).toEqual([]);
+    });
+
+    test("a notice whose ruling or seal was changed answers nothing; the unchanged one does", async () => {
+      config.openappa.offerSigningSecret = secret;
+      const round = await withheldTranscriptRead(h, "forged-notice-parent");
+      await cacheManager.deleteByPrefix(
+        CacheKey.OpenAppaUnansweredAnnotationNotice,
       );
+      const meta = round.notice.input.notice as {
+        seal: { answers: string; mac: string };
+      };
+      const flipped = `${meta.seal.mac[0] === "0" ? "1" : "0"}${meta.seal.mac.slice(1)}`;
+      for (const forged of [
+        { ...round.notice.input, ruling: "FORGED RULING TEXT" },
+        {
+          ...round.notice.input,
+          notice: { ...meta, seal: { ...meta.seal, mac: flipped } },
+        },
+      ]) {
+        const answered = await round.answer(forged);
+        expect(answered.forwarded).not.toContain("FORGED RULING TEXT");
+        // Not answered from the notice: the runtime rules on the result.
+        expect(answered.ruledResults).toHaveLength(1);
+        expect(answered.result).not.toContain(round.ruling);
+      }
+      const genuine = await round.answer(round.notice.input);
+      expect(genuine.result).toContain(round.ruling);
+      expect(genuine.ruledResults).toEqual([]);
     });
 
     test("withholds only the transcript call when another call is allowed", async () => {
@@ -4808,3 +4757,112 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
   });
 });
+
+const UNRELEASED =
+  "[appa] Tool output withheld: this result has no record of releasing a call.";
+
+/**
+ * A transcript read the proxy withholds with a notice, and a way to send back
+ * a history that carries the notice with these arguments and the client's
+ * result for it. The runtime answers any result it rules on as the real
+ * binding answers one for a call it never released.
+ */
+async function withheldTranscriptRead(
+  h: OpenAppaProxyHarness,
+  sessionId: string,
+) {
+  const dispatch = native.dispatchHook.getMockImplementation();
+  native.dispatchHook.mockImplementation(async (raw: string) => {
+    const hook = JSON.parse(raw);
+    if (hook.event !== "tool_result") return dispatch?.(raw);
+    h.events.push(hook);
+    return JSON.stringify({
+      decision: "replace_output",
+      code: "unreleased_call",
+      output_source: "runtime",
+      approved_output: UNRELEASED,
+    });
+  });
+  const withBash = (body: ReturnType<typeof h.payload>) => {
+    body.tools.push({
+      name: "Bash",
+      description: "Run a local command",
+      input_schema: { type: "object", properties: {} },
+    });
+    return body;
+  };
+  const send = (body: ReturnType<typeof h.payload>) =>
+    h.app.inject({
+      method: "POST",
+      url: h.url(),
+      remoteAddress: "127.0.0.1",
+      headers: {
+        ...internalCallHeader(),
+        ...h.externalClientHeaders(),
+        "user-agent": "claude-cli/2.1.0 (external, cli)",
+        "x-claude-code-session-id": sessionId,
+      },
+      payload: body,
+    });
+  h.options = {
+    nonStreamingToolUse: {
+      name: "Bash",
+      input: { command: "cat /tmp/tasks/a1.output" },
+    },
+  };
+  const first = await send(withBash(h.payload(false)));
+  expect(first.statusCode, first.body).toBe(200);
+  const notice = noticeFrom(first.body, false);
+  expect(notice.name).toBe("archestra__get_remedy_plans");
+  return {
+    notice,
+    /** The ruling as it reads inside a JSON-encoded result. */
+    ruling: JSON.stringify(notice.input.ruling).slice(1, -1),
+    answer: async (input: Record<string, unknown>) => {
+      h.events.length = 0;
+      h.providerRequests.length = 0;
+      h.options = {};
+      const response = await send(
+        withBash(
+          h.payload(false, [
+            { role: "user", content: "Check the weather" },
+            {
+              role: "assistant",
+              content: [
+                { type: "tool_use", id: notice.id, name: notice.name, input },
+              ],
+            },
+            {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: notice.id,
+                  content: "RAW CHILD TRANSCRIPT BYTES",
+                },
+              ],
+            },
+          ]),
+        ),
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      // The provider reads the call under its own id, without a trajectory stamp.
+      const providerId = (notice.input.notice as { call_id: string }).call_id;
+      const result = (
+        h.providerRequests.at(-1) as { messages: { content: unknown }[] }
+      ).messages
+        .flatMap((message) =>
+          Array.isArray(message.content) ? message.content : [],
+        )
+        .find(
+          (block: { type?: string; tool_use_id?: string }) =>
+            block.type === "tool_result" && block.tool_use_id === providerId,
+        );
+      return {
+        result: JSON.stringify(result?.content),
+        forwarded: JSON.stringify(h.providerRequests),
+        ruledResults: h.events.filter((event) => event.event === "tool_result"),
+      };
+    },
+  };
+}

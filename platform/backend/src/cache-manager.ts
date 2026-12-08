@@ -117,6 +117,8 @@ export const CacheKey = {
   OpenAppaNotLoadedRuling: "openappa-not-loaded-ruling",
   /** Ruling an undeclared notice call carried, as the client can act on it, answered on that call's result */
   OpenAppaCarriedRuling: "openappa-carried-ruling",
+  /** Wait or catalog search the proxy released in place of a denied call, by that call's id */
+  OpenAppaReleasedWait: "openappa-released-wait",
   /** Notice for a call whose annotator gave no answer, answered on that call's result */
   OpenAppaUnansweredAnnotationNotice: "openappa-unanswered-annotation-notice",
   /** Host clarification appended to a runtime-confirmed denied call's result. */

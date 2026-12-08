@@ -50,6 +50,7 @@ import {
   restoreAppaRemedyExecutions,
   restoreTrajectoryStamps,
   restoreTrajectoryStampsInText,
+  type SealedNotice,
   stripAppaTools,
   stripChildTrajectoryReceiptsFromRequest,
   stripDeclaredParameters,
@@ -101,6 +102,8 @@ export type AppaPreparedRequest = {
   turnEndOperationId?: string;
   /** Original call IDs whose results are restored rulings, not executions. */
   restoredNoticeCallIds?: ReadonlySet<string>;
+  /** Restored notices that carry a seal, by call id; checked where the session is known. */
+  sealedNotices?: ReadonlyMap<string, SealedNotice>;
   /**
    * Present on wire families where the proxy reads and removes delegation markers.
    * Only these families allow attaching delegation markers to spawn calls.
@@ -245,6 +248,7 @@ export function prepareAppaRequest(params: {
         : {};
   let historicalControlToolName: string | undefined;
   let restoredNoticeCallIds: ReadonlySet<string> | undefined;
+  let sealedNotices: ReadonlyMap<string, SealedNotice> | undefined;
   let delegation: AppaPreparedRequest["delegation"];
   let childTrajectoryReceipts: AppaChildTrajectoryReceipt[] | undefined;
   const session = params.session ?? {
@@ -263,6 +267,7 @@ export function prepareAppaRequest(params: {
     historicalControlToolName = restored.historicalControlToolName;
     if (restored.noticeCallIds.size > 0)
       restoredNoticeCallIds = restored.noticeCallIds;
+    if (restored.sealedNotices.size > 0) sealedNotices = restored.sealedNotices;
   }
   if (family) {
     // Read before the strip: every request of a child carries its opening
@@ -301,6 +306,7 @@ export function prepareAppaRequest(params: {
     declaredTools,
     ...turnBoundaries(),
     ...(restoredNoticeCallIds ? { restoredNoticeCallIds } : {}),
+    ...(sealedNotices ? { sealedNotices } : {}),
     ...(delegation ? { delegation } : {}),
     ...(params.childReturns ? { childReturns: params.childReturns } : {}),
     ...(params.releasedSpawnCalls
@@ -542,6 +548,7 @@ export function prepareAppaRequest(params: {
     ...(defersTools ? { defersTools: true as const } : {}),
     ...turnBoundaries(),
     ...(restoredNoticeCallIds ? { restoredNoticeCallIds } : {}),
+    ...(sealedNotices ? { sealedNotices } : {}),
     ...(delegation ? { delegation } : {}),
     ...(params.childReturns ? { childReturns: params.childReturns } : {}),
     ...(params.releasedSpawnCalls
@@ -707,6 +714,7 @@ function restoreHistory(params: {
 }): {
   historicalControlToolName?: string;
   noticeCallIds: ReadonlySet<string>;
+  sealedNotices: ReadonlyMap<string, SealedNotice>;
   changed: number;
 } {
   const historicalControlToolName = restoreAppaRemedyExecutions({
@@ -717,7 +725,11 @@ function restoreHistory(params: {
     allowHistoricalControl: params.declaredCount === 0,
     isControlTool: params.ours.control,
   });
-  const { callIds: noticeCallIds, memoryTexts } = restoreAppaNotices({
+  const {
+    callIds: noticeCallIds,
+    sealed: sealedNotices,
+    memoryTexts,
+  } = restoreAppaNotices({
     family: params.family,
     body: params.body,
     isNoticeTool: params.ours.notice,
@@ -734,6 +746,7 @@ function restoreHistory(params: {
   return {
     ...(historicalControlToolName ? { historicalControlToolName } : {}),
     noticeCallIds,
+    sealedNotices,
     changed:
       (historicalControlToolName ? 1 : 0) +
       noticeCallIds.size +

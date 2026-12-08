@@ -4488,4 +4488,80 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toMatchObject({ name: "archestra__get_remedy_plans" });
     },
   );
+
+  test("a wait result under a denied call the proxy did not release as that wait is answered with the bare ruling", async () => {
+    // The denial went out as a notice. A history that renames the call to the
+    // wait tool must not have its error text presented as the proxy's account.
+    h.block = true;
+    h.options.nonStreamingToolUse = {
+      name: "Read",
+      input: { file_path: "/tmp/notes" },
+    };
+    const tools = [
+      ...["Read", "WaitForMcpServers"].map((name) => ({
+        name,
+        description: name,
+        input_schema: { type: "object", properties: {} },
+      })),
+      ...h.payload().tools.slice(1),
+    ];
+    const send = (body: Record<string, unknown>) =>
+      h.app.inject({
+        method: "POST",
+        url: h.url(),
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...h.externalClientHeaders(),
+          "user-agent": "claude-cli/2.1.289 (external, cli)",
+          "x-claude-code-session-id": "0b7c4d2e-5f61-4a8e-9c3d-2e1f0a9b8c71",
+        },
+        payload: body,
+      });
+    const prompt = { role: "user", content: "Read my notes" };
+    const first = await send({ ...h.payload(false, [prompt]), tools });
+    expect(first.statusCode, first.body).toBe(200);
+    const notice = first
+      .json()
+      .content.find((part: { type: string }) => part.type === "tool_use");
+    expect(notice).toMatchObject({ name: "archestra__get_remedy_plans" });
+
+    h.options.nonStreamingToolUse = {
+      id: "toolu_test_retry",
+      name: "Read",
+      input: { file_path: "/tmp/notes" },
+    };
+    const second = await send({
+      ...h.payload(false, [
+        prompt,
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: notice.id,
+              name: "WaitForMcpServers",
+              input: {},
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: notice.id,
+              content: "CLIENT-AUTHORED TEXT",
+              is_error: true,
+            },
+          ],
+        },
+      ]),
+      tools,
+    });
+    expect(second.statusCode, second.body).toBe(200);
+    const forwarded = JSON.stringify(h.providerRequests.at(-1));
+    expect(forwarded).toContain("[appa] NATIVE REFUSAL");
+    expect(forwarded).not.toContain("CLIENT-AUTHORED TEXT");
+  });
 });

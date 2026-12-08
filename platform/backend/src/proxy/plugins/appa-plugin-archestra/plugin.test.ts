@@ -8413,6 +8413,7 @@ describe("rendering runtime text for this client", () => {
       });
       expect(carriedNotice(outcome, "denied")).toEqual({
         id: "denied",
+        recordedCallId: "denied",
         tool: "Bash",
         original: {
           kind: "function",
@@ -8420,6 +8421,11 @@ describe("rendering runtime text for this client", () => {
           rawArguments: '{"command":"ls"}',
         },
         result: refused.refusal.contentMessage,
+        // The runtime recorded the denial; the carried ruling replaces its own.
+        seal: {
+          answers: "carried",
+          mac: expect.stringMatching(/^[0-9a-f]{64}$/),
+        },
       });
       expect(cancelCalls).not.toHaveBeenCalled();
     });

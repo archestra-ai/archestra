@@ -759,6 +759,7 @@ mod runtime_child_tests {
                 RemedyArguments {
                     label: Some(LabelSpelling::default()),
                     return_schema: None,
+                    no_return: false,
                 },
             )
             .await;

@@ -185,7 +185,7 @@ pub(crate) struct Input {
 
 /// The return a spawn declares for its subagent: the lowest label the parent accepts from
 /// it, in the policy's `delta` spelling, and for an attested return the schema it matches;
-/// or a return the parent decides on once the subagent has stopped.
+/// no return at all; or a return the parent decides on once the subagent has stopped.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "DeclaredReturnRecord", into = "DeclaredReturnRecord")]
 pub(crate) enum DeclaredReturn {
@@ -193,6 +193,7 @@ pub(crate) enum DeclaredReturn {
         label: LabelSpelling,
         return_schema: Option<Map<String, Value>>,
     },
+    NoReturn,
     Deferred,
 }
 
@@ -203,6 +204,8 @@ struct DeclaredReturnRecord {
     label: Option<LabelSpelling>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     return_schema: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_return: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deferred: bool,
 }
@@ -215,21 +218,32 @@ impl TryFrom<DeclaredReturnRecord> for DeclaredReturn {
             DeclaredReturnRecord {
                 label: None,
                 return_schema: None,
+                no_return: false,
                 deferred: true,
             } => Ok(DeclaredReturn::Deferred),
             DeclaredReturnRecord { deferred: true, .. } => {
-                Err("a deferred return takes no `label` and no `return_schema`")
+                Err("a deferred return takes no `label`, `return_schema`, or `no_return`")
             }
+            DeclaredReturnRecord {
+                label: None,
+                return_schema: None,
+                no_return: true,
+                deferred: false,
+            } => Ok(DeclaredReturn::NoReturn),
+            DeclaredReturnRecord {
+                no_return: true, ..
+            } => Err("a no-return declaration takes no `label` and no `return_schema`"),
             DeclaredReturnRecord {
                 label: Some(label),
                 return_schema,
+                no_return: false,
                 deferred: false,
             } => Ok(DeclaredReturn::Floor {
                 label,
                 return_schema,
             }),
             DeclaredReturnRecord { label: None, .. } => {
-                Err("a declared return names its `label` or is `deferred`")
+                Err("a declared return names its `label`, is `no_return`, or is `deferred`")
             }
         }
     }
@@ -244,11 +258,19 @@ impl From<DeclaredReturn> for DeclaredReturnRecord {
             } => DeclaredReturnRecord {
                 label: Some(label),
                 return_schema,
+                no_return: false,
+                deferred: false,
+            },
+            DeclaredReturn::NoReturn => DeclaredReturnRecord {
+                label: None,
+                return_schema: None,
+                no_return: true,
                 deferred: false,
             },
             DeclaredReturn::Deferred => DeclaredReturnRecord {
                 label: None,
                 return_schema: None,
+                no_return: false,
                 deferred: true,
             },
         }
@@ -264,6 +286,12 @@ impl From<DeclaredReturn> for appa_runtime_api::DeclaredReturn {
             } => Self::Arguments(DeclaredArguments {
                 label: Some(label),
                 return_schema: return_schema.map(Value::Object),
+                no_return: false,
+            }),
+            DeclaredReturn::NoReturn => Self::Arguments(DeclaredArguments {
+                label: None,
+                return_schema: None,
+                no_return: true,
             }),
             DeclaredReturn::Deferred => Self::Deferred,
         }
@@ -655,7 +683,8 @@ mod tests {
         let spoken = json!({ "label": {} });
         let attested = json!({ "label": {}, "return_schema": { "type": "object" } });
         let deferred = json!({ "deferred": true });
-        for declares in [&spoken, &attested, &deferred] {
+        let void = json!({ "no_return": true });
+        for declares in [&spoken, &attested, &deferred, &void] {
             assert!(validate(&tool_call_input(true, declares.clone()).unwrap()).is_ok());
             let plain = tool_call_input(false, declares.clone()).unwrap();
             assert_eq!(
@@ -685,6 +714,10 @@ mod tests {
             json!({ "deferred": false }),
             json!({ "deferred": true, "label": {} }),
             json!({ "deferred": true, "return_schema": { "type": "object" } }),
+            json!({ "deferred": true, "no_return": true }),
+            json!({ "no_return": false }),
+            json!({ "no_return": true, "label": {} }),
+            json!({ "no_return": true, "return_schema": { "type": "object" } }),
         ] {
             assert!(tool_call_input(true, malformed).is_err());
         }
@@ -704,6 +737,21 @@ mod tests {
                         audience: None,
                     }),
                     return_schema: Some(json!({ "type": "object" })),
+                    no_return: false,
+                }
+            ))
+        );
+        let void = tool_call_input(true, json!({ "no_return": true }))
+            .unwrap()
+            .declares
+            .map(appa_runtime_api::DeclaredReturn::from);
+        assert_eq!(
+            void,
+            Some(appa_runtime_api::DeclaredReturn::Arguments(
+                appa_runtime_api::DeclaredArguments {
+                    label: None,
+                    return_schema: None,
+                    no_return: true,
                 }
             ))
         );

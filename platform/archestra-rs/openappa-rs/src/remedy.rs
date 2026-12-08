@@ -493,7 +493,7 @@ pub(crate) fn render_remedy_outcome(
 ) -> napi::Result<Value> {
     let owner = Some(act.owner);
     let (output_source, reason, is_error, text) = match outcome {
-        RemedyOutcome::Authorized { call } => (
+        RemedyOutcome::Authorized { call, .. } => (
             OutputSource::Runtime,
             None,
             false,
@@ -1297,7 +1297,10 @@ mod typed_tests {
         };
 
         let result = render_remedy_outcome(
-            RemedyOutcome::Authorized { call },
+            RemedyOutcome::Authorized {
+                call,
+                rewritten: true,
+            },
             &RemedyAct {
                 owner: &owner,
                 offer_id: "offer-1",

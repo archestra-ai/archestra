@@ -732,6 +732,7 @@ mod tests {
                 appa_runtime_api::DeclaredArguments {
                     label: Some(appa_runtime_api::LabelSpelling::default()),
                     return_schema: Some(serde_json::json!({"type": "object"})),
+                    no_return: false,
                 }
             ))
         );

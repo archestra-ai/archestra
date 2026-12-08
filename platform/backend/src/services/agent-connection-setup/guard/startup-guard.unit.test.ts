@@ -951,11 +951,7 @@ describe("renderStartupGuardScript", () => {
   // then starts the client still connected.
   test.each([
     ["read during the retries", "RETRY_TOTAL_SECONDS=2", "\r"],
-    [
-      "still queued when the panel appears",
-      "RETRY_TOTAL_SECONDS=0",
-      "fix\r\r\r",
-    ],
+    ["still queued when the panel appears", "RETRY_TOTAL_SECONDS=0", "\r\r\r"],
   ])(
     "interactive outage, Enter typed before the panel is on screen (%s) disconnects nothing; Space keeps the connection",
     async (_how, budget, keys) => {
@@ -1351,6 +1347,36 @@ describe("renderStartupGuardScript", () => {
           [CONFIRM_TITLE, "\x1b"],
           ["cannot answer until", "\r"],
         ],
+      });
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(existsSync(guardHome.guardFile)).toBe(false);
+    });
+
+    // An arrow key sends Esc and more bytes in one go (Left is Esc [ D). Its
+    // last byte must not read as [D], and its Esc must not read as Back: the
+    // PowerShell check sees one key and ignores it, and so does bash.
+    test("an arrow key during the retries opens nothing; the panel then comes up", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: outageScript("RETRY_TOTAL_SECONDS=15"),
+        curlExitCode: 7,
+        keys: "",
+        steps: [
+          [KEY_COLUMN_LINE, "\x1b[D"],
+          ["cannot answer until", " "],
+        ],
+      });
+      expect(output).not.toContain(CONFIRM_TITLE);
+      await expectStillConnected(guardHome);
+    });
+
+    test("an arrow key at the confirmation is not Esc: Enter after it still disconnects", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        keys: "d",
+        steps: [[CONFIRM_TITLE, "\x1b[A\r"]],
       });
       expect(output).toContain(
         "Claude Code is fully disconnected from Archestra",

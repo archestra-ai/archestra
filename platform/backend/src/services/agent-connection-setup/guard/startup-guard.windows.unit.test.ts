@@ -374,8 +374,11 @@ describe("renderStartupGuardPowerShell (Claude Code)", () => {
     expect(script).toContain(
       "'archestra: failed to connect to ' + $r.FailName",
     );
-    // every interactive path funnels through Exit-ArchGuard (dwell + restore)
-    expect(script.trimEnd().endsWith("Exit-ArchGuard\nreturn")).toBe(true);
+    // every interactive path funnels through Exit-ArchGuard (dwell + restore),
+    // and a finally gives the terminal back when Ctrl-C stops the run
+    expect(script.trimEnd()).toMatch(
+      /\nExit-ArchGuard\n\} finally \{\n.*Exit-ArchGuard \}\n\}\nreturn$/,
+    );
     expect(script).not.toContain("exit 0");
   });
 

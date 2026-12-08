@@ -1194,6 +1194,32 @@ drop_typed_ahead() {
   stty "$drop_tty" </dev/tty 2>/dev/null || true
   return 0
 }
+# An arrow or function key sends Esc and more bytes in one go (Esc [ D for
+# Left); a lone Esc is just Esc. Call it after reading an Esc: it takes the
+# rest of that one key, up to its final letter or ~, without waiting, and
+# leaves any key typed after it. 0 = a key sequence (now consumed), 1 = a lone
+# Esc. Without it, the D of a Left arrow would read as [D].
+escape_sequence_read() {
+  esc_tty=$(stty -g </dev/tty 2>/dev/null) || return 1
+  stty -icanon min 0 time 0 </dev/tty 2>/dev/null || return 1
+  esc_seq=1
+  esc_byte=$(dd bs=1 count=1 </dev/tty 2>/dev/null)
+  case "$esc_byte" in
+    '') esc_seq=0 ;;
+    '['|O)
+      esc_i=0
+      while [ "$esc_i" -lt 8 ]; do
+        esc_byte=$(dd bs=1 count=1 </dev/tty 2>/dev/null)
+        case "$esc_byte" in
+          ''|[[:alpha:]]|'~') break ;;
+        esac
+        esc_i=$((esc_i + 1))
+      done
+      ;;
+  esac
+  stty "$esc_tty" </dev/tty 2>/dev/null || true
+  [ "$esc_seq" = "1" ]
+}
 outage_panel_line() { # $1 text, already colored
   OUTAGE_PANEL_LINES=$((OUTAGE_PANEL_LINES + 1))
   printf '\\033[s\\033[%dB\\r\\033[2K%s\\033[u' "$((OUTAGE_PANEL_DIST + OUTAGE_PANEL_LINES))" "$1"
@@ -1314,7 +1340,9 @@ confirm_disconnect() {
     key='?'
     IFS= read -rs -n 1 key </dev/tty 2>/dev/null || { clear_outage_panel; return 0; }
     case "$key" in
-      ''|"$ARCH_ESC") break ;;
+      '') break ;;
+      # an arrow key is ignored here, as any other key; only a lone Esc goes back
+      "$ARCH_ESC") escape_sequence_read || break ;;
     esac
   done
   clear_outage_panel
@@ -1322,7 +1350,7 @@ confirm_disconnect() {
     disconnect_client "$((ACTIVE_TOTAL - $1))"
     return 0
   fi
-  # an arrow key sends Esc and more: none of it is for the screen above
+  # nothing typed here is for the screen Esc goes back to
   drop_typed_ahead
   CONFIRM_RESULT=back
   return 0
@@ -1349,6 +1377,8 @@ prompt_outage() {
   # must not look like one.
   key='?'
   IFS= read -rs -n 1 key </dev/tty 2>/dev/null || key='?'
+  # the rest of an arrow key is not for the client
+  [ "$key" = "$ARCH_ESC" ] && escape_sequence_read
   clear_outage_panel
   # the cursor sits under the rows; the one line takes their place
   [ -z "$key" ] && disconnect_client "$OUTAGE_ROWS"
@@ -1407,6 +1437,8 @@ wait_for_health() {
         # each key counts only while the line that offers it is on screen
         d|D) [ "$OUTAGE_PANEL_SHOWN" = "0" ] && { DISCONNECT_ASKED=1; break; } ;;
         '') [ "$OUTAGE_PANEL_SHOWN" = "1" ] && { OUTAGE_DISCONNECT_ASKED=1; break; } ;;
+        # an arrow key counts as nothing: its last byte must not read as a key
+        "$ARCH_ESC") escape_sequence_read || true ;;
       esac
     fi
     now=$(date +%s)

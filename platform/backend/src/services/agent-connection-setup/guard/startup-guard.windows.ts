@@ -1107,10 +1107,12 @@ function Wait-ArchHealth {
 # way claude itself does. Keep unreachable-instance diagnostics after restoring
 # the normal screen, alongside any later client connection error.
 $Script:AltScreen = $UseVt
+# True while the alternate screen is up, with line wrapping off.
+$Script:ScreenUp = $false
 $Script:Dwell = $false
 function Exit-ArchGuard {
   if ($Script:Dwell) { Start-Sleep -Milliseconds 1200 }
-  if ($Script:AltScreen) { Write-Host -NoNewline ("$Esc[?7h$Esc[?1049l") }
+  if ($Script:ScreenUp) { Write-Host -NoNewline ("$Esc[?7h$Esc[?1049l"); $Script:ScreenUp = $false }
   Write-ArchUnreachableWarning
 }
 # Line wrapping is off while the alternate screen is up. Rows are redrawn in
@@ -1118,7 +1120,7 @@ function Exit-ArchGuard {
 # wrapped row: one character too many and every redraw left the old text
 # behind and scrolled the block. Unwrapped, a long row is cut at the edge.
 function Show-ArchGuardScreen {
-if ($Script:AltScreen) { Write-Host -NoNewline ("$Esc[?1049h$Esc[?7l$Esc[H$Esc[2J") }
+if ($Script:AltScreen) { Write-Host -NoNewline ("$Esc[?1049h$Esc[?7l$Esc[H$Esc[2J"); $Script:ScreenUp = $true }
 else { try { Clear-Host } catch { } }
 ${guardHeader(ctx)}
 # Every row is on screen from the start: probed rows keep their glyph, the
@@ -1134,6 +1136,10 @@ if ($UseVt) {
   Write-Host -NoNewline ("$Esc[" + $ActiveRemotes.Count + 'A')
 }
 }
+# Ctrl-C stops the script between any two lines: the finally at the end gives
+# the terminal back (line wrapping and the normal screen), as bash's EXIT trap
+# does. On every other path Exit-ArchGuard has done it already.
+try {
 Show-ArchGuardScreen
 if ($HealthUrl) {
   Show-ArchSpinStart $ActiveRemotes[0].Label ''
@@ -1218,6 +1224,9 @@ if ($DownRemotes.Count -gt 0) {
 }
 Show-ArchVersionUpdate
 Exit-ArchGuard
+} finally {
+  if ($Script:ScreenUp) { $Script:Dwell = $false; Exit-ArchGuard }
+}
 return
 `;
 }

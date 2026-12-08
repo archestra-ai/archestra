@@ -1440,6 +1440,13 @@ export async function evaluateToolCalls(
       namespace?: string;
       arguments: string | object;
     }) => SpawnReturnDeclaration | undefined;
+    /** How a spawn's child names it; unnamed when absent. */
+    spawnNaming?: (call: {
+      id: string;
+      name: string;
+      namespace?: string;
+      arguments: string | object;
+    }) => SpawnNaming;
   },
   policy: SharedPolicy = sharedPolicy(session.organization_id),
 ): Promise<AppaCallDecision[]> {
@@ -1591,6 +1598,9 @@ export async function evaluateToolCalls(
           ? { child_native_id: options.lineage.childNativeId }
           : {}),
         ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
+        ...(spawn && options.spawnNaming?.(call) === "named"
+          ? { spawn_naming: "named" }
+          : {}),
       };
       let decision: Awaited<ReturnType<typeof dispatchCall>>;
       try {
@@ -2099,6 +2109,14 @@ function unjudgedAction(
   });
   return action.kind === "refuse_unjudged" ? action : undefined;
 }
+
+/**
+ * How a spawn's child names the spawn when it starts. `named`: the child
+ * presents a marker minted for the spawn's call id, so it binds to that
+ * spawn's fork, and several such spawns can wait for their children at once.
+ * `unnamed`: the child binds as the family's one spawn in flight.
+ */
+export type SpawnNaming = "named" | "unnamed";
 
 /** How a spawn's child may return, when the platform declares it. */
 export type SpawnReturnDeclaration =

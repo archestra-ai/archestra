@@ -137,6 +137,7 @@ import {
   SpawnReturnNotReported,
   SUBAGENT_TOOL,
   sendPeerMessage,
+  type SpawnNaming,
   sharedPolicy,
   startRuntimeChild,
   UNDELIVERABLE_RETURN_CONTRACT,
@@ -1749,7 +1750,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       calls: calls.filter((call) => !blockedTranscriptCalls.has(call.id)),
       resolution: this.resolution(binding),
     });
+    // Minted before the runtime rules, which reads from it how each spawn's
+    // child names it.
+    const mint = this.delegationMinter(binding, context, session);
+    const spawnNamings = new Map(
+      calls.map((call) => [
+        call.id,
+        spawnNamingOf({
+          call,
+          adapter: binding.adapter,
+          mint,
+          runtimeCall: runtimeCalls.has(call.id),
+        }),
+      ]),
+    );
     const evaluateOptions = {
+      spawnNaming: (call: { id: string }) =>
+        spawnNamings.get(call.id) ?? "unnamed",
       spawnCallIds: new Set(
         [...runtimeCalls].filter(([, call]) => call.spawn).map(([id]) => id),
       ),
@@ -1956,11 +1973,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const rewritten: { id: string; name: string }[] = [];
     const annotated: LlmProxyToolCallAnnotation[] = [];
     const runtimeProofs: LlmProxyRuntimeToolProof[] = [];
-    const mint = this.delegationMinter(
-      binding,
-      { ...context, toolCalls: calls },
-      session,
-    );
     const released: ToolCall[] = [];
     for (const call of calls) {
       if (handbackIds.has(call.id)) {
@@ -2055,9 +2067,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             : undefined;
         const resumeArgs = argumentRecordOf(routedCall.arguments);
         if (
-          binding.adapter?.id === "grok-build" &&
-          routedCall.name === "spawn_subagent" &&
-          resumeArgs?.resume_from
+          binding.adapter &&
+          isGrokResume(binding.adapter, routedCall) &&
+          resumeArgs
         ) {
           try {
             if (
@@ -6150,29 +6162,27 @@ function withDelegationMarker(params: {
   mint: (prompt: string, callId: string) => string | undefined;
 }): { call: ToolCall; annotation: LlmProxyToolCallAnnotation } | undefined {
   const { call } = params;
-  if (!params.adapter.isSpawnTool(call.name, call.namespace, call.arguments))
-    return undefined;
-  const args = argumentRecordOf(call.arguments);
-  const spawn = args && params.adapter.spawnPromptField(call.name, args);
-  if (!args || !spawn) return undefined;
-  const value = args[spawn.field];
+  const prompt = markablePrompt(params.adapter, call);
+  if (!prompt) return undefined;
   let appended: string | Record<string, unknown>;
   let next: unknown;
-  if (spawn.kind === "text") {
-    if (typeof value !== "string" || value.trim().length === 0)
-      return undefined;
-    const marker = params.mint(value, call.id);
-    if (!marker) return undefined;
-    appended = `\n\n${marker}`;
-    next = value + appended;
-  } else {
-    if (!Array.isArray(value) || value.length === 0) return undefined;
-    const marker = params.mint("", call.id);
-    if (!marker) return undefined;
-    appended = { type: "text", text: marker };
-    next = [...value, appended];
+  switch (prompt.kind) {
+    case "text": {
+      const marker = params.mint(prompt.value, call.id);
+      if (!marker) return undefined;
+      appended = `\n\n${marker}`;
+      next = prompt.value + appended;
+      break;
+    }
+    case "items": {
+      const marker = params.mint("", call.id);
+      if (!marker) return undefined;
+      appended = { type: "text", text: marker };
+      next = [...prompt.value, appended];
+      break;
+    }
   }
-  const nextArgs = { ...args, [spawn.field]: next };
+  const nextArgs = { ...prompt.args, [prompt.field]: next };
   return {
     call: {
       ...call,
@@ -6184,10 +6194,68 @@ function withDelegationMarker(params: {
     annotation: {
       id: call.id,
       name: call.name,
-      field: spawn.field,
+      field: prompt.field,
       appended,
     },
   };
+}
+
+/** The prompt of a spawn call that a delegation marker can close, if any. */
+function markablePrompt(
+  adapter: AppaClientAdapter,
+  call: ToolCall,
+):
+  | ({ args: Record<string, unknown>; field: string } & (
+      | { kind: "text"; value: string }
+      | { kind: "items"; value: unknown[] }
+    ))
+  | undefined {
+  if (!adapter.isSpawnTool(call.name, call.namespace, call.arguments))
+    return undefined;
+  const args = argumentRecordOf(call.arguments);
+  const spawn = args && adapter.spawnPromptField(call.name, args);
+  if (!args || !spawn) return undefined;
+  const value = args[spawn.field];
+  switch (spawn.kind) {
+    case "text":
+      return typeof value === "string" && value.trim().length > 0
+        ? { args, field: spawn.field, kind: "text", value }
+        : undefined;
+    default:
+      return Array.isArray(value) && value.length > 0
+        ? { args, field: spawn.field, kind: "items", value }
+        : undefined;
+  }
+}
+
+/**
+ * How a spawn's child names it. Named only when the call will carry a marker
+ * minted for this call's id: the child presents that id, so it binds to this
+ * spawn's fork, and the spawn need not wait for other spawns' children. A
+ * runtime call or a Grok resume carries no such marker.
+ */
+function spawnNamingOf(params: {
+  call: ToolCall;
+  adapter: AppaClientAdapter | undefined;
+  mint: ((prompt: string, callId: string) => string | undefined) | undefined;
+  runtimeCall: boolean;
+}): SpawnNaming {
+  return params.mint &&
+    params.adapter &&
+    !params.runtimeCall &&
+    !isGrokResume(params.adapter, params.call) &&
+    markablePrompt(params.adapter, params.call)
+    ? "named"
+    : "unnamed";
+}
+
+/** A Grok `spawn_subagent` that resumes an earlier child under its marker. */
+function isGrokResume(adapter: AppaClientAdapter, call: ToolCall): boolean {
+  return (
+    adapter.id === "grok-build" &&
+    call.name === "spawn_subagent" &&
+    Boolean(argumentRecordOf(call.arguments)?.resume_from)
+  );
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   EnvironmentModel,
   InternalMcpCatalogModel,
   McpServerModel,
+  PlaywrightRuntimeModel,
 } from "@/models";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import {
@@ -22,6 +23,7 @@ import {
   constructResponseSchema,
   DeleteObjectResponseSchema,
   EnvironmentListSchema,
+  EnvironmentPlaywrightBrowserSchema,
   EnvironmentResourceDefaultsSchema,
   type NetworkPolicy,
   ReadEnvironmentSchema,
@@ -73,6 +75,28 @@ const environmentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }),
       );
     },
+  );
+
+  fastify.get(
+    "/api/environments/playwright-browsers",
+    {
+      schema: {
+        operationId: RouteId.ListEnvironmentPlaywrightBrowsers,
+        // Read by the Playwright page in the registry; not in the API
+        // reference.
+        hide: true,
+        description:
+          "List the built-in Playwright browser of each environment, Default included.",
+        tags: ["Organization"],
+        response: constructResponseSchema(
+          z.array(EnvironmentPlaywrightBrowserSchema),
+        ),
+      },
+    },
+    async ({ organizationId }, reply) =>
+      reply.send(
+        await PlaywrightRuntimeModel.listByEnvironment(organizationId),
+      ),
   );
 
   fastify.get(

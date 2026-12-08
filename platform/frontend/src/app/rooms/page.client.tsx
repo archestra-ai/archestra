@@ -19,7 +19,6 @@ import {
   RoomHowItWorksDialog,
   RoomHowToConnectDialog,
 } from "./_parts/room-help-dialogs";
-import { RoomRail } from "./_parts/room-rail";
 import { useRooms, useRoomsWaiting } from "./_parts/rooms.query";
 
 export default function RoomsPage() {
@@ -61,7 +60,9 @@ export default function RoomsPage() {
       title="Rooms"
       description={`Feeds of messages and files that the coding sessions of several people share. ${appName} keeps the rooms and their messages; the conversation itself is read and written here, and in the sessions.`}
       backLink={
-        room ? <PageBackLink href="/rooms">Back to rooms</PageBackLink> : null
+        // The "?" keeps the link from restoring the address of the room the
+        // person is leaving, which this page was last visited with.
+        room ? <PageBackLink href="/rooms?">Back to rooms</PageBackLink> : null
       }
       actionButton={rooms.data?.length && !room ? newRoom : null}
       fillContent={room !== undefined}
@@ -79,13 +80,7 @@ export default function RoomsPage() {
         // holds: its content is laid out over it, so a long feed scrolls
         // inside and does not make the page taller.
         <div className="relative min-h-[32rem] flex-1">
-          <div className="absolute inset-0 flex flex-col overflow-hidden rounded-lg border bg-card md:flex-row">
-            <RoomRail
-              rooms={rooms.data ?? []}
-              view={room.id}
-              onSelect={open}
-              onCreate={() => setCreateOpen(true)}
-            />
+          <div className="absolute inset-0 flex flex-col overflow-hidden rounded-lg border bg-card">
             <RoomFeed
               key={`${room.id}-${seq || ""}`}
               room={room}

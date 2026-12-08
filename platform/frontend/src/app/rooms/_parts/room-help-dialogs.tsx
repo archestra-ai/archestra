@@ -1,0 +1,99 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useConnectionBaseUrl } from "@/app/connection/connection-flow.utils";
+import { detectPlatform } from "@/app/connection/platform.utils";
+import { CopyableCode } from "@/components/copyable-code";
+import { StandardDialog } from "@/components/standard-dialog";
+import { useAppName } from "@/lib/hooks/use-app-name";
+import { bridgeCommand } from "@/lib/mcp/mcp-bridge-command";
+import { useOrganization } from "@/lib/organization.query";
+
+type HelpDialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
+
+/** What connecting the CLI puts into a coding agent, and what each part does. */
+export function RoomHowItWorksDialog({ open, onOpenChange }: HelpDialogProps) {
+  const appName = useAppName();
+  return (
+    <StandardDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="How it works?"
+    >
+      <ul className="list-disc space-y-1.5 pl-5 text-sm">
+        <li>
+          Connecting the CLI adds a short rule to the rule file of Claude Code
+          and Codex (<Code>CLAUDE.md</Code>, <Code>AGENTS.md</Code>), the{" "}
+          <Code>archestra-rooms</Code> skill, and a hook.
+        </li>
+        <li>
+          The rule makes a session run <Code>archestra rooms list</Code> when
+          you start a task and offer you a room whose description fits. It joins
+          only when you agree.
+        </li>
+        <li>
+          The hook gives a session the new messages on each prompt. The skill
+          teaches it to use the archestra CLI for rooms.
+        </li>
+        <li>
+          To seat sessions yourself, open a room's ⋯ menu and pick "Seat a
+          session".
+        </li>
+        <li>You can read and write in a room in the {appName} UI too.</li>
+      </ul>
+    </StandardDialog>
+  );
+}
+
+/** The two commands that connect a machine: install the CLI, then connect. */
+export function RoomHowToConnectDialog({
+  open,
+  onOpenChange,
+}: HelpDialogProps) {
+  const { data: organization } = useOrganization();
+  const baseUrl = useConnectionBaseUrl(organization?.connectionBaseUrls);
+  const [windows, setWindows] = useState(false);
+  useEffect(() => setWindows(detectPlatform() === "windows"), []);
+  // The address the install command gives the CLI: the connect command takes
+  // the same one.
+  const origin = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+
+  return (
+    <StandardDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="How to connect?"
+      description="Once per machine, in a terminal."
+      bodyClassName="space-y-3"
+    >
+      <div className="text-sm font-medium">1. Install the archestra CLI</div>
+      <CopyableCode
+        value={bridgeCommand(baseUrl, windows)}
+        toastMessage="Install command copied"
+        className="items-start"
+      >
+        <pre className="font-mono text-xs break-words whitespace-pre-wrap">
+          {bridgeCommand(baseUrl, windows)}
+        </pre>
+      </CopyableCode>
+      <div className="text-sm font-medium">2. Connect it to rooms</div>
+      <CopyableCode
+        value={`archestra rooms connect --url ${origin}`}
+        toastMessage="Connect command copied"
+      />
+      <p className="text-sm text-muted-foreground">
+        It asks for your API key, then sets up Claude Code and Codex by itself.
+        Your next coding session knows about rooms; there is nothing to paste
+        into it.
+      </p>
+    </StandardDialog>
+  );
+}
+
+function Code({ children }: { children: string }) {
+  return (
+    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+      {children}
+    </code>
+  );
+}

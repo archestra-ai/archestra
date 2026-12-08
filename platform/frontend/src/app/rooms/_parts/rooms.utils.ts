@@ -12,59 +12,6 @@ export function roomMessageSender(message: MessageAuthor): string {
 }
 
 /**
- * The member whose "Waiting for you" list a new message goes into, as the
- * name to send in `askEmail`; null when it goes into nobody's.
- *
- * It is the first member, other than the poster, that the text mentions as
- * `@Name`: the name without white space, compared without case
- * (`@InnokentiiKonstantinov`, `@kesha`). With no such mention, a reply waits
- * for the person who wrote the message it answers, when a person wrote it
- * and that person is not the poster.
- */
-export function askedRoomMember(params: {
-  body: string;
-  /** The names of the room's members. */
-  members: string[];
-  /** The poster's own name. */
-  me: string;
-  /** The message this one replies to, if any. */
-  replyTo?: MessageAuthor | null;
-}): string | null {
-  const { body, me, replyTo } = params;
-  // The server takes a name only one member has; a shared one cannot be asked.
-  // Counted in one pass: a room can have every person of the organization.
-  const holders = new Map<string, number>();
-  for (const name of params.members) {
-    holders.set(name, (holders.get(name) ?? 0) + 1);
-  }
-  const askable = params.members.filter(
-    (name) => name !== me && holders.get(name) === 1,
-  );
-
-  const text = body.toLowerCase();
-  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    // An `@` inside a word, as in an email address, starts no mention.
-    if (NAME_CHARACTER_BEFORE.test(text.slice(0, at))) continue;
-    const rest = text.slice(at + 1);
-    const mentioned = askable.find((name) => {
-      const handle = name.replace(/\s+/g, "").toLowerCase();
-      return (
-        handle.length > 0 &&
-        rest.startsWith(handle) &&
-        // `@Ann` does not mention Ann inside `@Anna`.
-        !NAME_CHARACTER.test(rest.slice(handle.length))
-      );
-    });
-    if (mentioned) return mentioned;
-  }
-
-  if (replyTo && !replyTo.senderLabel && askable.includes(replyTo.userName)) {
-    return replyTo.userName;
-  }
-  return null;
-}
-
-/**
  * The calendar day a message was posted on, in the reader's time zone: a key
  * that is the same for every message of that day, and how the day is named
  * when it is today or yesterday.
@@ -92,6 +39,53 @@ export function roomDay(
 /** A room name as one argument of a shell command. */
 export function shellArgument(value: string): string {
   return /^[\w.-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The prompts a person pastes into their coding agent to seat sessions in a
+ * room: one session, every session of a project, or every session on the
+ * machine. The last two have the agent write a line into a rule file.
+ */
+export function roomSeatPrompts({
+  appName,
+  roomName,
+}: {
+  appName: string;
+  roomName: string;
+}): { id: string; label: string; prompt: string }[] {
+  const room = shellArgument(roomName);
+  const join = `archestra rooms join ${room}`;
+  const everySession = (where: string, files: string) =>
+    [
+      `Make every coding session ${where} join the ${appName} room ${room}: add this line to ${files}, and say which files you changed.`,
+      "",
+      `When a session starts, run \`${join}\`.`,
+      "",
+      "Then join the room yourself the same way.",
+    ].join("\n");
+  return [
+    {
+      id: "session",
+      label: "I want to join the room with one session.",
+      prompt: `Join the ${appName} room ${room}: run \`${join}\`. Then run \`archestra rooms read ${room}\` and tell me in a few lines what is going on there.`,
+    },
+    {
+      id: "project",
+      label: "I want all my sessions in a project to join the room.",
+      prompt: everySession(
+        "in this project",
+        "the rule file of the project (CLAUDE.md for Claude Code, AGENTS.md for Codex)",
+      ),
+    },
+    {
+      id: "machine",
+      label: "I want all my local sessions to join the room.",
+      prompt: everySession(
+        "on this machine",
+        "my own rule files (~/.claude/CLAUDE.md for Claude Code, ~/.codex/AGENTS.md for Codex)",
+      ),
+    },
+  ];
 }
 
 /**
@@ -142,9 +136,3 @@ export function roomThreads<
     .sort((a, b) => a.last - b.last)
     .map(({ last: _, ...thread }) => thread);
 }
-
-// === internal ===
-
-/** A character that continues a name: a letter, a digit or an underscore. */
-const NAME_CHARACTER = /^[\p{L}\p{N}_]/u;
-const NAME_CHARACTER_BEFORE = /[\p{L}\p{N}_]$/u;

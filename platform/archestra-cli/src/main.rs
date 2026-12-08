@@ -13,8 +13,13 @@ use tracing::error;
 
 fn main() -> ExitCode {
     // Rooms are off by default: where they are off, the command line does
-    // not know the word.
-    let rooms_enabled = rooms::enabled();
+    // not know the word, but for the command that turns them on.
+    // `archestra rooms connect` is known everywhere: it turns rooms on.
+    let connect = {
+        let mut words = std::env::args().skip(1);
+        words.next().as_deref() == Some("rooms") && words.next().as_deref() == Some("connect")
+    };
+    let rooms_enabled = rooms::enabled() || connect;
     // The hook of a device where rooms were turned off again says nothing.
     let mut words = std::env::args().skip(1);
     if !rooms_enabled

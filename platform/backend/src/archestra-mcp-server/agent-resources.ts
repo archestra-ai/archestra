@@ -25,6 +25,7 @@ import {
   isAgentTypeAdmin,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import config from "@/config";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base/source-access-control";
@@ -938,6 +939,11 @@ export async function handleEditResource<
       action: "update",
       checker,
       agentType: existingAgent.agentType,
+    });
+    await assertNotManaged({
+      organizationId: existingAgent.organizationId,
+      kind: "agent",
+      ids: [existingAgent.id],
     });
 
     const runtimeAndModel = await resolveRuntimeAndModelForWrite({

@@ -147,3 +147,11 @@ Choose **Make owner** on another person's row in the permissions editor. You nee
 The new owner receives **Full access**. The previous owner keeps their grant until you remove it separately. An owner's grant cannot be removed while they still own the resource.
 
 For request and audit-log access, see [Logs](/docs/insights/logs#who-can-read-them). For automated permission changes, use the [Permissions API](/docs/reference/api/organization).
+
+## Lock Objects Managed as Code
+
+When Terraform or Crossplane manages an agent, an edit made in the app is lost at the next apply, or makes the code and the app disagree. To stop that, choose a label in **Settings → Auth → Lock Objects Managed as Code**, for example `managed-by=terraform`, and put it on the objects your code manages.
+
+An object with the label is read-only in the app, for everyone, administrators included. Its buttons are disabled and their tooltips say why. Only a service account can change it, delete it, or remove the label, so give your Terraform or Crossplane setup a [service account](/docs/admin/identity/workload-identity) token. A person can still clone a locked object; the copy is theirs and has no label.
+
+Only an administrator or a service account can set or clear the label. Clearing it unlocks every object at once. The lock covers agents and MCP gateways.

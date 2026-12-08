@@ -38,6 +38,7 @@ import {
   TrustedImageRegistriesSchema,
   ValidationRegexSchema,
 } from "./environment";
+import { IacManagedLabelSchema } from "./label";
 import { LimitCleanupIntervalSchema } from "./limit";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
@@ -401,6 +402,7 @@ const extendedFields = {
   mcpRuntimeTiers: StoredMcpRuntimeTierSettingsSchema.nullable(),
   defaultEnvironmentTrustedImageRegistries:
     TrustedImageRegistriesSchema.nullable(),
+  iacManagedLabel: IacManagedLabelSchema.nullable(),
 };
 
 const InternalSelectOrganizationSchema = createSelectSchema(
@@ -517,6 +519,8 @@ export const UpdateSecuritySettingsSchema = z.object({
   keepMediaInLogs: z.boolean().optional(),
   newAppsDisabledByDefault: z.boolean().optional(),
   newAppsLockedByDefault: z.boolean().optional(),
+  /** `null` turns the IaC lock off. */
+  iacManagedLabel: IacManagedLabelSchema.nullable().optional(),
   /** @deprecated No longer gates anything; accepted for backwards-compat and ignored. */
   allowToolAutoAssignment: z.boolean().optional(),
 });

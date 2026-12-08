@@ -31,6 +31,7 @@ export function makeOrganization(
     skillToolsEnabled: false,
     newAppsDisabledByDefault: false,
     newAppsLockedByDefault: false,
+    iacManagedLabel: null,
     playwrightMcpEnabled: true,
     allowChatFileUploads: true,
     allowUnauthenticatedLlmProxyRequests: false,

@@ -257,6 +257,7 @@ function AgentDetails({
     canCreate,
     canDelete,
     isBuiltIn,
+    lockedReason,
     isPending: isAccessPending,
   } = useAgentAccess(agent, kind);
   const runtimeFeature = useFeature("agentRuntime");
@@ -504,9 +505,11 @@ function AgentDetails({
   // rather than to the scope check every other record answers to. The name
   // comes from the lexicon rather than from lowercasing the title-case plural,
   // which turned "MCP Gateways" into "mcp gateways".
-  const refusalReason = isBuiltIn
-    ? `Only an administrator can change a built-in ${config.singularInSentence}`
-    : notYoursToChange({ resource: kind, scope: agent.scope });
+  const refusalReason =
+    lockedReason ??
+    (isBuiltIn
+      ? `Only an administrator can change a built-in ${config.singularInSentence}`
+      : notYoursToChange({ resource: kind, scope: agent.scope }));
   // One reason per refusal, and the true one: a reader who holds no `create`
   // is refused by RBAC, not by whose record this is.
   const cloneReason = isBuiltIn
@@ -526,11 +529,13 @@ function AgentDetails({
     ? "A personal MCP gateway is removed with its owner's account"
     : canDelete
       ? undefined
-      : isBuiltIn
-        ? `A built-in ${config.singularInSentence} cannot be deleted`
-        : canModify
-          ? formatPermissionConstraint({ [resource]: ["delete"] })
-          : refusalReason;
+      : lockedReason
+        ? lockedReason
+        : isBuiltIn
+          ? `A built-in ${config.singularInSentence} cannot be deleted`
+          : canModify
+            ? formatPermissionConstraint({ [resource]: ["delete"] })
+            : refusalReason;
 
   const handleExport = () => {
     exportAgent.mutate(agent.id, {

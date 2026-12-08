@@ -1327,7 +1327,9 @@ describe("ChatOpsManager security validation", () => {
 
       const clearTypingStatus = vi.fn().mockResolvedValue(undefined);
       mockProvider.clearTypingStatus = clearTypingStatus;
-      const message = createMockMessage();
+      const message = createMockMessage({
+        metadata: { placeholderActivityId: "thinking-1" },
+      });
 
       const result = await manager.processMessage({
         message,
@@ -1341,10 +1343,9 @@ describe("ChatOpsManager security validation", () => {
       expect(sendReplySpy).not.toHaveBeenCalled();
       // The run's own working placeholder (a Teams "Thinking..." message) is
       // named, so it goes too.
-      expect(message.metadata).toBeDefined();
       expect(
         clearTypingStatus.mock.calls.some(
-          ([, , metadata]) => metadata === message.metadata,
+          ([, , metadata]) => metadata?.placeholderActivityId === "thinking-1",
         ),
       ).toBe(true);
     });

@@ -19,6 +19,7 @@ import {
   STARTUP_GUARD_INSTALL,
 } from "@archestra/shared/consts";
 import { describe, expect, test } from "vitest";
+import { renderTerminalScreen } from "@/test/terminal-screen";
 import type { SetupScriptContext } from "../index";
 import {
   CLAUDE_CODE_GUARD_CLIENT,
@@ -139,7 +140,7 @@ async function makeGuardHome(params: {
   // Separate source assertions below pin the production pacing values.
   const testScript = params.script
     .replace("FRAME_SLEEP=0.25", "FRAME_SLEEP=0.025")
-    .replace("RECONFIG_WAIT=1.5", "RECONFIG_WAIT=0.05")
+    .replace("KEYS_WAIT=1.5", "KEYS_WAIT=0.05")
     .replace("-t 6 key", "-t 1 key")
     .replace("sleep 1.2\n", "sleep 0.05\n");
   await writeFile(guardFile, testScript, "utf8");
@@ -236,14 +237,29 @@ async function runGuardNonInteractive(params: {
  * A python pty driver, so the guard sees a real tty on both ends and takes
  * its interactive path. `keys` is typed into the pty up front and sits in
  * the input queue until the guard reads it — during the retry ladder or at
- * the combined down prompt.
+ * the combined down prompt. Each step's keys are typed only once its marker
+ * is on screen, after the marker of the step before it: the answers of someone
+ * who reads each screen first. With `strict`, a step whose screen never
+ * appeared fails the run.
  */
-const PTY_DRIVER = `import os, pty, select, sys, time
+const OUTAGE_PANEL_ENTER_LINE = "Disconnect and start";
+const CONFIRM_TITLE = "Disconnect Claude Code from Archestra?";
+const KEY_COLUMN_LINE = "Skip this check";
+// No `import pty`: the driver is saved as pty.py, and would import itself and
+// play the whole scenario twice.
+const PTY_DRIVER = `import fcntl, json, os, select, struct, sys, termios, time
 guard = sys.argv[1]
 keys = sys.argv[2]
+steps = [(marker.encode(), typed) for marker, typed in json.loads(sys.argv[3])]
+strict = sys.argv[4] == "1"
+rows = int(sys.argv[5])
+seen = 0
 pid, master = os.forkpty()
 if pid == 0:
     os.execvp("bash", ["bash", guard])
+# 0 leaves the size unset, which the launch check reads as unknown
+if rows:
+    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, 100, 0, 0))
 if keys:
     os.write(master, keys.encode())
 out = b""
@@ -262,8 +278,17 @@ while True:
     if not chunk:
         break
     out += chunk
+    while steps:
+        at = out.find(steps[0][0], seen)
+        if at < 0:
+            break
+        seen = at + len(steps[0][0])
+        os.write(master, steps.pop(0)[1].encode())
 _, status = os.waitpid(pid, 0)
 sys.stdout.buffer.write(out)
+if strict and steps:
+    sys.stderr.write("never on screen: %r, after: %r" % (steps[0][0], out[-900:]))
+    sys.exit(3)
 `;
 
 async function runGuardInteractive(params: {
@@ -272,16 +297,47 @@ async function runGuardInteractive(params: {
   curlBody?: string;
   skipFileContent?: string;
   keys: string;
+  /** Typed once the outage panel is on screen. */
+  keysAtOutagePanel?: string;
+  /** Screens to answer in order: [text on that screen, keys typed at it]. */
+  steps?: [string, string][];
+  /** The terminal's height; unset, the launch check does not know it. */
+  rows?: number;
 }): Promise<{ output: string; guardHome: GuardHome }> {
   const guardHome = await makeGuardHome(params);
+  return { output: await runPtyDriver(guardHome, params), guardHome };
+}
+
+/** Runs the guard already written to `guardHome` on a pty; returns what it drew. */
+async function runPtyDriver(
+  guardHome: GuardHome,
+  params: {
+    keys: string;
+    keysAtOutagePanel?: string;
+    steps?: [string, string][];
+    rows?: number;
+  },
+): Promise<string> {
   const driver = path.join(guardHome.dir, "pty.py");
   await writeFile(driver, PTY_DRIVER, "utf8");
+  const steps =
+    params.steps ??
+    (params.keysAtOutagePanel
+      ? [[OUTAGE_PANEL_ENTER_LINE, params.keysAtOutagePanel]]
+      : []);
   const { stdout } = await execFileAsync(
     "python3",
-    [driver, guardHome.guardFile, params.keys],
+    [
+      driver,
+      guardHome.guardFile,
+      params.keys,
+      JSON.stringify(steps),
+      params.steps ? "1" : "0",
+      String(params.rows ?? 0),
+    ],
     { env: guardHome.env, timeout: 60_000 },
   );
-  return { output: stdout, guardHome };
+  return stdout;
 }
 
 async function readClaudeLog(guardHome: GuardHome): Promise<string> {
@@ -409,7 +465,7 @@ describe("renderStartupGuardScript", () => {
     expect(script).not.toContain("[U]");
     expect(script).toContain("refresh_version_update");
     expect(script).not.toContain("/connection page and pick");
-    expect(script).toContain('read -rs -n 1 -t "$RECONFIG_WAIT" key');
+    expect(script).toContain('read -rs -n 1 -t "$KEYS_WAIT" key');
   });
 
   test("makes ONE health request for the launch; skills has no per-resource marker", () => {
@@ -439,34 +495,29 @@ describe("renderStartupGuardScript", () => {
     );
   });
 
-  test("always offers a reconfigure entry under the rows; the down prompt routes [C] into the same menu", () => {
+  test("always offers a key column under the rows, and no per-resource chooser", () => {
     const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the persistent entry, present on every launch, offers both keys
-    expect(script).toContain("To skip press [Space]");
-    expect(script).toContain("to reconfigure your");
-    expect(script).toContain("press [C]");
-    expect(script).toContain("offer_reconfigure_tail");
-    expect(script).toContain("reconfigure_menu");
+    // the persistent column, present on every launch, offers both keys
+    expect(script).toContain("[Space]%s  Skip this check");
+    expect(script).toContain("[D]%s      Disconnect Claude Code from %s");
+    expect(script).toContain("offer_launch_keys_tail");
     // it is drawn BEFORE the first probe (so it shows the whole run), not
-    // just in the closing tail: the hint call sits right after the rows are
+    // just in the closing tail: the call sits right after the rows are
     // printed and immediately before the cursor moves back up to probe
     expect(script).toContain(
-      `draw_reconfigure_hint\nprintf '\\033[%dA' "$ACTIVE_TOTAL"`,
+      `draw_launch_keys\nprintf '\\033[%dA' "$ACTIVE_TOTAL"`,
     );
-    // the healthy pass waits a beat for [C] before launching
-    expect(script).toContain("RECONFIG_WAIT=1.5");
-    expect(script).toContain('read -rs -n 1 -t "$RECONFIG_WAIT" key');
-    // the down prompt offers the same menu as an alternative to (Y/n)
-    expect(script).toContain("or press [C] to reconfigure");
-    // the menu numbers every remote and disconnects the chosen one in place
-    expect(script).toContain("Press 1-");
-    expect(script).toContain("menu_disconnect_row");
+    // the healthy pass waits a beat for [D] before launching
+    expect(script).toContain("KEYS_WAIT=1.5");
+    expect(script).toContain('read -rs -n 1 -t "$KEYS_WAIT" key');
+    // [D] disconnects the whole client: no screen offers to pick resources
+    expect(script).not.toContain("[C]");
   });
 
   test("keeps a skip entry live the whole run: Space in the hint, the retry wait, and between animation frames", () => {
     const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
-    // the persistent hint names the key
-    expect(script).toContain("To skip press [Space]");
+    // the persistent key column names the key
+    expect(script).toContain("[Space]%s  Skip this check");
     // the retry ladder answers it directly
     expect(script).toContain("' ') SKIP_NOW=1; break ;;");
     // animation frames poll the tty on bash >= 4, so the key lands
@@ -482,22 +533,10 @@ describe("renderStartupGuardScript", () => {
     );
   });
 
-  test("encodes the retry contract on the single request: 15s budget, notice at 3s, hang-tight at 10s, own-line session skip offer", () => {
+  test("encodes the retry contract on the single request: 15s budget, countdown and outage panel from 3s", () => {
     const script = renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT);
     expect(script).toContain("RETRY_TOTAL_SECONDS=15");
     expect(script).toContain("NOTICE_AFTER_SECONDS=3");
-    expect(script).toContain("HANG_TIGHT_AFTER_SECONDS=10");
-    expect(script).toContain("few more seconds, hang tight...");
-    expect(script).toContain("trying to connect...");
-    // the session-only skip offer sits two lines below the block — the persistent
-    // [C] hint takes +1, this skip offer +2 — so both stay visible, drawn
-    // via cursor save/restore so the dots keep appending to the row above
-    expect(script).toContain(
-      "Instance unreachable. Press [Enter] to skip checks for this session; connections stay configured.",
-    );
-    expect(script).toContain(
-      "printf '\\033[s\\033[%dB\\r\\033[2K%s \\033[u' \"$((ACTIVE_TOTAL + 2))\"",
-    );
     expect(script).toContain("next_delay=$((next_delay * 2))");
     expect(script).toContain("RANDOM % 2");
     // the budget running out downs everything
@@ -523,7 +562,7 @@ describe("renderStartupGuardScript", () => {
     // after claude exits
     expect(script).toContain("\\033[?1049h");
     expect(script).toContain(
-      `trap 'stop_frame_key_reader; stty echo </dev/tty 2>/dev/null; printf "\\033[?1049l"; warn_unreachable' EXIT`,
+      `trap 'stop_frame_key_reader; stty echo </dev/tty 2>/dev/null; printf "\\033[?7h\\033[?1049l"; warn_unreachable' EXIT`,
     );
     // echo off for the whole interactive run so keys buffered during the
     // probe animation leave no smudge
@@ -806,42 +845,6 @@ describe("renderStartupGuardScript", () => {
     }
   });
 
-  test("interactive, platform unreachable, explicit menu removal disconnects everything and removes the guard", async () => {
-    const { output, guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 7,
-      keys: "c123",
-    });
-    // every remote's connect step is reversed…
-    const log = await readClaudeLog(guardHome);
-    expect(log).toContain("mcp remove --scope user prod_gateway");
-    expect(log).toContain("mcp remove --scope local prod_gateway");
-    expect(log).toContain("plugin marketplace remove acme-skills");
-    const settings = JSON.parse(await readFile(guardHome.settingsFile, "utf8"));
-    expect(settings.env.ANTHROPIC_BASE_URL).toBeUndefined();
-    expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
-    expect(settings.env.USER_OWNED_KEY).toBe("keep-me");
-    // …and with nothing left to check, the guard removes itself entirely:
-    // script, skip file, and the profile wrapper blocks
-    expect(existsSync(guardHome.guardFile)).toBe(false);
-    expect(existsSync(guardHome.skipFile)).toBe(false);
-    for (const profile of [".zshrc", ".bashrc"]) {
-      const content = await readFile(
-        path.join(guardHome.home, profile),
-        "utf8",
-      );
-      expect(content).not.toContain(CLAUDE_CODE_GUARD_MARKER_START);
-      expect(content).toContain(PROFILE_SENTINEL);
-    }
-    // the self-removal is silent — no trailing explainer after the
-    // Disconnected rows
-    expect(output).toContain("Disconnected Skills marketplace (acme-skills)");
-    expect(output).not.toContain("Nothing connected is left to check");
-    expect(output.split("\x1b[?1049l").at(-1)).not.toContain(
-      "Archestra is unreachable",
-    );
-  });
-
   test("interactive outage diagnostics survive the alternate screen when keeping the connection", async () => {
     const { output, guardHome } = await runGuardInteractive({
       script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
@@ -852,13 +855,157 @@ describe("renderStartupGuardScript", () => {
     expect(normalScreen).toContain(
       "Archestra is unreachable at https://archestra.example.com",
     );
-    expect(normalScreen).toContain("Check that the instance is running");
-    expect(normalScreen).toContain("run claude interactively");
+    // what to check, and the way out for someone who would rather disconnect
+    expect(normalScreen).toContain("Check that Archestra is running");
+    expect(normalScreen).toContain("press Enter");
     expect(normalScreen).not.toContain("archestra_skl_token123");
     const settings = JSON.parse(await readFile(guardHome.settingsFile, "utf8"));
     expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("vk-secret");
     expect(await readClaudeLog(guardHome)).toBe("");
   });
+
+  // The reported launch: nothing answers, and the person wants the client
+  // back without the platform. The panel's Enter line is on screen from the
+  // third second of the retries and stays as the closing prompt once they end.
+  test.each([
+    ["while the retries still run", "RETRY_TOTAL_SECONDS=15", false],
+    ["once the retries have ended", "RETRY_TOTAL_SECONDS=0", true],
+  ])(
+    "interactive outage, Enter %s: one key disconnects the client and removes the launch check",
+    async (_when, budget, rowsLandedFirst) => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT)
+          .replace("RETRY_TOTAL_SECONDS=15", budget)
+          .replace("NOTICE_AFTER_SECONDS=3", "NOTICE_AFTER_SECONDS=1"),
+        curlExitCode: 7,
+        keys: "",
+        keysAtOutagePanel: "\r",
+      });
+      // every connect step is reversed, and what the person owns stays
+      const log = await readClaudeLog(guardHome);
+      expect(log).toContain("mcp remove --scope user prod_gateway");
+      expect(log).toContain("plugin marketplace remove acme-skills");
+      const settings = JSON.parse(
+        await readFile(guardHome.settingsFile, "utf8"),
+      );
+      expect(settings.env.ANTHROPIC_BASE_URL).toBeUndefined();
+      expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+      expect(settings.env.USER_OWNED_KEY).toBe("keep-me");
+      // nothing is left to check, so the next launch starts the client directly
+      expect(existsSync(guardHome.guardFile)).toBe(false);
+      expect(existsSync(guardHome.skipFile)).toBe(false);
+      for (const profile of [".zshrc", ".bashrc"]) {
+        const content = await readFile(
+          path.join(guardHome.home, profile),
+          "utf8",
+        );
+        expect(content).not.toContain(CLAUDE_CODE_GUARD_MARKER_START);
+        expect(content).toContain(PROFILE_SENTINEL);
+      }
+      // The answer on screen is one line for the whole client, not a row per
+      // resource. Pressed during the retries, Enter also skips the failed rows.
+      const guardScreen = output.split("\x1b[?1049l")[0];
+      expect(guardScreen).toContain("Disconnecting Claude Code from Archestra");
+      expect(guardScreen).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(guardScreen).not.toContain("Disconnected ");
+      // Once the retries end, one failed line stands for every remote.
+      expect(guardScreen.includes("✗ Failed to connect to Archestra")).toBe(
+        rowsLandedFirst,
+      );
+      expect(guardScreen).not.toContain("Failed to connect to LLM proxy");
+      // the alternate screen closes over the rows; the reason and the way back
+      // stay in the scrollback
+      const normalScreen = output.split("\x1b[?1049l").at(-1);
+      expect(normalScreen).toContain(
+        "Archestra is unreachable at https://archestra.example.com",
+      );
+      expect(normalScreen).toContain("Disconnected Claude Code from Archestra");
+      expect(normalScreen).toContain("Connect page");
+      expect(normalScreen).not.toContain("still connected");
+    },
+  );
+
+  test("interactive outage, Enter with a removal that fails: says so and keeps the launch check for a retry", async () => {
+    const guardHome = await makeGuardHome({
+      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT).replace(
+        "RETRY_TOTAL_SECONDS=15",
+        "RETRY_TOTAL_SECONDS=0",
+      ),
+      curlExitCode: 7,
+    });
+    // The claude stub removes nothing, so the user-scope entry survives.
+    await writeFile(
+      path.join(guardHome.home, ".claude.json"),
+      JSON.stringify({ mcpServers: { prod_gateway: { url: "x" } } }),
+      "utf8",
+    );
+    const output = await runPtyDriver(guardHome, {
+      keys: "",
+      keysAtOutagePanel: "\r",
+    });
+    expect(output).toContain("Could not disconnect MCP gateway (prod_gateway)");
+    expect(output).not.toContain("is fully disconnected");
+    expect(existsSync(guardHome.guardFile)).toBe(true);
+    const normalScreen = output.split("\x1b[?1049l").at(-1);
+    expect(normalScreen).not.toContain("Disconnected Claude Code");
+    expect(normalScreen).toContain("press Enter");
+  });
+
+  // A key pressed before the panel appeared answered nothing the person had
+  // read: most likely a prompt meant for Claude Code, sent with Enter. It must
+  // never count as the disconnect, whether the retry wait read it or it was
+  // still in the terminal's queue when the panel was drawn. Space at the panel
+  // then starts the client still connected.
+  test.each([
+    ["read during the retries", "RETRY_TOTAL_SECONDS=2", "\r"],
+    ["still queued when the panel appears", "RETRY_TOTAL_SECONDS=0", "\r\r\r"],
+  ])(
+    "interactive outage, Enter typed before the panel is on screen (%s) disconnects nothing; Space keeps the connection",
+    async (_how, budget, keys) => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT)
+          .replace("RETRY_TOTAL_SECONDS=15", budget)
+          .replace("NOTICE_AFTER_SECONDS=3", "NOTICE_AFTER_SECONDS=1"),
+        curlExitCode: 7,
+        keys,
+        keysAtOutagePanel: " ",
+      });
+      expect(output).not.toContain("Disconnected");
+      expect(await readClaudeLog(guardHome)).toBe("");
+      const settings = JSON.parse(
+        await readFile(guardHome.settingsFile, "utf8"),
+      );
+      expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("vk-secret");
+      expect(existsSync(guardHome.guardFile)).toBe(true);
+      expect(existsSync(guardHome.skipFile)).toBe(false);
+    },
+  );
+
+  // Rows are redrawn in place with a carriage return, which reaches only the
+  // last terminal line of a wrapped row. With wrapping left on, a row one
+  // column wider than the window stacked a new copy on every redraw.
+  test.each([
+    ["healthy", 0, " "],
+    ["unreachable", 7, "n"],
+  ])(
+    "interactive, %s: line wrapping is off while rows redraw and back on before the terminal is handed over",
+    async (_state, curlExitCode, keys) => {
+      const { output } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode,
+        keys,
+      });
+      const wrapOff = output.indexOf("\x1b[?7l");
+      const firstRow = output.indexOf("LLM proxy (Anthropic)");
+      const wrapOn = output.lastIndexOf("\x1b[?7h");
+      expect(wrapOff).toBeGreaterThan(-1);
+      expect(wrapOff).toBeLessThan(firstRow);
+      expect(wrapOn).toBeGreaterThan(output.lastIndexOf("\x1b[?7l"));
+      expect(wrapOn).toBeLessThan(output.lastIndexOf("\x1b[?1049l"));
+    },
+  );
 
   test("interactive, one remote down, d at the prompt: disconnects only it and keeps the guard for the rest", async () => {
     const { output, guardHome } = await runGuardInteractive({
@@ -932,7 +1079,7 @@ describe("renderStartupGuardScript", () => {
       curlBody: '{"mcp":"ok","llm":"ok"}',
       keys: " ",
     });
-    expect(output).toContain("To skip press [Space]");
+    expect(output).toContain("Skip this check");
     // nothing is disconnected, nothing remembered, the guard stays installed
     expect(await readClaudeLog(guardHome)).toBe("");
     expect(output).not.toContain("Disconnected");
@@ -980,23 +1127,65 @@ describe("renderStartupGuardScript", () => {
     },
   );
 
-  test.each(["c", "C"])(
-    "interactive, stale: a queued %s remains available for reconfigure after a refresh attempt",
+  // The Enter queued behind the key answered nothing the person had read: it
+  // is dropped when the confirmation appears, and Esc there goes back to the
+  // key column with nothing removed.
+  test.each(["d", "D"])(
+    "interactive, stale: a queued %s still asks to disconnect after a refresh attempt; Esc goes back and keeps the connection",
     async (key) => {
       const { output, guardHome } = await runGuardInteractive({
         script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
         curlExitCode: 0,
         curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
         keys: `${key}\r`,
+        keysAtOutagePanel: "\x1b",
       });
       expect(output).toContain(
         "Could not update Archestra launch check automatically",
       );
-      expect(output).toContain("Press 1-3 to disconnect");
+      expect(output).toContain(CONFIRM_TITLE);
+      expect(output).not.toContain("Cancel and start");
+      // the key column is on screen again after the confirmation
+      expect(output.lastIndexOf(KEY_COLUMN_LINE)).toBeGreaterThan(
+        output.lastIndexOf(CONFIRM_TITLE),
+      );
       expect(output).not.toContain("Disconnected");
+      expect(output).not.toContain("is fully disconnected");
+      expect(await readClaudeLog(guardHome)).toBe("");
+      expect(existsSync(guardHome.guardFile)).toBe(true);
       expect(existsSync(guardHome.skipFile)).toBe(false);
     },
   );
+
+  // Nothing is wrong with the instance, and the person still wants the client
+  // without it: [D], then Enter at the confirmation.
+  test("interactive, all healthy, [D] then Enter disconnects the whole client and removes the launch check", async () => {
+    const { output, guardHome } = await runGuardInteractive({
+      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+      curlExitCode: 0,
+      curlBody: '{"mcp":"ok","llm":"ok"}',
+      keys: "d",
+      keysAtOutagePanel: "\r",
+    });
+    const log = await readClaudeLog(guardHome);
+    expect(log).toContain("mcp remove --scope user prod_gateway");
+    expect(log).toContain("plugin marketplace remove acme-skills");
+    const settings = JSON.parse(await readFile(guardHome.settingsFile, "utf8"));
+    expect(settings.env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(settings.env.USER_OWNED_KEY).toBe("keep-me");
+    expect(existsSync(guardHome.guardFile)).toBe(false);
+    expect(existsSync(guardHome.skipFile)).toBe(false);
+    const guardScreen = output.split("\x1b[?1049l")[0];
+    expect(guardScreen).toContain("Disconnect Claude Code from Archestra?");
+    expect(guardScreen).toContain(
+      "Claude Code is fully disconnected from Archestra",
+    );
+    // the way back stays in the scrollback, with no outage to report
+    const normalScreen = output.split("\x1b[?1049l").at(-1);
+    expect(normalScreen).toContain("Disconnected Claude Code from Archestra");
+    expect(normalScreen).toContain("Connect page");
+    expect(normalScreen).not.toContain("is unreachable");
+  });
 
   test.each(["Archestra", "Archestra Staging", "Acme AI"])(
     "interactive branding: %s only draws its own brand",
@@ -1105,59 +1294,225 @@ describe("renderStartupGuardScript", () => {
     expect(existsSync(guardHome.guardFile)).toBe(true);
   });
 
-  test("interactive, all healthy, [C] opens the menu; a number disconnects that (healthy) remote in place", async () => {
-    // everything is reachable, but the user still opens the reconfigure menu
-    // and removes the LLM proxy — row 1 — then leaves with Enter. NOTE: the
-    // forkpty harness re-runs the guard once under node, so assert only what
-    // holds regardless of pass count (skills always stays connected, so the
-    // guard survives either way) — the same immunity the tests above rely on.
-    const { output, guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: '{"mcp":"ok","llm":"ok"}',
-      keys: "c1\r",
+  // Esc leaves the [D] confirmation for the screen that opened it; it never
+  // ends the launch check. Each test answers the screens in order, so a screen that
+  // did not come back fails the run.
+  describe("Esc goes back one level", () => {
+    const outageScript = (budget: string) =>
+      renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT)
+        .replace("RETRY_TOTAL_SECONDS=15", budget)
+        .replace("NOTICE_AFTER_SECONDS=3", "NOTICE_AFTER_SECONDS=1");
+
+    async function expectStillConnected(guardHome: GuardHome) {
+      expect(await readClaudeLog(guardHome)).toBe("");
+      const settings = JSON.parse(
+        await readFile(guardHome.settingsFile, "utf8"),
+      );
+      expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("vk-secret");
+      expect(existsSync(guardHome.guardFile)).toBe(true);
+      expect(existsSync(guardHome.skipFile)).toBe(false);
+    }
+
+    test("[D] then Esc: the key column is back and still takes [D]; Enter then disconnects", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        // the closing beat stays long enough to press [D] a second time
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT).replace(
+          "KEYS_WAIT=1.5",
+          "KEYS_WAIT=10",
+        ),
+        curlExitCode: 0,
+        keys: "d",
+        steps: [
+          [CONFIRM_TITLE, "\x1b"],
+          [KEY_COLUMN_LINE, "d"],
+          [CONFIRM_TITLE, "\r"],
+        ],
+      });
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(existsSync(guardHome.guardFile)).toBe(false);
     });
-    expect(output).toContain(
-      "To skip press [Space] · to reconfigure your Archestra connection press [C]",
-    );
-    // the numbered menu opened (the number glyph carries its own color, so
-    // assert the footer that names the range instead of the split "[1] …")
-    expect(output).toContain("Press 1-3 to disconnect a resource from Claude");
-    // the chosen remote's row lands on the disconnected check, in place
-    expect(output).toContain("Disconnected LLM proxy (Anthropic)");
-    // the healthy proxy's settings keys are stripped, the user's own key stays
-    const settings = JSON.parse(await readFile(guardHome.settingsFile, "utf8"));
-    expect(settings.env.ANTHROPIC_BASE_URL).toBeUndefined();
-    expect(settings.env.USER_OWNED_KEY).toBe("keep-me");
-    // the proxy is remembered as disconnected, and the guard survives because
-    // the skills marketplace is still connected
-    expect(await readFile(guardHome.skipFile, "utf8")).toContain("proxy");
-    expect(existsSync(guardHome.guardFile)).toBe(true);
+
+    test("[D] then Esc: back on the key column, the launch goes on with nothing removed", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        keys: "d",
+        steps: [[CONFIRM_TITLE, "\x1b"]],
+      });
+      expect(output.lastIndexOf(KEY_COLUMN_LINE)).toBeGreaterThan(
+        output.lastIndexOf(CONFIRM_TITLE),
+      );
+      expect(output).not.toContain("Disconnected");
+      await expectStillConnected(guardHome);
+    });
+
+    // [D] while nothing answers yet: Esc goes back to the retries, which carry
+    // on, and the outage panel still disconnects once it is up.
+    test("[D] during the retries, then Esc: the wait carries on and its panel's Enter disconnects", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: outageScript("RETRY_TOTAL_SECONDS=15"),
+        curlExitCode: 7,
+        keys: "",
+        steps: [
+          [KEY_COLUMN_LINE, "d"],
+          [CONFIRM_TITLE, "\x1b"],
+          ["cannot answer until", "\r"],
+        ],
+      });
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(existsSync(guardHome.guardFile)).toBe(false);
+    });
+
+    // An arrow key sends Esc and more bytes in one go (Left is Esc [ D). Its
+    // last byte must not read as [D], and its Esc must not read as Back: the
+    // PowerShell check sees one key and ignores it, and so does bash.
+    test("an arrow key during the retries opens nothing; the panel then comes up", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: outageScript("RETRY_TOTAL_SECONDS=15"),
+        curlExitCode: 7,
+        keys: "",
+        steps: [
+          [KEY_COLUMN_LINE, "\x1b[D"],
+          ["cannot answer until", " "],
+        ],
+      });
+      expect(output).not.toContain(CONFIRM_TITLE);
+      await expectStillConnected(guardHome);
+    });
+
+    test("an arrow key at the confirmation is not Esc: Enter after it still disconnects", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        keys: "d",
+        steps: [[CONFIRM_TITLE, "\x1b[A\r"]],
+      });
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(existsSync(guardHome.guardFile)).toBe(false);
+    });
+
+    // The gateway is down and model routing is up: the rows end in the prompt
+    // for what is down. [D] is pressed once the first row has landed, so the
+    // health request has answered and only the rows can take it.
+    const PARTIAL_OUTAGE_BODY = '{"mcp":"down","llm":"ok"}';
+
+    test("[D] while the rows land, with a resource down, still asks first; Enter disconnects the whole client", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        curlBody: PARTIAL_OUTAGE_BODY,
+        keys: "",
+        steps: [
+          ["✓", "d"],
+          [CONFIRM_TITLE, "\r"],
+        ],
+      });
+      expect(output).not.toContain("(Y/n)");
+      expect(output).toContain(
+        "Claude Code is fully disconnected from Archestra",
+      );
+      expect(existsSync(guardHome.guardFile)).toBe(false);
+    });
+
+    test("[D] while the rows land, with a resource down, then Esc: back to the prompt for what is down", async () => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        curlBody: PARTIAL_OUTAGE_BODY,
+        keys: "",
+        steps: [
+          ["✓", "d"],
+          [CONFIRM_TITLE, "\x1b"],
+          ["(Y/n)", "n"],
+        ],
+      });
+      expect(output.lastIndexOf("(Y/n)")).toBeGreaterThan(
+        output.lastIndexOf(CONFIRM_TITLE),
+      );
+      expect(output).not.toContain("fully disconnected");
+      expect(existsSync(guardHome.guardFile)).toBe(true);
+    });
   });
 
-  test("interactive, [C] menu, removing every remote uninstalls the guard entirely", async () => {
-    const { guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: '{"mcp":"ok","llm":"ok"}',
-      // open the menu, then disconnect rows 1, 2 and 3
-      keys: "c123",
+  // Some stty builds (uutils, the default on newer Ubuntu) print a -g string
+  // they cannot read back. Dropping typed-ahead keys turns line mode off for a
+  // moment; it must come back, or the client starts with line editing off.
+  test("a stty that cannot read back its own -g string still gets line mode back before the client starts", async () => {
+    const guardHome = await makeGuardHome({
+      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT).replace(
+        "RETRY_TOTAL_SECONDS=15",
+        "RETRY_TOTAL_SECONDS=0",
+      ),
+      curlExitCode: 7,
     });
-    const log = await readClaudeLog(guardHome);
-    expect(log).toContain("mcp remove --scope user prod_gateway");
-    expect(log).toContain("plugin marketplace remove acme-skills");
-    // nothing connected is left, so the guard removes itself entirely
-    expect(existsSync(guardHome.guardFile)).toBe(false);
-    expect(existsSync(guardHome.skipFile)).toBe(false);
-    for (const profile of [".zshrc", ".bashrc"]) {
-      const content = await readFile(
-        path.join(guardHome.home, profile),
-        "utf8",
-      );
-      expect(content).not.toContain(CLAUDE_CODE_GUARD_MARKER_START);
-      expect(content).toContain(PROFILE_SENTINEL);
-    }
+    const { stdout: realStty } = await execFileAsync("sh", [
+      "-c",
+      "command -v stty",
+    ]);
+    const bin = path.join(guardHome.dir, "bin");
+    await writeFile(
+      path.join(bin, "stty"),
+      `#!/bin/sh\ncase "$1" in *:*) exit 1 ;; esac\nexec ${realStty.trim()} "$@"\n`,
+      { mode: 0o755 },
+    );
+    // The shell wrapper starts the client once the launch check is done: read
+    // the terminal's mode at that point.
+    const launch = path.join(guardHome.dir, "launch.sh");
+    await writeFile(
+      launch,
+      `bash ${JSON.stringify(guardHome.guardFile)}\n${realStty.trim()} -a </dev/tty | tr ' ;' '\\n\\n' | grep -x -e icanon -e -icanon >> "$HOME/tty-mode.log"\n`,
+    );
+    await runPtyDriver(
+      { ...guardHome, guardFile: launch },
+      { keys: "", steps: [[OUTAGE_PANEL_ENTER_LINE, " "]] },
+    );
+    expect(
+      (
+        await readFile(path.join(guardHome.home, "tty-mode.log"), "utf8")
+      ).trim(),
+    ).toBe("icanon");
   });
+
+  // The panel's lines are placed under the rows. In a terminal shorter than
+  // the rows plus the whole panel they used to land on each other, and the
+  // hint covered the Enter line. A short terminal gets fewer lines instead.
+  test.each([8, 6])(
+    "in a %i-row terminal the outage panel shows its Enter line and no key column",
+    async (rows) => {
+      const { output } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT)
+          .replace("RETRY_TOTAL_SECONDS=15", "RETRY_TOTAL_SECONDS=4")
+          .replace("NOTICE_AFTER_SECONDS=3", "NOTICE_AFTER_SECONDS=1"),
+        curlExitCode: 7,
+        keys: "",
+        rows,
+        steps: [["Failed to connect to Archestra", " "]],
+      });
+      // the screen once the first panel is fully drawn, during the retries
+      const landed = output.indexOf("Failed to connect to Archestra");
+      const enterAt = output.indexOf(OUTAGE_PANEL_ENTER_LINE);
+      const hintAt = output.indexOf("use the Connect page.", enterAt);
+      const lastLine = hintAt >= 0 && hintAt < landed ? hintAt : enterAt;
+      expect(enterAt).toBeGreaterThan(-1);
+      const screen = renderTerminalScreen(
+        output.slice(0, output.indexOf("\x1b[u", lastLine) + 3),
+        rows,
+      );
+      expect(screen.join("\n")).toContain(
+        "[Enter]  Disconnect and start Claude Code",
+      );
+      // the rows above the panel stay where they were, and so does its title
+      expect(screen.join("\n")).toContain("Skills marketplace (acme-skills)");
+      expect(screen.join("\n")).toContain("Archestra is unreachable at");
+      expect(screen.join("\n")).not.toContain("[D]");
+    },
+  );
 });
 
 describe("copilot guard repair of Copilot's provider variables", () => {

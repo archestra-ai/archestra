@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   ARCHESTRA_MCP_CATALOG_ID,
   grantsAudience,
+  PLAYWRIGHT_MCP_CATALOG_ID,
   type ResourcePermissionAction,
   type ResourcePermissionGrant,
 } from "@archestra/shared";
@@ -2387,6 +2388,12 @@ class InternalMcpCatalogModel {
             ownerColumn: schema.internalMcpCatalogTable.authorId,
             userId,
             subjects: principals.viewer.subjects,
+            // Built-in Playwright is already readable by organization members
+            // without a per-object grant. Classify it as org, not admin-only.
+            intrinsicOrgAudience: eq(
+              schema.internalMcpCatalogTable.id,
+              PLAYWRIGHT_MCP_CATALOG_ID,
+            ),
             ...options.access,
           });
         if (accessCondition) listConditions.push(accessCondition);

@@ -548,6 +548,30 @@ describe("ApiKeysPage", () => {
     );
   });
 
+  it("opens an organization-wide key on any provider when a link names none", async () => {
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("create=any&access=organization"),
+    );
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+
+    render(<ApiKeysPage />);
+
+    expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
+      JSON.stringify({
+        initialGrants: [
+          {
+            subject: { type: "organization", id: "*" },
+            actions: ["read", "use"],
+            name: "Everyone in the organization",
+          },
+        ],
+      }),
+    );
+  });
+
   it.each(["create=xai", "reconnect=x-premium"])(
     "does not open a hidden provider from %s",
     (query) => {

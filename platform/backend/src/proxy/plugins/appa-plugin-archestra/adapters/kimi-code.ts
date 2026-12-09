@@ -154,14 +154,23 @@ export class AppaKimiCodeAdapter implements AppaClientAdapter {
         .sort();
       if (unexpected.length > 0) return unexpected;
       const missing: string[] = [];
-      if (
-        typeof args.prompt_template !== "string" ||
-        args.prompt_template.trim().length === 0
-      ) {
+      const template =
+        typeof args.prompt_template === "string" &&
+        args.prompt_template.trim().length > 0
+          ? args.prompt_template
+          : undefined;
+      if (!template) {
         missing.push("prompt_template");
       }
-      if (!Array.isArray(args.items) || args.items.length === 0) {
+      const items = hasDistinctSwarmItems(args.items) ? args.items : undefined;
+      if (!items) {
         missing.push("items");
+      } else if (
+        template &&
+        items.length > 1 &&
+        !rendersDistinctSwarmPrompts(template, items)
+      ) {
+        missing.push("prompt_template");
       }
       return missing.length > 0 ? missing : undefined;
     }
@@ -253,6 +262,35 @@ function autoModeActive(requestBody: unknown): boolean {
 const AUTO_MODE_ENTER = "<system-reminder>\nAuto permission mode is active.";
 const AUTO_MODE_EXIT =
   "<system-reminder>\nAuto permission mode is no longer active.";
+
+function hasDistinctSwarmItems(items: unknown): items is string[] {
+  if (!Array.isArray(items) || items.length === 0) return false;
+  const trimmed = new Set<string>();
+  for (const item of items) {
+    if (typeof item !== "string") return false;
+    const normalized = item.trim();
+    if (normalized.length === 0 || trimmed.has(normalized)) return false;
+    trimmed.add(normalized);
+  }
+  return true;
+}
+
+function rendersDistinctSwarmPrompts(
+  template: string,
+  items: readonly string[],
+): boolean {
+  const usesDoubleBrace = template.includes("{{item}}");
+  const usesSingleBrace = !usesDoubleBrace && template.includes("{item}");
+  if (!usesDoubleBrace && !usesSingleBrace) return false;
+  const token = usesDoubleBrace ? "{{item}}" : "{item}";
+  const rendered = new Set<string>();
+  for (const item of items) {
+    const prompt = template.split(token).join(item).trim();
+    if (prompt.length === 0 || rendered.has(prompt)) return false;
+    rendered.add(prompt);
+  }
+  return true;
+}
 
 function argumentRecord(args: unknown): Record<string, unknown> | undefined {
   const raw = stringField(args);

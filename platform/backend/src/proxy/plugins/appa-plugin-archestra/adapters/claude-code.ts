@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { EXTERNAL_AGENT_ID_HEADER } from "@archestra/shared/consts";
 import { isClaudeDesktopClientAgentId } from "@archestra/shared/interactions/client";
 import { policyCallId } from "@/openappa/call-id";
+import { DEFERRED_CHILD_REPLY } from "@/openappa/child-return";
 import { verifyChildTrajectoryReceipt } from "@/openappa/child-trajectory-receipt";
 import {
   type AppaSessionIdentity,
@@ -433,6 +434,21 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
       if (typeof value === "string") return value;
     }
     return undefined;
+  }
+
+  deferredChildHandbackValue(params: {
+    toolName: string;
+    requestBody: unknown;
+  }): string | undefined {
+    if (localToolName(params.toolName) !== STRUCTURED_OUTPUT_TOOL) {
+      return DEFERRED_CHILD_REPLY;
+    }
+    const schema = declaredStructuredOutputSchema(params.requestBody);
+    if (!schema) {
+      return JSON.stringify({ deferred: true, message: DEFERRED_CHILD_REPLY });
+    }
+    const placeholder = synthesizeDeferredStructuredOutput(schema);
+    return placeholder ? JSON.stringify(placeholder) : undefined;
   }
 
   rewriteChildHandback(
@@ -1143,4 +1159,800 @@ function collectWorkflowAgentIds(value: unknown): string[] {
   };
   visit(value);
   return agents;
+}
+
+const MAX_STRUCTURED_PLACEHOLDER_DEPTH = 16;
+
+function declaredStructuredOutputSchema(
+  requestBody: unknown,
+): Record<string, unknown> | undefined {
+  for (const entry of declaredToolEntries(requestBody)) {
+    if (
+      !entry.name ||
+      entry.namespace !== undefined ||
+      localToolName(entry.name) !== STRUCTURED_OUTPUT_TOOL
+    ) {
+      continue;
+    }
+    const schema = declaredInputSchema(entry.tool);
+    if (schema) return schema;
+  }
+  return undefined;
+}
+
+function synthesizeDeferredStructuredOutput(
+  rootSchema: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const value = synthesizeSchemaValue(
+    rootSchema,
+    rootSchema,
+    0,
+    new Set<string>(),
+  );
+  const record = asRecord(value);
+  if (!record) return undefined;
+  return matchesStructuredOutputSchema(
+    record,
+    rootSchema,
+    rootSchema,
+    0,
+    new Set<string>(),
+  )
+    ? record
+    : undefined;
+}
+
+function resolveLocalSchemaRef(
+  ref: string,
+  rootSchema: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (ref === "#") return rootSchema;
+  if (!ref.startsWith("#/")) return undefined;
+  let current: unknown = rootSchema;
+  for (const rawPart of ref.slice(2).split("/")) {
+    const part = rawPart.replaceAll("~1", "/").replaceAll("~0", "~");
+    current = asRecord(current)?.[part];
+    if (current === undefined) return undefined;
+  }
+  return asRecord(current);
+}
+
+function synthesizeSchemaValue(
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+): unknown {
+  if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH) return undefined;
+  if (typeof schema.$ref === "string") {
+    if (seenRefs.has(schema.$ref)) return undefined;
+    const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
+    if (!target) return undefined;
+    const nextRefs = new Set(seenRefs);
+    nextRefs.add(schema.$ref);
+    return synthesizeSchemaValue(target, rootSchema, depth + 1, nextRefs);
+  }
+  if ("not" in schema) return undefined;
+  if ("const" in schema) return structuredClone(schema.const);
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    return structuredClone(schema.enum[0]);
+  }
+  if ("default" in schema && schema.default !== undefined) {
+    const candidate = structuredClone(schema.default);
+    if (
+      matchesStructuredOutputSchema(
+        candidate,
+        schema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+      )
+    ) {
+      return candidate;
+    }
+  }
+  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    const merged = mergeAllOfObjectSchemas(schema, rootSchema, seenRefs);
+    if (!merged) return undefined;
+    return synthesizeSchemaValue(merged, rootSchema, depth + 1, seenRefs);
+  }
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    for (const branch of schema.oneOf) {
+      const branchRecord = asRecord(branch);
+      if (!branchRecord) continue;
+      const candidate = synthesizeSchemaValue(
+        branchRecord,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+      );
+      if (
+        candidate !== undefined &&
+        matchesStructuredOutputSchema(
+          candidate,
+          schema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      ) {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    for (const branch of schema.anyOf) {
+      const branchRecord = asRecord(branch);
+      if (!branchRecord) continue;
+      const candidate = synthesizeSchemaValue(
+        branchRecord,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+      );
+      if (
+        candidate !== undefined &&
+        matchesStructuredOutputSchema(
+          candidate,
+          schema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      ) {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
+  const types = Array.isArray(schema.type)
+    ? schema.type.filter((item): item is string => typeof item === "string")
+    : typeof schema.type === "string"
+      ? [schema.type]
+      : [];
+  const primaryType =
+    types.find((item) => (depth === 0 ? item === "object" : item !== "null")) ??
+    types[0] ??
+    (schema.properties !== undefined ||
+    schema.required !== undefined ||
+    schema.additionalProperties !== undefined
+      ? "object"
+      : schema.items !== undefined || schema.prefixItems !== undefined
+        ? "array"
+        : depth === 0
+          ? "object"
+          : "string");
+
+  switch (primaryType) {
+    case "object":
+      return synthesizeObjectValue(schema, rootSchema, depth, seenRefs);
+    case "array":
+      return synthesizeArrayValue(schema, rootSchema, depth, seenRefs);
+    case "integer":
+      return synthesizeNumberValue(schema, true);
+    case "number":
+      return synthesizeNumberValue(schema, false);
+    case "string":
+      return synthesizeStringValue(schema);
+    case "boolean":
+      return false;
+    case "null":
+      return null;
+    default:
+      return undefined;
+  }
+}
+
+function mergeAllOfObjectSchemas(
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  seenRefs: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  const properties: Record<string, unknown> = {
+    ...(asRecord(schema.properties) ?? {}),
+  };
+  const required = new Set<string>(
+    Array.isArray(schema.required)
+      ? schema.required.filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [],
+  );
+  let additionalProperties: unknown = schema.additionalProperties;
+  for (const item of Array.isArray(schema.allOf) ? schema.allOf : []) {
+    let branch = asRecord(item);
+    if (!branch) return undefined;
+    if (typeof branch.$ref === "string") {
+      if (seenRefs.has(branch.$ref)) return undefined;
+      branch = resolveLocalSchemaRef(branch.$ref, rootSchema);
+      if (!branch) return undefined;
+    }
+    if (
+      branch.type !== undefined &&
+      branch.type !== "object" &&
+      !(Array.isArray(branch.type) && branch.type.includes("object"))
+    ) {
+      return undefined;
+    }
+    Object.assign(properties, asRecord(branch.properties) ?? {});
+    for (const key of Array.isArray(branch.required) ? branch.required : []) {
+      if (typeof key === "string") required.add(key);
+    }
+    if (branch.additionalProperties === false) {
+      additionalProperties = false;
+    } else if (
+      additionalProperties === undefined &&
+      branch.additionalProperties !== undefined
+    ) {
+      additionalProperties = branch.additionalProperties;
+    }
+  }
+  const { allOf: _allOf, ...rest } = schema;
+  return {
+    ...rest,
+    type: "object",
+    properties,
+    required: [...required],
+    ...(additionalProperties !== undefined ? { additionalProperties } : {}),
+  };
+}
+
+function synthesizeObjectValue(
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  const properties = asRecord(schema.properties);
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((key): key is string => typeof key === "string")
+    : [];
+  const minProperties =
+    typeof schema.minProperties === "number" && schema.minProperties > 0
+      ? Math.ceil(schema.minProperties)
+      : 0;
+  const maxProperties =
+    typeof schema.maxProperties === "number" && schema.maxProperties >= 0
+      ? Math.floor(schema.maxProperties)
+      : Number.POSITIVE_INFINITY;
+  if (required.length > maxProperties) return undefined;
+
+  const result: Record<string, unknown> = {};
+  for (const key of required) {
+    const propSchema = asRecord(properties?.[key]);
+    if (!propSchema) {
+      if (schema.additionalProperties === false) return undefined;
+      const additionalSchema = asRecord(schema.additionalProperties);
+      const value = additionalSchema
+        ? synthesizeSchemaValue(
+            additionalSchema,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+          )
+        : DEFERRED_CHILD_REPLY;
+      if (value === undefined) return undefined;
+      result[key] = value;
+      continue;
+    }
+    const value = synthesizeSchemaValue(
+      propSchema,
+      rootSchema,
+      depth + 1,
+      seenRefs,
+    );
+    if (value === undefined) return undefined;
+    result[key] = value;
+  }
+
+  if (properties) {
+    for (const [key, rawProp] of Object.entries(properties)) {
+      if (Object.keys(result).length >= minProperties) break;
+      if (Object.hasOwn(result, key)) continue;
+      const propSchema = asRecord(rawProp);
+      if (!propSchema) continue;
+      const value = synthesizeSchemaValue(
+        propSchema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+      );
+      if (value === undefined) continue;
+      result[key] = value;
+    }
+  }
+
+  let extraIndex = 0;
+  while (
+    Object.keys(result).length < minProperties &&
+    schema.additionalProperties !== false
+  ) {
+    const key = `deferred_${extraIndex++}`;
+    if (Object.hasOwn(result, key)) continue;
+    const additionalSchema = asRecord(schema.additionalProperties);
+    const value = additionalSchema
+      ? synthesizeSchemaValue(additionalSchema, rootSchema, depth + 1, seenRefs)
+      : DEFERRED_CHILD_REPLY;
+    if (value === undefined) return undefined;
+    result[key] = value;
+  }
+
+  if (Object.keys(result).length < minProperties) return undefined;
+
+  if (
+    depth === 0 &&
+    Object.keys(result).length === 0 &&
+    (!properties || Object.keys(properties).length === 0) &&
+    schema.additionalProperties !== false &&
+    maxProperties >= 2
+  ) {
+    const openDefault = { deferred: true, message: DEFERRED_CHILD_REPLY };
+    if (
+      matchesStructuredOutputSchema(
+        openDefault,
+        schema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+      )
+    ) {
+      return openDefault;
+    }
+  }
+  return result;
+}
+
+function synthesizeArrayValue(
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+): unknown[] | undefined {
+  if (schema.contains !== undefined || schema.uniqueItems === true) {
+    const min =
+      typeof schema.minItems === "number" && schema.minItems > 0
+        ? Math.ceil(schema.minItems)
+        : 0;
+    if (min > 0) return undefined;
+  }
+  const minItems =
+    typeof schema.minItems === "number" && schema.minItems > 0
+      ? Math.ceil(schema.minItems)
+      : 0;
+  const maxItems =
+    typeof schema.maxItems === "number" && schema.maxItems >= 0
+      ? Math.floor(schema.maxItems)
+      : Number.POSITIVE_INFINITY;
+  if (minItems > maxItems) return undefined;
+  const prefixItems = Array.isArray(schema.prefixItems)
+    ? schema.prefixItems
+    : [];
+  const itemsSchema = asRecord(schema.items);
+  const result: unknown[] = [];
+  for (let index = 0; index < minItems; index++) {
+    const elemSchema = asRecord(prefixItems[index]) ?? itemsSchema;
+    if (!elemSchema) {
+      if (schema.items === false) return undefined;
+      result.push(DEFERRED_CHILD_REPLY);
+      continue;
+    }
+    const elem = synthesizeSchemaValue(
+      elemSchema,
+      rootSchema,
+      depth + 1,
+      seenRefs,
+    );
+    if (elem === undefined) return undefined;
+    result.push(elem);
+  }
+  return result;
+}
+
+function synthesizeNumberValue(
+  schema: Record<string, unknown>,
+  integer: boolean,
+): number | undefined {
+  const step =
+    typeof schema.multipleOf === "number" && schema.multipleOf > 0
+      ? schema.multipleOf
+      : integer
+        ? 1
+        : undefined;
+  if (integer && step !== undefined && !Number.isInteger(step)) {
+    return undefined;
+  }
+  let lower = Number.NEGATIVE_INFINITY;
+  let lowerExclusive = false;
+  if (typeof schema.minimum === "number") lower = schema.minimum;
+  if (typeof schema.exclusiveMinimum === "number") {
+    if (schema.exclusiveMinimum >= lower) {
+      lower = schema.exclusiveMinimum;
+      lowerExclusive = true;
+    }
+  }
+  let upper = Number.POSITIVE_INFINITY;
+  let upperExclusive = false;
+  if (typeof schema.maximum === "number") upper = schema.maximum;
+  if (typeof schema.exclusiveMaximum === "number") {
+    if (schema.exclusiveMaximum <= upper) {
+      upper = schema.exclusiveMaximum;
+      upperExclusive = true;
+    }
+  }
+
+  const satisfiesBounds = (candidate: number): boolean => {
+    if (!Number.isFinite(candidate)) return false;
+    if (integer && !Number.isInteger(candidate)) return false;
+    if (lowerExclusive ? candidate <= lower : candidate < lower) return false;
+    if (upperExclusive ? candidate >= upper : candidate > upper) return false;
+    if (step !== undefined) {
+      const ratio = candidate / step;
+      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return false;
+    }
+    return true;
+  };
+
+  if (satisfiesBounds(0)) return 0;
+  if (Number.isFinite(lower)) {
+    if (step !== undefined) {
+      let k = Math.ceil(lower / step);
+      let candidate = k * step;
+      if (lowerExclusive && candidate <= lower) {
+        k += 1;
+        candidate = k * step;
+      }
+      return satisfiesBounds(candidate) ? candidate : undefined;
+    }
+    const candidate = lowerExclusive
+      ? lower === 0
+        ? 1
+        : lower + Math.min(1, Math.abs(lower) * 0.5 || 1)
+      : lower;
+    if (satisfiesBounds(candidate)) return candidate;
+    if (Number.isFinite(upper)) {
+      const mid = (lower + upper) / 2;
+      if (satisfiesBounds(mid)) return mid;
+    }
+    return undefined;
+  }
+  if (Number.isFinite(upper)) {
+    if (step !== undefined) {
+      let k = Math.floor(upper / step);
+      let candidate = k * step;
+      if (upperExclusive && candidate >= upper) {
+        k -= 1;
+        candidate = k * step;
+      }
+      return satisfiesBounds(candidate) ? candidate : undefined;
+    }
+    const candidate = upperExclusive ? upper - 1 : upper;
+    return satisfiesBounds(candidate) ? candidate : undefined;
+  }
+  return undefined;
+}
+
+function synthesizeStringValue(
+  schema: Record<string, unknown>,
+): string | undefined {
+  if (typeof schema.pattern === "string" || typeof schema.format === "string") {
+    return undefined;
+  }
+  const minLength =
+    typeof schema.minLength === "number" && schema.minLength > 0
+      ? Math.ceil(schema.minLength)
+      : 0;
+  const maxLength =
+    typeof schema.maxLength === "number" && schema.maxLength >= 0
+      ? Math.floor(schema.maxLength)
+      : Number.POSITIVE_INFINITY;
+  if (minLength > maxLength || minLength > 4096) return undefined;
+  if (
+    DEFERRED_CHILD_REPLY.length >= minLength &&
+    DEFERRED_CHILD_REPLY.length <= maxLength
+  ) {
+    return DEFERRED_CHILD_REPLY;
+  }
+  if (maxLength === 0) return "";
+  if (minLength <= "deferred".length && "deferred".length <= maxLength) {
+    return "deferred";
+  }
+  return "x".repeat(minLength);
+}
+
+function matchesStructuredOutputSchema(
+  value: unknown,
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  depth = 0,
+  seenRefs: ReadonlySet<string> = new Set<string>(),
+): boolean {
+  if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return false;
+  if (
+    "if" in schema ||
+    "dependentRequired" in schema ||
+    "dependentSchemas" in schema ||
+    "propertyNames" in schema ||
+    "patternProperties" in schema
+  ) {
+    return false;
+  }
+  if (typeof schema.$ref === "string") {
+    if (seenRefs.has(schema.$ref)) return false;
+    const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
+    if (!target) return false;
+    const nextRefs = new Set(seenRefs);
+    nextRefs.add(schema.$ref);
+    return matchesStructuredOutputSchema(
+      value,
+      target,
+      rootSchema,
+      depth + 1,
+      nextRefs,
+    );
+  }
+  if ("not" in schema) {
+    const notSchema = asRecord(schema.not);
+    if (
+      !notSchema ||
+      matchesStructuredOutputSchema(
+        value,
+        notSchema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+      )
+    ) {
+      return false;
+    }
+  }
+  if ("const" in schema && !jsonDeepEqual(value, schema.const)) {
+    return false;
+  }
+  if (
+    Array.isArray(schema.enum) &&
+    !schema.enum.some((member) => jsonDeepEqual(value, member))
+  ) {
+    return false;
+  }
+  if (Array.isArray(schema.allOf)) {
+    for (const branch of schema.allOf) {
+      const branchRecord = asRecord(branch);
+      if (
+        !branchRecord ||
+        !matchesStructuredOutputSchema(
+          value,
+          branchRecord,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  if (Array.isArray(schema.anyOf)) {
+    const matched = schema.anyOf.some((branch) => {
+      const branchRecord = asRecord(branch);
+      return (
+        branchRecord !== undefined &&
+        matchesStructuredOutputSchema(
+          value,
+          branchRecord,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      );
+    });
+    if (!matched) return false;
+  }
+  if (Array.isArray(schema.oneOf)) {
+    let matches = 0;
+    for (const branch of schema.oneOf) {
+      const branchRecord = asRecord(branch);
+      if (!branchRecord) return false;
+      if (
+        matchesStructuredOutputSchema(
+          value,
+          branchRecord,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      ) {
+        matches += 1;
+      }
+    }
+    if (matches !== 1) return false;
+  }
+  if (schema.type !== undefined) {
+    const types = Array.isArray(schema.type)
+      ? schema.type.filter((item): item is string => typeof item === "string")
+      : typeof schema.type === "string"
+        ? [schema.type]
+        : [];
+    if (
+      types.length > 0 &&
+      !types.some((item) => matchesJsonType(value, item))
+    ) {
+      return false;
+    }
+  }
+  if (typeof value === "string") {
+    if (typeof schema.minLength === "number" && value.length < schema.minLength)
+      return false;
+    if (typeof schema.maxLength === "number" && value.length > schema.maxLength)
+      return false;
+    if (typeof schema.format === "string") return false;
+    if (typeof schema.pattern === "string") {
+      try {
+        if (!new RegExp(schema.pattern, "u").test(value)) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return false;
+    if (typeof schema.minimum === "number" && value < schema.minimum)
+      return false;
+    if (typeof schema.maximum === "number" && value > schema.maximum)
+      return false;
+    if (
+      typeof schema.exclusiveMinimum === "number" &&
+      value <= schema.exclusiveMinimum
+    )
+      return false;
+    if (
+      typeof schema.exclusiveMaximum === "number" &&
+      value >= schema.exclusiveMaximum
+    )
+      return false;
+    if (typeof schema.multipleOf === "number" && schema.multipleOf > 0) {
+      const ratio = value / schema.multipleOf;
+      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return false;
+    }
+  }
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === "number" && value.length < schema.minItems)
+      return false;
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems)
+      return false;
+    if (schema.contains !== undefined && value.length === 0) return false;
+    const prefixItems = Array.isArray(schema.prefixItems)
+      ? schema.prefixItems
+      : [];
+    const itemsSchema = asRecord(schema.items);
+    for (const [index, elem] of value.entries()) {
+      if (index < prefixItems.length) {
+        const prefixRecord = asRecord(prefixItems[index]);
+        if (
+          prefixRecord &&
+          !matchesStructuredOutputSchema(
+            elem,
+            prefixRecord,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+          )
+        ) {
+          return false;
+        }
+      } else if (schema.items === false) {
+        return false;
+      } else if (
+        itemsSchema &&
+        !matchesStructuredOutputSchema(
+          elem,
+          itemsSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  const record = asRecord(value);
+  if (record) {
+    const keys = Object.keys(record);
+    if (
+      typeof schema.minProperties === "number" &&
+      keys.length < schema.minProperties
+    ) {
+      return false;
+    }
+    if (
+      typeof schema.maxProperties === "number" &&
+      keys.length > schema.maxProperties
+    ) {
+      return false;
+    }
+    for (const req of Array.isArray(schema.required) ? schema.required : []) {
+      if (typeof req === "string" && !Object.hasOwn(record, req)) return false;
+    }
+    const properties = asRecord(schema.properties);
+    const additionalSchema = asRecord(schema.additionalProperties);
+    for (const [key, propVal] of Object.entries(record)) {
+      if (properties && Object.hasOwn(properties, key)) {
+        const propSchema = asRecord(properties[key]);
+        if (
+          propSchema &&
+          !matchesStructuredOutputSchema(
+            propVal,
+            propSchema,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+          )
+        ) {
+          return false;
+        }
+      } else if (schema.additionalProperties === false) {
+        return false;
+      } else if (
+        additionalSchema &&
+        !matchesStructuredOutputSchema(
+          propVal,
+          additionalSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function matchesJsonType(value: unknown, expected: string): boolean {
+  switch (expected) {
+    case "object":
+      return asRecord(value) !== undefined;
+    case "array":
+      return Array.isArray(value);
+    case "string":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "null":
+      return value === null;
+    default:
+      return false;
+  }
+}
+
+function jsonDeepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length &&
+      left.every((item, index) => jsonDeepEqual(item, right[index]))
+    );
+  }
+  const leftRecord = asRecord(left);
+  const rightRecord = asRecord(right);
+  if (leftRecord && rightRecord) {
+    const leftKeys = Object.keys(leftRecord);
+    const rightKeys = Object.keys(rightRecord);
+    return (
+      leftKeys.length === rightKeys.length &&
+      leftKeys.every(
+        (key) =>
+          Object.hasOwn(rightRecord, key) &&
+          jsonDeepEqual(leftRecord[key], rightRecord[key]),
+      )
+    );
+  }
+  return false;
 }

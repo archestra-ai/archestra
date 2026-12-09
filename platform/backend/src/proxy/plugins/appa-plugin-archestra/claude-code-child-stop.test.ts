@@ -1529,6 +1529,503 @@ context_control = true
   },
 );
 
+ledgerTest(
+  "defers closed-schema StructuredOutput Workflow handbacks without violating native schema and honors ahead no_return on Workflow settlement",
+  async ({ makeOrganization, makeAdmin, makeMember }) => {
+    const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
+    if (!databaseUrl) throw new Error("Isolated native test ledger required");
+    vi.spyOn(database, "getDatabaseConnectionString").mockReturnValue(
+      databaseUrl,
+    );
+    config.openappa.enabled = true;
+    config.openappa.offerSigningSecret = "claude-code-workflow-secret-01234";
+    await GuardrailsDeploymentModel.set({ enabled: true });
+    const organizationId = (await makeOrganization()).id;
+    const user = await makeAdmin();
+    await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await installLedgerPolicy({
+      organizationId,
+      userId: user.id,
+      databaseUrl,
+      content: `[policy]
+version = 2
+[[policy.tool]]
+name = "host/archestra/Workflow"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/Bash"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/read_suspicious"
+delta = { trust = "suspicious" }
+[[policy.tool]]
+name = "host/archestra/publish_public"
+requires = { trust = "trusted", audience = { contains = ["public"] } }
+delta = {}
+[policy.deployment]
+context_control = true
+`,
+    });
+
+    const callerId = `user:${user.id}`;
+    const nativeSessionId = randomUUID();
+    const parentId = `${callerId}|${nativeSessionId}`;
+    const adapter = new AppaClaudeCodeAdapter();
+    const plugin = new AppaPluginArchestra([adapter]);
+
+    // Required, closed StructuredOutput schema forbidding extra keys.
+    const closedStructuredTool = {
+      name: "StructuredOutput",
+      description: "Return structured JSON matching the declared schema",
+      input_schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["rows", "tag"],
+        properties: {
+          rows: { type: "integer", minimum: 1 },
+          tag: { type: "string", enum: ["audit", "skip"] },
+        },
+      },
+    };
+    // Pattern-constrained required schema that cannot be synthesized without child data fails closed.
+    expect(
+      adapter.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: {
+                type: "object",
+                additionalProperties: false,
+                required: ["code"],
+                properties: {
+                  code: { type: "string", pattern: "^[0-9]{4}-[A-Z]{2}$" },
+                },
+              },
+            },
+          ],
+        },
+      }),
+    ).toBeUndefined();
+
+    const makeReq = (params: {
+      agentId?: string;
+      messages: unknown[];
+      tools?: unknown[];
+    }) =>
+      claudeCodeRequest({
+        organizationId,
+        callerId,
+        sessionId: parentId,
+        headers: {
+          "user-agent": "claude-cli/2.1.340 (external, cli)",
+          "x-claude-code-session-id": nativeSessionId,
+          ...(params.agentId
+            ? { "x-claude-code-agent-id": params.agentId }
+            : {}),
+        },
+        body: {
+          messages: params.messages,
+          tools: params.tools ?? [
+            BASH_TOOL,
+            {
+              name: "Workflow",
+              description: "Run workflow",
+              input_schema: {
+                type: "object",
+                properties: { script: { type: "string" } },
+              },
+            },
+          ],
+        },
+      });
+
+    const offersForCall = async (callId: string) => {
+      const ledger = new Client({ connectionString: databaseUrl });
+      await ledger.connect();
+      try {
+        const { rows } = await ledger.query(
+          `SELECT decision FROM openappa_operations WHERE organization_id = $1 AND operation_id = $2`,
+          [organizationId, `call:${callId}`],
+        );
+        return (
+          (
+            rows[0]?.decision as {
+              offers?: Array<{ offer_id: string; returns?: unknown }>;
+            }
+          )?.offers ?? []
+        );
+      } finally {
+        await ledger.end();
+      }
+    };
+
+    // Part A: Default-deferred Workflow with closed required StructuredOutput schema.
+    const launchTurn = makeReq({
+      messages: [{ role: "user", content: "Run deferred workflow." }],
+    });
+    await plugin.onSessionInit(launchTurn);
+    await plugin.onToolResults({ ...launchTurn, toolResults: [] });
+    await plugin.onBeforeModel({
+      ...launchTurn,
+      request: launchTurn.requestBody,
+    });
+    const wfAllowed = await plugin.onToolCalls(
+      toolCalls(launchTurn, [
+        {
+          id: "toolu-wf-def",
+          name: "Workflow",
+          arguments: { script: "export default async () => ({})" },
+        },
+      ]),
+    );
+    expect(wfAllowed).toMatchObject({ decision: "allow" });
+    await plugin.onCleanup(launchTurn);
+
+    const asyncLaunchedDef = JSON.stringify({
+      status: "async_launched",
+      taskId: "w-def",
+      runId: "wf_def",
+    });
+    const ackMessages = [
+      { role: "user", content: "Run deferred workflow." },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu-wf-def",
+            name: "Workflow",
+            input: { script: "export default async () => ({})" },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu-wf-def",
+            content: asyncLaunchedDef,
+          },
+        ],
+      },
+    ];
+    const ackTurn = makeReq({ messages: ackMessages });
+    await plugin.onSessionInit(ackTurn);
+    await plugin.onToolResults({
+      ...ackTurn,
+      toolResults: [
+        {
+          id: "toolu-wf-def",
+          name: "Workflow",
+          content: asyncLaunchedDef,
+          isError: false,
+        },
+      ],
+    });
+    await plugin.onModelResponse({ ...ackTurn, response: {} });
+    await plugin.onCleanup(ackTurn);
+
+    // Child reads narrowing `read_suspicious` (accepting its own narrowing offer).
+    const childRead = makeReq({
+      agentId: "a-wf-closed",
+      tools: [BASH_TOOL, closedStructuredTool],
+      messages: [{ role: "user", content: "Count suspicious rows." }],
+    });
+    await plugin.onSessionInit(childRead);
+    await plugin.onToolResults({ ...childRead, toolResults: [] });
+    await plugin.onBeforeModel({
+      ...childRead,
+      request: childRead.requestBody,
+    });
+    const blockedRead = await plugin.onToolCalls(
+      toolCalls(childRead, [
+        { id: "c-read-1", name: "read_suspicious", arguments: {} },
+      ]),
+    );
+    expect(blockedRead).toMatchObject({
+      blocked: [{ id: "c-read-1", name: "read_suspicious" }],
+    });
+    const childReadOffer = (await offersForCall("c-read-1"))[0]?.offer_id;
+    expect(childReadOffer).toBeTruthy();
+
+    const acceptedChild = await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      callerId,
+      sessionId: `${parentId}:a-wf-closed`,
+      parentId,
+      toolCallId: "remedy-c-read-1",
+      controlToolName: "archestra__execute_remedy_plan",
+      originalArguments: JSON.stringify({ offer_id: childReadOffer }),
+      args: { offer_id: childReadOffer },
+    });
+    expect(acceptedChild.result.isError).toBeFalsy();
+
+    const allowedRead = await plugin.onToolCalls(
+      toolCalls(childRead, [
+        { id: "c-read-2", name: "read_suspicious", arguments: {} },
+      ]),
+    );
+    expect(allowedRead).toMatchObject({ decision: "allow" });
+    await plugin.onCleanup(childRead);
+
+    // Child calls StructuredOutput({ rows: 3, tag: "skip" }) -> deferred placeholder must
+    // satisfy `{ rows: >=1 integer, tag: "audit" | "skip", additionalProperties: false }`
+    // without leaking `{ rows: 3, tag: "skip" }`.
+    const childFinish = makeReq({
+      agentId: "a-wf-closed",
+      tools: [BASH_TOOL, closedStructuredTool],
+      messages: [
+        { role: "user", content: "Count suspicious rows." },
+        ...toolRound("c-read-2", "read_suspicious", "3 suspicious rows"),
+      ],
+    });
+    await plugin.onSessionInit(childFinish);
+    await plugin.onToolResults({
+      ...childFinish,
+      toolResults: [
+        {
+          id: "c-read-2",
+          name: "read_suspicious",
+          content: "3 suspicious rows",
+          isError: false,
+        },
+      ],
+    });
+    const deferredOut = await plugin.onToolCalls(
+      toolCalls(childFinish, [
+        {
+          id: "c-out-1",
+          name: "StructuredOutput",
+          arguments: { rows: 3, tag: "skip" },
+        },
+      ]),
+    );
+    expect(deferredOut).toMatchObject({
+      decision: "allow",
+      toolCalls: [
+        {
+          id: "c-out-1",
+          name: "StructuredOutput",
+          arguments: { rows: 1, tag: "audit" },
+        },
+      ],
+    });
+    await plugin.onCleanup(childFinish);
+
+    // Parent receives `<task-notification>` with placeholder -> replaced by Accept/Discard notice.
+    const notifyTurn = makeReq({
+      messages: [
+        ...ackMessages,
+        { role: "assistant", content: "Waiting." },
+        {
+          role: "user",
+          content:
+            '<task-notification>\n<task-id>w-def</task-id>\n<tool-use-id>toolu-wf-def</tool-use-id>\n<status>completed</status>\n<result>{"rows":1,"tag":"audit"}</result>\n</task-notification>',
+        },
+      ],
+    });
+    await plugin.onSessionInit(notifyTurn);
+    await plugin.onToolResults({ ...notifyTurn, toolResults: [] });
+    await plugin.onBeforeModel({
+      ...notifyTurn,
+      request: notifyTurn.requestBody,
+    });
+    const notifyJson = JSON.stringify(notifyTurn.requestBody);
+    expect(notifyJson).not.toContain('\\"rows\\":3');
+    expect(notifyJson).not.toContain('\\"skip\\"');
+    const parentAcceptOffer = notifyJson.match(
+      /offer_id:\s*\\"(ret-[0-9a-f]{16})\\"/,
+    )?.[1];
+    expect(parentAcceptOffer).toBeTruthy();
+    await plugin.onCleanup(notifyTurn);
+
+    // Accepting the parent deferral offer delivers the real `{"rows":3,"tag":"skip"}` payload.
+    const settled = await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      callerId,
+      sessionId: parentId,
+      toolCallId: "remedy-parent-accept",
+      controlToolName: "archestra__execute_remedy_plan",
+      originalArguments: JSON.stringify({ offer_id: parentAcceptOffer }),
+      args: { offer_id: parentAcceptOffer },
+    });
+    expect(settled.result.isError).toBeFalsy();
+    expect(JSON.stringify(settled.result)).toContain('\\"rows\\":3');
+    expect(JSON.stringify(settled.result)).toContain('\\"tag\\":\\"skip\\"');
+
+    // Part B: Block-declared `no_return` overrides default `declares: { deferred: true }` on Workflow settlement.
+    const voidNativeId = randomUUID();
+    const voidParentId = `${callerId}|${voidNativeId}`;
+    const makeVoidReq = (messages: unknown[]) =>
+      claudeCodeRequest({
+        organizationId,
+        callerId,
+        sessionId: voidParentId,
+        headers: {
+          "user-agent": "claude-cli/2.1.340 (external, cli)",
+          "x-claude-code-session-id": voidNativeId,
+        },
+        body: {
+          messages,
+          tools: [
+            BASH_TOOL,
+            {
+              name: "Workflow",
+              description: "Run workflow",
+              input_schema: {
+                type: "object",
+                properties: { script: { type: "string" } },
+              },
+            },
+          ],
+        },
+      });
+
+    const voidOpen = makeVoidReq([
+      { role: "user", content: "Run fire-and-forget workflow." },
+    ]);
+    await plugin.onSessionInit(voidOpen);
+    await plugin.onToolResults({ ...voidOpen, toolResults: [] });
+    await runPytest(plugin, voidOpen);
+
+    const voidStart = makeVoidReq([
+      { role: "user", content: "Run fire-and-forget workflow." },
+      ...pytestRound("ok"),
+    ]);
+    await plugin.onSessionInit(voidStart);
+    await plugin.onToolResults({
+      ...voidStart,
+      toolResults: [pytestResult("ok")],
+    });
+    const declaredVoid = await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      callerId,
+      sessionId: voidParentId,
+      toolCallId: "remedy-ahead-void",
+      controlToolName: "archestra__execute_remedy_plan",
+      originalArguments: JSON.stringify({ no_return: true }),
+      args: { no_return: true },
+    });
+    expect(declaredVoid.result.isError).toBeFalsy();
+
+    // Ahead declarations refuse fan-out calls and offer block-scoped plans (`returns: "void"`).
+    const voidWfHeld = await plugin.onToolCalls(
+      toolCalls(voidStart, [
+        {
+          id: "toolu-wf-held-void",
+          name: "Workflow",
+          arguments: { script: "export default async () => ({})" },
+        },
+      ]),
+    );
+    expect(voidWfHeld).toMatchObject({
+      blocked: [{ id: "toolu-wf-held-void", name: "Workflow" }],
+    });
+    const wfVoidOffer = (await offersForCall("toolu-wf-held-void")).find(
+      (offer) => offer.returns === "void",
+    )?.offer_id;
+    expect(wfVoidOffer).toBeTruthy();
+
+    const appliedVoidOffer = await executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      callerId,
+      sessionId: voidParentId,
+      toolCallId: "remedy-block-void",
+      controlToolName: "archestra__execute_remedy_plan",
+      originalArguments: JSON.stringify({ offer_id: wfVoidOffer }),
+      args: { offer_id: wfVoidOffer },
+    });
+    expect(appliedVoidOffer.result.isError).toBeFalsy();
+
+    // Retrying Workflow without inline args still sends default `declares: { deferred: true }`,
+    // which OpenAPPA overrides with `decision.no_return = true`.
+    const voidWfAllowed = await plugin.onToolCalls(
+      toolCalls(voidStart, [
+        {
+          id: "toolu-wf-ahead-void",
+          name: "Workflow",
+          arguments: { script: "export default async () => ({})" },
+        },
+      ]),
+    );
+    expect(voidWfAllowed).toMatchObject({ decision: "allow" });
+    await plugin.onCleanup(voidStart);
+
+    const asyncLaunchedVoid = JSON.stringify({
+      status: "async_launched",
+      taskId: "w-ahead-void",
+      runId: "wf_void",
+    });
+    const voidAckMessages = [
+      { role: "user", content: "Run fire-and-forget workflow." },
+      ...pytestRound("ok"),
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu-wf-ahead-void",
+            name: "Workflow",
+            input: { script: "export default async () => ({})" },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu-wf-ahead-void",
+            content: asyncLaunchedVoid,
+          },
+        ],
+      },
+    ];
+    const voidAck = makeVoidReq(voidAckMessages);
+    await plugin.onSessionInit(voidAck);
+    await plugin.onToolResults({
+      ...voidAck,
+      toolResults: [
+        {
+          id: "toolu-wf-ahead-void",
+          name: "Workflow",
+          content: asyncLaunchedVoid,
+          isError: false,
+        },
+      ],
+    });
+    await plugin.onModelResponse({ ...voidAck, response: {} });
+    await plugin.onCleanup(voidAck);
+
+    const voidNotify = makeVoidReq([
+      ...voidAckMessages,
+      { role: "assistant", content: "Waiting." },
+      {
+        role: "user",
+        content:
+          "<task-notification>\n<task-id>w-ahead-void</task-id>\n<tool-use-id>toolu-wf-ahead-void</tool-use-id>\n<status>completed</status>\n<result>SHOULD_BE_DISCARDED</result>\n</task-notification>",
+      },
+    ]);
+    await plugin.onSessionInit(voidNotify);
+    await plugin.onToolResults({ ...voidNotify, toolResults: [] });
+    await plugin.onBeforeModel({
+      ...voidNotify,
+      request: voidNotify.requestBody,
+    });
+    const voidNotifyBody = JSON.stringify(voidNotify.requestBody);
+    expect(voidNotifyBody).not.toContain("SHOULD_BE_DISCARDED");
+    expect(voidNotifyBody).toContain("no_return declared; result discarded");
+    await plugin.onCleanup(voidNotify);
+  },
+);
+
 const BASH_TOOL = {
   name: "Bash",
   description: "Run a shell command",

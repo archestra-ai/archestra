@@ -7512,14 +7512,29 @@ async function admitChildHandback(params: {
   if (outcome.decision === "deferred") {
     const isStructuredOutput =
       adapter?.normalizeLocalToolName(call.name) === "StructuredOutput";
-    const deferredBody = isStructuredOutput
-      ? JSON.stringify({ deferred: true, message: DEFERRED_CHILD_REPLY })
+    const deferredBody = adapter?.deferredChildHandbackValue
+      ? adapter.deferredChildHandbackValue({
+          toolName: call.name,
+          requestBody: binding.requestBody,
+        })
       : DEFERRED_CHILD_REPLY;
+    if (deferredBody === undefined) {
+      return {
+        kind: "deny",
+        feedback: DEFERRED_CHILD_REPLY,
+      };
+    }
     const rewritten = adapter?.rewriteChildHandback?.(
       call.arguments,
       deferredBody,
       call.name,
     );
+    if (isStructuredOutput && rewritten === undefined) {
+      return {
+        kind: "deny",
+        feedback: DEFERRED_CHILD_REPLY,
+      };
+    }
     return {
       kind: "release",
       call: {

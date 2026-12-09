@@ -159,7 +159,9 @@ export function bindMintedChildTrajectory(params: {
   // rendered member prompt's digest.
   const derivedSpawnIdentity =
     delegated?.fanOut && delegated.spawnCallId
-      ? `${delegated.spawnCallId}-${(delegated.promptDigest ?? "member").slice(0, 12)}`
+      ? delegated.promptDigest
+        ? `${delegated.spawnCallId}-${delegated.promptDigest.slice(0, 12)}`
+        : undefined
       : delegated?.spawnCallId;
   const childIdentity = childNativeId ?? derivedSpawnIdentity;
   const anchor = workspaceAnchor({
@@ -472,9 +474,10 @@ function delegatedParent(params: {
       spawnerNativeId: params.parentNativeId,
     });
     if (!verified) continue;
+    if (verified.fanOut && !verified.promptDigest) continue;
     const derivedIdentity =
-      verified.fanOut && marker.spawnCallId
-        ? `${marker.spawnCallId}-${(verified.promptDigest ?? "member").slice(0, 12)}`
+      verified.fanOut && marker.spawnCallId && verified.promptDigest
+        ? `${marker.spawnCallId}-${verified.promptDigest.slice(0, 12)}`
         : marker.spawnCallId;
     const childIdentity = params.childNativeId ?? derivedIdentity;
     if (childIdentity && `:${marker.parentId}:`.includes(`:${childIdentity}:`))

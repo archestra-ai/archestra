@@ -469,11 +469,12 @@ pub(crate) fn released_fan_out_spawn(
         if receipt.decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
             return Ok(None);
         }
-        let no_return = semantic
-            .get("declares")
-            .and_then(|declares| declares.get("no_return"))
-            .and_then(Value::as_bool)
-            == Some(true);
+        let no_return = receipt.decision.get("no_return").and_then(Value::as_bool) == Some(true)
+            || semantic
+                .get("declares")
+                .and_then(|declares| declares.get("no_return"))
+                .and_then(Value::as_bool)
+                == Some(true);
         Ok(Some(ReleasedFanOutSpawn { no_return }))
     })
     .map_err(sql_failure)

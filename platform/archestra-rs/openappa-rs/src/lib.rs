@@ -1602,9 +1602,12 @@ impl State {
                 .clone()
                 .ok_or_else(|| invalid_input("missing tool output"))?
         };
+        let recorded_no_return =
+            released.decision.get("no_return").and_then(Value::as_bool) == Some(true);
         let is_no_return_spawn = !cancelled
             && call.spawn
-            && (matches!(declared, Some(crate::input::DeclaredReturn::NoReturn))
+            && (recorded_no_return
+                || matches!(declared, Some(crate::input::DeclaredReturn::NoReturn))
                 || self
                     .runtime
                     .takes_no_return(actor, &format!("call:{call_id}"))
@@ -1693,10 +1696,8 @@ impl State {
                 "OpenAPPA could not settle a withheld tool call: the runtime answered the cancelled {withheld} with {answered}"
             )));
         }
-        let discard_fan_out_output = !cancelled
-            && call.fan_out_spawn
-            && input.settle_fan_out
-            && matches!(declared, Some(crate::input::DeclaredReturn::NoReturn));
+        let discard_fan_out_output =
+            !cancelled && call.fan_out_spawn && input.settle_fan_out && is_no_return_spawn;
         let approved = match &decision {
             HookDecision::Ack
                 if !cancelled

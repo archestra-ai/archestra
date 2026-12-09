@@ -178,6 +178,46 @@ describe("Kimi Code subagents", () => {
         arguments: {
           description: "d",
           prompt_template: "Review {{item}}",
+          items: ["auth", "auth"],
+        },
+      }),
+    ).toEqual(["items"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {{item}}",
+          items: ["auth", " auth "],
+        },
+      }),
+    ).toEqual(["items"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review all modules without substituting item",
+          items: ["auth", "billing"],
+        },
+      }),
+    ).toEqual(["prompt_template"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {item} module",
+          items: ["auth", "billing"],
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {{item}}",
           items: ["a"],
           run_in_background: true,
         },

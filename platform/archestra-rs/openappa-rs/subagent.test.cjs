@@ -743,3 +743,84 @@ test('the Observe line accepts and records a background child read below its flo
     assert.deepEqual(rows, [narrowed], `${tool}: the session trace records the parent's narrower label`);
   }
 });
+
+test('block-declared no_return overrides default deferred declarations for both async fan-out settlement and synchronous fan-out output discard', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  // 1. Async Workflow fan-out settled via settleFanOutCall:
+  // Ahead declarations intentionally refuse fan-out calls and offer block-scoped plans (including `returns: "void"`).
+  // Retrying the fan-out call still carries the proxy's default `declares: { deferred: true }` on the wire.
+  const wf = family();
+  assert.equal((await wf.hook(wf.parent, wf.call('c0', 'publish'))).decision, 'allow_call');
+  await wf.hook(wf.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+  const declaredWf = await wf.remedy(wf.parent, 'remedy-wf-ahead', { no_return: true });
+  assert.equal(declaredWf.result.isError, false, JSON.stringify(declaredWf));
+  const wfHeld = await wf.hook(
+    wf.parent,
+    wf.spawnCall('wf-held', {
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(wfHeld.decision, 'deny_call', JSON.stringify(wfHeld));
+  const wfVoidOffer = wfHeld.offers.find((offer) => offer.returns === 'void');
+  assert.ok(wfVoidOffer, JSON.stringify(wfHeld));
+  const appliedWf = await wf.remedy(wf.parent, 'remedy-wf-void', { offer_id: wfVoidOffer.offer_id });
+  assert.equal(appliedWf.result.isError, false, JSON.stringify(appliedWf));
+  const wfAllowed = await wf.hook(
+    wf.parent,
+    wf.spawnCall('wf-1', {
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(wfAllowed.decision, 'allow_call', JSON.stringify(wfAllowed));
+  assert.equal(wfAllowed.no_return, true, JSON.stringify(wfAllowed));
+  const settledWf = await wf.hook(wf.parent, {
+    event: 'settle_call',
+    tool_call_id: 'wf-1',
+  });
+  assert.deepEqual(settledWf, { decision: 'ack', fan_out_settled: true, no_return: true });
+
+  // 2. Synchronous AgentSwarm fan-out settled via tool_result (settle_fan_out: true):
+  const swarm = family();
+  assert.equal((await swarm.hook(swarm.parent, swarm.call('c0', 'publish'))).decision, 'allow_call');
+  await swarm.hook(swarm.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+  const declaredSwarm = await swarm.remedy(swarm.parent, 'remedy-swarm-ahead', { no_return: true });
+  assert.equal(declaredSwarm.result.isError, false, JSON.stringify(declaredSwarm));
+  const swarmHeld = await swarm.hook(
+    swarm.parent,
+    swarm.spawnCall('swarm-held', {
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(swarmHeld.decision, 'deny_call', JSON.stringify(swarmHeld));
+  const swarmVoidOffer = swarmHeld.offers.find((offer) => offer.returns === 'void');
+  assert.ok(swarmVoidOffer, JSON.stringify(swarmHeld));
+  const appliedSwarm = await swarm.remedy(swarm.parent, 'remedy-swarm-void', { offer_id: swarmVoidOffer.offer_id });
+  assert.equal(appliedSwarm.result.isError, false, JSON.stringify(appliedSwarm));
+  const swarmAllowed = await swarm.hook(
+    swarm.parent,
+    swarm.spawnCall('swarm-1', {
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(swarmAllowed.decision, 'allow_call', JSON.stringify(swarmAllowed));
+  assert.equal(swarmAllowed.no_return, true, JSON.stringify(swarmAllowed));
+  const swarmResult = await swarm.hook(swarm.parent, {
+    event: 'tool_result',
+    tool_call_id: 'swarm-1',
+    output: 'sensitive swarm member output',
+    outcome: 'success',
+    settle_fan_out: true,
+  });
+  assert.equal(swarmResult.decision, 'ack', JSON.stringify(swarmResult));
+  assert.equal(swarmResult.output_source, 'runtime', JSON.stringify(swarmResult));
+  assert.match(swarmResult.approved_output, /no_return declared; output discarded/);
+});

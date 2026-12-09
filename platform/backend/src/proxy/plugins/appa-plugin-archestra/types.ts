@@ -448,6 +448,17 @@ export type AppaClientAdapter = {
   isChildHandbackTool?(name: string): boolean;
   /** Payload carried by a native child handback call. */
   childHandbackValue?(args: unknown, toolName?: string): string | undefined;
+  /**
+   * Zero-information placeholder payload for a deferred native child handback,
+   * conforming to any schema declared on `requestBody` for `toolName`. Returns
+   * `undefined` when the tool's declared schema cannot be satisfied without
+   * child data, so the proxy can withhold the call instead of releasing
+   * schema-invalid arguments.
+   */
+  deferredChildHandbackValue?(params: {
+    toolName: string;
+    requestBody: unknown;
+  }): string | undefined;
   /** Rewrites a native handback so the parent receives admitted bytes and a marker. */
   rewriteChildHandback?(
     args: unknown,

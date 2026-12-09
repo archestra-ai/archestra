@@ -2832,6 +2832,24 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         { description: "d", prompt_template: "Check {{item}}" },
         "items",
       ],
+      [
+        "AgentSwarm",
+        {
+          description: "d",
+          prompt_template: "Check {{item}}",
+          items: ["auth", "auth"],
+        },
+        "items",
+      ],
+      [
+        "AgentSwarm",
+        {
+          description: "d",
+          prompt_template: "Check every module identically",
+          items: ["auth", "billing"],
+        },
+        "prompt_template",
+      ],
     ] as const)(
       "refuses a %s spawn a marker cannot bind (%j)",
       async (name, args, field) => {

@@ -79,7 +79,10 @@ export function AgentNameCell({
       <div
         className={cn(
           "flex min-w-0 items-center gap-2",
+          // Not on a built-in row: its name shrinks already, and this rule
+          // would also shrink the Built-in badge and cut off its label.
           nameIndicator &&
+            !builtIn &&
             "[&>a]:min-w-0 [&>a]:shrink [&>button]:min-w-0 [&>button]:shrink [&>span]:min-w-0 [&>span]:shrink",
           // The height of the badge box below, which a built-in row lacks
           // when it has no other badge.

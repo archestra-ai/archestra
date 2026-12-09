@@ -2099,9 +2099,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           runtimeProofs.push({
             id: call.id,
             name: call.name,
-            action: runtime.action,
-            session,
-            spawn: runtime.spawn,
             wrapped: runtime.wrapper !== undefined,
           });
           released.push(signedCall({ call, runtime, proof }));
@@ -4862,9 +4859,6 @@ async function signObservedRuntimeCalls(
       runtimeProofs.push({
         id: call.id,
         name: call.name,
-        action: runtime.action,
-        session: observer.session,
-        spawn: false,
         wrapped: runtime.wrapper !== undefined,
       });
       toolCalls.push(signedCall({ call, runtime, proof }));

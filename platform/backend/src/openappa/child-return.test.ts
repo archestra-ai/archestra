@@ -571,9 +571,9 @@ describe("OpenAPPA child-return markers", () => {
   });
 
   test("strips legacy two-line and space-collapsed child return markers", () => {
-    const marker = requiredMarker(RETURN);
-    const legacyTwoLine = marker.replace(/^▄█▄▄▄█▄/, "▄█▄▄▄█▄\n██▄█▄██");
-    const legacyCollapsed = marker.replace(/^▄█▄▄▄█▄/, "▄█▄▄▄█▄ ██▄█▄██");
+    // As the old writer emitted them, display code included.
+    const legacyTwoLine = "▄█▄▄▄█▄\n██▄█▄██  finished subagent KDG-YQXH";
+    const legacyCollapsed = "▄█▄▄▄█▄ ██▄█▄██  finished subagent KDG-YQXH";
 
     for (const candidate of [legacyTwoLine, legacyCollapsed]) {
       const body = {

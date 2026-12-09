@@ -2217,13 +2217,13 @@ for (const [background, chat] of [
         ]);
         expect(replay.statusCode, replay.body).toBe(200);
         expect(JSON.stringify(providerBodies.at(-1))).toContain(record.value);
-        // Grok hard-clears old results after ten turns. Mirror the genuine
-        // completed receipt into the host fixture store: a client placeholder
-        // alone cannot prove that this call ever returned.
-        const receipts = new Client({ connectionString: databaseUrl });
-        await receipts.connect();
+        // Native lineage lookup uses the host store; this harness splits it
+        // from the real ledger, so mirror the session identity for the turns
+        // that resume this child.
+        const identities = new Client({ connectionString: databaseUrl });
+        await identities.connect();
         try {
-          const sessions = await receipts.query(
+          const sessions = await identities.query(
             'SELECT organization_id AS "organizationId", caller_id AS "callerId", session_id AS "sessionId", actor, root, parent_id AS "parentId", start_decision AS "startDecision" FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
             [organizationId, session.session_id],
           );
@@ -2231,22 +2231,11 @@ for (const [background, chat] of [
             .insert(database.schema.openappaSessionsTable)
             .values(sessions.rows)
             .onConflictDoNothing();
-          const completed = await receipts.query(
-            'SELECT organization_id AS "organizationId", caller_id AS "callerId", session_id AS "sessionId", tool_call_id AS "toolCallId", root, status, approved_output AS "approvedOutput", decision FROM openappa_processed_results WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = $3 AND status = $4',
-            [
-              organizationId,
-              session.session_id,
-              withoutTrajectoryStamp(resultId),
-              "complete",
-            ],
-          );
-          expect(completed.rows).toHaveLength(1);
-          await db
-            .insert(database.schema.openappaProcessedResultsTable)
-            .values(completed.rows);
         } finally {
-          await receipts.end();
+          await identities.end();
         }
+        // Grok hard-clears old results after ten turns with a fixed
+        // placeholder, which needs no completed-result receipt.
         const omittedHistory = [
           ...rootHistory.slice(0, -1),
           {

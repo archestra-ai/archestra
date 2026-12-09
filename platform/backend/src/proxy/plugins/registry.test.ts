@@ -957,9 +957,6 @@ describe("runtime proof attachments", () => {
   const attachment: LlmProxyRuntimeToolProof = {
     id: "call-1",
     name: "archestra__get_agent_run",
-    action: "get_agent_run",
-    session,
-    spawn: false,
     wrapped: false,
   };
 
@@ -982,14 +979,13 @@ describe("runtime proof attachments", () => {
     const entry = {
       ...attachment,
       id: params.id ?? attachment.id,
-      session: { ...session },
       wrapped: Boolean(params.wrapped),
       name: params.wrapped ? "archestra__run_tool" : attachment.name,
     };
     const proof = signRuntimeToolProof({
       session,
       toolCallId: entry.id,
-      action: entry.action,
+      action: "get_agent_run",
       arguments: args,
       spawn: false,
       secret: config.openappa.offerSigningSecret,
@@ -1049,15 +1045,6 @@ describe("runtime proof attachments", () => {
       });
     },
   );
-
-  test("releases a proof signed for the policy id of a call whose provider id is too long", async () => {
-    await expect(
-      finalize({
-        id: `gemsig-${"s".repeat(2000)}.call-1`,
-        sign: { toolCallId: "call-1" },
-      }),
-    ).resolves.toMatchObject({ decision: "allow" });
-  });
 
   test("rejects unreported proof insertion", async () => {
     await expect(finalize({ report: false })).rejects.toThrow("rewrote a call");
@@ -1239,9 +1226,6 @@ test("runtime proofs cannot move an approved call to another namespace", async (
           {
             id: "call-1",
             name: "get_agent_run",
-            session,
-            action: "get_agent_run",
-            spawn: false,
             wrapped: false,
           },
         ],

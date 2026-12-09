@@ -8,7 +8,6 @@ import {
   isDelegationMarkerLine,
 } from "@/openappa/delegation";
 import { RUNTIME_TOOL_PROOF_ARGUMENT } from "@/openappa/runtime-tool-claims";
-import type { OpenAppaSession } from "@/openappa/service";
 import { canonicalJson } from "@/openappa/wire";
 import type { CommonToolResult, HostedToolCall } from "@/types";
 import { ApiError } from "@/types";
@@ -99,9 +98,6 @@ export type LlmProxyToolCallAnnotation = {
 export type LlmProxyRuntimeToolProof = {
   id: string;
   name: string;
-  action: string;
-  session: OpenAppaSession;
-  spawn: boolean;
   wrapped: boolean;
 };
 

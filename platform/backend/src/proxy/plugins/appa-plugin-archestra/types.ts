@@ -324,6 +324,11 @@ export type AppaClientAdapter = {
   classifySpawnResult?(
     result: CommonToolResult,
   ): AppaSpawnResultDisposition | undefined;
+  /**
+   * The client named to the model as reporting an error result of a spawn
+   * that never started. Without it, the model reads only that it did not start.
+   */
+  readonly spawnErrorReporter?: string;
   /** True when this local tool returns completed child output to the parent. */
   isChildCompletionResult?(result: CommonToolResult): boolean;
   /**

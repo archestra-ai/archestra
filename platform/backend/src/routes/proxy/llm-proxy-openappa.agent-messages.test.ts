@@ -3,12 +3,14 @@ import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
+import logger from "@/logging";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
 import * as appaService from "@/openappa/service";
 import { beforeEach, describe, expect, test } from "@/test";
+import { spyOnLogger } from "@/test/logging";
 import { native } from "@/test/openappa-native-mock";
 import {
   noticeFrom,
@@ -24,6 +26,8 @@ vi.mock(
   async () => (await import("@/test/openappa-native-mock")).native,
 );
 vi.mock("@/cache-manager");
+
+spyOnLogger();
 
 describe("OpenAPPA on the existing LLM proxy", () => {
   const h = useOpenAppaProxyHarness();
@@ -841,6 +845,51 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(forwarded()).toContain("Another Claude session sent a message:");
     });
 
+    test("a withheld message is logged by where it parts from its closest record, never by its text", async () => {
+      native.loadChildReturns.mockImplementation(async () => [
+        {
+          childSessionId: scoped(`${lead}:${auditor}`),
+          childNativeId: auditor,
+          value: "Three triggers are stuck",
+        },
+      ]);
+      answerText();
+      const body = "Three triggers are stuck <\\b>and one more";
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        { role: "assistant", content: "The auditor is on it." },
+        { role: "user", content: toLead(teammateMessage("auditor", body)) },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(forwarded()).toContain("[appa] Message withheld");
+      const withheld = vi
+        .mocked(logger.info)
+        .mock.calls.flatMap(([fields]) =>
+          typeof fields === "object" && fields !== null && "hasEscape" in fields
+            ? [fields]
+            : [],
+        );
+      expect(withheld).toEqual([
+        {
+          sessionId: expect.any(String),
+          kind: "teammate",
+          from: "auditor",
+          path: "relay",
+          step: "exact",
+          recordCount: 1,
+          candidateCount: 2,
+          recordLengths: ["Three triggers are stuck".length],
+          closestRecordLength: "Three triggers are stuck".length,
+          firstDiffByteOffset: "Three triggers are stuck".length,
+          bodyLength: body.length,
+          hasEscape: true,
+          hasHarnessNote: false,
+        },
+      ]);
+      expect(JSON.stringify(withheld)).not.toContain("and one more");
+    });
+
     test("a lead reads a teammate's message only against what that teammate crossed", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
@@ -1216,6 +1265,25 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Message withheld. Its text is not shown here.",
         );
         expect(forwarded()).toContain("did it create pr?");
+        // The structured message no record covers is logged where it is missed.
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.map(([fields]) => fields)
+            .filter(
+              (fields) =>
+                typeof fields === "object" &&
+                fields !== null &&
+                "step" in fields &&
+                fields.step === "structured_unrecorded",
+            ),
+        ).toEqual([
+          expect.objectContaining({
+            kind: "teammate",
+            from: "sched-tools",
+            path: "relay",
+          }),
+        ]);
       });
 
       test("a message the lead has not read is withheld, and stays withheld once the lead replies", async () => {

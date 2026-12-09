@@ -290,7 +290,7 @@ export function ScheduleExecutionHistory({
               )}
             </div>
           ) : (
-            <ol className="relative before:absolute before:bottom-5 before:left-[5px] before:top-5 before:w-px before:bg-border">
+            <ol className="relative before:absolute before:bottom-5 before:left-[13px] before:top-5 before:w-px before:bg-border">
               {[...byYear.entries()].map(([year, yearRuns]) => (
                 <li key={year} className="relative">
                   {year !== currentYear && (
@@ -316,7 +316,7 @@ export function ScheduleExecutionHistory({
                         <li key={run.id} className="relative">
                           <UnstyledButton
                             className={cn(
-                              "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_12px] items-center gap-x-1.5 rounded-md px-0 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_12px]",
+                              "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_14px] items-center gap-x-1.5 rounded-md px-2 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_14px]",
                               expanded && "bg-muted/40",
                               run.id === currentRunId &&
                                 "ring-1 ring-inset ring-primary/40",

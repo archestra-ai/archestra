@@ -144736,10 +144736,13 @@ export type GetScheduleTriggersResponse = GetScheduleTriggersResponses[keyof Get
 
 export type CreateScheduleTriggerData = {
     body: {
-        name: string;
+        /**
+         * Leave out or blank to name it "Scheduled <agent> run", numbered "(2)", "(3)"… when the project already has that name.
+         */
+        name?: string;
         agentId?: string;
         /**
-         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.
+         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId and name are then required.
          */
         projectId?: string;
         enabled?: boolean;

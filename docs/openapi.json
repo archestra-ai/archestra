@@ -563003,8 +563003,8 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string",
-                    "minLength": 1
+                    "description": "Leave out or blank to name it \"Scheduled <agent> run\", numbered \"(2)\", \"(3)\"… when the project already has that name.",
+                    "type": "string"
                   },
                   "agentId": {
                     "type": "string",
@@ -563012,7 +563012,7 @@
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "projectId": {
-                    "description": "Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.",
+                    "description": "Project that holds the schedule. Omit to create a private project named after the schedule; agentId and name are then required.",
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -563035,7 +563035,6 @@
                   }
                 },
                 "required": [
-                  "name",
                   "cronExpression",
                   "timezone",
                   "messageTemplate"

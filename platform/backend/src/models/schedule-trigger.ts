@@ -146,6 +146,26 @@ class ScheduleTriggerModel {
     return trigger ?? null;
   }
 
+  /** Names of the project's schedules, any actor's, that start with `prefix`. */
+  static async findNamesInProjectByPrefix(params: {
+    projectId: string;
+    prefix: string;
+  }): Promise<string[]> {
+    const rows = await db
+      .select({ name: schema.scheduleTriggersTable.name })
+      .from(schema.scheduleTriggersTable)
+      .where(
+        and(
+          eq(schema.scheduleTriggersTable.projectId, params.projectId),
+          ilike(
+            schema.scheduleTriggersTable.name,
+            `${escapeLikePattern(params.prefix)}%`,
+          ),
+        ),
+      );
+    return rows.map((row) => row.name);
+  }
+
   static async create(data: InsertScheduleTrigger): Promise<ScheduleTrigger> {
     const { actorUserId, ...parsed } = InsertScheduleTriggerSchema.parse(data);
     const actor = ownerColumnValues(actorUserId);
@@ -167,10 +187,16 @@ class ScheduleTriggerModel {
     id: string,
     data: Partial<UpdateScheduleTrigger>,
   ): Promise<ScheduleTrigger | null> {
+    const table = schema.scheduleTriggersTable;
     const [updated] = await db
-      .update(schema.scheduleTriggersTable)
+      .update(table)
       .set({
         ...data,
+        // Resuming a paused trigger counts its schedule from now, so the time
+        // it spent paused does not fire a catch-up run on the next tick.
+        ...(data.enabled === true && {
+          lastExecutedAt: sql`case when ${table.enabled} then ${table.lastExecutedAt} else now() end`,
+        }),
         ...(data.cronExpression !== undefined && {
           cronExpression: normalizeCronExpression(data.cronExpression),
         }),

@@ -26,7 +26,6 @@ import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { cn } from "@/lib/utils/tailwind";
 
 export type ScheduleTriggerPickerValue = {
-  enabled: boolean;
   cronExpression: string;
   timezone: string;
 };
@@ -34,6 +33,8 @@ export type ScheduleTriggerPickerValue = {
 type ScheduleTriggerPickerProps = {
   value: ScheduleTriggerPickerValue;
   onChange: (value: ScheduleTriggerPickerValue) => void;
+  /** A paused schedule keeps its cadence but has no upcoming run. */
+  paused?: boolean;
 };
 
 type DayOption = {
@@ -43,7 +44,6 @@ type DayOption = {
 };
 
 const FREQUENCY_OPTIONS: Array<{ value: ScheduleFrequency; label: string }> = [
-  { value: "manual", label: "Manual" },
   { value: "hourly", label: "Every hour" },
   { value: "6h", label: "Every 6 hours" },
   { value: "12h", label: "Every 12 hours" },
@@ -69,6 +69,7 @@ const DEFAULT_WEEKLY_DAY = 1;
 export function ScheduleTriggerPicker({
   value,
   onChange,
+  paused = false,
 }: ScheduleTriggerPickerProps) {
   const initialState = getInitialState(value);
   const [frequency, setFrequency] = useState(initialState.frequency);
@@ -89,49 +90,35 @@ export function ScheduleTriggerPicker({
     frequency === "custom" ? normalizeCron(customDraft) : structuredCron;
   const customIsValid =
     frequency === "custom" && isValidCronExpression(customDraft);
-  const summaryIsValid =
-    frequency !== "manual" && (frequency !== "custom" || customIsValid);
+  const summaryIsValid = frequency !== "custom" || customIsValid;
 
-  const emit = (next: { enabled: boolean; cronExpression: string }) => {
-    onChange({ ...next, timezone: value.timezone });
+  const emit = (cronExpression: string) => {
+    onChange({ cronExpression, timezone: value.timezone });
   };
 
   const emitStructured = (
-    nextFrequency: Exclude<ScheduleFrequency, "manual" | "custom">,
+    nextFrequency: Exclude<ScheduleFrequency, "custom">,
     nextHour = hour,
     nextMinute = minute,
     nextDays = days,
     nextWeeklyDay = weeklyDay,
   ) => {
-    emit({
-      enabled: true,
-      cronExpression:
-        buildScheduleCron(
-          nextFrequency,
-          nextHour,
-          nextMinute,
-          nextFrequency === "weekly" ? [nextWeeklyDay] : nextDays,
-        ) ?? "",
-    });
+    emit(
+      buildScheduleCron(
+        nextFrequency,
+        nextHour,
+        nextMinute,
+        nextFrequency === "weekly" ? [nextWeeklyDay] : nextDays,
+      ) ?? "",
+    );
   };
 
   const handleFrequencyChange = (nextFrequency: ScheduleFrequency) => {
-    if (nextFrequency === "manual") {
-      setFrequency(nextFrequency);
-      emit({ enabled: false, cronExpression: value.cronExpression });
-      return;
-    }
-
     if (nextFrequency === "custom") {
-      const seed =
-        frequency === "custom"
-          ? customDraft
-          : frequency === "manual"
-            ? value.cronExpression
-            : structuredCron;
+      const seed = frequency === "custom" ? customDraft : structuredCron;
       setCustomDraft(normalizeCron(seed));
       setFrequency(nextFrequency);
-      emit({ enabled: true, cronExpression: normalizeCron(seed) });
+      emit(normalizeCron(seed));
       return;
     }
 
@@ -146,7 +133,7 @@ export function ScheduleTriggerPicker({
     const nextMinute = String(Number(match[2]));
     setHour(nextHour);
     setMinute(nextMinute);
-    if (frequency !== "manual" && frequency !== "custom") {
+    if (frequency !== "custom") {
       emitStructured(frequency, nextHour, nextMinute);
     }
   };
@@ -163,7 +150,7 @@ export function ScheduleTriggerPicker({
 
   const handleCustomChange = (nextDraft: string) => {
     setCustomDraft(nextDraft);
-    emit({ enabled: true, cronExpression: normalizeCron(nextDraft) });
+    emit(normalizeCron(nextDraft));
   };
 
   return (
@@ -181,12 +168,6 @@ export function ScheduleTriggerPicker({
           ))}
         </SelectContent>
       </Select>
-
-      {frequency === "manual" && (
-        <p className="text-xs text-muted-foreground">
-          <span>Only runs when you choose Run manually.</span>
-        </p>
-      )}
 
       {frequency === "hourly" && (
         <div className="flex flex-wrap items-center gap-2">
@@ -378,6 +359,7 @@ export function ScheduleTriggerPicker({
           expression={currentCron}
           timezone={value.timezone}
           showExpression={frequency !== "custom"}
+          paused={paused}
         />
       )}
     </div>
@@ -393,12 +375,14 @@ function ScheduleSummary({
   expression,
   timezone,
   showExpression,
+  paused,
 }: {
   expression: string;
   timezone: string;
   showExpression: boolean;
+  paused: boolean;
 }) {
-  const nextRun = getNextRunLabel(expression, timezone);
+  const nextRun = paused ? null : getNextRunLabel(expression, timezone);
   return (
     <div className="flex items-start gap-2 rounded-md bg-muted/50 p-3 text-sm">
       <Clock3
@@ -408,7 +392,9 @@ function ScheduleSummary({
       <div className="min-w-0 flex-1">
         <p>{formatCronSchedule(expression)}</p>
         <p className="text-xs text-muted-foreground">
-          {nextRun ? (
+          {paused ? (
+            <span>Paused. No upcoming run.</span>
+          ) : nextRun ? (
             <span>Next run {nextRun}</span>
           ) : (
             <span>No upcoming run.</span>
@@ -426,17 +412,12 @@ function ScheduleSummary({
 
 function getInitialState(value: ScheduleTriggerPickerValue) {
   const parsed = parseCronToMode(value.cronExpression);
-  const frequency = parseScheduleFrequency(value.cronExpression, value.enabled);
-  const days =
-    value.enabled && parsed.mode === "daily" ? parsed.days : DEFAULT_DAYS;
+  const frequency = parseScheduleFrequency(value.cronExpression);
+  const days = parsed.mode === "daily" ? parsed.days : DEFAULT_DAYS;
   const hour =
-    value.enabled && (parsed.mode === "daily" || parsed.mode === "hourly")
-      ? parsed.hour
-      : "0";
+    parsed.mode === "daily" || parsed.mode === "hourly" ? parsed.hour : "0";
   const minute =
-    value.enabled && (parsed.mode === "daily" || parsed.mode === "hourly")
-      ? parsed.minute
-      : "0";
+    parsed.mode === "daily" || parsed.mode === "hourly" ? parsed.minute : "0";
   return {
     frequency,
     hour,
@@ -465,7 +446,7 @@ function buildStructuredCron({
   days: number[];
   weeklyDay: number;
 }) {
-  if (frequency === "manual" || frequency === "custom") return "";
+  if (frequency === "custom") return "";
   return (
     buildScheduleCron(
       frequency,

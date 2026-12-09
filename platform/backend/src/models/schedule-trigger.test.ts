@@ -66,6 +66,40 @@ describe("ScheduleTriggerModel.findDueTriggers", () => {
     expect(due.map((t) => t.id)).not.toContain(trigger.id);
   });
 
+  test("resuming a paused trigger does not fire a catch-up run for the paused time", async ({
+    makeScheduleTrigger,
+  }) => {
+    const longAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const paused = await makeScheduleTrigger({
+      cronExpression: "0 * * * *",
+      enabled: false,
+    });
+    await ScheduleTriggerModel.markExecuted(paused.id, longAgo);
+    const active = await makeScheduleTrigger({
+      cronExpression: "0 * * * *",
+      enabled: true,
+    });
+    await ScheduleTriggerModel.markExecuted(active.id, longAgo);
+
+    const resumed = await ScheduleTriggerModel.update(paused.id, {
+      enabled: true,
+    });
+    // An edit that re-sends enabled on an active trigger keeps its anchor.
+    const edited = await ScheduleTriggerModel.update(active.id, {
+      enabled: true,
+    });
+
+    expect(resumed?.lastExecutedAt?.getTime()).toBeGreaterThan(
+      longAgo.getTime(),
+    );
+    expect(edited?.lastExecutedAt?.getTime()).toBe(longAgo.getTime());
+    const due = (await ScheduleTriggerModel.findDueTriggers(new Date())).map(
+      (t) => t.id,
+    );
+    expect(due).not.toContain(paused.id);
+    expect(due).toContain(active.id);
+  });
+
   test("does not return triggers whose agent was soft-deleted", async ({
     makeScheduleTrigger,
   }) => {

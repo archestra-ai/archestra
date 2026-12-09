@@ -36,8 +36,8 @@ export const SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME =
 export async function createScheduleTriggerWithProject(params: {
   body: Omit<
     z.infer<typeof CreateScheduleTriggerBodySchema>,
-    "projectId" | "agentId"
-  > & { agentId: string };
+    "projectId" | "agentId" | "name"
+  > & { agentId: string; name: string };
   userId: string;
   organizationId: string;
 }): Promise<{ trigger: ScheduleTrigger; created: boolean }> {
@@ -125,6 +125,7 @@ export async function createScheduleTrigger(params: {
   // access; a caller who can't (e.g. a basic-user role) omits it and we fall
   // back to the project's default agent, then the org's.
   let agentId: string;
+  let agentName: string;
   if (body.agentId) {
     const agent = await AgentModel.findById(body.agentId, userId, isAgentAdmin);
     if (!agent) {
@@ -137,9 +138,11 @@ export async function createScheduleTrigger(params: {
       throw new ApiError(400, "Scheduled triggers require an internal agent");
     }
     agentId = agent.id;
+    agentName = agent.name;
   } else if (project.defaultAgent) {
     // Already re-validated as a live, org-scoped chat agent by the read.
     agentId = project.defaultAgent.id;
+    agentName = project.defaultAgent.name;
   } else {
     const defaultAgent = await AgentModel.findDefaultByType({
       organizationId,
@@ -152,13 +155,17 @@ export async function createScheduleTrigger(params: {
       );
     }
     agentId = defaultAgent.id;
+    agentName = defaultAgent.name;
   }
 
   await requireRuntimeForServiceAccountActor({ actorUserId: userId, agentId });
 
+  const name =
+    body.name?.trim() || (await generateScheduleName({ projectId, agentName }));
+
   const trigger = await ScheduleTriggerModel.create({
     organizationId,
-    name: body.name,
+    name,
     agentId,
     projectId,
     messageTemplate: body.messageTemplate,
@@ -317,6 +324,31 @@ async function findMatchingScheduledProject(
     trigger.enabled === (body.enabled ?? true)
     ? trigger
     : null;
+}
+
+/**
+ * "Scheduled <agent> run", numbered "(2)", "(3)"… after the first free slot
+ * when the project already holds that name. Concurrent creates may share a
+ * name; nothing requires names to be unique.
+ */
+async function generateScheduleName(params: {
+  projectId: string;
+  agentName: string;
+}): Promise<string> {
+  const base = `Scheduled ${params.agentName} run`;
+  const taken = new Set(
+    (
+      await ScheduleTriggerModel.findNamesInProjectByPrefix({
+        projectId: params.projectId,
+        prefix: base,
+      })
+    ).map((name) => name.toLowerCase()),
+  );
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let suffix = 2; ; suffix++) {
+    const candidate = `${base} (${suffix})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
 }
 
 async function requireRuntimeForServiceAccountActor(params: {

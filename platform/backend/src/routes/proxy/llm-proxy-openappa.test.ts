@@ -1871,16 +1871,24 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ],
         },
       });
-      // The marker binds the spawn, not the prompt text before it.
+      expect(response.statusCode, response.body).toBe(200);
+      // With no marker the child cannot bind; its stamp names a session the
+      // caller never started, so it is ignored and the child opens its own
+      // root rather than a fork.
       if (proof === "missing") {
-        expect(response.statusCode, response.body).toBe(400);
-        expect(sent).toHaveLength(0);
-        expect(h.events.some((event) => event.event === "session_start")).toBe(
+        expect(sent).toHaveLength(1);
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "session_start",
+            session_id: `user:${h.userId}|${child}`,
+          }),
+        );
+        expect(h.events.some((event) => event.fork_of !== undefined)).toBe(
           false,
         );
         return;
       }
-      expect(response.statusCode, response.body).toBe(200);
+      // The marker binds the spawn, not the prompt text before it.
       expect(sent).toHaveLength(1);
       expect(h.events).toContainEqual(
         expect.objectContaining({

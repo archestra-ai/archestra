@@ -2702,6 +2702,10 @@ class InternalMcpCatalogModel {
         ownerColumn: schema.internalMcpCatalogTable.authorId,
         userId: options.userId,
         subjects: viewer.subjects,
+        intrinsicOrgAudience: eq(
+          schema.internalMcpCatalogTable.id,
+          PLAYWRIGHT_MCP_CATALOG_ID,
+        ),
         relations: ["others"],
       }) ?? sql<boolean>`false`
     );

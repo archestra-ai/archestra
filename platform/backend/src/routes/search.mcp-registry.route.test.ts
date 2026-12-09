@@ -1189,6 +1189,41 @@ describe("MCP registry list routes", () => {
       expect(page.attentionTiers).toEqual([[own.id]]);
     });
 
+    test("counts a failed built-in Playwright install, which every member sees", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+    }) => {
+      await makeInternalMcpCatalog({
+        id: PLAYWRIGHT_MCP_CATALOG_ID,
+        name: PLAYWRIGHT_MCP_SERVER_NAME,
+        organizationId: null,
+        serverType: "local",
+      });
+      await makeMcpServer({
+        catalogId: PLAYWRIGHT_MCP_CATALOG_ID,
+        ownerId: null,
+        scope: "org",
+        localInstallationStatus: "error",
+      });
+
+      const index = (
+        await ctx.app.inject({
+          method: "GET",
+          url: "/api/internal_mcp_catalog/registry/issue-index",
+        })
+      ).json();
+      expect(
+        index.catalogItems.find(
+          (item: { id: string }) => item.id === PLAYWRIGHT_MCP_CATALOG_ID,
+        ),
+      ).not.toHaveProperty("adminAccessOnly");
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[PLAYWRIGHT_MCP_CATALOG_ID]]);
+    });
+
     test("ranks the caller's own lapsed sign-in on an item reached only through Admin access", async ({
       makeInternalMcpCatalog,
       makeMcpServer,

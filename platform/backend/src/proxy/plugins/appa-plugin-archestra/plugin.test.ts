@@ -32,6 +32,7 @@ import {
   peekHitlRuling,
   recordHitlReviewResult,
   recordHitlRuling,
+  sealHitlClosure,
   stageHitlReview,
 } from "@/openappa/hitl-review";
 import { buildNoticeArguments, readNotice } from "@/openappa/notice";
@@ -5745,7 +5746,7 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test.for(["decided", "gone"] as const)(
+  test.for(["decided", "closed", "gone"] as const)(
     "an approval review no longer pending names why no card was issued (%s)",
     async (cause) => {
       const offerId = `offer-unavailable-${cause}`;
@@ -5755,14 +5756,23 @@ describe("asking through the client's own question tool", () => {
       });
       await plugin.onSessionInit(context);
       await stageInspectableReview(trusted.session, offerId);
-      // A ruling not yet spent keeps its record; an expired review keeps none.
-      if (cause === "decided")
-        await recordHitlRuling({
-          session: trusted.session,
-          offerId,
-          ruling: "deny",
-        });
-      else await clearHitlReview({ session: trusted.session, offerId });
+      // A ruling not yet spent and a closure keep their record; an expired
+      // review keeps none.
+      switch (cause) {
+        case "decided":
+          await recordHitlRuling({
+            session: trusted.session,
+            offerId,
+            ruling: "deny",
+          });
+          break;
+        case "closed":
+          await sealHitlClosure({ session: trusted.session, offerId });
+          break;
+        case "gone":
+          await clearHitlReview({ session: trusted.session, offerId });
+          break;
+      }
       vi.mocked(logger.info).mockClear();
       try {
         const result = await plugin.onPrepareToolCalls({

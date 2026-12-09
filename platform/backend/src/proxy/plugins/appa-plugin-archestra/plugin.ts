@@ -1457,12 +1457,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             inspectsNatively(binding, context.canShowToolCallReview === true),
         });
         if (canonical.invalidOfferCount || canonical.reviewUnavailable) {
-          const message =
-            canonical.reviewUnavailable === "decided"
-              ? "This approval review was already decided, and its remedy's result is still pending. There is nothing to approve again."
-              : canonical.reviewUnavailable
-                ? "The pending approval review changed or expired before its card could be issued. Request the current review again; no permission was granted."
-                : "Submit each pending OpenAPPA HITL offer in a separate ask_user call.";
+          const message = (() => {
+            switch (canonical.reviewUnavailable) {
+              case "decided":
+                return "This approval review was already decided, and its remedy's result is still pending. There is nothing to approve again.";
+              case "closed":
+                return "This approval review was closed without a ruling, so no permission was granted. There is nothing to approve here.";
+              case "gone":
+                return "The pending approval review changed or expired before its card could be issued. Request the current review again; no permission was granted.";
+              case undefined:
+                return "Submit each pending OpenAPPA HITL offer in a separate ask_user call.";
+            }
+          })();
           return {
             decision: "refuse",
             refusal: {
@@ -7030,8 +7036,11 @@ async function canonicalizeHitlAskUserCall(params: {
 }): Promise<{
   call: LlmProxyToolCallsContext["toolCalls"][number];
   invalidOfferCount: boolean;
-  /** Why no card was issued: a stored ruling, or a review that expired or changed. */
-  reviewUnavailable?: "decided" | "gone";
+  /**
+   * Why no card was issued: a stored human ruling, a closure without one, or
+   * a review that expired or changed.
+   */
+  reviewUnavailable?: "decided" | "closed" | "gone";
   offerIds: string[];
   /** The card offers Inspect; its answers resolve inspection state. */
   inspectable?: boolean;
@@ -7090,18 +7099,23 @@ async function canonicalizeHitlAskUserCall(params: {
     }
     // A missing snapshot here can be a concurrent replacement, not an absent
     // feature. Never downgrade it to the old, potentially unreadable card.
-    // A sealed or not yet spent ruling keeps its record; an expired or
+    // A ruling not yet spent, and a closure, keep their record; an expired or
     // re-staged review does not.
-    const reviewUnavailable = (await peekHitlDecision({
+    const stored = await peekHitlDecision({
       session: params.binding.session,
       offerId: params.offerIds[0],
-    }))
-      ? "decided"
-      : "gone";
+    });
+    const reviewUnavailable =
+      stored?.ruling === "approve" || stored?.ruling === "deny"
+        ? "decided"
+        : stored?.ruling === "none"
+          ? "closed"
+          : "gone";
     logger.info(
       {
         sessionId: params.binding.session.session_id,
-        offerId: params.offerIds[0],
+        // An id the model sent back, so cut.
+        offerId: params.offerIds[0].slice(0, 64),
         cause: reviewUnavailable,
       },
       "OpenAPPA issued no approval card for a review that is no longer pending",

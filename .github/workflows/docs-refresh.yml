@@ -129,7 +129,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@v7.1.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
       # No dependency or build cache: this job runs a branch's code in a run
       # of main, and a cache it wrote would be restored by main's other jobs.
       - run: pnpm install --frozen-lockfile --ignore-scripts

@@ -18,6 +18,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_START_RUN_SHORT_NAME,
+  truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { isOpenCodeFamilyClient } from "@archestra/shared/opencode-family";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -864,6 +865,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       this.bindings.delete(context.resources);
       this.observers.delete(context.resources);
       enterCapturedGuardrailsActivation("inactive");
+    }
+    // A spawn the runtime closed as never started also reads the client's own
+    // error, such as an unknown subagent type, so the model can correct the
+    // call. No subagent ran, so that text is the client's alone. It is added
+    // after remedy detection, which must read only the runtime's ruling.
+    const reporter = binding.adapter?.spawnErrorReporter;
+    for (const answer of toolResults) {
+      const settled = result.toolResultUpdates[answer.id];
+      const error = outputTexts(answer.content).join("\n").trim();
+      if (
+        reporter &&
+        answer.isError === true &&
+        binding.adapter?.isSpawnTool(answer.name, answer.namespace) &&
+        error &&
+        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
+      )
+        settled.content += `\n${reporter} reported: ${truncateCharsWithEllipsis(error, 500)}`;
     }
     if (result.returnContract) {
       binding.returnContract = result.returnContract;
@@ -5753,6 +5771,13 @@ function outputTexts(value: unknown, depth = 0): string[] {
     return outputTexts(item.content, depth + 1);
   });
 }
+
+/**
+ * How the runtime's reason for closing a spawn that never started begins. It
+ * closes one so only when no subagent bound to the spawn's fork.
+ */
+const SPAWN_NEVER_STARTED =
+  "the subagent did not start, so it returned no result.";
 
 function parseJsonObject(text: string): Record<string, unknown> | undefined {
   const start = text.indexOf("{");

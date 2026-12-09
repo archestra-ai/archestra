@@ -237,6 +237,14 @@ test.each([
         return;
       }
       expect((await status()).thirdPartyInference).toBe(withProxy);
+      // The page says what third-party mode costs above the button that
+      // applies it. The status above decides whether the line is shown.
+      const pageHtml = await (await fetch(page)).text();
+      const history = pageHtml.indexOf(
+        '<p id="history" hidden>New conversations stay on this computer. They do not sync with Claude.ai or your other devices.',
+      );
+      expect(history).toBeGreaterThan(-1);
+      expect(history).toBeLessThan(pageHtml.indexOf('<button id="continue"'));
       if (withProxy) {
         expect((await status()).phase).toBe("signin");
         expect(

@@ -140,7 +140,7 @@ test("a Grok command's output that prints a marker phrase stays as it came and f
     body,
     interactionType: "openai:responses",
   });
-  expect(ingress.childReturnRefusal).toBeUndefined();
+  expect(ingress.childReturns?.withheld ?? []).toEqual([]);
   expect(ingress.childReturns?.completions ?? []).toEqual([]);
   expect(body.input[1].output).toBe(output);
 });

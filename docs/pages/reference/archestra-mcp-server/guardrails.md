@@ -168,6 +168,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `message` | `string` | Yes |  |
 | `with_trajectory` | `boolean` | Yes |  |
+| `session_id` | `string` | No | When the report is about another session, such as a failed session or subagent you investigated, its session ID from list_llm_sessions. Attaches that session's policy decisions beside this session's. You must be able to read its logs. |
 
 
 ### get_guardrails_policy

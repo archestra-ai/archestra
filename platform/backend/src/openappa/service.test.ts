@@ -844,6 +844,84 @@ describe("APPA feature boundary", () => {
     },
   );
 
+  test.for([
+    { caller: "member", owner: "caller", attached: true },
+    { caller: "member", owner: "other", attached: false },
+    { caller: "admin", owner: "other", attached: true },
+  ] as const)(
+    "a yell naming a session attaches it only when the caller may read its logs ($caller, $owner's session)",
+    async ({ caller, owner, attached }, { makeUser, makeMember }) => {
+      config.openappa.yellEnabled = true;
+      const reporter = await makeUser();
+      await makeMember(reporter.id, organizationId, { role: caller });
+      const other = await makeUser();
+      await makeMember(other.id, organizationId);
+      const ownerId = owner === "caller" ? reporter.id : other.id;
+      const investigated = `user:${ownerId}|failed-run`;
+      await database.default
+        .insert(database.schema.openappaSessionsTable)
+        .values({
+          organizationId,
+          callerId: `user:${ownerId}`,
+          sessionId: investigated,
+          actor: openappaActor(investigated),
+          root: openappaActor(investigated),
+          startDecision: { decision: "ack" },
+        });
+      native.dispatchHook.mockResolvedValueOnce(
+        JSON.stringify({
+          decision: "mcp_result",
+          result: { content: [{ type: "text", text: "Receipt report-1" }] },
+        }),
+      );
+      const args = {
+        message: "The subagent kept failing",
+        with_trajectory: true,
+        session_id: "failed-run",
+      };
+
+      const result = await executeArchestraTool("archestra__yell", args, {
+        agent: { id: yellAgentId, name: "Assistant" },
+        organizationId,
+        userId: reporter.id,
+        sessionId: "investigation",
+        currentToolCallId: "report",
+      });
+
+      const yells = native.dispatchHook.mock.calls
+        .map(([raw]) => JSON.parse(raw))
+        .filter((event) => event.event === "yell");
+      const saved = await OpenAppaYellModel.list({
+        organizationId,
+        status: "all",
+        limit: 20,
+      });
+      if (attached) {
+        expect(result.isError).not.toBe(true);
+        expect(yells).toEqual([
+          expect.objectContaining({
+            session_id: "investigation",
+            arguments: args,
+            yell_subject: investigated,
+          }),
+        ]);
+        expect(saved.data).toHaveLength(1);
+      } else {
+        expect(result).toMatchObject({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: 'No session you can read has ID "failed-run" and guardrail decisions',
+            },
+          ],
+        });
+        expect(yells).toEqual([]);
+        expect(saved.data).toEqual([]);
+      }
+    },
+  );
+
   test("encrypted reports are not marked as externally delivered even with forwarding enabled", async () => {
     config.openappa.yellEnabled = true;
     config.openappa.yellForwardingEnabled = true;

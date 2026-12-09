@@ -70,7 +70,7 @@ import {
 } from "@/openappa/review-scope";
 import { startedUnenforced } from "@/openappa/unenforced";
 import { captureYellReport } from "@/openappa/yell-receiver";
-import { readYellResult } from "@/openappa/yell-session";
+import { readYellResult, type YellArguments } from "@/openappa/yell-session";
 import { normalizeToolCallsForPolicy } from "@/routes/proxy/llm-proxy-helpers";
 import {
   FOREIGN_TOOL_NAME_PREFIX,
@@ -482,7 +482,12 @@ export async function executeYell(params: {
   session: OpenAppaSession;
   agentId?: string;
   toolCallId: string;
-  args: { message: string; with_trajectory: boolean };
+  args: YellArguments;
+  /**
+   * The session `args.session_id` names, as `openappa_sessions` holds it,
+   * after the host checked the caller may read it.
+   */
+  subject?: string;
   /** The authenticated host saw this call without a proxy reporting receipt. */
   needsAdmission?: boolean;
 }): Promise<CallToolResult> {
@@ -571,6 +576,7 @@ export async function executeYell(params: {
             operation_id: `yell:${params.toolCallId}`,
             arguments: params.args,
             yell_receiver: receiver,
+            ...(params.subject ? { yell_subject: params.subject } : {}),
           }),
         ),
     });

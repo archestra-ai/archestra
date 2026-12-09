@@ -806,6 +806,35 @@ class OpenAppaSessionModel {
   }
 
   /**
+   * The session a client session ID names, among those `callerId` started, or
+   * any caller's when it is omitted. Refuses an ID that names more than one
+   * family, since a guess could attach another caller's session.
+   */
+  static async findByClientSessionId(params: {
+    organizationId: string;
+    clientSessionId: string;
+    callerId?: string;
+  }): Promise<string | null> {
+    const rows = await db
+      .selectDistinctOn([table.root], { sessionId: table.sessionId })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(clientId(table.sessionId), params.clientSessionId),
+          params.callerId ? eq(table.callerId, params.callerId) : undefined,
+        ),
+      )
+      .limit(2);
+    if (rows.length > 1)
+      throw new ApiError(
+        409,
+        `Session ID "${params.clientSessionId}" names more than one session`,
+      );
+    return rows[0]?.sessionId ?? null;
+  }
+
+  /**
    * Returns fork lineage for a client session ID.
    * If callerId is provided, queries only sessions for that caller.
    * When callerId is omitted, the client session ID must resolve to exactly one caller.

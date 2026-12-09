@@ -193,9 +193,12 @@ class ScheduleTriggerModel {
       .set({
         ...data,
         // Resuming a paused trigger counts its schedule from now, so the time
-        // it spent paused does not fire a catch-up run on the next tick.
+        // it spent paused does not fire a catch-up run on the next tick. The
+        // timestamp comes from the app, not the database's now(): recordDueRun
+        // claims a tick by matching lastExecutedAt exactly, and a JS Date has
+        // no microseconds.
         ...(data.enabled === true && {
-          lastExecutedAt: sql`case when ${table.enabled} then ${table.lastExecutedAt} else now() end`,
+          lastExecutedAt: sql`case when ${table.enabled} then ${table.lastExecutedAt} else ${new Date()} end`,
         }),
         ...(data.cronExpression !== undefined && {
           cronExpression: normalizeCronExpression(data.cronExpression),

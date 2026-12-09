@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@/test";
 import AgentModel from "./agent";
 import ScheduleTriggerModel from "./schedule-trigger";
+import ScheduleTriggerRunModel from "./schedule-trigger-run";
 
 describe("ScheduleTriggerModel.findDueTriggers", () => {
   test("returns trigger when lastExecutedAt is in the past", async ({
@@ -98,6 +99,19 @@ describe("ScheduleTriggerModel.findDueTriggers", () => {
     );
     expect(due).not.toContain(paused.id);
     expect(due).toContain(active.id);
+
+    // At its next slot the resumed trigger is due again, and the scheduler can
+    // still claim the tick against the anchor that resuming wrote.
+    const nextSlot = new Date(Date.now() + 61 * 60 * 1000);
+    const later = await ScheduleTriggerModel.findDueTriggers(nextSlot);
+    const resumedDue = later.find((t) => t.id === paused.id);
+    expect(resumedDue).toBeDefined();
+    if (!resumedDue) return;
+    const run = await ScheduleTriggerRunModel.recordDueRun({
+      trigger: resumedDue,
+      now: nextSlot,
+    });
+    expect(run?.runKind).toBe("due");
   });
 
   test("does not return triggers whose agent was soft-deleted", async ({

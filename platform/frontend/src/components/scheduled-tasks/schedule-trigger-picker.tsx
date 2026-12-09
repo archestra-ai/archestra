@@ -154,20 +154,22 @@ export function ScheduleTriggerPicker({
   };
 
   return (
-    <div className="space-y-2">
-      <Label htmlFor="schedule-frequency">Schedule</Label>
-      <Select value={frequency} onValueChange={handleFrequencyChange}>
-        <SelectTrigger id="schedule-frequency" className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {FREQUENCY_OPTIONS.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className="space-y-3">
+      <div className="space-y-2">
+        <Label htmlFor="schedule-frequency">Schedule</Label>
+        <Select value={frequency} onValueChange={handleFrequencyChange}>
+          <SelectTrigger id="schedule-frequency" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {FREQUENCY_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
 
       {frequency === "hourly" && (
         <div className="flex flex-wrap items-center gap-2">
@@ -195,8 +197,8 @@ export function ScheduleTriggerPicker({
 
       {frequency === "daily" && (
         <>
-          <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-end gap-2">
-            <div className="space-y-1">
+          <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-end gap-3">
+            <div className="space-y-2">
               <Label
                 htmlFor="schedule-time"
                 className="text-xs text-muted-foreground"
@@ -212,8 +214,10 @@ export function ScheduleTriggerPicker({
                 className="w-full"
               />
             </div>
-            <div className="min-w-0 space-y-1">
-              <span className="text-xs text-muted-foreground">Timezone</span>
+            <div className="min-w-0 space-y-2">
+              <span className="block text-xs font-medium text-muted-foreground">
+                Timezone
+              </span>
               <TimezonePicker
                 value={value.timezone}
                 onValueChange={(timezone) => onChange({ ...value, timezone })}
@@ -310,38 +314,40 @@ export function ScheduleTriggerPicker({
 
       {frequency === "custom" && (
         <>
-          <Input
-            value={customDraft}
-            onChange={(event) => handleCustomChange(event.target.value)}
-            aria-label="Custom cron expression"
-            aria-invalid={!customIsValid}
-            aria-describedby={
-              customIsValid ? "schedule-custom-hint" : "schedule-custom-error"
-            }
-            className="font-mono"
-          />
-          <p
-            id={
-              customIsValid ? "schedule-custom-hint" : "schedule-custom-error"
-            }
-            className={cn(
-              "text-xs",
-              customIsValid ? "text-muted-foreground" : "text-destructive",
-            )}
-          >
-            {customIsValid ? (
-              <span>
-                Five fields: minute, hour, day of month, month, day of week.
-              </span>
-            ) : customDraft.trim() ? (
-              <span>
-                This is not a valid cron expression. Expected five fields:
-                minute, hour, day of month, month, day of week.
-              </span>
-            ) : (
-              <span>Enter a cron expression.</span>
-            )}
-          </p>
+          <div className="space-y-1.5">
+            <Input
+              value={customDraft}
+              onChange={(event) => handleCustomChange(event.target.value)}
+              aria-label="Custom cron expression"
+              aria-invalid={!customIsValid}
+              aria-describedby={
+                customIsValid ? "schedule-custom-hint" : "schedule-custom-error"
+              }
+              className="font-mono"
+            />
+            <p
+              id={
+                customIsValid ? "schedule-custom-hint" : "schedule-custom-error"
+              }
+              className={cn(
+                "text-xs",
+                customIsValid ? "text-muted-foreground" : "text-destructive",
+              )}
+            >
+              {customIsValid ? (
+                <span>
+                  Five fields: minute, hour, day of month, month, day of week.
+                </span>
+              ) : customDraft.trim() ? (
+                <span>
+                  This is not a valid cron expression. Expected five fields:
+                  minute, hour, day of month, month, day of week.
+                </span>
+              ) : (
+                <span>Enter a cron expression.</span>
+              )}
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm">Timezone</span>
             <TimezonePicker

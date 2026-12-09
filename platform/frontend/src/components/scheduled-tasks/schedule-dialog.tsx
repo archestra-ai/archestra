@@ -166,7 +166,7 @@ export function ScheduleDialog({
       preventCloseOnInteractOutside={isPending}
       size="medium"
       onSubmit={onSubmit}
-      bodyClassName="space-y-3"
+      bodyClassName="space-y-4"
       footer={
         <>
           <Button
@@ -193,7 +193,7 @@ export function ScheduleDialog({
           <InlineNoticeText>{disabledReason ?? error}</InlineNoticeText>
         </InlineNotice>
       )}
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <Label htmlFor="schedule-name">
           Name {isEditing && <RequiredMark />}
         </Label>
@@ -210,7 +210,7 @@ export function ScheduleDialog({
       </div>
 
       {!fixedAgent && canReadAgents === true && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label>
             Agent <RequiredMark />
           </Label>
@@ -228,7 +228,7 @@ export function ScheduleDialog({
         </div>
       )}
 
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <Label htmlFor="schedule-prompt">
           Task prompt <RequiredMark />
         </Label>
@@ -244,7 +244,7 @@ export function ScheduleDialog({
         />
       </div>
 
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <ScheduleTriggerPicker
           value={{
             cronExpression: form.cronExpression,

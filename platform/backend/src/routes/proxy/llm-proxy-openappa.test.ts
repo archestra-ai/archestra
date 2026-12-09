@@ -1871,10 +1871,9 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ],
         },
       });
-      if (proof !== "valid") {
-        expect(response.statusCode, response.body).toBe(
-          proof === "changed" ? 409 : 400,
-        );
+      // The marker binds the spawn, not the prompt text before it.
+      if (proof === "missing") {
+        expect(response.statusCode, response.body).toBe(400);
         expect(sent).toHaveLength(0);
         expect(h.events.some((event) => event.event === "session_start")).toBe(
           false,

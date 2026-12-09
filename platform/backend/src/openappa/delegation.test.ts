@@ -368,11 +368,12 @@ describe("collecting delegation markers", () => {
       type: "encrypted_content",
       encrypted_content: `different encrypted task\n\n${marker}`,
     };
-    const [tampered] = collectDelegationMarkers({
+    // The marker binds the spawn, not the ciphertext it closes.
+    const [moved] = collectDelegationMarkers({
       family: "openai:responses",
       body: changed,
     });
-    expect(verify(tampered)).toBe(false);
+    expect(verify(moved)).toBe(true);
     changed.input[0].content[0] = {
       type: "input_text",
       text: "Message Type: FINAL_ANSWER\nPayload:\n",

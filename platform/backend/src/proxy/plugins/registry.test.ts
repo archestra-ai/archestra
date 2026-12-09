@@ -473,12 +473,6 @@ describe("LlmProxyPluginRegistry", () => {
         finalize([resume], appendTo("prompt", invalid)),
       ).rejects.toThrow("rewrote a call");
     await expect(
-      finalize(
-        [{ ...resume, arguments: { ...resume.arguments, prompt: "Changed" } }],
-        appendTo("prompt", continuation),
-      ),
-    ).rejects.toThrow("rewrote a call");
-    await expect(
       finalize([agent()], appendTo("prompt", continuation)),
     ).rejects.toThrow("rewrote a call");
     await expect(

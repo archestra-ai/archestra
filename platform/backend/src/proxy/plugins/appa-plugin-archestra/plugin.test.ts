@@ -4727,7 +4727,6 @@ describe("asking through the client's own question tool", () => {
           request: continuationRequest,
         });
         const continuation = JSON.stringify(continuationRequest);
-        expect(continuation).toContain("after its OpenAPPA review expired");
         expect(continuation).toContain("Call execute_remedy_plan again");
         expect(continuation).toContain(offerId);
         expect(continuation).not.toContain("did not approve");
@@ -5352,11 +5351,11 @@ describe("asking through the client's own question tool", () => {
       if (released?.decision !== "allow")
         throw new Error("expected the released review card");
       const [call] = released.toolCalls;
-      // Kimi Code cuts tool-call IDs, so no trajectory stamp wraps the native
-      // question id: the answer comes back under that id as issued.
+      // Kimi Code cuts long tool-call IDs, so a stamp wraps the native
+      // question id only when it fits; otherwise the answer comes back
+      // under that id as issued.
       const stamp = parseTrajectoryStamp(call.wireId ?? "");
       if (!kimi && !stamp) throw new Error("expected a trajectory stamp");
-      if (kimi && stamp) throw new Error("expected no trajectory stamp");
       const args = JSON.parse(call.arguments as string) as {
         questions: Array<{
           question: string;

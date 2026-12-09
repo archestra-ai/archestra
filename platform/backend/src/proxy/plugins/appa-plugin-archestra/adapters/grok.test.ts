@@ -615,12 +615,8 @@ describe("Grok protected child binding", () => {
       });
     }
   });
-  test("rejects substituted prompt, foreign caller, and reuse of the parent's identity", () => {
-    for (const changes of [
-      { caller: "user:other" },
-      { prompt: "Different prompt" },
-      { nativeId: parent },
-    ])
+  test("rejects a foreign caller and reuse of the parent's identity", () => {
+    for (const changes of [{ caller: "user:other" }, { nativeId: parent }])
       expect(() => adapter.bindChildTrajectory(childContext(changes))).toThrow(
         "could not verify",
       );

@@ -9149,8 +9149,10 @@ function trajectoryStamper(
     ) => LlmProxyToolCallsContext["toolCalls"][number])
   | undefined {
   const { session, stampSessionId } = binding;
+  // An unsigned deployment runs without OpenAPPA's wire identities.
   if (
     !session.caller_id ||
+    config.openappa.offerSigningSecret.length === 0 ||
     !appaWireFamily(context.interactionType) ||
     !stampSessionId ||
     shortensToolCallIds(context)

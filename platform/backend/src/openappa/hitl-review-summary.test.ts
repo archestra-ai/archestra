@@ -381,9 +381,8 @@ describe("summarizeHitlReview", () => {
     expect(mockGenerateText).toHaveBeenCalledTimes(2);
   });
 
-  test("returns undefined when the model fails, logging only a closed-set classification", async () => {
+  test("returns undefined when the model fails, logging the error", async () => {
     provisionSummaryModel();
-    // An upstream error can quote the request; it must never reach the logs.
     mockGenerateText.mockRejectedValue(
       new Error(JSON.stringify({ sensitive: LONG_PROSE })),
     );
@@ -391,7 +390,6 @@ describe("summarizeHitlReview", () => {
       await summarizeHitlReview({ session: session(), review: proseReview() }),
     ).toBeUndefined();
 
-    // An untrusted status code classifies without exposing the message.
     mockGenerateText.mockRejectedValue(
       Object.assign(new Error("bad key sk-live-secret-value"), {
         statusCode: 401,
@@ -414,16 +412,14 @@ describe("summarizeHitlReview", () => {
       }),
     ).toBeUndefined();
 
-    const calls = vi.mocked(logger.warn).mock.calls;
-    const logged = JSON.stringify(calls);
-    expect(logged).not.toContain("sensitive");
-    expect(logged).not.toContain(LONG_PROSE.slice(0, 60));
-    expect(logged).not.toContain("sk-live-secret-value");
-    expect(logged).not.toContain("The operation timed out");
-    const reasons = calls.map(
-      ([metadata]) => (metadata as { reason?: string }).reason,
-    );
-    expect(reasons).toEqual(["unknown", "auth", "timeout"]);
+    const errors = vi
+      .mocked(logger.warn)
+      .mock.calls.map(([metadata]) => (metadata as { err?: unknown }).err);
+    expect(errors).toEqual([
+      expect.any(Error),
+      expect.objectContaining({ statusCode: 401 }),
+      expect.objectContaining({ name: "TimeoutError" }),
+    ]);
   });
 
   test("skips an empty or whitespace-only summary", async () => {

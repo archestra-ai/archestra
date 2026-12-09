@@ -2153,7 +2153,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                 name: call.name,
                 field: "prompt",
                 appended,
-                continuationCallerId: session.caller_id,
               },
             };
           } catch (error) {

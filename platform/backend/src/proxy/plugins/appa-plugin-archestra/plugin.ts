@@ -229,6 +229,7 @@ import {
   type AppaClientAdapter,
   type AppaRelayArrival,
   type AppaRelayMessage,
+  type AppaRelayUnmatched,
   type AppaRetainedShape,
   type AppaSpawnModel,
   type AppaTrustedContext,
@@ -4712,6 +4713,13 @@ async function admitRelayArrivals(params: {
     }
     if (arrival.kind === "session" || arrival.peer === "malformed") {
       arrival.replace(WITHHELD_RELAY);
+      logWithheldArrival({
+        session,
+        arrival,
+        ...(arrival.kind === "session"
+          ? { path: "relay", step: "session_kind" }
+          : { path: "peer", step: "peer_trailer" }),
+      });
       continue;
     }
     if (await sentUnenforced(arrival)) continue;
@@ -4742,13 +4750,9 @@ async function admitRelayArrivals(params: {
       crossings,
       addresses,
     });
-    const { withheld } = arrival.admit(records);
-    if (withheld) {
-      logger.info(
-        { sessionId: session.session_id, kind: arrival.kind },
-        "OpenAPPA withheld a message with no record of crossing from its sender",
-      );
-    }
+    const { withheld, unmatched } = arrival.admit(records);
+    if (withheld)
+      logWithheldArrival({ session, arrival, path: "relay", unmatched });
   }
 }
 
@@ -5431,8 +5435,12 @@ async function admitPeerArrival(params: {
   tools: { list?: string; read?: string };
 }): Promise<void> {
   const trailer = params.arrival.peer;
-  if (!trailer || trailer === "malformed") {
+  const withhold = (step: string) => {
     params.arrival.replace(WITHHELD_RELAY);
+    logWithheldArrival({ ...params, path: "peer", step });
+  };
+  if (!trailer || trailer === "malformed") {
+    withhold("peer_trailer");
     return;
   }
   const senderSessionId = await resolveArrivalSender({
@@ -5441,7 +5449,7 @@ async function admitPeerArrival(params: {
     arrival: params.arrival,
   });
   if (!senderSessionId) {
-    params.arrival.replace(WITHHELD_RELAY);
+    withhold("peer_sender");
     return;
   }
   // Name resolution is only a hint. The runtime checks the immutable release
@@ -5463,7 +5471,35 @@ async function admitPeerArrival(params: {
     );
     return;
   }
-  params.arrival.replace(WITHHELD_RELAY);
+  withhold(`peer_${admitted.kind}`);
+}
+
+/**
+ * A withheld message, by what it failed and its shape. The body is agent
+ * text no record covers, so only its length and markers reach the log.
+ */
+function logWithheldArrival(params: {
+  session: OpenAppaSession;
+  arrival: AppaRelayArrival;
+  path: "relay" | "peer";
+  step?: string;
+  unmatched?: AppaRelayUnmatched;
+}): void {
+  const { arrival, unmatched } = params;
+  logger.info(
+    {
+      sessionId: params.session.session_id,
+      kind: arrival.kind,
+      from: arrival.from,
+      path: params.path,
+      ...unmatched,
+      step: params.step ?? unmatched?.step ?? "unparsed",
+      bodyLength: Buffer.byteLength(arrival.body),
+      hasEscape: arrival.body.includes("<\\"),
+      hasHarnessNote: arrival.body.includes("[harness:"),
+    },
+    "OpenAPPA withheld a message with no record of crossing from its sender",
+  );
 }
 
 async function historicRelayRecords(params: {
@@ -5674,13 +5710,14 @@ async function admitStructuredRelay(params: {
     addresses: params.addresses,
   });
   if (arrival.recorded?.(records)) {
-    const { withheld } = arrival.admit(records);
-    if (withheld) {
-      logger.info(
-        { sessionId: params.session.session_id, kind: arrival.kind },
-        "OpenAPPA withheld a message with no record of crossing from its sender",
-      );
-    }
+    const { withheld, unmatched } = arrival.admit(records);
+    if (withheld)
+      logWithheldArrival({
+        session: params.session,
+        arrival,
+        path: "relay",
+        unmatched,
+      });
     return;
   }
   arrival.replace(

@@ -1,6 +1,10 @@
 import { withoutChildReturnMarker } from "@/openappa/child-return";
 import { asRecord } from "@/utils/as-record";
-import type { AppaPeerTrailer, AppaRelayArrival } from "../types";
+import type {
+  AppaPeerTrailer,
+  AppaRelayArrival,
+  AppaRelayUnmatched,
+} from "../types";
 
 const PEER_MESSAGE_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -145,7 +149,11 @@ type Envelope = {
   escape: RegExp;
 };
 
-type Admission = { text: string; withheld: boolean };
+type Admission = {
+  text: string;
+  withheld: boolean;
+  unmatched?: AppaRelayUnmatched;
+};
 
 /** Lookups over one list of records, built once for every message it admits. */
 type RecordLookups = {
@@ -241,6 +249,8 @@ const RELAY_CLOSINGS = [
 
 /** More messages than one delivery holds: the text is read as one arrival. */
 const MAX_MESSAGES_PER_TEXT = 64;
+
+const MAX_LOGGED_RECORDS = 16;
 
 const ATTRIBUTE = /([A-Za-z_-]+)="([^"]*)"/g;
 const COORDINATOR =
@@ -410,7 +420,7 @@ function collectEnvelopes(
                 ),
               });
         this.replace(admitted.text);
-        return { withheld: admitted.withheld };
+        return { withheld: admitted.withheld, unmatched: admitted.unmatched };
       },
     });
   }
@@ -459,7 +469,7 @@ function collectCoordinatorMessages(
           ),
         });
         this.replace(admitted.text);
-        return { withheld: admitted.withheld };
+        return { withheld: admitted.withheld, unmatched: admitted.unmatched };
       },
     });
   }
@@ -560,12 +570,58 @@ function admitBody(params: {
   if (report !== undefined && crossed(withoutChildReturnMarker(report))) {
     return { text: body, withheld: false };
   }
-  return (
-    admitTeamProtocol(body, records) ?? {
-      text: WITHHELD_MESSAGE,
-      withheld: true,
-    }
-  );
+  const protocol = admitTeamProtocol(body, records);
+  if (protocol && !protocol.withheld) return protocol;
+  const unmatched = unmatchedBody({
+    step: protocol
+      ? "team_protocol"
+      : report !== undefined
+        ? "handback_report"
+        : unmarked !== body
+          ? "unmarked"
+          : "exact",
+    compared:
+      report !== undefined ? withoutChildReturnMarker(report) : unmarked,
+    candidates: [...records.exact, ...enveloped],
+    recordLengths: [...records.exact].map((record) => record.length),
+  });
+  return {
+    ...(protocol ?? { text: WITHHELD_MESSAGE, withheld: true }),
+    unmatched,
+  };
+}
+
+/** Where the compared text parts from its closest record; nothing of either text. */
+function unmatchedBody(params: {
+  step: AppaRelayUnmatched["step"];
+  compared: string;
+  candidates: readonly string[];
+  recordLengths: number[];
+}): AppaRelayUnmatched {
+  let closest: { record: string; shared: number } | undefined;
+  for (const record of params.candidates) {
+    let shared = 0;
+    while (
+      shared < record.length &&
+      shared < params.compared.length &&
+      record[shared] === params.compared[shared]
+    )
+      shared++;
+    if (!closest || shared > closest.shared) closest = { record, shared };
+  }
+  return {
+    step: params.step,
+    recordCount: params.recordLengths.length,
+    recordLengths: params.recordLengths.slice(0, MAX_LOGGED_RECORDS),
+    ...(closest
+      ? {
+          closestRecordLength: closest.record.length,
+          firstDiffByteOffset: Buffer.byteLength(
+            params.compared.slice(0, closest.shared),
+          ),
+        }
+      : {}),
+  };
 }
 
 /**

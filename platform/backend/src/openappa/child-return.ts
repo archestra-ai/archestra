@@ -165,9 +165,13 @@ export function collectAndStripChildReturns(
             ),
           });
         };
+        // Command and missing-task output is no child's, so a marker phrase
+        // that external content printed in it is never read as a return.
+        let commandOutput = false;
         if (context.nativeResultSite) {
           const converted = convert(value);
           if (converted !== undefined) return converted;
+          commandOutput = (grokChildOutputs(value)?.length ?? 0) > 0;
         }
         // Native completions can also arrive beside an unrelated tool result,
         // or in an idle auto-wake prompt. Check those bytes at the same boundary.
@@ -204,7 +208,7 @@ export function collectAndStripChildReturns(
             409,
             "OpenAPPA withheld an unrecognized Grok child notification.",
           );
-        if (rewritten !== value) return rewritten;
+        if (rewritten !== value || commandOutput) return rewritten;
       }
       // OpenCode and Kilo Code acknowledge a background launch in the task's
       // own framing, and Kilo Code wraps the notice in <task_result>. The

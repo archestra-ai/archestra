@@ -156,7 +156,8 @@ const AskUserExecutionSchema = AskUserSchema.extend({
   // A live review shows server-held options and ignores these, including the
   // previews earlier proxy versions attached. An ordinary question checks
   // them against the public schema in the handler.
-  options: z.unknown().optional(),
+  // An array, so a JSON-encoded one is still repaired before the handler.
+  options: z.array(z.unknown()).optional(),
   trajectory: CurrentTrajectorySchema.optional(),
 });
 
@@ -225,6 +226,20 @@ const registry = defineArchestraTools([
             presentation: "form",
           })
         : undefined;
+      // The live review text is gone once the review is closed. The offer id
+      // still identifies that closure, so do not open another form,
+      // and do not ask the model for the options it may omit.
+      if (session && liveOffers.length === 1) {
+        const closed = await peekHitlDecision({
+          session,
+          offerId: liveOffers[0],
+        });
+        if (closed?.ruling === "none" || closed?.ruling === "deny") {
+          return errorResult(
+            "This review is already closed. Keep the call blocked. Do not ask again.",
+          );
+        }
+      }
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -260,19 +275,6 @@ const registry = defineArchestraTools([
         (hitlArgs || (args.remedy_offer_ids?.length ?? 0) > 0
           ? undefined
           : context.questionElicitation);
-      // The live review text is gone once the review is closed. The offer id
-      // still identifies that closure, so do not open another form.
-      if (session && liveOffers.length === 1) {
-        const closed = await peekHitlDecision({
-          session,
-          offerId: liveOffers[0],
-        });
-        if (closed?.ruling === "none" || closed?.ruling === "deny") {
-          return errorResult(
-            "This review is already closed. Keep the call blocked. Do not ask again.",
-          );
-        }
-      }
       // A form shown to a background subagent waits for nobody until its
       // transport drops or the question expires, so its review closes now.
       const background =

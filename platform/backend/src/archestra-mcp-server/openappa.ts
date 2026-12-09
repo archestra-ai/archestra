@@ -1328,7 +1328,14 @@ const registry = defineArchestraTools([
           // A human ruling that won the race is still spendable. A stored
           // closure, including one with no closure metadata, is not.
           if (decided?.ruling !== "approve" && decided?.ruling !== "deny") {
-            return unansweredReviewResult(remedy.offer_id, previousOutcome);
+            return unansweredReviewResult(
+              remedy.offer_id,
+              previousOutcome,
+              previousOutcome === "review_unavailable" &&
+                (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
+                  reviewSession,
+                )),
+            );
           }
         }
       }

@@ -430,6 +430,27 @@ describe("chat tool execution", () => {
     });
   });
 
+  test("ask_user repairs JSON-encoded options", async () => {
+    const requests: unknown[] = [];
+    const result = await executeArchestraTool(
+      TOOL_ASK_USER_FULL_NAME,
+      { question: "Which branch?", options: '["main", "feature"]' },
+      {
+        ...mockContext,
+        elicitation: {
+          elicit: async ({ requestedSchema }) => {
+            requests.push(requestedSchema);
+            return { status: "unanswered" as const };
+          },
+        },
+      },
+    );
+    expect(requests[0]).toMatchObject({
+      properties: { choice: { enum: ["main", "feature"] } },
+    });
+    expect(result.structuredContent).toMatchObject({ timedOut: true });
+  });
+
   test("an ordinary question without options is refused before any form", async () => {
     const elicit = vi.fn(async () => ({ status: "unanswered" as const }));
     const result = await executeArchestraTool(
@@ -1357,6 +1378,13 @@ describe("chat tool execution", () => {
         ruling: "none",
         closure: "unavailable",
       });
+      // A retry, still without options, reads the closure.
+      expect(await askUser()).toEqual(
+        errorResult(
+          "This review is already closed. Keep the call blocked. Do not ask again.",
+        ),
+      );
+      expect(asked).toBe(0);
     });
 
     test("started in the foreground, it still asks", async () => {

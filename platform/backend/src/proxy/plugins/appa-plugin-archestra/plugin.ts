@@ -19,6 +19,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
+  truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { isOpenCodeFamilyClient } from "@archestra/shared/opencode-family";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -930,26 +931,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         delete settled.refused;
       }
     }
-    // A spawn the runtime closed as never started also reads the client's own
-    // error, such as an unknown subagent type, so the model can correct the
-    // call. No subagent ran, so that text is the client's alone.
-    const reporter = binding.adapter?.spawnErrorReporter;
-    for (const answer of toolResults) {
-      const settled = result.toolResultUpdates[answer.id];
-      const error = resultText(answer.content)?.trim();
-      if (
-        reporter &&
-        answer.isError === true &&
-        binding.adapter?.isSpawnTool(
-          answer.name,
-          answer.namespace,
-          answer.arguments,
-        ) &&
-        error &&
-        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
-      )
-        settled.content += `\n${reporter} reported: ${capped(error, 500)}`;
-    }
     // 0 for the request's last tool result; above 0 for one the client
     // replays from earlier in its history. One line per request: a client
     // replays the same results on every request.
@@ -1043,6 +1024,27 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     });
     binding.requiresRemedyContinuation =
       binding.pendingRemedyContinuation !== undefined;
+    // A spawn the runtime closed as never started also reads the client's own
+    // error, such as an unknown subagent type, so the model can correct the
+    // call. No subagent ran, so that text is the client's alone. It is added
+    // after remedy detection, which must read only the runtime's ruling.
+    const reporter = binding.adapter?.spawnErrorReporter;
+    for (const answer of toolResults) {
+      const settled = result.toolResultUpdates[answer.id];
+      const error = resultText(answer.content)?.trim();
+      if (
+        reporter &&
+        answer.isError === true &&
+        binding.adapter?.isSpawnTool(
+          answer.name,
+          answer.namespace,
+          answer.arguments,
+        ) &&
+        error &&
+        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
+      )
+        settled.content += `\n${reporter} reported: ${truncateCharsWithEllipsis(error, 500)}`;
+    }
     if (result.returnContract) {
       binding.returnContract = result.returnContract;
     }
@@ -6738,12 +6740,6 @@ function logFailedSpawn(
  */
 const SPAWN_NEVER_STARTED =
   "the subagent did not start, so it returned no result.";
-
-/** At most `limit` characters of `text`, marked when cut. */
-function capped(text: string, limit: number): string {
-  const chars = Array.from(text);
-  return chars.length > limit ? `${chars.slice(0, limit).join("")}…` : text;
-}
 
 const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([
   "string",

@@ -215,6 +215,24 @@ describe("APPA child trajectory adapters", () => {
         { role: "user", content: [result({ is_error: true })] },
         { role: "user", content: [result()] },
       ],
+      // a subagent that ended without a handback, then a block of its own
+      [
+        { role: "assistant", content: [spawn] },
+        {
+          role: "user",
+          content: [
+            result({
+              content: [
+                {
+                  type: "text",
+                  text: "The subagent ended without delivering a report through SubagentHandback, so no report was delivered.\nagentId: a1",
+                },
+                { type: "text", text: "UNCHECKED-REPORT" },
+              ],
+            }),
+          ],
+        },
+      ],
     ]) {
       expect(launches(messages).size).toBe(0);
     }

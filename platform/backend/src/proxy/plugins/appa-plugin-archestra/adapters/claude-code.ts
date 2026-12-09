@@ -287,9 +287,11 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
 
   teammateLaunches(requestBody: unknown): Map<string, AppaTeammateLaunch> {
     const launches = new Map<string, AppaTeammateLaunch>();
-    for (const { text, callId, teammate } of spawnResultTexts(requestBody)) {
+    for (const { text, content, callId, teammate } of spawnResultTexts(
+      requestBody,
+    )) {
       if (!text.startsWith(TEAMMATE_LAUNCH_STATUS)) {
-        const identifier = childLaunchIdentifier(text);
+        const identifier = childLaunchIdentifier(content);
         if (identifier?.label === "agentId" && isChildId(teammate)) {
           launches.set(teammate, {
             childNativeId: identifier.value,
@@ -838,16 +840,22 @@ function argumentRecord(args: unknown): Record<string, unknown> | undefined {
   return asRecord(args) ?? (raw ? asRecord(parseJson(raw)) : undefined);
 }
 
+/** A spawn result's launch text, with the content it was read from. */
+type SpawnResultText = {
+  text: string;
+  content: unknown;
+  callId: string;
+  teammate: string;
+};
+
 /**
  * The text of every successful result of a model's teammate spawn in a
  * Messages request, in order, with the call it answers and the teammate name
  * that call gave. Any other tool can return text that reads like a launch
  * receipt, so only the one result of such a call counts.
  */
-function spawnResultTexts(
-  requestBody: unknown,
-): Array<{ text: string; callId: string; teammate: string }> {
-  const results: Array<{ text: string; callId: string; teammate: string }> = [];
+function spawnResultTexts(requestBody: unknown): SpawnResultText[] {
+  const results: SpawnResultText[] = [];
   const spawns = new Map<string, string>();
   const messages = asRecord(requestBody)?.messages;
   for (const message of Array.isArray(messages) ? messages : []) {
@@ -875,7 +883,7 @@ function spawnResultTexts(
       spawns.delete(callId);
       if (part.is_error === true) continue;
       const text = launchText(part.content);
-      if (text) results.push({ text, callId, teammate });
+      if (text) results.push({ text, content: part.content, callId, teammate });
     }
   }
   return results;

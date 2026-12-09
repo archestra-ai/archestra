@@ -1972,7 +1972,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         // Only a spawn that never started reports Claude Code's own error,
         // and only an error result: other bytes may be a child's.
         if (isError && closed === "never_started") {
-          const reported = `${withheld}\nClaude Code reported: ${clientError.slice(0, 500)}…`;
+          const reported = `${withheld}\nClaude Code reported: ${clientError.slice(0, 500).trimEnd()}…`;
           expect(forwarded).toContain(JSON.stringify(reported).slice(1, -1));
           expect(forwarded).not.toContain(clientError.slice(0, 501));
         } else {

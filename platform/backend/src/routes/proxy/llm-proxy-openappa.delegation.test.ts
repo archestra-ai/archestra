@@ -241,9 +241,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
                 id: stampToolCallId({
                   callId: "call_ghost",
                   sessionId: "never-started",
-                  organizationId: h.agent.organizationId,
-                  callerId: `user:${h.userId}`,
-                  secret,
                 }),
                 type: "function",
                 function: { name: "bash", arguments: "{}" },
@@ -2228,9 +2225,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           call_id: stampToolCallId({
             callId: "call_ghost",
             sessionId: "never-started",
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            secret,
           }),
           name: "exec_command",
           arguments: "{}",

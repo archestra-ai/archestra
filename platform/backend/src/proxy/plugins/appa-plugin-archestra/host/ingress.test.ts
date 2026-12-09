@@ -145,9 +145,6 @@ describe("ingress on a Model Router translated wire", () => {
       stampToolCallId({
         callId,
         sessionId: "ses_root",
-        organizationId: "organization",
-        callerId: "user:user",
-        secret: "secret",
       }),
     );
     const ingress = scrubOpenappaIngress({

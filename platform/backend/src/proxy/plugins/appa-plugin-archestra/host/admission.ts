@@ -506,7 +506,7 @@ export async function admitOpenappaRequest(params: {
           codes: ingress.strippedReceiptCodes,
         })
       : [];
-    // History carrying verified stamps or session receipts identifies
+    // History carrying stamps or verified session receipts identifies
     // parent context. A new session opens as a fork of its deepest ancestor.
     const traceable =
       callerId &&
@@ -521,14 +521,7 @@ export async function admitOpenappaRequest(params: {
         sessionId: identity.sessionId,
       });
     const stamped =
-      traceable && callerId
-        ? stampedSessions({
-            stamps: ingress.trajectoryStamps,
-            organizationId: agent.organizationId,
-            callerId,
-            secret: config.openappa.offerSigningSecret,
-          })
-        : [];
+      traceable && callerId ? stampedSessions(ingress.trajectoryStamps) : [];
     fillAppaSessionHeaders(headers, identity);
     let session = sessionFromHeaders({
       headers,

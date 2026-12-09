@@ -1712,9 +1712,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     const callId = stampToolCallId({
       callId: "call_title",
       sessionId: child,
-      organizationId: h.agent.organizationId,
-      callerId: `user:${h.userId}`,
-      secret: config.openappa.offerSigningSecret,
     });
     const response = await h.app.inject({
       method: "POST",
@@ -1829,9 +1826,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const callId = stampToolCallId({
         callId: "call_title",
         sessionId: child,
-        organizationId: h.agent.organizationId,
-        callerId: `user:${h.userId}`,
-        secret: config.openappa.offerSigningSecret,
       });
       const response = await h.app.inject({
         method: "POST",

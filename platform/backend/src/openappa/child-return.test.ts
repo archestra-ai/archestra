@@ -782,10 +782,7 @@ describe("OpenAPPA child-return markers", () => {
       );
       const id = stampToolCallId({
         callId: "read-again",
-        organizationId: RETURN.organizationId,
         sessionId: RETURN.parentId,
-        callerId: RETURN.callerId,
-        secret: SECRET,
       });
       body.input[1].call_id = id;
       body.input[2].call_id = id;
@@ -1033,9 +1030,6 @@ describe("OpenAPPA child-return markers", () => {
     const stampedSpawnCallId = stampToolCallId({
       callId: RETURN.spawnCallId,
       sessionId: "root",
-      organizationId: RETURN.organizationId,
-      callerId: RETURN.callerId,
-      secret: SECRET,
     });
     const [stamped] = collectAndStripChildReturns(
       notification(stampedSpawnCallId),
@@ -1048,9 +1042,6 @@ describe("OpenAPPA child-return markers", () => {
     const spawnCallId = stampToolCallId({
       callId: `gemsig-${"s".repeat(2000)}.gemini-call-task-1`,
       sessionId: "root",
-      organizationId: RETURN.organizationId,
-      callerId: RETURN.callerId,
-      secret: SECRET,
     });
     const notification = (id: string) => ({
       content: `<task-notification>\n<task-id>child</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${carrier(requiredMarker(RETURN))}</result>\n</task-notification>`,

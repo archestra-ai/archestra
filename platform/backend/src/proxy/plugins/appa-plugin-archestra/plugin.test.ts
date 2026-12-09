@@ -11567,9 +11567,6 @@ describe("AppaPluginArchestra", () => {
         const stamped = stampToolCallId({
           callId: "spawn-call",
           sessionId: parent,
-          organizationId: org.id,
-          callerId: "user:user",
-          secret: DELEGATION_SECRET,
         });
         await db.insert(schema.openappaOperationsTable).values({
           organizationId: org.id,

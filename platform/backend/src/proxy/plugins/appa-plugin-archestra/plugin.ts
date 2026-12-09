@@ -9134,11 +9134,8 @@ function trajectoryStamper(
     ) => LlmProxyToolCallsContext["toolCalls"][number])
   | undefined {
   const { session, stampSessionId } = binding;
-  const callerId = session.caller_id;
-  const secret = config.openappa.offerSigningSecret;
   if (
-    !callerId ||
-    secret.length === 0 ||
+    !session.caller_id ||
     !appaWireFamily(context.interactionType) ||
     !stampSessionId ||
     shortensToolCallIds(context)
@@ -9151,9 +9148,6 @@ function trajectoryStamper(
       // such as the signed native-question ID used to claim a HITL answer.
       callId: call.wireId ?? call.id,
       sessionId: stampSessionId,
-      organizationId: session.organization_id,
-      callerId,
-      secret,
     });
     // A client that cuts longer IDs would send back one the proxy cannot match.
     return limit !== undefined && wireId.length > limit

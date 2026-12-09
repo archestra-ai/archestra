@@ -5237,9 +5237,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "toolu_spawn",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const notification = (id: string) =>
       `<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
@@ -5302,9 +5299,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "call_1",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const inputTokens = {
       model: "gpt-5.5",
@@ -5374,9 +5368,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "call_1",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const inputTokens = {
       model: "gpt-5.5",

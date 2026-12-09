@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import { useRouter } from "@/lib/navigation";
@@ -88,6 +89,38 @@ describe("useStartScheduleRun", () => {
     expect(push).toHaveBeenCalledWith("/chat/runs/task-1");
     expect(resolve).not.toHaveBeenCalled();
     expect(result.current.isPending).toBe(false);
+  });
+
+  it("stops polling and leaves the user on the schedule when the run takes too long to link", () => {
+    vi.useFakeTimers();
+    const notice = vi.spyOn(toast, "info").mockImplementation(() => 1);
+    try {
+      const { result, rerender } = renderHook(() =>
+        useStartScheduleRun("trigger-1", inProject),
+      );
+      act(() => result.current.start());
+      polled = run();
+      rerender();
+      act(() => vi.advanceTimersByTime(60_000));
+
+      expect(result.current.isPending).toBe(false);
+      expect(useScheduleTriggerRun).toHaveBeenLastCalledWith(
+        "trigger-1",
+        null,
+        expect.anything(),
+      );
+      expect(notice).toHaveBeenCalledWith(
+        "Run queued. You can follow it in the run history.",
+      );
+
+      polled = run({ runtimeTaskId: "late-task" });
+      rerender();
+      expect(push).not.toHaveBeenCalled();
+      expect(resolve).not.toHaveBeenCalled();
+    } finally {
+      notice.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("opens the chat the handler links to a project run", () => {

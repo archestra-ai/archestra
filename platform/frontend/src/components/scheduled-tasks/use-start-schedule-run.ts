@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import { useRouter } from "@/lib/navigation";
@@ -10,6 +11,8 @@ import {
   useRunScheduleTriggerNow,
   useScheduleTriggerRun,
 } from "@/lib/schedule-trigger.query";
+
+const RUN_LINK_WAIT_MS = 60_000;
 
 /**
  * Follow the newly created run, never whichever run happens to be latest.
@@ -31,6 +34,15 @@ export function useStartScheduleRun(
   const { data: awaitedRun } = useScheduleTriggerRun(triggerId, awaitedRunId, {
     refetchInterval: 1_000,
   });
+
+  useEffect(() => {
+    if (!awaitedRunId) return;
+    const timeout = window.setTimeout(() => {
+      setAwaitedRunId(null);
+      toast.info("Run queued. You can follow it in the run history.");
+    }, RUN_LINK_WAIT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [awaitedRunId]);
 
   const open = (run: ScheduleTriggerRun) => {
     const step = nextStep({ triggerId, linksEveryRun, run });

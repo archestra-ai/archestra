@@ -1,3 +1,4 @@
+import { isNotNull } from "drizzle-orm";
 import {
   index,
   jsonb,
@@ -43,6 +44,9 @@ const scheduleTriggerRunsTable = pgTable(
   },
   (table) => [
     index("schedule_trigger_runs_trigger_id_idx").on(table.triggerId),
+    index("schedule_trigger_runs_runtime_task_id_idx")
+      .on(table.runtimeTaskId)
+      .where(isNotNull(table.runtimeTaskId)),
     index("schedule_trigger_runs_chat_conversation_id_idx").on(
       table.chatConversationId,
     ),

@@ -1,0 +1,1 @@
+CREATE INDEX "schedule_trigger_runs_runtime_task_id_idx" ON "schedule_trigger_runs" USING btree ("runtime_task_id") WHERE "schedule_trigger_runs"."runtime_task_id" is not null;

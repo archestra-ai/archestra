@@ -247,7 +247,7 @@ describe("summarizeHitlReview", () => {
     }
   });
 
-  test("summary cache is private to the deployment signing key and skips unsigned deployments", async () => {
+  test("summary cache outlives a signing-key rotation and skips unsigned deployments", async () => {
     provisionSummaryModel();
     const secret = config.openappa.offerSigningSecret;
     answer(SUMMARY);
@@ -265,7 +265,7 @@ describe("summarizeHitlReview", () => {
           review: proseReview(),
         }),
       ).toBe(SUMMARY);
-      expect(mockGenerateText).toHaveBeenCalledTimes(2);
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
       config.openappa.offerSigningSecret = "";
       expect(
         await summarizeHitlReview({
@@ -273,7 +273,7 @@ describe("summarizeHitlReview", () => {
           review: proseReview(),
         }),
       ).toBeUndefined();
-      expect(mockGenerateText).toHaveBeenCalledTimes(2);
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
     } finally {
       config.openappa.offerSigningSecret = secret;
     }

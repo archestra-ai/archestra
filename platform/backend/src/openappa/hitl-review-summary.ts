@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   BUILT_IN_AGENT_IDS,
   providerRequiresPerUserCredential,
@@ -384,18 +384,9 @@ function summaryCacheKey(
   return `${CacheKey.OpenAppaHitlSummary}-${digest}`;
 }
 
-/**
- * Cache fingerprints are not password storage. The deployment signing secret
- * is never used as an HMAC key directly: a domain-separated sub-key is
- * derived first, so cache-key material stays cryptographically separate from
- * offer-signing material. HMAC also hides low-entropy identities and argument
- * values from anyone able to inspect cache key names.
- */
+/** A cache-key digest, as `hitl-review.ts` scopes its own keys. */
 function summaryFingerprint(value: unknown): string {
-  const subkey = createHmac("sha256", config.openappa.offerSigningSecret)
-    .update("openappa:review-summary:cache-subkey:v1\0")
-    .digest();
-  return createHmac("sha256", subkey)
+  return createHash("sha256")
     .update("openappa:review-summary-cache:v1\0")
     .update(JSON.stringify(value))
     .digest("base64url");

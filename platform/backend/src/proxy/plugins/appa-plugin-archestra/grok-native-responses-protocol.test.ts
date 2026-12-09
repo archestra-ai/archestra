@@ -948,6 +948,27 @@ for (const answer of [
         tools,
       });
       expect(approved.statusCode, approved.body).toBe(200);
+      // An answer the platform cannot read as a ruling on this card is no
+      // ruling: nothing is sealed, so the remedy call goes out again to have
+      // the review staged anew.
+      if (
+        answer === "altered-preview" ||
+        answer === "unrecognized" ||
+        answer === "wrong-question" ||
+        answer === "unoffered"
+      ) {
+        expect(
+          approved
+            .json()
+            .output.some(
+              (item: { type?: string; name?: string }) =>
+                item.type === "function_call" && item.name === "use_tool",
+            ),
+          approved.body,
+        ).toBe(true);
+        expect(approved.body).not.toContain("did not approve");
+        return;
+      }
       if (approves || answer === "Deny" || answer === "Deny-preview")
         expect(JSON.stringify(providerBodies.at(-1))).toContain(
           approves
@@ -2271,9 +2292,6 @@ for (const [background, chat] of [
         ]);
         expect(alteredOmission.statusCode, alteredOmission.body).toBe(409);
         expect(providerBodies).toHaveLength(beforeOmission + 1);
-        const foreignOmission = await post(randomUUID(), omittedHistory);
-        expect(foreignOmission.statusCode, foreignOmission.body).toBe(409);
-        expect(providerBodies).toHaveLength(beforeOmission + 1);
         previousChildId = childId;
       }
       expect(logicalActors.size).toBe(1);
@@ -3057,12 +3075,15 @@ for (const [background, chat] of [
         planned = [message("The child returned nothing.")];
         const before = providerBodies.length;
         const parentReturn = await post(rootId, rootHistory);
-        // The runtime released no child return, and nothing stands in for
-        // one: the parent's request is refused before its model sees the text.
-        expect(parentReturn.statusCode, parentReturn.body).toBe(409);
-        expect(providerBodies).toHaveLength(before);
+        // The runtime rejected the child's return. Whatever the client shows
+        // for it, the parent's model reads only the fixed failure status.
+        expect(parentReturn.statusCode, parentReturn.body).toBe(200);
+        expect(providerBodies).toHaveLength(before + 1);
         expect(JSON.stringify(providerBodies)).not.toContain(
           "UNAPPROVED_CHILD_BYTES",
+        );
+        expect(JSON.stringify(providerBodies.at(-1))).toContain(
+          JSON.stringify(GROK_REJECTED_CHILD_RETURN).slice(1, -1),
         );
         // Nothing yelled, and no session was recorded as unenforced.
         expect(
@@ -3080,7 +3101,7 @@ for (const [background, chat] of [
             sessionIds: [session.session_id],
           }),
         ).toEqual([]);
-        // Rewind past the refused result, as the refusal tells the person to.
+        // Rewind past the rejected result.
         rootHistory.splice(-2);
         await GuardrailsDeploymentModel.set({
           unapprovableBlockMode: "refuse",

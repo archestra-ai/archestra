@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Eye, FileText } from "lucide-react";
 import type { ReactNode, UIEventHandler } from "react";
 import { useEffect, useRef, useState } from "react";
 import Link from "@/components/link";
@@ -8,6 +8,11 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type {
   ScheduleTrigger,
@@ -302,6 +307,7 @@ export function ScheduleExecutionHistory({
                   <ol>
                     {yearRuns.map((run) => {
                       const expanded = expandedId === run.id;
+                      const current = run.id === currentRunId;
                       const Chevron = expanded ? ChevronDown : ChevronRight;
                       const timestamp = new Date(
                         run.startedAt ?? run.createdAt,
@@ -318,30 +324,40 @@ export function ScheduleExecutionHistory({
                             className={cn(
                               "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_14px] items-center gap-x-1.5 rounded-md px-2 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_14px]",
                               expanded && "bg-muted/40",
-                              run.id === currentRunId &&
-                                "ring-1 ring-inset ring-primary/40",
+                              current && "ring-1 ring-inset ring-primary/40",
                             )}
-                            aria-current={
-                              run.id === currentRunId ? "true" : undefined
-                            }
+                            aria-current={current ? "true" : undefined}
                             aria-expanded={expanded}
                             aria-controls={`schedule-execution-${run.id}`}
-                            aria-label={`${date}, ${year}, ${time} ${rowTimezone}, ${outcome(run)}. ${expanded ? "Hide" : "Show"} run details`}
+                            aria-label={`${date}, ${year}, ${time} ${rowTimezone}, ${outcome(run)}.${current ? " You're viewing this run." : ""} ${expanded ? "Hide" : "Show"} run details`}
                             onClick={() =>
                               setExpandedId(expanded ? null : run.id)
                             }
                           >
-                            <span
-                              className="relative flex items-center justify-center bg-background py-1.5"
-                              aria-hidden="true"
-                            >
+                            {current ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="relative flex items-center justify-center bg-background py-1.5 text-primary">
+                                    <Eye className="size-3" aria-hidden />
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  You&apos;re viewing this run
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
                               <span
-                                className={cn(
-                                  "size-1.5 rounded-full bg-muted-foreground/50",
-                                  expanded && "bg-foreground",
-                                )}
-                              />
-                            </span>
+                                className="relative flex items-center justify-center bg-background py-1.5"
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full bg-muted-foreground/50",
+                                    expanded && "bg-foreground",
+                                  )}
+                                />
+                              </span>
+                            )}
                             <span className="whitespace-nowrap font-medium tabular-nums">
                               {date}
                             </span>
@@ -378,6 +394,7 @@ export function ScheduleExecutionHistory({
                               <RunDetail
                                 run={run}
                                 timezone={schedule.timezone}
+                                current={current}
                               />
                             </div>
                           )}

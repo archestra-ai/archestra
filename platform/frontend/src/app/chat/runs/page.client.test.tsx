@@ -59,6 +59,24 @@ vi.mock("@/components/agent-run-logs", async (importOriginal) => ({
   AgentRunLogs: () => <div>Retained run output</div>,
 }));
 
+const scheduleState = vi.hoisted(() => ({
+  data: undefined as { id: string } | undefined,
+}));
+
+vi.mock("@/lib/schedule-trigger.query", () => ({
+  useScheduleTrigger: () => scheduleState,
+}));
+
+// The schedule panel owns its own data hooks and tests; a marker is enough to
+// prove the page places it.
+vi.mock("@/components/agent-run-schedule-panel", () => ({
+  AgentRunSchedulePanel: ({
+    scheduledRun,
+  }: {
+    scheduledRun: { id: string; triggerId: string };
+  }) => <div>Schedule runs for {scheduledRun.id}</div>,
+}));
+
 const shareDialogState = vi.hoisted(() => ({ open: false }));
 
 // The share dialog owns its own data hooks and tests, so stub it to a marker
@@ -79,6 +97,7 @@ describe("AgentRunChatSession", () => {
     deleteRunState.mutate.mockReset();
     terminalState.props = null;
     shareDialogState.open = false;
+    scheduleState.data = undefined;
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
     } as ReturnType<typeof useHasPermissions>);
@@ -125,6 +144,40 @@ describe("AgentRunChatSession", () => {
     expect(
       screen.getAllByRole("button", { name: "Resume" })[0],
     ).toBeInTheDocument();
+  });
+
+  it("shows the schedule a session started from beside its terminal", async () => {
+    const user = userEvent.setup();
+    scheduleState.data = { id: "trigger-1" };
+    queryState.value.data = run({
+      scheduledRun: { id: "scheduled-run-1", triggerId: "trigger-1" },
+    });
+
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(
+      screen.getByText("Schedule runs for scheduled-run-1"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Runs" }));
+    expect(
+      screen.queryByText("Schedule runs for scheduled-run-1"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves the schedule out when the viewer cannot read it, and in the embedded view", () => {
+    queryState.value.data = run({
+      scheduledRun: { id: "scheduled-run-1", triggerId: "trigger-1" },
+    });
+
+    const { rerender } = render(<AgentRunChatSession taskId="task-1" />);
+    expect(screen.queryByText(/Schedule runs for/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Runs" }),
+    ).not.toBeInTheDocument();
+
+    scheduleState.data = { id: "trigger-1" };
+    rerender(<AgentRunChatSession taskId="task-1" embedded />);
+    expect(screen.queryByText(/Schedule runs for/)).not.toBeInTheDocument();
   });
 
   it("opens the shared terminal while the session is being created", () => {

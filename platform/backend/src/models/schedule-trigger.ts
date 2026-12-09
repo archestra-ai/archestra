@@ -389,5 +389,6 @@ function agentColumns() {
     id: schema.agentsTable.id,
     name: schema.agentsTable.name,
     agentType: schema.agentsTable.agentType,
+    usesRuntime: sql<boolean>`${schema.agentsTable.runtime} IS NOT NULL`,
   };
 }

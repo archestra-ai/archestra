@@ -970,6 +970,23 @@ describe("ConnectCommandPanel", () => {
     expect(await screen.findByText(COMMAND)).toBeVisible();
   });
 
+  it.each([false, true])(
+    "leaves the Desktop download step to its setup action (terminal=%s): the agent card states what the LLM proxy costs",
+    async (terminal) => {
+      renderPanel({
+        client: findClient("claude-desktop"),
+        variant: "download",
+        terminal,
+      });
+      if (terminal) await expectShownCommand(COMMAND);
+      else
+        expect(
+          await screen.findByRole("button", { name: "Download installer" }),
+        ).toBeVisible();
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    },
+  );
+
   it("keeps the gateway in Desktop downloads while honoring optional exclusions", async () => {
     const download = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
@@ -1058,7 +1075,10 @@ describe("ConnectCommandPanel", () => {
     const user = userEvent.setup();
     renderPanel({ client: findClient("claude-desktop") });
     await screen.findByText(COMMAND);
-    await user.click(screen.getByRole("button", { name: "Customize setup" }));
+    // The section's own trigger; the Desktop note names it too.
+    await user.click(
+      screen.getByRole("button", { name: "Customize setup", expanded: false }),
+    );
     await user.click(screen.getByRole("tab", { name: "Windows" }));
     await waitFor(() =>
       expect(createSetupMock).toHaveBeenLastCalledWith(
@@ -1149,6 +1169,7 @@ describe("ConnectCommandPanel", () => {
       try {
         renderPanel({ client: findClient("claude-desktop") });
         await screen.findByText(COMMAND);
+        // The way back is the note's last line.
         const docsLink = screen.queryByRole("link", {
           name: /How to return to standard Claude Desktop/,
         });
@@ -1193,22 +1214,43 @@ describe("ConnectCommandPanel", () => {
       });
       await screen.findByText(COMMAND);
 
-      const revertLink = screen.queryByRole("link", {
-        name: /How to return to standard Claude Desktop/,
-      });
-      const importGuidance = screen.queryByText(/open Settings → Import/);
+      const notice = screen.queryByRole("note");
       if (clientId === "claude-desktop" && proxy) {
-        expect(importGuidance).toBeVisible();
-        expect(revertLink).toBeVisible();
-        expect(revertLink).toHaveAttribute(
+        // One run of text: the fact, how to keep sync, then Learn more, with
+        // the way back under it.
+        expect(notice).toHaveTextContent(
+          /^New conversations stay on this computer\. They do not sync with Claude\.ai or your other devices\. To keep sync, clear Route model requests through the LLM Proxy in Customize setup\. Learn more\(opens in new tab\)How to return to standard Claude Desktop\(opens in new tab\)$/,
+        );
+        if (!notice) throw new Error("the history note is missing");
+        expect(
+          within(notice).getByRole("link", { name: /Learn more/ }),
+        ).toHaveAttribute(
+          "href",
+          "https://claude.com/docs/third-party/claude-desktop/feature-matrix#key-differences-from-claude-enterprise",
+        );
+        expect(
+          within(notice).getByRole("link", {
+            name: /How to return to standard Claude Desktop/,
+          }),
+        ).toHaveAttribute(
           "href",
           expect.stringContaining(
             "integrations/ai-clients/claude-desktop#revert",
           ),
         );
+        // The control's name opens Customize setup on the proxy's checkbox.
+        await userEvent.click(
+          within(notice).getByRole("button", { name: "Customize setup" }),
+        );
+        await waitFor(() =>
+          expect(
+            screen.getByRole("checkbox", {
+              name: /Route model requests through the LLM Proxy/,
+            }),
+          ).toHaveFocus(),
+        );
       } else {
-        expect(revertLink).not.toBeInTheDocument();
-        expect(importGuidance).not.toBeInTheDocument();
+        expect(notice).not.toBeInTheDocument();
       }
 
       const gatewayStep = screen.queryByRole("heading", {
@@ -4053,6 +4095,33 @@ describe("setup choices on the approval page", () => {
         ).toBeEnabled(),
       );
       expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      finish();
+    }
+  });
+
+  it("tells a Desktop approval that new conversations stay on this computer, until model routing is off", async () => {
+    const user = userEvent.setup();
+    const { finish } = renderApproval({ client: findClient("claude-desktop") });
+    try {
+      await screen.findByText("ABCD-1234");
+      const notice = await screen.findByRole("note");
+      expect(notice).toHaveTextContent(
+        /^New conversations stay on this computer\. They do not sync with Claude\.ai or your other devices\. To keep sync, turn off Model routing in Setup options\. Learn more/,
+      );
+      // A fact about the setup is not an interruption.
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      // The control's name opens Setup options on the Model routing switch.
+      await user.click(
+        within(notice).getByRole("button", { name: "Setup options" }),
+      );
+      const routing = screen.getByRole("switch", { name: "Model routing" });
+      await waitFor(() => expect(routing).toHaveFocus());
+      await user.click(routing);
+      await waitFor(() =>
+        expect(screen.queryByRole("note")).not.toBeInTheDocument(),
+      );
     } finally {
       finish();
     }

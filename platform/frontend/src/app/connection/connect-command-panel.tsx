@@ -2,7 +2,6 @@
 
 import {
   DEFAULT_RESOURCE_ACCESS_RELATIONS,
-  DocsPage,
   OPENCODE_PRIMARY_PROVIDERS,
   PROVIDERS_REQUIRING_BASE_URL,
   personalSubscriptionTurnedOffMessage,
@@ -46,13 +45,11 @@ import {
 } from "@/components/agent-selector";
 import { CreditWarningNotice } from "@/components/connection/credit-warning-notice";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
-import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { LlmProviderSelectItems } from "@/components/llm-provider-select-items";
 import { ProviderIcon } from "@/components/provider-icon";
 import { TerminalCard } from "@/components/terminal-surface";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -88,7 +85,6 @@ import {
   type CreateConnectionSetupResult,
   useCreateConnectionSetup,
 } from "@/lib/connection-setup.query";
-import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
@@ -131,11 +127,13 @@ import {
   ScriptBlock,
   SetupActionArea,
   SetupActionRow,
+  TextButton,
   useCopy,
 } from "./connect-page-parts";
 import {
   ConnectionConsentOptions,
   type ConsentProxyMode,
+  MODEL_ROUTING_SWITCH_ID,
 } from "./connection-consent-options";
 import {
   connectionSetupBody,
@@ -150,6 +148,7 @@ import {
   CopilotAccountCards,
   copilotAccountMissing,
 } from "./copilot-account-cards";
+import { DesktopHistoryNotice } from "./desktop-history-notice";
 import { GatewayLink } from "./gateway-link";
 import { GatewayServersSummary } from "./gateway-servers-summary";
 import { OsLogos } from "./os-logos";
@@ -1076,10 +1075,6 @@ export function ConnectCommandPanel({
   const marketplaceVisible = useSkillsMarketplaceVisible(client);
   const skillsStepAvailable = skillsEnabled && marketplaceVisible;
   const appName = useAppName();
-  const desktopRevertDocsUrl = getFrontendDocsUrl(
-    DocsPage.PlatformClaudeDesktopExample,
-    "revert",
-  );
   // The exact name the script registers the gateway under — referenced in the
   // OAuth step so the user can find it in the `claude /mcp` list.
   const oauthServerName = resolveMcpClientServerName({
@@ -2424,41 +2419,46 @@ export function ConnectCommandPanel({
             </p>
           )}
           {client.id === "claude-desktop" && proxyActive && (
-            <Alert variant="warning">
-              <TriangleAlert />
-              <AlertTitle>
-                Claude Desktop uses separate conversation history
-              </AlertTitle>
-              <AlertDescription>
-                <p>
-                  Connecting the LLM Proxy switches Desktop to third-party mode.
-                  After setup, open Settings → Import in Desktop to bring over
-                  your Claude.ai conversations. Import is a one-time copy —
-                  rerun it later to add newer conversations. Conversations
-                  started in this mode stay on this computer. Nothing is
-                  deleted.
-                </p>
-                {desktopRevertDocsUrl ? (
-                  <ExternalDocsLink href={desktopRevertDocsUrl}>
-                    How to return to standard Claude Desktop
-                  </ExternalDocsLink>
-                ) : (
-                  <p>
-                    To return to standard Claude Desktop, choose Anthropic
-                    sign-in on Desktop&apos;s sign-in screen and use your
-                    original Claude account. If that option is hidden, contact
-                    your administrator. See{" "}
-                    <ExternalDocsLink
-                      href="https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup"
-                      showIcon={false}
-                    >
-                      Claude&apos;s setup instructions
-                    </ExternalDocsLink>
-                    .
-                  </p>
-                )}
-              </AlertDescription>
-            </Alert>
+            <DesktopHistoryNotice
+              withReturnGuidance
+              keepSync={
+                <>
+                  <span>
+                    {connectRequest
+                      ? "To keep sync, turn off"
+                      : "To keep sync, clear"}
+                  </span>{" "}
+                  <span className="font-medium">
+                    {connectRequest
+                      ? "Model routing"
+                      : "Route model requests through the LLM Proxy"}
+                  </span>{" "}
+                  in{" "}
+                  <TextButton
+                    className="font-medium"
+                    onClick={() => {
+                      setCustomizing(true);
+                      // The section renders on this click: focus its proxy
+                      // control on the next frame.
+                      requestAnimationFrame(() =>
+                        document
+                          .getElementById(
+                            connectRequest
+                              ? MODEL_ROUTING_SWITCH_ID
+                              : "connect-include-proxy",
+                          )
+                          ?.focus(),
+                      );
+                    }}
+                  >
+                    <span>
+                      {connectRequest ? "Setup options" : "Customize setup"}
+                    </span>
+                  </TextButton>
+                  .
+                </>
+              }
+            />
           )}
           <output
             className="sr-only"

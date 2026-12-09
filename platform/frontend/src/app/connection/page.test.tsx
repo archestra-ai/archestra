@@ -1009,6 +1009,101 @@ describe("ConnectPage (no connect request)", () => {
     expect(await screen.findByRole("switch", { name: /Skills/ })).toBeChecked();
   });
 
+  it("says at the bottom of the Claude Desktop setup card that new conversations stay on this computer", async () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-desktop") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    // The fact is the setup card's last line, after its steps.
+    const band = screen.getByRole("region", { name: "Connect" });
+    const notice = within(band).getByRole("note");
+    expect(
+      within(band)
+        .getByText("When it finishes")
+        .compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "What Claude Desktop gets" }),
+      ).queryByRole("note"),
+    ).not.toBeInTheDocument();
+    expect(notice).toHaveTextContent(
+      /^New conversations stay on this computer\. They do not sync with Claude\.ai or your other devices\. To keep sync, turn off the LLM proxy in Choose what to include\. Learn more\(opens in new tab\)$/,
+    );
+    // Learn more opens Anthropic's own statement of the limit.
+    expect(
+      within(notice).getByRole("link", { name: /Learn more/ }),
+    ).toHaveAttribute(
+      "href",
+      "https://claude.com/docs/third-party/claude-desktop/feature-matrix#key-differences-from-claude-enterprise",
+    );
+
+    // The note names the card's own control, which opens its dialog and
+    // returns focus to the name on close.
+    const control = within(notice).getByRole("button", {
+      name: "Choose what to include",
+    });
+    await userEvent.click(control);
+    expect(
+      screen.getByRole("dialog", { name: "Choose what to include" }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(control).toHaveFocus());
+
+    // Terminal setup applies the same proxy, so the note stays.
+    await userEvent.click(
+      within(band).getByRole("button", {
+        name: "Desktop in third-party mode? Use terminal setup",
+      }),
+    );
+    expect(within(band).getByRole("note")).toBe(notice);
+
+    // Without the proxy Desktop keeps syncing, so the note goes.
+    await userEvent.click(control);
+    await userEvent.click(screen.getByRole("switch", { name: /LLM proxy/ }));
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("keeps the conversation note to Claude Desktop", () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-code") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+    expect(screen.getByText("On")).toBeVisible();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
   it("lets any agent leave the LLM proxy out", async () => {
     window.localStorage.clear();
     vi.mocked(useHasPermissions).mockReturnValue({

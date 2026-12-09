@@ -117,6 +117,7 @@ import {
   LastConnectedMark,
   useConnectedAgents,
 } from "./connected-agents";
+import { DesktopHistoryNotice } from "./desktop-history-notice";
 import { GatewayLink } from "./gateway-link";
 import { type IncludeChange, IncludeDialog } from "./include-dialog";
 import {
@@ -323,6 +324,7 @@ export function ConnectPage() {
             choices={choices}
             picks={picks}
             prompt={prompt}
+            onChooseWhatToInclude={() => setDialog("include")}
           />
         </div>
       </div>
@@ -630,6 +632,7 @@ function ConnectArea({
   choices,
   picks,
   prompt,
+  onChooseWhatToInclude,
 }: {
   data: ConnectPageData;
   client: ConnectClient;
@@ -639,6 +642,8 @@ function ConnectArea({
   picks: ConnectPicks;
   /** The generic prompt; null when every part is left out. */
   prompt: string | null;
+  /** Opens Choose what to include, for a note that names it. */
+  onChooseWhatToInclude: () => void;
 }) {
   const { copied, copy: copyText } = useCopy();
   const [origin, setOrigin] = useState("");
@@ -846,7 +851,12 @@ function ConnectArea({
                 onClick={() => setWindows(!windows)}
                 aria-hidden={!desktopTerminal}
                 tabIndex={desktopTerminal ? undefined : -1}
-                className={cn("self-start", !desktopTerminal && "invisible")}
+                // Hidden, it holds its column only where there is one, like
+                // the steps' own placeholder.
+                className={cn(
+                  "self-start",
+                  !desktopTerminal && "invisible hidden @xl:block",
+                )}
               >
                 <OneOf inline shown={windows ? 0 : 1}>
                   <span>Use the macOS / Linux command</span>
@@ -872,6 +882,26 @@ function ConnectArea({
               ))}
             </OneOf>
           </SetupNextSteps>
+          {/* What the LLM proxy costs Desktop, last in the card, in either
+              setup mode. */}
+          {choices.proxy && data.partsFor(client).proxy && (
+            <DesktopHistoryNotice
+              size="xs"
+              className="mx-1 mt-5"
+              keepSync={
+                <>
+                  To keep sync, turn off the LLM proxy in{" "}
+                  <TextButton
+                    className="font-medium"
+                    onClick={onChooseWhatToInclude}
+                  >
+                    Choose what to include
+                  </TextButton>
+                  .
+                </>
+              }
+            />
+          )}
         </>
       ) : client.id === "chatgpt" ? (
         <>

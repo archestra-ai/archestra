@@ -49,6 +49,7 @@ import {
   facetIssues,
   type McpServerAttentionFacet,
   type McpServerIssue,
+  statusIssueOf,
 } from "@/lib/mcp/mcp-server-issues";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
@@ -238,10 +239,9 @@ export function McpServerTable({
         if (item.serverType === "builtin") {
           return <Badge variant="secondary">Built-in</Badge>;
         }
-        // Worst live issue first, since issues are kind-ordered. An item whose
-        // only trouble has been muted still shows it, muted.
-        const issues = issuesByCatalog.get(item.id) ?? [];
-        const issue = issues.find((i) => !i.muted) ?? issues[0];
+        // The viewer's own issue first: the one that ranked the row and that
+        // its actions fix. A row whose only trouble was muted shows it, muted.
+        const issue = statusIssueOf(issuesByCatalog.get(item.id));
         if (issue) {
           return (
             <div className="flex min-h-9 items-center">

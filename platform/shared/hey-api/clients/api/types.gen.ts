@@ -72609,6 +72609,7 @@ export type GetMcpRegistryIssueIndexResponses = {
                 reason: string;
                 mutedAt: string;
             }>;
+            adminAccessOnly?: true;
         }>;
         servers: Array<{
             id: string;

@@ -1059,6 +1059,111 @@ describe("MCP registry list routes", () => {
       );
       expect(body.servers[0]).not.toHaveProperty("oauthRefreshErrorMessage");
     });
+
+    // The default list leaves out what an admin reaches only through Admin
+    // access, so the count and the Action required order must too, even an
+    // org connection the admin may renew.
+    test("marks items reached only through Admin access and never ranks them", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      const oauthFailure = {
+        oauthRefreshError: "refresh_failed" as const,
+        oauthRefreshFailedAt: new Date("2026-09-01T00:00:00Z"),
+      };
+      const own = await makeItem(makeInternalMcpCatalog, "own", {
+        access: "personal",
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: own.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+        ...oauthFailure,
+      });
+      await makeItem(makeInternalMcpCatalog, "org-wide", {
+        access: "org",
+        authorId: member.id,
+      });
+      const theirs = await makeItem(makeInternalMcpCatalog, "theirs", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: theirs.id,
+        ownerId: member.id,
+        scope: "org",
+        ...oauthFailure,
+      });
+
+      const index = (
+        await ctx.app.inject({
+          method: "GET",
+          url: "/api/internal_mcp_catalog/registry/issue-index",
+        })
+      ).json();
+      expect(
+        Object.fromEntries(
+          index.catalogItems.map(
+            (item: { name: string; adminAccessOnly?: true }) => [
+              item.name,
+              item.adminAccessOnly ?? false,
+            ],
+          ),
+        ),
+      ).toEqual({ own: false, "org-wide": false, theirs: true });
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[own.id]]);
+    });
+
+    test("ranks the caller's own lapsed sign-in on an item reached only through Admin access", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      const oauthFailure = {
+        oauthRefreshError: "refresh_failed" as const,
+        oauthRefreshFailedAt: new Date("2026-09-01T00:00:00Z"),
+      };
+      const theirs = await makeItem(makeInternalMcpCatalog, "theirs", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: theirs.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+        ...oauthFailure,
+      });
+      const orgOnly = await makeItem(makeInternalMcpCatalog, "org-only", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: orgOnly.id,
+        ownerId: member.id,
+        scope: "org",
+        ...oauthFailure,
+      });
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[theirs.id]]);
+    });
   });
 
   describe("GET /api/internal_mcp_catalog/:id/icon", () => {
@@ -1448,14 +1553,12 @@ describe("MCP registry list routes", () => {
       const browserTiers = attentionRankTiers(browserIssues);
 
       expect(page.attentionTiers).toEqual(browserTiers);
-      // Every case lands somewhere specific: the viewer's own faults first,
-      // somebody else's next, muted and healthy items unranked.
-      expect(browserTiers[0]).toEqual(
+      // Only the viewer's own faults are ranked, in one tier. Other people's,
+      // muted and healthy items stay informational and follow the actionable
+      // rows.
+      expect(browserTiers).toEqual([
         [ownFailed.id, ownReauth.id, notRunning.id].sort(),
-      );
-      expect(browserTiers[1]).toEqual(
-        [orgFailed.id, orgReauth.id, teamReauth.id].sort(),
-      );
+      ]);
       // Within a tier, by name.
       expect(names(page)).toEqual([
         "a-own-failed",
@@ -1463,9 +1566,9 @@ describe("MCP registry list routes", () => {
         "e-own-not-running",
         "b-org-failed",
         "d-org-reauth",
-        "h-team-reauth",
         "f-own-muted",
         "g-healthy",
+        "h-team-reauth",
       ]);
     });
 
@@ -1555,7 +1658,7 @@ describe("MCP registry list routes", () => {
         };
 
         // A not-created deployment would flag the healthy install too.
-        expect(page.attentionTiers).toEqual([[failed.id], []]);
+        expect(page.attentionTiers).toEqual([[failed.id]]);
       });
 
     test("re-authenticates through direct team memberships only, as the browser's teams list does", async ({

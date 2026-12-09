@@ -11,17 +11,18 @@ use crate::{
         RulingInput, validate,
     },
     operations::{
-        UNRELEASED_CALL_CODE, canonical_tool, encrypted_receipts, routing_owner, spelled_tool,
-        validate_trajectory,
+        OperationState, UNRELEASED_CALL_CODE, canonical_tool, encrypted_receipts,
+        read_operation_state, routing_owner, spelled_tool, validate_trajectory,
     },
     retained_refusal, run, sealed,
     session::session_actor,
 };
-use appa_eventlog::encryption::StorageCipher;
+use appa_eventlog::{OperationKey, ReceiptBinding, SessionScope, encryption::StorageCipher};
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
 use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision};
+use futures_util::FutureExt;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
@@ -252,6 +253,132 @@ pub async fn load_offer_review(
         })
         ?;
     Ok(on_line(review))
+}
+
+/// What a tracked remedy's operation receipt holds.
+#[napi(object)]
+pub struct RecordedRemedy {
+    #[napi(ts_type = "'absent' | 'pending' | 'complete'")]
+    pub state: String,
+    /// The remedy's answer as JSON, once its dispatch completed the receipt.
+    pub decision: Option<String>,
+}
+
+/// The outcome the gateway's dispatch recorded for a session's tracked remedy call. Read
+/// only: that dispatch is the receipt's one writer, so this claims, recovers and repairs
+/// neither the operation nor the call's processed result.
+#[napi(js_name = "readRemedyOutcome")]
+pub async fn read_remedy_outcome(
+    organization_id: String,
+    session_id: String,
+    tool_call_id: String,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<RecordedRemedy> {
+    for (name, value, limit) in [
+        ("organization identity", &organization_id, 512),
+        ("session identity", &session_id, 1024),
+        ("tool call id", &tool_call_id, 1024),
+    ] {
+        if value.is_empty() || value.len() > limit || value.chars().any(char::is_control) {
+            return Err(invalid_input(format!("invalid {name}")));
+        }
+    }
+    let result = AssertUnwindSafe(async move {
+        let state = initialized().await?.encrypted(encryption)?;
+        let leased = state.lease().await?;
+        let pg = &Sql(&leased.state.store);
+        let operation_id = tracked_remedy_operation(&tool_call_id);
+        let Some(session_id) = remedy_session(pg, &organization_id, &session_id, &operation_id)?
+        else {
+            return Ok(RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            });
+        };
+        let key = OperationKey {
+            session: SessionScope {
+                organization_id,
+                session_id,
+            },
+            // The read matches the session and operation alone; no binding narrows it.
+            binding: ReceiptBinding::Session { caller_id: None },
+            operation_id,
+        };
+        Ok(match read_operation_state(pg, &key)? {
+            OperationState::Absent => RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            },
+            OperationState::Pending { .. } => RecordedRemedy {
+                state: "pending".to_owned(),
+                decision: None,
+            },
+            OperationState::Complete(completed) => RecordedRemedy {
+                state: "complete".to_owned(),
+                decision: Some(completed.decision.to_string()),
+            },
+        })
+    })
+    .catch_unwind()
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(panicked("OpenAPPA panicked while reading a remedy outcome")),
+    }
+}
+
+/// The session that holds the remedy's receipt: this one, or the nearest session it was
+/// forked from, where the receipt predates the fork. A fork replays its source's history,
+/// so a remedy the source ran answers the fork's copy of its result, as
+/// [`inherited_result`] answers an ordinary call's.
+fn remedy_session(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    session_id: &str,
+    operation_id: &str,
+) -> napi::Result<Option<String>> {
+    let (organization_id, mut session, operation_id) = (
+        organization_id.to_owned(),
+        session_id.to_owned(),
+        operation_id.to_owned(),
+    );
+    pg.with_client(move |client| {
+        if client
+            .query_opt(
+                "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                &[&organization_id, &session, &operation_id],
+            )?
+            .is_some()
+        {
+            return Ok(Some(session));
+        }
+        for _ in 0..MAX_FORK_DEPTH {
+            let Some((parent, forked_at)) = client
+                .query_opt(
+                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&session)],
+                )?
+                .and_then(|row| {
+                    row.get::<_, Option<String>>(0)
+                        .zip(row.get::<_, Option<SystemTime>>(1))
+                })
+            else {
+                return Ok(None);
+            };
+            if client
+                .query_opt(
+                    "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3 AND created_at < $4",
+                    &[&organization_id, &parent, &operation_id, &forked_at],
+                )?
+                .is_some()
+            {
+                return Ok(Some(parent));
+            }
+            session = parent;
+        }
+        Ok(None)
+    })
+    .map_err(sql_failure)
 }
 
 /// The review entry for `offer_id` among a session's receipts, newest first,
@@ -742,7 +869,7 @@ fn retry_arguments(call: &ProposedCall) -> String {
 
 pub(crate) fn remedy_operation(input: &Input) -> napi::Result<String> {
     match &input.tool_call_id {
-        Some(tool_call_id) => Ok(format!("remedy:{tool_call_id}")),
+        Some(tool_call_id) => Ok(tracked_remedy_operation(tool_call_id)),
         // Direct clients without a provider call id get a durable crash fence,
         // but no later result is inferred from a fabricated transport id.
         None => Ok(format!(
@@ -750,6 +877,10 @@ pub(crate) fn remedy_operation(input: &Input) -> napi::Result<String> {
             sha256_hex(serde_json::to_vec(&remedy_fingerprint(input)?).map_err(invariant)?)
         )),
     }
+}
+
+fn tracked_remedy_operation(tool_call_id: &str) -> String {
+    format!("remedy:{tool_call_id}")
 }
 
 pub(crate) fn sha256_hex(input: impl AsRef<[u8]>) -> String {

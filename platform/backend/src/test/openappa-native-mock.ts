@@ -35,6 +35,18 @@ export const native = {
       _childSessionId: string,
     ): Promise<Array<{ parentSessionId: string; value: string }>> => [],
   ),
+  /** The gateway's record of a remedy call; none by default. */
+  readRemedyOutcome: vi.fn(
+    async (
+      _organizationId: string,
+      _sessionId: string,
+      _toolCallId: string,
+      _encryption?: unknown,
+    ): Promise<{
+      state: "absent" | "pending" | "complete";
+      decision?: string;
+    }> => ({ state: "absent" }),
+  ),
   // No batteries declared: the composed policy is the root alone.
   listBundledOpenappaBatteries: vi.fn(async () => []),
   parseOpenappaDeclarations: vi.fn(async () => ({

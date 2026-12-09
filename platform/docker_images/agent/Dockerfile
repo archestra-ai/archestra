@@ -280,7 +280,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.172.0 \
+RUN pnpm add --global @openai/codex@0.173.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -321,8 +321,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.5 \
- && hermes_commit=a428f5344f777ccafe389c79d5b09384abef1437 \
+    hermes_version=0.23.6 \
+ && hermes_commit=a6d60eda2aa6d0bf59189a79647ca8e35600a141 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -446,14 +446,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=941b340c63ba1206d862b11d68ac81f7303234a1919dd57e64d767e61dc54d37 ;; \
-      arm64) grok_arch=arm64; checksum=0ca71a2fbf0d2954e726b2257d064fded20494332d1ae4a200445aeba0feed81 ;; \
+      amd64) grok_arch=x64; checksum=345b1c7c075629cf96bd10b824c4679427c0aa427885cf51de4d03502e1a8d37 ;; \
+      arm64) grok_arch=arm64; checksum=7f77bf0d435e128aeaaba2e8283fcfedbaa091092d05072ca2aad5f3f2dde4ce ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.98" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.98.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.100" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.100.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -506,13 +506,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=43a05ea042ba1cca968ca81e0359e956b193e020997840914767b589f6d25cdbb49592be57ebd4785622b31fa12635f31f61ad36bd9dcbd3ac3fc92dabdbc1b0 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=2ef21f9c54c915573037a8f0c705a1ed9e6bc70601c1f8da98a7beabafc7a3cc50b9b8162c30d25f2ccb5a73759fc9ecb14b35c5f3a66934a7559bebcadb0eb2 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=6ceba8aa357d9cc3806ca3aa05657c7e6160e16e7421e2f184c04efd010ee7beabf1e3eba786e8c9bdfc5ae8a43dc60cd0c0f3ee3f7f3e9968be17269cb419f7 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=d58c5e0c738b84c56a1d4fa28dd5c194dced1b2716aaacad5e922f85e0f9398a86c088b12ebcd0375848d6def41669c21e283c6bfd226abc98c08afab34df69a ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.117)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.118)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

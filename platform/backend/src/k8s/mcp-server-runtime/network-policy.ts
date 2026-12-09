@@ -270,8 +270,9 @@ export function buildUnrestrictedFloorPolicy(params: {
       podSelector: { matchLabels: params.podSelectorLabels },
       policyTypes: ["Egress"],
       egress: [
-        // Selector-based DNS to the kube-dns pods (DNAT-proof): kube-proxy DNATs
-        // the resolver ClusterIP to a CoreDNS pod IP before the egress policy is
+        // Selector-based DNS to the kube-dns and NodeLocal DNSCache pods
+        // (DNAT-proof): kube-proxy or a Cilium LocalRedirectPolicy DNATs the
+        // resolver ClusterIP to a resolver pod IP before the egress policy is
         // evaluated, so an ipBlock allow for the ClusterIP would never match.
         // Same rule the restricted path emits. The AWS ANP floor keeps the
         // ClusterIP rule since ApplicationNetworkPolicy cannot express selector
@@ -550,16 +551,19 @@ function buildAwsDnsBootstrapEgressRules(
   ];
 }
 
+// Pod labels of the cluster resolvers DNS may reach: CoreDNS/kube-dns, and the
+// NodeLocal DNSCache pods a Cilium LocalRedirectPolicy rewrites the kube-dns
+// ClusterIP to before egress policy is evaluated.
+const DNS_POD_APP_LABELS = ["kube-dns", "node-local-dns"];
+
 function buildCiliumDnsEgressRule(): Record<string, unknown> {
   return {
-    toEndpoints: [
-      {
-        matchLabels: {
-          "k8s:io.kubernetes.pod.namespace": "kube-system",
-          "k8s:k8s-app": "kube-dns",
-        },
+    toEndpoints: DNS_POD_APP_LABELS.map((app) => ({
+      matchLabels: {
+        "k8s:io.kubernetes.pod.namespace": "kube-system",
+        "k8s:k8s-app": app,
       },
-    ],
+    })),
     toPorts: [
       {
         ports: [{ port: "53", protocol: "ANY" }],
@@ -596,20 +600,18 @@ function buildResolverIpDnsEgressRules(
 
 function buildDnsEgressRule(): k8s.V1NetworkPolicyEgressRule {
   return {
-    to: [
-      {
-        namespaceSelector: {
-          matchLabels: {
-            "kubernetes.io/metadata.name": "kube-system",
-          },
-        },
-        podSelector: {
-          matchLabels: {
-            "k8s-app": "kube-dns",
-          },
+    to: DNS_POD_APP_LABELS.map((app) => ({
+      namespaceSelector: {
+        matchLabels: {
+          "kubernetes.io/metadata.name": "kube-system",
         },
       },
-    ],
+      podSelector: {
+        matchLabels: {
+          "k8s-app": app,
+        },
+      },
+    })),
     ports: [
       {
         protocol: "UDP",

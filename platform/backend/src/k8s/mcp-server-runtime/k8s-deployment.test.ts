@@ -5470,18 +5470,16 @@ describe("K8sDeployment.applyK8sNetworkPolicy", () => {
       ],
     },
   ];
-  // Plain NetworkPolicy floor: DNS to the kube-dns pods by label (DNAT-proof),
-  // not the resolver ClusterIP.
+  // Plain NetworkPolicy floor: DNS to the kube-dns and NodeLocal DNSCache pods
+  // by label (DNAT-proof), not the resolver ClusterIP.
   const PLAIN_FLOOR_EGRESS = [
     {
-      to: [
-        {
-          namespaceSelector: {
-            matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
-          },
-          podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+      to: ["kube-dns", "node-local-dns"].map((app) => ({
+        namespaceSelector: {
+          matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
         },
-      ],
+        podSelector: { matchLabels: { "k8s-app": app } },
+      })),
       ports: DNS_PORTS,
     },
     ...FLOOR_PUBLIC_EGRESS,

@@ -3814,6 +3814,9 @@ async function approveChildReturnCarriers(params: {
     );
   };
   const withheldEnvelopes = new Set<string>();
+  // A text slot outside a tool result is rewritten whole, so every return it
+  // carried is gone from the parent's wire, and none is approved.
+  const withheldSlots = new Set<() => void>();
   const withholdCompletion = (
     completion: AppaChildReturnCompletion,
     reason: string,
@@ -3831,6 +3834,7 @@ async function approveChildReturnCarriers(params: {
       );
     completion.withhold();
     if (envelopeId) withheldEnvelopes.add(envelopeId);
+    else withheldSlots.add(completion.withhold);
     for (const result of carriers) withholdResult(result, reason);
     if (carriers.length === 0)
       logger.info(
@@ -4160,6 +4164,8 @@ async function approveChildReturnCarriers(params: {
   // A return beside a withheld one is withheld with it: it is neither
   // forwarded nor approved.
   for (const { completion, record, spawnCallId } of attributed) {
+    if (!completion.envelopeId && withheldSlots.has(completion.withhold))
+      continue;
     if (completion.envelopeId) {
       const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
       if (withheldEnvelopes.has(envelopeId)) continue;
@@ -4427,6 +4433,7 @@ const LATE_BACKGROUND_RETURN =
 async function retrievalsOfOtherTasks(params: {
   binding: AppaPluginBinding;
   results: LlmProxyToolResultsContext["toolResults"];
+  translatedWire: boolean;
 }): Promise<Set<LlmProxyToolResultsContext["toolResults"][number]>> {
   // By result, not by call id: a second result under the same id clears nothing.
   const retrievals = params.results.flatMap((result) => {
@@ -4460,6 +4467,12 @@ async function retrievalsOfOtherTasks(params: {
   for (const { commandTasks, withhold } of transcripts) {
     const framedChild = childAmong(commandTasks);
     if (framedChild === undefined) continue;
+    if (params.translatedWire)
+      // The transcript already went into the translation unchecked.
+      throw new ApiError(
+        409,
+        "OpenAPPA cannot withhold a subagent result outside a tool result on a translated wire.",
+      );
     withhold();
     logger.info(
       { sessionId: session.session_id, childNativeId: framedChild },

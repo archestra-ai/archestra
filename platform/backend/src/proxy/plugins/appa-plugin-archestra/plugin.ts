@@ -8114,14 +8114,17 @@ async function renewContinuationLease(
 
 /**
  * Whether a result answers this request's declared remedy call: the same tool
- * in the same namespace, as the request's identity resolves it.
+ * in the same namespace, as the request's identity resolves it. A request that
+ * declares no tools has only the control call its history restored.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
   result: { name: string; namespace?: string },
 ): boolean {
+  if (!binding.request.tools)
+    return result.name === binding.request.historicalControlToolName;
   const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
+    result.namespace ?? binding.request.tools.namespaces?.get(result.name);
   return isSpecialToolMember(
     binding,
     { name: result.name, namespace },

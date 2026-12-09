@@ -4012,6 +4012,63 @@ describe("APPA feature boundary", () => {
       expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
     },
   );
+  test.each([
+    {
+      recorded: { state: "pending" },
+      expected: { outputSource: "runtime", code: "remedy_outcome_pending" },
+    },
+    {
+      recorded: {
+        state: "complete",
+        decision: JSON.stringify({
+          decision: "mcp_result",
+          approved_output: "[appa] Authorized.",
+          output_source: "runtime",
+          result: {
+            isError: false,
+            content: [{ type: "text", text: "[appa] Authorized." }],
+          },
+        }),
+      },
+      expected: { content: "[appa] Authorized.", outputSource: "runtime" },
+    },
+  ])(
+    "answers a remedy result from the gateway's $recorded.state record, never from the runtime's result admission",
+    async ({ recorded, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "ack" }),
+      );
+      native.readRemedyOutcome.mockResolvedValue(recorded);
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        isControlResult: () => true,
+        results: [
+          {
+            id: "remedy",
+            name: "archestra__execute_remedy_plan",
+            content: "The user rejected this tool call.",
+            isError: true,
+          },
+        ],
+      });
+      expect(result.toolResultUpdates.remedy).toEqual(
+        expected.content === undefined
+          ? { ...expected, content: expect.any(String) }
+          : expected,
+      );
+      expect(native.readRemedyOutcome).toHaveBeenCalledWith(
+        organizationId,
+        session.session_id,
+        "remedy",
+        undefined,
+      );
+      const events = native.dispatchHook.mock.calls.map(
+        ([raw]) => JSON.parse(raw as string).event,
+      );
+      expect(events).not.toContain("tool_result");
+    },
+  );
   test("retains an unexecuted call denial without classifying it as withheld output", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);

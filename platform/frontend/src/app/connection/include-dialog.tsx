@@ -6,7 +6,13 @@
 // command or prompt behind the dialog follows.
 
 import { BookOpen, Cpu, Info, Puzzle, Wrench, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { AgentSelector } from "@/components/agent-selector";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +56,7 @@ export function IncludeDialog({
   choices,
   picks,
   onChange,
+  fallbackFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -58,15 +65,33 @@ export function IncludeDialog({
   choices: ConnectChoices;
   picks: ConnectPicks;
   onChange: (change: IncludeChange) => void;
+  /** Takes the focus on close when the control that opened the dialog is gone. */
+  fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
   const parts = data.partsFor(client);
   const servers = data.servers.length;
   const tools = data.totalTools;
   const skills = data.totalSkills;
+  // The control that opened the dialog, to tell on close whether it is still
+  // on the page.
+  const opener = useRef<HTMLElement | null>(null);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent
+        className="max-w-lg"
+        onOpenAutoFocus={() => {
+          opener.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (opener.current?.isConnected || !fallbackFocus?.current) return;
+          event.preventDefault();
+          fallbackFocus.current.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Choose what to include</DialogTitle>
           <DialogDescription>

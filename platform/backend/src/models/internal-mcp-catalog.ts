@@ -677,12 +677,20 @@ class InternalMcpCatalogModel {
       emojiIcon: string | null;
       hasImageIcon: boolean;
       updatedAt: Date;
+      /**
+       * The viewer reaches the item only through Admin access: it is not
+       * theirs, not shared with them and not shared with the organization.
+       */
+      adminAccessOnly: boolean;
     }>
   > {
     const catalog = schema.internalMcpCatalogTable;
     const where = await InternalMcpCatalogModel.buildVisibleCondition(options);
+    const adminAccessOnly =
+      await InternalMcpCatalogModel.adminAccessOnlyCondition(options);
     const rows = await db
       .select({
+        adminAccessOnly,
         id: catalog.id,
         name: catalog.name,
         toolPrefix: catalog.toolPrefix,
@@ -2969,6 +2977,38 @@ class InternalMcpCatalogModel {
           asc(catalog.id),
         ];
     }
+  }
+
+  /**
+   * Whether the viewer reaches a row only through Admin access, by the same
+   * relations the list's access filter reads. False for every row of a
+   * viewer without an identity to relate rows to.
+   */
+  private static async adminAccessOnlyCondition(
+    options: CatalogListOptions,
+  ): Promise<SQL<boolean>> {
+    const { viewer } =
+      await InternalMcpCatalogModel.resolveListPrincipals(options);
+    if (!viewer || !options.userId) return sql<boolean>`false`;
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    return (
+      ResourcePermissionPolicyModel.accessRelationCondition({
+        organizationId: viewer.organizationId,
+        resource: "mcpRegistry",
+        scopeColumn: schema.internalMcpCatalogTable.id,
+        ownerColumn: schema.internalMcpCatalogTable.authorId,
+        userId: options.userId,
+        subjects: viewer.subjects,
+        intrinsicOrgAudience: eq(
+          schema.internalMcpCatalogTable.id,
+          PLAYWRIGHT_MCP_CATALOG_ID,
+        ),
+        relations: ["others"],
+      }) ?? sql<boolean>`false`
+    );
+    // SPDX-SnippetEnd
   }
 
   private static async resolveListPrincipals(

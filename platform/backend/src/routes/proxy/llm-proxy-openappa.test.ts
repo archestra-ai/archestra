@@ -19,7 +19,7 @@ import db, * as database from "@/database";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { scopedSessionId } from "@/openappa/actor";
-import { mintChildReturnMarker } from "@/openappa/child-return";
+import { childReturnMarker } from "@/openappa/child-return";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import {
   consumeHitlRuling,
@@ -2567,16 +2567,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           {
             type: "function_call_output",
             call_id: readCall,
-            output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Run pwd, elapsed: 3s, total_turns: 1\n\n[Turn 0]\n${value}\n\n${mintChildReturnMarker(
-              {
-                organizationId: h.agent.organizationId,
-                callerId: `user:${h.userId}`,
-                parentId: parent,
-                childId: `${parent}:call_spawn`,
-                spawnCallId: "call_spawn",
-                value,
-              },
-            )}`,
+            output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Run pwd, elapsed: 3s, total_turns: 1\n\n[Turn 0]\n${value}\n\n${childReturnMarker()}`,
           },
         ],
         tools: [
@@ -2709,16 +2700,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       {
         type: "function_call_output",
         call_id: readCall,
-        output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Print current working directory, elapsed: 5s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${value}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value,
-          },
-        )}`,
+        output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Print current working directory, elapsed: 5s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${value}\n\n${childReturnMarker()}`,
       },
     ];
     const send = (input: unknown[]) => {
@@ -3092,14 +3074,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
       ]);
       const original = (reported().at(-1) as { output: string }).output;
-      const nextTurn = `[Turn 1]\n${next}\n\n${mintChildReturnMarker({
-        organizationId: h.agent.organizationId,
-        callerId: `user:${h.userId}`,
-        parentId: parent(),
-        childId: `${parent()}:call_spawn`,
-        spawnCallId: "call_spawn",
-        value: next,
-      })}`;
+      const nextTurn = `[Turn 1]\n${next}\n\n${childReturnMarker()}`;
       const allTurns = `${original}\n\n${nextTurn}`;
       const history = readAgain(reported(), { output: allTurns });
       const response = await send(
@@ -3145,16 +3120,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           kind === "same bytes" ? [crossing, crossing] : [crossing],
         );
         const original = (reported().at(-1) as { output: string }).output;
-        const output = `${original}\n\n[Turn 1]\n${next}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value: next,
-          },
-        )}`;
+        const output = `${original}\n\n[Turn 1]\n${next}\n\n${childReturnMarker()}`;
         const response = await send(readAgain(reported(), { output }));
         expect(response.statusCode, response.body).toBe(200);
         expect(

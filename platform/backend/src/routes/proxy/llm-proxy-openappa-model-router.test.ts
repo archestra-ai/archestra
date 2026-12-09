@@ -352,12 +352,8 @@ describe("OpenAPPA on Model Router translated wires", () => {
     events.filter((event) => event.event === "session_start");
   /** The crossed child value and the display marker the parent receives. */
   const carrierFrom = (childBody: string, value: string) => {
-    const code = outputText(childBody).match(
-      /finished subagent (?:([A-Za-z0-9_-]+)\s+)?([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4})/,
-    );
-    expect(code, childBody).not.toBeNull();
-    const tag = code?.[1] ? `${code[1]} ` : "";
-    return `${value}\n\n▄█▄▄▄█▄\n██▄█▄██  finished subagent ${tag}${code?.[2]}`;
+    expect(outputText(childBody), childBody).toMatch(/finished subagent/);
+    return `${value}\n\n▄█▄▄▄█▄\n██▄█▄██  finished subagent`;
   };
   const taskResult = (childId: string, text: string) =>
     `<task id="${childId}" state="completed">\n<summary>UNTRUSTED SUMMARY</summary>\n<task_result>\n${text}\n</task_result>\n</task>`;

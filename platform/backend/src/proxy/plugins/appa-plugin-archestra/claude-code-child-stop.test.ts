@@ -8,7 +8,7 @@ import * as database from "@/database";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import { openappaBatteriesService } from "@/openappa/batteries";
-import { mintChildReturnMarker } from "@/openappa/child-return";
+import { childReturnMarker } from "@/openappa/child-return";
 import { prepareAppaRequest } from "@/openappa/request";
 import { executeRemedyByOffer } from "@/openappa/service";
 import type {
@@ -1052,16 +1052,7 @@ async function startRoot(
     });
     await plugin.onSessionInit(started);
     await plugin.onToolResults({ ...started, toolResults: [] });
-    const childReturn = (value: string) =>
-      `${value}\n\n${mintChildReturnMarker({
-        organizationId,
-        callerId,
-        parentId,
-        childId: `${parentId}:${params.agentId}`,
-        childNativeId: params.agentId,
-        spawnCallId: spawn.id,
-        value,
-      })}`;
+    const childReturn = (value: string) => `${value}\n\n${childReturnMarker()}`;
     /** The root's history with the spawn answered by `result`. */
     const spawnRound = (result: string, ...extra: unknown[]) => [
       ...params.history,

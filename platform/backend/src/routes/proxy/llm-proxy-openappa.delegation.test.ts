@@ -8,7 +8,7 @@ import { InteractionModel, ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
-import { mintChildReturnMarker } from "@/openappa/child-return";
+import { childReturnMarker } from "@/openappa/child-return";
 import {
   mintChildTrajectoryReceipt,
   stripChildTrajectoryReceipts,
@@ -1724,21 +1724,13 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           role: "user",
           // Each child's turn ended with the marker the proxy appends to a
           // crossed return.
-          content: Object.entries(reports).map(([id, value], index) => ({
+          content: Object.entries(reports).map(([id, value]) => ({
             type: "tool_result",
             tool_use_id: id,
             content: [
               {
                 type: "text",
-                text: `${value}\n\n${mintChildReturnMarker({
-                  organizationId: h.agent.organizationId,
-                  callerId: `user:${h.userId}`,
-                  parentId: `user:${h.userId}|${session}`,
-                  childId: `user:${h.userId}|${session}:c${index}`,
-                  childNativeId: `c${index}`,
-                  spawnCallId: id,
-                  value,
-                })}`,
+                text: `${value}\n\n${childReturnMarker()}`,
               },
             ],
           })),
@@ -1805,15 +1797,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
               content: [
                 {
                   type: "text",
-                  text: `\n\n${mintChildReturnMarker({
-                    organizationId: h.agent.organizationId,
-                    callerId: `user:${h.userId}`,
-                    parentId: `user:${h.userId}|${session}`,
-                    childId: `user:${h.userId}|${session}:c0`,
-                    childNativeId: "c0",
-                    spawnCallId: "toolu_empty",
-                    value: "",
-                  })}`,
+                  text: `\n\n${childReturnMarker()}`,
                 },
               ],
             },

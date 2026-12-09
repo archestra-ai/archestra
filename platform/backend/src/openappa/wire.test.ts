@@ -8,10 +8,7 @@ import { extractGatewayToolDeclarations } from "@/routes/proxy/utils/gateway-too
 import { resolveGatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import { beforeEach, describe, expect, test } from "@/test";
 import { openappaActor } from "./actor";
-import {
-  collectAndStripChildReturns,
-  mintChildReturnMarker,
-} from "./child-return";
+import { collectAndStripChildReturns, childReturnMarker } from "./child-return";
 import { mintChildTrajectoryReceipt } from "./child-trajectory-receipt";
 import { mintDelegationMarker } from "./delegation";
 import {
@@ -440,7 +437,7 @@ describe("child trajectory receipt text carriers", () => {
       ...scope,
       spawnerNativeId: "s1",
     });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
+    const returned = childReturnMarker();
     if (!trajectory || !returned) throw new Error("expected minted carriers");
     const response = { content: [{ type: "text", text: admitted }] };
     expect(
@@ -502,7 +499,7 @@ describe("child trajectory receipt text carriers", () => {
       ...scope,
       spawnerNativeId: "s1",
     });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
+    const returned = childReturnMarker();
     if (!trajectory || !returned) throw new Error("expected minted carriers");
     const completeResponse = `${trajectory}\n\n${admitted}\n\n${returned}`;
     // The child-return collector recognizes a standalone notification in

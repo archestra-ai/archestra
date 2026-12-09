@@ -43,7 +43,7 @@ import { policyCallId } from "@/openappa/call-id";
 import {
   type AppaChildReturnCompletion,
   collectAndStripChildReturns,
-  mintChildReturnMarker,
+  childReturnMarker,
   underPolicyCallIds,
 } from "@/openappa/child-return";
 import {
@@ -2603,16 +2603,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ? { decision: "release" }
         : { decision: "replace", responseText: admitted };
     }
-    const marker = mintChildReturnMarker({
-      organizationId: binding.session.organization_id,
-      callerId: binding.session.caller_id,
-      parentId: binding.session.parent_id,
-      childId: binding.session.session_id,
-      ...(childNativeId ? { childNativeId } : {}),
-      spawnCallId,
-      value: admitted,
-      ...(binding.adapter?.id === "codex" ? { format: "inline" as const } : {}),
-    });
+    const marker = childReturnMarker(
+      binding.adapter?.id === "codex" ? "inline" : "full",
+    );
     return {
       decision: "replace",
       responseText: `${admitted}\n\n${marker}`,
@@ -6096,16 +6089,9 @@ async function admitChildHandback(params: {
       feedback: admitted || "OpenAPPA withheld the child return",
     };
   }
-  const marker = mintChildReturnMarker({
-    organizationId: binding.session.organization_id,
-    callerId: binding.session.caller_id,
-    parentId: binding.session.parent_id,
-    childId: binding.session.session_id,
-    ...(childNativeId ? { childNativeId } : {}),
-    spawnCallId,
-    value: admitted,
-    ...(binding.adapter?.id === "codex" ? { format: "inline" as const } : {}),
-  });
+  const marker = childReturnMarker(
+    binding.adapter?.id === "codex" ? "inline" : "full",
+  );
   const returnText = admitted ? `${admitted}\n\n${marker}` : marker;
   const rewritten = adapter?.rewriteChildHandback?.(call.arguments, returnText);
   return {

@@ -142,6 +142,14 @@ pub(crate) struct Input {
     #[serde(default)]
     pub(crate) spawn: bool,
     #[serde(default)]
+    pub(crate) fan_out_spawn: bool,
+    #[serde(default)]
+    pub(crate) fan_out_keyed: bool,
+    #[serde(default)]
+    pub(crate) fan_out_child: bool,
+    #[serde(default)]
+    pub(crate) settle_fan_out: bool,
+    #[serde(default)]
     pub(crate) output: Option<String>,
     /// Fully scoped child trajectory on a parent-side SpawnResult.
     #[serde(default)]
@@ -188,10 +196,18 @@ pub(crate) struct Input {
     pub(crate) spawn_naming: SpawnNaming,
 }
 
-/// The children a call starts, as the runtime reads them: one subagent, named as the host
-/// says its child names it, or none.
-pub(crate) fn spawn_kind(spawn: bool, naming: SpawnNaming) -> Option<SpawnKind> {
-    spawn.then_some(SpawnKind::Single(naming))
+/// The children a call starts, as the runtime reads them: a fan-out group, one subagent
+/// named as the host says its child names it, or none.
+pub(crate) fn spawn_kind(
+    spawn: bool,
+    naming: SpawnNaming,
+    fan_out_spawn: bool,
+) -> Option<SpawnKind> {
+    match (spawn, fan_out_spawn) {
+        (false, _) => None,
+        (true, true) => Some(SpawnKind::FanOut),
+        (true, false) => Some(SpawnKind::Single(naming)),
+    }
 }
 
 /// The return a spawn declares for its subagent: the lowest label the parent accepts from
@@ -349,6 +365,8 @@ pub(crate) enum HookEventKind {
     /// child. `spawned_id` names the child session and `output` the message,
     /// which the operation retains so the child's side can verify it.
     ChildAddress,
+    /// Settle an open fan-out spawn call once its host completion notification arrives.
+    SettleCall,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -380,6 +398,10 @@ pub(crate) struct RecordedCall {
     /// Absent on an unnamed spawn and on rows written before it was stored.
     #[serde(default)]
     pub(crate) spawn_naming: SpawnNaming,
+    #[serde(default)]
+    pub(crate) fan_out_spawn: bool,
+    #[serde(default)]
+    pub(crate) fan_out_keyed: bool,
     #[serde(default)]
     pub(crate) presentation: Option<PresentationInput>,
     /// Host retry text. Absent on rows written before it was stored. Not part
@@ -469,6 +491,26 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
             ));
         }
     }
+    if input.fan_out_spawn
+        && (input.event != HookEventKind::ToolCall
+            || !input.spawn
+            || !input.spawn_naming.is_unnamed())
+    {
+        return Err(invalid_input(
+            "fan_out_spawn requires an unnamed spawn tool call",
+        ));
+    }
+    if input.fan_out_keyed && !input.fan_out_spawn {
+        return Err(invalid_input("fan_out_keyed requires fan_out_spawn"));
+    }
+    if input.fan_out_child && (input.parent_id.is_none() || input.spawn_call_id.is_none()) {
+        return Err(invalid_input(
+            "fan_out_child requires parent_id and spawn_call_id",
+        ));
+    }
+    if input.settle_fan_out && input.event != HookEventKind::ToolResult {
+        return Err(invalid_input("settle_fan_out is only valid on tool_result"));
+    }
     for (name, value) in [
         ("tool spelling", &input.spelling),
         ("dispatch tool", &input.dispatch),
@@ -548,6 +590,9 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
             if input.output.is_none() {
                 return Err(invalid_input("missing output"));
             }
+        }
+        HookEventKind::SettleCall => {
+            required(&input.tool_call_id, "tool_call_id")?;
         }
     }
     Ok(())
@@ -787,5 +832,67 @@ mod tests {
         assert!(validate(&remedy_input(json!({ "caller_id": null }))).is_ok());
         assert!(validate(&remedy_input(json!({}))).is_ok());
         assert!(validate(&remedy_input(json!({ "caller_id": "" }))).is_err());
+    }
+
+    #[test]
+    fn fan_out_spawn_child_and_settle_call_inputs_validate_strictly() {
+        let base_spawn = json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1",
+            "event": "tool_call",
+            "operation_id": "call:wf-1",
+            "tool": "Workflow",
+            "arguments": { "script": "run" },
+            "spawn": true,
+            "fan_out_spawn": true,
+            "fan_out_keyed": true,
+        });
+        let valid_spawn: Input = serde_json::from_value(base_spawn.clone()).unwrap();
+        assert!(validate(&valid_spawn).is_ok());
+        let semantic = crate::operations::operation_semantic(&valid_spawn);
+        assert_eq!(semantic["fan_out_spawn"], Value::Bool(true));
+        assert_eq!(semantic["fan_out_keyed"], Value::Bool(true));
+        let ctx = crate::operations::tool_call_context(&valid_spawn);
+        let recovered = crate::remedy::recorded_call(Some(ctx), json!({})).unwrap();
+        assert!(recovered.fan_out_spawn);
+        assert!(recovered.fan_out_keyed);
+
+        let mut conflicting = base_spawn;
+        conflicting["spawn_naming"] = json!("named");
+        let conflicting: Input = serde_json::from_value(conflicting).unwrap();
+        assert!(validate(&conflicting).is_err());
+
+        let fan_out_child: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1:c1",
+            "parent_id": "s1",
+            "spawn_call_id": "swarm-1",
+            "fan_out_child": true,
+            "event": "session_start",
+        }))
+        .unwrap();
+        assert!(validate(&fan_out_child).is_ok());
+
+        let missing_parent_child: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1:c1",
+            "fan_out_child": true,
+            "event": "session_start",
+        }))
+        .unwrap();
+        assert!(validate(&missing_parent_child).is_err());
+
+        let settle: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1",
+            "event": "settle_call",
+            "tool_call_id": "wf-1",
+        }))
+        .unwrap();
+        assert!(validate(&settle).is_ok());
     }
 }

@@ -245,6 +245,26 @@ describe("APPA child trajectory adapters", () => {
     expect(claudeCode.isSpawnTool("Task")).toBe(true);
     expect(claudeCode.isSpawnTool("host/claude-code/Agent")).toBe(true);
     expect(claudeCode.isSpawnTool("Bash")).toBe(false);
+    expect(claudeCode.gatewayToolsSearch("archestra")).toEqual({
+      name: "ToolSearch",
+      arguments: JSON.stringify({ query: "+archestra remedy" }),
+    });
+    expect(claudeCode.isSpawnTool("Workflow")).toBe(true);
+    expect(claudeCode.isFanOutSpawnTool("Workflow")).toBe(true);
+    expect(claudeCode.isSpawnTool("mcp__gw__Workflow")).toBe(false);
+    expect(claudeCode.isFanOutSpawnTool("mcp__gw__Workflow")).toBe(false);
+    expect(claudeCode.isFanOutSpawnTool("Agent")).toBe(false);
+    expect(claudeCode.isChildHandbackTool("StructuredOutput")).toBe(true);
+    expect(claudeCode.childHandbackValue({ rows: 3 }, "StructuredOutput")).toBe(
+      '{"rows":3}',
+    );
+    expect(
+      claudeCode.rewriteChildHandback(
+        { rows: 3 },
+        '{"rows":4}',
+        "StructuredOutput",
+      ),
+    ).toEqual({ rows: 4 });
   });
 
   test("refuses a Codex spawn field the declared schema does not accept", () => {
@@ -570,6 +590,31 @@ duration_ms: 1000</usage>`;
       expect(claudeCode.normalizeChildLaunchResult(other)).toBeUndefined();
       expect(claudeCode.isChildCompletionResult(other)).toBe(false);
     }
+  });
+
+  test("normalizes a foreground SubagentHandback delivery pointer without treating it as an inline report", () => {
+    const status =
+      'This agent\'s report was delivered to you as a message from "a4ece982dc3494c3c" (its SubagentHandback call). Read it there; it is not repeated here.';
+    const content = `  ${status}\n  \nagentId: a4ece982dc3494c3c (use SendMessage with to: 'a4ece982dc3494c3c', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 15885\ntool_uses: 0\nduration_ms: 1661</usage>`;
+    const result = {
+      id: "fg-handback-pointer",
+      name: "Agent",
+      content: [{ type: "text", text: content }],
+      isError: false,
+    };
+    const canonical = `${status}\nagentId: a4ece982dc3494c3c`;
+    expect(claudeCode.normalizeChildLaunchResult(result)).toBe(canonical);
+    expect(claudeCode.isChildCompletionResult(result)).toBe(false);
+
+    const mismatched = {
+      ...result,
+      content: content.replace(
+        "agentId: a4ece982dc3494c3c",
+        "agentId: another-agent",
+      ),
+    };
+    expect(claudeCode.normalizeChildLaunchResult(mismatched)).toBeUndefined();
+    expect(claudeCode.isChildCompletionResult(mismatched)).toBe(true);
   });
 
   test("distinguishes completed child returns from launch acknowledgments", () => {
@@ -986,6 +1031,7 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     expect(claudeCode.childTranscriptPaths).toEqual([
       { prefix: "tasks/", suffix: ".output", ownOutputId: /^b[0-9a-z]{8}$/u },
       { prefix: "subagents/agent-", suffix: ".jsonl" },
+      { prefix: "subagents/workflows/", suffix: ".jsonl" },
     ]);
     expect(
       claudeCode.namesChildren({
@@ -998,10 +1044,10 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         rootId: "s1",
         arguments: {
           command:
-            "cat tasks/a1.output; grep x subagents/agent-a2.jsonl tasks/a1.output",
+            "cat tasks/a1.output; grep x subagents/agent-a2.jsonl subagents/workflows/wf_1/agent-a3.jsonl subagents/workflows/wf_1/journal.jsonl tasks/a1.output",
         },
       }),
-    ).toEqual(["s1:a1", "s1:a2"]);
+    ).toEqual(["s1:a1", "s1:a2", "s1:a3"]);
     expect(
       claudeCode.namesChildren({
         rootId: "s1",
@@ -1057,6 +1103,43 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         pathPatterns,
       }),
     ).toBe(false);
+
+    // Claude Code's own background Bash task outputs (b<8 alnum>.output) stay
+    // readable under Windows backslashes or duplicate slashes, while any `..`
+    // traversal or subagent `a*.output` remains blocked.
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path: "/tmp/claude-1000//proj/tasks/b12345678.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(false);
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path: "C:\\tmp\\claude-1000\\proj\\tasks\\b12345678.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(false);
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path:
+            "/tmp/claude-1000/proj/tasks/a1234567890abcdef.output/../b12345678.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(true);
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path: "/tmp/claude-1000/proj/tasks/a1234567890abcdef.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(true);
   });
 
   test("Codex and OpenCode name children from spawn/resume identity fields", () => {

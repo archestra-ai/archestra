@@ -1,8 +1,13 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { EXTERNAL_AGENT_ID_HEADER } from "@archestra/shared/consts";
 import { isClaudeDesktopClientAgentId } from "@archestra/shared/interactions/client";
 import { policyCallId } from "@/openappa/call-id";
 import { verifyChildTrajectoryReceipt } from "@/openappa/child-trajectory-receipt";
-import { type AppaSessionIdentity, declaredToolEntries } from "@/openappa/wire";
+import {
+  type AppaSessionIdentity,
+  declaredInputSchema,
+  declaredToolEntries,
+} from "@/openappa/wire";
 import { parseClaudeMetadataSessionId } from "@/routes/proxy/utils/headers/session-id";
 import { ApiError } from "@/types";
 import type { CommonToolResult } from "@/types/common-llm-format";
@@ -57,9 +62,58 @@ export function isClaudeCodeFamilyAdapter(
   return id === "claude-code" || id === "claude-desktop";
 }
 
+/**
+ * Whether this Claude Code request's `AskUserQuestion` tool supports
+ * `option.preview`. Claude Code v2.1.337+ / v2.1.340 removed `preview` from
+ * `options.items.properties` (`additionalProperties: false`) and rejects cards
+ * that include it with `InputValidationError`.
+ */
+export function claudeAskUserQuestionSupportsOptionPreview(context?: {
+  headers?: IncomingHttpHeaders;
+  requestBody?: unknown;
+}): boolean {
+  for (const entry of declaredToolEntries(context?.requestBody)) {
+    if (entry.namespace !== undefined || entry.name !== "AskUserQuestion") {
+      continue;
+    }
+    const schema = declaredInputSchema(entry.tool);
+    const questions = asRecord(asRecord(schema?.properties)?.questions);
+    const questionItem = asRecord(questions?.items);
+    const options = asRecord(asRecord(questionItem?.properties)?.options);
+    const optionItem = asRecord(options?.items);
+    if (!optionItem) continue;
+    const optionProperties = asRecord(optionItem.properties);
+    if (optionProperties && Object.hasOwn(optionProperties, "preview")) {
+      return true;
+    }
+    if (
+      (optionProperties && Object.keys(optionProperties).length > 0) ||
+      optionItem.additionalProperties === false
+    ) {
+      return false;
+    }
+  }
+  const userAgent = readHeader(context?.headers ?? {}, "user-agent") ?? "";
+  const match = /\bclaude-(?:cli|code)\/(\d+)\.(\d+)\.(\d+)\b/i.exec(userAgent);
+  if (match) {
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    const patch = Number(match[3]);
+    if (
+      major > 2 ||
+      (major === 2 && (minor > 1 || (minor === 1 && patch >= 337)))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** A skill runs in the spawner's trajectory. An agent opens a new child trajectory. */
 const CHILD_SPAWN_TOOLS = new Set(["Agent", "Task"]);
-const HANDBACK_TOOLS = new Set(["SubagentHandback"]);
+const FAN_OUT_SPAWN_TOOLS = new Set(["Workflow"]);
+const STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
+const HANDBACK_TOOLS = new Set(["SubagentHandback", STRUCTURED_OUTPUT_TOOL]);
 const HANDBACK_VALUE_KEYS = ["message", "result", "content", "output"] as const;
 // A background Bash command's output (`tasks/b<8 base36>.output`) shares the
 // directory with agent transcripts (`tasks/a<hex>.output`) and is the
@@ -67,6 +121,7 @@ const HANDBACK_VALUE_KEYS = ["message", "result", "content", "output"] as const;
 const CHILD_PATHS = [
   { prefix: "tasks/", suffix: ".output", ownOutputId: /^b[0-9a-z]{8}$/u },
   { prefix: "subagents/agent-", suffix: ".jsonl" },
+  { prefix: "subagents/workflows/", suffix: ".jsonl" },
 ] as const;
 const ASYNC_LAUNCH_STATUS = "Async agent launched successfully.";
 // Claude returns this client status when its handback retries are exhausted.
@@ -122,17 +177,23 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
     metadata: "claude-code-metadata",
   };
   readonly childTranscriptPaths = CHILD_PATHS;
+  readonly resumesForBackgroundReturns = true;
   readonly nativeQuestion = {
     toolName: "AskUserQuestion",
     maxOptions: 4,
     // A review shows its call in each option's preview, inside the form, and
     // asks one line about it.
-    fromAskUser: (args: AskUserArguments) => {
-      const previews = showsCallPreview(args);
+    fromAskUser: (
+      args: AskUserArguments,
+      context?: { headers?: IncomingHttpHeaders; requestBody?: unknown },
+    ) => {
+      const previews =
+        claudeAskUserQuestionSupportsOptionPreview(context) &&
+        showsCallPreview(args);
       return {
         questions: [
           {
-            question: shownQuestion(args),
+            question: previews ? args.shortQuestion : args.question,
             // Claude Code's AskUserQuestion tab label is at most 12 characters.
             header: questionHeader(args.header, 12),
             options: args.options.map((option) => ({
@@ -147,13 +208,35 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
         ],
       };
     },
-    rulingFromResult: (result: NativeQuestionResult, asked: AskUserArguments) =>
-      structuredQuestionRuling(result, shownQuestion(asked)),
+    rulingFromResult: (
+      result: NativeQuestionResult,
+      asked: AskUserArguments,
+    ) => {
+      const primary = structuredQuestionRuling(result, shownQuestion(asked));
+      if (
+        primary === "unrecognized" &&
+        showsCallPreview(asked) &&
+        asked.question !== asked.shortQuestion
+      ) {
+        return structuredQuestionRuling(result, asked.question);
+      }
+      return primary;
+    },
     formFallback: true,
   };
   // Claude Code connects MCP servers in the background and declares this tool
   // in the requests it sends before they are ready.
   readonly pendingServersTool = "WaitForMcpServers";
+  // When Claude Code defers MCP gateway remedy tools behind ToolSearch, load
+  // them automatically on the first remediable block.
+  gatewayToolsSearch(serverName: string) {
+    return {
+      name: "ToolSearch",
+      arguments: JSON.stringify({
+        query: `+${serverName} remedy`,
+      }),
+    };
+  }
   // Observed on 2.1.310: "No such tool available" comes back as an error result.
   readonly answersUndeclaredCalls = true;
   // A gateway that needs a sign-in is not pending, so the wait tool is not
@@ -206,8 +289,19 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
       : undefined;
   }
 
-  isSpawnTool(name: string): boolean {
-    return CHILD_SPAWN_TOOLS.has(localToolName(name));
+  isSpawnTool(name: string, namespace?: string): boolean {
+    if (namespace !== undefined || this.classifyToolName(name) !== "local") {
+      return false;
+    }
+    const local = localToolName(name);
+    return CHILD_SPAWN_TOOLS.has(local) || FAN_OUT_SPAWN_TOOLS.has(local);
+  }
+
+  isFanOutSpawnTool(name: string, namespace?: string): boolean {
+    if (namespace !== undefined || this.classifyToolName(name) !== "local") {
+      return false;
+    }
+    return FAN_OUT_SPAWN_TOOLS.has(localToolName(name));
   }
 
   isForegroundSpawn(call: { name: string; arguments: unknown }): boolean {
@@ -326,10 +420,13 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
     return HANDBACK_TOOLS.has(localToolName(name));
   }
 
-  childHandbackValue(args: unknown): string | undefined {
+  childHandbackValue(args: unknown, toolName?: string): string | undefined {
     const raw = typeof args === "string" ? args : undefined;
     const parsed = raw ? parseJson(raw) : undefined;
     const record = asRecord(args) ?? asRecord(parsed);
+    if (toolName && localToolName(toolName) === STRUCTURED_OUTPUT_TOOL) {
+      return record ? JSON.stringify(record) : undefined;
+    }
     if (!record) return raw;
     for (const key of HANDBACK_VALUE_KEYS) {
       const value = record[key];
@@ -341,7 +438,13 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
   rewriteChildHandback(
     args: unknown,
     admitted: string,
-  ): string | Record<string, unknown> {
+    toolName?: string,
+  ): string | Record<string, unknown> | undefined {
+    if (toolName && localToolName(toolName) === STRUCTURED_OUTPUT_TOOL) {
+      const structured = asRecord(parseJson(admitted));
+      if (!structured) return undefined;
+      return typeof args === "string" ? JSON.stringify(structured) : structured;
+    }
     const raw = typeof args === "string" ? args : undefined;
     const parsed = raw ? parseJson(raw) : undefined;
     const record = asRecord(args) ?? asRecord(parsed);
@@ -400,11 +503,23 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
   }
 
   namesChildren(params: { rootId: string; arguments: unknown }): string[] {
-    return namesChildrenFromArguments({
-      rootId: params.rootId,
-      arguments: params.arguments,
-      pathPatterns: CHILD_PATHS,
-    });
+    const named = new Set(
+      namesChildrenFromArguments({
+        rootId: params.rootId,
+        arguments: params.arguments,
+        pathPatterns: CHILD_PATHS,
+      }),
+    );
+    for (const agent of collectWorkflowAgentIds(params.arguments)) {
+      const candidate = `${params.rootId}:${agent}`;
+      if (
+        candidate !== params.rootId &&
+        !`:${params.rootId}:`.includes(`:${agent}:`)
+      ) {
+        named.add(candidate);
+      }
+    }
+    return [...named].sort();
   }
 
   /**
@@ -790,21 +905,32 @@ function childLaunchIdentifier(
     const identifier = launchIdentifierFromRecord(record, launch.fields);
     return identifier && { status: launch.status, ...identifier };
   }
-  // A subagent without a handback ran, so its status counts only as the whole
-  // result: a block after it may be the subagent's.
-  const status = text?.startsWith(ASYNC_LAUNCH_STATUS)
-    ? ASYNC_LAUNCH_STATUS
-    : text?.startsWith(NO_HANDBACK_STATUS) && launchText(content, "none")
-      ? NO_HANDBACK_STATUS
-      : undefined;
-  if (!text || !status) return undefined;
+  if (!text) return undefined;
   const match =
     /^(agentId|agent_id|taskId|task_id):[ \t]*([^\s()]+)(?:[ \t]+\([^\r\n]*\))?[ \t]*$/im.exec(
       text,
     );
   if (!match?.[1] || !match[2]) return undefined;
   const identifier = launchIdentifier(match[1], match[2]);
-  return identifier && { status, ...identifier };
+  if (!identifier) return undefined;
+  // A subagent without a handback ran, so its status counts only as the whole
+  // result: a block after it may be the subagent's.
+  const status = text.startsWith(ASYNC_LAUNCH_STATUS)
+    ? ASYNC_LAUNCH_STATUS
+    : text.startsWith(NO_HANDBACK_STATUS) && launchText(content, "none")
+      ? NO_HANDBACK_STATUS
+      : identifier.label === "agentId"
+        ? handbackDeliveredStatus(text, identifier.value)
+        : undefined;
+  return status ? { status, ...identifier } : undefined;
+}
+
+function handbackDeliveredStatus(
+  text: string,
+  childId: string,
+): string | undefined {
+  const expected = `This agent's report was delivered to you as a message from "${childId}" (its SubagentHandback call). Read it there; it is not repeated here.`;
+  return text.startsWith(expected) ? expected : undefined;
 }
 
 /**
@@ -964,4 +1090,57 @@ function parseJson(value: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+function collectWorkflowAgentIds(value: unknown): string[] {
+  const agents: string[] = [];
+  const isIdChar = (c: string) => c.length > 0 && /[A-Za-z0-9_-]/.test(c);
+  const isNameChar = (c: string) => isIdChar(c) || c === ".";
+  const visit = (current: unknown): void => {
+    if (typeof current === "string") {
+      const prefix = "subagents/workflows/wf_";
+      let from = 0;
+      while (from < current.length) {
+        const at = current.indexOf(prefix, from);
+        if (at === -1) break;
+        const prev = at === 0 ? "" : current.charAt(at - 1);
+        if (!isNameChar(prev)) {
+          const rest = current.slice(at + prefix.length);
+          let runLen = 0;
+          while (runLen < rest.length && isIdChar(rest.charAt(runLen))) {
+            runLen++;
+          }
+          const afterRun = rest.slice(runLen);
+          if (runLen > 0 && afterRun.startsWith("/agent-")) {
+            const file = afterRun.slice("/agent-".length);
+            let idLen = 0;
+            while (idLen < file.length && isIdChar(file.charAt(idLen))) {
+              idLen++;
+            }
+            const id = file.slice(0, idLen);
+            const tail = file.slice(idLen);
+            if (
+              id.length > 0 &&
+              tail.startsWith(".jsonl") &&
+              !isNameChar(tail.charAt(".jsonl".length))
+            ) {
+              agents.push(id);
+            }
+          }
+        }
+        from = at + prefix.length;
+      }
+      return;
+    }
+    if (Array.isArray(current)) {
+      for (const item of current) visit(item);
+      return;
+    }
+    const record = asRecord(current);
+    if (record) {
+      for (const field of Object.values(record)) visit(field);
+    }
+  };
+  visit(value);
+  return agents;
 }

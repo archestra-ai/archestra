@@ -7,6 +7,15 @@ import { stripChildTrajectoryReferences } from "./child-trajectory-reference-for
 import { grokChildOutputs } from "./grok-child-return";
 import { parseGrokDurableHistory } from "./grok-durable-history";
 
+/**
+ * What a client's subagent hands back when its answer waits for its parent's
+ * decision. The parent's model reads the runtime's notice in its place, and
+ * the answer reaches it only as the result of the call that accepts it, so
+ * the answer's bytes never enter the parent's conversation on the client.
+ */
+export const DEFERRED_CHILD_REPLY =
+  "The subagent finished. Its answer reaches the main conversation once it is accepted.";
+
 export type AppaChildReturnCompletion = {
   value: string;
   childNativeId?: string;
@@ -273,6 +282,15 @@ export function collectAndStripChildReturns(
       ) {
         rewritten = replaceTaskNotifications(value, context, collected);
       } else if (
+        !context.assistantOrigin &&
+        hasSystemReminderTaskNotification(value)
+      ) {
+        rewritten = replaceSystemReminderTaskNotifications(
+          value,
+          context,
+          collected,
+        );
+      } else if (
         isStandaloneEnvelope(value, SUBAGENT_NOTIFICATION) ||
         (context.nativeResultSite &&
           startsWithEnvelope(value, SUBAGENT_NOTIFICATION))
@@ -525,14 +543,49 @@ function stripMarker(
   };
 }
 
-function replaceTaskNotifications(
+function hasSystemReminderTaskNotification(value: string): boolean {
+  return (
+    value.includes("<system-reminder>") &&
+    value.includes("<task-notification>") &&
+    /<system-reminder>[\s\S]*?<task-notification>[\s\S]*?<\/task-notification>[\s\S]*?<\/system-reminder>/u.test(
+      value,
+    )
+  );
+}
+
+function replaceSystemReminderTaskNotifications(
   value: string,
   context: WalkContext,
   collected: CollectedChildReturns,
 ): string {
+  return value.replace(
+    /<system-reminder>([\s\S]*?)<\/system-reminder>/gu,
+    (block, inside: string) => {
+      if (!inside.includes("<task-notification>")) return block;
+      const rewritten = replaceTaskNotifications(
+        inside,
+        context,
+        collected,
+        true,
+      );
+      return rewritten === inside
+        ? block
+        : `<system-reminder>${rewritten}</system-reminder>`;
+    },
+  );
+}
+
+function replaceTaskNotifications(
+  value: string,
+  context: WalkContext,
+  collected: CollectedChildReturns,
+  preserveSurrounding = false,
+): string {
   const { open, close } = TASK_NOTIFICATION;
   let cursor = 0;
+  let replaced = false;
   const canonical: string[] = [];
+  const parts: string[] = [];
   while (true) {
     const start = value.indexOf(open, cursor);
     if (start === -1) break;
@@ -545,6 +598,7 @@ function replaceTaskNotifications(
     }
     const after = end + close.length;
     const block = value.slice(start, after);
+    if (preserveSurrounding) parts.push(value.slice(cursor, start));
     if (block.includes("<status>completed</status>")) {
       const resultOpen = "<result>";
       const resultClose = "</result>";
@@ -581,22 +635,44 @@ function replaceTaskNotifications(
         envelopeId: context.envelopeId ?? toolUseId,
       };
       const result = block.slice(resultStart + resultOpen.length, resultEnd);
-      const parsed = stripMarker(result, taskContext, true);
-      recordCompletion(parsed, taskContext, collected);
-      canonical.push(
-        [
+      if (isSubagentHandbackPointerResult(result, taskId)) {
+        const canonicalBlock = [
           open,
           `<task-id>${taskId}</task-id>`,
           ...(toolUseId ? [`<tool-use-id>${toolUseId}</tool-use-id>`] : []),
           "<status>completed</status>",
-          `<result>${parsed.value}</result>`,
+          `<result>${result.trim()}</result>`,
           close,
-        ].join("\n"),
-      );
+        ].join("\n");
+        canonical.push(canonicalBlock);
+        if (preserveSurrounding) parts.push(canonicalBlock);
+        replaced = true;
+        cursor = after;
+        continue;
+      }
+      const parsed = stripMarker(result, taskContext, true);
+      recordCompletion(parsed, taskContext, collected);
+      const canonicalBlock = [
+        open,
+        `<task-id>${taskId}</task-id>`,
+        ...(toolUseId ? [`<tool-use-id>${toolUseId}</tool-use-id>`] : []),
+        "<status>completed</status>",
+        `<result>${parsed.value}</result>`,
+        close,
+      ].join("\n");
+      canonical.push(canonicalBlock);
+      if (preserveSurrounding) parts.push(canonicalBlock);
+      replaced = true;
+    } else if (preserveSurrounding) {
+      parts.push(block);
     }
     cursor = after;
   }
-  if (cursor === 0 || canonical.length === 0) return value;
+  if (cursor === 0 || !replaced) return value;
+  if (preserveSurrounding) {
+    parts.push(value.slice(cursor));
+    return parts.join("");
+  }
   return canonical.join("\n");
 }
 
@@ -723,7 +799,7 @@ function replaceCopilotAgentReport(
   context: WalkContext,
   collected: CollectedChildReturns,
 ): string {
-  if (!hasMarker(value)) return value;
+  if (!hasMarker(value) && !value.includes(DEFERRED_CHILD_REPLY)) return value;
   const turns = [...value.matchAll(COPILOT_REPORT_TURN)];
   if (turns.length === 0) {
     throw new ApiError(400, "OpenAPPA received a malformed agent report");
@@ -756,7 +832,13 @@ function replaceCopilotAgentReport(
       ...(childId ? { replayIdentity: { childId, turn: turnNumber } } : {}),
     };
     const parsed = stripMarker(value.slice(start, end), turnContext, true);
-    if (parsed.marker) recordCompletion(parsed, turnContext, collected);
+    if (parsed.marker || parsed.value.trim() === DEFERRED_CHILD_REPLY) {
+      recordCompletion(
+        parsed.marker ? parsed : { value: parsed.value.trim() },
+        turnContext,
+        collected,
+      );
+    }
     parts.push(turn[0], parsed.value);
   });
   return parts.join("");
@@ -781,7 +863,7 @@ function replaceKimiCodeAgentResult(
   context: WalkContext,
   collected: CollectedChildReturns,
 ): string {
-  if (!hasMarker(value)) return value;
+  if (!hasMarker(value) && !value.includes(DEFERRED_CHILD_REPLY)) return value;
   // Stripping the child's trajectory receipt can take the line break after
   // the heading with it.
   let start = value.indexOf(KIMI_SUMMARY) + KIMI_SUMMARY.length;
@@ -789,8 +871,9 @@ function replaceKimiCodeAgentResult(
   const end = value.lastIndexOf(KIMI_RESUME_HINT);
   const report = value.slice(start, end > start ? end : value.length);
   const parsed = stripMarker(report, context, true);
-  recordCompletion(parsed, context, collected);
-  return parsed.value;
+  const normalized = parsed.marker ? parsed : { value: parsed.value.trim() };
+  recordCompletion(normalized, context, collected);
+  return normalized.value;
 }
 
 function replaceAgentReport(
@@ -798,7 +881,7 @@ function replaceAgentReport(
   context: WalkContext,
   collected: CollectedChildReturns,
 ): string {
-  if (!hasMarker(value)) return value;
+  if (!hasMarker(value) && !value.includes(DEFERRED_CHILD_REPLY)) return value;
   const marker = value.includes("The report follows:\r\n")
     ? "The report follows:\r\n"
     : value.includes("The report follows:\n")
@@ -1438,6 +1521,16 @@ function agentMessageSender(value: string): string | undefined {
   const end = value.indexOf(">", start);
   if (end === -1) return undefined;
   return value.slice(start, end + 1).match(/\bfrom="([^"]+)"/)?.[1];
+}
+
+function isSubagentHandbackPointerResult(
+  result: string,
+  taskId: string,
+): boolean {
+  return (
+    result.trim() ===
+    `This agent's report was delivered to you as a message from "${taskId}" (its SubagentHandback call). Read it there; it is not repeated here.`
+  );
 }
 
 function tryParseJson(value: string): unknown | undefined {

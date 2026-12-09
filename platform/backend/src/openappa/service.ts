@@ -91,6 +91,12 @@ import type {
 import { policyCallId } from "./call-id";
 import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
+import type {
+  SpawnReturnDeclaration,
+  SpawnReturnLabel,
+} from "./spawn-return-contract";
+
+export type { SpawnReturnDeclaration };
 import {
   MissingFactSchema,
   NoRefusalOutcomeFields,
@@ -149,6 +155,10 @@ const NativeDecisionSchema = z
   .discriminatedUnion("decision", [
     z.object({
       decision: z.literal("ack"),
+      fan_out: z.literal(true).optional(),
+      spawn_call_id: z.string().min(1).optional(),
+      fan_out_settled: z.boolean().optional(),
+      no_return: z.boolean().optional(),
       ...ResultDecisionFields,
       ...NoRefusalOutcomeFields,
     }),
@@ -158,6 +168,7 @@ const NativeDecisionSchema = z
       spawn_binding: z.string().min(1).optional(),
       // The spawn was released under the deferred return its call declared.
       defers_return: z.literal(true).optional(),
+      no_return: z.boolean().optional(),
     }),
     // A subagent's answer the runtime kept for its parent's decision; no body.
     z.object({
@@ -219,6 +230,8 @@ const NativeDecisionSchema = z
     z.object({
       decision: z.literal("context"),
       text: z.string().optional(),
+      fan_out: z.literal(true).optional(),
+      spawn_call_id: z.string().min(1).optional(),
       ...NoRefusalOutcomeFields,
     }),
     z.object({
@@ -382,6 +395,37 @@ export async function getOpenappaStatus(params: {
       },
     });
     return status ?? null;
+  } catch (error) {
+    throw openappaFailure(error);
+  }
+}
+
+/**
+ * Read the immutable deployment line variant (`"enforce"`, `"observe"`, or
+ * `"enforce-approved"`) that a started session opened on, without mutating its
+ * trajectory or publishing any deployment.
+ */
+export async function getOpenappaSessionLineVariant(params: {
+  organizationId: string;
+  sessionId: string;
+}): Promise<"enforce" | "observe" | "enforce-approved" | null> {
+  if (!openappaEnabled()) return null;
+  try {
+    const module = await binding();
+    if (typeof module.getOpenappaSessionLineVariant !== "function") return null;
+    const variant = await withNativeStorageRetry(() =>
+      withOpenappaContentEncryption(
+        params.organizationId,
+        params.sessionId,
+        (encryption) =>
+          module.getOpenappaSessionLineVariant(
+            params.organizationId,
+            params.sessionId,
+            encryption,
+          ),
+      ),
+    );
+    return variant ?? null;
   } catch (error) {
     throw openappaFailure(error);
   }
@@ -996,8 +1040,16 @@ async function startSession(params: {
   policy?: DispatchPolicy;
   deliverReturnContract?: (text: string) => void;
   principal: { principal?: string };
-  lineage?: { spawnCallId?: string; childNativeId?: string };
-}): Promise<string | undefined> {
+  lineage?: {
+    spawnCallId?: string;
+    childNativeId?: string;
+    fanOut?: boolean;
+  };
+}): Promise<{
+  contract?: string;
+  fanOut?: boolean;
+  spawnCallId?: string;
+}> {
   const event = {
     event: "session_start",
     ...(params.lineage?.spawnCallId
@@ -1006,6 +1058,7 @@ async function startSession(params: {
     ...(params.lineage?.childNativeId
       ? { child_native_id: params.lineage.childNativeId }
       : {}),
+    ...(params.lineage?.fanOut ? { fan_out_child: true } : {}),
   };
   const decision = await dispatchWithPrincipal({
     session: params.session,
@@ -1022,13 +1075,22 @@ async function startSession(params: {
     ) {
       validateReturnContract(text);
       params.deliverReturnContract?.(text);
-      return text;
+      return {
+        contract: text,
+        ...(decision.fan_out ? { fanOut: true } : {}),
+        ...(decision.spawn_call_id
+          ? { spawnCallId: decision.spawn_call_id }
+          : {}),
+      };
     }
     throw new ApiError(409, UNDELIVERABLE_RETURN_CONTRACT);
   }
   if (decision.decision !== "ack")
     throw new ApiError(409, decisionMessage(decision));
-  return undefined;
+  return {
+    ...(decision.fan_out ? { fanOut: true } : {}),
+    ...(decision.spawn_call_id ? { spawnCallId: decision.spawn_call_id } : {}),
+  };
 }
 // SPDX-SnippetEnd
 
@@ -1037,7 +1099,12 @@ export async function startRuntimeChild(params: {
   session: OpenAppaSession;
   spawnCallId?: string;
   childNativeId?: string;
-}): Promise<{ contract?: string }> {
+  fanOut?: boolean;
+}): Promise<{
+  contract?: string;
+  fanOut?: boolean;
+  spawnCallId?: string;
+}> {
   if (!params.session.parent_id) {
     throw new ApiError(
       409,
@@ -1048,13 +1115,48 @@ export async function startRuntimeChild(params: {
     event: "session_start",
     ...(params.spawnCallId ? { spawn_call_id: params.spawnCallId } : {}),
     ...(params.childNativeId ? { child_native_id: params.childNativeId } : {}),
+    ...(params.fanOut ? { fan_out_child: true } : {}),
   });
-  if (decision.decision === "ack") return {};
+  if (decision.decision === "ack") {
+    return {
+      ...(decision.fan_out ? { fanOut: true } : {}),
+      ...(decision.spawn_call_id
+        ? { spawnCallId: decision.spawn_call_id }
+        : {}),
+    };
+  }
   if (decision.decision === "context" && decision.text?.trim()) {
     validateReturnContract(decision.text);
-    return { contract: decision.text };
+    return {
+      contract: decision.text,
+      ...(decision.fan_out ? { fanOut: true } : {}),
+      ...(decision.spawn_call_id
+        ? { spawnCallId: decision.spawn_call_id }
+        : {}),
+    };
   }
   throw new ApiError(409, decisionMessage(decision));
+}
+
+/**
+ * Verifies whether `toolCallId` is an allowed fan-out spawn on `session` and
+ * settles its fan-out window in the runtime log.
+ */
+export async function settleFanOutCall(params: {
+  session: OpenAppaSession;
+  toolCallId: string;
+}): Promise<{ settled: boolean; noReturn: boolean }> {
+  const decision = await dispatch(params.session, {
+    event: "settle_call",
+    tool_call_id: params.toolCallId,
+  });
+  if (decision.decision !== "ack") {
+    throw new ApiError(409, decisionMessage(decision));
+  }
+  return {
+    settled: decision.fan_out_settled === true,
+    noReturn: decision.no_return === true,
+  };
 }
 
 /** Refreshes a registered child's inherited label before new bytes arrive. */
@@ -1123,6 +1225,7 @@ async function approveToolResult(params: {
   output: string;
   outcome: ExecutionOutcome;
   controlToolName?: string;
+  settleFanOut?: boolean;
   policy?: DispatchPolicy;
   principal: { principal?: string };
 }): Promise<ProcessedToolResult> {
@@ -1133,6 +1236,7 @@ async function approveToolResult(params: {
       tool_call_id: params.toolCallId,
       output: params.output,
       outcome: params.outcome,
+      ...(params.settleFanOut ? { settle_fan_out: true } : {}),
       ...(params.controlToolName
         ? { presentation: nativePresentation(params.controlToolName) }
         : {}),
@@ -1430,8 +1534,14 @@ export async function processProxyResults(params: {
   classifySpawnResult?: (
     result: CommonToolResult,
   ) => "pending" | "detached" | "failed" | undefined;
+  /** True when a synchronous fan-out spawn settles its fan-out window on result. */
+  settleFanOut?: (result: CommonToolResult) => boolean;
   /** Signed lineage retained with a child session for fork binding at session start. */
-  lineage?: { spawnCallId?: string; childNativeId?: string };
+  lineage?: {
+    spawnCallId?: string;
+    childNativeId?: string;
+    fanOut?: boolean;
+  };
 }) {
   // One policy and membership snapshot serve this ordered result batch.
   // Nothing persists across batches: the next one sees membership revocation.
@@ -1439,13 +1549,14 @@ export async function processProxyResults(params: {
     effectivePolicy(params.session.organization_id, { source: "tool_results" }),
     sessionPrincipal(params.session),
   ]);
-  const returnContract = await startSession({
+  const started = await startSession({
     session: params.session,
     policy,
     deliverReturnContract: params.deliverReturnContract,
     principal,
     lineage: params.lineage,
   });
+  const returnContract = started.contract;
   const updates: Record<string, ProcessedToolResult> = {};
   for (const result of params.results) {
     const reportingName = archestraMcpBranding.getToolShortName(
@@ -1491,6 +1602,7 @@ export async function processProxyResults(params: {
       output: resultOutput(result),
       outcome,
       controlToolName: params.controlToolName,
+      settleFanOut: params.settleFanOut?.(result) === true,
       policy,
       principal,
     });
@@ -1514,6 +1626,8 @@ export async function processProxyResults(params: {
   return {
     toolResultUpdates: updates,
     ...(returnContract ? { returnContract } : {}),
+    ...(started.fanOut ? { fanOut: true } : {}),
+    ...(started.spawnCallId ? { spawnCallId: started.spawnCallId } : {}),
   };
 }
 // SPDX-SnippetEnd
@@ -1569,6 +1683,10 @@ export async function evaluateToolCalls(
     isSpawn?: (name: string, namespace?: string, args?: unknown) => boolean;
     /** Runtime launches are resolved per call, including run_tool targets. */
     spawnCallIds?: ReadonlySet<string>;
+    /** Fan-out spawns whose children bind concurrently under a shared return floor (`SpawnKind::FanOut`). */
+    fanOutSpawnCallIds?: ReadonlySet<string>;
+    /** Keyed fan-out spawns whose children carry the spawn call id in a signed fan-out marker. */
+    keyedFanOutSpawnCallIds?: ReadonlySet<string>;
     /** Whether this client can carry child-return declarations. */
     supportsDelegation?: boolean;
     /** The calls already ran: the provider runs these tools itself. */
@@ -1737,6 +1855,16 @@ export async function evaluateToolCalls(
         ),
         arguments: policyArguments(tool, JSON.parse(target.toolCallArgs)),
         spawn,
+        ...(spawn && options.fanOutSpawnCallIds?.has(call.id)
+          ? {
+              fan_out_spawn: true,
+              ...(options.keyedFanOutSpawnCallIds?.has(call.id)
+                ? { fan_out_keyed: true }
+                : {}),
+            }
+          : spawn && options.spawnNaming?.(call) === "named"
+            ? { spawn_naming: "named" }
+            : {}),
         ...(options.lineage?.spawnCallId
           ? { spawn_call_id: options.lineage.spawnCallId }
           : {}),
@@ -1744,9 +1872,6 @@ export async function evaluateToolCalls(
           ? { child_native_id: options.lineage.childNativeId }
           : {}),
         ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
-        ...(spawn && options.spawnNaming?.(call) === "named"
-          ? { spawn_naming: "named" }
-          : {}),
       };
       let decision: Awaited<ReturnType<typeof dispatchCall>>;
       try {
@@ -2264,25 +2389,27 @@ function unjudgedAction(
  */
 export type SpawnNaming = "named" | "unnamed";
 
-/** How a spawn's child may return, when the platform declares it. */
-export type SpawnReturnDeclaration =
-  | { kind: "attested"; schema: Record<string, unknown> }
-  | { kind: "deferred" };
-
 /** The `declares` a spawn's tool call carries, as the runtime reads it. */
 type SpawnReturnDeclares =
-  | { label: Record<string, never>; return_schema: unknown }
+  | { label: SpawnReturnLabel; return_schema?: unknown }
+  | { no_return: true }
   | { deferred: true };
 
 function spawnReturnDeclares(
   declaration: SpawnReturnDeclaration,
 ): SpawnReturnDeclares {
   switch (declaration.kind) {
+    case "as_spoken":
+      return { label: {} };
+    case "floor":
+      return { label: declaration.label };
     case "attested":
       return {
-        label: {},
+        label: declaration.label ?? {},
         return_schema: normalizeReturnSchemaNode(declaration.schema),
       };
+    case "no_return":
+      return { no_return: true };
     case "deferred":
       return { deferred: true };
   }
@@ -2290,6 +2417,7 @@ function spawnReturnDeclares(
 
 const OfferedReturnSchema = z.union([
   z.literal("as_spoken"),
+  z.literal("void"),
   z.object({ sanitizer: z.string() }),
 ]);
 
@@ -2314,7 +2442,8 @@ function unofferedAttestation(
     routes.length > 0 &&
     !routes.some(
       (route) =>
-        route !== "as_spoken" && route.sanitizer === ATTEST_SCHEMA_SANITIZER,
+        typeof route === "object" &&
+        route.sanitizer === ATTEST_SCHEMA_SANITIZER,
     )
   );
 }
@@ -2429,6 +2558,18 @@ export async function executeRemedyByOffer(params: {
     hook: "remedy",
     toolCallId: params.toolCallId,
   };
+  const normalizedArgs =
+    params.args &&
+    typeof params.args === "object" &&
+    !Array.isArray(params.args) &&
+    Object.hasOwn(params.args, "return_schema")
+      ? {
+          ...(params.args as Record<string, unknown>),
+          return_schema: normalizeReturnSchemaNode(
+            (params.args as Record<string, unknown>).return_schema,
+          ),
+        }
+      : params.args;
   const decision = await withRuntime(params.organizationId, (module, policy) =>
     withOpenappaContentEncryption(
       params.organizationId,
@@ -2447,7 +2588,7 @@ export async function executeRemedyByOffer(params: {
               execution_mode: params.toolCallId ? "tracked" : "untracked",
               ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
               original_arguments: params.originalArguments,
-              arguments: params.args,
+              arguments: normalizedArgs,
               presentation: nativePresentation(params.controlToolName),
               ...(params.ruling ? { ruling: params.ruling } : {}),
               ...(params.precheckRefusal
@@ -2588,6 +2729,66 @@ export async function loadDeferredReturn(params: {
     logger.warn(
       { err: error, sessionId: session.session_id },
       "OpenAPPA could not load a deferred return",
+    );
+    throw openappaFailure(error);
+  }
+}
+
+export type AppaParentDeferredReturnRecord = {
+  spawnCallId?: string;
+  childSessionId: string;
+  childNativeId?: string;
+  notice: string;
+  accept: string;
+  discard: string;
+};
+
+/**
+ * All deferred returns owned by `session` (across single and fan-out spawns,
+ * pending and settled), with each child's scoped session id, native child id,
+ * bound spawn call id, and byte-stable deferral notice.
+ */
+export async function loadParentDeferredReturns(params: {
+  session: OpenAppaSession;
+  controlToolName?: string;
+}): Promise<AppaParentDeferredReturnRecord[]> {
+  const { session } = params;
+  try {
+    const module = await binding();
+    const presentation = nativePresentation(params.controlToolName, true);
+    return await retryWhilePolicyMoved({
+      run: async (attempt) => {
+        const policy = await effectivePolicy(session.organization_id, {
+          source: "deferred_return",
+          attempt,
+        });
+        return withNativeStorageRetry(() =>
+          withOpenappaContentEncryption(
+            session.organization_id,
+            session.session_id,
+            (encryption) =>
+              module.loadParentDeferredReturns(
+                {
+                  organizationId: session.organization_id,
+                  sessionId: session.session_id,
+                  presenter: session.presenter ?? "unknown",
+                  controlTool: presentation.control_tool,
+                  supportsDelegation: presentation.supports_delegation,
+                  ...(presentation.yell_tool
+                    ? { yellTool: presentation.yell_tool }
+                    : {}),
+                },
+                policy,
+                encryption,
+              ),
+          ),
+        );
+      },
+    });
+  } catch (error) {
+    logger.warn(
+      { err: error, sessionId: session.session_id },
+      "OpenAPPA could not load parent deferred returns",
     );
     throw openappaFailure(error);
   }

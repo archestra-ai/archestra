@@ -389,8 +389,8 @@ ledgerTest(
   },
 );
 
-// A root that decides on its foreground subagents' answers: the host declares
-// no route for them, and an answer that would narrow the root waits for it.
+// A root that decides on its subagents' answers: the host declares a deferred
+// return by default, and an answer that would narrow the root waits for it.
 describe("a Claude Code foreground subagent under a deferred return", () => {
   const answer = "Payroll lists 3 engineers above the band.";
 
@@ -541,7 +541,7 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
   );
 
   ledgerTest(
-    "a background spawn gets no declaration and is held for the agent's own",
+    "a background spawn is also released with its return deferred by default",
     async ({ makeOrganization, makeAdmin, makeMember }) => {
       const root = await startRoot(
         { makeOrganization, makeAdmin, makeMember },
@@ -556,14 +556,12 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
           },
         ]),
       );
+      await root.plugin.onCleanup(root.parent);
       expect(
         outcome?.decision === "allow" &&
           outcome.toolCalls.some((call) => call.name === "Agent"),
-      ).toBe(false);
-      const routes = (await root.offersFor("toolu-spawn-bg")).map(
-        (offer) => (offer as { returns?: unknown }).returns,
-      );
-      expect(routes).toEqual(expect.arrayContaining(["as_spoken", "void"]));
+      ).toBe(true);
+      expect(await root.defersReturn("toolu-spawn-bg")).toBe(true);
     },
   );
 
@@ -1011,6 +1009,526 @@ async function ledgerQuery(text: string, values: unknown[]) {
   }
 }
 
+ledgerTest(
+  "a Claude Code single Agent spawn releases on the first turn without a declare-ahead remedy",
+  async ({ makeOrganization, makeAdmin, makeMember }) => {
+    const root = await startRoot({ makeOrganization, makeAdmin, makeMember });
+    const child = await root.spawnChild({
+      context: root.parent,
+      callId: "toolu-spawn-default",
+      agentId: "a1",
+      history: [root.task()],
+      declareAhead: false,
+    });
+    await root.plugin.onCleanup(root.parent);
+
+    const reply = "The build needs Python 3.12.";
+    const finished = await exchange(
+      root.plugin,
+      root.request({ agentId: "a1", messages: [child.opening()] }),
+      reply,
+    );
+    expect(finished.reply).toEqual({
+      decision: "replace",
+      responseText: child.childReturn(reply),
+    });
+
+    const returned = root.request({
+      messages: child.spawnRound(child.childReturn(reply)),
+    });
+    await root.plugin.onSessionInit(returned);
+    expect(
+      await root.plugin.onToolResults({
+        ...returned,
+        toolResults: [child.spawnResult(reply)],
+      }),
+    ).toEqual({ toolResultUpdates: { [child.spawn.id]: reply } });
+    await root.plugin.onCleanup(returned);
+  },
+);
+
+ledgerTest(
+  "releases parallel stamped Agent spawns in one turn via BoundSingle and enforces inline no_return alongside default as_spoken",
+  async ({ makeOrganization, makeAdmin, makeMember }) => {
+    const root = await startRoot({ makeOrganization, makeAdmin, makeMember });
+    const batch = await root.plugin.onToolCalls(
+      toolCalls(root.parent, [
+        {
+          id: "toolu-parallel-spoken",
+          name: "Agent",
+          arguments: {
+            description: "spoken",
+            prompt: "Inspect failures.",
+            subagent_type: "general-purpose",
+          },
+        },
+        {
+          id: "toolu-parallel-void",
+          name: "Agent",
+          arguments: {
+            description: "void",
+            prompt: "Run cleanup and return nothing.",
+            subagent_type: "general-purpose",
+            no_return: true,
+          },
+        },
+      ]),
+    );
+    if (batch?.decision !== "allow") throw new Error("expected parallel allow");
+    expect(batch.toolCalls).toHaveLength(2);
+    const spokenArgs = batch.toolCalls[0].arguments as { prompt: string };
+    const voidArgs = batch.toolCalls[1].arguments as Record<string, unknown>;
+    expect(voidArgs).not.toHaveProperty("no_return");
+    await root.plugin.onCleanup(root.parent);
+
+    // Spoken child returns prose admitted at parent trust.
+    const spokenOpening = { role: "user", content: spokenArgs.prompt };
+    const spokenFinished = await exchange(
+      root.plugin,
+      root.request({ agentId: "a-spoken", messages: [spokenOpening] }),
+      "All 12 checks passed.",
+    );
+    expect(spokenFinished.reply?.decision).toBe("replace");
+
+    // Void child receives the empty-final contract and its empty turn closes cleanly.
+    const voidOpening = {
+      role: "user",
+      content: voidArgs.prompt as string,
+    };
+    const voidTurn = root.request({
+      agentId: "a-void",
+      messages: [voidOpening],
+    });
+    await root.plugin.onSessionInit(voidTurn);
+    await root.plugin.onToolResults({ ...voidTurn, toolResults: [] });
+    await root.plugin.onBeforeModel({
+      ...voidTurn,
+      request: voidTurn.requestBody,
+    });
+    expect(JSON.stringify(voidTurn.requestBody)).toContain(
+      "end with an empty final message",
+    );
+    const voidFinished = await root.plugin.onBufferedModelResponse({
+      ...voidTurn,
+      response: {},
+      responseText: "",
+    });
+    expect(voidFinished?.decision).toBe("replace");
+    await root.plugin.onCleanup(voidTurn);
+  },
+);
+
+ledgerTest(
+  "governs a Claude Code Workflow fan-out across parallel subagents, StructuredOutput handback, meet-label narrowing, and task-notification settlement",
+  async ({ makeOrganization, makeAdmin, makeMember }) => {
+    const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
+    if (!databaseUrl) throw new Error("Isolated native test ledger required");
+    vi.spyOn(database, "getDatabaseConnectionString").mockReturnValue(
+      databaseUrl,
+    );
+    config.openappa.enabled = true;
+    config.openappa.offerSigningSecret = "claude-code-workflow-secret-01234";
+    await GuardrailsDeploymentModel.set({ enabled: true });
+    const organizationId = (await makeOrganization()).id;
+    const user = await makeAdmin();
+    await makeMember(user.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await installLedgerPolicy({
+      organizationId,
+      userId: user.id,
+      databaseUrl,
+      content: `[policy]
+version = 2
+[[policy.tool]]
+name = "host/archestra/Workflow"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/Bash"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/read_suspicious"
+delta = { trust = "suspicious" }
+[[policy.tool]]
+name = "host/archestra/read_team"
+delta = { audience = ["team"] }
+[[policy.tool]]
+name = "host/archestra/publish_public"
+requires = { trust = "trusted", audience = { contains = ["public"] } }
+delta = {}
+[policy.deployment]
+context_control = true
+`,
+    });
+
+    const callerId = `user:${user.id}`;
+    const nativeSessionId = randomUUID();
+    const parentId = `${callerId}|${nativeSessionId}`;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const makeReq = (params: {
+      agentId?: string;
+      messages: unknown[];
+      tools?: unknown[];
+    }) =>
+      claudeCodeRequest({
+        organizationId,
+        callerId,
+        sessionId: parentId,
+        headers: {
+          "user-agent": "claude-cli/2.1.310 (external, cli)",
+          "x-claude-code-session-id": nativeSessionId,
+          ...(params.agentId
+            ? { "x-claude-code-agent-id": params.agentId }
+            : {}),
+        },
+        body: {
+          messages: params.messages,
+          tools: params.tools ?? [
+            BASH_TOOL,
+            {
+              name: "Workflow",
+              description: "Run workflow",
+              input_schema: {
+                type: "object",
+                properties: { script: { type: "string" } },
+              },
+            },
+          ],
+        },
+      });
+
+    // 1. Parent launches Workflow with inline `return_label` floor allowing both
+    // `suspicious` trust and `team` audience.
+    const launchTurn = makeReq({
+      messages: [{ role: "user", content: "Run parallel workflow." }],
+    });
+    await plugin.onSessionInit(launchTurn);
+    await plugin.onToolResults({ ...launchTurn, toolResults: [] });
+    await plugin.onBeforeModel({
+      ...launchTurn,
+      request: launchTurn.requestBody,
+    });
+    const wfAllowed = await plugin.onToolCalls(
+      toolCalls(launchTurn, [
+        {
+          id: "toolu-wf-1",
+          name: "Workflow",
+          arguments: {
+            script: "export default async () => ({})",
+            return_label: { trust: "suspicious", audience: ["team"] },
+          },
+        },
+      ]),
+    );
+    if (wfAllowed?.decision !== "allow") {
+      throw new Error("expected Workflow spawn to be allowed");
+    }
+    const releasedWfArgs =
+      typeof wfAllowed.toolCalls[0]?.arguments === "string"
+        ? JSON.parse(wfAllowed.toolCalls[0].arguments)
+        : wfAllowed.toolCalls[0]?.arguments;
+    expect(releasedWfArgs).toEqual({
+      script: "export default async () => ({})",
+    });
+    await plugin.onCleanup(launchTurn);
+
+    // 2. Parent receives Workflow's async_launched acknowledgement (dispatch
+    // closes, while the FanOut window stays open for workflow-subagent children).
+    const ackMessages = [
+      { role: "user", content: "Run parallel workflow." },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu-wf-1",
+            name: "Workflow",
+            input: { script: "export default async () => ({})" },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu-wf-1",
+            content: JSON.stringify({
+              status: "async_launched",
+              taskId: "w1",
+              runId: "wf_1",
+            }),
+          },
+        ],
+      },
+    ];
+    const ackTurn = makeReq({ messages: ackMessages });
+    await plugin.onSessionInit(ackTurn);
+    await plugin.onToolResults({
+      ...ackTurn,
+      toolResults: [
+        {
+          id: "toolu-wf-1",
+          name: "Workflow",
+          content: JSON.stringify({
+            status: "async_launched",
+            taskId: "w1",
+            runId: "wf_1",
+          }),
+          isError: false,
+        },
+      ],
+    });
+    await plugin.onModelResponse({ ...ackTurn, response: {} });
+    await plugin.onCleanup(ackTurn);
+
+    // 3. Two unmarked workflow-subagent children run concurrently in parallel:
+    // - `a-wf-1` reads `suspicious` data and returns via `StructuredOutput`.
+    // - `a-wf-2` reads `team`-audience data and returns prose.
+    const structuredTool = {
+      name: "StructuredOutput",
+      description: "Return structured output",
+      input_schema: { type: "object", properties: {} },
+    };
+    const child1Read = makeReq({
+      agentId: "a-wf-1",
+      messages: [{ role: "user", content: "Step 1: count suspicious rows." }],
+      tools: [BASH_TOOL, structuredTool],
+    });
+    const child2Read = makeReq({
+      agentId: "a-wf-2",
+      messages: [{ role: "user", content: "Step 2: summarize team notes." }],
+      tools: [BASH_TOOL],
+    });
+    const childOffer = async (callId: string) => {
+      const ledger = new Client({ connectionString: databaseUrl });
+      await ledger.connect();
+      try {
+        const { rows } = await ledger.query(
+          `SELECT decision FROM openappa_operations WHERE organization_id = $1 AND operation_id = $2`,
+          [organizationId, `call:${callId}`],
+        );
+        const offerId = (
+          rows[0]?.decision as { offers?: Array<{ offer_id: string }> }
+        )?.offers?.[0]?.offer_id;
+        if (!offerId) throw new Error(`missing offer for ${callId}`);
+        return offerId;
+      } finally {
+        await ledger.end();
+      }
+    };
+    const consentChild = async (agentId: string, offerId: string) => {
+      const consented = await executeRemedyByOffer({
+        presenter: "attended",
+        organizationId,
+        callerId,
+        sessionId: `${parentId}:${agentId}`,
+        parentId,
+        toolCallId: `consent-${agentId}`,
+        controlToolName: "archestra__execute_remedy_plan",
+        originalArguments: JSON.stringify({ offer_id: offerId }),
+        args: { offer_id: offerId },
+      });
+      expect(consented.result.isError).toBeFalsy();
+    };
+    await Promise.all([
+      (async () => {
+        await plugin.onSessionInit(child1Read);
+        await plugin.onToolResults({ ...child1Read, toolResults: [] });
+        await plugin.onBeforeModel({
+          ...child1Read,
+          request: child1Read.requestBody,
+        });
+        const firstRead = await plugin.onToolCalls(
+          toolCalls(child1Read, [
+            { id: "c1-read-1", name: "read_suspicious", arguments: {} },
+          ]),
+        );
+        expect(firstRead).toMatchObject({
+          blocked: [{ id: "c1-read-1", name: "read_suspicious" }],
+        });
+        await consentChild("a-wf-1", await childOffer("c1-read-1"));
+        const readCall = await plugin.onToolCalls(
+          toolCalls(child1Read, [
+            { id: "c1-read", name: "read_suspicious", arguments: {} },
+          ]),
+        );
+        expect(readCall).toMatchObject({ decision: "allow" });
+        expect((readCall as { blocked?: unknown }).blocked).toBeUndefined();
+        await plugin.onCleanup(child1Read);
+      })(),
+      (async () => {
+        await plugin.onSessionInit(child2Read);
+        await plugin.onToolResults({ ...child2Read, toolResults: [] });
+        await plugin.onBeforeModel({
+          ...child2Read,
+          request: child2Read.requestBody,
+        });
+        const firstRead = await plugin.onToolCalls(
+          toolCalls(child2Read, [
+            { id: "c2-read-1", name: "read_team", arguments: {} },
+          ]),
+        );
+        expect(firstRead).toMatchObject({
+          blocked: [{ id: "c2-read-1", name: "read_team" }],
+        });
+        await consentChild("a-wf-2", await childOffer("c2-read-1"));
+        const readCall = await plugin.onToolCalls(
+          toolCalls(child2Read, [
+            { id: "c2-read", name: "read_team", arguments: {} },
+          ]),
+        );
+        expect(readCall).toMatchObject({ decision: "allow" });
+        expect((readCall as { blocked?: unknown }).blocked).toBeUndefined();
+        await plugin.onCleanup(child2Read);
+      })(),
+    ]);
+
+    // Child 1 finishes via StructuredOutput({ rows: 3 }) with no prose marker.
+    const child1Return = makeReq({
+      agentId: "a-wf-1",
+      tools: [BASH_TOOL, structuredTool],
+      messages: [
+        { role: "user", content: "Step 1: count suspicious rows." },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "c1-read",
+              name: "read_suspicious",
+              input: {},
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "c1-read",
+              content: "suspicious payload",
+            },
+          ],
+        },
+      ],
+    });
+    await plugin.onSessionInit(child1Return);
+    await plugin.onToolResults({
+      ...child1Return,
+      toolResults: [
+        {
+          id: "c1-read",
+          name: "read_suspicious",
+          content: "suspicious payload",
+          isError: false,
+        },
+      ],
+    });
+    const structuredOut = await plugin.onToolCalls(
+      toolCalls(child1Return, [
+        {
+          id: "c1-out",
+          name: "StructuredOutput",
+          arguments: { rows: 3 },
+        },
+      ]),
+    );
+    expect(structuredOut).toMatchObject({
+      decision: "allow",
+      toolCalls: [{ id: "c1-out", arguments: { rows: 3 } }],
+    });
+    await plugin.onCleanup(child1Return);
+
+    // Child 2 finishes with prose (no `[appa] finished subagent` marker appended).
+    const child2Return = makeReq({
+      agentId: "a-wf-2",
+      tools: [BASH_TOOL],
+      messages: [
+        { role: "user", content: "Step 2: summarize team notes." },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "c2-read",
+              name: "read_team",
+              input: {},
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "c2-read",
+              content: "team notes",
+            },
+          ],
+        },
+      ],
+    });
+    await plugin.onSessionInit(child2Return);
+    await plugin.onToolResults({
+      ...child2Return,
+      toolResults: [
+        {
+          id: "c2-read",
+          name: "read_team",
+          content: "team notes",
+          isError: false,
+        },
+      ],
+    });
+    const proseOut = await plugin.onBufferedModelResponse({
+      ...child2Return,
+      response: {},
+      responseText: "team summary",
+    });
+    expect(proseOut).toEqual({ decision: "release" });
+    await plugin.onCleanup(child2Return);
+
+    // 4. Parent receives `<task-notification>` for `toolu-wf-1`, settling the
+    // fan-out and finding its own trajectory narrowed to the meet of BOTH
+    // children (`trust = suspicious` AND `audience = ["team"]`).
+    const notifyTurn = makeReq({
+      messages: [
+        ...ackMessages,
+        { role: "assistant", content: "Waiting for workflow." },
+        {
+          role: "user",
+          content:
+            '<task-notification>\n<task-id>w1</task-id>\n<tool-use-id>toolu-wf-1</tool-use-id>\n<status>completed</status>\n<result>{"rows":3,"summary":"team summary"}</result>\n</task-notification>',
+        },
+      ],
+    });
+    await plugin.onSessionInit(notifyTurn);
+    await plugin.onToolResults({ ...notifyTurn, toolResults: [] });
+    const sinkBlocked = await plugin.onToolCalls(
+      toolCalls(notifyTurn, [
+        { id: "pub-1", name: "publish_public", arguments: {} },
+      ]),
+    );
+    expect(sinkBlocked).toMatchObject({
+      blocked: [{ id: "pub-1", name: "publish_public" }],
+    });
+    await plugin.onCleanup(notifyTurn);
+
+    // 5. After settlement, an unmarked child start fails closed (`409`).
+    const lateChild = makeReq({
+      agentId: "a-wf-late",
+      messages: [{ role: "user", content: "Late child." }],
+    });
+    await plugin.onSessionInit(lateChild);
+    await expect(
+      plugin.onToolResults({ ...lateChild, toolResults: [] }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    await plugin.onCleanup(lateChild);
+  },
+);
+
 const BASH_TOOL = {
   name: "Bash",
   description: "Run a shell command",
@@ -1168,12 +1686,18 @@ async function startRoot(
     history: unknown[];
     /**
      * What the model's declare-ahead remedy call runs at the gateway before
-     * the spawn; `null` makes no declaration. As spoken by default.
+     * the spawn; `null` (or `declareAhead: false`) makes no declaration. As
+     * spoken by default.
      */
     declare?: Record<string, unknown> | null;
+    declareAhead?: boolean;
   }) => {
     const declare =
-      params.declare === undefined ? { label: {} } : params.declare;
+      params.declareAhead === false
+        ? null
+        : params.declare === undefined
+          ? { label: {} }
+          : params.declare;
     if (declare) {
       const declared = await executeRemedyByOffer({
         presenter: "attended",

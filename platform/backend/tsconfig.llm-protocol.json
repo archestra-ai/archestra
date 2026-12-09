@@ -25,6 +25,7 @@
     "src/openappa/compaction-carrier.ts",
     "src/openappa/notice.ts",
     "src/openappa/result-view.ts",
+    "src/openappa/spawn-return-contract.ts",
     "src/openappa/trajectory-stamp.ts",
     "src/openappa/wire.ts",
     "src/routes/chat/anthropic-provider-options.ts",

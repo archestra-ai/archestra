@@ -88,15 +88,17 @@ crate-type = ["cdylib"]
 # (#1067); then v0.49.0, a structural analysis of a policy change (#1068);
 # then a spawn's return declared as no return, ahead or by its host, and
 # shorter block feedback and remedy replies (#1070), and a warning for a
-# `delta` audience of `public` (#1076).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
+# `delta` audience of `public` (#1076); then parallel named spawns (#1086),
+# single-reader peer message take (#1089), and deferred fan-out returns, ahead
+# declaration clearing, and inline spawn return stripping (#1092).
+appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3f1a84a6ae50a53ca41c787bfeeddd726667265d", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3f1a84a6ae50a53ca41c787bfeeddd726667265d" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3f1a84a6ae50a53ca41c787bfeeddd726667265d" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3f1a84a6ae50a53ca41c787bfeeddd726667265d" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3f1a84a6ae50a53ca41c787bfeeddd726667265d", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3f1a84a6ae50a53ca41c787bfeeddd726667265d" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

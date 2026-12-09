@@ -765,12 +765,17 @@ function containsPeerFraming(text: string): boolean {
   );
 }
 
+const TOOLS_USED_BEFORE_SUMMARY =
+  /<tools-used-before-summary>(?:[A-Za-z0-9_.:/-]+(?:, [A-Za-z0-9_.:/-]+)*)?<\/tools-used-before-summary>/g;
+
 const TRAILING_HARNESS_SYSTEM_NOTES =
   /(?:\n*\[SYSTEM NOTIFICATION - NOT USER INPUT\][\s\S]*?(?=\n*<total_tokens>\d+ tokens left<\/total_tokens>\s*$|$))?(?:\n*<total_tokens>\d+ tokens left<\/total_tokens>\s*)?$/;
 
 function peerFramingResidue(text: string): boolean {
   if (!containsPeerFraming(text)) return false;
   const withoutTrailingNotes = text
+    .replace(TOOLS_USED_BEFORE_SUMMARY, "")
+    .replace(/<system-reminder>\s*<\/system-reminder>/g, "")
     .replace(TRAILING_HARNESS_SYSTEM_NOTES, "")
     .trim();
   let residue =

@@ -176,6 +176,47 @@ test('a spawn that also narrows releases once, on the call proposed again after 
   assert.equal(result.approved_output, 'nothing unusual');
 });
 
+test('a no_return subagent accepts an empty child_return and settles its spawn without narrowing the parent', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  const spawned = await run.hook(run.parent, run.spawnCall('s1', { declares: { no_return: true } }));
+  assert.equal(spawned.decision, 'allow_call', JSON.stringify(spawned));
+  assert.ok(spawned.spawn_binding);
+
+  const start = await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+  assert.equal(start.decision, 'context');
+
+  const blocked = await run.hook(run.child, {
+    event: 'child_return',
+    operation_id: 'runtime-return:s1:r0',
+    output: 'unexpected chatter',
+  });
+  assert.equal(blocked.decision, 'block', JSON.stringify(blocked));
+
+  const returned = await run.hook(run.child, {
+    event: 'child_return',
+    operation_id: 'runtime-return:s1:r1',
+    output: '',
+  });
+  assert.equal(returned.decision, 'ack', JSON.stringify(returned));
+
+  const [record] = await native.loadChildReturns(run.organization, run.parent.session_id, {
+    childSessionId: run.child.session_id,
+    operationPrefix: 'runtime-return:s1:',
+  });
+  assert.equal(record?.value, '');
+
+  const result = await run.hook(run.parent, {
+    event: 'tool_result',
+    tool_call_id: 's1',
+    spawned_id: run.child.session_id,
+    output: record.value,
+    outcome: 'success',
+  });
+  assert.equal(result.decision, 'ack', JSON.stringify(result));
+  assert.equal(result.approved_output, '');
+});
+
 // What Archestra declares for a delegation that runs to its end in its own process.
 test('a subagent under a deferred return reads what narrows it, and its answer waits for the parent', { skip: !databaseUrl }, async () => {
   await native.initializeOpenappa(databaseUrl, 2);

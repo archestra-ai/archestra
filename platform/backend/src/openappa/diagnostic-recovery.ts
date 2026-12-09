@@ -26,9 +26,18 @@ export function recoverDiagnosticTurn(params: {
   const key = params.family === "openai:responses" ? "input" : "messages";
   const history = body[key];
   if (!Array.isArray(history)) return;
-  const instructions = history.filter(
-    (item) => item?.role === "system" || item?.role === "developer",
+  const firstTurnIndex = history.findIndex(
+    (item) => item?.role !== "system" && item?.role !== "developer",
   );
+  const instructions =
+    params.family === "anthropic:messages"
+      ? history.slice(
+          0,
+          firstTurnIndex === -1 ? history.length : firstTurnIndex,
+        )
+      : history.filter(
+          (item) => item?.role === "system" || item?.role === "developer",
+        );
   const prompt = history.findLast((message) => {
     if (message?.role !== "user" || message.type === "agent_message")
       return false;

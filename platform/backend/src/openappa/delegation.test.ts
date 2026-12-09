@@ -966,6 +966,65 @@ describe("stripping delegation markers", () => {
     expect(body.messages[1].content).toBe(PROMPT);
     expect(body).toEqual(once);
   });
+
+  test("verifies and strips appa4 fan-out markers across expanded AgentSwarm member prompts", () => {
+    const markerLine = mintDelegationMarker({
+      ...SPAWN,
+      prompt: "Inspect {{item}} module.",
+      spawnCallId: "AgentSwarm:0",
+      fanOut: true,
+    });
+    if (!markerLine) throw new Error("expected an appa4 fan-out marker");
+    expect(markerLine).toContain("appa4-");
+
+    const memberA = readBack(`Inspect auth module.\n\n${markerLine}`);
+    const memberB = readBack(`Inspect billing module.\n\n${markerLine}`);
+    expect(memberA.fanOut).toBe(true);
+    expect(memberA.spawnCallId).toBe("AgentSwarm:0");
+    expect(memberA.promptDigest).not.toBe(memberB.promptDigest);
+    expect(verify(memberA)).toBe(true);
+    expect(verify(memberB)).toBe(true);
+    expect(verify(memberA, { spawnerNativeId: "other" })).toBe(false);
+
+    const chatBody = {
+      messages: [
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              id: "AgentSwarm:0",
+              type: "function",
+              function: {
+                name: "AgentSwarm",
+                arguments: JSON.stringify({
+                  description: "audit",
+                  prompt_template: `Inspect {{item}} module.\n\n${markerLine}`,
+                  items: ["auth", "billing"],
+                }),
+              },
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      collectReleasedSpawnCalls({
+        family: "openai:chatCompletions",
+        body: chatBody,
+      }),
+    ).toEqual(["AgentSwarm:0"]);
+    stripDelegationMarkers({
+      family: "openai:chatCompletions",
+      body: chatBody,
+    });
+    expect(
+      JSON.parse(chatBody.messages[0].tool_calls[0].function.arguments),
+    ).toEqual({
+      description: "audit",
+      prompt_template: "Inspect {{item}} module.",
+      items: ["auth", "billing"],
+    });
+  });
 });
 
 function mint(): string {

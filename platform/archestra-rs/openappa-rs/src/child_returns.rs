@@ -404,36 +404,77 @@ pub(crate) fn released_spawn_binding(
     let organization_id = organization_id.to_owned();
     let parent_session_id = parent_session_id.to_owned();
     let operation_id = spawn_operation_id(spawn_call_id);
+    let cipher = pg.0.cipher().clone();
     pg.with_client(move |client| {
-        let Some(row) = client.query_opt(
-            "SELECT input, status, decision FROM openappa_operations \
-             WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+        let opened = sealed::read(
+            client,
+            &cipher,
+            sealed::Receipts::All,
+            "o.organization_id=$1 AND o.session_id=$2 AND o.operation_id=$3",
             &[&organization_id, &parent_session_id, &operation_id],
-        )?
-        else {
+        )?;
+        let Some(receipt) = opened.into_iter().next() else {
             return Ok(None);
         };
-        let status: String = row.get("status");
-        if status != "complete" {
-            return Ok(None);
-        }
-        let input = sealed::unescape(row.get("input"))?;
-        let decision: Option<Value> = row.get("decision");
-        let Some(decision) = decision.map(sealed::unescape).transpose()? else {
-            return Ok(None);
-        };
-        let semantic = input.get("semantic").unwrap_or(&input);
+        let semantic = receipt.input.get("semantic").unwrap_or(&receipt.input);
         if semantic.get("spawn").and_then(Value::as_bool) != Some(true) {
             return Ok(None);
         }
-        if decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
+        if receipt.decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
             return Ok(None);
         }
-        Ok(decision
+        Ok(receipt
+            .decision
             .get("spawn_binding")
             .and_then(Value::as_str)
             .filter(|binding| !binding.is_empty())
             .map(str::to_owned))
+    })
+    .map_err(sql_failure)
+}
+
+pub(crate) struct ReleasedFanOutSpawn {
+    pub(crate) no_return: bool,
+}
+
+/// Checks whether `spawn_call_id` on `parent_session_id` is a completed `allow_call`
+/// receipt for a `fan_out_spawn`, returning its `no_return` declaration status.
+pub(crate) fn released_fan_out_spawn(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    parent_session_id: &str,
+    spawn_call_id: &str,
+) -> napi::Result<Option<ReleasedFanOutSpawn>> {
+    let organization_id = organization_id.to_owned();
+    let parent_session_id = parent_session_id.to_owned();
+    let operation_id = spawn_operation_id(spawn_call_id);
+    let cipher = pg.0.cipher().clone();
+    pg.with_client(move |client| {
+        let opened = sealed::read(
+            client,
+            &cipher,
+            sealed::Receipts::All,
+            "o.organization_id=$1 AND o.session_id=$2 AND o.operation_id=$3",
+            &[&organization_id, &parent_session_id, &operation_id],
+        )?;
+        let Some(receipt) = opened.into_iter().next() else {
+            return Ok(None);
+        };
+        let semantic = receipt.input.get("semantic").unwrap_or(&receipt.input);
+        if semantic.get("spawn").and_then(Value::as_bool) != Some(true)
+            || semantic.get("fan_out_spawn").and_then(Value::as_bool) != Some(true)
+        {
+            return Ok(None);
+        }
+        if receipt.decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
+            return Ok(None);
+        }
+        let no_return = semantic
+            .get("declares")
+            .and_then(|declares| declares.get("no_return"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        Ok(Some(ReleasedFanOutSpawn { no_return }))
     })
     .map_err(sql_failure)
 }

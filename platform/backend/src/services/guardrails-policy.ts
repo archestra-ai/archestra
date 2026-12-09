@@ -608,8 +608,9 @@ delta = {}
 name = "host/archestra/${CURSOR_WEB_SETUP_POLICY_TOOL}"
 delta = {}
 
-# Starting a subagent opens a child trajectory under this deployment's context
-# control; what the subagent hands back is checked when it returns.
+# Starting a subagent or fan-out workflow/swarm opens child trajectories under
+# this deployment's context control; what each subagent hands back is checked
+# when it returns.
 [[policy.tool]]
 name = "host/archestra/Agent"
 delta = {}
@@ -617,6 +618,48 @@ delta = {}
 # \`Task\` is the earlier name of \`Agent\`.
 [[policy.tool]]
 name = "host/archestra/Task"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/Workflow"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/AgentSwarm"
+delta = {}
+
+# Codex, OpenCode, Copilot CLI and Grok subagent launch and wait/status tools;
+# each child trajectory and its return cross under context_control above.
+[[policy.tool]]
+name = "host/archestra/spawn_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/wait_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/list_agents"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/close_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/interrupt_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/task"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/read_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/spawn_subagent"
 delta = {}
 
 # Claude Desktop Code tab's local turn UI tools (the desktop equivalents of

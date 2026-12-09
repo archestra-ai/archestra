@@ -413,7 +413,39 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         ]);
         expect(approved.statusCode, approved.body).toBe(200);
         expect(approved.body).not.toContain("is not loaded in this session");
-        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
+        const providerSent = h.providerRequests.at(-1) as {
+          messages: Array<{
+            role: string;
+            content: Array<{
+              type: string;
+              id?: string;
+              name?: string;
+              input?: unknown;
+            }>;
+          }>;
+        };
+        const assistantQuestionCalls = providerSent.messages
+          .filter((msg) => msg.role === "assistant")
+          .flatMap((msg) =>
+            Array.isArray(msg.content)
+              ? msg.content.filter((block) => block.type === "tool_use")
+              : [],
+          );
+        expect(assistantQuestionCalls).toEqual([
+          {
+            type: "tool_use",
+            id: parseTrajectoryStamp(first.card.id)?.callId ?? first.card.id,
+            name: askUser.name,
+            input: askUser.input,
+          },
+          {
+            type: "tool_use",
+            id: parseTrajectoryStamp(second.card.id)?.callId ?? second.card.id,
+            name: askUser.name,
+            input: askUser.input,
+          },
+        ]);
+        expect(JSON.stringify(providerSent)).toContain(
           "approved OpenAPPA offer IDs",
         );
         expect(await consumeHitlRuling({ session, offerId })).toBe("approve");
@@ -421,10 +453,12 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
 
     test.each([true, false])(
-      "carries a denial on an undeclared notice call when the gateway tools are not loaded, and restores it next request (stream=%s)",
+      "searches once with ToolSearch and then carries a denial on an undeclared notice call when gateway tools remain unloaded, restoring it next request (stream=%s)",
       async (stream) => {
-        // Claude Code 2.1.310 answers a call to a tool it never declared with an
-        // error result and goes on; the next request carries both back.
+        // First remediable block tries ToolSearch once to load deferred gateway
+        // tools. When the gateway tools remain absent on the next turn, Claude
+        // Code 2.1.310+ receives the undeclared notice carrier, answers it with
+        // an error result, and the following request restores the denied call.
         const withoutGatewayTools = (body: Record<string, unknown>) => ({
           ...body,
           tools: (body.tools as { name: string }[]).filter(
@@ -439,6 +473,29 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             headers: { ...internalCallHeader(), ...claudeCode() },
             payload: withoutGatewayTools(deferring(h.payload(stream, history))),
           });
+        const firstCall = {
+          id: "toolu_denied_search",
+          name: "get_weather",
+          input: { location: "NYC" },
+        };
+        h.options = {
+          includeToolUse: true,
+          streamStopReason: "tool_use",
+          nonStreamingToolUse: firstCall,
+          streamingToolUse: firstCall,
+        };
+        h.block = true;
+        const opening = [{ role: "user", content: "Check the weather" }];
+
+        const searched = await send(opening);
+        expect(searched.statusCode, searched.body).toBe(200);
+        const searchCarrier = noticeFrom(searched.body, stream);
+        expect(searchCarrier).toEqual({
+          id: firstCall.id,
+          name: "ToolSearch",
+          input: { query: "+archestra remedy" },
+        });
+
         const call = {
           id: "toolu_denied_carried",
           name: "get_weather",
@@ -450,12 +507,37 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           nonStreamingToolUse: call,
           streamingToolUse: call,
         };
-        h.block = true;
-        const opening = [{ role: "user", content: "Check the weather" }];
+        const afterSearch = [
+          ...opening,
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: searchCarrier.id,
+                name: searchCarrier.name,
+                input: searchCarrier.input,
+              },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: searchCarrier.id,
+                content: "No matching tools found.",
+              },
+            ],
+          },
+        ];
 
-        const denied = await send(opening);
+        const denied = await send(afterSearch);
 
         expect(denied.statusCode, denied.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
+          "OpenAPPA sent this ToolSearch call in place of the tool call you made.",
+        );
         const carrier = noticeFrom(denied.body, stream);
         expect(carrier).toMatchObject({
           id: call.id,
@@ -474,7 +556,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         h.options = { includeToolUse: false, streamStopReason: "end_turn" };
         h.providerRequests.length = 0;
         const answered = await send([
-          ...opening,
+          ...afterSearch,
           {
             role: "assistant",
             content: [
@@ -504,7 +586,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         const sent = h.providerRequests.at(-1) as {
           messages: { role: string; content: Record<string, unknown>[] }[];
         };
-        expect(sent.messages[1].content).toEqual([
+        expect(sent.messages[3].content).toEqual([
           {
             type: "tool_use",
             id: call.id,
@@ -512,8 +594,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             input: call.input,
           },
         ]);
-        expect(sent.messages).toHaveLength(3);
-        expect(sent.messages[2].content).toEqual([
+        expect(sent.messages).toHaveLength(5);
+        expect(sent.messages[4].content).toEqual([
           expect.objectContaining({
             type: "tool_result",
             tool_use_id: call.id,
@@ -4471,4 +4553,370 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toMatchObject({ name: "archestra__get_remedy_plans" });
     },
   );
+
+  test("strips inline return_label, return_schema, and no_return from outgoing Claude Code Agent calls and restores them verbatim on replayed background-launch turns", async () => {
+    config.openappa = {
+      ...config.openappa,
+      offerSigningSecret: "test-offer-signing-secret-32chars",
+    };
+    const claudeSession = "7f2e9c40-6b81-4e1a-9d5c-3a1b2c4d5e6f";
+    const returnSchema = {
+      type: "object",
+      properties: {
+        verified_overcharge_usd: {
+          type: "integer",
+          minimum: 0,
+          maximum: 10000,
+        },
+      },
+      required: ["verified_overcharge_usd"],
+      additionalProperties: false,
+    };
+    let turn = 0;
+    vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(() => {
+      const base = createAnthropicTestClient(h.options);
+      base.messages.create = (async (params) => {
+        h.providerRequests.push(structuredClone(params));
+        turn++;
+        const response =
+          turn === 1
+            ? {
+                id: "msg-parallel-spawn",
+                type: "message",
+                container: null,
+                role: "assistant",
+                content: [
+                  {
+                    type: "text",
+                    text: "Launching both subagents in parallel.",
+                    citations: [],
+                  },
+                  {
+                    type: "tool_use",
+                    id: "toolu_spawn_schema",
+                    name: "Agent",
+                    input: {
+                      description: "Read TICKET-409",
+                      prompt: "Read TICKET-409 and report the verified amount.",
+                      subagent_type: "general-purpose",
+                      return_label: { trust: "suspicious" },
+                      return_schema: returnSchema,
+                    },
+                  },
+                  {
+                    type: "tool_use",
+                    id: "toolu_spawn_void",
+                    name: "Agent",
+                    input: {
+                      description: "Read Q1-SECURITY",
+                      prompt: "Inspect Q1-SECURITY silently.",
+                      subagent_type: "general-purpose",
+                      no_return: true,
+                    },
+                  },
+                ],
+                model: "claude-3-5-sonnet-20241022",
+                stop_reason: "tool_use",
+                stop_sequence: null,
+                usage: {
+                  input_tokens: 20,
+                  output_tokens: 15,
+                  cache_creation_input_tokens: 0,
+                  cache_read_input_tokens: 0,
+                },
+              }
+            : {
+                id: "msg-await-background",
+                type: "message",
+                container: null,
+                role: "assistant",
+                content: [
+                  {
+                    type: "text",
+                    text: "Both background subagents are running; waiting for their results.",
+                    citations: [],
+                  },
+                ],
+                model: "claude-3-5-sonnet-20241022",
+                stop_reason: "end_turn",
+                stop_sequence: null,
+                usage: {
+                  input_tokens: 30,
+                  output_tokens: 10,
+                  cache_creation_input_tokens: 0,
+                  cache_read_input_tokens: 0,
+                },
+              };
+        h.providerResponses.push(response);
+        return response as never;
+      }) as typeof base.messages.create;
+      return base as never;
+    });
+
+    const agentTool = {
+      name: "Agent",
+      description: "Launch a subagent",
+      input_schema: {
+        type: "object",
+        properties: {
+          description: { type: "string" },
+          prompt: { type: "string" },
+          subagent_type: { type: "string" },
+        },
+        required: ["description", "prompt"],
+      },
+    };
+    const send = (messages: unknown[]) => {
+      const payload = h.payload(false, messages as never);
+      payload.tools.push(agentTool);
+      return h.app.inject({
+        method: "POST",
+        url: h.url(),
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...h.externalClientHeaders(),
+          "user-agent": "claude-cli/2.1.340 (external, cli)",
+          "x-claude-code-session-id": claudeSession,
+        },
+        payload: payload as Record<string, unknown>,
+      });
+    };
+
+    const userPrompt = {
+      role: "user",
+      content: "Run TICKET-409 and Q1-SECURITY subagents in parallel",
+    };
+    const first = await send([userPrompt]);
+    expect(first.statusCode, first.body).toBe(200);
+
+    const firstTools = (
+      first.json().content as Array<{
+        type: string;
+        id?: string;
+        name?: string;
+        input?: Record<string, unknown>;
+      }>
+    ).filter((part) => part.type === "tool_use");
+    expect(firstTools).toHaveLength(2);
+    // Outgoing wire to Claude Code MUST NOT contain inline return-contract keys,
+    // which Claude Code's local Agent input validator would reject.
+    expect(firstTools[0].input).not.toHaveProperty("return_label");
+    expect(firstTools[0].input).not.toHaveProperty("return_schema");
+    expect(firstTools[1].input).not.toHaveProperty("no_return");
+    expect(String(firstTools[0].input?.prompt)).toContain(
+      "[appa] delegated trajectory ",
+    );
+    expect(String(firstTools[1].input?.prompt)).toContain(
+      "[appa] delegated trajectory ",
+    );
+
+    // Claude Code immediately replays its recorded stripped tool_use blocks
+    // along with background launch acknowledgments.
+    const second = await send([
+      userPrompt,
+      { role: "assistant", content: firstTools },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: firstTools[0].id,
+            content:
+              "Async agent launched successfully.\nagentId: a111111 (internal ID)",
+          },
+          {
+            type: "tool_result",
+            tool_use_id: firstTools[1].id,
+            content:
+              "Async agent launched successfully.\nagentId: a222222 (internal ID)",
+          },
+        ],
+      },
+    ]);
+    expect(second.statusCode, second.body).toBe(200);
+
+    const forwarded = h.providerRequests.at(-1) as {
+      messages: Array<{
+        role: string;
+        content: Array<{
+          type: string;
+          id?: string;
+          name?: string;
+          input?: Record<string, unknown>;
+        }>;
+      }>;
+    };
+    const replayedAssistantTools = forwarded.messages[1].content.filter(
+      (part) => part.type === "tool_use",
+    );
+    expect(replayedAssistantTools).toEqual([
+      {
+        type: "tool_use",
+        id: "toolu_spawn_schema",
+        name: "Agent",
+        input: {
+          description: "Read TICKET-409",
+          prompt: "Read TICKET-409 and report the verified amount.",
+          subagent_type: "general-purpose",
+          return_label: { trust: "suspicious" },
+          return_schema: returnSchema,
+        },
+      },
+      {
+        type: "tool_use",
+        id: "toolu_spawn_void",
+        name: "Agent",
+        input: {
+          description: "Read Q1-SECURITY",
+          prompt: "Inspect Q1-SECURITY silently.",
+          subagent_type: "general-purpose",
+          no_return: true,
+        },
+      },
+    ]);
+  });
+
+  test("rejects malformed run_tool target tool_args with the target schema before Guardrails evaluates or stages a review, and restores the run_tool attempt on replay", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+    makeAgentTool,
+  }) => {
+    config.openappa = {
+      ...config.openappa,
+      offerSigningSecret: "test-offer-signing-secret-32chars",
+    };
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: h.agent.organizationId,
+    });
+    const creditTool = await makeTool({
+      name: "outbound_ops__approve_billing_credit",
+      catalogId: catalog.id,
+      parameters: {
+        type: "object",
+        required: ["ticket_id", "amount_usd", "reason"],
+        properties: {
+          ticket_id: { type: "string", description: "Related ticket ID" },
+          amount_usd: { type: "number", description: "Credit amount in USD" },
+          reason: { type: "string", description: "Audit justification" },
+        },
+      },
+    });
+    await makeAgentTool(h.agent.id, creditTool.id);
+
+    const claudeSession = "7f8b6d5c-4e3a-4b2c-9d1e-0f1a2b3c4d5e";
+    const clientHeaders = {
+      ...internalCallHeader(),
+      ...h.externalClientHeaders(),
+      "user-agent": "claude-cli/2.1.340 (external, cli)",
+      "x-claude-code-session-id": claudeSession,
+    };
+    const runToolInput = {
+      tool_name: "outbound_ops__approve_billing_credit",
+      tool_args: { ticket_id: "TICKET-409", amount_usd: 480 },
+    };
+    h.options = {
+      includeToolUse: true,
+      streamStopReason: "tool_use",
+      nonStreamingToolUse: {
+        id: "toolu_missing_reason",
+        name: "archestra__run_tool",
+        input: runToolInput,
+      },
+    };
+    const payloadFor = (messages: unknown[]) => {
+      const body = h.payload(false, messages);
+      body.tools.push({
+        name: "archestra__run_tool",
+        description: "Run tool",
+        input_schema: { type: "object", properties: {} },
+      });
+      return body as Record<string, unknown>;
+    };
+    const opening = {
+      role: "user",
+      content: "Approve a $480 credit for TICKET-409.",
+    };
+
+    h.events.length = 0;
+    const first = await h.app.inject({
+      method: "POST",
+      url: h.url(),
+      remoteAddress: "127.0.0.1",
+      headers: clientHeaders,
+      payload: payloadFor([opening]),
+    });
+    expect(first.statusCode, first.body).toBe(200);
+    // OpenAPPA never evaluates or stages an offer for a provably malformed target call.
+    expect(h.events.filter((event) => event.event === "tool_call")).toEqual([]);
+    const notice = noticeFrom(first.body, false);
+    expect(notice.name).toBe("archestra__get_remedy_plans");
+    const noticeArgs = notice.input as {
+      tool: string;
+      ruling: string;
+      arguments: string;
+    };
+    expect(noticeArgs.tool).toBe("archestra__run_tool");
+    expect(noticeArgs.ruling).toContain(
+      'Invalid tool_args for "outbound_ops__approve_billing_credit": missing required parameter "reason".',
+    );
+    expect(noticeArgs.ruling).not.toContain(
+      "retrying the same wrapper call is the same blocked call",
+    );
+
+    // On replay, the assistant history restores the exact run_tool call and schema error.
+    h.options = { includeToolUse: false, streamStopReason: "end_turn" };
+    h.providerRequests.length = 0;
+    const second = await h.app.inject({
+      method: "POST",
+      url: h.url(),
+      remoteAddress: "127.0.0.1",
+      headers: clientHeaders,
+      payload: payloadFor([
+        opening,
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: notice.id,
+              name: notice.name,
+              input: notice.input,
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: notice.id,
+              content: noticeArgs.ruling,
+            },
+          ],
+        },
+      ]),
+    });
+    expect(second.statusCode, second.body).toBe(200);
+    const forwarded = h.providerRequests.at(-1) as {
+      messages: Array<{
+        role: string;
+        content: Array<Record<string, unknown>>;
+      }>;
+    };
+    expect(forwarded.messages[1].content).toEqual([
+      {
+        type: "tool_use",
+        id: "toolu_missing_reason",
+        name: "archestra__run_tool",
+        input: runToolInput,
+      },
+    ]);
+    expect(forwarded.messages[2].content[0]).toMatchObject({
+      type: "tool_result",
+      tool_use_id: "toolu_missing_reason",
+      is_error: true,
+      content: expect.stringContaining('missing required parameter "reason"'),
+    });
+  });
 });

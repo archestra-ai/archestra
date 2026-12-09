@@ -8,7 +8,7 @@ use appa_eventlog::{
     ReceiptError, SessionScope,
 };
 use appa_runtime::api::{
-    EmbeddedPeerArrival, EmbeddedPeerError, EmbeddedPeerId, EmbeddedPeerNotice,
+    EmbeddedPeerArrival, EmbeddedPeerError, EmbeddedPeerId, EmbeddedPeerNotice, PeerReceive,
 };
 use appa_runtime_api::{Actor, HookDecision, PeerDigest, ProposedCall, RefusalClass, TrajectoryId};
 use futures_util::FutureExt;
@@ -334,7 +334,7 @@ async fn admit(
     if sender.root != actor.root.0 {
         return Ok(unverified());
     }
-    let digest = match PeerDigest::parse(picked.digest) {
+    let _digest = match PeerDigest::parse(picked.digest) {
         Ok(digest) => digest,
         Err(_) => return Ok(unverified()),
     };
@@ -342,8 +342,7 @@ async fn admit(
         &actor.root,
         current_trajectory(actor),
         &id,
-        &TrajectoryId(runtime_trajectory(&sender)),
-        &digest,
+        PeerReceive::Take,
     ) {
         Ok(EmbeddedPeerArrival::Direct { id, body }) => {
             if body.is_empty() {

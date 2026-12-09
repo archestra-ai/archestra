@@ -39,6 +39,7 @@ export function referencesChildTranscriptPath(params: {
       // Normalizes path separators and relative segments before inspection.
       return value.split(/\s+/u).some((token) => {
         const raw = token.replaceAll("\\", "/");
+        const hasParentTraversal = raw.split("/").includes("..");
         const path = posix.normalize(raw);
         return params.pathPatterns.some(({ prefix, suffix, ownOutputId }) => {
           const start = path.indexOf(prefix);
@@ -47,11 +48,11 @@ export function referencesChildTranscriptPath(params: {
           }
           const rest = path.slice(start + prefix.length);
           const file = rest.replace(/["'`;|&)]+$/u, "");
-          // Normalization can drop segments that name a child, so only an
-          // already-normal token is exempt.
+          // Parent traversal (`..`) can drop segments that name a child, so
+          // only traversal-free tokens may qualify as the caller's own output.
           if (
             ownOutputId &&
-            path === raw &&
+            !hasParentTraversal &&
             file.endsWith(suffix) &&
             ownOutputId.test(file.slice(0, -suffix.length))
           ) {
@@ -153,8 +154,14 @@ export function bindMintedChildTrajectory(params: {
     expectedParentId: delegated?.parentId,
   });
   // A client that mints children from the spawn call names no native child
-  // id; the signed spawn call id identifies the child instead.
-  const childIdentity = childNativeId ?? delegated?.spawnCallId;
+  // id; the signed spawn call id identifies the child instead. Fan-out swarm
+  // members share one spawn call id and derive distinct trajectories from each
+  // rendered member prompt's digest.
+  const derivedSpawnIdentity =
+    delegated?.fanOut && delegated.spawnCallId
+      ? `${delegated.spawnCallId}-${(delegated.promptDigest ?? "member").slice(0, 12)}`
+      : delegated?.spawnCallId;
+  const childIdentity = childNativeId ?? derivedSpawnIdentity;
   const anchor = workspaceAnchor({
     context: params.context,
     claimedSession: claims.sessionId,
@@ -197,8 +204,8 @@ export function bindMintedChildTrajectory(params: {
     : (recorded?.childId ??
       (childNativeId
         ? childSessionId(parentId, childNativeId)
-        : delegated?.spawnCallId
-          ? childSessionId(parentId, delegated.spawnCallId)
+        : derivedSpawnIdentity
+          ? childSessionId(parentId, derivedSpawnIdentity)
           : undefined));
   if (!sessionId) {
     if (claims.parentId) {
@@ -231,6 +238,7 @@ export function bindMintedChildTrajectory(params: {
       ...(delegated?.promptDigest
         ? { spawnPromptDigest: delegated.promptDigest }
         : {}),
+      ...(delegated?.fanOut ? { fanOut: true } : {}),
     },
   };
 }
@@ -451,6 +459,7 @@ function delegatedParent(params: {
       spawnCallId?: string;
       promptDigest?: string;
       runtimeSessionId?: string;
+      fanOut?: true;
     }
   | undefined {
   const trusted = params.context.trustedContext;

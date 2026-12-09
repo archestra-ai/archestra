@@ -619,6 +619,16 @@ export async function admitOpenappaRequest(params: {
       session = { ...session, fork_of: scopedSessionId(callerId, forkOf) };
       trajectory.session = session;
     }
+    if (
+      !runtimeSession &&
+      !subagentBinding &&
+      trajectory.adapter?.isEphemeralSideRequest?.({
+        headers,
+        requestBody: params.originalRequest,
+      })
+    ) {
+      return { kind: "ungoverned" };
+    }
     if (await unenforcedSessionReason(trajectory.session)) {
       // The session started while enforcement was off. OpenAPPA never
       // governs it: the request goes on as if enforcement were off.

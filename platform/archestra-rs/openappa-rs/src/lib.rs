@@ -34,7 +34,7 @@ use crate::{
     admin_api::{ContentEncryption, DispatchPolicy, ReportingOptions},
     child_returns::{
         AddressedChild, addressed_before_start, classify_addressed_child, rebind_child,
-        released_spawn_binding, spawn_ref_from_receipt,
+        released_fan_out_spawn, released_spawn_binding, spawn_ref_from_receipt,
     },
     errors::{
         BindingFailure, Failure, Fault, failure, fork_refused, invalid_input, invariant,
@@ -70,15 +70,12 @@ use appa_eventlog::{
     postgres::{LeaseError, PostgresError},
 };
 use appa_runtime::{
-    api::{
-        ExecuteRemedyPlanArgs, PublishedDeployment, RemedyAttempt, RemedyOutcome, RemedyRefusal,
-        Runtime,
-    },
+    api::{PublishedDeployment, RemedyAttempt, RemedyOutcome, RemedyRefusal, Runtime},
     hooks,
 };
 use appa_runtime_api::{
-    Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, ProposedCall, RetryHint,
-    Ruling, SessionSettings, SpawnRef, ToolOutcome, TrajectoryId,
+    Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, PromptKey, ProposedCall,
+    RetryHint, Ruling, SessionSettings, SpawnRef, ToolOutcome, TrajectoryId,
 };
 use futures_util::FutureExt;
 use napi_derive::napi;
@@ -346,7 +343,8 @@ fn refused_by(event: HookEventKind) -> Refused {
         | HookEventKind::Yell
         | HookEventKind::Prompt
         | HookEventKind::TurnEnd
-        | HookEventKind::ChildAddress => Refused::Other,
+        | HookEventKind::ChildAddress
+        | HookEventKind::SettleCall => Refused::Other,
     }
 }
 
@@ -480,7 +478,7 @@ impl State {
     }
 
     /// The family `root` follows, read from its log, or `None` before it opened.
-    async fn followed(
+    pub(crate) async fn followed(
         &self,
         organization_id: &str,
         root: &str,
@@ -690,7 +688,8 @@ impl State {
             HookEventKind::Yell
             | HookEventKind::Prompt
             | HookEventKind::TurnEnd
-            | HookEventKind::ChildAddress => labels::ChangeEvent::Other,
+            | HookEventKind::ChildAddress
+            | HookEventKind::SettleCall => labels::ChangeEvent::Other,
         };
         let call_id = match (&input.operation_id, &input.tool_call_id) {
             (Some(operation), _) if operation.starts_with("call:") => Some(operation.clone()),
@@ -803,29 +802,48 @@ impl State {
                 _ => {}
             }
         } else {
-            let forked_at = input
+            let root_forked_at = input
                 .fork_of
                 .as_deref()
                 .map(|fork_of| self.open_fork(pg, &input, fork_of, &root, settings))
                 .transpose()?
                 .flatten();
-            let start = if let Some(child) = &actor.child {
-                HookEvent::ChildStart {
-                    root: actor.root.clone(),
-                    child: child.clone(),
-                    spawn: self.child_spawn_ref(pg, &input)?,
-                }
+            let (start, fan_out_call_id) = if let Some(child) = &actor.child {
+                let (spawn, fan_out_call_id) = self.child_spawn_ref(pg, &root, &input)?;
+                (
+                    HookEvent::ChildStart {
+                        root: actor.root.clone(),
+                        child: child.clone(),
+                        spawn,
+                    },
+                    fan_out_call_id,
+                )
             } else {
-                HookEvent::SessionStart {
-                    root: actor.root.clone(),
-                    principal: input.principal.clone(),
-                    address: None,
-                    title: None,
-                    start: None,
-                    launch: None,
-                    settings: settings.clone(),
-                }
+                (
+                    HookEvent::SessionStart {
+                        root: actor.root.clone(),
+                        principal: input.principal.clone(),
+                        address: None,
+                        title: None,
+                        start: None,
+                        launch: None,
+                        settings: settings.clone(),
+                    },
+                    None,
+                )
             };
+            let addressed_before = actor.child.is_some() && addressed_before_start(pg, &input)?;
+            let child_forked_at = if actor.child.is_some() {
+                Some(child_fork_watermark(
+                    pg,
+                    &input,
+                    fan_out_call_id.as_deref(),
+                    addressed_before,
+                )?)
+            } else {
+                None
+            };
+            let forked_at = root_forked_at.or(child_forked_at);
             let decision = hooks::handle(&self.runtime, start).await;
             if !matches!(decision, HookDecision::Ack | HookDecision::Context { .. }) {
                 // A concurrent opener's family refuses this start's token: answer as
@@ -852,7 +870,7 @@ impl State {
             // have read more since, so the child takes the parent's current label now,
             // as a later address would give it.
             if let Some(child) = &actor.child
-                && addressed_before_start(pg, &input)?
+                && addressed_before
             {
                 let readdress = hooks::handle(
                     &self.runtime,
@@ -869,6 +887,11 @@ impl State {
             }
             // A return contract must be delivered before the child starts work.
             // Keep it in the start receipt so repeat SessionStart can deliver it.
+            let mut decision_wire = wire(&decision)?;
+            if let Some(call_id) = fan_out_call_id {
+                decision_wire["fan_out"] = Value::Bool(true);
+                decision_wire["spawn_call_id"] = Value::String(call_id);
+            }
             let start_decision = self
                 .store
                 .cipher()
@@ -879,7 +902,7 @@ impl State {
                         &key.actor,
                         "start_decision",
                     ]),
-                    &wire(&decision)?,
+                    &decision_wire,
                 )
                 .map_err(storage)?;
             let (id, saved_root, row) = (key.actor.clone(), root.clone(), input.clone());
@@ -937,6 +960,9 @@ impl State {
                     cipher.open_json(&field_context(&["openappa_sessions", &key.organization_id, &key.actor, "start_decision"]), stored).map_err(Into::into)
                 })
                 .map_err(sql_failure);
+        }
+        if input.event == HookEventKind::SettleCall {
+            return self.settle_fan_out_call(pg, &input, &actor);
         }
         if matches!(
             input.event,
@@ -1010,8 +1036,10 @@ impl State {
                     response,
                 );
             }
-            let args: ExecuteRemedyPlanArgs =
+            let host_args: remedy::HostRemedyArgs =
                 serde_json::from_str(required_arguments(&input)?).map_err(invalid_input)?;
+            let defer_return = host_args.defer_return;
+            let args = host_args.runtime;
             let offer_id = args.offer_id.clone();
             let call = ProposedCall {
                 tool: appa_runtime_api::CONTROL_TOOL.into(),
@@ -1082,10 +1110,36 @@ impl State {
                 .map(|tool_call_id| RemedyAttempt(format!("remedy:{tool_call_id}")));
             let presented = presentation_options(&input);
             let control_tool = presented.control_tool.clone();
-            let outcome = self
-                .runtime
-                .execute_embedded_remedy_with_options(&actor, args, presented, attempt)
-                .await;
+            let outcome = if defer_return {
+                if offer_id.is_some()
+                    || args.label.is_some()
+                    || args.return_schema.is_some()
+                    || args.no_return
+                {
+                    let response = runtime_refusal(
+                        "[appa] `return_mode: \"deferred\"` is only for declaring ahead without `offer_id`, `label`, `return_schema`, or `no_return`.".to_string(),
+                    )?;
+                    return finish_remedy(
+                        &self.store,
+                        receipts,
+                        &input,
+                        &operation,
+                        binding,
+                        result_key,
+                        response,
+                    );
+                }
+                self.runtime
+                    .clear_return_ahead(&actor)
+                    .map_err(deferred_returns::read_failure)?;
+                RemedyOutcome::Returned {
+                    value: "[appa] Declared deferred return (the default). Call the subagent tool now: it runs under its own limits, and any answer that would narrow this session's label will be held for Accept or Discard.".to_string(),
+                }
+            } else {
+                self.runtime
+                    .execute_embedded_remedy_with_options(&actor, args, presented, attempt)
+                    .await
+            };
             let owner = OfferOwner {
                 organization_id: input.organization_id.clone(),
                 session_id: input.session_id.clone(),
@@ -1220,8 +1274,13 @@ impl State {
                     actor: actor.clone(),
                     call: proposed(&input)?,
                     call_id: Some(operation.clone()),
-                    spawn: spawn_kind(input.spawn, input.spawn_naming),
-                    prompt: None,
+                    spawn: spawn_kind(input.spawn, input.spawn_naming, input.fan_out_spawn),
+                    prompt: fan_out_prompt(
+                        &input.session_id,
+                        &operation,
+                        input.fan_out_spawn,
+                        input.fan_out_keyed,
+                    ),
                     ruling: None,
                     declares: input.declares.clone().map(DeclaredReturn::from),
                 },
@@ -1269,7 +1328,8 @@ impl State {
                 | HookEventKind::CancelCall
                 | HookEventKind::Remedy
                 | HookEventKind::Yell
-                | HookEventKind::ChildAddress => {
+                | HookEventKind::ChildAddress
+                | HookEventKind::SettleCall => {
                     return Err(invalid_input("unsupported OpenAPPA event"));
                 }
             };
@@ -1308,19 +1368,67 @@ impl State {
         Ok(decision)
     }
 
-    /// The sealed spawn binding on the parent's completed allow-call receipt, or the
-    /// family's in-flight fork when the host named no spawn call. A supplied call id
-    /// never falls back to in-flight: the engine has no call-id spawn reference, and
-    /// the receipt's `spawn_binding` is the reference it minted.
-    fn child_spawn_ref(&self, pg: &Sql<'_>, input: &Input) -> napi::Result<SpawnRef> {
-        let binding = match input.spawn_call_id.as_deref() {
+    /// The sealed spawn binding on the parent's completed allow-call receipt, a fan-out
+    /// spawn's prompt key, or the family's in-flight fork when the host named no spawn call.
+    fn child_spawn_ref(
+        &self,
+        pg: &Sql<'_>,
+        root: &str,
+        input: &Input,
+    ) -> napi::Result<(SpawnRef, Option<String>)> {
+        if input.fan_out_child {
+            let parent = required(&input.parent_id, "parent_id")?;
+            let spawn_call_id = required(&input.spawn_call_id, "spawn_call_id")?;
+            let prompt = PromptKey(format!("{}:call:{spawn_call_id}", session_actor(parent)));
+            return Ok((SpawnRef::FanOut(prompt), Some(spawn_call_id.to_owned())));
+        }
+        match input.spawn_call_id.as_deref() {
             Some(spawn_call_id) => {
                 let parent = required(&input.parent_id, "parent_id")?;
-                released_spawn_binding(pg, &input.organization_id, parent, spawn_call_id)?
+                let binding =
+                    released_spawn_binding(pg, &input.organization_id, parent, spawn_call_id)?;
+                let spawn_ref =
+                    spawn_ref_from_receipt(Some(spawn_call_id), binding).map_err(invariant)?;
+                Ok((spawn_ref, None))
             }
-            None => None,
+            None => {
+                let parent = required(&input.parent_id, "parent_id")?;
+                let parent_actor = parent_session_actor(pg, root, &input.organization_id, parent)?;
+                let prompt = PromptKey(session_actor(parent));
+                if let Ok(Some(bound_call_id)) =
+                    self.runtime.open_fan_out_call_id(&parent_actor, &prompt)
+                {
+                    let raw_id = bound_call_id
+                        .strip_prefix("call:")
+                        .unwrap_or(&bound_call_id)
+                        .to_owned();
+                    return Ok((SpawnRef::FanOut(prompt), Some(raw_id)));
+                }
+                Ok((SpawnRef::InFlight, None))
+            }
+        }
+    }
+
+    fn settle_fan_out_call(
+        &self,
+        pg: &Sql<'_>,
+        input: &Input,
+        actor: &Actor,
+    ) -> napi::Result<Value> {
+        let call_id = required(&input.tool_call_id, "tool_call_id")?;
+        let Some(released) =
+            released_fan_out_spawn(pg, &input.organization_id, &input.session_id, call_id)?
+        else {
+            return Ok(json!({ "decision": "ack", "fan_out_settled": false }));
         };
-        spawn_ref_from_receipt(input.spawn_call_id.as_deref(), binding).map_err(invariant)
+        self.runtime
+            .settle_call(actor, format!("call:{call_id}"))
+            .map_err(|err| invariant(format!("OpenAPPA could not settle fan-out call: {err}")))?;
+        Ok(json!({
+            "decision": "ack",
+            "fan_out_settled": true,
+            "no_return": released.no_return,
+        }))
     }
 
     /// The parent addresses a child it started, so the parent's current label flows into
@@ -1483,6 +1591,7 @@ impl State {
                 .map_err(receipt_failure)?;
             return Ok(response);
         }
+        let declared = recorded_declaration(&released.input)?;
         let call = recorded_call(released.context, released.input)?;
         let cancelled = input.event == HookEventKind::CancelCall;
         let output = if cancelled {
@@ -1493,6 +1602,18 @@ impl State {
                 .clone()
                 .ok_or_else(|| invalid_input("missing tool output"))?
         };
+        let is_no_return_spawn = !cancelled
+            && call.spawn
+            && (matches!(declared, Some(crate::input::DeclaredReturn::NoReturn))
+                || self
+                    .runtime
+                    .takes_no_return(actor, &format!("call:{call_id}"))
+                    .unwrap_or(false));
+        let spawn_value = input
+            .spawned_id
+            .as_ref()
+            .and_then(|_| input.output.clone())
+            .filter(|value| !(is_no_return_spawn && value.is_empty()));
         let outcome = match (cancelled, input.outcome) {
             (true, _) => ToolOutcome::Failure {
                 message: output.clone(),
@@ -1505,7 +1626,7 @@ impl State {
             },
             (false, Some(ExecutionOutcome::Unknown) | None) => ToolOutcome::Indeterminate,
         };
-        let event = if call.spawn {
+        let event = if call.spawn && !call.fan_out_spawn {
             // No child return is guessed from an opaque tool result. The child
             // must have reported ChildEnd through its adapter first.
             HookEvent::SpawnResult {
@@ -1518,7 +1639,7 @@ impl State {
                     .as_deref()
                     .map(session_actor)
                     .map(TrajectoryId),
-                value: input.spawned_id.as_ref().and_then(|_| input.output.clone()),
+                value: spawn_value,
             }
         } else {
             HookEvent::ToolResult {
@@ -1543,6 +1664,17 @@ impl State {
             Some(&call.tool),
             missing_fact_retry(&decision),
         );
+        if call.fan_out_spawn
+            && (cancelled
+                || input.settle_fan_out
+                || matches!(input.outcome, Some(ExecutionOutcome::Failure)))
+        {
+            self.runtime
+                .settle_call(actor, format!("call:{call_id}"))
+                .map_err(|err| {
+                    invariant(format!("OpenAPPA could not settle fan-out call: {err}"))
+                })?;
+        }
         if cancelled && !matches!(decision, HookDecision::Ack) {
             // Only the runtime's own refusal text is named: any other answer carries output.
             let answered = match &decision {
@@ -1561,12 +1693,19 @@ impl State {
                 "OpenAPPA could not settle a withheld tool call: the runtime answered the cancelled {withheld} with {answered}"
             )));
         }
+        let discard_fan_out_output = !cancelled
+            && call.fan_out_spawn
+            && input.settle_fan_out
+            && matches!(declared, Some(crate::input::DeclaredReturn::NoReturn));
         let approved = match &decision {
             HookDecision::Ack
                 if !cancelled
                     && matches!(input.outcome, Some(ExecutionOutcome::Unknown) | None) =>
             {
                 "[appa] Tool output withheld: execution outcome is unknown.".into()
+            }
+            HookDecision::Ack if discard_fan_out_output => {
+                "[appa] Subagent swarm completed (no_return declared; output discarded).".into()
             }
             HookDecision::Ack => output,
             HookDecision::DeliverValue { value } | HookDecision::ChildReturn { value } => {
@@ -1592,7 +1731,7 @@ impl State {
         } else {
             with_presentation_offers(wire(&decision)?, outcome.presentation.as_ref())?
         };
-        let output_source = if cancelled {
+        let output_source = if cancelled || discard_fan_out_output {
             OutputSource::Runtime
         } else {
             match decision {
@@ -1661,6 +1800,14 @@ impl State {
         {
             response["defers_return"] = json!(true);
         }
+        if matches!(decision, HookDecision::AllowCall { .. })
+            && self
+                .runtime
+                .takes_no_return(actor, call_id)
+                .map_err(deferred_returns::read_failure)?
+        {
+            response["no_return"] = json!(true);
+        }
         Ok(response)
     }
 
@@ -1684,8 +1831,13 @@ impl State {
             actor: actor.clone(),
             call: proposed_recorded_call(&call)?,
             call_id: Some(operation.operation_id.clone()),
-            spawn: spawn_kind(call.spawn, call.spawn_naming),
-            prompt: None,
+            spawn: spawn_kind(call.spawn, call.spawn_naming, call.fan_out_spawn),
+            prompt: fan_out_prompt(
+                &input.session_id,
+                &operation.operation_id,
+                call.fan_out_spawn,
+                call.fan_out_keyed,
+            ),
             ruling: None,
             declares: declares.clone().map(DeclaredReturn::from),
         };
@@ -1718,6 +1870,81 @@ impl State {
             decision,
         }))
     }
+}
+
+fn fan_out_prompt(
+    session_id: &str,
+    operation_id: &str,
+    fan_out_spawn: bool,
+    fan_out_keyed: bool,
+) -> Option<PromptKey> {
+    if !fan_out_spawn {
+        return None;
+    }
+    let actor = session_actor(session_id);
+    if fan_out_keyed {
+        Some(PromptKey(format!("{actor}:{operation_id}")))
+    } else {
+        Some(PromptKey(actor))
+    }
+}
+
+/// The parent watermark bounding tool results a child session can inherit when a client (such as
+/// Codex `fork_turns="all"`) copies pre-spawn parent history into the child's requests. Bounded to
+/// the parent's spawn operation timestamp when a bound spawn call id is present and no parent
+/// address arrived before start; otherwise taken from the database clock before `ChildStart`.
+fn child_fork_watermark(
+    pg: &Sql<'_>,
+    input: &Input,
+    fan_out_call_id: Option<&str>,
+    addressed_before: bool,
+) -> napi::Result<SystemTime> {
+    if !addressed_before
+        && let Some(parent_id) = input.parent_id.as_deref()
+        && let Some(spawn_id) = fan_out_call_id.or(input.spawn_call_id.as_deref())
+    {
+        let org = input.organization_id.clone();
+        let parent = parent_id.to_owned();
+        let operation = format!("call:{spawn_id}");
+        if let Some(created_at) = pg.with_client(move |client| {
+            Ok(client
+                .query_opt(
+                    "SELECT created_at FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                    &[&org, &parent, &operation],
+                )?
+                .map(|row| row.get::<_, SystemTime>(0)))
+        })? {
+            return Ok(created_at);
+        }
+    }
+    pg.with_client(|client| {
+        Ok(client
+            .query_one("SELECT clock_timestamp()", &[])?
+            .get::<_, SystemTime>(0))
+    })
+    .map_err(sql_failure)
+}
+
+fn parent_session_actor(
+    pg: &Sql<'_>,
+    root: &str,
+    organization_id: &str,
+    parent_session_id: &str,
+) -> napi::Result<Actor> {
+    let key = SessionKey::new(organization_id, parent_session_id);
+    let grand_parent = pg.with_client(move |client| {
+        Ok(client
+            .query_opt(
+                "SELECT parent_id FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                &[&key.organization_id, &key.actor],
+            )?
+            .and_then(|row| row.get::<_, Option<String>>(0)))
+    })?;
+    Ok(expected_actor(
+        root,
+        parent_session_id,
+        grand_parent.as_deref(),
+    ))
 }
 
 // SPDX-SnippetBegin

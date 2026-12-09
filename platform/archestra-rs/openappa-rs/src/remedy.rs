@@ -29,6 +29,14 @@ use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{panic::AssertUnwindSafe, time::SystemTime};
 
+#[derive(serde::Deserialize)]
+pub(crate) struct HostRemedyArgs {
+    #[serde(flatten)]
+    pub(crate) runtime: ExecuteRemedyPlanArgs,
+    #[serde(default)]
+    pub(crate) defer_return: bool,
+}
+
 /// Executes a remedy for the proxy-stamped trajectory, resolving that session
 /// from PostgreSQL. The caller, when present, is the receipt spender.
 #[napi(js_name = "executeRemedyByOffer")]
@@ -62,8 +70,7 @@ pub async fn execute_remedy_by_offer(
     }
     let visible_arguments = object_raw(&input.arguments, "remedy arguments")?;
     let original_arguments = original_arguments_raw(&input.original_arguments)?;
-    let _: ExecuteRemedyPlanArgs =
-        serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
+    let _: HostRemedyArgs = serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
     let state = initialized().await?;
     let owner = {
         let leased = state.lease().await?;
@@ -92,6 +99,10 @@ pub async fn execute_remedy_by_offer(
         arguments: Some(visible_arguments),
         original_arguments: Some(original_arguments),
         spawn: false,
+        fan_out_spawn: false,
+        fan_out_keyed: false,
+        fan_out_child: false,
+        settle_fan_out: false,
         output: None,
         spawned_id: None,
         spawn_call_id: None,
@@ -949,10 +960,12 @@ fn raw_object_value(arguments: Option<&RawValue>, name: &str) -> napi::Result<Va
 /// sees an older result as unknown, which withholds it: the safe side.
 const MAX_FORK_DEPTH: usize = 32;
 
-/// The decision the session this one forks from processed for `call_id`, looked up the fork
-/// line. A fork accepts only results completed before it opened (see `open_fork`), so it
-/// replays the history it started with rather than later parent activity. A result completed
-/// before completion times were recorded falls back to its claim time.
+/// The decision the session this one forks from (or the parent session that spawned this child
+/// when the client copies pre-spawn parent history, such as Codex `fork_turns="all"`) processed
+/// for `call_id`, looked up the lineage line. Accepts only results completed before `forked_at`
+/// (see `open_fork` and `child_fork_watermark`), so it replays the history the trajectory started
+/// with rather than later parent activity. A result completed before completion times were recorded
+/// falls back to its claim time.
 pub(crate) fn inherited_result(
     pg: &Sql<'_>,
     input: &Input,
@@ -967,7 +980,7 @@ pub(crate) fn inherited_result(
         for _ in 0..MAX_FORK_DEPTH {
             let Some((parent, forked_at)) = client
                 .query_opt(
-                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
                     &[&organization_id, &session_actor(&session)],
                 )?
                 .and_then(|row| {

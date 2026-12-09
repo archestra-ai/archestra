@@ -102,7 +102,7 @@ test("remedy tools advertise only the arguments the model writes", () => {
   );
 
   expect(Object.keys(executePlan?.inputSchema.properties ?? {}).sort()).toEqual(
-    ["label", "no_return", "offer_id", "plan", "return_schema"],
+    ["label", "no_return", "offer_id", "plan", "return_mode", "return_schema"],
   );
   expect(Object.keys(getPlans?.inputSchema.properties ?? {})).not.toContain(
     "offers",
@@ -547,6 +547,53 @@ describe("OpenAPPA tool execution", () => {
       }
     },
   );
+
+  test("maps ahead return_mode declarations (deferred, as_spoken, no_return) and rejects conflicts", async () => {
+    const executeSpy = vi
+      .spyOn(openappaService, "executeRemedyByOffer")
+      .mockResolvedValue({
+        result: { content: [{ type: "text", text: "[appa] Declared." }] },
+        known: true,
+      });
+
+    for (const [submitted, expectedArgs] of [
+      [{ return_mode: "deferred" }, { defer_return: true }],
+      [{ return_mode: "as_spoken" }, { label: {} }],
+      [{ return_mode: "no_return" }, { no_return: true }],
+    ] as const) {
+      executeSpy.mockClear();
+      const res = await executeArchestraTool(
+        toolFullName,
+        {
+          ...submitted,
+          trajectory: mockContext.openappaSession
+            ? { v: 1, session_id: mockContext.openappaSession.session_id }
+            : { v: 1, session_id: "session-1" },
+        },
+        mockContext,
+      );
+      expect(res.isError).toBeFalsy();
+      expect(executeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          args: expectedArgs,
+          originalArguments: JSON.stringify(submitted),
+        }),
+      );
+    }
+
+    executeSpy.mockClear();
+    const conflict = await executeArchestraTool(
+      toolFullName,
+      {
+        return_mode: "deferred",
+        label: { trust: "suspicious" },
+        trajectory: { v: 1, session_id: "session-1" },
+      },
+      mockContext,
+    );
+    expect(conflict.isError).toBe(true);
+    expect(executeSpy).not.toHaveBeenCalled();
+  });
 
   test("a workload spender executes only its own remedy offer", async () => {
     const workspaceId = "22222222-2222-4222-8222-222222222222";
@@ -1074,6 +1121,70 @@ describe("OpenAPPA tool execution", () => {
     expect(elicitSpy).toHaveBeenCalledTimes(1);
     expect(executeSpy.mock.calls[0][0]).toMatchObject({ ruling: "approve" });
     expect(executeSpy.mock.calls[0][0]).not.toHaveProperty("precheckRefusal");
+  });
+
+  test("refuses a reviewed gateway third-party tool call before human review when tool_args miss a required schema field", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+    makeAgentTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({ organizationId: orgId });
+    const creditTool = await makeTool({
+      name: "outbound_ops__approve_billing_credit",
+      catalogId: catalog.id,
+      parameters: {
+        type: "object",
+        required: ["ticket_id", "amount_usd", "reason"],
+        properties: {
+          ticket_id: { type: "string" },
+          amount_usd: { type: "number" },
+          reason: { type: "string" },
+        },
+      },
+    });
+    await makeAgentTool(mockContext.agent.id, creditTool.id);
+
+    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+      offer_id: "offer-hitl-credit",
+      text: "Approve billing credit?",
+      session_id: "session-1",
+      tool: "outbound_ops__approve_billing_credit",
+      arguments: JSON.stringify({
+        ticket_id: "TICKET-409",
+        amount_usd: 480,
+      }),
+    });
+    const executeSpy = vi
+      .spyOn(openappaService, "executeRemedyByOffer")
+      .mockResolvedValue({
+        result: { isError: true, content: [{ type: "text", text: "refused" }] },
+        known: true,
+      });
+    const elicitSpy = vi.fn();
+
+    await executeArchestraTool(
+      toolFullName,
+      {
+        offer_id: "offer-hitl-credit",
+        plan: "Submit for approval",
+        trajectory: trajectory(),
+      },
+      {
+        ...mockContext,
+        agentId: mockContext.agent.id,
+        elicitation: { elicit: elicitSpy } as any,
+      },
+    );
+
+    expect(elicitSpy).not.toHaveBeenCalled();
+    const { ruling, precheckRefusal } = executeSpy.mock.calls[0][0];
+    expect(ruling).toBeUndefined();
+    expect(precheckRefusal).toContain(
+      "[appa] Not submitted for approval: this call to outbound_ops__approve_billing_credit could not run even if approved.",
+    );
+    expect(precheckRefusal).toContain(
+      'Invalid tool_args for "outbound_ops__approve_billing_credit": missing required parameter "reason".',
+    );
   });
 
   test("chat client: a consumed human approval appends its provenance after the untouched result", async () => {

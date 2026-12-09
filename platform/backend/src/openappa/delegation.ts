@@ -36,6 +36,8 @@ export type AppaDelegationMarker = {
    * Absent on markers minted outside a runtime.
    */
   runtimeSessionId?: string;
+  /** True when minted on a fan-out template (`appa4-`, e.g. Kimi `AgentSwarm`). */
+  fanOut?: boolean;
 };
 
 /** Creates and verifies markers only when the signing secret is set. */
@@ -57,12 +59,20 @@ export function mintDelegationMarker(params: {
   spawnCallId?: string;
   /** Scoped workspace session. Omit outside a runtime; never copy a client header. */
   runtimeSessionId?: string;
+  /** True when attached to a fan-out prompt template whose per-child prompt expands later. */
+  fanOut?: boolean;
 }): string | undefined {
   const key = delegationKey();
   if (!key) return undefined;
   if (
     params.runtimeSessionId !== undefined &&
     (params.runtimeSessionId.length === 0 || !params.spawnCallId)
+  ) {
+    return undefined;
+  }
+  if (
+    params.fanOut &&
+    (!params.spawnCallId || params.runtimeSessionId !== undefined)
   ) {
     return undefined;
   }
@@ -73,16 +83,21 @@ export function mintDelegationMarker(params: {
     callerId: params.callerId,
     parentId: params.parentId,
     spawnerNativeId: params.spawnerNativeId,
-    promptDigest: digestOf(params.prompt),
+    promptDigest: params.fanOut
+      ? FAN_OUT_TEMPLATE_DIGEST
+      : digestOf(params.prompt),
     nonce,
     spawnCallId: params.spawnCallId,
     runtimeSessionId: params.runtimeSessionId,
+    fanOut: params.fanOut,
   });
-  const token = params.runtimeSessionId
-    ? `appa3-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${Buffer.from(params.runtimeSessionId).toString("base64url")}.${nonce}${tag}`
-    : params.spawnCallId
-      ? `appa2-${Buffer.from(params.spawnCallId).toString("base64url")}.${nonce}${tag}`
-      : `appa-${nonce}${tag}`;
+  const token = params.fanOut
+    ? `appa4-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${nonce}${tag}`
+    : params.runtimeSessionId
+      ? `appa3-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${Buffer.from(params.runtimeSessionId).toString("base64url")}.${nonce}${tag}`
+      : params.spawnCallId
+        ? `appa2-${Buffer.from(params.spawnCallId).toString("base64url")}.${nonce}${tag}`
+        : `appa-${nonce}${tag}`;
   return `${MARKER_PREFIX}${token} — child of ${params.parentId}.`;
 }
 
@@ -97,17 +112,46 @@ export function verifyDelegatedPrompt(params: {
   organizationId: string;
   callerId: string | undefined;
   spawnerNativeId: string;
-}): { promptDigest?: string } | undefined {
+}): { promptDigest?: string; fanOut?: true } | undefined {
   const key = delegationKey();
   if (!key) return undefined;
   const token = parseMarkerToken(params.marker.token);
   if (!token) return undefined;
   if (
     params.marker.spawnCallId !== token.spawnCallId ||
-    params.marker.runtimeSessionId !== token.runtimeSessionId
+    params.marker.runtimeSessionId !== token.runtimeSessionId ||
+    Boolean(params.marker.fanOut) !== Boolean(token.fanOut)
   )
     return undefined;
   const actual = Buffer.from(token.tag, "utf8");
+  if (token.fanOut) {
+    const expected = Buffer.from(
+      delegationTag({
+        key,
+        organizationId: params.organizationId,
+        callerId: params.callerId,
+        parentId: params.marker.parentId,
+        spawnerNativeId: params.spawnerNativeId,
+        promptDigest: FAN_OUT_TEMPLATE_DIGEST,
+        nonce: token.nonce,
+        spawnCallId: token.spawnCallId,
+        fanOut: true,
+      }),
+      "utf8",
+    );
+    if (
+      actual.length === expected.length &&
+      timingSafeEqual(actual, expected)
+    ) {
+      return {
+        ...(params.marker.promptDigest !== EMPTY_PROMPT_DIGEST
+          ? { promptDigest: params.marker.promptDigest }
+          : {}),
+        fanOut: true,
+      };
+    }
+    return undefined;
+  }
   // A line pushed as an item of its own closes no text, but a client may
   // still join it to the text before it.
   const digests = new Set([params.marker.promptDigest, EMPTY_PROMPT_DIGEST]);
@@ -316,7 +360,7 @@ const TEAMMATE_ENVELOPE_CLOSE = "\n</teammate-message>";
 const NONCE_BYTES = 8;
 const TAG_HEX_LENGTH = 24;
 const DELEGATION_KEY_LABEL = "archestra.appa.delegation.v1";
-const MARKER_TOKEN = String.raw`(?:appa-[0-9a-f]{40}|appa2-[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa3-[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[0-9a-f]{40})`;
+const MARKER_TOKEN = String.raw`(?:appa-[0-9a-f]{40}|appa2-[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa3-[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa4-[A-Za-z0-9_-]+\.[0-9a-f]{40})`;
 // Clients can send lines with CRLF endings.
 // Both regular expressions permit a carriage return at the end of the line.
 const MARKER_LINE = new RegExp(
@@ -346,11 +390,18 @@ function delegationTag(params: {
   nonce: string;
   spawnCallId?: string;
   runtimeSessionId?: string;
+  fanOut?: boolean;
 }): string {
   return createHmac("sha256", params.key)
     .update(
       JSON.stringify([
-        params.runtimeSessionId ? "v3" : params.spawnCallId ? "v2" : "v1",
+        params.fanOut
+          ? "v4"
+          : params.runtimeSessionId
+            ? "v3"
+            : params.spawnCallId
+              ? "v2"
+              : "v1",
         params.organizationId,
         params.callerId ?? "",
         params.parentId,
@@ -371,6 +422,7 @@ function digestOf(text: string): string {
 }
 
 const EMPTY_PROMPT_DIGEST = digestOf("");
+const FAN_OUT_TEMPLATE_DIGEST = "fanout:*";
 
 function trailingMarker(
   text: string,
@@ -393,6 +445,7 @@ function trailingMarker(
     ...(token.runtimeSessionId
       ? { runtimeSessionId: token.runtimeSessionId }
       : {}),
+    ...(token.fanOut ? { fanOut: true } : {}),
   };
 }
 
@@ -441,8 +494,20 @@ function parseMarkerToken(token: string):
       tag: string;
       spawnCallId?: string;
       runtimeSessionId?: string;
+      fanOut?: true;
     }
   | undefined {
+  const version4 = /^appa4-([A-Za-z0-9_-]+)\.([0-9a-f]{40})$/.exec(token);
+  if (version4) {
+    const spawnCallId = Buffer.from(version4[1], "base64url").toString("utf8");
+    if (spawnCallId.length === 0) return undefined;
+    return {
+      spawnCallId,
+      fanOut: true,
+      nonce: version4[2].slice(0, NONCE_BYTES * 2),
+      tag: version4[2].slice(NONCE_BYTES * 2),
+    };
+  }
   const version3 =
     /^appa3-([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([0-9a-f]{40})$/.exec(token);
   if (version3) {
@@ -596,6 +661,7 @@ function spawnFields(name: unknown): readonly string[] {
     normalized === "spawn_subagent"
   )
     return ["prompt"];
+  if (normalized === "AgentSwarm") return ["prompt_template"];
   if (normalized === "spawn_agent") return ["message", "items"];
   return [];
 }

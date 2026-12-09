@@ -238,6 +238,12 @@ pub(crate) fn operation_semantic(input: &Input) -> Value {
         "spawn_call_id": input.spawn_call_id,
         "child_native_id": input.child_native_id,
     });
+    if input.fan_out_spawn {
+        semantic["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        semantic["fan_out_keyed"] = Value::Bool(true);
+    }
     if let Some(declares) = &input.declares {
         semantic["declares"] = json!(declares);
     }
@@ -266,6 +272,12 @@ pub(crate) fn tool_call_context(input: &Input) -> Value {
     // Recovery reads it back, so a re-driven spawn is released under the same naming.
     if !input.spawn_naming.is_unnamed() {
         context["spawn_naming"] = json!(input.spawn_naming);
+    }
+    if input.fan_out_spawn {
+        context["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        context["fan_out_keyed"] = Value::Bool(true);
     }
     if let Some(spelling) = &input.spelling {
         context["spelling"] = Value::String(spelling.clone());
@@ -725,7 +737,11 @@ mod tests {
         let context = crate::operations::tool_call_context(&named);
         let recovered = crate::remedy::recorded_call(Some(context), serde_json::json!({})).unwrap();
         assert_eq!(
-            crate::input::spawn_kind(recovered.spawn, recovered.spawn_naming),
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
             Some(appa_runtime_api::SpawnKind::Single(
                 appa_runtime_api::SpawnNaming::Named
             ))
@@ -738,7 +754,11 @@ mod tests {
         );
         let recovered = crate::remedy::recorded_call(Some(unnamed), serde_json::json!({})).unwrap();
         assert_eq!(
-            crate::input::spawn_kind(recovered.spawn, recovered.spawn_naming),
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
             Some(appa_runtime_api::SpawnKind::Single(
                 appa_runtime_api::SpawnNaming::Unnamed
             ))

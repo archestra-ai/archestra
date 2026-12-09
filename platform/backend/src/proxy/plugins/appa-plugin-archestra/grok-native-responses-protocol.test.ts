@@ -2810,7 +2810,12 @@ for (const [background, chat] of [
           description: "Synthetic no-return child",
           background: true,
         };
-        planned = [call("void-spawn", "spawn_subagent", spawnArgs)];
+        planned = [
+          call("void-spawn", "spawn_subagent", {
+            ...spawnArgs,
+            return_label: { trust: "nonexistent_rank" },
+          }),
+        ];
         const blocked = await post(rootId, rootHistory);
         expect(blocked.statusCode, blocked.body).toBe(200);
         const notice = outputOf(blocked).find(
@@ -3069,8 +3074,9 @@ for (const [background, chat] of [
         });
         planned = [
           call("new-undeclared-spawn", "spawn_subagent", {
-            prompt: "This new child has no return declaration.",
+            prompt: "This new child declares an unknown trust rank.",
             background: true,
+            return_label: { trust: "nonexistent_rank" },
           }),
         ];
         const stillProtected = await post(rootId, rootHistory);

@@ -290,8 +290,8 @@ context_control = true
     value: 'hello from the parent',
   };
   assert.deepEqual(await admit(child, historyProof), admitted);
-  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), { kind: 'unverified' });
-  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), { kind: 'unverified' });
+  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), admitted);
+  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), admitted);
   assert.deepEqual(await admit(parent, historyProof), { kind: 'unverified' });
   assert.deepEqual(await admit(child, { ...historyProof, message_id: randomUUID() }), { kind: 'unverified' });
 

@@ -29,6 +29,19 @@ export const native = {
       }>
     > => [],
   ),
+  loadChildRejections: vi.fn(
+    async (
+      _organizationId: string,
+      _parentSessionId: string,
+    ): Promise<
+      Array<{
+        childSessionId: string;
+        spawnCallId?: string;
+        childNativeId?: string;
+        feedback: string;
+      }>
+    > => [],
+  ),
   loadChildAddresses: vi.fn(
     async (
       _organizationId: string,
@@ -43,6 +56,23 @@ export const native = {
       _encryption?: unknown,
     ): Promise<{ notice: string; accept: string; discard: string } | null> =>
       null,
+  ),
+  /** All pending deferred child returns for a parent session; none by default. */
+  loadParentDeferredReturns: vi.fn(
+    async (
+      _lookup: { sessionId: string },
+      _policy?: unknown,
+      _encryption?: unknown,
+    ): Promise<
+      Array<{
+        childSessionId: string;
+        childNativeId?: string;
+        spawnCallId?: string;
+        notice: string;
+        accept: string;
+        discard: string;
+      }>
+    > => [],
   ),
   /** The gateway's record of a remedy call; none by default. */
   readRemedyOutcome: vi.fn(
@@ -68,6 +98,10 @@ export const native = {
   })),
   validateHostedOpenappaPolicy: vi.fn(async () => []),
   checkOpenappaLines: vi.fn(async () => ({ refusals: [], withheld: [] })),
+  getOpenappaSessionLineVariant: vi.fn(
+    async (): Promise<"enforce" | "observe" | "enforce-approved" | null> =>
+      null,
+  ),
   composeOpenappaPolicy: vi.fn(async (input: { root: string }) => ({
     content: input.root,
     errors: [],

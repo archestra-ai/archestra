@@ -253,6 +253,141 @@ export function restoreDeferredNativeCalls(params: {
   return restored;
 }
 
+export type IssuedNativeQuestionOrigin = {
+  nativeName: string;
+  originalName: string;
+  originalNamespace?: string;
+  originalArguments: Record<string, unknown>;
+};
+
+/**
+ * Returns the stripped call IDs of `_aq2_`-minted native review questions
+ * present in provider-bound history so only requests carrying one hit the cache.
+ */
+export function collectIssuedNativeQuestionCallIds(params: {
+  wire: ProviderWire;
+  body: unknown;
+}): string[] {
+  const ids = new Set<string>();
+  for (const call of providerToolCalls(params)) {
+    if (call.kind !== "function" || !call.id) continue;
+    const rawId = parseTrajectoryStamp(call.id)?.callId ?? call.id;
+    if (ISSUED_NATIVE_QUESTION_CALL_ID.test(rawId)) {
+      ids.add(rawId);
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * Restores `_aq2_`-minted native review question calls in provider-bound
+ * history back to the exact `ask_user` calls the model generated, preserving
+ * call IDs so paired tool results remain linked on every wire.
+ */
+export function restoreIssuedNativeQuestionsOnWire(params: {
+  wire: ProviderWire;
+  body: unknown;
+  originals: ReadonlyMap<string, IssuedNativeQuestionOrigin>;
+}): number {
+  if (params.originals.size === 0) return 0;
+  if (params.wire === "gemini:generateContent") {
+    let restored = 0;
+    const restoredById = new Map<string, IssuedNativeQuestionOrigin>();
+    for (const content of asArray(asRecord(params.body)?.contents) ?? []) {
+      for (const part of asArray(asRecord(content)?.parts) ?? []) {
+        const partRecord = asRecord(part);
+        const functionCall = asRecord(partRecord?.functionCall);
+        if (
+          functionCall &&
+          typeof functionCall.id === "string" &&
+          typeof functionCall.name === "string"
+        ) {
+          const rawId =
+            parseTrajectoryStamp(functionCall.id)?.callId ?? functionCall.id;
+          const entry = params.originals.get(rawId);
+          if (
+            entry &&
+            functionCall.name === entry.nativeName &&
+            PROVIDER_TOOL_NAME.test(entry.originalName)
+          ) {
+            functionCall.name = entry.originalName;
+            functionCall.args = entry.originalArguments;
+            restoredById.set(rawId, entry);
+            restored++;
+          }
+        }
+        const functionResponse = asRecord(partRecord?.functionResponse);
+        if (
+          functionResponse &&
+          typeof functionResponse.id === "string" &&
+          typeof functionResponse.name === "string"
+        ) {
+          const rawId =
+            parseTrajectoryStamp(functionResponse.id)?.callId ??
+            functionResponse.id;
+          const entry = restoredById.get(rawId) ?? params.originals.get(rawId);
+          if (
+            entry &&
+            functionResponse.name === entry.nativeName &&
+            PROVIDER_TOOL_NAME.test(entry.originalName)
+          ) {
+            functionResponse.name = entry.originalName;
+          }
+        }
+      }
+    }
+    return restored;
+  }
+
+  let restored = 0;
+  const restoredById = new Map<string, IssuedNativeQuestionOrigin>();
+  for (const call of toolCallSites({
+    family: params.wire,
+    body: params.body,
+    match: (_name, namespace) => namespace === undefined,
+  })) {
+    if (call.kind !== "function") continue;
+    const rawId = parseTrajectoryStamp(call.id)?.callId ?? call.id;
+    const entry = params.originals.get(rawId);
+    if (
+      !entry ||
+      call.name !== entry.nativeName ||
+      !PROVIDER_TOOL_NAME.test(entry.originalName)
+    ) {
+      continue;
+    }
+    if (
+      call.restore(
+        entry.originalName,
+        { kind: "function", arguments: entry.originalArguments },
+        entry.originalNamespace,
+      )
+    ) {
+      restoredById.set(rawId, entry);
+      restored++;
+    }
+  }
+  if (params.wire === "openai:chatCompletions" && restoredById.size > 0) {
+    for (const message of chatMessages(params.body)) {
+      if (
+        message.role !== "tool" ||
+        typeof message.tool_call_id !== "string" ||
+        typeof message.name !== "string"
+      ) {
+        continue;
+      }
+      const rawId =
+        parseTrajectoryStamp(message.tool_call_id)?.callId ??
+        message.tool_call_id;
+      const entry = restoredById.get(rawId);
+      if (entry && message.name === entry.nativeName) {
+        message.name = entry.originalName;
+      }
+    }
+  }
+  return restored;
+}
+
 /**
  * Removes the gateway-only execution receipt from a direct control call in
  * provider history. It deliberately does not restore custom calls: only the
@@ -1102,23 +1237,48 @@ export function appaTurnBoundaries(params: {
  * them.
  */
 export function latestResponsesToolRound(body: unknown): Set<string> {
-  const input = (body as { input?: unknown } | null)?.input;
+  const record = body as { input?: unknown; messages?: unknown } | null;
+  const input = record?.input;
   const ids = new Set<string>();
-  if (!Array.isArray(input)) return ids;
-  for (let index = input.length - 1; index >= 0; index--) {
-    const item = input[index] as {
-      type?: unknown;
-      role?: unknown;
-      call_id?: unknown;
-    } | null;
-    if (
-      item?.type === "function_call_output" &&
-      typeof item.call_id === "string"
-    ) {
-      ids.add(item.call_id);
-      continue;
+  if (Array.isArray(input)) {
+    for (let index = input.length - 1; index >= 0; index--) {
+      const item = input[index] as {
+        type?: unknown;
+        role?: unknown;
+        call_id?: unknown;
+      } | null;
+      if (
+        item?.type === "function_call_output" &&
+        typeof item.call_id === "string"
+      ) {
+        ids.add(item.call_id);
+        continue;
+      }
+      if (item?.type === "message" || typeof item?.role === "string") break;
     }
-    if (item?.type === "message" || typeof item?.role === "string") break;
+    return ids;
+  }
+  const messages = record?.messages;
+  if (!Array.isArray(messages)) return ids;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index] as {
+      role?: unknown;
+      content?: unknown;
+    } | null;
+    if (!message || message.role === "system") continue;
+    if (message.role !== "user" || !Array.isArray(message.content)) break;
+    let found = false;
+    for (const block of message.content) {
+      const part = block as { type?: unknown; tool_use_id?: unknown } | null;
+      if (
+        part?.type === "tool_result" &&
+        typeof part.tool_use_id === "string"
+      ) {
+        ids.add(part.tool_use_id);
+        found = true;
+      }
+    }
+    if (!found) break;
   }
   return ids;
 }
@@ -1340,7 +1500,7 @@ const ITEM_ID_PREFIXES = {
   custom_tool_call_output: "ctco_",
 } as const;
 
-function declaredInputSchema(
+export function declaredInputSchema(
   tool: unknown,
 ): Record<string, unknown> | undefined {
   const record = asRecord(tool);
@@ -1473,6 +1633,8 @@ function isUserAuthored(family: AppaWireFamily, entry: unknown): boolean {
 
 /** The tool names every APPA wire's provider accepts in a request. */
 const PROVIDER_TOOL_NAME = /^[A-Za-z0-9_-]+$/;
+/** Call IDs minted by `issueNativeQuestionId` for HITL review cards. */
+const ISSUED_NATIVE_QUESTION_CALL_ID = /^(?:toolu|call|aq)_aq2_[A-Za-z0-9_-]+$/;
 
 type ToolCallSite = {
   id: string;

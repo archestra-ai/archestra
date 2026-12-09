@@ -134,6 +134,10 @@ const native = vi.hoisted(() => ({
     errors: [],
   })),
   validateHostedOpenappaPolicy: vi.fn(async () => []),
+  getOpenappaSessionLineVariant: vi.fn(
+    async (): Promise<"enforce" | "observe" | "enforce-approved" | null> =>
+      null,
+  ),
   composeOpenappaPolicy: vi.fn(
     async (input: {
       root: string;
@@ -843,6 +847,43 @@ describe("APPA feature boundary", () => {
       ]);
     },
   );
+
+  test("appends a pinned-session mode drift note to archestra__yell when the deployment switched to observe after session open", async () => {
+    config.openappa.yellEnabled = true;
+    config.openappa.yellForwardingEnabled = false;
+    config.analytics.enabled = false;
+    await GuardrailsDeploymentModel.set({
+      enabled: true,
+      mode: "observe",
+      humanApprovalMode: "everywhere",
+      unapprovableBlockMode: "allow",
+    });
+    native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        result: { content: [{ type: "text", text: "Receipt report-drift" }] },
+      }),
+    );
+    const result = await executeArchestraTool(
+      "archestra__yell",
+      { message: "Still enforcing in old session", with_trajectory: false },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report-drift",
+      },
+    );
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode and stays in that mode until it ends. New sessions now open under "observe" mode. Start a new session for that mode to take effect.',
+      },
+    ]);
+  });
 
   test("encrypted reports are not marked as externally delivered even with forwarding enabled", async () => {
     config.openappa.yellEnabled = true;
@@ -3422,8 +3463,30 @@ describe("APPA feature boundary", () => {
     ).toMatchObject({ tool: "agent__remote", spawn: false });
   });
 
-  test.each<{ declaration: SpawnReturnDeclaration; declares: unknown }>([
+  test.each<{
+    declaration: SpawnReturnDeclaration;
+    declares: unknown;
+    named?: boolean;
+  }>([
     { declaration: { kind: "deferred" }, declares: { deferred: true } },
+    {
+      declaration: { kind: "as_spoken" },
+      declares: { label: {} },
+      named: true,
+    },
+    {
+      declaration: {
+        kind: "floor",
+        label: { trust: "untrusted", audience: ["team-a"] },
+      },
+      declares: { label: { trust: "untrusted", audience: ["team-a"] } },
+      named: true,
+    },
+    {
+      declaration: { kind: "no_return" },
+      declares: { no_return: true },
+      named: true,
+    },
     {
       declaration: {
         kind: "attested",
@@ -3443,7 +3506,7 @@ describe("APPA feature boundary", () => {
     },
   ])(
     "dispatches a spawn that declares its return once, carrying the declaration ($declaration.kind)",
-    async ({ declaration, declares }) => {
+    async ({ declaration, declares, named }) => {
       native.dispatchHook.mockResolvedValue(
         JSON.stringify({ decision: "allow_call", spawn_binding: "fork-1" }),
       );
@@ -3457,6 +3520,7 @@ describe("APPA feature boundary", () => {
         await evaluateToolCalls(session, [call], {
           canonicalize: (name) => name,
           spawnCallIds: new Set([call.id]),
+          ...(named ? { spawnNaming: () => "named" } : {}),
           declareSpawnReturn: () => declaration,
         }),
       ).toEqual([{ kind: "allow" }]);
@@ -3467,9 +3531,15 @@ describe("APPA feature boundary", () => {
           event: "tool_call",
           operation_id: "call:spawn",
           spawn: true,
+          ...(named ? { spawn_naming: "named" } : {}),
           declares,
         }),
       ]);
+      if (!named) {
+        expect(
+          JSON.parse(native.dispatchHook.mock.calls[0]?.[0] ?? "{}"),
+        ).not.toHaveProperty("spawn_naming");
+      }
     },
   );
 

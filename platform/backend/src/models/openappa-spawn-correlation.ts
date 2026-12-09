@@ -1,6 +1,10 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
+  type InlineSpawnReturnFields,
+  InlineSpawnReturnFieldsSchema,
+} from "@/types/openappa-inline-spawn-return";
+import {
   type RuntimeLaunchOutcome,
   RuntimeLaunchOutcomeSchema,
 } from "@/types/openappa-runtime-launch";
@@ -9,6 +13,7 @@ const operations = schema.openappaOperationsTable;
 const sessions = schema.openappaSessionsTable;
 const unenforcedCalls = schema.openappaUnenforcedCallsTable;
 const RUNTIME_LAUNCH_PREFIX = "runtime-launch:";
+const INLINE_SPAWN_RETURN_PREFIX = "inline-spawn-return:";
 
 export type AllowedSpawnAlias = {
   spawnCallId: string;
@@ -87,7 +92,15 @@ class OpenAppaSpawnCorrelationModel {
     sessionId: string;
     toolCallIds: string[];
   }): Promise<
-    Map<string, { spawn: boolean; tool: string; defersReturn: boolean }>
+    Map<
+      string,
+      {
+        spawn: boolean;
+        tool: string;
+        defersReturn: boolean;
+        noReturn: boolean;
+      }
+    >
   > {
     if (params.toolCallIds.length === 0) return new Map();
     const rows = await db
@@ -96,6 +109,7 @@ class OpenAppaSpawnCorrelationModel {
         tool: sql<string>`COALESCE(${operations.input}->'semantic'->>'tool', ${operations.input}->'context'->>'tool', ${operations.input}->>'tool', '')`,
         spawn: sql<string>`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn', 'false')`,
         defersReturn: sql<string>`COALESCE(${operations.decision}->>'defers_return', 'false')`,
+        noReturn: sql<string>`COALESCE(${operations.decision}->>'no_return', ${operations.input}->'semantic'->'declares'->>'no_return', 'false')`,
       })
       .from(operations)
       .where(
@@ -120,6 +134,7 @@ class OpenAppaSpawnCorrelationModel {
           spawn: row.spawn === "true",
           tool: row.tool,
           defersReturn: row.defersReturn === "true",
+          noReturn: row.noReturn === "true",
         },
       ]),
     );
@@ -193,6 +208,134 @@ class OpenAppaSpawnCorrelationModel {
       }
     }
     return launches;
+  }
+
+  /**
+   * Records the exact inline `return_label`, `return_schema`, and `no_return`
+   * arguments stripped from released native spawn calls so provider-bound
+   * history can restore them verbatim on subsequent turns.
+   */
+  static async recordInlineSpawnReturns(params: {
+    organizationId: string;
+    callerId: string | undefined;
+    sessionId: string;
+    entries: ReadonlyArray<{
+      toolCallId: string;
+      fields: InlineSpawnReturnFields;
+    }>;
+  }): Promise<void> {
+    for (const entry of params.entries) {
+      const fields = definedInlineFields(entry.fields);
+      if (!fields) continue;
+      await db.execute(sql`
+        WITH target AS (
+          SELECT released.organization_id, released.session_id, released.caller_id, released.root
+          FROM ${operations} AS released
+          WHERE released.organization_id = ${params.organizationId}
+            AND released.session_id = ${params.sessionId}
+            AND released.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
+            AND released.operation_id = ${`call:${entry.toolCallId}`}
+            AND released.status = 'complete'
+            AND released.decision->>'decision' = 'allow_call'
+          UNION ALL
+          SELECT source.organization_id, source.session_id, source.caller_id, source.root
+          FROM ${sessions} AS source
+          WHERE source.organization_id = ${params.organizationId}
+            AND source.session_id = ${params.sessionId}
+            AND source.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
+            AND NOT EXISTS (
+              SELECT 1 FROM ${operations} AS existing
+              WHERE existing.organization_id = source.organization_id
+                AND existing.session_id = source.session_id
+                AND existing.caller_id IS NOT DISTINCT FROM source.caller_id
+                AND existing.operation_id = ${`call:${entry.toolCallId}`}
+            )
+          LIMIT 1
+        )
+        INSERT INTO ${operations} (organization_id, session_id, caller_id, root, operation_id, status, input, decision)
+        SELECT organization_id, session_id, caller_id, root,
+          ${`${INLINE_SPAWN_RETURN_PREFIX}${entry.toolCallId}`}, 'complete',
+          ${JSON.stringify({ event: "inline_spawn_return", tool_call_id: entry.toolCallId, fields })}::jsonb,
+          '{"decision":"ack"}'::jsonb
+        FROM target
+        ON CONFLICT DO NOTHING
+      `);
+    }
+  }
+
+  /**
+   * Loads the inline return-contract fields consumed from released spawn calls
+   * in this session, preferring the verbatim `inline-spawn-return:<id>` record
+   * and falling back to non-default `semantic.declares` on `call:<id>`.
+   */
+  static async inlineSpawnReturns(params: {
+    organizationId: string;
+    callerId: string | undefined;
+    sessionId: string;
+    toolCallIds: readonly string[];
+  }): Promise<Map<string, InlineSpawnReturnFields>> {
+    const uniqueIds = [...new Set(params.toolCallIds)];
+    if (uniqueIds.length === 0) return new Map();
+    const rows = await db
+      .select({
+        operationId: operations.operationId,
+        fields: sql<unknown>`${operations.input}->'fields'`,
+        declares: sql<unknown>`COALESCE(${operations.input}->'semantic'->'declares', ${operations.input}->'declares')`,
+        decision: sql<string | null>`${operations.decision}->>'decision'`,
+        spawn: sql<string>`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn', 'false')`,
+      })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.sessionId),
+          params.callerId
+            ? eq(operations.callerId, params.callerId)
+            : isNull(operations.callerId),
+          inArray(
+            operations.operationId,
+            uniqueIds.flatMap((id) => [
+              `${INLINE_SPAWN_RETURN_PREFIX}${id}`,
+              `call:${id}`,
+            ]),
+          ),
+          eq(operations.status, "complete"),
+        ),
+      );
+    const verbatim = new Map<string, InlineSpawnReturnFields>();
+    const fallback = new Map<string, InlineSpawnReturnFields>();
+    for (const row of rows) {
+      if (row.operationId.startsWith(INLINE_SPAWN_RETURN_PREFIX)) {
+        const raw =
+          typeof row.fields === "string" ? parseJson(row.fields) : row.fields;
+        const parsed = InlineSpawnReturnFieldsSchema.safeParse(raw);
+        const fields = parsed.success
+          ? definedInlineFields(parsed.data)
+          : undefined;
+        if (fields) {
+          verbatim.set(
+            row.operationId.slice(INLINE_SPAWN_RETURN_PREFIX.length),
+            fields,
+          );
+        }
+        continue;
+      }
+      if (
+        row.operationId.startsWith("call:") &&
+        row.decision === "allow_call" &&
+        row.spawn === "true"
+      ) {
+        const fields = inlineFieldsFromDeclares(row.declares);
+        if (fields) {
+          fallback.set(row.operationId.slice("call:".length), fields);
+        }
+      }
+    }
+    const result = new Map<string, InlineSpawnReturnFields>(fallback);
+    for (const [callId, fields] of verbatim) {
+      result.set(callId, fields);
+    }
+    return result;
   }
 
   /**
@@ -408,6 +551,72 @@ function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0
     ? value.trim()
     : undefined;
+}
+
+function definedInlineFields(
+  fields: InlineSpawnReturnFields,
+): InlineSpawnReturnFields | undefined {
+  const next: InlineSpawnReturnFields = {};
+  let hasAny = false;
+  if (
+    Object.hasOwn(fields, "return_label") &&
+    fields.return_label !== undefined
+  ) {
+    next.return_label = fields.return_label;
+    hasAny = true;
+  }
+  if (
+    Object.hasOwn(fields, "return_schema") &&
+    fields.return_schema !== undefined
+  ) {
+    next.return_schema = fields.return_schema;
+    hasAny = true;
+  }
+  if (Object.hasOwn(fields, "no_return") && fields.no_return !== undefined) {
+    next.no_return = fields.no_return;
+    hasAny = true;
+  }
+  return hasAny ? next : undefined;
+}
+
+function inlineFieldsFromDeclares(
+  rawDeclares: unknown,
+): InlineSpawnReturnFields | undefined {
+  const declares =
+    typeof rawDeclares === "string"
+      ? parseJson(rawDeclares)
+      : isRecord(rawDeclares)
+        ? rawDeclares
+        : undefined;
+  if (!declares) return undefined;
+  if (declares.no_return === true) {
+    return { no_return: true };
+  }
+  const labelRecord = isRecord(declares.label) ? declares.label : undefined;
+  const trust = stringField(labelRecord?.trust);
+  const audience = Array.isArray(labelRecord?.audience)
+    ? labelRecord.audience.filter(
+        (item): item is string =>
+          typeof item === "string" && item.trim().length > 0,
+      )
+    : undefined;
+  const nonEmptyLabel =
+    trust !== undefined || (audience !== undefined && audience.length > 0)
+      ? {
+          ...(trust !== undefined ? { trust } : {}),
+          ...(audience !== undefined && audience.length > 0
+            ? { audience }
+            : {}),
+        }
+      : undefined;
+  const returnSchema = isRecord(declares.return_schema)
+    ? declares.return_schema
+    : undefined;
+  if (!nonEmptyLabel && !returnSchema) return undefined;
+  return {
+    ...(nonEmptyLabel ? { return_label: nonEmptyLabel } : {}),
+    ...(returnSchema ? { return_schema: returnSchema } : {}),
+  };
 }
 
 export default OpenAppaSpawnCorrelationModel;

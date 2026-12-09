@@ -1057,7 +1057,11 @@ async function admitRuntimeProof(params: {
   }
   return {
     kind: "accepted",
-    call: release.defersReturn ? { ...verified, defersReturn: true } : verified,
+    call: {
+      ...verified,
+      ...(release.defersReturn ? { defersReturn: true as const } : {}),
+      ...(release.noReturn ? { noReturn: true as const } : {}),
+    },
   };
 }
 

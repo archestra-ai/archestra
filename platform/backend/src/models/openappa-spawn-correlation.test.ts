@@ -199,3 +199,150 @@ test("a compacted spawn still names the agent from its allowed arguments", async
     callerId,
   });
 });
+
+test("records verbatim inline spawn return fields on allowed spawns and falls back to non-default semantic.declares", async ({
+  makeOrganization,
+}) => {
+  const { id: organizationId } = await makeOrganization();
+  const callerId = "user:test";
+  const sessionId = `${callerId}|parent-inline`;
+  const root = openappaActor(sessionId);
+
+  const schemaWithClosedRoot = {
+    type: "object",
+    properties: {
+      verified_overcharge_usd: {
+        type: "integer",
+        minimum: 0,
+        maximum: 10000,
+      },
+    },
+    required: ["verified_overcharge_usd"],
+    additionalProperties: false,
+  };
+
+  await db.insert(schema.openappaOperationsTable).values([
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-verbatim",
+      root,
+      status: "complete",
+      input: {
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: {
+            label: { trust: null, audience: null },
+            return_schema: {
+              type: "object",
+              properties: {
+                verified_overcharge_usd: {
+                  type: "integer",
+                  minimum: 0,
+                  maximum: 10000,
+                },
+              },
+              required: ["verified_overcharge_usd"],
+            },
+          },
+        },
+      },
+      decision: { decision: "allow_call" },
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-fallback-floor",
+      root,
+      status: "complete",
+      input: {
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: { label: { trust: "suspicious", audience: null } },
+        },
+      },
+      decision: { decision: "allow_call" },
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-default-as-spoken",
+      root,
+      status: "complete",
+      input: {
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: { label: { trust: null, audience: null } },
+        },
+      },
+      decision: { decision: "allow_call" },
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-denied",
+      root,
+      status: "complete",
+      input: {
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: { no_return: true },
+        },
+      },
+      decision: { decision: "deny_call" },
+    },
+  ]);
+
+  await OpenAppaSpawnCorrelationModel.recordInlineSpawnReturns({
+    organizationId,
+    callerId,
+    sessionId,
+    entries: [
+      {
+        toolCallId: "spawn-verbatim",
+        fields: { return_schema: schemaWithClosedRoot },
+      },
+      {
+        toolCallId: "spawn-denied",
+        fields: { no_return: true },
+      },
+    ],
+  });
+
+  const restored = await OpenAppaSpawnCorrelationModel.inlineSpawnReturns({
+    organizationId,
+    callerId,
+    sessionId,
+    toolCallIds: [
+      "spawn-verbatim",
+      "spawn-fallback-floor",
+      "spawn-default-as-spoken",
+      "spawn-denied",
+    ],
+  });
+
+  expect(Object.fromEntries(restored)).toEqual({
+    "spawn-verbatim": { return_schema: schemaWithClosedRoot },
+    "spawn-fallback-floor": { return_label: { trust: "suspicious" } },
+  });
+
+  const wrongCaller = await OpenAppaSpawnCorrelationModel.inlineSpawnReturns({
+    organizationId,
+    callerId: "user:other",
+    sessionId,
+    toolCallIds: ["spawn-verbatim", "spawn-fallback-floor"],
+  });
+  expect(wrongCaller.size).toBe(0);
+});

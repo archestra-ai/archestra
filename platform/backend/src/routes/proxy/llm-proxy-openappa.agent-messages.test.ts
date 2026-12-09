@@ -2755,6 +2755,83 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       );
     });
 
+    test("stamps AgentSwarm prompt_template with a fan-out marker and binds parallel swarm members to distinct child trajectories", async () => {
+      providerCalls = [
+        {
+          id: "AgentSwarm:0",
+          name: "AgentSwarm",
+          args: {
+            description: "Audit modules",
+            prompt_template: "Inspect {{item}} module.",
+            items: ["auth", "billing"],
+            return_label: { trust: "untrusted" },
+          },
+        },
+      ];
+      const root = await send([{ role: "user", content: "Audit modules" }]);
+      expect(root.statusCode, root.body).toBe(200);
+      const [swarm] = released(root.body);
+      expect(swarm.id).toBe("AgentSwarm:0");
+      const swarmArgs = JSON.parse(swarm.function.arguments) as Record<
+        string,
+        unknown
+      >;
+      expect(swarmArgs.return_label).toBeUndefined();
+      const template = swarmArgs.prompt_template as string;
+      expect(template).toMatch(
+        new RegExp(
+          `^Inspect \\{\\{item\\}\\} module\\.\n\n\\[appa\\] delegated trajectory appa4-\\S+ — child of ${rootSession}\\.$`,
+        ),
+      );
+      expect(
+        h.events.some(
+          (event) =>
+            event.event === "tool_call" &&
+            event.tool === "AgentSwarm" &&
+            event.fan_out_spawn === true &&
+            event.fan_out_keyed === true &&
+            String(event.session_id).endsWith(`|${rootSession}`),
+        ),
+      ).toBe(true);
+
+      h.events.length = 0;
+      h.providerRequests.length = 0;
+      const seenChildSessions = new Set<string>();
+      for (const item of ["auth", "billing"]) {
+        providerCalls = [
+          { id: `Bash:${item}`, name: "Bash", args: { command: `ls ${item}` } },
+        ];
+        const renderedPrompt = template.replace("{{item}}", item);
+        const child = await send([
+          { role: "system", content: "You are now running as a subagent." },
+          { role: "user", content: `${gitContext}${renderedPrompt}` },
+        ]);
+        expect(child.statusCode, child.body).toBe(200);
+        const bashEvent = h.events.find(
+          (event) =>
+            event.event === "tool_call" &&
+            event.tool === "Bash" &&
+            event.operation_id === `call:Bash:${item}`,
+        );
+        expect(bashEvent).toBeDefined();
+        const childSession = String(bashEvent?.session_id);
+        expect(childSession).toMatch(
+          new RegExp(`\\|${rootSession}:AgentSwarm:0-[0-9a-f]{12}$`),
+        );
+        seenChildSessions.add(childSession);
+      }
+      expect(seenChildSessions.size).toBe(2);
+      expect(
+        h.events.filter(
+          (event) =>
+            event.event === "session_start" && event.fan_out_child === true,
+        ).length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(h.providerRequests)).not.toContain(
+        "delegated trajectory",
+      );
+    });
+
     test.each([
       [
         "Agent",
@@ -2768,7 +2845,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ],
       [
         "AgentSwarm",
-        { description: "d", prompt_template: "Check {{item}}", items: ["a"] },
+        { description: "d", prompt_template: "Check {{item}}" },
         "items",
       ],
     ] as const)(

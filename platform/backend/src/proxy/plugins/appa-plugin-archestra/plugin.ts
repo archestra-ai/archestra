@@ -5668,6 +5668,8 @@ function matchDeferredChildCompletion(params: {
   return uniqueChildren.size === 1 ? candidates[0] : undefined;
 }
 
+const rewrittenDeferredTaskResultNotices = new WeakMap<object, Set<string>>();
+
 function rewriteDeferredBodyCompletion(params: {
   requestBody: unknown;
   completion: AppaChildReturnCompletion;
@@ -5677,6 +5679,12 @@ function rewriteDeferredBodyCompletion(params: {
 }): void {
   const { requestBody, completion, expectedSpawn, aliasNames, notice } = params;
   if (!requestBody || typeof requestBody !== "object") return;
+  let rewrittenNotices = rewrittenDeferredTaskResultNotices.get(requestBody);
+  if (!rewrittenNotices) {
+    rewrittenNotices = new Set<string>();
+    rewrittenDeferredTaskResultNotices.set(requestBody, rewrittenNotices);
+  }
+  let seenDeferredTaskResultSlot = 0;
   const spawnTaskNames = collectCodexSpawnTaskNames(requestBody);
   const envelopeId = completion.envelopeId
     ? withoutTrajectoryStamp(completion.envelopeId)
@@ -5727,7 +5735,10 @@ function rewriteDeferredBodyCompletion(params: {
     }
     return true;
   };
-  const rewriteString = (text: string): string => {
+  const rewriteString = (
+    text: string,
+    enclosingCallId: string | undefined,
+  ): string => {
     let next = text;
     if (next.includes("<task-notification>")) {
       next = next.replace(
@@ -5787,12 +5798,68 @@ function rewriteDeferredBodyCompletion(params: {
         },
       );
     }
-    if (next.includes("<task_result>") && next.includes(DEFERRED_CHILD_REPLY)) {
-      next = next.replace(/<task_result>[\s\S]*?<\/task_result>/gu, (block) =>
-        block.includes(DEFERRED_CHILD_REPLY)
-          ? `<task_result>${notice}</task_result>`
-          : block,
-      );
+    if (next.includes("<task_result>")) {
+      if (completion.deferredTaskResultSlot !== undefined) {
+        const targetSlot = completion.deferredTaskResultSlot;
+        next = next.replace(
+          /<task_result>([\s\S]*?)<\/task_result>/gu,
+          (block, inside: string) => {
+            if (
+              inside.trim() !== DEFERRED_CHILD_REPLY &&
+              !rewrittenNotices.has(inside)
+            ) {
+              return block;
+            }
+            const currentSlot = seenDeferredTaskResultSlot++;
+            if (currentSlot !== targetSlot) return block;
+            rewrittenNotices.add(notice);
+            return `<task_result>${notice}</task_result>`;
+          },
+        );
+      } else if (next.includes("<task") && completion.childNativeId) {
+        const targetTaskId = completion.childNativeId;
+        next = next.replace(
+          /<task\b([^>]*)>([\s\S]*?)<\/task>/gu,
+          (taskBlock, rawAttrs: string) => {
+            const idMatch = /\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/u.exec(
+              rawAttrs,
+            );
+            const taskId = idMatch?.[1] ?? idMatch?.[2];
+            if (taskId !== targetTaskId) return taskBlock;
+            return taskBlock.replace(
+              /<task_result>([\s\S]*?)<\/task_result>/gu,
+              (resultBlock, inside: string) => {
+                if (
+                  inside.trim() !== DEFERRED_CHILD_REPLY &&
+                  !rewrittenNotices.has(inside)
+                ) {
+                  return resultBlock;
+                }
+                rewrittenNotices.add(notice);
+                return `<task_result>${notice}</task_result>`;
+              },
+            );
+          },
+        );
+      } else {
+        const targetCallId = expectedSpawn ?? envelopeId;
+        if (
+          targetCallId !== undefined &&
+          enclosingCallId === targetCallId &&
+          (next.includes(DEFERRED_CHILD_REPLY) || rewrittenNotices.has(notice))
+        ) {
+          next = next.replace(
+            /<task_result>([\s\S]*?)<\/task_result>/gu,
+            (block, inside: string) => {
+              if (inside.trim() !== DEFERRED_CHILD_REPLY && inside !== notice) {
+                return block;
+              }
+              rewrittenNotices.add(notice);
+              return `<task_result>${notice}</task_result>`;
+            },
+          );
+        }
+      }
     }
     if (
       completion.childNativeId &&
@@ -5827,19 +5894,37 @@ function rewriteDeferredBodyCompletion(params: {
     }
     return next;
   };
-  const visitContainer = (items: unknown, skipAssistant: boolean): void => {
+  const itemEnclosingCallId = (
+    item: Record<string, unknown>,
+    inherited: string | undefined,
+  ): string | undefined => {
+    for (const field of ["tool_use_id", "tool_call_id", "call_id", "id"]) {
+      const candidate = item[field];
+      if (typeof candidate === "string" && candidate.length > 0) {
+        return withoutTrajectoryStamp(candidate);
+      }
+    }
+    return inherited;
+  };
+  const visitContainer = (
+    items: unknown,
+    skipAssistant: boolean,
+    inheritedCallId?: string,
+  ): void => {
     if (!Array.isArray(items)) return;
     for (const item of items) {
       if (!isRecord(item)) continue;
       if (rewriteAgentMessage(item)) continue;
       if (skipAssistant && item.role === "assistant") continue;
       if (item.type === "message" && item.role === "assistant") continue;
+      if (item.role === "system" || item.role === "developer") continue;
+      const callId = itemEnclosingCallId(item, inheritedCallId);
       for (const key of ["content", "output", "text"] as const) {
         const val = item[key];
         if (typeof val === "string") {
-          item[key] = rewriteString(val);
+          item[key] = rewriteString(val, callId);
         } else if (Array.isArray(val)) {
-          visitContainer(val, false);
+          visitContainer(val, false, callId);
         }
       }
     }

@@ -70,7 +70,10 @@ use appa_eventlog::{
     postgres::{LeaseError, PostgresError},
 };
 use appa_runtime::{
-    api::{PublishedDeployment, RemedyAttempt, RemedyOutcome, RemedyRefusal, Runtime},
+    api::{
+        EmbeddedPeerError, PublishedDeployment, RemedyAttempt, RemedyOutcome, RemedyRefusal,
+        Runtime,
+    },
     hooks,
 };
 use appa_runtime_api::{
@@ -1395,16 +1398,10 @@ impl State {
                 let parent = required(&input.parent_id, "parent_id")?;
                 let parent_actor = parent_session_actor(pg, root, &input.organization_id, parent)?;
                 let prompt = PromptKey(session_actor(parent));
-                if let Ok(Some(bound_call_id)) =
-                    self.runtime.open_fan_out_call_id(&parent_actor, &prompt)
-                {
-                    let raw_id = bound_call_id
-                        .strip_prefix("call:")
-                        .unwrap_or(&bound_call_id)
-                        .to_owned();
-                    return Ok((SpawnRef::FanOut(prompt), Some(raw_id)));
-                }
-                Ok((SpawnRef::InFlight, None))
+                unmarked_fan_out_or_in_flight(
+                    prompt.clone(),
+                    self.runtime.open_fan_out_call_id(&parent_actor, &prompt),
+                )
             }
         }
     }
@@ -1946,6 +1943,62 @@ fn parent_session_actor(
         parent_session_id,
         grand_parent.as_deref(),
     ))
+}
+
+fn unmarked_fan_out_or_in_flight(
+    prompt: PromptKey,
+    lookup: Result<Option<String>, EmbeddedPeerError>,
+) -> napi::Result<(SpawnRef, Option<String>)> {
+    match lookup.map_err(deferred_returns::read_failure)? {
+        Some(bound_call_id) => {
+            let raw_id = bound_call_id
+                .strip_prefix("call:")
+                .unwrap_or(&bound_call_id)
+                .to_owned();
+            Ok((SpawnRef::FanOut(prompt), Some(raw_id)))
+        }
+        None => Ok((SpawnRef::InFlight, None)),
+    }
+}
+
+#[cfg(test)]
+mod fan_out_lookup_tests {
+    use super::*;
+
+    #[test]
+    fn unmarked_fan_out_lookup_propagates_errors_instead_of_falling_back_to_in_flight() {
+        let prompt = PromptKey("parent-actor".into());
+        assert_eq!(
+            unmarked_fan_out_or_in_flight(prompt.clone(), Ok(Some("call:wf-1".into()))).unwrap(),
+            (SpawnRef::FanOut(prompt.clone()), Some("wf-1".into())),
+        );
+        assert_eq!(
+            unmarked_fan_out_or_in_flight(prompt.clone(), Ok(None)).unwrap(),
+            (SpawnRef::InFlight, None),
+        );
+
+        let storage_err = unmarked_fan_out_or_in_flight(
+            prompt.clone(),
+            Err(EmbeddedPeerError::Storage("corrupt event payload".into())),
+        )
+        .unwrap_err();
+        assert_eq!(
+            serde_json::from_str::<Value>(&storage_err.reason).unwrap()["code"],
+            "storage",
+        );
+
+        let refused_err = unmarked_fan_out_or_in_flight(
+            prompt,
+            Err(EmbeddedPeerError::Refused(
+                "trajectory root mismatch".into(),
+            )),
+        )
+        .unwrap_err();
+        assert_eq!(
+            serde_json::from_str::<Value>(&refused_err.reason).unwrap()["code"],
+            "trajectory",
+        );
+    }
 }
 
 // SPDX-SnippetBegin

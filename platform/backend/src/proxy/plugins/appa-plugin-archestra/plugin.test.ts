@@ -17169,6 +17169,10 @@ describe("Claude Code deferred remedy discovery, subagent defaults, and compacte
     const settleFanOut = vi
       .spyOn(appaService, "settleFanOutCall")
       .mockResolvedValue({ settled: false, noReturn: false });
+    const noticeA =
+      '[appa] Deferred return A: call archestra__execute_remedy_plan with offer_id "ret-kilo-a-accept" or "ret-kilo-a-discard".';
+    const noticeB =
+      '[appa] Deferred return B: call archestra__execute_remedy_plan with offer_id "ret-kilo-b-accept" or "ret-kilo-b-discard".';
     const loadParentDeferred = vi
       .spyOn(appaService, "loadParentDeferredReturns")
       .mockImplementation(async ({ session }) =>
@@ -17183,15 +17187,34 @@ describe("Claude Code deferred remedy discovery, subagent defaults, and compacte
                 discard: "ret-test-discard",
               },
             ]
-          : [
-              {
-                spawnCallId: "call_codex_spawn",
-                childSessionId: `${session.session_id}:child-thread-1`,
-                notice,
-                accept: "ret-test-accept",
-                discard: "ret-test-discard",
-              },
-            ],
+          : session.session_id.includes("kilo-parallel")
+            ? [
+                {
+                  spawnCallId: "call_kilo_a",
+                  childSessionId: `${session.session_id}:ses_child_a`,
+                  childNativeId: "ses_child_a",
+                  notice: noticeA,
+                  accept: "ret-kilo-a-accept",
+                  discard: "ret-kilo-a-discard",
+                },
+                {
+                  spawnCallId: "call_kilo_b",
+                  childSessionId: `${session.session_id}:ses_child_b`,
+                  childNativeId: "ses_child_b",
+                  notice: noticeB,
+                  accept: "ret-kilo-b-accept",
+                  discard: "ret-kilo-b-discard",
+                },
+              ]
+            : [
+                {
+                  spawnCallId: "call_codex_spawn",
+                  childSessionId: `${session.session_id}:child-thread-1`,
+                  notice,
+                  accept: "ret-test-accept",
+                  discard: "ret-test-discard",
+                },
+              ],
       );
     const processResults = vi
       .spyOn(appaService, "processProxyResults")
@@ -17367,6 +17390,70 @@ describe("Claude Code deferred remedy discovery, subagent defaults, and compacte
         DEFERRED_CHILD_REPLY,
       );
       await codexPlugin.onCleanup(codexCtx);
+
+      // 3. Parallel OpenCode/Kilo background <task id="..."> <task_result> completions
+      // isolate each child's Accept/Discard offers instead of reusing the first child's notice.
+      const kiloPlugin = new AppaPluginArchestra([new AppaKiloAdapter()]);
+      const kiloCombinedCompletions = [
+        `<task id="ses_child_a" state="completed">\n<summary>Child A</summary>\n<task_result>\n${DEFERRED_CHILD_REPLY}\n</task_result>\n</task>`,
+        `<task id="ses_child_b" state="completed">\n<summary>Child B</summary>\n<task_result>\n${DEFERRED_CHILD_REPLY}\n</task_result>\n</task>`,
+      ].join("\n");
+      const kiloBody = {
+        messages: [
+          {
+            role: "user",
+            content: "Explain <task_result>example</task_result> and delegate.",
+          },
+          {
+            role: "user",
+            content: [{ type: "text", text: kiloCombinedCompletions }],
+          },
+        ],
+      };
+      const kiloChildReturns = underPolicyCallIds(
+        collectAndStripChildReturns(kiloBody, {
+          openCodeBackgroundReturns: true,
+        }),
+      );
+      const kiloCtx = requestContext({
+        sessionId: "user:user|kilo-parallel",
+        organizationId,
+      });
+      kiloCtx.interactionType = "openai:chatCompletions";
+      kiloCtx.requestBody = kiloBody;
+      kiloCtx.headers = {
+        "user-agent": "kilo/7.8.12",
+        "x-archestra-agent-id": "kilo",
+        "x-opencode-session": "kilo-parallel",
+      };
+      trustedOf(kiloCtx).request = {
+        tools: stubRequestTools(),
+        session: { sessionId: "kilo-parallel", provenance: "appa-header" },
+        customTools: new Set(),
+        declaredTools: [],
+        childReturns: kiloChildReturns,
+      };
+      const clonedKiloRequest = structuredClone(kiloBody);
+      await kiloPlugin.onSessionInit(kiloCtx);
+      await kiloPlugin.onToolResults({ ...kiloCtx, toolResults: [] });
+      await kiloPlugin.onBeforeModel({
+        ...kiloCtx,
+        request: clonedKiloRequest,
+      });
+      for (const candidate of [kiloBody, clonedKiloRequest]) {
+        const blocks =
+          (
+            candidate.messages[1]?.content as Array<{ text: string }>
+          )?.[0]?.text.split("\n") ?? [];
+        expect(blocks).toEqual([
+          `<task_result>${noticeA}</task_result>`,
+          `<task_result>${noticeB}</task_result>`,
+        ]);
+        expect(candidate.messages[0]?.content).toBe(
+          "Explain <task_result>example</task_result> and delegate.",
+        );
+      }
+      await kiloPlugin.onCleanup(kiloCtx);
     } finally {
       processResults.mockRestore();
       loadParentDeferred.mockRestore();

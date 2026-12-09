@@ -293,7 +293,7 @@ async fn parent_deferred_returns(
 pub(crate) fn read_failure(read: EmbeddedPeerError) -> napi::Error {
     match read {
         EmbeddedPeerError::Storage(detail) => {
-            storage(format!("OpenAPPA deferred return read failed: {detail}"))
+            storage(format!("OpenAPPA runtime read failed: {detail}"))
         }
         EmbeddedPeerError::Refused(detail) => {
             failure(Failure::Refused(RefusalClass::Trajectory), detail)

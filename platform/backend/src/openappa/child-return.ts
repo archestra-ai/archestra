@@ -26,6 +26,12 @@ export type AppaChildReturnCompletion = {
    * These are constraints on replay, never proof that a return crossed.
    */
   replayIdentity?: { childId: string; turn: number };
+  /**
+   * 0-based ordinal among canonicalized deferred `<task_result>` blocks in this
+   * request body, scoping per-child deferred rewrites after `<task id>` framing
+   * is stripped.
+   */
+  deferredTaskResultSlot?: number;
 };
 
 export type CollectedChildReturns = {
@@ -104,6 +110,9 @@ export function collectAndStripChildReturns(
     completions: [],
     transcriptCommandTasks: [],
   };
+  let nextDeferredTaskResultSlot = 0;
+  const claimDeferredTaskResultSlot = (): number =>
+    nextDeferredTaskResultSlot++;
   const nativeResultCallIds = collectNativeResultCallIds(
     body,
     options.grokSubagentReturns
@@ -288,7 +297,12 @@ export function collectAndStripChildReturns(
         context.nativeResultSite &&
         isCompleteTaskResultFraming(value)
       ) {
-        rewritten = replaceTaskResults(value, context, collected);
+        rewritten = replaceTaskResults(
+          value,
+          context,
+          collected,
+          claimDeferredTaskResultSlot,
+        );
       } else if (context.nativeResultSite && isKimiCodeAgentResult(value)) {
         rewritten = replaceKimiCodeAgentResult(value, context, collected);
       } else if (context.nativeResultSite) {
@@ -427,6 +441,7 @@ type WalkContext = {
   topLevel?: boolean;
   copilotReadAgentId?: string;
   replayIdentity?: AppaChildReturnCompletion["replayIdentity"];
+  deferredTaskResultSlot?: number;
 };
 
 type ParsedMarkerValue = {
@@ -634,6 +649,7 @@ function replaceTaskResults(
   value: string,
   context: WalkContext,
   collected: CollectedChildReturns,
+  claimDeferredTaskResultSlot: () => number,
 ): string {
   const open = "<task_result>";
   const close = "</task_result>";
@@ -663,7 +679,15 @@ function replaceTaskResults(
           .replace(/\r?\n$/, "")
       : value.slice(start + open.length, end);
     const parsed = stripMarker(result, taskContext);
-    recordCompletion(parsed, taskContext, collected);
+    const slotContext: WalkContext =
+      !taskContext.assistantOrigin &&
+      parsed.value.trim() === DEFERRED_CHILD_REPLY
+        ? {
+            ...taskContext,
+            deferredTaskResultSlot: claimDeferredTaskResultSlot(),
+          }
+        : taskContext;
+    recordCompletion(parsed, slotContext, collected);
     canonical.push(`${open}${parsed.value}${close}`);
     cursor = end + close.length;
   }
@@ -916,6 +940,9 @@ function recordCompletion(
     assistantOrigin: context.assistantOrigin,
     ...(context.replayIdentity
       ? { replayIdentity: context.replayIdentity }
+      : {}),
+    ...(context.deferredTaskResultSlot !== undefined
+      ? { deferredTaskResultSlot: context.deferredTaskResultSlot }
       : {}),
   });
 }

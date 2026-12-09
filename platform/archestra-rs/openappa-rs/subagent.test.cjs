@@ -824,3 +824,33 @@ test('block-declared no_return overrides default deferred declarations for both 
   assert.equal(swarmResult.output_source, 'runtime', JSON.stringify(swarmResult));
   assert.match(swarmResult.approved_output, /no_return declared; output discarded/);
 });
+
+test('an unmarked child does not fall back to a single in-flight spawn when open fan-out lookup fails', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const wf = family();
+  const wfAllowed = await wf.hook(
+    wf.parent,
+    wf.spawnCall('wf-open', {
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(wfAllowed.decision, 'allow_call', JSON.stringify(wfAllowed));
+
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(
+      `UPDATE openappa_events SET payload = 'corrupt-json'::bytea
+       WHERE root = (SELECT root FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2)`,
+      [wf.organization, wf.parent.session_id],
+    );
+    await assert.rejects(
+      wf.hook(wf.child, { event: 'session_start' }),
+      { code: 'storage' },
+    );
+  } finally {
+    await client.end();
+  }
+});

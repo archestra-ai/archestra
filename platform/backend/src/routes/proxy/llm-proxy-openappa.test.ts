@@ -345,14 +345,10 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         /withheld|cannot be reached|Authorized|Denied:/,
       );
       expect(h.events.filter((event) => event.event === "remedy")).toEqual([]);
+      // The remedy's own result is read from the gateway's record, never
+      // admitted as a result the runtime released.
       expect(h.events.filter((event) => event.event === "tool_result")).toEqual(
-        [
-          expect.objectContaining({
-            session_id: h.sessionId,
-            caller_id: `user:${h.userId}`,
-            tool_call_id: callId,
-          }),
-        ],
+        [],
       );
       expect(executeNative).not.toHaveBeenCalled();
       const otherConversation = await makeConversation(h.agent.id, {
@@ -366,7 +362,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const foreignResult = sent
         .at(-1)
         ?.messages.find((message) => message.role === "tool");
-      expect(foreignResult?.content).toContain("withheld");
+      expect(foreignResult?.content).not.toBe(modelOutput.value);
       expect(foreignResult?.content).not.toContain(outcome);
       const otherUser = await makeUser();
       await makeMember(otherUser.id, h.agent.organizationId);

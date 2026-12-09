@@ -573,51 +573,6 @@ class OpenAppaSessionModel {
   }
 
   /**
-   * Completed results already governed in this exact trajectory. A client may
-   * omit their bytes from old history without creating a new return crossing.
-   * Read IDs only: checking an omission must not reload the pruned output.
-   */
-  static async completedToolResultIds(params: {
-    organizationId: string;
-    sessionId: string;
-    callerId?: string;
-    parentId?: string;
-    toolCallIds: readonly string[];
-  }): Promise<Set<string>> {
-    if (params.toolCallIds.length === 0) return new Set();
-    const results = schema.openappaProcessedResultsTable;
-    const rows = await db
-      .select({ toolCallId: results.toolCallId })
-      .from(results)
-      .innerJoin(
-        table,
-        and(
-          eq(table.organizationId, results.organizationId),
-          eq(table.sessionId, results.sessionId),
-          eq(table.root, results.root),
-        ),
-      )
-      .where(
-        and(
-          eq(results.organizationId, params.organizationId),
-          eq(results.sessionId, params.sessionId),
-          params.callerId
-            ? and(
-                eq(results.callerId, params.callerId),
-                eq(table.callerId, params.callerId),
-              )
-            : and(isNull(results.callerId), isNull(table.callerId)),
-          params.parentId
-            ? eq(table.parentId, params.parentId)
-            : isNull(table.parentId),
-          inArray(results.toolCallId, [...params.toolCallIds]),
-          eq(results.status, "complete"),
-        ),
-      );
-    return new Set(rows.map((row) => row.toolCallId));
-  }
-
-  /**
    * The journaled output of a tool result the runtime already recorded.
    * A client echo is delivered only when it matches this text.
    */

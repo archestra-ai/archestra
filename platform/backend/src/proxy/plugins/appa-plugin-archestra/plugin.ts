@@ -3924,36 +3924,12 @@ async function approveChildReturnCarriers(params: {
   const failedSpawns = new Set<string>();
   const rejectedSpawns = new Set<string>();
   const settledSpawns = new Set<string>();
-  const omissionCandidates =
-    adapter?.id === "grok-build"
-      ? nativeResults.filter(
-          (result) => result.content === GROK_OMITTED_TOOL_RESULT,
-        )
-      : [];
-  if (omissionCandidates.length > 0) {
-    const completed = await OpenAppaSessionModel.completedToolResultIds({
-      organizationId: params.binding.session.organization_id,
-      sessionId: params.binding.session.session_id,
-      callerId: params.binding.session.caller_id,
-      parentId: params.binding.session.parent_id,
-      toolCallIds: omissionCandidates.map((result) =>
-        withoutTrajectoryStamp(result.id),
-      ),
-    });
-    for (const result of omissionCandidates) {
-      if (completed.has(withoutTrajectoryStamp(result.id))) {
-        omitted.add(result.id);
-      }
-    }
-    // The fixed placeholder carries no child bytes. Keep it omitted rather
-    // than restoring the old output or submitting a new return to the runtime.
-    // Unknown/pending calls remain in completionResults and fail closed.
-    if (omitted.size > 0)
-      logger.info(
-        { count: omitted.size },
-        "Grok replayed omitted child results with completed receipts",
-      );
-  }
+  // Grok replaces a result too old to keep with a fixed placeholder. It
+  // carries no child bytes, so it stays omitted rather than restoring the old
+  // output or submitting a new return to the runtime.
+  if (adapter?.id === "grok-build")
+    for (const result of nativeResults)
+      if (result.content === GROK_OMITTED_TOOL_RESULT) omitted.add(result.id);
   const completionResults = nativeResults.filter(
     (result) => !omitted.has(result.id),
   );

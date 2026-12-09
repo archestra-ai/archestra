@@ -1664,7 +1664,6 @@ for (const [background, chat] of [
             subagent_id: randomUUID(),
             output: record.value,
           }),
-          "[Tool result omitted — too old]",
           "[Tool result omitted — too old] extra bytes",
         ]) {
           planned = [message("Must not see invalid return")];

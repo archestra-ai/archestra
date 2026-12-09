@@ -37,8 +37,8 @@ import {
   reportAppDiagnostic,
 } from "@/lib/chat/app-diagnostics-store";
 import {
-  type ConnectableAuthState,
   resolveMcpAppToolCallAuthState,
+  type ToolAuthState,
 } from "@/lib/chat/mcp-error-ui";
 import { getMcpSandboxBaseUrl } from "@/lib/config/config";
 import { useFeature } from "@/lib/config/config.query";
@@ -232,6 +232,36 @@ export const McpAppRuntime = function McpAppRuntime({
   const [toolCallAuthError, setToolCallAuthError] =
     useState<McpAppToolCallAuthError | null>(null);
   const dismissToolCallAuthErrorRef = useRef<() => void>(() => {});
+  // Set once the app has been refused for credentials: the notice (and the
+  // dialogs it opens) stay mounted from then on, so the app's own button for
+  // the refusal can open the same dialog after the notice is dismissed.
+  const [hasToolCallAuthRefusal, setHasToolCallAuthRefusal] = useState(false);
+  const openAuthInPlaceRef = useRef<
+    ((target: McpAppToolCallAuthError) => boolean) | null
+  >(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusAppOnNoticeCloseRef = useRef(false);
+  const focusAppAfterReloadRef = useRef(false);
+
+  // Closing the notice removes the button that had focus, or the one its
+  // dialog returns focus to. Rather than leave focus on the page, hand it to
+  // the app, where the user carries on. This runs after the dialog's own focus
+  // return, and only when focus has nowhere else to be.
+  useEffect(() => {
+    if (toolCallAuthError || !focusAppOnNoticeCloseRef.current) return;
+    focusAppOnNoticeCloseRef.current = false;
+    const timer = setTimeout(() => focusAppIfFocusIsLost(rootRef.current), 0);
+    return () => clearTimeout(timer);
+  }, [toolCallAuthError]);
+
+  // The same, after new credentials are saved: the app reloads to use them,
+  // and gets focus once the reloaded app shows.
+  useEffect(() => {
+    if (activeReload || !focusAppAfterReloadRef.current) return;
+    focusAppAfterReloadRef.current = false;
+    const timer = setTimeout(() => focusAppIfFocusIsLost(rootRef.current), 0);
+    return () => clearTimeout(timer);
+  }, [activeReload]);
 
   // Stable identity for the bridge-creation effect — re-run when the endpoint or
   // resource changes, never on unrelated re-renders. The effect derives its
@@ -461,7 +491,14 @@ export const McpAppRuntime = function McpAppRuntime({
       return { mode: displayModeRef.current };
     };
 
+    // Links in the credential refusals this app received, so the app's own
+    // "re-authenticate" button can open the dialog in place, as the notice
+    // does. Only these links: an app cannot open other dialogs this way.
+    const authRefusalsByUrl = new Map<string, McpAppToolCallAuthError>();
+
     appBridge.onopenlink = async ({ url }) => {
+      const refusal = authRefusalsByUrl.get(normalizeAuthLink(url));
+      if (refusal && openAuthInPlaceRef.current?.(refusal)) return {};
       const safeUrl = normalizeMcpAppExternalUrl(url);
       if (safeUrl) window.open(safeUrl, "_blank", "noopener,noreferrer");
       return {};
@@ -510,11 +547,12 @@ export const McpAppRuntime = function McpAppRuntime({
       return json.result;
     };
 
-    // Proxy a tools/call and sniff the result for the gateway's auth-required /
-    // auth-expired refusal (structured `archestraError`, prose fallback). The
-    // result still flows to the app unchanged; the host additionally raises a
-    // connect banner OUTSIDE the iframe — the app may only print the error
-    // text, and the sandbox blocks popups so an in-app link couldn't open.
+    // Proxy a tools/call and sniff the result for the gateway's credential
+    // refusal (structured `archestraError`, prose fallback). The result still
+    // flows to the app unchanged; the host additionally raises a notice
+    // OUTSIDE the iframe, since the app may only print the error text. When
+    // the app opens the refusal's link itself, the host opens the same dialog
+    // in place (see `onopenlink`). A refusal the user cannot fix has no link.
     // A fresh render (endpoint/resource/reload change) starts with no banner.
     let nextToolCallGeneration = 0;
     const latestAuthoritativeGenerationByTool = new Map<string, number>();
@@ -540,6 +578,14 @@ export const McpAppRuntime = function McpAppRuntime({
 
       const authState = resolveMcpAppToolCallAuthState(result);
       if (authState) {
+        const authLink = authLinkOf(authState);
+        if (authLink) {
+          authRefusalsByUrl.set(normalizeAuthLink(authLink), {
+            toolName: params.name,
+            authState,
+          });
+        }
+        setHasToolCallAuthRefusal(true);
         const latestGeneration =
           latestAuthoritativeGenerationByTool.get(params.name) ?? 0;
         if (generation < latestGeneration) return result;
@@ -909,12 +955,29 @@ export const McpAppRuntime = function McpAppRuntime({
   }, [appResource, sandboxResult.baseUrl]);
 
   return (
-    <div>
-      {toolCallAuthError && (
+    // The credential notice is laid out by the app's width (a container), not
+    // the window's.
+    <div ref={rootRef} className="@container">
+      {hasToolCallAuthRefusal && (
         <McpAppAuthBanner
-          toolName={toolCallAuthError.toolName}
-          authState={toolCallAuthError.authState}
-          onDismiss={() => dismissToolCallAuthErrorRef.current()}
+          notice={toolCallAuthError}
+          onDismiss={() => {
+            if (toolCallAuthError) focusAppOnNoticeCloseRef.current = true;
+            dismissToolCallAuthErrorRef.current();
+          }}
+          // New credentials are saved: reload the app, as its Reload button
+          // does, so it starts again with them instead of showing the error
+          // it got. The notice closes with it.
+          onCredentialsSaved={() => {
+            dismissToolCallAuthErrorRef.current();
+            if (onReload) {
+              focusAppAfterReloadRef.current = true;
+              onReload();
+            } else if (toolCallAuthError) {
+              focusAppOnNoticeCloseRef.current = true;
+            }
+          }}
+          openInPlaceRef={openAuthInPlaceRef}
         />
       )}
       {loadError && (
@@ -998,24 +1061,26 @@ export const McpAppRuntime = function McpAppRuntime({
 /** An auth refusal from a proxied tools/call, plus the tool that hit it. */
 type McpAppToolCallAuthError = {
   toolName: string;
-  authState: ConnectableAuthState;
+  authState: ToolAuthState;
 };
 
 type ActiveMcpAppToolCallAuthError = McpAppToolCallAuthError & {
   generation: number;
 };
 
-/** Same auth refusal (tool + kind + action URL): the banner needn't update. */
+/**
+ * Same auth refusal (tool + kind + connection + action URL): the banner
+ * needn't update.
+ */
 function isSameToolCallAuthError(
   a: McpAppToolCallAuthError,
   b: McpAppToolCallAuthError,
 ): boolean {
-  const urlOf = (state: ConnectableAuthState) =>
-    state.kind === "auth-expired" ? state.reauthUrl : state.actionUrl;
   return (
     a.toolName === b.toolName &&
     a.authState.kind === b.authState.kind &&
-    urlOf(a.authState) === urlOf(b.authState)
+    a.authState.catalogName === b.authState.catalogName &&
+    authLinkOf(a.authState) === authLinkOf(b.authState)
   );
 }
 
@@ -1920,4 +1985,39 @@ function buildMcpUiStyleVariables(): McpUiStyles {
   _cachedClassName = currentClassName;
   _cachedStyles = result;
   return result;
+}
+
+/**
+ * The registry link a credential refusal carries for its fix. None when the
+ * user cannot fix it themselves.
+ */
+function authLinkOf(state: ToolAuthState): string | null {
+  switch (state.kind) {
+    case "auth-expired":
+      return state.reauthUrl;
+    case "auth-required":
+      return state.actionUrl;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Moves focus into the app (its last frame) when nothing on the page has it,
+ * such as after the control that had it was removed.
+ */
+function focusAppIfFocusIsLost(root: HTMLElement | null): void {
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  const frames = root?.querySelectorAll("iframe");
+  frames?.[frames.length - 1]?.focus({ preventScroll: true });
+}
+
+/** Compares links as URLs, so formatting differences do not matter. */
+function normalizeAuthLink(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
 }

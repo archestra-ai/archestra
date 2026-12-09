@@ -57,6 +57,7 @@ import type { CommonToolCall } from "@/types";
 import { ApiError, appOwner } from "@/types";
 import { APP_LAUNCH_TOOL_NAME, type App } from "@/types/app";
 import type { McpServerCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import { withAppFacingAuthErrorText } from "./mcp-app-auth-error.utils";
 import { RESOURCE_NOT_FOUND_ERROR_CODE } from "./mcp-gateway/protocol";
 import {
   deriveAuthMethod,
@@ -216,14 +217,14 @@ export async function createAppServer(
         tokenAuth,
         { abortSignal: extra.signal },
       );
-      return {
+      return withAppFacingAuthErrorText({
         content: Array.isArray(result.content)
           ? result.content
           : [{ type: "text", text: JSON.stringify(result.content) }],
         isError: result.isError,
         _meta: result._meta,
         structuredContent: result.structuredContent,
-      };
+      });
     },
   );
 

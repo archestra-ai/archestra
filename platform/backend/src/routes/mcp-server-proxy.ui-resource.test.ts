@@ -287,6 +287,7 @@ describe("external UI server served as an MCP App (POST /api/mcp/server/:id)", (
     expect(res.json().result.content[0].text).toBe("12:00");
     expect(callSpy).toHaveBeenCalledWith({
       mcpServerId: server.id,
+      caller: { userId: user.id, organizationId: org.id },
       name: "show_clock",
       arguments: {},
     });

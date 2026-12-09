@@ -64,18 +64,6 @@ export function withoutTrajectoryStamp(id: string): string {
 }
 
 /**
- * Returns the unique session IDs the supplied stamps name, ordered from oldest
- * to most recent call.
- */
-export function stampedSessions(stamps: readonly TrajectoryStamp[]): string[] {
-  const sessions = new Set<string>();
-  // Walk back from the newest history item to keep each session's last use.
-  for (let index = stamps.length - 1; index >= 0; index--)
-    sessions.add(stamps[index].sessionId);
-  return [...sessions].reverse();
-}
-
-/**
  * Puts the provider's call id back for every trajectory stamp standing in free
  * text. Clients copy stamped ids into messages: Claude Code names a background
  * agent's spawn call in its `<\task-notification>`. Like id restoration, this

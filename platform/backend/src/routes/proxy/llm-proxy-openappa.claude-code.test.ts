@@ -2455,7 +2455,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
   });
 
-  test("a history stamped for another member, or with a forged stamp, is refused before the provider", async ({
+  test("a history stamped for another member, or with a forged stamp, opens the replaying session's own root", async ({
     makeLlmProviderApiKey,
     makeMember,
     makeSecret,
@@ -2541,13 +2541,19 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         payload: h.payload(false, historyWith(id)) as Record<string, unknown>,
       });
 
-      // A stamp names a session in the caller's own scope; one the caller
-      // never started is a source the request cannot continue.
-      expect(response.statusCode, response.body).toBe(400);
+      // A stamp is a lookup hint in the caller's own scope; one naming a
+      // session the caller never started is ignored.
+      expect(response.statusCode, response.body).toBe(200);
+      expect(h.events).toContainEqual(
+        expect.objectContaining({ session_id: `user:${caller}|${replaying}` }),
+      );
       expect(h.events).not.toContainEqual(
         expect.objectContaining({ fork_of: expect.anything() }),
       );
-      expect(h.providerRequests).toEqual([]);
+      // Known or not, a stamp never reaches the provider.
+      const sent = JSON.stringify(h.providerRequests);
+      expect(sent).toContain("toolu_test_weather");
+      expect(sent).not.toMatch(/appat[12]/);
     }
   });
 

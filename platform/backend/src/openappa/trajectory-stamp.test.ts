@@ -2,18 +2,12 @@ import { describe, expect, test } from "vitest";
 import {
   parseTrajectoryStamp,
   restoreTrajectoryStampText,
-  stampedSessions,
   stampToolCallId,
 } from "./trajectory-stamp";
 import { restoreTrajectoryStamps } from "./wire";
 
 const stamp = (sessionId: string, callId: string) =>
   stampToolCallId({ sessionId, callId });
-const parsed = (id: string) => {
-  const value = parseTrajectoryStamp(id);
-  if (!value) throw new Error(`not a stamp: ${id}`);
-  return value;
-};
 
 describe("trajectory stamps", () => {
   test("a stamp carries the provider's call id and its session, in an id every provider accepts", () => {
@@ -24,9 +18,6 @@ describe("trajectory stamps", () => {
       sessionId: "0d3990dc-ace0-4952-8ac5-2d5281e7261b",
       callId: "toolu_01AbC",
     });
-    expect(stampedSessions([parsed(id)])).toEqual([
-      "0d3990dc-ace0-4952-8ac5-2d5281e7261b",
-    ]);
   });
 
   test("provider ids are not stamps", () => {
@@ -47,18 +38,6 @@ describe("trajectory stamps", () => {
       "spawned by call_1.",
     );
     expect(parseTrajectoryStamp(`appat1${payload}`)).toBeUndefined();
-  });
-
-  test("names each session once, the one with the latest calls last", () => {
-    const stamps = [
-      parsed(stamp("parent", "call_1")),
-      parsed(stamp("fork", "call_2")),
-      parsed(stamp("parent", "call_3")),
-      parsed(stamp("fork", "call_4")),
-      parsed(stamp("fork", "call_4")),
-    ];
-
-    expect(stampedSessions(stamps)).toEqual(["parent", "fork"]);
   });
 
   test("restores the provider's ids on every wire and reports the stamps", () => {

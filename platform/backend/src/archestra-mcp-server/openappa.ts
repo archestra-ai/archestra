@@ -19,6 +19,7 @@ import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaDeploymentModel from "@/models/openappa-deployment";
 import OpenappaExternalConsultModel from "@/models/openappa-external-consult";
 import OpenAppaSessionModel from "@/models/openappa-session";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -33,6 +34,7 @@ import {
   parseCurrentTrajectory,
 } from "@/openappa/current-trajectory";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   type ClosedHitlReviewOutcome,
   clearHitlReview,
   closureFromReviewOutcome,
@@ -1347,6 +1349,7 @@ const registry = defineArchestraTools([
       let ruling: "approve" | "deny" | undefined;
       let reviewOutcome: ClosedHitlReviewOutcome | undefined;
       let precheckRefusal: string | undefined;
+      let backgroundChild = false;
       if (review) {
         // Check that the reviewed call can run before prompting the user.
         // A refusal is recorded as this remedy's result.
@@ -1372,6 +1375,12 @@ const registry = defineArchestraTools([
             // A none entry from before closures were stored has no reason.
             // That is not a denial, and it must not open another question.
             reviewOutcome = reviewOutcomeFromClosure(cached.closure);
+          } else if (
+            await OpenAppaSpawnCorrelationModel.isBackgroundChild(reviewSession)
+          ) {
+            // Nobody can answer a review shown to a background subagent.
+            backgroundChild = true;
+            reviewOutcome = "review_unavailable";
           } else if (context.mrtr || context.elicitation) {
             const toolDescription = await reviewedToolDescription({
               review,
@@ -1518,7 +1527,11 @@ const registry = defineArchestraTools([
                 offerId: remedy.offer_id,
                 outcome: reviewOutcome,
               });
-            return unansweredReviewResult(remedy.offer_id, reviewOutcome);
+            return unansweredReviewResult(
+              remedy.offer_id,
+              reviewOutcome,
+              backgroundChild,
+            );
           }
         } else {
           if (callId)
@@ -1528,7 +1541,11 @@ const registry = defineArchestraTools([
               offerId: remedy.offer_id,
               outcome: reviewOutcome,
             });
-          return unansweredReviewResult(remedy.offer_id, reviewOutcome);
+          return unansweredReviewResult(
+            remedy.offer_id,
+            reviewOutcome,
+            backgroundChild,
+          );
         }
       }
 
@@ -1994,7 +2011,16 @@ async function claimStagedRuling(params: {
 function unansweredReviewResult(
   offerId: string,
   outcome: ClosedHitlReviewOutcome,
+  backgroundChild = false,
 ): CallToolResult {
+  if (backgroundChild) {
+    return result({
+      ok: false,
+      outcome,
+      offer_id: offerId,
+      instruction: BACKGROUND_CHILD_REVIEW_MESSAGE,
+    });
+  }
   const reason = {
     review_declined:
       "The client declined the review form. That is not a human denial.",

@@ -360,11 +360,18 @@ type AppaPluginBinding = {
     aliasNames: readonly string[];
     notice: string;
   }>;
-  /** Deferred fan-out task-notification rewrites recorded during tool-result inspection. */
-  deferredFanOutRewrites: Array<{
-    expectedSpawn: string;
-    notices: readonly string[];
-  }>;
+  /** Fan-out task-notification rewrites recorded during tool-result inspection and re-applied on provider requests. */
+  deferredFanOutRewrites: Array<
+    | {
+        kind: "discard";
+        expectedSpawn: string;
+      }
+    | {
+        kind: "deferred";
+        expectedSpawn: string;
+        notices: readonly string[];
+      }
+  >;
   /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
   preflightRunToolArgs?: AppaPreflightRunToolArgs;
 };
@@ -1284,11 +1291,15 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           });
       }
       for (const rewrite of binding.deferredFanOutRewrites) {
-        deliverTaskNotificationDeferrals(
-          context.request,
-          rewrite.expectedSpawn,
-          rewrite.notices,
-        );
+        if (rewrite.kind === "discard") {
+          discardTaskNotificationResult(context.request, rewrite.expectedSpawn);
+        } else {
+          deliverTaskNotificationDeferrals(
+            context.request,
+            rewrite.expectedSpawn,
+            rewrite.notices,
+          );
+        }
       }
       for (const rewrite of binding.deferredBodyRewrites) {
         rewriteDeferredBodyCompletion({
@@ -4828,6 +4839,10 @@ async function approveChildReturnCarriers(params: {
             params.binding.requestBody,
             expectedSpawn,
           );
+          params.binding.deferredFanOutRewrites.push({
+            kind: "discard",
+            expectedSpawn,
+          });
         } else {
           const deferredFanOut = (await getParentDeferred()).filter(
             (record) =>
@@ -4842,6 +4857,7 @@ async function approveChildReturnCarriers(params: {
               notices,
             );
             params.binding.deferredFanOutRewrites.push({
+              kind: "deferred",
               expectedSpawn,
               notices,
             });
@@ -5362,14 +5378,11 @@ function deliverTaskNotificationDeferrals(
   notices: readonly string[],
 ): void {
   const joined = notices.join("\n\n");
-  rewriteTaskNotificationBlock(requestBody, expectedSpawn, (currentResult) => {
-    const trimmed = currentResult.trim();
-    if (trimmed === "" || trimmed === DEFERRED_CHILD_REPLY) {
-      return `<result>${joined}</result>`;
-    }
-    if (trimmed.includes(joined)) return `<result>${currentResult}</result>`;
-    return `<result>${currentResult}\n\n${joined}</result>`;
-  });
+  rewriteTaskNotificationBlock(
+    requestBody,
+    expectedSpawn,
+    () => `<result>${joined}</result>`,
+  );
 }
 
 function rewriteTaskNotificationBlock(

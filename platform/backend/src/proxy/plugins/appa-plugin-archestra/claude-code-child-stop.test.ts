@@ -1828,15 +1828,21 @@ context_control = true
         },
       ],
     });
+    const notifyProviderRequest = structuredClone(notifyTurn.requestBody);
     await plugin.onSessionInit(notifyTurn);
     await plugin.onToolResults({ ...notifyTurn, toolResults: [] });
     await plugin.onBeforeModel({
       ...notifyTurn,
-      request: notifyTurn.requestBody,
+      request: notifyProviderRequest,
     });
-    const notifyJson = JSON.stringify(notifyTurn.requestBody);
-    expect(notifyJson).not.toContain('\\"rows\\":3');
-    expect(notifyJson).not.toContain('\\"skip\\"');
+    for (const candidate of [notifyTurn.requestBody, notifyProviderRequest]) {
+      const candidateJson = JSON.stringify(candidate);
+      expect(candidateJson).not.toContain('\\"rows\\":3');
+      expect(candidateJson).not.toContain('\\"skip\\"');
+      expect(candidateJson).not.toContain('\\"rows\\":1');
+      expect(candidateJson).not.toContain('\\"audit\\"');
+    }
+    const notifyJson = JSON.stringify(notifyProviderRequest);
     const parentAcceptOffer = notifyJson.match(
       /offer_id:\s*\\"(ret-[0-9a-f]{16})\\"/,
     )?.[1];
@@ -2013,15 +2019,21 @@ context_control = true
           "<task-notification>\n<task-id>w-ahead-void</task-id>\n<tool-use-id>toolu-wf-ahead-void</tool-use-id>\n<status>completed</status>\n<result>SHOULD_BE_DISCARDED</result>\n</task-notification>",
       },
     ]);
+    const voidNotifyProviderRequest = structuredClone(voidNotify.requestBody);
     await plugin.onSessionInit(voidNotify);
     await plugin.onToolResults({ ...voidNotify, toolResults: [] });
     await plugin.onBeforeModel({
       ...voidNotify,
-      request: voidNotify.requestBody,
+      request: voidNotifyProviderRequest,
     });
-    const voidNotifyBody = JSON.stringify(voidNotify.requestBody);
-    expect(voidNotifyBody).not.toContain("SHOULD_BE_DISCARDED");
-    expect(voidNotifyBody).toContain("no_return declared; result discarded");
+    for (const candidate of [
+      voidNotify.requestBody,
+      voidNotifyProviderRequest,
+    ]) {
+      const voidNotifyBody = JSON.stringify(candidate);
+      expect(voidNotifyBody).not.toContain("SHOULD_BE_DISCARDED");
+      expect(voidNotifyBody).toContain("no_return declared; result discarded");
+    }
     await plugin.onCleanup(voidNotify);
   },
 );

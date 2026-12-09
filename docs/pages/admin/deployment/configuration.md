@@ -862,11 +862,6 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Values: comma-separated IP addresses, for example `172.20.0.10`. Helm also accepts a list under `archestra.orchestrator.kubernetes.clusterDnsIps`.
   - Set verified resolver addresses when discovery fails or workloads use a different resolver from the platform pod, such as custom or NodeLocal DNS. Explicit addresses bypass discovery.
 
-- **`ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS`** - More DNS server pods that [environment](/docs/admin/environments) egress policies allow DNS to, as a JSON array.
-  - Default: unset (policies allow the CoreDNS and NodeLocal DNSCache pods in `kube-system`)
-  - Example: `[{"namespace":"kube-system","matchLabels":{"k8s-app":"my-dns-cache"}}]`. Helm also accepts a list under `archestra.orchestrator.kubernetes.dnsEgressSelectors`.
-  - Set it when your DNS server pods carry labels other than `k8s-app: kube-dns` or `k8s-app: node-local-dns`, or run outside `kube-system`. A malformed value stops startup.
-
 - **`ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DOMAIN`** - Cluster DNS domain used to build in-cluster Service addresses.
   - Default: `cluster.local`
 

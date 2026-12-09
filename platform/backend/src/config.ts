@@ -2065,58 +2065,6 @@ export const parseClusterDnsIps = (envValue: string | undefined): string[] => {
   return entries.filter((entry) => isIP(entry) !== 0);
 };
 
-/** DNS server pods that MCP, agent and sandbox egress policies allow port 53 to. */
-export interface DnsEgressSelector {
-  namespace: string;
-  matchLabels: Record<string, string>;
-}
-
-/**
- * Parses `ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS`: extra DNS server
- * pods that egress policies allow port 53 to, on top of the built-in kube-dns
- * and node-local-dns pods. A JSON array of
- * `{"namespace": "...", "matchLabels": {"key": "value"}}`; the Helm chart
- * renders it from `archestra.orchestrator.kubernetes.dnsEgressSelectors`.
- * Unset or `[]` adds nothing. A malformed value fails startup, so a typo can't
- * leave every workload without DNS.
- *
- * @public — exported for testability
- */
-export function parseDnsEgressSelectors(
-  rawValue: string | undefined,
-): DnsEgressSelector[] {
-  const raw = rawValue?.trim();
-  if (!raw) return [];
-  const shapeError = new Error(
-    'ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS must look like [{"namespace": "kube-system", "matchLabels": {"k8s-app": "my-dns"}}]',
-  );
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw shapeError;
-  }
-  if (!Array.isArray(parsed)) throw shapeError;
-  return parsed.map((entry) => {
-    const { namespace, matchLabels } = (entry ?? {}) as Record<string, unknown>;
-    if (
-      typeof namespace !== "string" ||
-      namespace.trim() === "" ||
-      typeof matchLabels !== "object" ||
-      matchLabels === null ||
-      Array.isArray(matchLabels) ||
-      Object.keys(matchLabels).length === 0 ||
-      !Object.values(matchLabels).every((value) => typeof value === "string")
-    ) {
-      throw shapeError;
-    }
-    return {
-      namespace: namespace.trim(),
-      matchLabels: matchLabels as Record<string, string>,
-    };
-  });
-}
-
 /**
  * The default workspace volume of Agent Runtime runs, read once: the
  * Kubernetes quantity a volume claim takes, and the same size in GiB.
@@ -3653,11 +3601,6 @@ const config = {
       // used instead of discovering the kube-dns Service.
       clusterDnsIps: parseClusterDnsIps(
         process.env.ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS,
-      ),
-      // Extra DNS server pods for egress-policy DNS rules, added to the
-      // built-in kube-dns and node-local-dns pods.
-      dnsEgressSelectors: parseDnsEgressSelectors(
-        process.env.ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS,
       ),
       // Namespaces the platform ServiceAccount is granted RBAC in (Helm
       // rbac.environmentNamespaces). Surfaced to the UI so the environment

@@ -823,6 +823,45 @@ describe("MCP egress floor and default-deny baseline builders", () => {
     expect(noResolver.spec?.egress?.[0]).toEqual(SELECTOR_DNS_RULE);
   });
 
+  // From #12016: evaluates the policies rather than their shape.
+  test("allows DNS to NodeLocal DNSCache pods a redirect policy DNATs the kube-dns ClusterIP to", () => {
+    // Cilium LocalRedirectPolicy rewrites the kube-dns ClusterIP to the node's
+    // node-local-dns pod before egress policy runs, so the packet reaches a
+    // private pod IP that is neither a kube-dns pod nor the resolver IP.
+    const nodeLocalDnsPod = {
+      namespaceLabels: { "kubernetes.io/metadata.name": "kube-system" },
+      podLabels: { "k8s-app": "node-local-dns" },
+      ip: "10.224.0.35",
+    };
+    const floor = buildUnrestrictedFloorPolicy({
+      name: "mcp-egress-test",
+      podSelectorLabels,
+      labels: MANAGED_LABELS,
+      clusterDnsIps: ["10.0.0.10"],
+    });
+    const restricted = buildManagedNetworkPolicy({
+      name: "mcp-egress-test",
+      podSelectorLabels,
+      effectivePolicy: makeEffectivePolicy({
+        egressMode: "restricted",
+        allowedCidrs: ["203.0.113.0/24"],
+      }),
+    });
+
+    for (const manifest of [floor, restricted]) {
+      const egress = manifest.spec?.egress ?? [];
+      for (const protocol of ["UDP", "TCP"]) {
+        expect(
+          allowsEgress(egress, { ...nodeLocalDnsPod, protocol, port: 53 }),
+        ).toBe(true);
+      }
+      // Only DNS opens up: other ports on the cache pod stay blocked.
+      expect(
+        allowsEgress(egress, { ...nodeLocalDnsPod, protocol: "TCP", port: 80 }),
+      ).toBe(false);
+    }
+  });
+
   test("additionalDeniedCidrs extend the public IPv4 except-list, IPv6 untouched", () => {
     const floor = buildUnrestrictedFloorPolicy({
       name: "mcp-egress-test",
@@ -1015,4 +1054,57 @@ function makeEffectivePolicy(
       ...overrides,
     },
   };
+}
+
+// Minimal NetworkPolicy egress evaluation for IPv4 peers: a packet is allowed
+// when some rule matches both its destination peer and its port.
+function allowsEgress(
+  egress: k8s.V1NetworkPolicyEgressRule[],
+  destination: {
+    namespaceLabels: Record<string, string>;
+    podLabels: Record<string, string>;
+    ip: string;
+    protocol: string;
+    port: number;
+  },
+): boolean {
+  const labelsMatch = (
+    selector: k8s.V1LabelSelector | undefined,
+    labels: Record<string, string>,
+  ) =>
+    Object.entries(selector?.matchLabels ?? {}).every(
+      ([key, value]) => labels[key] === value,
+    );
+  const toInt = (ip: string) =>
+    ip.split(".").reduce((acc, octet) => acc * 256 + Number(octet), 0);
+  const inCidr = (ip: string, cidr: string) => {
+    const [base, bits] = cidr.split("/");
+    if (base.includes(":") || ip.includes(":")) return false;
+    const size = 2 ** (32 - Number(bits));
+    return Math.floor(toInt(ip) / size) === Math.floor(toInt(base) / size);
+  };
+  const peerMatches = (peer: k8s.V1NetworkPolicyPeer) => {
+    if (peer.ipBlock) {
+      return (
+        inCidr(destination.ip, peer.ipBlock.cidr) &&
+        !(peer.ipBlock.except ?? []).some((cidr) =>
+          inCidr(destination.ip, cidr),
+        )
+      );
+    }
+    return (
+      labelsMatch(peer.namespaceSelector, destination.namespaceLabels) &&
+      labelsMatch(peer.podSelector, destination.podLabels)
+    );
+  };
+  return egress.some(
+    (rule) =>
+      (rule.to ?? []).some(peerMatches) &&
+      (rule.ports === undefined ||
+        rule.ports.some(
+          (port) =>
+            port.protocol === destination.protocol &&
+            Number(port.port) === destination.port,
+        )),
+  );
 }

@@ -897,18 +897,6 @@ archestra:
       #     - 172.20.0.10
       clusterDnsIps: []
 
-      # Extra DNS server pods that MCP server, agent and sandbox egress policies
-      # allow DNS (port 53) to, matched by namespace and pod labels. CoreDNS
-      # (k8s-app: kube-dns) and NodeLocal DNSCache (k8s-app: node-local-dns) in
-      # kube-system are always allowed; add entries for DNS servers labelled
-      # differently, or running in another namespace.
-      # Example:
-      #   dnsEgressSelectors:
-      #     - namespace: kube-system
-      #       matchLabels:
-      #         k8s-app: my-dns-cache
-      dnsEgressSelectors: []
-
       # Kubeconfig configuration
       # Choose one of the following methods:
 

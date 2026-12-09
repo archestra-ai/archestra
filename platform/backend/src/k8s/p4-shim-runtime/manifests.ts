@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type * as k8s from "@kubernetes/client-node";
+import { dnsEgressNetworkPolicyPeers } from "@/k8s/dns-egress";
 
 /**
  * Pure manifest builders for the p4 shim — the per-tenant pod that executes
@@ -373,8 +374,6 @@ export function buildP4ShimNetworkPolicy(params: {
    * shim is unreachable rather than reachable by anyone.
    */
   clientAddresses?: string[];
-  /** DNS server pods the shim may query, from `dnsEgressNetworkPolicyPeers`. */
-  dnsPeers: k8s.V1NetworkPolicyPeer[];
 }): k8s.V1NetworkPolicy {
   const ingressRule = buildP4ShimIngressRule(params);
 
@@ -391,15 +390,15 @@ export function buildP4ShimNetworkPolicy(params: {
     }));
 
   // In-cluster DNS so the shim can resolve the Perforce host itself: kube-dns
-  // pods in any namespace, plus the DNS server pods egress policies allow
-  // (node-local-dns and any the operator added).
+  // pods in any namespace, plus the kube-system DNS pods every egress policy
+  // allows (including NodeLocal DNSCache).
   egressRules.push({
     to: [
       {
         namespaceSelector: {},
         podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
       },
-      ...params.dnsPeers,
+      ...dnsEgressNetworkPolicyPeers(),
     ],
     ports: [
       { protocol: "UDP", port: 53 as unknown as k8s.IntOrString },

@@ -543,10 +543,6 @@ the injection.
 - name: ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS
   value: {{ join "," .Values.archestra.orchestrator.kubernetes.clusterDnsIps | quote }}
 {{- end }}
-{{- if and .Values.archestra.orchestrator.kubernetes.dnsEgressSelectors (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS")) }}
-- name: ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS
-  value: {{ .Values.archestra.orchestrator.kubernetes.dnsEgressSelectors | toJson | quote }}
-{{- end }}
 {{- if and .Values.archestra.orchestrator.kubernetes.rbac.environmentNamespaces (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES")) }}
 - name: ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES
   value: {{ join "," .Values.archestra.orchestrator.kubernetes.rbac.environmentNamespaces | quote }}

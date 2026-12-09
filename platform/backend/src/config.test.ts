@@ -46,7 +46,6 @@ import config, {
   parseClampedIntOrZero,
   parseClusterDnsIps,
   parseCommaSeparatedList,
-  parseDnsEgressSelectors,
   parseConnectorSyncMaxDuration,
   parseContentMaxLength,
   parseDatabasePoolMax,
@@ -2734,38 +2733,6 @@ describe("parseClusterDnsIps", () => {
     expect(
       parseClusterDnsIps("172.20.0.10,0.0.0.0/0,kube-dns.kube-system,"),
     ).toEqual(["172.20.0.10"]);
-  });
-});
-
-describe("parseDnsEgressSelectors", () => {
-  test("parses namespace and label entries", () => {
-    expect(
-      parseDnsEgressSelectors(
-        '[{"namespace": " dns ", "matchLabels": {"app": "unbound", "tier": "cache"}}]',
-      ),
-    ).toEqual([
-      { namespace: "dns", matchLabels: { app: "unbound", tier: "cache" } },
-    ]);
-    expect(parseDnsEgressSelectors(undefined)).toEqual([]);
-    expect(parseDnsEgressSelectors(" ")).toEqual([]);
-    expect(parseDnsEgressSelectors("[]")).toEqual([]);
-  });
-
-  // A selector with no labels would allow port 53 to every pod in the
-  // namespace, and a typo would silently leave workloads without DNS.
-  test.each([
-    "not json",
-    '{"namespace": "dns"}',
-    '[{"matchLabels": {"app": "unbound"}}]',
-    '[{"namespace": "", "matchLabels": {"app": "unbound"}}]',
-    '[{"namespace": "dns", "matchLabels": {}}]',
-    '[{"namespace": "dns", "matchLabels": ["app"]}]',
-    '[{"namespace": "dns", "matchLabels": {"app": 1}}]',
-    "[null]",
-  ])("rejects %s", (raw) => {
-    expect(() => parseDnsEgressSelectors(raw)).toThrow(
-      "ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS must look like",
-    );
   });
 });
 

@@ -3633,29 +3633,6 @@ tests:
             name: ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS
             value: "172.20.0.10"
 
-  - it: should inject ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS as JSON from dnsEgressSelectors
-    documentIndex: 1
-    set:
-      archestra.orchestrator.kubernetes.dnsEgressSelectors:
-        - namespace: dns
-          matchLabels:
-            app: unbound
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS
-            value: '[{"matchLabels":{"app":"unbound"},"namespace":"dns"}]'
-
-  - it: should not inject ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS by default
-    documentIndex: 1
-    asserts:
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS
-          any: true
-
   - it: should not inject ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES when the list is empty
     documentIndex: 1
     asserts:

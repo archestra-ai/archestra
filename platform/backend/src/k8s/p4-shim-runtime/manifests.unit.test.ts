@@ -231,7 +231,6 @@ describe("buildP4ShimNetworkPolicy", () => {
         { ips: ["198.51.100.2"], port: 2666 },
       ],
       restrictIngressToClientPods: true,
-      dnsPeers: [NODE_LOCAL_DNS_PEER],
     });
     expect(policy.spec?.policyTypes).toEqual(["Ingress", "Egress"]);
 
@@ -248,7 +247,7 @@ describe("buildP4ShimNetworkPolicy", () => {
     expect(dns.to?.[0].podSelector?.matchLabels).toEqual({
       "k8s-app": "kube-dns",
     });
-    expect(dns.to?.[1]).toEqual(NODE_LOCAL_DNS_PEER);
+    expect(dns.to).toContainEqual(NODE_LOCAL_DNS_PEER);
     expect(dns.ports?.map((p) => p.protocol)).toEqual(["UDP", "TCP"]);
   });
 
@@ -257,7 +256,6 @@ describe("buildP4ShimNetworkPolicy", () => {
       scope: SCOPE,
       egressTargets: [],
       restrictIngressToClientPods: true,
-      dnsPeers: [NODE_LOCAL_DNS_PEER],
     });
     expect(policy.spec?.podSelector?.matchLabels?.[P4_SHIM_SCOPE_LABEL]).toBe(
       SCOPE,
@@ -270,7 +268,6 @@ describe("buildP4ShimNetworkPolicy", () => {
       scope: SCOPE,
       egressTargets: [],
       restrictIngressToClientPods: true,
-      dnsPeers: [NODE_LOCAL_DNS_PEER],
     });
     expect(
       policy.spec?.ingress?.[0]._from?.[0].podSelector?.matchLabels,
@@ -283,7 +280,6 @@ describe("buildP4ShimNetworkPolicy", () => {
       egressTargets: [],
       restrictIngressToClientPods: false,
       clientAddresses: ["172.18.0.2", "fd00::2"],
-      dnsPeers: [NODE_LOCAL_DNS_PEER],
     });
     expect(policy.spec?.ingress?.[0]._from).toEqual([
       { ipBlock: { cidr: "172.18.0.2/32" } },
@@ -298,7 +294,6 @@ describe("buildP4ShimNetworkPolicy", () => {
       egressTargets: [],
       restrictIngressToClientPods: false,
       clientAddresses: [],
-      dnsPeers: [NODE_LOCAL_DNS_PEER],
     });
     // `spec.ingress: []` is the canonical deny-all. A rule carrying an empty
     // `from` is NOT a deny — measured on kindnet, it admits everyone, exactly
@@ -311,7 +306,6 @@ describe("buildP4ShimNetworkPolicy", () => {
       scope: SCOPE,
       egressTargets: [{ ips: [], port: 1666 }],
       restrictIngressToClientPods: true,
-      dnsPeers: [NODE_LOCAL_DNS_PEER],
     });
     // Only the DNS rule remains.
     expect(policy.spec?.egress).toHaveLength(1);

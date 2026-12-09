@@ -4074,9 +4074,9 @@ async function approveChildReturnCarriers(params: {
       ? withoutTrajectoryStamp(completion.envelopeId)
       : undefined;
     // A native client can frame a host rejection as a completed child result.
-    // It is not a crossing. Match the exact diagnostic (legacy clients) or
-    // fixed status against a durable rejection with this parent and child.
-    // Never accept a client-supplied failure string on its own.
+    // It is not a crossing. A durable rejection with this parent and child
+    // settles it whatever the client shows: the result is rewritten to the
+    // fixed failure status, so none of its bytes reach the model.
     if (
       candidates.length === 0 &&
       adapter?.id === "grok-build" &&
@@ -4091,9 +4091,7 @@ async function approveChildReturnCarriers(params: {
         (record) =>
           record.childNativeId === completion.childNativeId &&
           (expectedSpawn === undefined ||
-            withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn) &&
-          (completion.value === GROK_REJECTED_CHILD_RETURN ||
-            completion.value === record.notice),
+            withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn),
       );
       if (
         rejected.length > 0 &&

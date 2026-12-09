@@ -25,6 +25,7 @@ import {
 } from "ai";
 import { MICROSOFT_365_COPILOT_TOOLS_UNSUPPORTED_MESSAGE } from "@/routes/proxy/adapters/microsoft-365-copilot-graph-translator";
 import { ActiveChatRunShutdownError } from "@/services/active-chat-run";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { GithubCopilot } from "@/types";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
@@ -87,6 +88,25 @@ describe("mapProviderError - run stopped by server shutdown", () => {
       message: shutdown.message,
       isRetryable: true,
     });
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("treats a queued task's shutdown abort the same way", () => {
+    // A scheduled run executes on the task queue, whose worker aborts
+    // in-flight handlers with its own error when the process shuts down.
+    const error = new APICallError({
+      message: "Failed to process successful response",
+      url: "http://127.0.0.1:3000/v1/openai/agent/responses",
+      requestBodyValues: {},
+      statusCode: 200,
+      cause: new TaskInterruptedByShutdownError(),
+      isRetryable: false,
+    });
+
+    const result = mapProviderError(error, "openai");
+
+    expect(result.code).toBe(ChatErrorCode.NetworkError);
+    expect(result.isRetryable).toBe(true);
     expect(mockSentryCaptureException).not.toHaveBeenCalled();
   });
 

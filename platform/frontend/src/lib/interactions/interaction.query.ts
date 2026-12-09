@@ -29,6 +29,9 @@ const {
   getLlmProxyLogAutoRouting,
   getMcpToolCalls,
   getLlmProxyLogSessions,
+  getOpenappaExternalConsults,
+  getOpenappaLabelChanges,
+  getOpenAppaYells,
   getLlmProxyLogExternalAgentIds,
   getLlmProxyLogUserIds,
 } = archestraApiSdk;
@@ -644,10 +647,15 @@ export function useInteractionSessions({
 }
 
 /**
- * Fetch every interaction in a session (paging through the API) and download
- * them as a single JSON file. A mutation rather than a query: it is an
- * on-demand action that wants a pending state for its button and a fresh
- * fetch per click, not a cached result.
+ * Fetch everything recorded for a session and download it as a single JSON
+ * file: every interaction, the chat's error cards, the MCP tool calls, and
+ * what Guardrails recorded (checks, label changes, yells). A mutation rather
+ * than a query: it is an on-demand action that wants a pending state for its
+ * button and a fresh fetch per click, not a cached result.
+ *
+ * The interactions and chat errors are the export; a failure there fails it.
+ * The other sections have their own permissions, so one the viewer may not
+ * read is left out and named under `notIncluded` instead.
  */
 export function useExportSessionInteractions() {
   return useMutation({
@@ -685,10 +693,39 @@ export function useExportSessionInteractions() {
         handleApiError(chatErrorsResponse.error);
         throw toApiError(chatErrorsResponse.error);
       }
+      const [mcpToolCalls, consults, labelChanges, yells] = await Promise.all([
+        readOptionalSection("mcpToolCalls", (cursor) =>
+          getMcpToolCalls({
+            query: { sessionId, limit: EXPORT_PAGE_SIZE, cursor },
+          }),
+        ),
+        readOptionalSection("guardrails.consults", (cursor) =>
+          getOpenappaExternalConsults({
+            query: { llmSessionId: sessionId, limit: EXPORT_PAGE_SIZE, cursor },
+          }),
+        ),
+        readOptionalSection("guardrails.labelChanges", () =>
+          getOpenappaLabelChanges({ query: { llmSessionId: sessionId } }),
+        ),
+        readOptionalSection("guardrails.yells", (cursor) =>
+          getOpenAppaYells({
+            query: {
+              status: "all",
+              llmSessionId: sessionId,
+              limit: EXPORT_PAGE_SIZE,
+              cursor,
+            },
+          }),
+        ),
+      ]);
       downloadSessionInteractionsFile({
         sessionId,
         interactions,
         chatErrors: chatErrorsResponse.data?.chatErrors ?? [],
+        mcpToolCalls,
+        consults,
+        labelChanges,
+        yells,
       });
       return interactions.length;
     },
@@ -705,14 +742,84 @@ export function useExportSessionInteractions() {
 // The API caps page size at 100, so the export pages at that cap.
 const EXPORT_PAGE_SIZE = 100;
 
+/** The most pages read for one optional section: 5,000 rows. */
+const EXPORT_SECTION_MAX_PAGES = 50;
+
+/** One optional part of the export: its rows, or why it holds none. */
+type ExportSection<Row> = {
+  name: string;
+  rows: Row[] | null;
+  /** Why the section is missing or cut short; null when it is whole. */
+  reason: string | null;
+};
+
+/**
+ * Reads every page of a section that has its own permission. A refusal or a
+ * failure never fails the export: the section is left out with the reason.
+ */
+async function readOptionalSection<Row>(
+  name: string,
+  fetchPage: (cursor: string | undefined) => Promise<{
+    data?: {
+      data: Row[];
+      pagination?: { nextCursor: string | null };
+    };
+    error?: unknown;
+  }>,
+): Promise<ExportSection<Row>> {
+  const rows: Row[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < EXPORT_SECTION_MAX_PAGES; page++) {
+    let response: Awaited<ReturnType<typeof fetchPage>>;
+    try {
+      response = await fetchPage(cursor);
+    } catch (error) {
+      return { name, rows: null, reason: sectionFailure(error) };
+    }
+    if (response.error) {
+      return { name, rows: null, reason: sectionFailure(response.error) };
+    }
+    rows.push(...(response.data?.data ?? []));
+    const next = response.data?.pagination?.nextCursor;
+    if (!next) return { name, rows, reason: null };
+    cursor = next;
+  }
+  return {
+    name,
+    rows,
+    reason: `Cut short after the first ${rows.length} rows`,
+  };
+}
+
+function sectionFailure(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return toApiError(error as Parameters<typeof toApiError>[0]).message;
+}
+
 function downloadSessionInteractionsFile({
   sessionId,
   interactions,
   chatErrors,
+  mcpToolCalls,
+  consults,
+  labelChanges,
+  yells,
 }: {
   sessionId: string;
   interactions: archestraApiTypes.GetLlmProxyLogsResponses["200"]["data"];
   chatErrors: archestraApiTypes.GetLlmProxyLogSessionChatErrorsResponses["200"]["chatErrors"];
+  mcpToolCalls: ExportSection<
+    archestraApiTypes.GetMcpToolCallsResponses["200"]["data"][number]
+  >;
+  consults: ExportSection<
+    archestraApiTypes.GetOpenappaExternalConsultsResponses["200"]["data"][number]
+  >;
+  labelChanges: ExportSection<
+    archestraApiTypes.GetOpenappaLabelChangesResponses["200"]["data"][number]
+  >;
+  yells: ExportSection<
+    archestraApiTypes.GetOpenAppaYellsResponses["200"]["data"][number]
+  >;
 }) {
   const payload = {
     sessionId,
@@ -723,6 +830,20 @@ function downloadSessionInteractionsFile({
     interactions,
     chatErrorCount: chatErrors.length,
     chatErrors,
+    mcpToolCalls: mcpToolCalls.rows,
+    guardrails: {
+      consults: consults.rows,
+      labelChanges: labelChanges.rows,
+      yells: yells.rows,
+    },
+    // A section the viewer may not read, or that failed or was cut short. A
+    // reader must not take a missing section for "nothing happened".
+    notIncluded: [mcpToolCalls, consults, labelChanges, yells].flatMap(
+      (section) =>
+        section.reason === null
+          ? []
+          : [{ section: section.name, reason: section.reason }],
+    ),
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: "application/json",

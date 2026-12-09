@@ -2,7 +2,7 @@
 
 // Connect page pieces: picker, dialogs, helpers.
 
-import { Check, Copy, History } from "lucide-react";
+import { Check, Copy, History, X } from "lucide-react";
 import {
   type ComponentProps,
   type ReactNode,
@@ -166,6 +166,76 @@ export function TextButton({
       )}
       {...props}
     />
+  );
+}
+
+/** Joins a card under the connect band to the card above it. */
+export function Stem() {
+  return <div aria-hidden className="mx-auto h-8 w-px bg-foreground/60" />;
+}
+
+/**
+ * A card under the connect band. Every one has this shape: a title with its
+ * Close, a line of text, then what it holds.
+ */
+export function AfterCard({
+  label,
+  titleId,
+  title,
+  badge,
+  success = false,
+  closeLabel,
+  onClose,
+  text,
+  children,
+}: {
+  /** Names the card; without it, its title does. */
+  label?: string;
+  /** The title's id. The keyboard is put on it when the card opens. */
+  titleId: string;
+  title: string;
+  /** A mark before the title. */
+  badge?: ReactNode;
+  /** The setup succeeded: the card is green. */
+  success?: boolean;
+  /** Names Close apart from another card's. */
+  closeLabel?: string;
+  onClose: () => void;
+  text: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={label}
+      aria-labelledby={label ? undefined : titleId}
+      className={cn(
+        "grid gap-2 rounded-2xl border bg-card px-6 py-5 shadow-sm",
+        success && "border-emerald-600/50 ring-[3px] ring-emerald-600/15",
+      )}
+    >
+      <div className="flex items-center gap-2.5">
+        {badge}
+        <h2
+          id={titleId}
+          tabIndex={-1}
+          className="text-sm font-semibold outline-none"
+        >
+          {title}
+        </h2>
+        <Button
+          variant="outline"
+          size="xs"
+          className="ml-auto"
+          aria-label={closeLabel}
+          onClick={onClose}
+        >
+          <X />
+          Close
+        </Button>
+      </div>
+      <p className="px-1 text-xs text-muted-foreground">{text}</p>
+      {children}
+    </section>
   );
 }
 

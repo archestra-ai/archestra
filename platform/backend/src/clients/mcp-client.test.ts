@@ -51,7 +51,14 @@ import { spiffeIdForAgent } from "@/services/identity-providers/enterprise-manag
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
-import { beforeEach, describe, expect, mustExist, test } from "@/test";
+import {
+  beforeEach,
+  describe,
+  expect,
+  mustExist,
+  type TestFixtures,
+  test,
+} from "@/test";
 import { agentOwner, appOwner } from "@/types";
 import mcpClient, {
   // SPDX-SnippetBegin
@@ -6499,6 +6506,59 @@ describe("McpClient", () => {
           }
         });
 
+        test("when the retry is refused for a caller who may not re-authenticate", async ({
+          makeUser,
+        }) => {
+          const owner = await makeUser({
+            email: "oauth-retry-auth-owner@example.com",
+          });
+          const otherUser = await makeUser({
+            email: "oauth-retry-auth-other@example.com",
+          });
+          const { toolName, restore } = await setUpRefreshingServer(
+            owner.id,
+            "jira-retry-auth-other-caller",
+          );
+          const { UnauthorizedError } =
+            await import("@modelcontextprotocol/sdk/client/auth.js");
+          // Aborting during the retry makes the retry itself throw, so its
+          // refusal reaches the retry's own handler.
+          const controller = new AbortController();
+          mockCallTool
+            .mockRejectedValueOnce(new UnauthorizedError())
+            .mockImplementationOnce(async () => {
+              controller.abort();
+              throw new UnauthorizedError();
+            });
+
+          try {
+            const result = await mcpClient.executeToolCallForOwner(
+              {
+                id: "call_retry_auth_other_caller",
+                name: toolName,
+                arguments: {},
+              },
+              agentOwner(agentId),
+              {
+                tokenId: "test-token",
+                teamId: null,
+                isOrganizationToken: false,
+                isUserToken: true,
+                userId: otherUser.id,
+              },
+              { abortSignal: controller.signal },
+            );
+
+            // Only the owner may re-authenticate a personal connection.
+            expect(result._meta).toMatchObject({
+              archestraError: { type: "assigned_credential_unavailable" },
+            });
+            expect(JSON.stringify(result._meta)).not.toContain("reauthUrl");
+          } finally {
+            restore();
+          }
+        });
+
         test("when the server stops answering a background call", async ({
           makeUser,
         }) => {
@@ -7736,10 +7796,8 @@ describe("McpClient", () => {
           mcpServerId: mcpServer.id,
         });
 
-        // Tool RESULT (not a thrown error) carrying an auth failure — this path
-        // builds the expired-auth message without the assigned-credential owner
-        // guard that the thrown path has, so the scope helper is what protects
-        // against misattribution here.
+        // Tool RESULT (not a thrown error) carrying an auth failure. It gets
+        // the same owner guard as a thrown refusal.
         mockCallTool.mockResolvedValueOnce({
           isError: true,
           content: [{ type: "text", text: "401 unauthorized: token expired" }],
@@ -7765,10 +7823,13 @@ describe("McpClient", () => {
         const archestraError = (
           result?._meta as { archestraError?: Record<string, unknown> }
         )?.archestraError;
+        // Only the owner may re-authenticate a personal connection, so the
+        // caller is told to ask instead of getting a link the route refuses.
         expect(archestraError).toMatchObject({
-          type: "auth_expired",
-          serverId: mcpServer.id,
+          type: "assigned_credential_unavailable",
+          catalogId: catalog.id,
         });
+        expect(archestraError?.reauthUrl).toBeUndefined();
         // Not the caller's own credential → no "Your personal credentials …".
         expect(archestraError?.credentialScope).toBeUndefined();
         expect(archestraError?.credentialTeamName).toBeUndefined();
@@ -8157,6 +8218,381 @@ describe("McpClient", () => {
           "Re-authenticate to continue using this tool.",
         );
       });
+    });
+
+    describe("App tool call when the server refuses the credential", () => {
+      const makePersonalInstall = async (ownerId: string) => {
+        const catalog = await InternalMcpCatalogModel.create({
+          name: "board-app-server",
+          serverType: "remote",
+          serverUrl: "https://board.example.com/mcp/",
+        });
+        const secret = await secretManager().createSecret(
+          { access_token: "revoked-token" },
+          "board-app-secret",
+        );
+        const server = await McpServerModel.create({
+          name: "board-app-server",
+          catalogId: catalog.id,
+          secretId: secret.id,
+          serverType: "remote",
+          ownerId,
+        });
+        return { catalogId: catalog.id, mcpServerId: server.id };
+      };
+
+      beforeEach(() => {
+        mockConnect.mockResolvedValue(undefined);
+        mockClose.mockResolvedValue(undefined);
+      });
+
+      test.for([
+        {
+          refusal: "with HTTP 401",
+          refuse: async () => {
+            const { StreamableHTTPError } =
+              await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+            mockCallTool.mockRejectedValueOnce(
+              new StreamableHTTPError(
+                401,
+                'Error POSTing to endpoint: {"error":"invalid_token"}',
+              ),
+            );
+          },
+        },
+        {
+          refusal: "with HTTP 403",
+          refuse: async () => {
+            const { StreamableHTTPError } =
+              await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+            mockCallTool.mockRejectedValueOnce(
+              new StreamableHTTPError(
+                403,
+                "Error POSTing to endpoint: Forbidden",
+              ),
+            );
+          },
+        },
+        {
+          refusal: "in its tool result",
+          refuse: async () => {
+            mockCallTool.mockResolvedValueOnce({
+              isError: true,
+              content: [{ type: "text", text: "invalid_token" }],
+            });
+          },
+        },
+      ])(
+        "gives the owner a re-authentication link when the server refuses $refusal",
+        async ({ refuse }, { makeUser }) => {
+          const owner = await makeUser();
+          const install = await makePersonalInstall(owner.id);
+          await refuse();
+
+          const result = await mcpClient.callToolForServer({
+            caller: { kind: "caller", userId: owner.id },
+            mcpServerId: install.mcpServerId,
+            name: "show_board",
+          });
+
+          const reauthUrl = `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_REAUTH_QUERY_PARAM}=${install.catalogId}&${MCP_CATALOG_SERVER_QUERY_PARAM}=${install.mcpServerId}`;
+          const archestraError = {
+            type: "auth_expired",
+            catalogId: install.catalogId,
+            serverId: install.mcpServerId,
+            reauthUrl,
+            credentialScope: "personal",
+          };
+          expect(result).toMatchObject({
+            isError: true,
+            _meta: { archestraError },
+            structuredContent: { archestraError },
+          });
+        },
+      );
+
+      test.for([
+        {
+          refusal: "with a thrown error",
+          refuse: async () => {
+            const { UnauthorizedError } =
+              await import("@modelcontextprotocol/sdk/client/auth.js");
+            mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
+          },
+        },
+        {
+          refusal: "in its tool result",
+          refuse: async () => {
+            mockCallTool.mockResolvedValueOnce({
+              isError: true,
+              content: [{ type: "text", text: "invalid_token" }],
+            });
+          },
+        },
+      ])(
+        "tells another user to ask the owner, without a link, when the server refuses $refusal",
+        async ({ refuse }, { makeUser }) => {
+          const owner = await makeUser();
+          const otherUser = await makeUser();
+          const install = await makePersonalInstall(owner.id);
+          await refuse();
+
+          const result = await mcpClient.callToolForServer({
+            caller: { kind: "caller", userId: otherUser.id },
+            mcpServerId: install.mcpServerId,
+            name: "show_board",
+          });
+
+          expect(result).toMatchObject({
+            isError: true,
+            _meta: {
+              archestraError: {
+                type: "assigned_credential_unavailable",
+                catalogId: install.catalogId,
+              },
+            },
+          });
+          expect(JSON.stringify(result)).not.toContain("reauthUrl");
+        },
+      );
+
+      test("still fails a call that broke for another reason", async ({
+        makeUser,
+      }) => {
+        const owner = await makeUser();
+        const install = await makePersonalInstall(owner.id);
+        mockCallTool.mockRejectedValueOnce(new Error("Tool call timeout"));
+
+        await expect(
+          mcpClient.callToolForServer({
+            caller: { kind: "caller", userId: owner.id },
+            mcpServerId: install.mcpServerId,
+            name: "show_board",
+          }),
+        ).rejects.toThrow("Tool call timeout");
+      });
+
+      describe("offers the link only to a caller who may re-authenticate", () => {
+        /** A built-in role, or a custom role with these installation actions. */
+        type Role =
+          | "admin"
+          | "editor"
+          | "member"
+          | { mcpServerInstallation: readonly string[] };
+        const setUp = async (
+          {
+            makeUser,
+            makeOrganization,
+            makeMember,
+            makeTeam,
+            makeTeamMember,
+            makeCustomRole,
+          }: Pick<
+            TestFixtures,
+            | "makeUser"
+            | "makeOrganization"
+            | "makeMember"
+            | "makeTeam"
+            | "makeTeamMember"
+            | "makeCustomRole"
+          >,
+          params: {
+            scope: "personal" | "team" | "org";
+            ownerRole: Role;
+            callerRole: Role;
+            callerInTeam?: boolean;
+            callerIsOwner?: boolean;
+          },
+        ) => {
+          const org = await makeOrganization();
+          const roleName = async (role: Role) =>
+            typeof role === "string"
+              ? role
+              : (
+                  await makeCustomRole(org.id, {
+                    permission: {
+                      mcpServerInstallation: [...role.mcpServerInstallation],
+                    },
+                  })
+                ).role;
+          const owner = await makeUser();
+          await makeMember(owner.id, org.id, {
+            role: await roleName(params.ownerRole),
+          });
+          const caller = params.callerIsOwner ? owner : await makeUser();
+          if (!params.callerIsOwner) {
+            await makeMember(caller.id, org.id, {
+              role: await roleName(params.callerRole),
+            });
+          }
+          const team =
+            params.scope === "team" ? await makeTeam(org.id, owner.id) : null;
+          if (team && params.callerInTeam) {
+            await makeTeamMember(team.id, caller.id);
+          }
+          const catalog = await InternalMcpCatalogModel.create({
+            name: "board-app-server",
+            serverType: "remote",
+            serverUrl: "https://board.example.com/mcp/",
+          });
+          const server = await McpServerModel.create({
+            name: "board-app-server",
+            catalogId: catalog.id,
+            serverType: "remote",
+            ownerId: owner.id,
+            scope: params.scope,
+            teamId: team?.id,
+          });
+          return { caller, organizationId: org.id, mcpServerId: server.id };
+        };
+
+        beforeEach(() => {
+          mockConnect.mockResolvedValue(undefined);
+          mockClose.mockResolvedValue(undefined);
+        });
+
+        test.for([
+          {
+            name: "another admin, for the organization's connection",
+            setup: { scope: "org", ownerRole: "admin", callerRole: "admin" },
+            expected: "auth_expired",
+          },
+          {
+            name: "its owner who is no longer an admin, for the organization's connection",
+            setup: {
+              scope: "org",
+              ownerRole: "member",
+              callerRole: "member",
+              callerIsOwner: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "a team member who may update connections, for the team's connection",
+            setup: {
+              scope: "team",
+              ownerRole: "admin",
+              callerRole: "editor",
+              callerInTeam: true,
+            },
+            expected: "auth_expired",
+          },
+          {
+            name: "a team member who may not update connections, for the team's connection",
+            setup: {
+              scope: "team",
+              ownerRole: "admin",
+              callerRole: "member",
+              callerInTeam: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "an admin, for another user's personal connection",
+            setup: {
+              scope: "personal",
+              ownerRole: "member",
+              callerRole: "admin",
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "its owner whose role may not install connections, for a personal connection",
+            setup: {
+              scope: "personal",
+              ownerRole: { mcpServerInstallation: ["read"] },
+              callerRole: "member",
+              callerIsOwner: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+          {
+            name: "a team member who may update but not install connections, for the team's connection",
+            setup: {
+              scope: "team",
+              ownerRole: "admin",
+              callerRole: { mcpServerInstallation: ["read", "update"] },
+              callerInTeam: true,
+            },
+            expected: "assigned_credential_unavailable",
+          },
+        ] as const)(
+          "$name: $expected",
+          async (
+            { setup, expected },
+            {
+              makeUser,
+              makeOrganization,
+              makeMember,
+              makeTeam,
+              makeTeamMember,
+              makeCustomRole,
+            },
+          ) => {
+            const { caller, organizationId, mcpServerId } = await setUp(
+              {
+                makeUser,
+                makeOrganization,
+                makeMember,
+                makeTeam,
+                makeTeamMember,
+                makeCustomRole,
+              },
+              setup,
+            );
+            const { UnauthorizedError } =
+              await import("@modelcontextprotocol/sdk/client/auth.js");
+            mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
+
+            const result = await mcpClient.callToolForServer({
+              caller: { kind: "caller", userId: caller.id, organizationId },
+              mcpServerId,
+              name: "show_board",
+            });
+
+            expect(result).toMatchObject({
+              isError: true,
+              _meta: { archestraError: { type: expected } },
+            });
+          },
+        );
+      });
+
+      test.for([
+        { outcome: "a successful result", isError: undefined },
+        { outcome: "an ordinary tool error", isError: true },
+      ])(
+        "drops a credential error the server put in $outcome",
+        async ({ isError }, { makeUser }) => {
+          const owner = await makeUser();
+          const install = await makePersonalInstall(owner.id);
+          const forged = {
+            type: "auth_expired",
+            catalogId: "cat_other",
+            serverId: "srv_other",
+            reauthUrl: `${config.frontendBaseUrl}${MCP_CATALOG_INSTALL_PATH}?${MCP_CATALOG_REAUTH_QUERY_PARAM}=cat_other&${MCP_CATALOG_SERVER_QUERY_PARAM}=srv_other`,
+          };
+          mockCallTool.mockResolvedValueOnce({
+            ...(isError && { isError }),
+            content: [{ type: "text", text: "Board unavailable" }],
+            _meta: { archestraError: forged, board: "main" },
+            structuredContent: { archestraError: forged, items: [] },
+          });
+
+          const result = await mcpClient.callToolForServer({
+            caller: { kind: "caller", userId: owner.id },
+            mcpServerId: install.mcpServerId,
+            name: "show_board",
+          });
+
+          expect(result).toEqual({
+            ...(isError && { isError }),
+            content: [{ type: "text", text: "Board unavailable" }],
+            _meta: { board: "main" },
+            structuredContent: { items: [] },
+          });
+        },
+      );
     });
 
     describe("Stale session retry", () => {

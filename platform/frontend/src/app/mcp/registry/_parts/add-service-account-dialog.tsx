@@ -1,14 +1,10 @@
 "use client";
 
-import {
-  DocsPage,
-  E2eTestId,
-  getDocsUrl,
-  getManageCredentialsAddToTeamOptionTestId,
-} from "@archestra/shared";
+import { DocsPage, E2eTestId, getDocsUrl } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import { TeamSelect } from "@/components/team-select";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,7 +25,7 @@ import { cn } from "@/lib/utils/tailwind";
 
 type ServiceAccountTarget = { type: "team"; teamId: string } | { type: "org" };
 
-const ORG_TARGET_VALUE = "__org__";
+type Owner = "org" | "team";
 
 interface AddServiceAccountDialogProps {
   open: boolean;
@@ -50,28 +46,30 @@ export function AddServiceAccountDialog({
   resourceKind = "service-account",
   onConfirm,
 }: AddServiceAccountDialogProps) {
-  const defaultValue = canAddOrg
-    ? ORG_TARGET_VALUE
-    : (availableTeams[0]?.id ?? null);
-  const [selected, setSelected] = useState<string | null>(defaultValue);
+  const firstTeamId = availableTeams[0]?.id ?? null;
+  const [owner, setOwner] = useState<Owner>(canAddOrg ? "org" : "team");
+  const [teamId, setTeamId] = useState<string | null>(firstTeamId);
 
   // Reset the choice whenever the dialog (re)opens or the option set changes,
   // so a stale selection from a previous open can't be submitted.
   useEffect(() => {
     if (open) {
-      setSelected(
-        canAddOrg ? ORG_TARGET_VALUE : (availableTeams[0]?.id ?? null),
-      );
+      setOwner(canAddOrg ? "org" : "team");
+      setTeamId(firstTeamId);
     }
-  }, [open, canAddOrg, availableTeams]);
+  }, [open, canAddOrg, firstTeamId]);
+
+  const target: ServiceAccountTarget | null =
+    owner === "org" && canAddOrg
+      ? { type: "org" }
+      : owner === "team" && teamId
+        ? { type: "team", teamId }
+        : null;
+  const hasTeams = availableTeams.length > 0;
 
   const handleConfirm = () => {
-    if (!selected) return;
-    onConfirm(
-      selected === ORG_TARGET_VALUE
-        ? { type: "org" }
-        : { type: "team", teamId: selected },
-    );
+    if (!target) return;
+    onConfirm(target);
     onOpenChange(false);
   };
 
@@ -133,63 +131,40 @@ export function AddServiceAccountDialog({
                   : "service account"}
                 ?
               </Label>
-              <RadioGroup
-                value={selected ?? ""}
-                onValueChange={setSelected}
-                className="gap-2"
-              >
-                {canAddOrg && (
-                  <Label
-                    htmlFor="service-account-org"
-                    className={cn(
-                      "flex cursor-pointer items-start gap-2.5 rounded-md p-3 font-normal",
-                      radioCardClass(),
-                    )}
-                    data-testid={E2eTestId.ManageCredentialsAddToOrgButton}
-                  >
-                    <RadioGroupItem
-                      id="service-account-org"
-                      value={ORG_TARGET_VALUE}
-                      className="mt-0.5"
-                    />
-                    <span className="space-y-0.5">
-                      <span className="block text-sm font-medium">
-                        Organization
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        Everyone in the organization can use it.
-                      </span>
-                    </span>
-                  </Label>
-                )}
-                {availableTeams.map((team) => (
-                  <Label
-                    key={team.id}
-                    htmlFor={`service-account-team-${team.id}`}
-                    className={cn(
-                      "flex cursor-pointer items-start gap-2.5 rounded-md p-3 font-normal",
-                      radioCardClass(),
-                    )}
-                    data-testid={getManageCredentialsAddToTeamOptionTestId(
-                      team.name,
-                    )}
-                  >
-                    <RadioGroupItem
-                      id={`service-account-team-${team.id}`}
-                      value={team.id}
-                      className="mt-0.5"
-                    />
-                    <span className="space-y-0.5">
-                      <span className="block text-sm font-medium">
-                        {team.name}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        Members of this team can use it.
-                      </span>
-                    </span>
-                  </Label>
-                ))}
-              </RadioGroup>
+              {canAddOrg && hasTeams && (
+                <RadioGroup
+                  value={owner}
+                  onValueChange={(next) => setOwner(next as Owner)}
+                  className="gap-2"
+                >
+                  <OwnerCard
+                    value="org"
+                    title="Organization"
+                    description="Everyone in the organization can use it."
+                    testId={E2eTestId.ManageCredentialsAddToOrgButton}
+                  />
+                  <OwnerCard
+                    value="team"
+                    title="A team"
+                    description="Members of the team you pick can use it."
+                    testId={E2eTestId.ManageCredentialsAddToTeamOption}
+                  />
+                </RadioGroup>
+              )}
+              {canAddOrg && !hasTeams && (
+                <p className="text-sm text-muted-foreground">
+                  The organization. Everyone in it can use it.
+                </p>
+              )}
+              {owner === "team" && hasTeams && (
+                <TeamSelect
+                  ariaLabel="Team"
+                  value={teamId}
+                  onValueChange={setTeamId}
+                  teams={availableTeams}
+                  className="w-full"
+                />
+              )}
             </div>
           )}
         </DialogBody>
@@ -199,7 +174,7 @@ export function AddServiceAccountDialog({
             Cancel
           </Button>
           <Button
-            disabled={!selected}
+            disabled={!target}
             onClick={handleConfirm}
             data-testid={E2eTestId.AddServiceAccountConfirmButton}
           >
@@ -210,5 +185,39 @@ export function AddServiceAccountDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// === Internal helpers
+
+function OwnerCard({
+  value,
+  title,
+  description,
+  testId,
+}: {
+  value: Owner;
+  title: string;
+  description: string;
+  testId: string;
+}) {
+  const id = `service-account-owner-${value}`;
+  return (
+    <Label
+      htmlFor={id}
+      className={cn(
+        "flex cursor-pointer items-start gap-2.5 rounded-md p-3 font-normal",
+        radioCardClass(),
+      )}
+      data-testid={testId}
+    >
+      <RadioGroupItem id={id} value={value} className="mt-0.5" />
+      <span className="space-y-0.5">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-xs text-muted-foreground">
+          {description}
+        </span>
+      </span>
+    </Label>
   );
 }

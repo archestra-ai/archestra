@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import client from "prom-client";
-import type { OpenAppaYellKind } from "@/types/openappa-yell";
 
 const hooks = new Set([
   "session_start",
@@ -28,11 +27,6 @@ const decisions = new Set([
   "refuse",
   "mcp_result",
 ]);
-const yellKinds = new Set<string>([
-  "agent",
-  "approval_waived",
-  "block_waived",
-] satisfies OpenAppaYellKind[]);
 
 export function initializeOpenappaMetrics(): void {
   if (client.register.getSingleMetric("openappa_hook_dispatches_total")) return;
@@ -49,33 +43,18 @@ export function initializeOpenappaMetrics(): void {
   });
   new client.Counter({
     name: "openappa_yells_total",
-    help: "Committed OpenAPPA yells, as Guardrails -> Yells lists them: one per agent or client-failure report, one per call a Break the glass waiver let through",
-    labelNames: ["kind", "superyell"],
+    help: "Committed OpenAPPA yells, as Guardrails -> Yells lists them: one per agent or client-failure report",
   });
 }
 
-/**
- * Counts a committed yell. Call it only after the row's transaction commits,
- * so a rolled-back waiver is never counted.
- */
-export function observeOpenappaYell(params: {
-  kind: OpenAppaYellKind;
-  superyell: boolean;
-  /** Calls a waiver stands for; an agent report counts once. */
-  calls?: number;
-}): void {
+/** Counts a committed yell. Call it only after the row's insert commits. */
+export function observeOpenappaYell(): void {
   try {
     (
       client.register.getSingleMetric("openappa_yells_total") as
         | client.Counter
         | undefined
-    )?.inc(
-      {
-        kind: yellKinds.has(params.kind) ? params.kind : "other",
-        superyell: String(params.superyell),
-      },
-      params.calls ?? 1,
-    );
+    )?.inc();
   } catch {
     // Instrumentation never changes how a yell is recorded.
   }

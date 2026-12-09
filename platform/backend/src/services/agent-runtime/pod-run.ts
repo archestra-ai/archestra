@@ -10,6 +10,7 @@ import {
 import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
+import { notifyRunStartedWithoutConnection } from "@/agents/task-completion-watcher";
 import config from "@/config";
 import {
   describeK8sApiError,
@@ -238,36 +239,42 @@ async function startAgentRunSession(params: {
       ? priorRun.runtimeLimits?.workspaceGiB
       : resolveRunWorkspaceGiB(chosen.tier, tiers),
   });
-  const { spec, virtualApiKeyId, gatewayTokenId, boundLlm, llmUsage } =
-    await buildAgentRunLaunchSpec({
-      runtime: params.runtime,
-      limits,
-      tiers,
-      taskId: params.taskId,
-      runId,
-      agentId: params.agentId,
-      actor: params.actor,
-      organizationId: params.organizationId,
-      runtimeScope,
-      effectiveNetworkPolicy,
-      appName: organization?.appName ?? DEFAULT_APP_NAME,
-      task,
-      runMode: params.runMode,
-      inputFiles,
-      ephemeralCredentials: params.ephemeralCredentials,
-      ...(workspace
-        ? {
+  const {
+    spec,
+    virtualApiKeyId,
+    gatewayTokenId,
+    boundLlm,
+    llmUsage,
+    unavailableCredentials,
+  } = await buildAgentRunLaunchSpec({
+    runtime: params.runtime,
+    limits,
+    tiers,
+    taskId: params.taskId,
+    runId,
+    agentId: params.agentId,
+    actor: params.actor,
+    organizationId: params.organizationId,
+    runtimeScope,
+    effectiveNetworkPolicy,
+    appName: organization?.appName ?? DEFAULT_APP_NAME,
+    task,
+    runMode: params.runMode,
+    inputFiles,
+    ephemeralCredentials: params.ephemeralCredentials,
+    ...(workspace
+      ? {
+          workspaceId: workspace.id,
+          runtimeSession: runtimeOpenAppaSession({
+            organizationId: params.organizationId,
             workspaceId: workspace.id,
-            runtimeSession: runtimeOpenAppaSession({
-              organizationId: params.organizationId,
-              workspaceId: workspace.id,
-              workloadName: workspace.workloadName,
-              actorKind: workspace.actorKind,
-              actorId: workspace.actorId,
-            }),
-          }
-        : {}),
-    });
+            workloadName: workspace.workloadName,
+            actorKind: workspace.actorKind,
+            actorId: workspace.actorId,
+          }),
+        }
+      : {}),
+  });
 
   if (workspace) {
     spec.frozenName = workspace.workloadName;
@@ -315,6 +322,8 @@ async function startAgentRunSession(params: {
     virtualApiKeyId,
     gatewayTokenId,
     completionTarget: params.completionTarget,
+    unavailableCredentials:
+      unavailableCredentials.length > 0 ? unavailableCredentials : null,
     replacePriorAttempt: params.replacePriorAttempt,
   });
 
@@ -498,6 +507,8 @@ async function startAgentRunSession(params: {
   }
 
   params.onSessionStarted?.(llmUsage);
+  // Said in the thread as the run starts, not once it is stuck without it.
+  trackBackgroundWork(notifyRunStartedWithoutConnection(session));
   return session;
 }
 

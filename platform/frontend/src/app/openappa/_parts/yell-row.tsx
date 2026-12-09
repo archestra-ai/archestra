@@ -11,8 +11,6 @@ import {
   MessageCircle,
   MessagesSquare,
   RotateCcw,
-  ShieldAlert,
-  ShieldOff,
   UserRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -268,60 +266,6 @@ export function YellCaller({ yell }: { yell: OpenAppaYell }) {
         {callerApp ? <span className="sr-only"> (app)</span> : null}
       </span>
     </span>
-  );
-}
-
-export const BROKE_THE_GLASS_HINT =
-  "Broke the glass: guardrails turned off for this session";
-
-/** The same guardrails marker on desktop/mobile rows and the detail page. */
-export function YellGuardrailsMark({ yell }: { yell: OpenAppaYell }) {
-  return yell.kind === "agent" ? (
-    <BrokeTheGlassMark yell={yell} />
-  ) : (
-    <WaivedCallMark yell={yell} />
-  );
-}
-
-/**
- * For a yell the platform raised under the Break the glass settings: which
- * kind of blocked call it let through, and how many times.
- */
-function WaivedCallMark({ yell }: { yell: OpenAppaYell }) {
-  if (yell.kind === "agent") return null;
-  const hint = `${WAIVED_CALL_HINT[yell.kind]}${yell.count > 1 ? ` (${yell.count} calls)` : ""}`;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-flex shrink-0 cursor-default items-center gap-0.5 text-xs text-muted-foreground">
-          <ShieldAlert className="size-3.5" aria-label={hint} />
-          {yell.count > 1 && (
-            <span className="tabular-nums">×{yell.count}</span>
-          )}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{hint}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-const WAIVED_CALL_HINT = {
-  approval_waived: "Break the glass waived human approval",
-  block_waived: "Other blocked calls: a blocked call was let through",
-} as const;
-
-/** A shield-off icon with its explanation on hover; nothing for a plain yell. */
-function BrokeTheGlassMark({ yell }: { yell: OpenAppaYell }) {
-  if (!yell.superyell) return null;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-flex shrink-0 cursor-default text-muted-foreground">
-          <ShieldOff className="size-3.5" aria-label={BROKE_THE_GLASS_HINT} />
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{BROKE_THE_GLASS_HINT}</TooltipContent>
-    </Tooltip>
   );
 }
 

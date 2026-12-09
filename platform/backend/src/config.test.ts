@@ -45,13 +45,12 @@ import config, {
   parseClampedInt,
   parseClampedIntOrZero,
   parseClusterDnsIps,
-  parseCodeRuntimeDaggerRunnerHost,
   parseCommaSeparatedList,
   parseConnectorSyncMaxDuration,
   parseContentMaxLength,
   parseDatabasePoolMax,
   parseDatabaseStatementTimeoutMillis,
-  parseEngineDeniedCidrs,
+  parseSandboxDeniedCidrs,
   parseFileStorageFilesystemRoot,
   parseFileStorageProvider,
   parseFileStorageS3Config,
@@ -83,7 +82,6 @@ import config, {
   parseRefreshTokenReuseGraceSeconds,
   parseRetentionDays,
   parseSampleRate,
-  parseSandboxMemoryMaxBytes,
   parseShutdownSeconds,
   parseSpiffeTrustDomain,
   parseSreApiServerCidrs,
@@ -2577,57 +2575,8 @@ describe("parseSampleRate", () => {
   });
 });
 
-describe("parseCodeRuntimeDaggerRunnerHost", () => {
-  test("should return undefined when host is unset", () => {
-    expect(parseCodeRuntimeDaggerRunnerHost(undefined)).toBeUndefined();
-  });
-
-  test("should trim and return kube-pod runner host", () => {
-    expect(
-      parseCodeRuntimeDaggerRunnerHost(
-        " kube-pod://dagger-runtime-engine-0?namespace=dagger&container=dagger-engine ",
-      ),
-    ).toBe(
-      "kube-pod://dagger-runtime-engine-0?namespace=dagger&container=dagger-engine",
-    );
-  });
-
-  test("should trim and return TCP runner host", () => {
-    expect(
-      parseCodeRuntimeDaggerRunnerHost(
-        " tcp://dagger-runtime.dagger.svc.cluster.local:1234 ",
-      ),
-    ).toBe("tcp://dagger-runtime.dagger.svc.cluster.local:1234");
-  });
-
-  // A blank host is the normal "no sandbox here" case, not a misconfiguration:
-  // it must stay silent. A malformed one is logged. The gate relies on exactly
-  // this distinction to decide whether to fail closed.
-  test("treats a whitespace-only host as unset, without logging an error", () => {
-    vi.mocked(logger.error).mockClear();
-    expect(parseCodeRuntimeDaggerRunnerHost("   ")).toBeUndefined();
-    expect(logger.error).not.toHaveBeenCalled();
-  });
-
-  test("rejects a supported scheme in the wrong case, and says so", () => {
-    vi.mocked(logger.error).mockClear();
-    expect(
-      parseCodeRuntimeDaggerRunnerHost("TCP://dagger:1234"),
-    ).toBeUndefined();
-    expect(logger.error).toHaveBeenCalled();
-  });
-
-  test("should return undefined for unsupported runner hosts", () => {
-    expect(
-      parseCodeRuntimeDaggerRunnerHost("unix:///run/dagger/engine.sock"),
-    ).toBeUndefined();
-  });
-});
-
 describe("isCodeRuntimeEnabled", () => {
   const base = {
-    runnerHost: undefined,
-    runnerHostEnv: undefined,
     codeRuntimeEnabledEnv: undefined,
     kubeconfig: undefined,
     loadKubeconfigFromCurrentCluster: undefined,
@@ -2640,94 +2589,6 @@ describe("isCodeRuntimeEnabled", () => {
         codeRuntimeEnabledEnv: "true",
         loadKubeconfigFromCurrentCluster: "true",
         orchestratorEnabledEnv: "false",
-      }),
-    ).toBe(false);
-  });
-
-  test("enabled when an explicit runner host is configured, even without k8s", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: "tcp://dagger.dagger.svc.cluster.local:1234",
-        runnerHostEnv: "tcp://dagger.dagger.svc.cluster.local:1234",
-      }),
-    ).toBe(true);
-  });
-
-  test("an explicit runner host wins even when the flag is unset", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: "kube-pod://engine?namespace=dagger",
-        codeRuntimeEnabledEnv: undefined,
-      }),
-    ).toBe(true);
-  });
-
-  // The documented kill switch: "To turn it off, set ARCHESTRA_CODE_RUNTIME_ENABLED
-  // =false". It must beat a runner host, or an operator cannot disable the sandbox
-  // on a deployment (quickstart, BYO) that supplies one.
-  // A host that is set but malformed parses to `undefined`, which is otherwise
-  // indistinguishable from "unset". Falling through to the k8s path would
-  // provision code-managed engines for an operator who asked for a BYO runner,
-  // while the parser logs "code runtime disabled".
-  test("a malformed runner host disables, it does not fall through to k8s", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: undefined,
-        runnerHostEnv: "http://not-a-dagger-scheme:1234",
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: "true",
-      }),
-    ).toBe(false);
-  });
-
-  test("a blank runner host is 'unset', not malformed", () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: undefined,
-        runnerHostEnv: "   ",
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: "true",
-      }),
-    ).toBe(true);
-  });
-
-  // The contract that matters is the parser and the gate together: the parser is
-  // what turns a malformed host into `undefined` in production.
-  test("parser + gate: a malformed host fails closed end to end", () => {
-    const envValue = "https://dagger.example.com";
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: parseCodeRuntimeDaggerRunnerHost(envValue),
-        runnerHostEnv: envValue,
-        codeRuntimeEnabledEnv: "true",
-        loadKubeconfigFromCurrentCluster: "true",
-      }),
-    ).toBe(false);
-  });
-
-  test("parser + gate: a supported host enables", () => {
-    const envValue = "kube-pod://engine?namespace=dagger";
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        runnerHost: parseCodeRuntimeDaggerRunnerHost(envValue),
-        runnerHostEnv: envValue,
-      }),
-    ).toBe(true);
-  });
-
-  test('"false" disables even when an explicit runner host is set', () => {
-    expect(
-      isCodeRuntimeEnabled({
-        ...base,
-        codeRuntimeEnabledEnv: "false",
-        runnerHost: "tcp://dagger:1234",
-        runnerHostEnv: "tcp://dagger:1234",
       }),
     ).toBe(false);
   });
@@ -2856,58 +2717,6 @@ describe("k8sMemoryQuantityToBytes", () => {
   });
 });
 
-describe("parseSandboxMemoryMaxBytes", () => {
-  test("defaults to 5Gi and resolves a quantity to bytes", () => {
-    expect(parseSandboxMemoryMaxBytes(undefined, "6Gi")).toBe(5 * 1024 ** 3);
-    expect(parseSandboxMemoryMaxBytes("1Gi", "6Gi")).toBe(1024 ** 3);
-    expect(parseSandboxMemoryMaxBytes("512Mi", "6Gi")).toBe(512 * 1024 ** 2);
-  });
-
-  // The value lands in a cgroup's memory.max. Read as a bare number, "5Gi"
-  // would become a 5-byte ceiling and kill every run that allocated anything,
-  // so an unparseable value has to fall back rather than be honoured.
-  test("falls back and reports a value that is not a quantity", () => {
-    const logged = vi.mocked(logger.error);
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("5 gigabytes", "6Gi")).toBe(
-      5 * 1024 ** 3,
-    );
-    expect(logged).toHaveBeenCalledTimes(1);
-
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("0", "6Gi")).toBe(5 * 1024 ** 3);
-    expect(logged).toHaveBeenCalledTimes(1);
-  });
-
-  // The ceiling bounds a cgroup the scheduler cannot see, so the request is the
-  // only thing reserving node capacity for it. At or above the request the
-  // engine can hold more than it reserved, and the shortfall is charged to
-  // whatever else the node runs — the value still applies, but it is flagged.
-  test("flags a ceiling that is not below the engine's memory request", () => {
-    const logged = vi.mocked(logger.error);
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("4Gi", "4Gi")).toBe(4 * 1024 ** 3);
-    expect(logged).toHaveBeenCalledTimes(1);
-
-    logged.mockClear();
-    parseSandboxMemoryMaxBytes("1Gi", "512Mi");
-    expect(logged).toHaveBeenCalledTimes(1);
-
-    logged.mockClear();
-    parseSandboxMemoryMaxBytes("1Gi", "4Gi");
-    expect(logged).not.toHaveBeenCalled();
-  });
-
-  test("does not flag when the request is not a parseable quantity", () => {
-    const logged = vi.mocked(logger.error);
-    logged.mockClear();
-    expect(parseSandboxMemoryMaxBytes("4Gi", "not-a-quantity")).toBe(
-      4 * 1024 ** 3,
-    );
-    expect(logged).not.toHaveBeenCalled();
-  });
-});
-
 describe("parseClusterDnsIps", () => {
   test("keeps IPv4 and IPv6 resolver addresses", () => {
     expect(parseClusterDnsIps(" 172.20.0.10 , fd00:ec2::10 ")).toEqual([
@@ -2927,18 +2736,18 @@ describe("parseClusterDnsIps", () => {
   });
 });
 
-describe("parseEngineDeniedCidrs", () => {
+describe("parseSandboxDeniedCidrs", () => {
   test("returns an empty list when unset or empty", () => {
-    expect(parseEngineDeniedCidrs(undefined)).toEqual([]);
-    expect(parseEngineDeniedCidrs("")).toEqual([]);
+    expect(parseSandboxDeniedCidrs(undefined)).toEqual([]);
+    expect(parseSandboxDeniedCidrs("")).toEqual([]);
   });
 
   test("keeps valid IPv4 CIDRs", () => {
-    expect(parseEngineDeniedCidrs("100.68.0.0/16,34.118.224.0/20")).toEqual([
+    expect(parseSandboxDeniedCidrs("100.68.0.0/16,34.118.224.0/20")).toEqual([
       "100.68.0.0/16",
       "34.118.224.0/20",
     ]);
-    expect(parseEngineDeniedCidrs("0.0.0.0/0,255.255.255.255/32")).toEqual([
+    expect(parseSandboxDeniedCidrs("0.0.0.0/0,255.255.255.255/32")).toEqual([
       "0.0.0.0/0",
       "255.255.255.255/32",
     ]);
@@ -2949,7 +2758,7 @@ describe("parseEngineDeniedCidrs", () => {
   // leaves a privileged engine running with no egress policy at all. Dropping
   // the bad entry keeps the built-in denials in force.
   test("trims whitespace around entries", () => {
-    expect(parseEngineDeniedCidrs(" 10.1.0.0/16 , 192.0.2.0/24 ")).toEqual([
+    expect(parseSandboxDeniedCidrs(" 10.1.0.0/16 , 192.0.2.0/24 ")).toEqual([
       "10.1.0.0/16",
       "192.0.2.0/24",
     ]);
@@ -2957,7 +2766,7 @@ describe("parseEngineDeniedCidrs", () => {
 
   test("drops every entry when none is valid, and logs them", () => {
     vi.mocked(logger.error).mockClear();
-    expect(parseEngineDeniedCidrs("nonsense,also-bad")).toEqual([]);
+    expect(parseSandboxDeniedCidrs("nonsense,also-bad")).toEqual([]);
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining("nonsense"),
     );
@@ -2966,7 +2775,7 @@ describe("parseEngineDeniedCidrs", () => {
   // A leading zero makes an octet octal-ambiguous across parsers, so the whole
   // entry is rejected rather than silently denying a different range.
   test("rejects an octet with a leading zero", () => {
-    expect(parseEngineDeniedCidrs("010.0.0.0/8")).toEqual([]);
+    expect(parseSandboxDeniedCidrs("010.0.0.0/8")).toEqual([]);
   });
 
   test.each([
@@ -2977,7 +2786,7 @@ describe("parseEngineDeniedCidrs", () => {
     "10.0.0.0/8/8",
     "fc00::/7", // IPv6 goes on the v6 rule, not this list
   ])("drops the invalid entry %s", (bad) => {
-    expect(parseEngineDeniedCidrs(`10.1.0.0/16,${bad},192.0.2.0/24`)).toEqual([
+    expect(parseSandboxDeniedCidrs(`10.1.0.0/16,${bad},192.0.2.0/24`)).toEqual([
       "10.1.0.0/16",
       "192.0.2.0/24",
     ]);
@@ -4058,29 +3867,19 @@ describe("OpenAPPA feature configuration", () => {
     );
   });
 
-  test("the Break the glass variables override only while set, and refuse other values", () => {
-    expect(parseOpenAppaConfig()).not.toHaveProperty("breakTheGlassOverrides");
+  test("the human approval variable overrides only while set, and refuses other values", () => {
+    expect(parseOpenAppaConfig()).not.toHaveProperty(
+      "humanApprovalModeOverride",
+    );
+    expect(parseOpenAppaConfig({ humanApprovalMode: " " })).not.toHaveProperty(
+      "humanApprovalModeOverride",
+    );
     expect(
-      parseOpenAppaConfig({ humanApprovalMode: "", softBlockMode: " " }),
-    ).not.toHaveProperty("breakTheGlassOverrides");
-    expect(
-      parseOpenAppaConfig({ humanApprovalMode: "block" })
-        .breakTheGlassOverrides,
-    ).toEqual({ humanApprovalMode: "block" });
-    expect(
-      parseOpenAppaConfig({
-        humanApprovalMode: " unattended ",
-        softBlockMode: "allow",
-      }).breakTheGlassOverrides,
-    ).toEqual({
-      humanApprovalMode: "unattended",
-      unapprovableBlockMode: "allow",
-    });
+      parseOpenAppaConfig({ humanApprovalMode: " unattended " })
+        .humanApprovalModeOverride,
+    ).toBe("unattended");
     expect(() => parseOpenAppaConfig({ humanApprovalMode: "always" })).toThrow(
       "ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE must be one of: block, unattended, everywhere",
-    );
-    expect(() => parseOpenAppaConfig({ softBlockMode: "waive" })).toThrow(
-      "ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE must be one of: refuse, allow",
     );
   });
 

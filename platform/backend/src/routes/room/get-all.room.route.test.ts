@@ -4,7 +4,7 @@ import { useRoomTestApp } from "@/test/room-route-app";
 describe("GET /api/rooms/all", () => {
   const ctx = useRoomTestApp();
 
-  test("lists every room of the organization that is not private, with who made each", async () => {
+  test("lists every room of the organization that is not private, with who made each and whether the caller did", async () => {
     const shared = await ctx.makeRoom({ name: "shared" });
     const other = await ctx.makeRoom({ name: "other" });
 
@@ -17,11 +17,9 @@ describe("GET /api/rooms/all", () => {
     expect(response.statusCode, response.body).toBe(200);
     const room = {
       topic: "",
-      intro: "",
-      remindEvery: 5,
-      autoJoin: true,
       private: false,
       createdByName: "Alice",
+      mine: false,
     };
     expect(response.json()).toEqual({
       rooms: [
@@ -45,6 +43,12 @@ describe("GET /api/rooms/all", () => {
         .json()
         .rooms.map((room: { name: string }) => room.name);
 
+    const mine = await ctx.app.inject({
+      method: "GET",
+      url: "/api/rooms/all",
+      headers: ctx.as(ctx.alice),
+    });
+    expect(mine.json().rooms[0]).toMatchObject({ mine: true });
     expect(await all(ctx.bob)).toEqual(["open"]);
     expect(await all(ctx.alice)).toEqual(["alice-notes", "open"]);
   });

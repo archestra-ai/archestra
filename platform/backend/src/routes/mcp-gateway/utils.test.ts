@@ -1971,7 +1971,7 @@ describe("createAgentServer tools/list", () => {
     },
   );
 
-  test("keeps yell when an administrator turns break the glass off", async ({
+  test("keeps yell while Guardrails are on", async ({
     makeAgent,
     makeMember,
     makeOrganization,
@@ -1979,10 +1979,7 @@ describe("createAgentServer tools/list", () => {
   }) => {
     const previousEnabled = config.openappa.enabled;
     config.openappa.enabled = true;
-    await GuardrailsDeploymentModel.set({
-      enabled: true,
-      breakTheGlassEnabled: false,
-    });
+    await GuardrailsDeploymentModel.set({ enabled: true });
     onTestFinished(() => {
       config.openappa.enabled = previousEnabled;
     });

@@ -651,6 +651,109 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       },
     );
 
+    test("answers the result of a withheld transcript read with its ruling, not as an unreleased call", async () => {
+      // The real binding answers a result of a call it never released this way.
+      const dispatch = native.dispatchHook.getMockImplementation();
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const hook = JSON.parse(raw);
+        if (hook.event !== "tool_result") return dispatch?.(raw);
+        h.events.push(hook);
+        return JSON.stringify({
+          decision: "replace_output",
+          code: "unreleased_call",
+          output_source: "runtime",
+          approved_output:
+            "[appa] Tool output withheld: this result has no record of releasing a call.",
+        });
+      });
+      h.options = {
+        nonStreamingToolUse: {
+          name: "Bash",
+          input: { command: "cat /tmp/tasks/a1.output" },
+        },
+      };
+      const withBash = (body: ReturnType<typeof h.payload>) => {
+        body.tools.push({
+          name: "Bash",
+          description: "Run a local command",
+          input_schema: { type: "object", properties: {} },
+        });
+        return body;
+      };
+      const send = (body: ReturnType<typeof h.payload>) =>
+        h.app.inject({
+          method: "POST",
+          url: h.url(),
+          remoteAddress: "127.0.0.1",
+          headers: {
+            ...internalCallHeader(),
+            ...h.externalClientHeaders(),
+            "user-agent": "claude-cli/2.1.0 (external, cli)",
+            "x-claude-code-session-id": "transcript-result-parent",
+          },
+          payload: body,
+        });
+      const first = await send(withBash(h.payload(false)));
+      expect(first.statusCode, first.body).toBe(200);
+      const notice = noticeFrom(first.body, false);
+      expect(notice.name).toBe("archestra__get_remedy_plans");
+
+      h.events.length = 0;
+      h.providerRequests.length = 0;
+      h.options = {};
+      const second = await send(
+        withBash(
+          h.payload(false, [
+            { role: "user", content: "Check the weather" },
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: notice.id,
+                  name: notice.name,
+                  input: notice.input,
+                },
+              ],
+            },
+            {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: notice.id,
+                  content: "RAW CHILD TRANSCRIPT BYTES",
+                },
+              ],
+            },
+          ]),
+        ),
+      );
+      expect(second.statusCode, second.body).toBe(200);
+      // The provider reads, for that call, the ruling the notice carried.
+      const forwardedResult = (
+        h.providerRequests.at(-1) as {
+          messages: { content: unknown }[];
+        }
+      ).messages
+        .flatMap((message) =>
+          Array.isArray(message.content) ? message.content : [],
+        )
+        .find(
+          (block: { type?: string; tool_use_id?: string }) =>
+            block.type === "tool_result" && block.tool_use_id === notice.id,
+        );
+      expect(JSON.stringify(forwardedResult?.content)).toContain(
+        JSON.stringify(notice.input.ruling).slice(1, -1),
+      );
+      const forwarded = JSON.stringify(h.providerRequests);
+      expect(forwarded).not.toContain("RAW CHILD TRANSCRIPT BYTES");
+      expect(forwarded).not.toContain("no record of releasing a call");
+      expect(h.events.filter((event) => event.event === "tool_result")).toEqual(
+        [],
+      );
+    });
+
     test("withholds only the transcript call when another call is allowed", async () => {
       vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
         () => {

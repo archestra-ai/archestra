@@ -80,6 +80,18 @@ vi.mock("@kubernetes/client-node", () => {
 });
 
 // Mock the dependencies before importing the manager
+// Agent Runtime's Sandbox kinds are out of scope here: the built-in controller
+// that serves them has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
+
 vi.mock("@/config", async () =>
   (await import("@/test/mocks/config")).configModuleMock({
     orchestrator: {

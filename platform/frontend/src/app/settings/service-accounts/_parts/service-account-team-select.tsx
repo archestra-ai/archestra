@@ -1,14 +1,8 @@
 "use client";
 
+import { TeamSelect } from "@/components/team-select";
 import { FieldDescription } from "@/components/ui/field-description";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAssignableTeams, useTeam } from "@/lib/teams/team.query";
 
@@ -41,22 +35,15 @@ export function ServiceAccountTeamSelect({
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>Team</Label>
-      <Select
-        value={value ?? NO_TEAM}
-        onValueChange={(next) => onChange(next === NO_TEAM ? null : next)}
-      >
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue placeholder="No team" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NO_TEAM}>No team</SelectItem>
-          {options.map((team) => (
-            <SelectItem key={team.id} value={team.id}>
-              {team.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <TeamSelect
+        id={id}
+        value={value}
+        onValueChange={onChange}
+        teams={options}
+        noneOption={{ label: "No team" }}
+        placeholder="No team"
+        className="w-full"
+      />
       <FieldDescription>
         Optional. The account can use anything shared with this team, including
         the team&apos;s MCP connections, and gets the roles the team passes
@@ -65,7 +52,3 @@ export function ServiceAccountTeamSelect({
     </div>
   );
 }
-
-// === Internal helpers
-
-const NO_TEAM = "__none__";

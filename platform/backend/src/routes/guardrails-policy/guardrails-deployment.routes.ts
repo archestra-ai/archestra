@@ -22,17 +22,12 @@ const status = z.object({
   /** Deprecated legacy settings below: derived from and written with the above. */
   enabled: z.boolean(),
   unsupportedClientAction: UnsupportedAppaClientActionSchema,
-  breakTheGlassEnabled: z.boolean(),
   humanApprovalMode: HumanApprovalModeSchema,
   unapprovableBlockMode: UnapprovableBlockModeSchema,
   /** Settings an environment variable sets; the API refuses to change them. */
   environmentOverrides: z.array(
     z.object({
-      setting: z.enum([
-        "humanApprovalMode",
-        "personApproval",
-        "unapprovableBlockMode",
-      ]),
+      setting: z.enum(["humanApprovalMode", "personApproval"]),
       variable: z.string(),
     }),
   ),
@@ -70,7 +65,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             enabled: z.boolean().optional(),
             unsupportedClientAction:
               UnsupportedAppaClientActionSchema.optional(),
-            breakTheGlassEnabled: z.boolean().optional(),
             humanApprovalMode: HumanApprovalModeSchema.optional(),
             unapprovableBlockMode: UnapprovableBlockModeSchema.optional(),
             annotatorModelId: z.string().uuid().nullable().optional(),

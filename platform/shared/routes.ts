@@ -163,6 +163,7 @@ export const RouteId = {
   CreateRoom: "createRoom",
   GetRooms: "getRooms",
   UpdateRoom: "updateRoom",
+  DeleteRoom: "deleteRoom",
   GetRoomsWaiting: "getRoomsWaiting",
   GetAllRooms: "getAllRooms",
   PostRoomMessage: "postRoomMessage",

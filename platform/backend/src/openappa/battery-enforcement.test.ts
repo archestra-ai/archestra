@@ -74,10 +74,10 @@ afterAll(() => new Promise<void>((resolve) => noop.close(() => resolve())));
 
 describe("a deployed battery's composition reaches enforcement", () => {
   const openappa = { ...config.openappa };
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   afterEach(() => {
     config.openappa = { ...openappa };
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   });
 
   test("no tool a bundled battery governs falls to the root catch-all, base alone or multi-user", async ({
@@ -125,7 +125,7 @@ describe("a deployed battery's composition reaches enforcement", () => {
         });
       }
       config.openappa.enabled = true;
-      config.daggerRuntime.enabled = mode === "multi-user";
+      config.codeRuntime.enabled = mode === "multi-user";
       await declareRoot({
         organizationId,
         userId: admin.id,
@@ -336,13 +336,13 @@ ${catchAllRules()}`,
     });
     expect(await decide(organizationId, [READ])).toEqual([UNANSWERED_HELPER]);
 
-    config.daggerRuntime.enabled = false;
+    config.codeRuntime.enabled = false;
     // The stored composition holds until something recomposes it.
     expect(await decide(organizationId, [READ])).toEqual([UNANSWERED_HELPER]);
     await recompileAllOnStart();
     expect(await decide(organizationId, [READ])).toEqual([BASE_READ]);
 
-    config.daggerRuntime.enabled = true;
+    config.codeRuntime.enabled = true;
     await recompileAllOnStart();
     expect(await decide(organizationId, [READ])).toEqual([UNANSWERED_HELPER]);
   });

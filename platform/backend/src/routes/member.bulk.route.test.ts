@@ -186,7 +186,7 @@ describe("DELETE /api/members/bulk", () => {
     makeTool,
   }) => {
     const openappa = { ...config.openappa };
-    const sandbox = config.daggerRuntime.enabled;
+    const sandbox = config.codeRuntime.enabled;
     try {
       await deployGithubWithRoster({
         organizationId,
@@ -223,7 +223,7 @@ describe("DELETE /api/members/bulk", () => {
       });
     } finally {
       config.openappa = openappa;
-      config.daggerRuntime.enabled = sandbox;
+      config.codeRuntime.enabled = sandbox;
     }
   });
 

@@ -2,17 +2,8 @@ import { z } from "zod";
 
 /** What a person in a room may set on it besides its name. */
 const RoomSettingsSchema = z.object({
-  /** What the room is for, in a line. */
-  topic: z.string().trim().max(500),
-  /** A message shown to a session once, when it joins the room. */
-  intro: z.string().trim().max(10_000),
-  /** How many prompts pass between reminders to share findings in the room. */
-  remindEvery: z.number().int().min(1).max(1000),
-  /**
-   * When on, the coding sessions of the people in the room are asked to join
-   * it by themselves.
-   */
-  autoJoin: z.boolean(),
+  /** What the room is for: its one description. */
+  topic: z.string().trim().max(2000),
 });
 
 export const RoomSchema = RoomSettingsSchema.extend({
@@ -28,10 +19,11 @@ export const RoomListSchema = z.object({
   rooms: z.array(
     RoomSchema.extend({
       /**
-       * The names of the people in the room, so a machine can address them:
-       * every person of the organization, or only who made a private room.
+       * Always false. An archestra CLI from before rooms lost auto-join
+       * reads a room that does not say as one with auto-join on, and would
+       * tell every session to join it.
        */
-      members: z.array(z.string()),
+      autoJoin: z.literal(false),
     }),
   ),
 });
@@ -42,17 +34,25 @@ export const RoomDirectorySchema = z.object({
     RoomSchema.extend({
       /** Who made the room; null when that person is gone. */
       createdByName: z.string().nullable(),
+      /** The caller made the room: only they may delete it. */
+      mine: z.boolean(),
     }),
   ),
 });
 
 export const CreateRoomBodySchema = RoomSettingsSchema.partial().extend({
   name: z.string().trim().min(1).max(100),
-  /** Set when the room is made, and not changed after. */
+  /** Set when the room is made. Later it can only be opened to everyone. */
   private: z.boolean().optional(),
 });
 
-export const UpdateRoomBodySchema = RoomSettingsSchema.partial();
+export const UpdateRoomBodySchema = RoomSettingsSchema.partial().extend({
+  /**
+   * Only `false`: a private room is opened to everyone in the organization.
+   * A room that everyone is in is never made private.
+   */
+  private: z.literal(false).optional(),
+});
 
 export const RoomFileSchema = z.object({
   id: z.string().uuid(),
@@ -80,7 +80,10 @@ export const PostRoomMessageBodySchema = z.object({
   body: z.string().min(1).max(100_000),
   replyToSeq: z.number().int().positive().optional(),
   fileIds: z.array(z.string().uuid()).max(20).optional(),
-  /** Email, or name, of the person in the room this message waits for. */
+  /**
+   * Email, or name, of the person in the room this message waits for. Left
+   * out, the message waits for the first person it mentions as `@Name`.
+   */
   askEmail: z.string().trim().min(1).max(320).optional(),
 });
 

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractMcpHumanRuling } from "@archestra/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { createChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
@@ -61,7 +61,7 @@ vi.mock("@/cache-manager");
 describe("OpenAPPA on the existing LLM proxy", () => {
   const h = useOpenAppaProxyHarness();
 
-  describe("the removed session waivers", () => {
+  describe("a session stays governed", () => {
     const send = () =>
       h.post(h.payload(false), { "x-archestra-source": "api" });
     const unenforcedSessions = () =>
@@ -69,22 +69,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     let restoreConfig: () => void;
 
     beforeEach(() => {
-      const overrides = config.openappa.breakTheGlassOverrides;
       const yellEnabled = config.openappa.yellEnabled;
-      config.openappa.breakTheGlassOverrides = {
-        ...overrides,
-        unapprovableBlockMode: "allow",
-      };
       config.openappa.yellEnabled = false;
       restoreConfig = () => {
-        config.openappa.breakTheGlassOverrides = overrides;
         config.openappa.yellEnabled = yellEnabled;
       };
     });
 
     afterEach(() => restoreConfig());
 
-    test("a soft-block setting no longer waives a blocked call or takes its session out of OpenAPPA", async () => {
+    test("after a blocked call", async () => {
       expect((await send()).statusCode).toBe(200);
       h.block = true;
       await send();
@@ -96,11 +90,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events.length).toBeGreaterThan(dispatched);
     });
 
-    test("a superyell record from an earlier release no longer takes a session out of OpenAPPA", async () => {
+    test("under a record an earlier release wrote with another reason", async () => {
       await db.insert(database.schema.openappaUnenforcedSessionsTable).values({
         organizationId: h.agent.organizationId,
         sessionId: scopedSessionId(`user:${h.userId}`, h.sessionId),
-        reason: "superyell",
+        reason: sql`'earlier-release'`,
       });
 
       expect((await send()).statusCode).toBe(200);
@@ -1124,8 +1118,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         { stream: false, state: "active" },
         { stream: true, state: "active" },
         { stream: true, state: "off" },
-        // A superyell record from an earlier release no longer counts.
-        { stream: true, state: "legacy superyell" },
+        // A record an earlier release wrote with another reason is ignored.
+        { stream: true, state: "earlier-release record" },
         { stream: true, state: "error" },
       ] as const
     ).flatMap((entry) => [
@@ -1182,15 +1176,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       } as never);
       const nativeId = `${client}-receipt-session`;
       if (state === "off") await GuardrailsDeploymentModel.setEnabled(false);
-      if (state === "legacy superyell")
+      if (state === "earlier-release record")
         await db
           .insert(database.schema.openappaUnenforcedSessionsTable)
           .values({
             organizationId: h.agent.organizationId,
             sessionId: `user:${h.userId}|${nativeId}`,
-            reason: "superyell",
+            reason: sql`'earlier-release'`,
           });
-      const governed = state === "active" || state === "legacy superyell";
+      const governed = state === "active" || state === "earlier-release record";
       if (state === "error")
         native.dispatchHook.mockRejectedValue(new Error("unavailable"));
       const send = (input: unknown[], model = "gpt-5.5") =>

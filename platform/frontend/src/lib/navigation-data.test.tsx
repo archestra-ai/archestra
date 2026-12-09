@@ -20,7 +20,7 @@ import {
   useAgentCatalog,
 } from "@/lib/agent-catalog.query";
 import { useProfilesPaginated } from "@/lib/agent.query";
-import { prefetchApps, useApps } from "@/lib/app.query";
+import { prefetchApps, useAllApps, useApps } from "@/lib/app.query";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import {
   makeAgent,
@@ -132,9 +132,7 @@ describe("navigation data reuse", () => {
     await Promise.all([prefetchApps(client), prefetchApps(client)]);
     const { result } = renderHook(
       () =>
-        useApps({
-          limit: 100,
-          offset: 0,
+        useAllApps({
           search: undefined,
           scope: undefined,
           authorIds: undefined,
@@ -147,10 +145,9 @@ describe("navigation data reuse", () => {
     expect(result.current.data?.data[0].name).toBe("Prefetched app");
     expect(requests).toEqual(["?limit=100&offset=0"]);
 
-    const filtered = renderHook(
-      () => useApps({ limit: 100, offset: 0, search: "other" }),
-      { wrapper },
-    );
+    const filtered = renderHook(() => useAllApps({ search: "other" }), {
+      wrapper,
+    });
     expect(filtered.result.current.data).toBeUndefined();
     await waitFor(() => expect(requests).toHaveLength(2));
   });

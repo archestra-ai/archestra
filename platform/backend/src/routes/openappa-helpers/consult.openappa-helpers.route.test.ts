@@ -457,8 +457,8 @@ describe("battery helper bridge", () => {
       return typeof answer === "number" ? answer : answer.members.sort();
     };
 
-    const pool = config.daggerRuntime.maxConcurrent;
-    config.daggerRuntime.maxConcurrent = 1;
+    const pool = config.codeRuntime.maxConcurrent;
+    config.codeRuntime.maxConcurrent = 1;
     try {
       expect(
         await Promise.all([members("members"), members("members")]),
@@ -467,7 +467,7 @@ describe("battery helper bridge", () => {
         [admin, "alice@example.com", "bob@example.com"].sort(),
       ]);
     } finally {
-      config.daggerRuntime.maxConcurrent = pool;
+      config.codeRuntime.maxConcurrent = pool;
     }
 
     expect(await members("members")).toEqual(
@@ -512,8 +512,8 @@ describe("battery helper bridge", () => {
       externalName: "github.repository-visibility",
       request: JSON.stringify(envelope),
     };
-    const pool = config.daggerRuntime.maxConcurrent;
-    config.daggerRuntime.maxConcurrent = 1;
+    const pool = config.codeRuntime.maxConcurrent;
+    config.codeRuntime.maxConcurrent = 1;
     let outcomes: string[];
     try {
       outcomes = (
@@ -523,7 +523,7 @@ describe("battery helper bridge", () => {
         ])
       ).map((outcome) => outcome.kind);
     } finally {
-      config.daggerRuntime.maxConcurrent = pool;
+      config.codeRuntime.maxConcurrent = pool;
     }
     expect(outcomes.sort()).toEqual(["failed", "failed"]);
     // A later validation failure is still reported as its actual cause.
@@ -560,8 +560,8 @@ describe("battery helper bridge", () => {
       externalName: "github.repository-visibility",
       request: JSON.stringify(envelope),
     };
-    const pool = config.daggerRuntime.maxConcurrent;
-    config.daggerRuntime.maxConcurrent = 1;
+    const pool = config.codeRuntime.maxConcurrent;
+    config.codeRuntime.maxConcurrent = 1;
     const first = openappaHelperBridge.consult(params);
     let waiting: ReturnType<typeof openappaHelperBridge.consult> | undefined;
     try {
@@ -580,13 +580,13 @@ describe("battery helper bridge", () => {
       release(result);
       await first;
       await waiting;
-      config.daggerRuntime.maxConcurrent = pool;
+      config.codeRuntime.maxConcurrent = pool;
     }
     expect((await openappaHelperBridge.consult(params)).kind).toBe("answered");
     expect(run).toHaveBeenCalledTimes(3);
   });
 
-  test.skipIf(!config.daggerRuntime.enabled)(
+  test.skipIf(!config.codeRuntime.enabled)(
     "a bound helper runs in the sandbox with the envelope on stdin, and the credential and its budget in its environment",
     async ({ makeInternalMcpCatalog }) => {
       const files = [

@@ -10,8 +10,10 @@ import {
   type UIMessageChunk,
 } from "ai";
 import { z } from "zod";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import { ensureToolCallsHaveResults } from "@/agents/tool-call-results";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
+import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -308,6 +310,13 @@ export class A2AManager {
      * Chatops streams these into the chat. Full-mode tasked runs ignore it.
      */
     onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
+    /**
+     * Approval-only mode: shows the run's ordinary ask_user questions to the
+     * person it answers (buttons in a Slack thread). Tasked runs ignore it.
+     */
+    questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+    /** Collects the images the run (and its subagents) draws. */
+    generatedImages?: GeneratedImageSink;
     /**
      * Cancellation signal forwarded into the agent run (approval-only mode:
      * chatops aborts a muted thread's in-flight model requests). Full-mode
@@ -788,6 +797,12 @@ export class A2AManager {
                   : undefined,
               onTextDelta: runOpts.onTextDelta,
               onUiMessageChunk: runOpts.onUiMessageChunk,
+              // Only the caller's own blocking send has someone answering in
+              // its thread; a task outlives that wait.
+              questionElicitation: runOpts.taskId
+                ? undefined
+                : params.questionElicitation,
+              generatedImages: params.generatedImages,
               abortSignal: runOpts.abortSignal,
             });
           },

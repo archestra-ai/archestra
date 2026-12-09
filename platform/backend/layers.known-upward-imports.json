@@ -61,6 +61,7 @@
   "src/services/agent-runtime/pod-run.ts -> src/agents/a2a-executor.ts (services-imports-no-higher-layer)",
   "src/services/agent-runtime/pod-run.ts -> src/agents/a2a/a2a-base.ts (services-imports-no-higher-layer)",
   "src/services/agent-runtime/pod-run.ts -> src/agents/a2a/a2a-task-settlement.ts (services-imports-no-higher-layer)",
+  "src/services/agent-runtime/pod-run.ts -> src/agents/task-completion-watcher.ts (services-imports-no-higher-layer)",
   "src/services/agent-runtime/preflight.ts -> src/agents/a2a/a2a-base.ts (services-imports-no-higher-layer)",
   "src/services/agent-runtime/reconciler.ts -> src/agents/a2a/a2a-manager.ts (services-imports-no-higher-layer)",
   "src/services/agent-runtime/reconciler.ts -> src/agents/task-completion-watcher.ts (services-imports-no-higher-layer)",

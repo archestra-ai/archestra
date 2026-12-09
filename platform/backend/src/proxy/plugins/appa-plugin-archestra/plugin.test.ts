@@ -7311,7 +7311,7 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
-  describe("Break the glass at the proxy", () => {
+  describe("unattended sessions at the proxy", () => {
     type Deployment = Awaited<
       ReturnType<typeof guardrailsDeployment.getGuardrailsDeployment>
     >;
@@ -7436,21 +7436,18 @@ describe("rendering runtime text for this client", () => {
           .from(schema.openappaYellsTable)
           .where(eq(schema.openappaYellsTable.organizationId, organizationId))
       )
-        .map(({ sessionId, kind }) => ({ sessionId, kind }))
-        .sort((a, b) =>
-          `${a.sessionId}${a.kind}`.localeCompare(`${b.sessionId}${b.kind}`),
-        );
+        .map(({ sessionId }) => sessionId)
+        .sort();
     const session = (organizationId: string, sessionId: string) => ({
       organization_id: organizationId,
       session_id: sessionId,
     });
-    test("neither the unattended header, a runtime credential nor the soft-block settings let a denied call through", async ({
+    test("neither the unattended header, a runtime credential nor the legacy approval settings let a denied call through", async ({
       makeOrganization,
     }) => {
       const organizationId = (await makeOrganization()).id;
       const { run, restore } = await harness(organizationId, {
         humanApprovalMode: "everywhere",
-        breakTheGlassEnabled: true,
       });
       try {
         for (const [sessionId, how] of [
@@ -11732,6 +11729,93 @@ describe("AppaPluginArchestra", () => {
     });
   }
 
+  // The host declares a delegation's return only where the agent's choice is
+  // on the call (a return_schema) or the root decides at the answer (one that
+  // runs in the foreground). Anything else is left to the agent's own
+  // declaration, so the delegation is held for it, never narrowed silently.
+  test.for([
+    { agent: "agent__helper", from: "root", declares: { kind: "deferred" } },
+    {
+      agent: "agent__helper",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__worker", from: "root", declares: undefined },
+    {
+      agent: "agent__worker",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__helper", from: "subagent", declares: undefined },
+    { agent: "agent__worker", from: "subagent", declares: undefined },
+  ] as const)(
+    "declares the return of $agent from the $from: $declares.kind",
+    async (
+      { agent, from, schema, declares },
+      { makeOrganization, makeAgent },
+    ) => {
+      const organization = await makeOrganization();
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Helper",
+        agentType: "agent",
+      });
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Worker",
+        agentType: "agent",
+        runtime: {
+          image: "test:local",
+          command: null,
+          inferenceProtocol: "openai_responses",
+          backend: "kubernetes",
+          steerMode: "pipe",
+          privileged: false,
+          environment: null,
+          credentials: null,
+          ttlHours: 24,
+          idleTimeoutMinutes: 5,
+        },
+      });
+      const context = requestContext({
+        sessionId: from === "root" ? "delegating" : "delegating:child",
+        ...(from === "subagent" ? { parentId: "delegating" } : {}),
+        organizationId: organization.id,
+      });
+      trustedOf(context).request.tools = stubRequestTools();
+      const evaluate = vi
+        .spyOn(appaService, "evaluateToolCalls")
+        .mockResolvedValue([{ kind: "allow" }]);
+      const plugin = new AppaPluginArchestra([new AppaChatAdapter()]);
+      const call = {
+        id: "delegation",
+        name: agent,
+        arguments: {
+          prompt: "Prepare a report",
+          ...(schema ? { return_schema: { type: "object" } } : {}),
+        },
+      };
+      try {
+        await plugin.onSessionInit(context);
+        await plugin.onToolCalls({ ...context, toolCalls: [call] });
+        const options = evaluate.mock.calls[0]?.[2];
+        expect(options?.spawnCallIds?.has("delegation")).toBe(true);
+        expect(options?.declareSpawnReturn?.(call)).toEqual(declares);
+      } finally {
+        evaluate.mockRestore();
+        await plugin.onCleanup(context);
+      }
+    },
+  );
+
   test("evaluates a child request under its minted id as a parent branch", async ({
     makeOrganization,
   }) => {
@@ -14813,7 +14897,7 @@ describe("withdrawal observation", () => {
   test.for(["openai:chatCompletions", "github-copilot:chatCompletions"])(
     "delivers advisory withdrawal on a valid %s request",
     async (interactionType) => {
-      const context = requestContext({ sessionId: "waived-child" });
+      const context = requestContext({ sessionId: "withdrawn-child" });
       context.resources.delete(APPA_PLUGIN_TRUSTED_CONTEXT);
       context.resources.set(APPA_WITHDRAWN_CHILD_RETURN, true);
       const request = {
@@ -14833,19 +14917,10 @@ describe("withdrawal observation", () => {
     },
   );
 
-  test.for([
-    { client: "claude-code", allowSoftBlocks: false },
-    { client: "claude-code", allowSoftBlocks: true },
-    { client: "codex", allowSoftBlocks: false },
-    { client: "codex", allowSoftBlocks: true },
-  ] as const)(
-    "keeps invalid $client lineage advisory while inactive (soft override=$allowSoftBlocks)",
-    async ({ client, allowSoftBlocks }, { makeOrganization }) => {
+  test.for(["claude-code", "codex"] as const)(
+    "keeps invalid %s lineage advisory while inactive",
+    async (client, { makeOrganization }) => {
       const organizationId = (await makeOrganization()).id;
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: allowSoftBlocks ? "allow" : "refuse",
-      };
       const context = requestContext({
         organizationId,
         sessionId: "observed-unverified-child",
@@ -14888,12 +14963,8 @@ describe("withdrawal observation", () => {
   );
 });
 
-describe("the removed soft-block override", () => {
+describe("a withheld or unjudged call stays held", () => {
   beforeEach(() => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     config.openappa.yellEnabled = false;
   });
 
@@ -14919,7 +14990,7 @@ describe("the removed soft-block override", () => {
     return { context, trusted, plugin };
   }
 
-  test("a soft-block setting no longer releases a withheld provider-hosted result", async ({
+  test("a withheld provider-hosted result is not released", async ({
     makeOrganization,
   }) => {
     const { context, trusted, plugin } = await setup(
@@ -14942,7 +15013,7 @@ describe("the removed soft-block override", () => {
     }
   });
 
-  test("a soft-block setting no longer releases a call the runtime could not judge", async ({
+  test("a call the runtime could not judge is not released", async ({
     makeOrganization,
   }) => {
     const { context, trusted, plugin } = await setup(
@@ -15029,6 +15100,84 @@ describe("a call id the client reuses after loading its tool", () => {
       });
       expect(results?.toolResultUpdates?.call_0).toBeUndefined();
       await plugin.onCleanup(answered);
+    } finally {
+      evaluate.mockRestore();
+      processResults.mockRestore();
+    }
+  });
+});
+
+describe("a call id the proxy refuses again for another reason", () => {
+  test("is answered by the newer refusal, not the earlier not-loaded one", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const contextFor = (declared: boolean) => {
+      const context = requestContext({
+        sessionId: "refused-again",
+        organizationId,
+      });
+      context.headers = { "user-agent": "claude-cli/2.1.300 (external, cli)" };
+      trustedOf(context).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: declared ? [{ name: "Read" }] : [],
+        defersTools: true,
+      };
+      return context;
+    };
+    const call = {
+      id: "call_0",
+      name: "Read",
+      arguments: {
+        file_path:
+          "/private/tmp/claude-501/project/session/tasks/aba0d3860dedb562b.output",
+      },
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockImplementation(async (_session, calls) =>
+        calls.map(() => ({ kind: "allow" as const })),
+      );
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      const unloaded = contextFor(false);
+      await plugin.onSessionInit(unloaded);
+      const notLoaded = await plugin.onToolCalls({
+        ...unloaded,
+        toolCalls: [{ ...call, arguments: { file_path: "/tmp/notes.md" } }],
+      });
+      await plugin.onCleanup(unloaded);
+
+      const loaded = contextFor(true);
+      await plugin.onSessionInit(loaded);
+      const transcript = await plugin.onToolCalls({
+        ...loaded,
+        toolCalls: [call],
+      });
+      await plugin.onCleanup(loaded);
+      const reasonOf = (outcome: typeof transcript) =>
+        outcome && "blocked" in outcome
+          ? outcome.blocked?.find((blocked) => blocked.id === call.id)?.reason
+          : undefined;
+      expect(reasonOf(transcript)).toBeDefined();
+      expect(reasonOf(transcript)).not.toBe(reasonOf(notLoaded));
+
+      const answered = contextFor(true);
+      await plugin.onSessionInit(answered);
+      const results = await plugin.onToolResults({
+        ...answered,
+        toolResults: [
+          { id: call.id, name: call.name, content: "raw", isError: false },
+        ],
+      });
+      await plugin.onCleanup(answered);
+      expect(results?.toolResultUpdates?.[call.id]).toBe(reasonOf(transcript));
+      expect(evaluate).not.toHaveBeenCalled();
     } finally {
       evaluate.mockRestore();
       processResults.mockRestore();

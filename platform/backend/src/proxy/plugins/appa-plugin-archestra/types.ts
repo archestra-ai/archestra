@@ -309,6 +309,14 @@ export type AppaClientAdapter = {
   /** True when this local tool starts a delegated child run. */
   isSpawnTool(name: string, namespace?: string, args?: unknown): boolean;
   /**
+   * True for a spawn whose child runs while the parent waits and answers in
+   * the result of the call that started it: not a background, teammate, or
+   * remote launch, whose child reports later. Its parent can decide on a
+   * narrowing answer once the child stops. Absent when the client starts no
+   * such child.
+   */
+  isForegroundSpawn?(call: { name: string; arguments: unknown }): boolean;
+  /**
    * Classifies a native spawn launch result. A successful launch stays
    * pending until the child binds the prepared fork. A failed launch closes
    * the fork so the parent can retry.

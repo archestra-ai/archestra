@@ -437,7 +437,6 @@ export const handlers: HttpHandler[] = [
     featureEnabled: false,
     active: false,
     unsupportedClientAction: "bypass",
-    breakTheGlassEnabled: true,
     humanApprovalMode: "block",
     unapprovableBlockMode: "refuse",
     environmentOverrides: [],
@@ -644,13 +643,8 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/k8s/capabilities", {
     agentSandbox: {
       installed: false,
-      missingResources: [
-        "sandboxes.agents.x-k8s.io",
-        "sandboxclaims.extensions.agents.x-k8s.io",
-        "sandboxtemplates.extensions.agents.x-k8s.io",
-        "sandboxwarmpools.extensions.agents.x-k8s.io",
-      ],
-      message: "The Agent Sandbox controller is not installed.",
+      message:
+        "Agent Runtime has no Kubernetes cluster to run on, so agents cannot run in dedicated runtimes. Configure the orchestrator to enable it.",
     },
     networkPolicy: {
       kubernetesNetworkPolicy: true,

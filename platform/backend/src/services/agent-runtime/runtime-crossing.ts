@@ -1,6 +1,7 @@
 import type { ArchestraContext } from "@/archestra-mcp-server/types";
 import config from "@/config";
 import logger from "@/logging";
+import { OpenAppaSessionModel } from "@/models";
 import {
   type AgentRuntimeCrossingRefusalReason,
   reportAgentRuntimeCrossingRefusal,
@@ -11,8 +12,10 @@ import {
   addressRuntimeChild,
   loadChildReturns,
   returnRuntimeValue,
+  returnSubagentValue,
   startRuntimeChild,
 } from "@/openappa/service";
+import { subagentChildSession } from "@/openappa/subagent-binding";
 import { isUnenforcedSession } from "@/openappa/unenforced";
 import {
   getGuardrailsDeployment,
@@ -246,12 +249,21 @@ export async function admitRuntimeSteer(params: {
     throw new RuntimeCrossingRefusal(relation.reason);
   }
   if (relation.kind === "producer") return relation.child;
+  // Each session addresses its own child, so the caller's label reaches the
+  // run through every helper between them, as it would had each one passed
+  // the message on itself.
+  const chain = [params.crossing.source, ...relation.via, relation.child];
   try {
-    await addressRuntimeChild({
-      session: params.crossing.source,
-      childSessionId: relation.child.session_id,
-      operationId: params.crossing.callId,
-    });
+    for (const [hop, session] of chain.slice(0, -1).entries()) {
+      await addressRuntimeChild({
+        session,
+        childSessionId: chain[hop + 1].session_id,
+        operationId:
+          hop === 0
+            ? params.crossing.callId
+            : `relay:${params.crossing.callId}`,
+      });
+    }
   } catch (error) {
     if (error instanceof ApiError) {
       throw new RuntimeCrossingRefusal(
@@ -274,7 +286,16 @@ export async function classifyRuntimeCaller(params: {
   workspaceId: string;
 }): Promise<
   | { kind: "producer"; child: OpenAppaSession }
-  | { kind: "parent"; child: OpenAppaSession }
+  | {
+      kind: "parent";
+      child: OpenAppaSession;
+      /**
+       * The helper subagents between the caller and the run, outermost first:
+       * empty when the caller started the run itself. Input and output cross
+       * every one of them in turn.
+       */
+      via: HelperSession[];
+    }
   | RuntimeCallerRefusal
 > {
   const refuse = (
@@ -312,10 +333,71 @@ export async function classifyRuntimeCaller(params: {
       `This run was started outside any Guardrails session, so this conversation cannot read its output or send it input; nothing from the run was returned. A person can read the output on the run page: ${config.frontendBaseUrl}/chat/runs/${params.workspaceId}.`,
     );
   }
-  if (resolved.session.parent_id !== params.crossing.source.session_id) {
-    return refuse("different_session", BOUND_TO_ANOTHER_SESSION);
+  if (resolved.session.parent_id === params.crossing.source.session_id) {
+    return { kind: "parent", child: resolved.session, via: [] };
   }
-  return { kind: "parent", child: resolved.session };
+  // A helper subagent of this conversation may have started the run: an
+  // orchestrator the conversation delegated to, which picked the worker. The
+  // helper's turn is over, but the run still answers to the conversation the
+  // person is in, through the helper's own session.
+  const via = await helperChain({
+    source: params.crossing.source,
+    runParentId: resolved.session.parent_id,
+  });
+  if (!via) {
+    return refuse(
+      "different_session",
+      `Another conversation started this run, and only that conversation can read its output or send it input; nothing was sent and nothing from the run was returned. A person can read the run and send it input on the run page: ${config.frontendBaseUrl}/chat/runs/${params.workspaceId}.`,
+    );
+  }
+  return { kind: "parent", child: resolved.session, via };
+}
+
+/** An in-process subagent's session, which always names its parent. */
+type HelperSession = OpenAppaSession & { parent_id: string };
+
+/** How many helpers may stand between a conversation and a run. */
+const MAX_HELPER_DEPTH = 4;
+
+/**
+ * The in-process subagents that lead from `source` down to the session that
+ * started a run, outermost first, or null when `source` is not their
+ * ancestor. Only sessions a parent's own spawn opened count (their id is the
+ * parent's plus the spawn call): a runtime workspace or a client's native
+ * child between the two has an agent of its own to pass input on.
+ */
+async function helperChain(params: {
+  source: OpenAppaSession;
+  runParentId: string;
+}): Promise<HelperSession[] | null> {
+  const sessionIds: string[] = [];
+  let current = params.runParentId;
+  while (current !== params.source.session_id) {
+    if (sessionIds.length === MAX_HELPER_DEPTH) return null;
+    const row = await OpenAppaSessionModel.familySession({
+      organizationId: params.source.organization_id,
+      sessionId: current,
+      callerId: params.source.caller_id,
+    });
+    const marker = row?.parentId ? `${row.parentId}:agent:` : null;
+    if (!row?.parentId || !marker || !current.startsWith(marker)) return null;
+    sessionIds.unshift(current);
+    current = row.parentId;
+  }
+  const chain: HelperSession[] = [];
+  let parent = params.source;
+  for (const sessionId of sessionIds) {
+    const helper = subagentChildSession(
+      parent,
+      sessionId.slice(`${parent.session_id}:agent:`.length),
+    );
+    // The stored id is the authority; a spawn call id that does not rebuild
+    // it exactly is not this parent's in-process child.
+    if (helper.session_id !== sessionId) return null;
+    chain.push(helper);
+    parent = helper;
+  }
+  return chain;
 }
 
 type RuntimeCallerRefusal = {
@@ -346,9 +428,12 @@ export async function crossRuntimeOutput(params: {
   if (relation.kind === "producer") return { kind: "producer" };
   if (await isUnenforcedSession(relation.child)) return { kind: "ungoverned" };
   const prefix = `runtime-return:${params.taskId}:`;
+  // The run returns to the session that started it: the caller, or the
+  // innermost helper between them.
+  const runParent = relation.via.at(-1) ?? params.crossing.source;
   const records = await loadChildReturns({
     organizationId: params.organizationId,
-    parentSessionId: params.crossing.source.session_id,
+    parentSessionId: runParent.session_id,
     childSessionId: relation.child.session_id,
     operationPrefix: prefix,
   });
@@ -378,7 +463,33 @@ export async function crossRuntimeOutput(params: {
       "The admitted result is too large to inline. It was not truncated.",
     );
   }
-  return { kind: "admitted", value: last.value };
+  // What a helper's run returned reaches the caller as that helper's own
+  // return would: each helper offers it to its parent, under the return
+  // contract that parent gave it, innermost first. The run's label is already
+  // in the helper's, from the crossing that admitted the result to it.
+  let value = last.value;
+  for (const helper of [...relation.via].reverse()) {
+    const crossed = await returnSubagentValue({
+      session: helper,
+      // One operation per returned turn, so reading it again replays.
+      operationId: `relay-${last.operationId ?? prefix}`,
+      value,
+    });
+    if (crossed.kind === "deferred") {
+      return withheld(
+        "This conversation deferred what its subagent returns, so the run's result waits for that decision. The raw output was not returned.",
+      );
+    }
+    if (crossed.kind === "held") {
+      return withheld(
+        crossed.busy
+          ? "The run's result cannot cross yet: a tool call is still open. Ask again once it finishes. The raw output was not returned."
+          : `The run's result was not admitted to this conversation. The raw output was not returned.\n\nGuardrails ruling: ${crossed.reason.trim()}`,
+      );
+    }
+    value = crossed.value;
+  }
+  return { kind: "admitted", value };
 }
 
 /**
@@ -442,9 +553,6 @@ export const UNVERIFIED_RUNTIME_SESSION =
   "This runtime session could not be verified. The request was refused.";
 
 const OTHER_ORGANIZATION = "The source belongs to another organization.";
-
-const BOUND_TO_ANOTHER_SESSION =
-  "This runtime is bound to a different session. The request was refused.";
 
 const UNPROVEN_CALLER_ON_BOUND_RUNTIME =
   "This runtime is bound to a Guardrails session, and this call carried no proof of its source. The request was refused. Only a tool call from the run's own model, or from the conversation that started the run, carries that proof when its model requests go through the LLM Proxy. A script cannot make this call.";

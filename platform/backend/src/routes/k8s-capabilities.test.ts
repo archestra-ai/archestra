@@ -46,8 +46,7 @@ async function buildApp(user: User, organizationId: string) {
 
 const agentSandbox = {
   installed: false,
-  missingResources: ["sandboxwarmpools.extensions.agents.x-k8s.io"],
-  message: "The Agent Sandbox controller is not installed on this cluster.",
+  message: "Agent Runtime has no Kubernetes cluster to run on.",
 };
 
 describe("k8s capabilities routes", () => {

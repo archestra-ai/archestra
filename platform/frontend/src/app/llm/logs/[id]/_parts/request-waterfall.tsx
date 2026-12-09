@@ -950,11 +950,7 @@ function RowShell({
       {ranOn ? <RanOnLane runtime={ranOn.runtime} knob={ranOn.knob} /> : null}
       {edge}
       {yell ? (
-        <YellRowMarks
-          yell={yell}
-          hasGutter={Boolean(gutter)}
-          selected={selected}
-        />
+        <YellRowMarks hasGutter={Boolean(gutter)} selected={selected} />
       ) : null}
       {gutter ? <LabelRail {...gutter} onSelectRow={onSelect} /> : null}
       <UnstyledButton
@@ -1346,7 +1342,7 @@ function ToolCallRow({
             {name}
           </span>
           <McpCallChip method={content.method} />
-          {rowProps.yell ? <YellChip yell={rowProps.yell} /> : null}
+          {rowProps.yell ? <YellChip /> : null}
           {marked ? <McpToolCallStatusIcon status={status} /> : null}
         </>
       }

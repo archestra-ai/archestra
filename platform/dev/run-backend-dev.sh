@@ -78,8 +78,7 @@ fi
 # A Tilt killed outright never stops this script, which would keep the server
 # and its ports. Once the Tilt that started it ($PPID; Tiltfile.dev execs this
 # script) is gone, TERM ourselves so the trap below stops the server. It is
-# armed before any setup, which can take minutes (the Dagger CLI download), so
-# the parent it watches is still Tilt. The watchdog exits once this script has.
+# armed before any setup, so the parent it watches is still Tilt. The watchdog exits once this script has.
 tilt_pid=$PPID
 (
   while kill -0 "$tilt_pid" 2>/dev/null; do
@@ -205,67 +204,14 @@ trap 'cleanup; exit 143' TERM
 trap 'cleanup; exit 130' INT
 
 if [ "${ARCHESTRA_CODE_RUNTIME_ENABLED:-}" = "true" ]; then
-  # Without an explicit runner host, the backend provisions per-organization
-  # Dagger engines in-cluster, so it needs the orchestrator wired to the local
-  # cluster and engine resources small enough to fit a local VM (the shipped
-  # defaults reserve room for concurrent sandbox load and a large build cache).
-  # An explicit ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST points the backend at
-  # a pre-existing engine instead and skips all of this.
-  if [ -z "${ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST:-}" ]; then
-    # This backend runs on the developer's machine, not in a pod, so it reaches
-    # the cluster through a kubeconfig file. ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG
-    # _FROM_CURRENT_CLUSTER would call loadFromCluster(), which only resolves an
-    # API server address from the in-pod service-account environment.
-    if [ -z "${ARCHESTRA_ORCHESTRATOR_KUBECONFIG:-}" ] && \
-       [ "${ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER:-}" != "true" ]; then
-      export ARCHESTRA_ORCHESTRATOR_KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
-    fi
-    : "${ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST:=500m}"
-    # Request covers the sandbox ceiling below plus the daemon's own footprint,
-    # the same relationship the shipped defaults keep.
-    : "${ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST:=2Gi}"
-    : "${ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_LIMIT:=2Gi}"
-    : "${ARCHESTRA_DAGGER_RUNTIME_ENGINE_CACHE_STORAGE:=10Gi}"
-    : "${ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX:=1Gi}"
-    export ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST \
-      ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST \
-      ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_LIMIT \
-      ARCHESTRA_DAGGER_RUNTIME_ENGINE_CACHE_STORAGE \
-      ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX
-  fi
-
-fi
-
-# Pod sandboxes are plain pods the backend creates through the kubeconfig
-# above: no engine to reach, so no Dagger CLI.
-if [ "${ARCHESTRA_CODE_RUNTIME_ENABLED:-}" = "true" ] && \
-   [ "${ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES:-}" != "true" ]; then
-  # the Dagger SDK shells out to the `dagger` CLI to open engine sessions
-  # even when the runner host is set. prod bakes the binary into the image
-  # (see ../Dockerfile), so for local dev we mirror that by bootstrapping one
-  # copy shared by all git worktrees for this clone.
-  DAGGER_VERSION="$(sed -n 's/^ARG DAGGER_VERSION=v\{0,1\}\([0-9][^[:space:]]*\)$/\1/p' Dockerfile)"
-  DAGGER_BIN="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.dev-bin/dagger"
-  if [ -z "$DAGGER_VERSION" ]; then
-    echo "failed to read DAGGER_VERSION from Dockerfile" >&2
-    exit 1
-  fi
-  if [ ! -x "$DAGGER_BIN" ] || ! "$DAGGER_BIN" version 2>/dev/null | grep -q "v${DAGGER_VERSION}"; then
-    OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    ARCH="$(uname -m)"
-    case "$ARCH" in
-      x86_64) ARCH=amd64 ;;
-      aarch64) ARCH=arm64 ;;
-    esac
-    mkdir -p "$(dirname "$DAGGER_BIN")"
-    echo "bootstrapping dagger CLI v${DAGGER_VERSION} for ${OS}/${ARCH} into ${DAGGER_BIN}" >&2
-    curl -fsSL "https://dl.dagger.io/dagger/releases/${DAGGER_VERSION}/dagger_v${DAGGER_VERSION}_${OS}_${ARCH}.tar.gz" \
-      | tar -xz -C "$(dirname "$DAGGER_BIN")" dagger
-    chmod +x "$DAGGER_BIN"
-  fi
-  if [ -z "${ARCHESTRA_DAGGER_RUNTIME_CLI_BIN:-}" ] && [ -z "${ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN:-}" ]; then
-    export ARCHESTRA_DAGGER_RUNTIME_CLI_BIN="$DAGGER_BIN"
-    export ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN="$DAGGER_BIN"
+  # Code sandboxes are pods the backend creates in the local cluster. This
+  # backend runs on the developer's machine, not in a pod, so it reaches the
+  # cluster through a kubeconfig file: ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG
+  # _FROM_CURRENT_CLUSTER would call loadFromCluster(), which only resolves an
+  # API server address from the in-pod service-account environment.
+  if [ -z "${ARCHESTRA_ORCHESTRATOR_KUBECONFIG:-}" ] && \
+     [ "${ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER:-}" != "true" ]; then
+    export ARCHESTRA_ORCHESTRATOR_KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
   fi
 fi
 

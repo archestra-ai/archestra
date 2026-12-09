@@ -58,6 +58,11 @@ export type FormDialogProps = {
   headerClassName?: string;
   /** Receives focus when the dialog opens instead of the first body control. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * Receives focus when the dialog closes instead of the control that opened
+   * it. Needed when no control opened it, such as a dialog that opens on mount.
+   */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
 // Flex column + overflow-hidden come from the base DialogContent.
@@ -83,6 +88,7 @@ export function FormDialog({
   className,
   headerClassName,
   initialFocusRef,
+  returnFocusRef,
   onClick,
 }: FormDialogProps) {
   const [view, setView] = useState<{
@@ -176,6 +182,14 @@ export function FormDialog({
               ? (event) => {
                   event.preventDefault();
                   initialFocusRef.current?.focus();
+                }
+              : undefined
+          }
+          onCloseAutoFocus={
+            returnFocusRef
+              ? (event) => {
+                  event.preventDefault();
+                  returnFocusRef.current?.focus();
                 }
               : undefined
           }

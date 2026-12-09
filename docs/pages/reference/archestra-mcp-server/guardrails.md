@@ -363,6 +363,7 @@ Required RBAC permission: None
 | `label.trust` | `string` | No |  |
 | `label.audience` | `string[]` | No |  |
 | `return_schema` | `object` | No |  |
+| `no_return` | `boolean` | No |  |
 
 
 ### get_guardrails_server_rules

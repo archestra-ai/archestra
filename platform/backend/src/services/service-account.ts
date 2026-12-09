@@ -16,6 +16,7 @@ import { canManageTeamMembers } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
+  type SelectServiceAccount,
   type UpdateServiceAccountBodySchema,
 } from "@/types";
 
@@ -121,14 +122,17 @@ export async function updateServiceAccount(params: {
     id,
     action: "update",
   });
+  const current = await ServiceAccountModel.findAccount(id, organizationId);
   if (input.role) {
     await validateRoleOrThrow({ role: input.role, organizationId, userId });
   }
+  // Enabling a disabled account puts its keys back to work.
+  if (current?.disabled && input.disabled === false) {
+    await validateActingAuthority({ account: current, organizationId, userId });
+  }
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
-    linkedTeamId: input.teamId
-      ? (await ServiceAccountModel.findAccount(id, organizationId))?.teamId
-      : null,
+    linkedTeamId: input.teamId ? current?.teamId : null,
     organizationId,
     userId,
   });
@@ -142,6 +146,22 @@ export async function updateServiceAccount(params: {
     throw new ApiError(404, "Service account not found");
   }
   return serviceAccount;
+}
+
+/**
+ * A credential acts as the account, so issuing or reviving one takes what
+ * handing out everything the account holds takes, on top of editing it.
+ */
+export async function requireCredentialAuthority(
+  params: ServiceAccountCaller & {
+    id: string;
+  },
+) {
+  const { organizationId, userId, id } = params;
+  await requireServiceAccountAccess({ ...params, action: "update" });
+  const account = await ServiceAccountModel.findAccount(id, organizationId);
+  if (!account) throw new ApiError(404, "Service account not found");
+  await validateActingAuthority({ account, organizationId, userId });
 }
 
 export async function deleteServiceAccount(params: {
@@ -161,6 +181,30 @@ export async function deleteServiceAccount(params: {
 }
 
 // === Internal helpers
+
+/**
+ * An account acts with its role, the grants made to it, and the grants of its
+ * team and that team's ancestors.
+ */
+async function validateActingAuthority(params: {
+  account: Pick<SelectServiceAccount, "id" | "role" | "teamId">;
+  organizationId: string;
+  userId: string;
+}) {
+  const { account, ...caller } = params;
+  await validateRoleOrThrow({ ...caller, role: account.role });
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await ResourcePermissions.validateSubjectAssignment({
+    ...caller,
+    subjects: [{ type: "serviceAccount", id: account.id }],
+  });
+  if (account.teamId) {
+    await validateServiceAccountTeamLink({ ...caller, teamId: account.teamId });
+  }
+  // SPDX-SnippetEnd
+}
 
 /**
  * A service-account token authenticates with the full permission set of the

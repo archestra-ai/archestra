@@ -22,6 +22,13 @@ interface SearchableSelectItem {
   selectedContent?: React.ReactNode;
   disabled?: boolean;
   checked?: boolean;
+  /**
+   * A heading the option is listed under. Headings show only when the
+   * (filtered) options span more than one group; keep each group contiguous.
+   */
+  group?: string;
+  /** Shown before the label, e.g. the `Plus` on a "Create new" action. */
+  icon?: React.ReactNode;
 }
 
 interface SearchableSelectProps {
@@ -52,6 +59,12 @@ interface SearchableSelectProps {
    * choices like "Unassigned" that must stay reachable while searching.
    */
   pinnedItems?: Array<SearchableSelectItem>;
+  /**
+   * Rendered below the results behind a divider and never filtered out — for
+   * actions like "Create new key". Picking one calls `onValueChange` with its
+   * value like any option, so the caller intercepts it.
+   */
+  footerItems?: Array<SearchableSelectItem>;
   className?: string;
   size?: "default" | "sm";
   disabled?: boolean;
@@ -93,6 +106,7 @@ export function SearchableSelect({
   searchPlaceholder = "Search...",
   items,
   pinnedItems,
+  footerItems,
   className,
   size = "default",
   disabled = false,
@@ -143,7 +157,7 @@ export function SearchableSelect({
   const navigation = useListboxNavigation({
     open,
     onOpenChange: setOpen,
-    values: [...(pinnedItems ?? []), ...filteredItems]
+    values: [...(pinnedItems ?? []), ...filteredItems, ...(footerItems ?? [])]
       .filter((item) => !item.disabled)
       .map((item) => item.value),
     selectedValue: searchQuery ? undefined : value,
@@ -171,13 +185,20 @@ export function SearchableSelect({
           "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-inherit",
       )}
     >
-      <span className="min-w-0 flex-1">
-        {item.content ?? item.label}
-        {item.description && (
-          <span className="block text-xs text-muted-foreground truncate">
-            {item.description}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        {item.icon && (
+          <span className="flex shrink-0 [&_svg]:size-4" aria-hidden>
+            {item.icon}
           </span>
         )}
+        <span className="min-w-0 flex-1">
+          {item.content ?? item.label}
+          {item.description && (
+            <span className="block text-xs text-muted-foreground truncate">
+              {item.description}
+            </span>
+          )}
+        </span>
       </span>
       <Check
         className={cn(
@@ -315,10 +336,38 @@ export function SearchableSelect({
               )}
             </div>
           ) : (
-            filteredItems.map(renderOption)
+            renderGrouped(filteredItems, renderOption)
           )}
         </div>
+        {footerItems && footerItems.length > 0 && (
+          <div className="border-t p-1">{footerItems.map(renderOption)}</div>
+        )}
       </PopoverContent>
     </Popover>
   );
+}
+
+// === Internal helpers
+
+/** Options under their group headings, when they span more than one group. */
+function renderGrouped(
+  items: SearchableSelectItem[],
+  renderOption: (item: SearchableSelectItem) => React.ReactNode,
+) {
+  const showHeadings =
+    new Set(items.map((item) => item.group).filter(Boolean)).size > 1;
+  if (!showHeadings) return items.map(renderOption);
+  return items.map((item, index) => {
+    const startsGroup = item.group && item.group !== items[index - 1]?.group;
+    return (
+      <React.Fragment key={item.value}>
+        {startsGroup && (
+          <div className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+            {item.group}
+          </div>
+        )}
+        {renderOption(item)}
+      </React.Fragment>
+    );
+  });
 }

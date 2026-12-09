@@ -8,9 +8,8 @@ import {
   withBuiltinSandboxes,
 } from "./builtin-sandbox-controller";
 
-// Runs one set of scenarios against the upstream Agent Sandbox controller and
-// against the built-in one, so a difference between them fails on one side.
-// Opt in on a disposable Kind cluster that has the upstream controller:
+// The controller's behavior, scenario by scenario, against real pods.
+// Opt in on a disposable Kind cluster:
 // ARCHESTRA_TEST_BUILTIN_SANDBOX_CONTEXT=kind-archestra KUBECONFIG=$HOME/.kube/config \
 //   pnpm --dir backend exec vitest run src/k8s/agent-runtime/builtin-sandbox-controller.cluster.test.ts
 const context = process.env.ARCHESTRA_TEST_BUILTIN_SANDBOX_CONTEXT;
@@ -52,7 +51,7 @@ describe.skipIf(!context)("sandbox controllers behave alike", ORDERED, () => {
 
   afterAll(() => resetBuiltinSandboxController());
 
-  for (const flavor of ["upstream", "builtin"] as const)
+  for (const flavor of ["builtin"] as const)
     describe(flavor, ORDERED, () => {
       const namespace = `sbx-conf-${flavor}-${randomUUID().slice(0, 6)}`;
       let api: k8s.CustomObjectsApi;

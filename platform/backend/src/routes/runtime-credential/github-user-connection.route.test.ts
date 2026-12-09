@@ -310,7 +310,7 @@ test("a connected account joins the member roster of GitHub's deployed target", 
   makeTool,
 }) => {
   const openappa = { ...config.openappa };
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   try {
     await declareGithub({
       organizationId,
@@ -326,7 +326,7 @@ test("a connected account joins the member roster of GitHub's deployed target", 
     });
   } finally {
     config.openappa = openappa;
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   }
 });
 
@@ -396,6 +396,10 @@ test("a connection made with a replaced GitHub App withholds the stale token wit
   });
   expect(optionalLaunch.env.GITHUB_TOKEN).toBeUndefined();
   expect(optionalLaunch.missing).toEqual([]);
+  // The run starts without it, and its reply asks to connect it again.
+  expect(optionalLaunch.unavailable).toEqual([
+    { key: "GITHUB_TOKEN", label: "GitHub", reconnect: true },
+  ]);
 
   const requiredLaunchCheck = await preflightAgentRuntimeCredentials({
     runtime: requiredRuntime,

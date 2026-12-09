@@ -12,6 +12,7 @@ import { CredentialAccess } from "@/services/credential-access";
 import { CredentialResolutionBatch } from "@/services/credentials";
 import { GitHubReconnectRequiredError } from "@/services/github-user-connection";
 import type {
+  AgentRunUnavailableCredential,
   AgentRuntimeCredentialDeclaration,
   MissingAgentRuntimeCredential,
   ResolvedAgentRuntime,
@@ -33,6 +34,11 @@ type AgentRuntimeCredentialResolution = {
   renewableCredentials: Record<string, RenewableCredential>;
   missing: MissingAgentRuntimeCredential[];
   misconfigured: MissingAgentRuntimeCredential[];
+  /**
+   * Optional personal credentials the invoking person has not set up, or must
+   * connect again. The run starts without them; its reply links to setup.
+   */
+  unavailable: AgentRunUnavailableCredential[];
 };
 
 /**
@@ -78,6 +84,7 @@ export async function resolveAgentRuntimeCredentials(params: {
   const renewableCredentials: Record<string, RenewableCredential> = {};
   const missing: MissingAgentRuntimeCredential[] = [];
   const misconfigured: MissingAgentRuntimeCredential[] = [];
+  const unavailable: AgentRunUnavailableCredential[] = [];
 
   if (shared.length > 0) {
     const bag = await readSharedBag(params.runtime.secretId);
@@ -135,6 +142,7 @@ export async function resolveAgentRuntimeCredentials(params: {
         renewableCredentials,
         missing,
         misconfigured,
+        unavailable,
       };
     }
     const legacyDeclarations = perUser.filter(
@@ -165,6 +173,11 @@ export async function resolveAgentRuntimeCredentials(params: {
       if (credential === RECONNECT) {
         if (declaration.required) {
           missing.push({ ...toMissing(declaration), reconnect: true });
+        } else {
+          unavailable.push({
+            ...unavailableEntry(declaration),
+            reconnect: true,
+          });
         }
         continue;
       }
@@ -183,6 +196,8 @@ export async function resolveAgentRuntimeCredentials(params: {
         env[declaration.key] = value;
       } else if (declaration.required) {
         missing.push(toMissing(declaration));
+      } else {
+        unavailable.push(unavailableEntry(declaration));
       }
     }
   }
@@ -200,7 +215,17 @@ export async function resolveAgentRuntimeCredentials(params: {
     }
   }
 
-  return { env, renewableCredentials, missing, misconfigured };
+  return {
+    env,
+    renewableCredentials,
+    missing,
+    misconfigured,
+    unavailable: await settableByUser({
+      unavailable,
+      organizationId: params.organizationId,
+      userId: params.userId,
+    }),
+  };
 }
 
 /**
@@ -819,6 +844,42 @@ async function resolvePersonalCredential(
 }
 
 const RECONNECT = Symbol("reconnect");
+
+function unavailableEntry(
+  declaration: AgentRuntimeCredentialDeclaration,
+): AgentRunUnavailableCredential & { credentialId?: string } {
+  return {
+    key: declaration.key,
+    label: declaration.label,
+    ...(declaration.credentialId && { credentialId: declaration.credentialId }),
+  };
+}
+
+/**
+ * The unavailable credentials the person can set up themselves. A saved
+ * credential they may not use is one only an administrator can share with
+ * them, so a link to set it up would lead nowhere.
+ */
+async function settableByUser(params: {
+  unavailable: Array<AgentRunUnavailableCredential & { credentialId?: string }>;
+  organizationId: string;
+  userId: string | null;
+}): Promise<AgentRunUnavailableCredential[]> {
+  const saved = params.unavailable.flatMap((entry) =>
+    entry.credentialId ? [entry.credentialId] : [],
+  );
+  const usable =
+    params.userId && saved.length > 0
+      ? await CredentialAccess.usableKeys({
+          organizationId: params.organizationId,
+          userId: params.userId,
+          keys: saved,
+        })
+      : new Set<string>();
+  return params.unavailable.flatMap(({ credentialId, ...entry }) =>
+    credentialId && !usable.has(credentialId) ? [] : [entry],
+  );
+}
 
 function toMissing(
   declaration: AgentRuntimeCredentialDeclaration,

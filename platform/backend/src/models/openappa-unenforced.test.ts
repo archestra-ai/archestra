@@ -1,8 +1,11 @@
+import { sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 import OpenAppaUnenforcedModel from "./openappa-unenforced";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** A reason this release never writes, as rows of an earlier release carry. */
+const EARLIER_REASON = sql`'earlier-release'`;
 
 describe("OpenAppaUnenforcedModel.deleteOlderThan", () => {
   test("deletes the records written before the cutoff, in batches, and keeps newer ones", async ({
@@ -15,11 +18,11 @@ describe("OpenAppaUnenforcedModel.deleteOlderThan", () => {
       { organizationId: org.id, sessionId: "old-2", createdAt: old },
       { organizationId: org.id, sessionId: "old-3", createdAt: old },
       { organizationId: org.id, sessionId: "new" },
-      // A superyell record from an earlier release expires like any other.
+      // A record an earlier release wrote with another reason expires like any other.
       {
         organizationId: org.id,
-        sessionId: "superyelled",
-        reason: "superyell",
+        sessionId: "earlier-release",
+        reason: EARLIER_REASON,
         createdAt: old,
       },
     ]);
@@ -49,7 +52,7 @@ describe("OpenAppaUnenforcedModel.deleteOlderThan", () => {
     expect(
       await OpenAppaUnenforcedModel.findSessions({
         organizationId: org.id,
-        sessionIds: ["old-1", "old-2", "old-3", "new", "superyelled"],
+        sessionIds: ["old-1", "old-2", "old-3", "new", "earlier-release"],
       }),
     ).toEqual([
       { sessionId: "new", parentId: null, reason: "enforcement_off" },
@@ -116,7 +119,7 @@ describe("OpenAppaUnenforcedModel.findCalls", () => {
 });
 
 describe("legacy records exempt nothing", () => {
-  test("no read returns a superyell session or a waived call", async ({
+  test("no read returns a session or call an earlier release wrote with another reason", async ({
     makeOrganization,
   }) => {
     const org = await makeOrganization();
@@ -126,7 +129,7 @@ describe("legacy records exempt nothing", () => {
         organizationId: org.id,
         sessionId: "root:off:worker",
         parentId: "root:off",
-        reason: "superyell",
+        reason: EARLIER_REASON,
       },
       {
         organizationId: org.id,
@@ -139,14 +142,14 @@ describe("legacy records exempt nothing", () => {
         organizationId: org.id,
         sessionId: "root",
         toolCallId: "denied-run",
-        reason: "waived",
+        reason: EARLIER_REASON,
       },
       {
         organizationId: org.id,
         sessionId: "root",
         toolCallId: "spawn",
-        reason: "waived",
-        childNativeId: "waived-child",
+        reason: EARLIER_REASON,
+        childNativeId: "earlier-child",
       },
     ]);
 
@@ -171,12 +174,18 @@ describe("legacy records exempt nothing", () => {
         organizationId: org.id,
         sessionIds: ["root"],
         toolCallIds: ["denied-run", "spawn"],
-        childNativeIds: ["waived-child"],
+        childNativeIds: ["earlier-child"],
       }),
     ).toEqual([]);
+    expect(
+      await OpenAppaUnenforcedModel.hasCalls({
+        organizationId: org.id,
+        sessionId: "root",
+      }),
+    ).toBe(false);
   });
 
-  test("an enforcement-off observation replaces a superyell row, and nothing replaces an observation", async ({
+  test("an enforcement-off observation replaces an earlier release's row, and nothing replaces an observation", async ({
     makeOrganization,
   }) => {
     const org = await makeOrganization();
@@ -184,7 +193,7 @@ describe("legacy records exempt nothing", () => {
     await db.insert(schema.openappaUnenforcedSessionsTable).values({
       organizationId: org.id,
       sessionId: "root:child",
-      reason: "superyell",
+      reason: EARLIER_REASON,
       createdAt: old,
     });
 
@@ -217,7 +226,7 @@ describe("legacy records exempt nothing", () => {
 });
 
 describe("OpenAppaUnenforcedModel.recordCalls", () => {
-  test("replaces a colliding waived row and leaves an observed call as it is", async ({
+  test("replaces a colliding row an earlier release wrote and leaves an observed call as it is", async ({
     makeOrganization,
   }) => {
     const org = await makeOrganization();
@@ -225,8 +234,8 @@ describe("OpenAppaUnenforcedModel.recordCalls", () => {
       {
         organizationId: org.id,
         sessionId: "lead",
-        toolCallId: "waived-call",
-        reason: "waived",
+        toolCallId: "earlier-call",
+        reason: EARLIER_REASON,
       },
       {
         organizationId: org.id,
@@ -246,20 +255,20 @@ describe("OpenAppaUnenforcedModel.recordCalls", () => {
     const recorded = await OpenAppaUnenforcedModel.recordCalls({
       organizationId: org.id,
       sessionId: "lead",
-      toolCallIds: ["waived-call", "spawn", "made-call"],
+      toolCallIds: ["earlier-call", "spawn", "made-call"],
       reason: "made",
     });
 
-    expect(recorded).toEqual(["waived-call"]);
+    expect(recorded).toEqual(["earlier-call"]);
     const found = await OpenAppaUnenforcedModel.findCalls({
       organizationId: org.id,
       sessionIds: ["lead"],
-      toolCallIds: ["waived-call", "spawn", "made-call"],
+      toolCallIds: ["earlier-call", "spawn", "made-call"],
     });
     expect(found).toHaveLength(3);
     expect(found).toEqual(
       expect.arrayContaining([
-        { toolCallId: "waived-call", reason: "made", childNativeId: null },
+        { toolCallId: "earlier-call", reason: "made", childNativeId: null },
         { toolCallId: "spawn", reason: "child", childNativeId: "worker" },
         { toolCallId: "made-call", reason: "made", childNativeId: null },
       ]),

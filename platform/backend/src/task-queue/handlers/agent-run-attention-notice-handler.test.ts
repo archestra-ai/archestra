@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
+import { vi } from "vitest";
+import { chatOpsManager } from "@/agents/chatops/chatops-manager";
+import type MSTeamsProvider from "@/agents/chatops/ms-teams-provider";
 import config from "@/config";
 import db, { schema } from "@/database";
 import A2AContextModel from "@/models/a2a/context";
@@ -439,6 +442,50 @@ test("auth-required alone creates no input notice and ends an input episode", as
   await deliverNext();
   expect(posts).toHaveLength(1);
   expect(edits).toHaveLength(1);
+});
+
+test("MS Teams: posts the notice as a card in the run's conversation and marks it resolved", async () => {
+  const teamsBinding = await ChatOpsChannelBindingModel.create({
+    organizationId: run.organizationId,
+    provider: "ms-teams",
+    channelId: "a:1personal-chat",
+    workspaceId: null,
+    agentId: run.agentId,
+  });
+  const conversationReference = { conversation: { id: "a:1personal-chat" } };
+  await setTarget({
+    type: "chatops",
+    bindingId: teamsBinding.id,
+    threadId: "a:1personal-chat",
+    conversationReference,
+  });
+  const teams = {
+    isConfigured: () => true,
+    postRuntimeAttentionNotice: vi.fn(async () => "card-1"),
+    resolveRuntimeAttentionNotice: vi.fn(async () => {}),
+  };
+  const spy = vi
+    .spyOn(chatOpsManager, "getMSTeamsProvider")
+    .mockReturnValue(teams as unknown as MSTeamsProvider);
+  try {
+    await attention("input_required");
+    await deliverNext();
+    const runUrl = `https://app.example.test/chat/runs/${run.taskId}`;
+    expect(teams.postRuntimeAttentionNotice).toHaveBeenCalledWith({
+      conversationReference,
+      runUrl,
+    });
+    await attention(null);
+    await deliverNext();
+    expect(teams.resolveRuntimeAttentionNotice).toHaveBeenCalledWith({
+      conversationReference,
+      activityId: "card-1",
+      runUrl,
+    });
+    expect(posts).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 async function attention(attentionState: AgentRunRecord["attentionState"]) {

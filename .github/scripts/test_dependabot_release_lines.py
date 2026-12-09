@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # Main-only: ai-labs ships nothing, and workflows on a release line run from
 # main's pinned actions where it matters (release-please, publish).
 MAIN_ONLY = {("cargo", "ai-labs")}
+# Release-only: shipped by release lines cut before main dropped it. Delete an
+# entry here, and its release-line entries in dependabot.yml, once no supported
+# line ships it.
+RETIRED_ON_MAIN = {("gomod", "platform/docker/dagger-dockercompat")}
 
 
 def one_line_dependabot():
@@ -35,7 +39,7 @@ class DependabotReleaseLineTest(unittest.TestCase):
             line_entries = [entry for entry in entries if entry["target"] == line]
             covered = {(entry["ecosystem"], directory) for entry in line_entries for directory in entry["directories"]}
             with self.subTest(line=line):
-                self.assertEqual(covered, shipped)
+                self.assertEqual(covered - RETIRED_ON_MAIN, shipped)
             for entry in line_entries:
                 if entry["ecosystem"] == "docker":
                     continue  # test_base_image_pins.py: the same rules as main's.

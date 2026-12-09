@@ -2184,6 +2184,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateRoom]: {},
   [RouteId.GetRooms]: {},
   [RouteId.UpdateRoom]: {},
+  [RouteId.DeleteRoom]: {},
   [RouteId.GetRoomsWaiting]: {},
   [RouteId.GetAllRooms]: {},
   [RouteId.PostRoomMessage]: {},

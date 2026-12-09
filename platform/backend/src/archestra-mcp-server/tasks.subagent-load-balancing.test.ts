@@ -3430,8 +3430,8 @@ describe("subagent load balancing, ephemeral grants, and runtime supervisor fail
       }),
     );
 
-    // 3. Foreground caller can inspect and steer the launched run without "bound to a different session",
-    //    whereas a different chat session IS refused with "bound to a different session".
+    // 3. Foreground caller can inspect and steer the launched run, whereas a
+    //    different chat session is refused as another conversation's run.
     const readArgs = { run_id: parsedLaunch.run.run_id };
     await recordReleasedCall(
       "call-read-1",
@@ -3508,7 +3508,7 @@ describe("subagent load balancing, ephemeral grants, and runtime supervisor fail
     );
     expect(refusedOtherSessionSteer.isError).toBe(true);
     expect(JSON.stringify(refusedOtherSessionSteer)).toContain(
-      "bound to a different session",
+      "Another conversation started this run",
     );
 
     const steerArgs = {

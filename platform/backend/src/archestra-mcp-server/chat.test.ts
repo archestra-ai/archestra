@@ -31,6 +31,7 @@ import {
   executeArchestraTool,
   getArchestraMcpTools,
 } from ".";
+import { errorResult } from "./helpers";
 
 // The real cache, stored in this file's test database.
 setupTestCacheManager();
@@ -1351,10 +1352,7 @@ describe("chat tool execution", () => {
       const result = await askUser();
 
       expect(asked).toBe(0);
-      expect(result.isError).toBe(true);
-      expect(result.content).toEqual([
-        { type: "text", text: BACKGROUND_CHILD_REVIEW_MESSAGE },
-      ]);
+      expect(result).toEqual(errorResult(BACKGROUND_CHILD_REVIEW_MESSAGE));
       expect(await peekHitlDecision({ session: child, offerId })).toEqual({
         ruling: "none",
         closure: "unavailable",

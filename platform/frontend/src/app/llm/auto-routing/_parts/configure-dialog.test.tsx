@@ -27,6 +27,7 @@ import { ConfigureAutoRoutingDialog } from "./configure-dialog";
 
 vi.mock("sonner");
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/config/config.query");
 
 // Radix Select and Popover need pointer capture and scrolling, which jsdom lacks.
 Element.prototype.scrollIntoView = vi.fn();
@@ -421,5 +422,107 @@ describe("ConfigureAutoRoutingDialog", () => {
     expect(
       screen.getByTestId("auto-routing-decision-model-change"),
     ).toHaveTextContent("Routing starts over");
+  });
+
+  it("explains the way forward when the only credential is a personal subscription", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
+        HttpResponse.json({ ...state, eligibleApiKeyIds: [] }),
+      ),
+      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+        HttpResponse.json([
+          {
+            id: "00000000-0000-4000-8000-000000000503",
+            name: "ChatGPT Subscription",
+            provider: "openai",
+            scope: "personal",
+          },
+        ]),
+      ),
+    );
+    renderDialog(null, ["auto"]);
+
+    const notice = await screen.findByTestId("auto-routing-no-org-key");
+    expect(notice).toHaveTextContent(
+      "To create an auto router, add a provider API key shared with everyone in your organization.",
+    );
+    expect(notice).not.toHaveTextContent("Subscription");
+    expect(
+      within(notice).getByRole("link", {
+        name: "Add provider API key",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/llm/model-providers?create=any&access=organization",
+    );
+    for (const tier of ["Fast", "Normal", "Smart"]) {
+      expect(
+        screen.getByRole("button", { name: `${tier} provider key` }),
+      ).toBeDisabled();
+    }
+    expect(
+      screen.queryByText(
+        "Add a provider key shared with the whole organization first.",
+      ),
+    ).not.toBeInTheDocument();
+    const create = screen.getByRole("button", { name: "Create" });
+    expect(create).toBeDisabled();
+    await userEvent
+      .setup()
+      .type(screen.getByRole("textbox", { name: "Name" }), "support");
+    expect(create).toBeDisabled();
+    expect(
+      screen.queryByText("Choose a fast model and key."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("points to the model providers page when no credential is connected at all", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
+        HttpResponse.json({ ...state, eligibleApiKeyIds: [] }),
+      ),
+      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+    renderDialog(null, []);
+
+    const notice = await screen.findByTestId("auto-routing-no-org-key");
+    expect(notice).not.toHaveTextContent("only yours");
+    expect(
+      within(notice).getByRole("link", { name: "Add provider API key" }),
+    ).toHaveAttribute(
+      "href",
+      "/llm/model-providers?create=any&access=organization",
+    );
+  });
+
+  it("does not claim a missing key when the key list fails to load", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
+        HttpResponse.json({ ...state, eligibleApiKeyIds: [] }),
+      ),
+      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+        HttpResponse.json(
+          { error: { message: "boom", type: "api_internal_server_error" } },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderDialog(null, []);
+
+    expect(await screen.findByLabelText("Name")).toBeInTheDocument();
+    // Let the failed request settle before asserting what is absent.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Fast provider key" }),
+      ).toBeDisabled(),
+    );
+    expect(
+      screen.queryByTestId("auto-routing-no-org-key"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No organization key yet"),
+    ).not.toBeInTheDocument();
   });
 });

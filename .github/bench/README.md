@@ -78,21 +78,9 @@ After reading the secrets, the job authenticates again with the existing
 ### 3. Sandbox namespace
 
 The bench platform creates its code sandboxes, their snapshot store and their egress policies in
-`archestra-bench` as the staging platform's service account. Create the namespace and give that
-account the same rights there as the chart's MCP-manager Role in `archestra-mcp`:
-
-```sh
-kubectl create namespace archestra-bench
-kubectl label namespace archestra-bench pod-security.kubernetes.io/enforce=baseline
-kubectl get role archestra-platform-mcp-manager -n archestra-mcp -o json \
-  | jq '{apiVersion, kind, metadata: {name: "archestra-bench-sandboxes", namespace: "archestra-bench"}, rules}' \
-  | kubectl apply -f -
-kubectl create rolebinding archestra-bench-sandboxes -n archestra-bench \
-  --role=archestra-bench-sandboxes --serviceaccount=archestra:archestra-platform
-```
-
-The pod checks these rights before it starts and fails fast without them. Each run first deletes
-what an earlier run left in the namespace.
+`archestra-bench` as the staging platform's service account. archestra-ai/infra creates the
+namespace and that account's Role there (`gcp/gke/bench.tf`). The pod checks these rights before it
+starts and fails fast without them. Each run first deletes what an earlier run left in the namespace.
 
 ## GCS layout
 

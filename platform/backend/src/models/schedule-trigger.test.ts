@@ -136,3 +136,29 @@ describe("ScheduleTriggerModel.findDueTriggers", () => {
     expect(due.every((t) => t.cronExpression !== "INVALID")).toBe(true);
   });
 });
+
+describe("ScheduleTriggerModel agent summary", () => {
+  test("says whether the agent runs in an Agent Runtime", async ({
+    makeScheduleTrigger,
+  }) => {
+    const trigger = await makeScheduleTrigger();
+    expect(
+      (await ScheduleTriggerModel.findById(trigger.id))?.agent?.usesRuntime,
+    ).toBe(false);
+
+    const { default: db, schema } = await import("@/database");
+    const { eq } = await import("drizzle-orm");
+    await db
+      .update(schema.agentsTable)
+      .set({
+        runtime: {
+          image: "example.com/coding-agent:latest",
+        } as typeof schema.agentsTable.$inferInsert.runtime,
+      })
+      .where(eq(schema.agentsTable.id, trigger.agentId));
+
+    expect(
+      (await ScheduleTriggerModel.findById(trigger.id))?.agent?.usesRuntime,
+    ).toBe(true);
+  });
+});

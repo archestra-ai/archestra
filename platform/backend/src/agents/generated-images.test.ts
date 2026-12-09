@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
+import db, { schema } from "@/database";
 import A2AContextModel from "@/models/a2a/context";
 import A2ATaskModel from "@/models/a2a/task";
 import A2ATaskFileModel from "@/models/a2a/task-file";
@@ -32,10 +33,18 @@ function messageWithImage(): UIMessage {
 describe("keepGeneratedImages", () => {
   test("delivers an image drawn in an A2A task as one of the task's files", async ({
     makeInternalAgent,
-    makeUser,
   }) => {
     const agent = await makeInternalAgent();
-    const user = await makeUser();
+    // A better-auth user id: a random string, not a UUID.
+    const [user] = await db
+      .insert(schema.usersTable)
+      .values({
+        id: "cFzyRfYd2MRW9ZbPK6cxB1lkP9bOeRfQ",
+        name: "Better Auth User",
+        email: "better-auth-user@test.com",
+        emailVerified: true,
+      })
+      .returning();
     const context = await A2AContextModel.create({
       actorKind: "user",
       actorId: user.id,

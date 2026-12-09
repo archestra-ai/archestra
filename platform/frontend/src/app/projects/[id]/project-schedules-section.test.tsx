@@ -36,6 +36,7 @@ vi.mock("@/lib/schedule-trigger.query", () => ({
   useScheduleTriggers: vi.fn(),
   useScheduleTrigger: vi.fn(),
   useScheduleTriggerRuns: vi.fn(),
+  useScheduleTriggerRun: vi.fn(() => ({ data: undefined })),
   useCreateScheduleTrigger: vi.fn(),
   useUpdateScheduleTrigger: vi.fn(),
   useDeleteScheduleTrigger: vi.fn(),

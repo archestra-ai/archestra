@@ -19,6 +19,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
+  truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { isOpenCodeFamilyClient } from "@archestra/shared/opencode-family";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -137,6 +138,7 @@ import {
   SpawnReturnNotReported,
   SUBAGENT_TOOL,
   sendPeerMessage,
+  type SpawnNaming,
   sharedPolicy,
   startRuntimeChild,
   UNDELIVERABLE_RETURN_CONTRACT,
@@ -218,7 +220,11 @@ import {
 } from "./adapters/claude-side-request";
 import { labeledQuestionRuling } from "./adapters/native-question-ruling";
 import { openCodeReviewQuestion } from "./adapters/opencode-review";
-import { nativeId, referencesChildTranscriptPath } from "./adapters/trajectory";
+import {
+  nativeId,
+  referencesChildTranscriptPath,
+  resultText,
+} from "./adapters/trajectory";
 import { appaTrajectory } from "./session-identity";
 import {
   APPA_CHILD_TRAJECTORY_RECEIPT,
@@ -228,6 +234,7 @@ import {
   type AppaClientAdapter,
   type AppaRelayArrival,
   type AppaRelayMessage,
+  type AppaRelayUnmatched,
   type AppaRetainedShape,
   type AppaSpawnModel,
   type AppaTrustedContext,
@@ -574,6 +581,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const backgroundLaunches = new Set(
       Object.keys(childResultUpdates).map(withoutTrajectoryStamp),
     );
+    // A client's foreground subagent whose answer waits for this session's
+    // decision returned nothing: its result reads the runtime's notice below.
+    const nativeDeferredReturns = await deferredNativeSpawnReturns({
+      binding,
+      session: binding.session,
+      results,
+    });
     let childReturns: Awaited<ReturnType<typeof approveChildReturnCarriers>>;
     const trustedContext = context.resources.get(
       APPA_PLUGIN_TRUSTED_CONTEXT,
@@ -585,6 +599,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         binding,
         results,
         backgroundLaunches,
+        deferredSpawns: new Set(nativeDeferredReturns.keys()),
       });
     } catch (error) {
       const family = appaWireFamily(context.interactionType);
@@ -754,15 +769,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       session: governed,
       spawnIds: runtimeSpawns,
     });
-    const deferredReturns = await loadDeferredReturns({
-      session: governed,
-      spawnIds: [...runtimeSpawns]
-        .filter(([id, spawn]) => spawn.defersReturn && !subagentReturns.has(id))
-        .map(([id]) => id),
-      controlToolName:
-        binding.request.tools?.control.name ??
-        binding.request.historicalControlToolName,
-    });
+    const deferredReturns = new Map([
+      ...(await loadDeferredReturns({
+        session: governed,
+        spawnIds: [...runtimeSpawns]
+          .filter(
+            ([id, spawn]) => spawn.defersReturn && !subagentReturns.has(id),
+          )
+          .map(([id]) => id),
+        controlToolName:
+          binding.request.tools?.control.name ??
+          binding.request.historicalControlToolName,
+      })),
+      ...nativeDeferredReturns,
+    ]);
     const runtimeLaunches = await OpenAppaSpawnCorrelationModel.runtimeLaunches(
       {
         organizationId: governed.organization_id,
@@ -838,6 +858,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         const content = childResultUpdates[result.id];
         return content === undefined ? result : { ...result, content };
       });
+    const failedSpawn = (answer: CommonToolResult) => {
+      logFailedSpawn(governed, answer);
+      return "failed" as const;
+    };
     const result = await processProxyResults({
       session: governed,
       results: nonHandbackResults,
@@ -861,7 +885,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                 : "pending"
               : "failed";
           }
-          return answer.isError ? "failed" : "pending";
+          return answer.isError ? failedSpawn(answer) : "pending";
         }
         if (
           !binding.adapter?.isSpawnTool(
@@ -876,7 +900,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         if (childReturns.failedSpawns.has(answer.id)) return "failed";
         return (
           binding.adapter.classifySpawnResult?.(answer) ??
-          (answer.isError ? "failed" : "pending")
+          (answer.isError ? failedSpawn(answer) : "pending")
         );
       },
       controlToolName:
@@ -907,20 +931,28 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         delete settled.refused;
       }
     }
-    for (const [index, answer] of context.toolResults.entries()) {
-      if (result.toolResultUpdates[answer.id]?.code !== "unreleased_call")
-        continue;
+    // 0 for the request's last tool result; above 0 for one the client
+    // replays from earlier in its history. One line per request: a client
+    // replays the same results on every request.
+    const unreleased = context.toolResults.flatMap((answer, index) =>
+      result.toolResultUpdates[answer.id]?.code === "unreleased_call"
+        ? [context.toolResults.length - 1 - index]
+        : [],
+    );
+    if (unreleased.length > 0) {
       logger.info(
         {
           sessionId: governed.session_id,
           callerId: governed.caller_id,
-          toolCallId: answer.id,
           thread: trustedContext?.thread ?? "none",
-          // 0 for the request's last tool result; above 0 for one the client
-          // replays from earlier in its history.
-          laterResults: context.toolResults.length - 1 - index,
+          count: unreleased.length,
+          minLaterResults: Math.min(...unreleased),
+          maxLaterResults: Math.max(...unreleased),
+          contiguous:
+            Math.max(...unreleased) - Math.min(...unreleased) ===
+            unreleased.length - 1,
         },
-        "OpenAPPA has no record of releasing the call this tool result answers",
+        "OpenAPPA has no record of releasing the calls these tool results answer",
       );
     }
     for (const [id, notice] of unansweredNotices) {
@@ -992,6 +1024,27 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     });
     binding.requiresRemedyContinuation =
       binding.pendingRemedyContinuation !== undefined;
+    // A spawn the runtime closed as never started also reads the client's own
+    // error, such as an unknown subagent type, so the model can correct the
+    // call. No subagent ran, so that text is the client's alone. It is added
+    // after remedy detection, which must read only the runtime's ruling.
+    const reporter = binding.adapter?.spawnErrorReporter;
+    for (const answer of toolResults) {
+      const settled = result.toolResultUpdates[answer.id];
+      const error = resultText(answer.content)?.trim();
+      if (
+        reporter &&
+        answer.isError === true &&
+        binding.adapter?.isSpawnTool(
+          answer.name,
+          answer.namespace,
+          answer.arguments,
+        ) &&
+        error &&
+        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
+      )
+        settled.content += `\n${reporter} reported: ${truncateCharsWithEllipsis(error, 500)}`;
+    }
     if (result.returnContract) {
       binding.returnContract = result.returnContract;
     }
@@ -1426,9 +1479,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             inspectsNatively(binding, context.canShowToolCallReview === true),
         });
         if (canonical.invalidOfferCount || canonical.reviewUnavailable) {
-          const message = canonical.reviewUnavailable
-            ? "The pending approval review changed or expired before its card could be issued. Request the current review again; no permission was granted."
-            : "Submit each pending OpenAPPA HITL offer in a separate ask_user call.";
+          const message = (() => {
+            switch (canonical.reviewUnavailable) {
+              case "decided":
+                return "This approval review was already decided, and its remedy's result is still pending. There is nothing to approve again.";
+              case "closed":
+                return "This approval review was closed without a ruling, so no permission was granted. There is nothing to approve here.";
+              case "gone":
+                return "The pending approval review changed or expired before its card could be issued. Request the current review again; no permission was granted.";
+              case undefined:
+                return "Submit each pending OpenAPPA HITL offer in a separate ask_user call.";
+            }
+          })();
           return {
             decision: "refuse",
             refusal: {
@@ -1750,17 +1812,40 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       calls: calls.filter((call) => !blockedTranscriptCalls.has(call.id)),
       resolution: this.resolution(binding),
     });
+    // Minted before the runtime rules, which reads from it how each spawn's
+    // child names it.
+    const mint = this.delegationMinter(binding, context, session);
+    const spawnNamings = new Map(
+      calls.map((call) => [
+        call.id,
+        spawnNamingOf({
+          call,
+          adapter: binding.adapter,
+          mint,
+          runtimeCall: runtimeCalls.has(call.id),
+        }),
+      ]),
+    );
     const evaluateOptions = {
+      spawnNaming: (call: { id: string }) =>
+        spawnNamings.get(call.id) ?? "unnamed",
       spawnCallIds: new Set(
         [...runtimeCalls].filter(([, call]) => call.spawn).map(([id]) => id),
       ),
-      declareSpawnReturn: (call: { id: string }) =>
-        delegationReturnDeclaration(
-          runtimeCalls.get(call.id),
-          // The session decides through its control call; a subagent's own
-          // delegations stay as spoken.
-          binding.request.tools?.control !== undefined && !session.parent_id,
-        ),
+      declareSpawnReturn: (call: {
+        id: string;
+        name: string;
+        arguments: string | object;
+      }) =>
+        spawnReturnDeclaration({
+          call,
+          runtimeCall: runtimeCalls.get(call.id),
+          adapter: binding.adapter,
+          // The session decides through its control call. A subagent's own
+          // spawns are declared by the subagent.
+          decides:
+            binding.request.tools?.control !== undefined && !session.parent_id,
+        }),
       ...this.resolution(binding),
       isUserQuestion: (name: string, namespace?: string) => {
         const tools = binding.request.tools;
@@ -1968,11 +2053,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const rewritten: { id: string; name: string }[] = [];
     const annotated: LlmProxyToolCallAnnotation[] = [];
     const runtimeProofs: LlmProxyRuntimeToolProof[] = [];
-    const mint = this.delegationMinter(
-      binding,
-      { ...context, toolCalls: calls },
-      session,
-    );
     const released: ToolCall[] = [];
     for (const call of calls) {
       if (handbackIds.has(call.id)) {
@@ -2067,9 +2147,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             : undefined;
         const resumeArgs = argumentRecordOf(routedCall.arguments);
         if (
-          binding.adapter?.id === "grok-build" &&
-          routedCall.name === "spawn_subagent" &&
-          resumeArgs?.resume_from
+          binding.adapter &&
+          isGrokResume(binding.adapter, routedCall) &&
+          resumeArgs
         ) {
           try {
             if (
@@ -2518,6 +2598,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       if (outcome.decision === "held") {
         logHeldStop(binding, "child end", outcome.running);
         return { decision: "release" };
+      }
+      if (outcome.decision === "deferred") {
+        return { decision: "replace", responseText: DEFERRED_CHILD_REPLY };
       }
       admitted =
         outcome.decision === "release" ? context.responseText : outcome.content;
@@ -3657,26 +3740,76 @@ async function loadDeferredReturns(params: {
 }
 
 /**
- * An Archestra delegation call declares its own child's return: as spoken by
- * default, schema-attested when it names a `return_schema`. A runtime launch
- * through `start_agent_run` keeps the explicit declaration flow.
- *
- * `decides` says the proposing session can decide on an answer once its
- * subagent has stopped. Then a delegation that runs to its end in this
- * process declares a deferred return in place of an as-spoken one: the
- * subagent reads under the session's own limits, and an answer that would
- * narrow the session waits for its decision instead of being refused.
+ * The notices that stand in for the results of this session's own client
+ * spawns whose child's answer was deferred, by spawn call. Only a spawn this
+ * session released is looked up, and only when no return names its result: a
+ * return that crossed reaches the parent marked. A spawn with no deferred
+ * answer has no notice.
  */
-function delegationReturnDeclaration(
-  call: RuntimeCall | undefined,
-  decides: boolean,
-): SpawnReturnDeclaration | undefined {
-  if (!call?.spawn || !isAgentTool(call.action)) return undefined;
-  const schema = call.args.return_schema;
-  if (isRecord(schema)) return { kind: "attested", schema };
-  return decides && call.foreground
+async function deferredNativeSpawnReturns(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  results: LlmProxyToolResultsContext["toolResults"];
+}): Promise<Map<string, string>> {
+  const adapter = params.binding.adapter;
+  const released = new Set(params.binding.request.releasedSpawnCalls);
+  const named = new Set(
+    (params.binding.request.childReturns?.completions ?? [])
+      .filter((completion) => !completion.assistantOrigin)
+      .flatMap((completion) =>
+        [completion.envelopeId, completion.spawnCallId].flatMap((id) =>
+          id ? [withoutTrajectoryStamp(id)] : [],
+        ),
+      ),
+  );
+  return loadDeferredReturns({
+    session: params.session,
+    spawnIds: params.results.flatMap((result) =>
+      adapter?.isSpawnTool(result.name, result.namespace, result.arguments) &&
+      released.has(withoutTrajectoryStamp(result.id)) &&
+      !named.has(withoutTrajectoryStamp(result.id))
+        ? [withoutTrajectoryStamp(result.id)]
+        : [],
+    ),
+    controlToolName:
+      params.binding.request.tools?.control.name ??
+      params.binding.request.historicalControlToolName,
+  });
+}
+
+/**
+ * The return the host declares for a spawn, only where the agent's own choice
+ * is expressed or can wait for the answer. The route is the agent's choice,
+ * so the host never picks one that narrows the session unasked: anything else
+ * is left to the agent, which declares ahead or takes an offer of the block.
+ *
+ * - An Archestra delegation that names a `return_schema` is attested.
+ * - A spawn whose child runs while its parent waits, an Archestra delegation
+ *   that runs to its end in this process or a client's foreground subagent,
+ *   is deferred when `decides`: the proposing session can decide on an answer
+ *   once its subagent has stopped. The subagent reads under the session's own
+ *   limits; an answer that would narrow the session waits for its decision,
+ *   and one that would not crosses.
+ *
+ * A runtime launch through `start_agent_run` keeps the explicit flow.
+ */
+function spawnReturnDeclaration(params: {
+  call: { name: string; arguments: unknown };
+  runtimeCall: RuntimeCall | undefined;
+  adapter: AppaClientAdapter | undefined;
+  decides: boolean;
+}): SpawnReturnDeclaration | undefined {
+  const { runtimeCall, decides } = params;
+  if (runtimeCall) {
+    if (!runtimeCall.spawn || !isAgentTool(runtimeCall.action))
+      return undefined;
+    const schema = runtimeCall.args.return_schema;
+    if (isRecord(schema)) return { kind: "attested", schema };
+    return decides && runtimeCall.foreground ? { kind: "deferred" } : undefined;
+  }
+  return decides && params.adapter?.isForegroundSpawn?.(params.call) === true
     ? { kind: "deferred" }
-    : { kind: "as_spoken" };
+    : undefined;
 }
 
 async function releasedRuntimeSpawns(params: {
@@ -3788,6 +3921,11 @@ async function approveChildReturnCarriers(params: {
   results: LlmProxyToolResultsContext["toolResults"];
   /** Spawn calls answered by a launch acknowledgment: their child runs on. */
   backgroundLaunches?: ReadonlySet<string>;
+  /**
+   * Spawn calls whose child's answer waits for this session's decision. Their
+   * results carry no return: the runtime's notice stands in for them.
+   */
+  deferredSpawns?: ReadonlySet<string>;
 }): Promise<{
   updates: Record<string, string>;
   /** Results of children that ran while enforcement was off, with no crossing. */
@@ -3808,6 +3946,7 @@ async function approveChildReturnCarriers(params: {
     (result) =>
       params.binding.request.restoredNoticeCallIds?.has(result.id) !== true &&
       !otherTasks.has(result) &&
+      params.deferredSpawns?.has(withoutTrajectoryStamp(result.id)) !== true &&
       adapter?.isChildCompletionResult?.(result) === true,
   );
   const ignored = new Set<string>();
@@ -4177,8 +4316,10 @@ async function approveChildReturnCarriers(params: {
       !crossedSpawns.has(id) &&
       !named.has(id) &&
       !unenforcedReturn({ spawnCallId: id })
-    )
+    ) {
       failedSpawns.add(result.id);
+      logFailedSpawn(params.binding.session, result);
+    }
   }
   const returnResults = completionResults.filter(
     (result) => !failedSpawns.has(result.id),
@@ -4621,6 +4762,13 @@ async function admitRelayArrivals(params: {
     }
     if (arrival.kind === "session" || arrival.peer === "malformed") {
       arrival.replace(WITHHELD_RELAY);
+      logWithheldArrival({
+        session,
+        arrival,
+        ...(arrival.kind === "session"
+          ? { path: "relay", step: "session_kind" }
+          : { path: "peer", step: "peer_trailer" }),
+      });
       continue;
     }
     if (await sentUnenforced(arrival)) continue;
@@ -4651,13 +4799,9 @@ async function admitRelayArrivals(params: {
       crossings,
       addresses,
     });
-    const { withheld } = arrival.admit(records);
-    if (withheld) {
-      logger.info(
-        { sessionId: session.session_id, kind: arrival.kind },
-        "OpenAPPA withheld a message with no record of crossing from its sender",
-      );
-    }
+    const { withheld, unmatched } = arrival.admit(records);
+    if (withheld)
+      logWithheldArrival({ session, arrival, path: "relay", unmatched });
   }
 }
 
@@ -5340,8 +5484,12 @@ async function admitPeerArrival(params: {
   tools: { list?: string; read?: string };
 }): Promise<void> {
   const trailer = params.arrival.peer;
-  if (!trailer || trailer === "malformed") {
+  const withhold = (step: string) => {
     params.arrival.replace(WITHHELD_RELAY);
+    logWithheldArrival({ ...params, path: "peer", step });
+  };
+  if (!trailer || trailer === "malformed") {
+    withhold("peer_trailer");
     return;
   }
   const senderSessionId = await resolveArrivalSender({
@@ -5350,7 +5498,7 @@ async function admitPeerArrival(params: {
     arrival: params.arrival,
   });
   if (!senderSessionId) {
-    params.arrival.replace(WITHHELD_RELAY);
+    withhold("peer_sender");
     return;
   }
   // Name resolution is only a hint. The runtime checks the immutable release
@@ -5372,7 +5520,36 @@ async function admitPeerArrival(params: {
     );
     return;
   }
-  params.arrival.replace(WITHHELD_RELAY);
+  withhold(`peer_${admitted.kind}`);
+}
+
+/**
+ * A withheld message, by what it failed and its shape. The body is agent
+ * text no record covers, so only its length and markers reach the log.
+ */
+function logWithheldArrival(params: {
+  session: OpenAppaSession;
+  arrival: AppaRelayArrival;
+  path: "relay" | "peer";
+  step?: string;
+  unmatched?: AppaRelayUnmatched;
+}): void {
+  const { arrival, unmatched } = params;
+  logger.info(
+    {
+      sessionId: params.session.session_id,
+      kind: arrival.kind,
+      // The sender as its envelope names it, unverified, so cut.
+      from: arrival.from.slice(0, 64),
+      path: params.path,
+      ...unmatched,
+      step: params.step ?? unmatched?.step ?? "unparsed",
+      bodyLength: Buffer.byteLength(arrival.body),
+      hasEscape: arrival.body.includes("<\\"),
+      hasHarnessNote: arrival.body.includes("[harness:"),
+    },
+    "OpenAPPA withheld a message with no record of crossing from its sender",
+  );
 }
 
 async function historicRelayRecords(params: {
@@ -5582,19 +5759,20 @@ async function admitStructuredRelay(params: {
     crossings: params.crossings,
     addresses: params.addresses,
   });
+  // A recorded body is admitted whole: every record `recorded` matches, `admit` keeps.
   if (arrival.recorded?.(records)) {
-    const { withheld } = arrival.admit(records);
-    if (withheld) {
-      logger.info(
-        { sessionId: params.session.session_id, kind: arrival.kind },
-        "OpenAPPA withheld a message with no record of crossing from its sender",
-      );
-    }
+    arrival.admit(records);
     return;
   }
   arrival.replace(
     inboxDiscoveryNotice(params.tools, protocolRequestId(arrival.body)),
   );
+  logWithheldArrival({
+    session: params.session,
+    arrival,
+    path: "relay",
+    step: "structured_unrecorded",
+  });
 }
 
 async function heldPeerNotice(
@@ -5823,8 +6001,17 @@ const PEER_INBOX_UNBOUND =
   "OpenAPPA cannot bind this peer-message call to the authenticated session, so it was not sent. Connect the MCP gateway and retry.";
 
 type ChildHandbackAdmission =
-  | { kind: "release"; call: ToolCall; returnText: string }
+  | { kind: "release"; call: ToolCall }
   | { kind: "deny"; feedback: string };
+
+/**
+ * What a client's subagent hands back when its answer waits for its parent's
+ * decision. The parent's model reads the runtime's notice in its place, and
+ * the answer reaches it only as the result of the call that accepts it, so
+ * the answer's bytes never enter the parent's conversation on the client.
+ */
+const DEFERRED_CHILD_REPLY =
+  "The subagent finished. Its answer reaches the main conversation once it is accepted.";
 
 const CONFLICTING_REMEDY_OFFERS_FEEDBACK =
   "[appa] Blocked: Multiple execute_remedy_plan calls in this batch targeted mutually exclusive offers for the same blocked call. None of them ran, so all offers remain live. Call execute_remedy_plan once with only the single offer_id that fits (when using a return sanitizer or return_schema, call only that sanitizer's offer_id and do not also call the bare return-label offer).";
@@ -5909,6 +6096,20 @@ async function admitChildHandback(params: {
       feedback: "OpenAPPA holds the return while a tool call is still running.",
     };
   }
+  // The errand is over, so the report is delivered, without the answer.
+  if (outcome.decision === "deferred") {
+    const rewritten = adapter?.rewriteChildHandback?.(
+      call.arguments,
+      DEFERRED_CHILD_REPLY,
+    );
+    return {
+      kind: "release",
+      call: {
+        ...call,
+        arguments: rewritten === undefined ? DEFERRED_CHILD_REPLY : rewritten,
+      },
+    };
+  }
   const admitted =
     outcome.decision === "release" ? raw : (outcome.content ?? "");
   if (!outcome.crossed) {
@@ -5935,7 +6136,6 @@ async function admitChildHandback(params: {
       ...call,
       arguments: rewritten === undefined ? returnText : rewritten,
     },
-    returnText,
   };
 }
 
@@ -6098,29 +6298,27 @@ function withDelegationMarker(params: {
   mint: (prompt: string, callId: string) => string | undefined;
 }): { call: ToolCall; annotation: LlmProxyToolCallAnnotation } | undefined {
   const { call } = params;
-  if (!params.adapter.isSpawnTool(call.name, call.namespace, call.arguments))
-    return undefined;
-  const args = argumentRecordOf(call.arguments);
-  const spawn = args && params.adapter.spawnPromptField(call.name, args);
-  if (!args || !spawn) return undefined;
-  const value = args[spawn.field];
+  const prompt = markablePrompt(params.adapter, call);
+  if (!prompt) return undefined;
   let appended: string | Record<string, unknown>;
   let next: unknown;
-  if (spawn.kind === "text") {
-    if (typeof value !== "string" || value.trim().length === 0)
-      return undefined;
-    const marker = params.mint(value, call.id);
-    if (!marker) return undefined;
-    appended = `\n\n${marker}`;
-    next = value + appended;
-  } else {
-    if (!Array.isArray(value) || value.length === 0) return undefined;
-    const marker = params.mint("", call.id);
-    if (!marker) return undefined;
-    appended = { type: "text", text: marker };
-    next = [...value, appended];
+  switch (prompt.kind) {
+    case "text": {
+      const marker = params.mint(prompt.value, call.id);
+      if (!marker) return undefined;
+      appended = `\n\n${marker}`;
+      next = prompt.value + appended;
+      break;
+    }
+    case "items": {
+      const marker = params.mint("", call.id);
+      if (!marker) return undefined;
+      appended = { type: "text", text: marker };
+      next = [...prompt.value, appended];
+      break;
+    }
   }
-  const nextArgs = { ...args, [spawn.field]: next };
+  const nextArgs = { ...prompt.args, [prompt.field]: next };
   return {
     call: {
       ...call,
@@ -6132,10 +6330,68 @@ function withDelegationMarker(params: {
     annotation: {
       id: call.id,
       name: call.name,
-      field: spawn.field,
+      field: prompt.field,
       appended,
     },
   };
+}
+
+/** The prompt of a spawn call that a delegation marker can close, if any. */
+function markablePrompt(
+  adapter: AppaClientAdapter,
+  call: ToolCall,
+):
+  | ({ args: Record<string, unknown>; field: string } & (
+      | { kind: "text"; value: string }
+      | { kind: "items"; value: unknown[] }
+    ))
+  | undefined {
+  if (!adapter.isSpawnTool(call.name, call.namespace, call.arguments))
+    return undefined;
+  const args = argumentRecordOf(call.arguments);
+  const spawn = args && adapter.spawnPromptField(call.name, args);
+  if (!args || !spawn) return undefined;
+  const value = args[spawn.field];
+  switch (spawn.kind) {
+    case "text":
+      return typeof value === "string" && value.trim().length > 0
+        ? { args, field: spawn.field, kind: "text", value }
+        : undefined;
+    default:
+      return Array.isArray(value) && value.length > 0
+        ? { args, field: spawn.field, kind: "items", value }
+        : undefined;
+  }
+}
+
+/**
+ * How a spawn's child names it. Named only when the call will carry a marker
+ * minted for this call's id: the child presents that id, so it binds to this
+ * spawn's fork, and the spawn need not wait for other spawns' children. A
+ * runtime call or a Grok resume carries no such marker.
+ */
+function spawnNamingOf(params: {
+  call: ToolCall;
+  adapter: AppaClientAdapter | undefined;
+  mint: ((prompt: string, callId: string) => string | undefined) | undefined;
+  runtimeCall: boolean;
+}): SpawnNaming {
+  return params.mint &&
+    params.adapter &&
+    !params.runtimeCall &&
+    !isGrokResume(params.adapter, params.call) &&
+    markablePrompt(params.adapter, params.call)
+    ? "named"
+    : "unnamed";
+}
+
+/** A Grok `spawn_subagent` that resumes an earlier child under its marker. */
+function isGrokResume(adapter: AppaClientAdapter, call: ToolCall): boolean {
+  return (
+    adapter.id === "grok-build" &&
+    call.name === "spawn_subagent" &&
+    Boolean(argumentRecordOf(call.arguments)?.resume_from)
+  );
 }
 
 /**
@@ -6441,6 +6697,76 @@ function outputTexts(value: unknown, depth = 0): string[] {
   });
 }
 
+/**
+ * A spawn result reported to the runtime as a failed spawn, by its shape. Its
+ * block types and status are logged only as known values, so no result text
+ * reaches the log apart from a client error's bounded prefix.
+ */
+function logFailedSpawn(
+  session: OpenAppaSession,
+  result: CommonToolResult,
+): void {
+  const blocks = Array.isArray(result.content)
+    ? result.content
+    : [result.content];
+  const text = resultText(result.content) ?? "";
+  const status =
+    asRecord(result.content)?.status ?? parseJsonObject(text)?.status;
+  logger.info(
+    {
+      sessionId: session.session_id,
+      branch: result.isError ? "is_error" : "unrecognized_non_error",
+      toolName: result.name,
+      toolCallId: result.id,
+      blockCount: blocks.length,
+      blockTypes: blocks.map((block) =>
+        knownOrOther(
+          KNOWN_BLOCK_TYPES,
+          typeof block === "string" ? "string" : asRecord(block)?.type,
+        ),
+      ),
+      ...(status === undefined
+        ? {}
+        : { status: knownOrOther(KNOWN_SPAWN_STATUSES, status) }),
+      ...(result.isError ? { clientError: text.slice(0, 500) } : {}),
+    },
+    "OpenAPPA reported a spawn result as a failed spawn",
+  );
+}
+
+/**
+ * How the runtime's reason for closing a spawn that never started begins. It
+ * closes one so only when no subagent bound to the spawn's fork.
+ */
+const SPAWN_NEVER_STARTED =
+  "the subagent did not start, so it returned no result.";
+
+const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([
+  "string",
+  "text",
+  "image",
+  "document",
+  "resource",
+  "resource_link",
+  "search_result",
+  "tool_reference",
+]);
+
+const KNOWN_SPAWN_STATUSES: ReadonlySet<string> = new Set([
+  "async_launched",
+  "remote_launched",
+  "teammate_spawned",
+  "completed",
+  "running",
+  "failed",
+  "cancelled",
+  "error",
+]);
+
+function knownOrOther(known: ReadonlySet<string>, value: unknown): string {
+  return typeof value === "string" && known.has(value) ? value : "other";
+}
+
 function parseJsonObject(text: string): Record<string, unknown> | undefined {
   const start = text.indexOf("{");
   if (start < 0) return undefined;
@@ -6739,7 +7065,11 @@ async function canonicalizeHitlAskUserCall(params: {
 }): Promise<{
   call: LlmProxyToolCallsContext["toolCalls"][number];
   invalidOfferCount: boolean;
-  reviewUnavailable?: boolean;
+  /**
+   * Why no card was issued: a stored human ruling, a closure without one, or
+   * a review that expired or changed.
+   */
+  reviewUnavailable?: "decided" | "closed" | "gone";
   offerIds: string[];
   /** The card offers Inspect; its answers resolve inspection state. */
   inspectable?: boolean;
@@ -6798,10 +7128,31 @@ async function canonicalizeHitlAskUserCall(params: {
     }
     // A missing snapshot here can be a concurrent replacement, not an absent
     // feature. Never downgrade it to the old, potentially unreadable card.
+    // A ruling not yet spent, and a closure, keep their record; an expired or
+    // re-staged review does not.
+    const stored = await peekHitlDecision({
+      session: params.binding.session,
+      offerId: params.offerIds[0],
+    });
+    const reviewUnavailable =
+      stored?.ruling === "approve" || stored?.ruling === "deny"
+        ? "decided"
+        : stored?.ruling === "none"
+          ? "closed"
+          : "gone";
+    logger.info(
+      {
+        sessionId: params.binding.session.session_id,
+        // An id the model sent back, so cut.
+        offerId: params.offerIds[0].slice(0, 64),
+        cause: reviewUnavailable,
+      },
+      "OpenAPPA issued no approval card for a review that is no longer pending",
+    );
     return {
       call: params.call,
       invalidOfferCount: false,
-      reviewUnavailable: true,
+      reviewUnavailable,
       offerIds: [],
     };
   }
@@ -7792,21 +8143,22 @@ async function renewContinuationLease(
 
 /**
  * Whether a result answers this request's declared remedy call: the same tool
- * in the same namespace, as the request's identity resolves it. A pending
- * review is the gateway's own answer to that call, and the HITL flow handles
- * it.
+ * in the same namespace, as the request's identity resolves it. A request that
+ * declares no tools has only the control call its history restored.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string; content: unknown },
+  result: { name: string; namespace?: string },
 ): boolean {
+  if (!binding.request.tools)
+    return result.name === binding.request.historicalControlToolName;
   const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return false;
-  return reviewResultStatus(result.content, 0) === null;
+    result.namespace ?? binding.request.tools.namespaces?.get(result.name);
+  return isSpecialToolMember(
+    binding,
+    { name: result.name, namespace },
+    "control",
+  );
 }
 
 async function pendingReviewResult(

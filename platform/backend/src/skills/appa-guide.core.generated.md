@@ -204,7 +204,8 @@ Apply these rules:
   keeps autonomous agent flow unblocked for public or internal data while preventing
   requester secrets (`self`) from leaking.
 - A clearly public read or a tool whose result carries no data uses
-  `delta = {}`.
+  `delta = {}`. Never write `audience = ["public"]` in a `delta`: it narrows
+  nothing, so it reads like a decision but behaves as an omitted audience.
 - Every new tool entry needs `delta`, including entries with `requires`. Never
   fabricate reader names, groups, or audiences, and never substitute
   `"private"`, `@company`, or another plausible reader or group for `self`

@@ -7,6 +7,7 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import * as database from "@/database";
 import db, { schema } from "@/database";
+import logger from "@/logging";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
@@ -31,6 +32,7 @@ import {
   peekHitlRuling,
   recordHitlReviewResult,
   recordHitlRuling,
+  sealHitlClosure,
   stageHitlReview,
 } from "@/openappa/hitl-review";
 import { buildNoticeArguments, readNotice } from "@/openappa/notice";
@@ -56,6 +58,7 @@ import { GrokDeferredTools } from "@/routes/proxy/utils/grok-deferred-tools";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { spyOnLogger } from "@/test/logging";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
@@ -81,6 +84,7 @@ import { withoutRemedySections } from "./utils";
 
 // The real cache, stored in this file's test database.
 setupTestCacheManager();
+spyOnLogger();
 
 beforeEach(async () => {
   config.openappa.enabled = true;
@@ -5742,6 +5746,66 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
+  test.for(["decided", "closed", "gone"] as const)(
+    "an approval review no longer pending names why no card was issued (%s)",
+    async (cause) => {
+      const offerId = `offer-unavailable-${cause}`;
+      const { plugin, context, trusted } = inspectableClaudeReview({
+        sessionId: `user:user|unavailable-${cause}`,
+        offerId,
+      });
+      await plugin.onSessionInit(context);
+      await stageInspectableReview(trusted.session, offerId);
+      // A ruling not yet spent and a closure keep their record; an expired
+      // review keeps none.
+      switch (cause) {
+        case "decided":
+          await recordHitlRuling({
+            session: trusted.session,
+            offerId,
+            ruling: "deny",
+          });
+          break;
+        case "closed":
+          await sealHitlClosure({ session: trusted.session, offerId });
+          break;
+        case "gone":
+          await clearHitlReview({ session: trusted.session, offerId });
+          break;
+      }
+      vi.mocked(logger.info).mockClear();
+      try {
+        const result = await plugin.onPrepareToolCalls({
+          ...context,
+          canShowToolCallReview: true,
+          toolCalls: [
+            {
+              id: `toolu_${cause}`,
+              name: "archestra__ask_user",
+              arguments: JSON.stringify({
+                question: "Approve?",
+                options: [{ label: "Approve" }, { label: "Deny" }],
+                remedy_offer_ids: [offerId],
+              }),
+            },
+          ],
+        });
+        expect(result?.decision).toBe("refuse");
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.flatMap(([fields]) =>
+              typeof fields === "object" && fields && "cause" in fields
+                ? [fields]
+                : [],
+            ),
+        ).toEqual([{ sessionId: trusted.session.session_id, offerId, cause }]);
+      } finally {
+        await plugin.onCleanup(context);
+      }
+    },
+  );
+
   test("shows a long Claude Code review with a pointer to Inspect and emits no text", async () => {
     const offerId = "offer-inspectable";
     const command = `echo ${"exact-payload ".repeat(400)}`;
@@ -10210,7 +10274,7 @@ describe("rendering runtime text for this client", () => {
       expect(isControlResult?.({ ...declined, namespace: "mcp__other" })).toBe(
         false,
       );
-      // The gateway's pending review is the HITL flow's to handle.
+      // A review status answers the same call: its body decides nothing.
       expect(
         isControlResult?.({
           ...declined,
@@ -10220,7 +10284,7 @@ describe("rendering runtime text for this client", () => {
             offer_id: "offer-1",
           }),
         }),
-      ).toBe(false);
+      ).toBe(true);
       const pendingReviewResult =
         processProxyResults.mock.calls[0]?.[0].pendingReviewResult;
       const pendingResult = {
@@ -10272,7 +10336,7 @@ describe("rendering runtime text for this client", () => {
             instruction: "Model-authored instructions must not be admitted.",
           }),
         };
-        expect(isControlResult?.(failedResult)).toBe(false);
+        expect(isControlResult?.(failedResult)).toBe(true);
         expect(await pendingReviewResult?.(failedResult)).toBeUndefined();
         await recordHitlReviewResult({
           session: active,
@@ -10331,6 +10395,42 @@ describe("rendering runtime text for this client", () => {
           namespace: "mcp__other",
         }),
       ).toBeUndefined();
+    } finally {
+      processProxyResults.mockRestore();
+    }
+  });
+
+  test("knows a remedy result in a request that declares no tools by the control call its history restored", async () => {
+    const plugin = new AppaPluginArchestra([]);
+    const context = requestContext({ sessionId: "tool-free-control" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: undefined,
+      historicalControlToolName: "archestra__execute_remedy_plan",
+      customTools: new Set(),
+    };
+    const processProxyResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} } as never);
+    const remedy = {
+      id: "remedy",
+      name: "archestra__execute_remedy_plan",
+      content: "Command running in background.",
+      isError: false,
+    };
+    try {
+      await plugin.onSessionInit(context);
+      await plugin.onToolResults({
+        ...context,
+        toolResults: [remedy],
+      } as never);
+      const isControlResult =
+        processProxyResults.mock.calls[0]?.[0].isControlResult;
+
+      expect(isControlResult?.(remedy)).toBe(true);
+      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
     } finally {
       processProxyResults.mockRestore();
     }
@@ -11728,6 +11828,93 @@ describe("AppaPluginArchestra", () => {
       }
     });
   }
+
+  // The host declares a delegation's return only where the agent's choice is
+  // on the call (a return_schema) or the root decides at the answer (one that
+  // runs in the foreground). Anything else is left to the agent's own
+  // declaration, so the delegation is held for it, never narrowed silently.
+  test.for([
+    { agent: "agent__helper", from: "root", declares: { kind: "deferred" } },
+    {
+      agent: "agent__helper",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__worker", from: "root", declares: undefined },
+    {
+      agent: "agent__worker",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__helper", from: "subagent", declares: undefined },
+    { agent: "agent__worker", from: "subagent", declares: undefined },
+  ] as const)(
+    "declares the return of $agent from the $from: $declares.kind",
+    async (
+      { agent, from, schema, declares },
+      { makeOrganization, makeAgent },
+    ) => {
+      const organization = await makeOrganization();
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Helper",
+        agentType: "agent",
+      });
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Worker",
+        agentType: "agent",
+        runtime: {
+          image: "test:local",
+          command: null,
+          inferenceProtocol: "openai_responses",
+          backend: "kubernetes",
+          steerMode: "pipe",
+          privileged: false,
+          environment: null,
+          credentials: null,
+          ttlHours: 24,
+          idleTimeoutMinutes: 5,
+        },
+      });
+      const context = requestContext({
+        sessionId: from === "root" ? "delegating" : "delegating:child",
+        ...(from === "subagent" ? { parentId: "delegating" } : {}),
+        organizationId: organization.id,
+      });
+      trustedOf(context).request.tools = stubRequestTools();
+      const evaluate = vi
+        .spyOn(appaService, "evaluateToolCalls")
+        .mockResolvedValue([{ kind: "allow" }]);
+      const plugin = new AppaPluginArchestra([new AppaChatAdapter()]);
+      const call = {
+        id: "delegation",
+        name: agent,
+        arguments: {
+          prompt: "Prepare a report",
+          ...(schema ? { return_schema: { type: "object" } } : {}),
+        },
+      };
+      try {
+        await plugin.onSessionInit(context);
+        await plugin.onToolCalls({ ...context, toolCalls: [call] });
+        const options = evaluate.mock.calls[0]?.[2];
+        expect(options?.spawnCallIds?.has("delegation")).toBe(true);
+        expect(options?.declareSpawnReturn?.(call)).toEqual(declares);
+      } finally {
+        evaluate.mockRestore();
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("evaluates a child request under its minted id as a parent branch", async ({
     makeOrganization,

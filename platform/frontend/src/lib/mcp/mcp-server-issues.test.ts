@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   attentionCatalogIds,
   attentionKindCounts,
+  attentionRankTiers,
   attentionSortRank,
   bucketOf,
   type CatalogItemForIssues,
@@ -19,6 +20,7 @@ import {
   facetIssues,
   type InstalledServerForIssues,
   type IssueViewer,
+  statusIssueOf,
 } from "./mcp-server-issues";
 
 const ME = "user-me";
@@ -475,34 +477,24 @@ describe("computeMcpServerIssues", () => {
       expect(fleet(member).has("r")).toBe(false);
     });
 
-    it("gives an admin a neutral count instead of telling them to sign in again", () => {
-      const issues = fleet(admin).get("r") ?? [];
-      expect(issues).toEqual([
-        expect.objectContaining({
-          kind: "needs-reauth",
-          audience: "others",
-          onViewerConnection: false,
-          serverId: "theirs",
-        }),
-      ]);
-      expect(attentionCatalogIds(fleet(admin), { audience: "you" })).toEqual(
-        [],
-      );
-      expect(describeOtherConnectionsReauth(issues)).toBe(
-        "1 other connection needs re-authentication. Its owner has to sign in to the provider again; the connections list marks it.",
-      );
+    // Only its owner can sign in to it again, so for an admin it is somebody
+    // else's notification too.
+    it("raises nothing for an admin either", () => {
+      expect(fleet(admin).has("r")).toBe(false);
     });
   });
 
-  it("counts several colleagues' lapsed connections in one admin notice", () => {
-    const issues =
+  describe("when team connections an admin may re-authenticate, but does not use, lost their sign-in", () => {
+    const fleet = (teams: string[]) =>
       computeMcpServerIssues({
         items: [item({ id: "r", serverType: "remote" })],
-        servers: ["a", "b"].map((id) =>
+        servers: teams.map((teamId) =>
           server({
-            id,
+            id: `conn-${teamId}`,
             catalogId: "r",
-            ownerId: `${OTHER}-${id}`,
+            ownerId: OTHER,
+            scope: "team",
+            teamId,
             canUseCredential: false,
             oauthRefreshError: "refresh_failed",
           }),
@@ -510,9 +502,27 @@ describe("computeMcpServerIssues", () => {
         deploymentStatuses: {},
         viewer: admin,
       }).get("r") ?? [];
-    expect(describeOtherConnectionsReauth(issues)).toMatch(
-      /^2 other connections need re-authentication\./,
-    );
+
+    it("gives the admin a neutral count instead of telling them to sign in again", () => {
+      const issues = fleet(["team-a"]);
+      expect(issues).toEqual([
+        expect.objectContaining({
+          kind: "needs-reauth",
+          audience: "others",
+          onViewerConnection: false,
+          serverId: "conn-team-a",
+        }),
+      ]);
+      expect(describeOtherConnectionsReauth(issues)).toBe(
+        "1 other connection needs re-authentication. Its owner has to sign in to the provider again; the connections list marks it.",
+      );
+    });
+
+    it("counts several in one notice", () => {
+      expect(
+        describeOtherConnectionsReauth(fleet(["team-a", "team-b"])),
+      ).toMatch(/^2 other connections need re-authentication\./);
+    });
   });
 
   it("treats the team connection the viewer's calls fall back to as theirs", () => {
@@ -615,6 +625,102 @@ describe("computeMcpServerIssues", () => {
       expect.objectContaining({ audience: "you", onViewerConnection: true }),
     ]);
   });
+
+  // The default list leaves such an item out, so the count and the Action
+  // required list must too, even for a connection the admin may renew. The
+  // row itself, opened through Admin access, still says what is wrong.
+  it("counts and ranks nothing on an item reached only through Admin access", () => {
+    const issues = computeMcpServerIssues({
+      items: [
+        item({ id: "r", serverType: "remote", adminAccessOnly: true }),
+        item({ id: "l", adminAccessOnly: true }),
+      ],
+      servers: [
+        server({
+          id: "org-conn",
+          catalogId: "r",
+          ownerId: OTHER,
+          scope: "org",
+          oauthRefreshError: "refresh_failed",
+        }),
+        server({
+          id: "failed",
+          catalogId: "l",
+          ownerId: OTHER,
+          localInstallationStatus: "error",
+        }),
+      ],
+      deploymentStatuses: {},
+      viewer: admin,
+    });
+
+    expect(issues.get("r")).toEqual([
+      expect.objectContaining({
+        kind: "needs-reauth",
+        audience: "you",
+        adminAccessOnly: true,
+      }),
+    ]);
+    expect(statusIssueOf(issues.get("l"))).toEqual(
+      expect.objectContaining({ kind: "failed-to-start" }),
+    );
+    for (const audience of ["you", "others", "muted"] as const) {
+      expect(attentionCatalogIds(issues, { audience })).toEqual([]);
+    }
+    expect(attentionSortRank(issues.get("r"))).toBe(2);
+    expect(attentionRankTiers(issues)).toEqual([[]]);
+  });
+
+  // The admin's own sign-in or install is theirs to fix wherever the item
+  // sits: their tool calls fail through it. It counts and ranks, and only it:
+  // an org connection next to it on the same item still does not.
+  it("counts the admin's own connection and install on an item reached only through Admin access", () => {
+    const issues = computeMcpServerIssues({
+      items: [
+        item({ id: "r", serverType: "remote", adminAccessOnly: true }),
+        item({ id: "l", adminAccessOnly: true }),
+        item({ id: "org-only", serverType: "remote", adminAccessOnly: true }),
+      ],
+      servers: [
+        server({
+          id: "my-conn",
+          catalogId: "r",
+          oauthRefreshError: "refresh_failed",
+        }),
+        server({
+          id: "my-install",
+          catalogId: "l",
+          localInstallationStatus: "error",
+        }),
+        server({
+          id: "org-conn",
+          catalogId: "org-only",
+          ownerId: OTHER,
+          scope: "org",
+          oauthRefreshError: "refresh_failed",
+        }),
+      ],
+      deploymentStatuses: {},
+      viewer: admin,
+    });
+
+    expect(issues.get("r")).toEqual([
+      expect.objectContaining({
+        audience: "you",
+        adminAccessOnly: true,
+        viewerOwned: true,
+      }),
+    ]);
+    expect(attentionCatalogIds(issues, { audience: "you" })).toEqual([
+      "r",
+      "l",
+    ]);
+    expect(attentionKindCounts(issues, { audience: "you" })).toEqual([
+      { kind: "failed-to-start", count: 1 },
+      { kind: "needs-reauth", count: 1 },
+    ]);
+    expect(attentionRankTiers(issues)).toEqual([["l", "r"]]);
+  });
 });
 
 describe("facets", () => {
@@ -695,12 +801,86 @@ describe("facets", () => {
     ]);
   });
 
-  it("ranks actionable items ahead of other issues and healthy rows", () => {
+  it("ranks only items the viewer can act on", () => {
     const issues = mixedFleet();
 
     expect(attentionSortRank(issues.get("mine"))).toBe(0);
-    expect(attentionSortRank(issues.get("theirs"))).toBe(1);
+    expect(attentionSortRank(issues.get("theirs"))).toBe(2);
     expect(attentionSortRank(issues.get("healthy"))).toBe(2);
+    // One tier, the viewer's own; everything else follows unranked.
+    const tiers = attentionRankTiers(issues);
+    expect(tiers).toHaveLength(1);
+    expect(tiers[0]).toEqual(expect.arrayContaining(["both", "mine"]));
+    expect(tiers[0]).not.toContain("theirs");
+  });
+
+  describe("the issue an item's status shows", () => {
+    // The team connection was created first, so its lapsed sign-in comes
+    // first among the item's same-kind issues.
+    const bothLapsed = () =>
+      computeMcpServerIssues({
+        items: [item({ id: "r", serverType: "remote" })],
+        servers: [
+          server({
+            id: "theirs",
+            catalogId: "r",
+            ownerId: OTHER,
+            scope: "team",
+            teamId: "team-1",
+            canUseCredential: false,
+            oauthRefreshError: "refresh_failed",
+          }),
+          server({
+            id: "mine",
+            catalogId: "r",
+            oauthRefreshError: "refresh_failed",
+          }),
+        ],
+        deploymentStatuses: {},
+        viewer: admin,
+      }).get("r");
+
+    it("is the viewer's own when their sign-in and a team connection's both lapsed", () => {
+      const issues = bothLapsed();
+      expect(issues?.[0]).toEqual(
+        expect.objectContaining({ audience: "others", serverId: "theirs" }),
+      );
+
+      expect(statusIssueOf(issues)).toEqual(
+        expect.objectContaining({
+          kind: "needs-reauth",
+          audience: "you",
+          serverId: "mine",
+        }),
+      );
+    });
+
+    it("is somebody else's when nothing on the item is the viewer's", () => {
+      expect(statusIssueOf(mixedFleet().get("theirs"))).toEqual(
+        expect.objectContaining({ audience: "others", serverId: "s-theirs" }),
+      );
+    });
+
+    it("is the dismissed alert when that is all the item has", () => {
+      const issues = computeMcpServerIssues({
+        items: [item({ id: "r", serverType: "remote" })],
+        servers: [
+          server({
+            id: "s1",
+            catalogId: "r",
+            oauthRefreshError: "refresh_failed",
+            alertMutes: [reauthMute({ catalogId: "r", serverId: "s1" })],
+          }),
+        ],
+        deploymentStatuses: {},
+        viewer: member,
+      });
+
+      expect(statusIssueOf(issues.get("r"))).toEqual(
+        expect.objectContaining({ kind: "needs-reauth", muted: true }),
+      );
+      expect(statusIssueOf(issues.get("healthy"))).toBeNull();
+    });
   });
 
   /**

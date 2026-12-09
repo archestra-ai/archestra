@@ -10,6 +10,7 @@ import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { mintChildReturnMarker } from "@/openappa/child-return";
 import { prepareAppaRequest } from "@/openappa/request";
+import * as appaService from "@/openappa/service";
 import { executeRemedyByOffer } from "@/openappa/service";
 import type {
   LlmProxyRequestContext,
@@ -17,7 +18,7 @@ import type {
   LlmProxyToolResultsContext,
 } from "@/proxy/plugins/registry";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
-import { afterEach, expect, type TestFixtures, test } from "@/test";
+import { afterEach, describe, expect, type TestFixtures, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { asRecord } from "@/utils/as-record";
 import { AppaClaudeCodeAdapter } from "./adapters/claude-code";
@@ -388,11 +389,689 @@ ledgerTest(
   },
 );
 
+// A root that decides on its foreground subagents' answers: the host declares
+// no route for them, and an answer that would narrow the root waits for it.
+describe("a Claude Code foreground subagent under a deferred return", () => {
+  const answer = "Payroll lists 3 engineers above the band.";
+
+  /** A root and its subagent a1, started with no declaration ahead. */
+  const deferredChild = async (
+    fixtures: Pick<
+      TestFixtures,
+      "makeOrganization" | "makeAdmin" | "makeMember"
+    >,
+    options: { observe?: boolean; declare?: Record<string, unknown> } = {},
+  ) => {
+    const root = await startRoot(fixtures, {
+      policy: DEFERRAL_POLICY,
+      tools: DEFERRAL_TOOLS,
+      observe: options.observe,
+    });
+    const child = await root.spawnChild({
+      context: root.parent,
+      callId: "toolu-spawn",
+      agentId: "a1",
+      history: [root.task()],
+      declare: options.declare ?? null,
+    });
+    await root.plugin.onCleanup(root.parent);
+    return { ...root, ...child };
+  };
+
+  /** One subagent request that proposes `name`; whether it was released. */
+  const childCall = async (
+    run: Awaited<ReturnType<typeof deferredChild>>,
+    callId: string,
+    name: string,
+  ) => {
+    const context = run.request({
+      agentId: run.agentId,
+      messages: [run.opening()],
+    });
+    await run.plugin.onSessionInit(context);
+    await run.plugin.onToolResults({ ...context, toolResults: [] });
+    const outcome = await run.plugin.onToolCalls(
+      toolCalls(context, [{ id: callId, name, arguments: {} }]),
+    );
+    await run.plugin.onCleanup(context);
+    return (
+      outcome?.decision === "allow" &&
+      outcome.toolCalls.some((call) => call.id === callId && call.name === name)
+    );
+  };
+
+  /** The subagent reads the payroll and stops with `reply`. */
+  const readAndAnswer = async (
+    run: Awaited<ReturnType<typeof deferredChild>>,
+    reply = answer,
+  ) => {
+    const read = `toolu-read-2-${run.agentId}`;
+    const round = toolRound(read, "ReadSalaries", "3 above band");
+    return exchange(
+      run.plugin,
+      run.request({
+        agentId: run.agentId,
+        messages: [run.opening(), ...round],
+      }),
+      reply,
+      [toolResult(read, "ReadSalaries", "3 above band")],
+    );
+  };
+
+  /** The root's next request carries the subagent's reply as the spawn's result. */
+  const parentReads = async (
+    run: Awaited<ReturnType<typeof deferredChild>>,
+    reply: string,
+  ) => {
+    // A copy each time: the proxy strips the spawn's marker from the body it
+    // reads, and the client sends the marked call again on every request.
+    const context = run.request({
+      messages: structuredClone(run.spawnRound(reply)),
+    });
+    await run.plugin.onSessionInit(context);
+    const outcome = await run.plugin.onToolResults({
+      ...context,
+      toolResults: [run.spawnResult(reply)],
+    });
+    await run.plugin.onCleanup(context);
+    return outcome?.toolResultUpdates?.[run.spawn.id];
+  };
+
+  /** Whether the root may now post to a public audience. */
+  const parentPublishes = async (
+    run: Awaited<ReturnType<typeof deferredChild>>,
+    callId: string,
+  ) => {
+    const context = run.request({ messages: [run.task()] });
+    await run.plugin.onSessionInit(context);
+    await run.plugin.onToolResults({ ...context, toolResults: [] });
+    const outcome = await run.plugin.onToolCalls(
+      toolCalls(context, [{ id: callId, name: "Publish", arguments: {} }]),
+    );
+    await run.plugin.onCleanup(context);
+    return (
+      outcome?.decision === "allow" &&
+      outcome.toolCalls.some(
+        (call) => call.id === callId && call.name === "Publish",
+      )
+    );
+  };
+
+  /** The child consents to the narrowing read its block offers, then reads. */
+  const consentAndRead = async (
+    run: Awaited<ReturnType<typeof deferredChild>>,
+  ) => {
+    const blocked = `toolu-read-1-${run.agentId}`;
+    expect(await childCall(run, blocked, "ReadSalaries")).toBe(false);
+    const offers = await run.offersFor(blocked);
+    expect(offers).toHaveLength(1);
+    const consented = await run.remedy(
+      `toolu-consent-${run.agentId}`,
+      { offer_id: offers[0].offer_id },
+      run.agentId,
+    );
+    expect(consented.result.isError).toBeFalsy();
+    expect(
+      await childCall(run, `toolu-read-2-${run.agentId}`, "ReadSalaries"),
+    ).toBe(true);
+  };
+
+  /** The references the runtime's notice quotes to take or drop the answer. */
+  const references = (notice: string) => {
+    const quoted = (choice: string) =>
+      new RegExp(`${choice}:\\s+\\S+\\(offer_id: "([^"]+)"\\)`).exec(
+        notice,
+      )?.[1];
+    const accept = quoted("Accept");
+    const discard = quoted("Discard");
+    if (!accept || !discard) throw new Error("the notice names no choice");
+    return { accept, discard };
+  };
+
+  ledgerTest(
+    "the spawn is released with no declaration, its return deferred",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      expect(await run.defersReturn(run.spawn.id)).toBe(true);
+    },
+  );
+
+  ledgerTest(
+    "a background spawn gets no declaration and is held for the agent's own",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: DEFERRAL_POLICY, tools: DEFERRAL_TOOLS },
+      );
+      const outcome = await root.plugin.onToolCalls(
+        toolCalls(root.parent, [
+          {
+            id: "toolu-spawn-bg",
+            name: "Agent",
+            arguments: { ...spawnArguments(), run_in_background: true },
+          },
+        ]),
+      );
+      expect(
+        outcome?.decision === "allow" &&
+          outcome.toolCalls.some((call) => call.name === "Agent"),
+      ).toBe(false);
+      const routes = (await root.offersFor("toolu-spawn-bg")).map(
+        (offer) => (offer as { returns?: unknown }).returns,
+      );
+      expect(routes).toEqual(expect.arrayContaining(["as_spoken", "void"]));
+    },
+  );
+
+  ledgerTest(
+    "under Enforce the subagent's narrowing read waits for its own consent",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      await consentAndRead(run);
+    },
+  );
+
+  ledgerTest(
+    "under Observe the subagent's narrowing read is accepted at once",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild(
+        { makeOrganization, makeAdmin, makeMember },
+        { observe: true },
+      );
+      expect(await childCall(run, "toolu-read-2", "ReadSalaries")).toBe(true);
+    },
+  );
+
+  ledgerTest(
+    "a narrowing answer reaches the parent only once it is accepted",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      await consentAndRead(run);
+      const stopped = await readAndAnswer(run);
+      if (stopped.reply?.decision !== "replace")
+        throw new Error("expected the reply replaced");
+      // The client carries the reply into the parent: none of the answer.
+      expect(stopped.reply.responseText).not.toContain(answer);
+
+      const notice = await parentReads(run, stopped.reply.responseText);
+      expect(notice).toEqual(expect.any(String));
+      expect(notice).not.toContain(answer);
+      // A client that sent the answer itself is read the notice all the same.
+      expect(await parentReads(run, answer)).toBe(notice);
+
+      const accepted = await run.remedy("toolu-accept", {
+        offer_id: references(String(notice)).accept,
+      });
+      expect(accepted.result.isError).toBeFalsy();
+      expect(accepted.result.content).toEqual([{ type: "text", text: answer }]);
+      expect(await parentPublishes(run, "toolu-publish")).toBe(false);
+    },
+  );
+
+  ledgerTest(
+    "a discarded answer leaves the parent's label as it was",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      await consentAndRead(run);
+      const stopped = await readAndAnswer(run);
+      if (stopped.reply?.decision !== "replace")
+        throw new Error("expected the reply replaced");
+      const notice = String(await parentReads(run, stopped.reply.responseText));
+      const discarded = await run.remedy("toolu-discard", {
+        offer_id: references(notice).discard,
+      });
+      expect(discarded.result.isError).toBeFalsy();
+      expect(JSON.stringify(discarded.result.content)).not.toContain(answer);
+      expect(await parentPublishes(run, "toolu-publish")).toBe(true);
+    },
+  );
+
+  ledgerTest(
+    "an answer that would not narrow the parent crosses with no decision",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      const reply = "The build needs Python 3.12.";
+      const finished = await exchange(
+        run.plugin,
+        run.request({ agentId: "a1", messages: [run.opening()] }),
+        reply,
+      );
+      expect(finished.reply).toEqual({
+        decision: "replace",
+        responseText: run.childReturn(reply),
+      });
+      expect(await parentReads(run, run.childReturn(reply))).toBe(reply);
+    },
+  );
+
+  ledgerTest(
+    "a return the agent declared ahead wins over the host's deferral",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const run = await deferredChild(
+        { makeOrganization, makeAdmin, makeMember },
+        { declare: { label: {} } },
+      );
+      expect(await run.defersReturn(run.spawn.id)).toBe(false);
+      const reply = "The build needs Python 3.12.";
+      const finished = await exchange(
+        run.plugin,
+        run.request({ agentId: "a1", messages: [run.opening()] }),
+        reply,
+      );
+      expect(finished.reply).toEqual({
+        decision: "replace",
+        responseText: run.childReturn(reply),
+      });
+    },
+  );
+
+  /** A root that proposes two foreground Agent calls in one message. */
+  const twoSpawns = async (
+    fixtures: Pick<
+      TestFixtures,
+      "makeOrganization" | "makeAdmin" | "makeMember"
+    >,
+  ) => {
+    const root = await startRoot(fixtures, {
+      policy: DEFERRAL_POLICY,
+      tools: DEFERRAL_TOOLS,
+    });
+    const outcome = await root.plugin.onToolCalls(
+      toolCalls(root.parent, [
+        { id: "toolu-spawn-a", name: "Agent", arguments: spawnArguments() },
+        { id: "toolu-spawn-b", name: "Agent", arguments: spawnArguments() },
+      ]),
+    );
+    await root.plugin.onCleanup(root.parent);
+    if (outcome?.decision !== "allow") throw new Error("expected a release");
+    return { root, released: outcome.toolCalls, blocked: outcome.blocked };
+  };
+
+  ledgerTest(
+    "two foreground spawns in one message each get their own deferred return",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const { root, released, blocked } = await twoSpawns({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      // Both children name their spawns, so neither waits behind the other.
+      expect(released.map((call) => [call.id, call.name])).toEqual([
+        ["toolu-spawn-a", "Agent"],
+        ["toolu-spawn-b", "Agent"],
+      ]);
+      expect(blocked).toBeUndefined();
+      expect(await root.defersReturn("toolu-spawn-a")).toBe(true);
+      expect(await root.defersReturn("toolu-spawn-b")).toBe(true);
+
+      const history = [root.task()];
+      const a = {
+        ...root,
+        ...(await root.startSpawned({
+          spawn: released[0],
+          agentId: "a1",
+          history,
+        })),
+      };
+      const b = {
+        ...root,
+        ...(await root.startSpawned({
+          spawn: released[1],
+          agentId: "a2",
+          history,
+        })),
+      };
+      await consentAndRead(a);
+      await consentAndRead(b);
+      const answerB = "Payroll lists 2 contractors above the band.";
+      const stoppedA = await readAndAnswer(a);
+      const stoppedB = await readAndAnswer(b, answerB);
+      if (
+        stoppedA.reply?.decision !== "replace" ||
+        stoppedB.reply?.decision !== "replace"
+      )
+        throw new Error("expected both replies replaced");
+
+      // The root reads both subagents' replies in one request.
+      const replies = [
+        stoppedA.reply.responseText,
+        stoppedB.reply.responseText,
+      ];
+      const context = root.request({
+        messages: structuredClone([
+          ...history,
+          {
+            role: "assistant",
+            content: released.map((spawn) => ({
+              type: "tool_use",
+              id: spawn.id,
+              name: spawn.name,
+              input: spawn.arguments,
+            })),
+          },
+          {
+            role: "user",
+            content: released.map((spawn, index) => ({
+              type: "tool_result",
+              tool_use_id: spawn.id,
+              content: replies[index],
+            })),
+          },
+        ]),
+      });
+      await root.plugin.onSessionInit(context);
+      const read = await root.plugin.onToolResults({
+        ...context,
+        toolResults: [a.spawnResult(replies[0]), b.spawnResult(replies[1])],
+      });
+      await root.plugin.onCleanup(context);
+      const noticeA = String(read?.toolResultUpdates?.[a.spawn.id]);
+      const noticeB = String(read?.toolResultUpdates?.[b.spawn.id]);
+      const offersA = references(noticeA);
+      const offersB = references(noticeB);
+      expect(new Set([offersA.accept, offersB.accept]).size).toBe(2);
+
+      const discarded = await root.remedy("toolu-discard-b", {
+        offer_id: offersB.discard,
+      });
+      expect(discarded.result.isError).toBeFalsy();
+      expect(JSON.stringify(discarded.result.content)).not.toContain(answerB);
+      expect(await parentPublishes(a, "toolu-publish-1")).toBe(true);
+
+      const accepted = await root.remedy("toolu-accept-a", {
+        offer_id: offersA.accept,
+      });
+      expect(accepted.result.isError).toBeFalsy();
+      expect(accepted.result.content).toEqual([{ type: "text", text: answer }]);
+      expect(await parentPublishes(a, "toolu-publish-2")).toBe(false);
+    },
+  );
+
+  ledgerTest(
+    "a subagent that names no spawn while two wait is refused, not bound",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const { root, released } = await twoSpawns({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      expect(released).toHaveLength(2);
+      // The client's own prompt, without the marker the proxy appended.
+      const stray = root.request({
+        agentId: "a3",
+        messages: [{ role: "user", content: spawnArguments().prompt }],
+      });
+      const start = async () => {
+        await root.plugin.onSessionInit(stray);
+        await root.plugin.onToolResults({ ...stray, toolResults: [] });
+      };
+      await expect(start()).rejects.toMatchObject({ statusCode: 409 });
+      await root.plugin.onCleanup(stray);
+
+      // Neither spawn was taken: each still binds the subagent it started.
+      const history = [root.task()];
+      await root.startSpawned({ spawn: released[0], agentId: "a1", history });
+      await root.startSpawned({ spawn: released[1], agentId: "a2", history });
+    },
+  );
+});
+
+// The gateway's dispatch of a remedy is the one writer of its records, and
+// Claude Code may run the remedy in the background. A result for that call,
+// an early report or the real one, reads what the dispatch recorded whenever it
+// arrives, and the proxy writes no receipt of its own.
+describe("a Claude Code remedy result read from the gateway's record", () => {
+  const REMEDY = "toolu-remedy";
+  const CONTROL = "archestra__execute_remedy_plan";
+  const declare = { label: {} };
+  /** What a client reports for a call it moved to the background. */
+  const EARLY = "Command running in background with ID: remedy-1.";
+
+  const startRemedy = async (
+    fixtures: Pick<
+      TestFixtures,
+      "makeOrganization" | "makeAdmin" | "makeMember"
+    >,
+  ) => {
+    const root = await startRoot(fixtures);
+    await root.plugin.onCleanup(root.parent);
+    /** What the proxy answers for the remedy's result carrying `content`. */
+    const report = async (content: string) => {
+      const context = root.request({
+        messages: [root.task(), ...toolRound(REMEDY, CONTROL, content)],
+      });
+      const processed = vi.spyOn(appaService, "processProxyResults");
+      try {
+        await root.plugin.onSessionInit(context);
+        await root.plugin.onToolResults({
+          ...context,
+          toolResults: [
+            { ...toolResult(REMEDY, CONTROL, content), arguments: declare },
+          ],
+        });
+        await root.plugin.onCleanup(context);
+        const outcome = await processed.mock.results.at(-1)?.value;
+        return outcome?.toolResultUpdates[REMEDY];
+      } finally {
+        processed.mockRestore();
+      }
+    };
+    /** The receipts the ledger keeps for the remedy call. */
+    const receipts = async () => ({
+      operations: (await root.ledgerRows("operations")).filter((row) =>
+        String(row.operation_id).includes(REMEDY),
+      ),
+      results: (await root.ledgerRows("processed_results")).filter(
+        (row) => row.tool_call_id === REMEDY,
+      ),
+    });
+    const run = async () => {
+      const ran = await root.remedy(REMEDY, declare);
+      expect(ran.result.isError).toBeFalsy();
+      const [operation] = (await receipts()).operations;
+      return operation.decision as {
+        decision: string;
+        approved_output: string;
+        output_source: string;
+      };
+    };
+    /** Reported after the dispatch's every write: the outcome it recorded. */
+    const replayed = (decision: Awaited<ReturnType<typeof run>>) => {
+      expect(decision.decision).toBe("mcp_result");
+      return {
+        content: decision.approved_output,
+        outputSource: decision.output_source,
+      };
+    };
+    return { ...root, report, receipts, run, replayed };
+  };
+
+  ledgerTest(
+    "a result ahead of the dispatch confirms nothing, and the remedy still runs under its id",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+
+      expect(await remedy.report(EARLY)).toEqual({
+        content: expect.any(String),
+        outputSource: "runtime",
+        code: "remedy_outcome_unconfirmed",
+      });
+      expect(await remedy.receipts()).toEqual({ operations: [], results: [] });
+
+      const decision = await remedy.run();
+      expect(await remedy.report(EARLY)).toEqual(remedy.replayed(decision));
+    },
+  );
+
+  ledgerTest(
+    "a result while the dispatch holds the remedy reads as pending",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      await remedy.run();
+      // Back to the moment after the dispatch claimed the remedy: its lease
+      // is live, and neither completion is written.
+      await ledgerQuery(
+        "UPDATE openappa_operations SET status = 'pending', decision = NULL, lease_owner = 'gateway', lease_expires_at = now() + interval '1 hour' WHERE operation_id = $1",
+        [`remedy:${REMEDY}`],
+      );
+      await ledgerQuery(
+        "DELETE FROM openappa_processed_results WHERE tool_call_id = $1",
+        [REMEDY],
+      );
+      const held = await remedy.receipts();
+
+      expect(await remedy.report(EARLY)).toEqual({
+        content: expect.any(String),
+        outputSource: "runtime",
+        code: "remedy_outcome_pending",
+      });
+      expect(await remedy.receipts()).toEqual(held);
+    },
+  );
+
+  ledgerTest(
+    "a result between the dispatch's two completions reads the recorded outcome",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      const decision = await remedy.run();
+      // The operation is complete; the result's completion is not written yet.
+      await ledgerQuery(
+        "DELETE FROM openappa_processed_results WHERE tool_call_id = $1",
+        [REMEDY],
+      );
+      const between = await remedy.receipts();
+      expect(between.results).toEqual([]);
+
+      expect(await remedy.report(EARLY)).toEqual(remedy.replayed(decision));
+      expect(await remedy.receipts()).toEqual(between);
+    },
+  );
+
+  ledgerTest(
+    "a result after the dispatch completed reads the recorded outcome, whatever the client sent",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      const decision = await remedy.run();
+      const completed = await remedy.receipts();
+
+      for (const content of [EARLY, "The user rejected this tool call."]) {
+        expect(await remedy.report(content)).toEqual(remedy.replayed(decision));
+      }
+      expect(await remedy.receipts()).toEqual(completed);
+    },
+  );
+});
+
+/** Writes to the native test ledger, to stop a dispatch at a chosen write. */
+async function ledgerQuery(text: string, values: unknown[]) {
+  const ledger = new Client({
+    connectionString: process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL,
+  });
+  await ledger.connect();
+  try {
+    await ledger.query(text, values);
+  } finally {
+    await ledger.end();
+  }
+}
+
 const BASH_TOOL = {
   name: "Bash",
   description: "Run a shell command",
   input_schema: { type: "object", properties: {} },
 };
+
+const DEFERRAL_POLICY = `[policy]
+version = 2
+[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/Bash"
+delta = {}
+[[policy.tool]]
+name = "host/archestra/ReadSalaries"
+delta = { audience = ["hr"] }
+[[policy.tool]]
+name = "host/archestra/Publish"
+delta = {}
+requires = { audience = { contains = ["public"] } }
+[policy.deployment]
+context_control = true
+`;
+
+const DEFERRAL_TOOLS = ["Agent", "Bash", "ReadSalaries", "Publish"].map(
+  (name) => ({
+    name,
+    description: name,
+    input_schema: { type: "object", properties: {} },
+  }),
+);
+
+function spawnArguments() {
+  return {
+    description: "payroll",
+    prompt: "Check the payroll for engineers above the band.",
+    subagent_type: "general-purpose",
+  };
+}
+
+function toolRound(id: string, name: string, result: string) {
+  return [
+    {
+      role: "assistant",
+      content: [{ type: "tool_use", id, name, input: {} }],
+    },
+    {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, content: result }],
+    },
+  ];
+}
+
+function toolResult(
+  id: string,
+  name: string,
+  content: string,
+): LlmProxyToolResultsContext["toolResults"][number] {
+  return { id, name, arguments: {}, content, isError: false };
+}
 
 /** A root session whose released Agent call started subagent `a1`. */
 async function startChild(
@@ -412,6 +1091,12 @@ async function startChild(
 /** A Claude Code root session with a turn in progress. */
 async function startRoot(
   fixtures: Pick<TestFixtures, "makeOrganization" | "makeAdmin" | "makeMember">,
+  options: {
+    policy?: string;
+    tools?: unknown[];
+    /** Sessions open on the Observe line, which accepts narrowings. */
+    observe?: boolean;
+  } = {},
 ) {
   const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
   if (!databaseUrl) throw new Error("Isolated native test ledger required");
@@ -420,7 +1105,16 @@ async function startRoot(
   );
   config.openappa.enabled = true;
   config.openappa.offerSigningSecret = "claude-code-child-stop-secret-0123";
-  await GuardrailsDeploymentModel.setEnabled(true);
+  await GuardrailsDeploymentModel.set(
+    options.observe
+      ? {
+          enabled: true,
+          mode: "observe",
+          humanApprovalMode: "everywhere",
+          unapprovableBlockMode: "allow",
+        }
+      : { enabled: true },
+  );
   const organizationId = (await fixtures.makeOrganization()).id;
   const user = await fixtures.makeAdmin();
   await fixtures.makeMember(user.id, organizationId, {
@@ -430,8 +1124,11 @@ async function startRoot(
     organizationId,
     userId: user.id,
     databaseUrl,
-    content: `[policy]\nversion = 2\n[[policy.tool]]\nname = "host/archestra/Agent"\ndelta = {}\n[[policy.tool]]\nname = "host/archestra/Bash"\ndelta = {}\n[policy.deployment]\ncontext_control = true\n`,
+    content:
+      options.policy ??
+      `[policy]\nversion = 2\n[[policy.tool]]\nname = "host/archestra/Agent"\ndelta = {}\n[[policy.tool]]\nname = "host/archestra/Bash"\ndelta = {}\n[policy.deployment]\ncontext_control = true\n`,
   });
+  const tools = options.tools ?? [BASH_TOOL];
   const callerId = `user:${user.id}`;
   const nativeSessionId = randomUUID();
   const parentId = `${callerId}|${nativeSessionId}`;
@@ -450,7 +1147,7 @@ async function startRoot(
         ...(params.agentId ? { "x-claude-code-agent-id": params.agentId } : {}),
         ...params.headers,
       },
-      body: { messages: params.messages, tools: [BASH_TOOL] },
+      body: { messages: params.messages, tools },
     });
 
   const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
@@ -469,20 +1166,27 @@ async function startRoot(
     agentId: string;
     /** The root's messages before the spawn call. */
     history: unknown[];
+    /**
+     * What the model's declare-ahead remedy call runs at the gateway before
+     * the spawn; `null` makes no declaration. As spoken by default.
+     */
+    declare?: Record<string, unknown> | null;
   }) => {
-    // What the model's declare-ahead remedy call runs at the gateway.
-    const declare = { label: {} };
-    const declared = await executeRemedyByOffer({
-      presenter: "attended",
-      organizationId,
-      callerId,
-      sessionId: parentId,
-      toolCallId: `toolu-declare-${params.agentId}`,
-      controlToolName: "archestra__execute_remedy_plan",
-      originalArguments: JSON.stringify(declare),
-      args: declare,
-    });
-    expect(declared.result.isError).toBeFalsy();
+    const declare =
+      params.declare === undefined ? { label: {} } : params.declare;
+    if (declare) {
+      const declared = await executeRemedyByOffer({
+        presenter: "attended",
+        organizationId,
+        callerId,
+        sessionId: parentId,
+        toolCallId: `toolu-declare-${params.agentId}`,
+        controlToolName: "archestra__execute_remedy_plan",
+        originalArguments: JSON.stringify(declare),
+        args: declare,
+      });
+      expect(declared.result.isError).toBeFalsy();
+    }
     const spawned = await plugin.onToolCalls(
       toolCalls(params.context, [
         {
@@ -498,7 +1202,21 @@ async function startRoot(
     );
     if (spawned?.decision !== "allow") throw new Error("expected the spawn");
     expect(spawned.toolCalls.map((call) => call.name)).toEqual(["Agent"]);
-    const spawn = spawned.toolCalls[0];
+    return startSpawned({
+      spawn: spawned.toolCalls[0],
+      agentId: params.agentId,
+      history: params.history,
+    });
+  };
+
+  /** The subagent `agentId` that a released Agent call `spawn` started. */
+  const startSpawned = async (params: {
+    spawn: LlmProxyToolCallsContext["toolCalls"][number];
+    agentId: string;
+    /** The root's messages before the spawn call. */
+    history: unknown[];
+  }) => {
+    const { spawn } = params;
     const spawnInput = spawn.arguments;
     if (typeof spawnInput === "string")
       throw new Error("expected structured spawn arguments");
@@ -551,7 +1269,15 @@ async function startRoot(
       content,
       isError: false,
     });
-    return { opening, started, spawn, spawnRound, spawnResult, childReturn };
+    return {
+      agentId: params.agentId,
+      opening,
+      started,
+      spawn,
+      spawnRound,
+      spawnResult,
+      childReturn,
+    };
   };
 
   /** Rows this organization holds in a table of the runtime's ledger. */
@@ -568,7 +1294,52 @@ async function startRoot(
       await ledger.end();
     }
   };
-  return { plugin, request, task, parent, spawnChild, ledgerRows };
+  /** A control call the gateway runs for the root, or for its subagent `agentId`. */
+  const remedy = (
+    toolCallId: string,
+    args: Record<string, unknown>,
+    agentId?: string,
+  ) =>
+    executeRemedyByOffer({
+      presenter: "attended",
+      organizationId,
+      callerId,
+      sessionId: agentId ? `${parentId}:${agentId}` : parentId,
+      ...(agentId ? { parentId } : {}),
+      toolCallId,
+      controlToolName: "archestra__execute_remedy_plan",
+      originalArguments: JSON.stringify(args),
+      args,
+    });
+  /** The offers the runtime recorded with its refusal of a call. */
+  const offersFor = async (callId: string) => {
+    const refused = (await ledgerRows("operations")).find(
+      (row) => row.operation_id === `call:${callId}`,
+    );
+    return (
+      (refused?.decision as { offers?: Array<{ offer_id: string }> })?.offers ??
+      []
+    );
+  };
+  /** The release record of a spawn call: whether its return is deferred. */
+  const defersReturn = async (callId: string) =>
+    (
+      (await ledgerRows("operations")).find(
+        (row) => row.operation_id === `call:${callId}`,
+      )?.decision as { defers_return?: boolean } | undefined
+    )?.defers_return === true;
+  return {
+    plugin,
+    request,
+    task,
+    parent,
+    spawnChild,
+    startSpawned,
+    ledgerRows,
+    remedy,
+    offersFor,
+    defersReturn,
+  };
 }
 
 async function runPytest(

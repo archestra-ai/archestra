@@ -42,6 +42,8 @@ const native = vi.hoisted(() => ({
     > => [],
   ),
   loadChildAddresses: vi.fn(async () => []),
+  // No spawn's return was deferred in these scenarios.
+  loadDeferredReturn: vi.fn(async () => null),
   listBundledOpenappaBatteries: vi.fn(async () => []),
   parseOpenappaDeclarations: vi.fn(async () => ({
     include: [],

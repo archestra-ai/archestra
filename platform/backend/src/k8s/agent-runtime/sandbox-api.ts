@@ -9,16 +9,15 @@ import logger from "@/logging";
 import type { K8sAgentSandboxCapabilities } from "@/types";
 import { AGENT_SANDBOX_API } from "./manifests";
 
-/** The upstream extensions group: warm pools, templates and claims. */
+/** The extensions group: warm pools, templates and claims. */
 export const AGENT_SANDBOX_EXTENSIONS_API = {
   group: "extensions.agents.x-k8s.io",
   version: "v1beta1",
 } as const;
 
 /**
- * Which Agent Sandbox resources the cluster serves. Agent Runtime is available
- * exactly when every one of them is: each run is a `Sandbox`, and the warm pool
- * claims pooled sandboxes through the extensions group.
+ * Whether the Sandbox kinds are served. Archestra's built-in controller serves
+ * them on any cluster it reaches, so this is false only without a cluster.
  *
  * API discovery needs no RBAC, so this works with namespaced runtime
  * permissions.
@@ -37,13 +36,11 @@ export async function inspectAgentSandboxApi(
         .map((plural) => `${plural}.${group}`);
     }),
   );
-  const missingResources = missing.flat();
-  const installed = missingResources.length === 0;
+  const installed = missing.flat().length === 0;
   return {
     installed,
-    missingResources,
     message: installed
-      ? "The Agent Sandbox controller is installed. Agents can run in dedicated runtimes."
+      ? "Agents can run in dedicated runtimes."
       : AGENT_SANDBOX_MISSING_MESSAGE,
   };
 }
@@ -52,7 +49,6 @@ export async function inspectAgentSandboxApi(
 export function uninspectedAgentSandboxCapabilities(): K8sAgentSandboxCapabilities {
   return {
     installed: false,
-    missingResources: [],
     message:
       "Kubernetes capabilities could not be inspected. Agent Runtime is unavailable until Kubernetes access is configured.",
   };
@@ -63,7 +59,7 @@ export function uninspectedAgentSandboxCapabilities(): K8sAgentSandboxCapabiliti
  * synchronously by the many call sites that gate on it.
  *
  * Only a positive answer is kept for good. A negative one is re-checked in the
- * background once it is stale, so installing the controller takes effect
+ * background once it is stale, so connecting a cluster takes effect
  * without a platform restart.
  */
 class AgentSandboxApiDetector {
@@ -143,9 +139,7 @@ class AgentSandboxApiDetector {
     }
     const { installed } = await inspectAgentSandboxApi(this.customObjectsApi);
     if (installed && !this.installed) {
-      logger.info(
-        "Agent Sandbox controller detected; Agent Runtime is available",
-      );
+      logger.info("Agent Runtime is available");
     }
     this.installed = installed;
     return installed;
@@ -163,11 +157,11 @@ export const agentSandboxApi = new AgentSandboxApiDetector();
 
 const RECHECK_INTERVAL_MS = 30_000;
 const STARTUP_POLL_INTERVAL_MS = 2_000;
-// Covers creating the quickstart's cluster and installing the controller.
+// Covers creating the quickstart's cluster.
 const STARTUP_POLL_WINDOW_MS = 10 * 60_000;
 
 const AGENT_SANDBOX_MISSING_MESSAGE =
-  "The Agent Sandbox controller is not installed on this cluster, so agents cannot run in dedicated runtimes. Install the controller to enable Agent Runtime.";
+  "Agent Runtime has no Kubernetes cluster to run on, so agents cannot run in dedicated runtimes. Configure the orchestrator to enable it.";
 
 const REQUIRED_RESOURCES = [
   {

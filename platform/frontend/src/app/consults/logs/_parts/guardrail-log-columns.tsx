@@ -7,10 +7,8 @@ import { AgentIdentity, agentKindOf } from "@/app/llm/logs/_parts/agent-cell";
 import {
   YellCaller,
   YellFaded,
-  YellGuardrailsMark,
   YellRowActions,
 } from "@/app/openappa/_parts/yell-row";
-import { yellSummary } from "@/app/openappa/_parts/yell-summary";
 import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   formatCompactRelativeTime,
@@ -139,7 +137,7 @@ function YellCell({ column, yell }: { column: string; yell: OpenAppaYell }) {
         // it is on the yell's own page.
         <YellFaded yell={yell}>
           <p className="line-clamp-2 text-[13px] leading-[18px] break-words">
-            {yellSummary(yell)}
+            {yell.message}
           </p>
         </YellFaded>
       );
@@ -192,10 +190,7 @@ function YellSourceCell({ yell }: { yell: OpenAppaYell }) {
         <Megaphone className="size-4" />
       </span>
       <YellFaded yell={yell} className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-sm leading-5 font-medium">
-          <span className="truncate">{YELL_TITLE[yell.kind]}</span>
-          <YellGuardrailsMark yell={yell} />
-        </div>
+        <div className="truncate text-sm leading-5 font-medium">Yell</div>
         <div className="flex h-4 min-w-0 items-center text-xs leading-4 text-muted-foreground [&_*]:text-xs">
           <YellCaller yell={yell} />
         </div>
@@ -203,12 +198,6 @@ function YellSourceCell({ yell }: { yell: OpenAppaYell }) {
     </div>
   );
 }
-
-const YELL_TITLE: Record<OpenAppaYell["kind"], string> = {
-  agent: "Yell",
-  approval_waived: "Approval waived",
-  block_waived: "Blocked call let through",
-};
 
 function YellStatusCell({ yell }: { yell: OpenAppaYell }) {
   return (

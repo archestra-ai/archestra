@@ -272,20 +272,18 @@ describe("turnOnForFirstPolicy", () => {
     await GuardrailsDeploymentModel.set({
       unapprovableBlockMode: "allow",
       humanApprovalMode: "unattended",
-      breakTheGlassEnabled: false,
     });
     await expect(turnOnForFirstPolicy(first)).resolves.toEqual({
       enabled: true,
       turnedOn: true,
     });
-    // The switch is written with Enforce's waiver column, so an older replica
-    // waives nothing; the other legacy settings stay as stored.
+    // The switch is written with Enforce's legacy block column, so an older
+    // replica lets no blocked call through; the other legacy settings stay as stored.
     expect(await GuardrailsDeploymentModel.get()).toMatchObject({
       mode: "enforce",
       enabled: true,
       unapprovableBlockMode: "refuse",
       humanApprovalMode: "unattended",
-      breakTheGlassEnabled: false,
     });
   });
 
@@ -298,7 +296,7 @@ describe("turnOnForFirstPolicy", () => {
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
     await makeMember(userId, organizationId, { role: "admin" });
-    await setGuardrailsDeployment({ breakTheGlassEnabled: false });
+    await setGuardrailsDeployment({ unsupportedClientAction: "block" });
     expect(await GuardrailsDeploymentModel.get()).toMatchObject({
       mode: null,
       enabled: false,
@@ -328,7 +326,6 @@ describe("GuardrailsDeploymentModel.reset", () => {
       mode: "observe",
       personApproval: "auto_everywhere",
       enforcedMarks: ["payments"],
-      breakTheGlassEnabled: false,
       unsupportedClientAction: "block",
     });
     await db.transaction((tx) => GuardrailsDeploymentModel.reset(tx));
@@ -338,7 +335,8 @@ describe("GuardrailsDeploymentModel.reset", () => {
     // With no row, the settings read as a row holding only column defaults.
     const table = schema.guardrailsDeploymentTable;
     await db.insert(table).values({ id: "defaults" });
-    const [defaults] = await db
+    // The unused column a later migration drops is not part of the settings.
+    const [{ unusedYellSwitch: _unused, ...defaults }] = await db
       .select()
       .from(table)
       .where(eq(table.id, "defaults"));

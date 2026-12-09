@@ -653,8 +653,8 @@ export async function preflightArchestraToolCall(params: {
 
 /**
  * Whether a built-in's runtime is configured on this deployment. The code
- * runtime tools (run_command/upload_file/download_file) materialize a Dagger
- * container and lifecycle hooks execute inside that same sandbox, so both are
+ * runtime tools (run_command/upload_file/download_file) run in a sandbox pod
+ * and lifecycle hooks execute inside that same sandbox, so both are
  * unusable without the code runtime and advertising them would promise the
  * model a capability the call cannot deliver. The persistent-file tools only
  * touch the file store, so they stay on.

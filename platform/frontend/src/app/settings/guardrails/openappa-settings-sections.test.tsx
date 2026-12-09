@@ -57,7 +57,6 @@ function deployment() {
     // Fields the deployment still carries for older clients; no control here.
     humanApprovalMode: "block",
     unapprovableBlockMode: "refuse",
-    breakTheGlassEnabled: true,
     environmentOverrides,
     annotatorModelId: null,
     annotatorLlmApiKeyId: null,

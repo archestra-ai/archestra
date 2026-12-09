@@ -52268,6 +52268,22 @@ export type GetApiWebhooksChatopsMsTeamsSignInCallbackResponses = {
     200: unknown;
 };
 
+export type GetApiWebhooksChatopsMsTeamsImagesByTokenData = {
+    body?: never;
+    path: {
+        token: string;
+    };
+    query?: never;
+    url: '/api/webhooks/chatops/ms-teams/images/{token}';
+};
+
+export type GetApiWebhooksChatopsMsTeamsImagesByTokenResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
 export type PostApiWebhooksChatopsSlackData = {
     body: unknown;
     path?: never;
@@ -68473,11 +68489,10 @@ export type GetGuardrailsDeploymentResponses = {
         enforcedMarks: Array<string>;
         enabled: boolean;
         unsupportedClientAction: 'bypass' | 'block';
-        breakTheGlassEnabled: boolean;
         humanApprovalMode: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode: 'refuse' | 'allow';
         environmentOverrides: Array<{
-            setting: 'humanApprovalMode' | 'personApproval' | 'unapprovableBlockMode';
+            setting: 'humanApprovalMode' | 'personApproval';
             variable: string;
         }>;
         annotatorModelId: string | null;
@@ -68498,7 +68513,6 @@ export type UpdateGuardrailsDeploymentData = {
         enforcedMarks?: Array<string>;
         enabled?: boolean;
         unsupportedClientAction?: 'bypass' | 'block';
-        breakTheGlassEnabled?: boolean;
         humanApprovalMode?: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode?: 'refuse' | 'allow';
         annotatorModelId?: string | null;
@@ -68589,11 +68603,10 @@ export type UpdateGuardrailsDeploymentResponses = {
         enforcedMarks: Array<string>;
         enabled: boolean;
         unsupportedClientAction: 'bypass' | 'block';
-        breakTheGlassEnabled: boolean;
         humanApprovalMode: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode: 'refuse' | 'allow';
         environmentOverrides: Array<{
-            setting: 'humanApprovalMode' | 'personApproval' | 'unapprovableBlockMode';
+            setting: 'humanApprovalMode' | 'personApproval';
             variable: string;
         }>;
         annotatorModelId: string | null;
@@ -98383,7 +98396,6 @@ export type GetK8sCapabilitiesResponses = {
         };
         agentSandbox: {
             installed: boolean;
-            missingResources: Array<string>;
             message: string;
         };
     };
@@ -127978,9 +127990,6 @@ export type GetOpenappaGuardrailEventsResponses = {
                 toolCallId: string;
                 message: string;
                 withTrajectory: boolean;
-                superyell: boolean;
-                kind: 'agent' | 'approval_waived' | 'block_waived';
-                count: number;
                 createdAt: string;
                 reportedAt: string | null;
                 reportFailed: boolean;
@@ -129061,6 +129070,101 @@ export type GetAppaGithubAppGrantsResponses = {
 };
 
 export type GetAppaGithubAppGrantsResponse = GetAppaGithubAppGrantsResponses[keyof GetAppaGithubAppGrantsResponses];
+
+export type GetAppaGithubAppPermissionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/openappa/github-sync/app-permissions';
+};
+
+export type GetAppaGithubAppPermissionsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetAppaGithubAppPermissionsError = GetAppaGithubAppPermissionsErrors[keyof GetAppaGithubAppPermissionsErrors];
+
+export type GetAppaGithubAppPermissionsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        url: string | null;
+        settingsUrl: string;
+        installationUrl: string | null;
+        repositoryAccess: boolean;
+        permissions: Array<{
+            name: 'contents' | 'pull_requests' | 'checks' | 'workflows';
+            granted: boolean;
+            requested?: boolean;
+        }>;
+    } | null;
+};
+
+export type GetAppaGithubAppPermissionsResponse = GetAppaGithubAppPermissionsResponses[keyof GetAppaGithubAppPermissionsResponses];
 
 export type GetAppaSelfServiceData = {
     body?: never;
@@ -131555,9 +131659,6 @@ export type GetOpenAppaYellsResponses = {
             toolCallId: string;
             message: string;
             withTrajectory: boolean;
-            superyell: boolean;
-            kind: 'agent' | 'approval_waived' | 'block_waived';
-            count: number;
             createdAt: string;
             reportedAt: string | null;
             reportFailed: boolean;
@@ -131680,7 +131781,6 @@ export type GetOpenAppaYellsSummaryResponses = {
      */
     200: {
         unresolved: number;
-        superyells: number;
     };
 };
 
@@ -131776,9 +131876,6 @@ export type GetOpenAppaYellResponses = {
         toolCallId: string;
         message: string;
         withTrajectory: boolean;
-        superyell: boolean;
-        kind: 'agent' | 'approval_waived' | 'block_waived';
-        count: number;
         createdAt: string;
         reportedAt: string | null;
         reportFailed: boolean;
@@ -131906,9 +132003,6 @@ export type UpdateOpenAppaYellResponses = {
         toolCallId: string;
         message: string;
         withTrajectory: boolean;
-        superyell: boolean;
-        kind: 'agent' | 'approval_waived' | 'block_waived';
-        count: number;
         createdAt: string;
         reportedAt: string | null;
         reportFailed: boolean;

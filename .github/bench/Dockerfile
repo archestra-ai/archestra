@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Bench runner image: the bench binary + fixtures + uv layered on top of the prod platform image, so
-# the benchmark runs against the exact deployed code (its built server.mjs, node, drizzle-kit, and the
-# baked-in dagger CLI). Build context is the repo root.
+# the benchmark runs against the exact deployed code (its built server.mjs, node, and drizzle-kit).
+# Build context is the repo root.
 ARG PLATFORM_IMAGE
 # Pinned static-musl uv image; a named stage is required because COPY --from cannot expand a variable
 # inside the image reference.
@@ -44,7 +44,5 @@ COPY .github/bench/runner-entrypoint.sh /usr/local/bin/run-benchmark
 RUN chmod +x /usr/local/bin/run-benchmark
 
 # Image-layout facts the bench needs to drive the prod image: drizzle-kit replaces the dev pnpm
-# migrate, and the dagger CLI is the one baked into the platform image. The dagger runner host and
-# feature flags are run-specific and arrive as Job container env vars.
+# migrate. Sandbox settings and feature flags are run-specific and arrive as Job container env vars.
 ENV ARCHESTRA_BENCH_MIGRATE_CMD="cd backend && ./node_modules/.bin/drizzle-kit migrate"
-ENV ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN=/usr/local/bin/dagger

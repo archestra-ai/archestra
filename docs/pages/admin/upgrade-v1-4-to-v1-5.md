@@ -32,7 +32,7 @@ Skip any item for a feature you do not use.
 - **Spend limits** now count cache tokens and fail closed, so they are reached sooner. [Review them](/docs/llm-proxy/cost-controls/limits).
 - **Agent Runtime size:** runs default to tier M, 4 CPU and 8Gi (v1.4: 500m and 1Gi). If runs stay `Pending`, lower the tiers under **Settings → Agents → Runtime tiers** or add nodes.
 - **Agent Runtime timeouts:** runs end after 24 hours or 60 idle minutes (v1.4: 72 hours, 180 minutes). [`ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS) and [`ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES) restore them.
-- **Guardrails** no longer waives blocks. If you used [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) or **Waive the block**, set **Guardrails mode** to **Observe** after the upgrade.
+- **Guardrails** no longer waives blocks. If you used `ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow` or **Waive the block**, set **Guardrails mode** to **Observe** after the upgrade.
 - **One port:** port 3000 serves the app, API, gateways, and worker metrics. Port 9000 still works, but v1.6 removes it: move ingress rules and clients to 3000.
 - **No shell in the platform pods:** the chart's `-slim` image has no `sh` or `curl`. Run maintenance scripts with `node`, as in [Reset a Password from the CLI](/docs/admin/identity/account-security#helm-or-kubernetes).
 - **OTLP export** is off unless [`ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT) is set (v1.4 sent to `localhost:4318`).

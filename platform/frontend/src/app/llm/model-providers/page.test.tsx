@@ -548,6 +548,30 @@ describe("ApiKeysPage", () => {
     );
   });
 
+  it("opens an organization-wide key on any provider when a link names none", async () => {
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("create=any&access=organization"),
+    );
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+
+    render(<ApiKeysPage />);
+
+    expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
+      JSON.stringify({
+        initialGrants: [
+          {
+            subject: { type: "organization", id: "*" },
+            actions: ["read", "use"],
+            name: "Everyone in the organization",
+          },
+        ],
+      }),
+    );
+  });
+
   it.each(["create=xai", "reconnect=x-premium"])(
     "does not open a hidden provider from %s",
     (query) => {
@@ -630,6 +654,32 @@ describe("ApiKeysPage", () => {
     expect(cards).toHaveTextContent("SuperGrok");
     expect(personalCards().getAllByText("Connect")).toHaveLength(4);
     expect(personalCards().getAllByText("Not connected")).toHaveLength(4);
+  });
+
+  it("offers Retry, not Connect, on every subscription card while the keys cannot be read", () => {
+    const refetch = vi.fn();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      isLoadingError: true,
+      refetch,
+    });
+
+    render(<ApiKeysPage />);
+
+    expect(
+      personalCards().getAllByText("Could not check connection"),
+    ).toHaveLength(4);
+    expect(personalCards().queryByText("Connect")).not.toBeInTheDocument();
+    fireEvent.click(
+      personalCards().getAllByRole("button", { name: "Retry" })[0],
+    );
+    expect(refetch).toHaveBeenCalled();
   });
 
   it("hides a subscription whose provider the organization turned off", () => {
@@ -1000,12 +1050,19 @@ describe("ApiKeysPage", () => {
     });
     const formProps = mockLlmProviderApiKeyForm.mock.lastCall?.[0] as {
       existingKey: { subscriptionKind?: string | null };
+      credentialMode?: string;
+      allowedProviders?: string[];
       form: { getValues: (name: string) => unknown };
     };
     expect(formProps.existingKey.subscriptionKind).toBe("x-premium");
     await waitFor(() => {
       expect(formProps.form.getValues("authMethod")).toBe("subscription");
     });
+    // Managed like it was connected: the sign-in flow on its own provider,
+    // with no API key tab or provider picker. (This suite stubs the dialog
+    // frame, so its "Manage SuperGrok" title is checked where it renders.)
+    expect(formProps.credentialMode).toBe("subscription");
+    expect(formProps.allowedProviders).toEqual(["xai"]);
   });
 
   it("edits who can reach a system key without touching its credentials", async () => {

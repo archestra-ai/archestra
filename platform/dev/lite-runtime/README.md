@@ -11,7 +11,7 @@ It is not a replacement for the full image. It covers the common cases: a
 preview of a branch, manual QA, code review with a running app, unit tests, and
 the Playwright lite projects (with `--keycloak`, the identity-provider and JWKS
 specs too). Work that needs Kubernetes stays on the full image: MCP server
-installs (the orchestrator), nested Agent Runtime, the Dagger code runtime and
+installs (the orchestrator), nested Agent Runtime, the code runtime and
 Vault.
 
 Lite is the default: a Lobster Agent runs this kind of image, unprivileged, at
@@ -47,8 +47,8 @@ This image adds:
   the task checkout. The repository owns the stack commands; the image only
   warms caches.
 
-Native addons (`app-runtime-rs`, `image-rs`, `openappa-rs`, `router-rs`,
-`sandbox-rs`) are not in the image. `dev-lite.sh` installs the ones CI
+Native addons (`app-runtime-rs`, `image-rs`, `openappa-rs`, `router-rs`) are
+not in the image. `dev-lite.sh` installs the ones CI
 publishes for main's `platform/archestra-rs` tree (`scripts/napi-prebuilt.mjs`,
 about a second) and builds them with cargo only for a changed tree (about 6
 minutes at 16 CPUs, longer at 2 or 4).
@@ -320,7 +320,7 @@ the Pod's memory.
   exist, so the backend logs "MCP Server Runtime is disabled" once at startup
   and `/ready` reports `sandbox: disabled`. Remote (HTTP) MCP servers still
   work. The `p4_shim_reconcile` periodic task logs one warning every 5 minutes.
-- Nested Agent Runtime, the Dagger code runtime, Vault, and the `api-k8s`,
+- Nested Agent Runtime, the code runtime, Vault, and the `api-k8s`,
   `hibernation` and `vault-k8s` Playwright projects. Specs in the default `e2e`
   run that need Kubernetes are tagged and skip (see above); so are the
   Keycloak-backed ones unless the stack was started with `--keycloak`.

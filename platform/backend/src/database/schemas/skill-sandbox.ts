@@ -16,12 +16,12 @@ import serviceAccountsTable from "./service-account";
 import usersTable from "./user";
 
 /**
- * Code execution sandbox: durable recipe for a Dagger-materialized container
+ * Code execution sandbox: durable recipe for a sandbox pod
  * that replays an ordered log of commands, uploads, and skill mounts.
  *
  * Postgres is the source of truth for the recipe (this row + replay log +
- * payload tables). Dagger owns filesystem state and has no retention
- * guarantees — sandboxes are replayed from the log when the cache is cold.
+ * payload tables). A sandbox's pod and snapshot hold filesystem state with no
+ * retention guarantees — sandboxes are replayed from the log when both are gone.
  *
  * Each conversation has at most one `isDefault` sandbox, created lazily on the
  * first command/upload/skill activation; explicit `{fresh}` sandboxes have

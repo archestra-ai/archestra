@@ -32,6 +32,7 @@ import Link from "@/components/link";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { TableRowActions } from "@/components/table-row-actions";
+import { TeamSelect } from "@/components/team-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -39,7 +40,6 @@ import { FieldDescription } from "@/components/ui/field-description";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleSelect } from "@/components/ui/role-select";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -558,25 +558,20 @@ function TeamSection(props: {
               </ExternalDocsLink>
               .
             </FieldDescription>
-            <SearchableSelect
+            <TeamSelect
               id="team-parent"
               ariaLabel="Parent Team"
               aria-describedby="team-parent-description"
-              value={props.parentId ?? "root"}
-              onValueChange={(value) =>
-                props.onParentIdChange(value === "root" ? null : value)
-              }
+              value={props.parentId ?? null}
+              onValueChange={props.onParentIdChange}
               disabled={props.readOnlyDetails}
               className="w-full"
               placeholder="No parent team"
-              searchPlaceholder="Search teams..."
-              emptyMessage="No matching teams found."
-              pinnedItems={[{ value: "root", label: "No parent team" }]}
-              items={parentOptions.map((candidate) => ({
-                value: candidate.id,
-                label: formatTeamPath(props.organizationTeams, candidate.id),
-                description: candidate.description ?? undefined,
-              }))}
+              noneOption={{ label: "No parent team" }}
+              teams={parentOptions}
+              labelFor={(candidate) =>
+                formatTeamPath(props.organizationTeams, candidate.id)
+              }
             />
           </div>
           {props.readOnlyDetails ? (

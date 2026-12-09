@@ -99,21 +99,13 @@ test("native collection failure leaves the existing metrics available", async ()
   expect(collectOpenappaEngineMetrics()).toBe("");
 });
 
-test("yells count by kind and superyell, a waiver by the calls it let through", async () => {
-  observeOpenappaYell({ kind: "agent", superyell: false });
+test("yells count once each, and only once the metric is registered", async () => {
+  observeOpenappaYell();
   initializeOpenappaMetrics();
-  observeOpenappaYell({ kind: "agent", superyell: false });
-  observeOpenappaYell({ kind: "agent", superyell: true });
-  observeOpenappaYell({ kind: "block_waived", superyell: true, calls: 3 });
+  observeOpenappaYell();
+  observeOpenappaYell();
   const count = await client.register
     .getSingleMetric("openappa_yells_total")
     ?.get();
-  expect(count?.values).toEqual(
-    expect.arrayContaining([
-      { value: 1, labels: { kind: "agent", superyell: "false" } },
-      { value: 1, labels: { kind: "agent", superyell: "true" } },
-      { value: 3, labels: { kind: "block_waived", superyell: "true" } },
-    ]),
-  );
-  expect(count?.values).toHaveLength(3);
+  expect(count?.values).toEqual([{ value: 2, labels: {} }]);
 });

@@ -75,7 +75,7 @@ stderr as the reason; `0` proceeds with stdout injected; errors/timeout fail ope
 hooks for those three events port near-1:1 as a `hook` target — that is the default.
 
 Native hooks require the **sandbox runtime** to be on (hooks run in the conversation sandbox), which
-means a Dagger runner host must be configured. `POST /api/hooks` still persists a migrated hook when the
+means the code runtime must be enabled with a Kubernetes cluster to run on. `POST /api/hooks` still persists a migrated hook when the
 runtime is off, but the hook never fires and is hidden in the agent UI until the runtime is available —
 `apply.py` probes `/api/config` after
 creating hooks and warns when the feature is off.

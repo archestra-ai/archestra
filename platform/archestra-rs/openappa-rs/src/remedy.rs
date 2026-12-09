@@ -21,7 +21,7 @@ use appa_eventlog::encryption::StorageCipher;
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
-use appa_runtime_api::{HookDecision, ProposedCall, WireDecision};
+use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision};
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
@@ -105,6 +105,7 @@ pub async fn execute_remedy_by_offer(
         withhold_consult_content: input.withhold_consult_content,
         answered_call_ids: None,
         declares: None,
+        spawn_naming: SpawnNaming::Unnamed,
     };
     validate(&input)?;
     let response: Value = serde_json::from_str(&run(input, policy.try_into()?, encryption).await?)
@@ -493,7 +494,7 @@ pub(crate) fn render_remedy_outcome(
 ) -> napi::Result<Value> {
     let owner = Some(act.owner);
     let (output_source, reason, is_error, text) = match outcome {
-        RemedyOutcome::Authorized { call } => (
+        RemedyOutcome::Authorized { call, .. } => (
             OutputSource::Runtime,
             None,
             false,
@@ -1297,7 +1298,10 @@ mod typed_tests {
         };
 
         let result = render_remedy_outcome(
-            RemedyOutcome::Authorized { call },
+            RemedyOutcome::Authorized {
+                call,
+                rewritten: true,
+            },
             &RemedyAct {
                 owner: &owner,
                 offer_id: "offer-1",

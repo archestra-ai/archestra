@@ -1,13 +1,11 @@
 # NOTE: CI builds this image with the shell-based build-docker-image action (buildx + registry cache).
-# build KinD, Docker CLI, Dagger CLI, and kubectl from source with a patched Go toolchain.
+# build KinD, Docker CLI, and kubectl from source with a patched Go toolchain.
 # the Alpine packages/binaries have historically lagged on Go patch releases, so
 # we compile these tools ourselves to pick up upstream fixes without local vendoring hacks.
 ARG KIND_VERSION=v0.31.0
 ARG KIND_COMMIT=a323333ff9efd8099f95a8a6b5c86c75a210d00f
 ARG DOCKER_CLI_VERSION=v29.3.0
 ARG DOCKER_CLI_COMMIT=5927d80c76b3ce5cf782be818922966e8a0d87a3
-ARG DAGGER_VERSION=v0.21.11
-ARG DAGGER_COMMIT=631cdb609aaddc0037c2ba713e7642cadf645ff4
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
@@ -81,66 +79,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -o /docker-binary ./cmd/docker && \
     cd / && rm -rf /docker-cli
 
-FROM go-builder-base AS dagger-builder
-ARG TARGETARCH
-ARG DAGGER_VERSION
-ARG DAGGER_COMMIT
-COPY docker/dagger-dockercompat /dagger-dockercompat
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    git clone --depth 1 --branch "${DAGGER_VERSION}" https://github.com/dagger/dagger.git /dagger && \
-    test "$(git -C /dagger rev-parse HEAD)" = "${DAGGER_COMMIT}" && \
-    cd /dagger && \
-    cp -R /dagger-dockercompat ./dockercompat && \
-    # dagger v0.21.11's vendored Go SDK requires go >= 1.26.1; align the module directive.
-    go mod edit -go=1.26.1 && \
-    # cve-2026-34040: replace Dagger's BuildKit Docker monolith imports with split Moby modules.
-    go mod edit -require=github.com/docker/docker@v29.3.1+incompatible && \
-    go mod edit -replace=github.com/docker/docker=./dockercompat && \
-    # CVE-2026-34986, CVE-2026-116587 and the advisories 4.1.7 fixes: patched go-jose parsing.
-    go get github.com/go-jose/go-jose/v4@v4.1.9 && \
-    # cve-2026-45022: go-git validation issue fixed in >= 5.19.0
-    # cve-2026-71556: go-git link following fixed in >= 5.19.2
-    go get github.com/go-git/go-git/v5@v5.19.3 && \
-    # cve-2026-44973: go-billy path traversal fixed in >= 5.9.0
-    go get github.com/go-git/go-billy/v5@v5.9.2 && \
-    # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
-    # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
-    # x/net <0.60.0: HTTP/2 security fixes (CVE-2026-78663/78669/78660/78659).
-    # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.63.0 && \
-    # cve-2026-46597: x/crypto issue fixed in >= 0.52.0; keep this after x/net.
-    # cve-2026-78662 / cve-2026-56855: x/crypto HIGH fixed in >= 0.56.0.
-    # Keep >= 0.58.0 to satisfy x/net@v0.62.0 without downgrading it.
-    go get golang.org/x/crypto@v0.59.0 && \
-    # cve-2026-56865: x/mod/sumdb/tlog tile verification bypass (HIGH) fixed in >= 0.40.0.
-    # cve-2026-56864: x/mod/sumdb accepts unauthenticated hashes; same fix version.
-    # Arrives transitively (dagger and containerd both floor it at 0.36.0), so it needs
-    # an explicit requirement rather than a bump of any single dependency.
-    # Keep the patched x/mod floor when updating transitive dependencies.
-    go get golang.org/x/mod@v0.43.0 && \
-    # cve-2026-17106: go-archive path traversal fixed in >= 0.3.0 (matches dockercompat's floor).
-    # sys/user must be >= 0.4.1 here — go-archive 0.3.0 requires it, and asking for 0.4.0 in the
-    # same `go get` would make go resolve the conflict by downgrading go-archive below 0.3.0.
-    go get github.com/moby/go-archive@v0.3.3 github.com/moby/profiles/seccomp@v0.3.0 github.com/moby/sys/reexec@v0.1.0 github.com/moby/sys/user@v0.5.0 && \
-    # cve-2026-46680: containerd type confusion fixed in >= 2.2.4
-    # cve-2026-53488/53492/53489: containerd injection/input-validation/symlink-following fixed in >= 2.2.5
-    # cve-2026-95837: containerd improper privilege management (HIGH) fixed in >= 2.2.7
-    # CVE-2026-95839: containerd uncaught exception (HIGH) fixed in >= 2.2.10
-    go get github.com/containerd/containerd/v2@v2.4.2 && \
-    # GHSA-hrxh-6v49-42gf: grpc xDS RBAC and HTTP/2 vulnerabilities fixed in >= 1.82.1.
-    # CVE-2026-84304: grpc resource exhaustion fixed in >= 1.83.1.
-    # CVE-2026-84445: grpc array index validation fixed in >= 1.83.2.
-    # CVE-2026-116591: Dagger's transitive zstd decoder must use compress >= 1.20.2.
-    # Keep these security floors in the LAST `go get` before `go mod tidy` — earlier
-    # dependency updates can otherwise downgrade the explicit requirements.
-    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
-    go mod tidy && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
-    -ldflags "-X github.com/dagger/dagger/engine.Version=${DAGGER_VERSION} -X github.com/dagger/dagger/engine.Tag=${DAGGER_VERSION}" \
-    -o /dagger-binary ./cmd/dagger && \
-    cd / && rm -rf /dagger /dagger-dockercompat
-
 FROM go-builder-base AS kubectl-builder
 ARG TARGETARCH
 ARG KUBECTL_VERSION
@@ -172,27 +110,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -o /kubectl-binary ./cmd/kubectl && \
     cd / && rm -rf /kubernetes
 
-# pre-bake the Dagger Engine image as a docker-archive so the quickstart can
-# kind-load it into the embedded node instead of pulling ~352MB from the registry
-# on every boot (KinD recreates its node each run and its containerd cannot see
-# the host Docker image cache). tagged to match the engine ref the rendered
-# manifest uses, so imagePullPolicy: IfNotPresent finds it locally.
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS dagger-engine-image
-ARG TARGETARCH
-ARG DAGGER_VERSION
-RUN apk add --no-cache skopeo
-# skopeo stages layers in /var/tmp, which the hardened Node image leaves out.
-# registry.dagger.io sometimes answers a layer request with a 5xx. Try the
-# copy three times so one failed request does not fail the image build.
-RUN mkdir -p /var/tmp && for attempt in 1 2 3; do \
-        rm -f /dagger-engine.tar; \
-        if skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
-            "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
-            "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"; then break; fi; \
-        if [ "${attempt}" -eq 3 ]; then exit 1; fi; \
-        sleep "$((attempt * 10))"; \
-    done
-
 # <----- M-Files VAF Add On ----->
 # Compile the add-on from this checkout's source so every platform image
 # carries the exact package matching its code, served by the backend's
@@ -200,7 +117,7 @@ RUN mkdir -p /var/tmp && for attempt in 1 2 3; do \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:f2691fca90ef040719d1218e05aedc5af00e7725a25e4c776096f82c6286110e AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:4ca0fa2d4cd987aba00176818b576586ffc52348744bf03765c6a8cca901d5dc AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned
@@ -234,7 +151,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS archestra-cli-release
 WORKDIR /
 COPY archestra-cli/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -299,7 +216,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS base
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -323,7 +240,6 @@ COPY backend/package.json backend/
 COPY frontend/package.json frontend/
 COPY shared/package.json shared/
 COPY archestra-rs/napi-loader/package.json archestra-rs/napi-loader/
-COPY archestra-rs/sandbox-rs/package.json archestra-rs/sandbox-rs/
 COPY archestra-rs/app-runtime-rs/package.json archestra-rs/app-runtime-rs/
 COPY archestra-rs/image-rs/package.json archestra-rs/image-rs/
 COPY archestra-rs/openappa-rs/package.json archestra-rs/openappa-rs/
@@ -360,9 +276,6 @@ ENV OPENSSL_NO_VENDOR=1
 FROM rust-builder-base AS rust-deps
 ARG TARGETARCH
 COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
-COPY archestra-rs/vendor/dagger-sdk-0.21.11 ./archestra-rs/vendor/dagger-sdk-0.21.11
-COPY archestra-rs/sandbox-core/Cargo.toml ./archestra-rs/sandbox-core/
-COPY archestra-rs/sandbox-rs/Cargo.toml archestra-rs/sandbox-rs/build.rs ./archestra-rs/sandbox-rs/
 COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
@@ -372,7 +285,7 @@ COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in sandbox-core sandbox-rs app-runtime-core app-runtime-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs image-core image-rs openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
@@ -382,7 +295,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    for package in app_runtime_rs image_rs sandbox_rs openappa_rs router_rs; do \
+    for package in app_runtime_rs image_rs openappa_rs router_rs; do \
       cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
@@ -393,17 +306,13 @@ FROM rust-builder-base AS builder-base
 # Copy the dependency graph and native workspace before application source so
 # backend/frontend/shared changes can reuse the exported N-API build layer.
 COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/archestra-rs/sandbox-rs/node_modules ./archestra-rs/sandbox-rs/node_modules
 COPY --from=deps /app/archestra-rs/app-runtime-rs/node_modules ./archestra-rs/app-runtime-rs/node_modules
 COPY --from=deps /app/archestra-rs/image-rs/node_modules ./archestra-rs/image-rs/node_modules
 COPY --from=deps /app/archestra-rs/openappa-rs/node_modules ./archestra-rs/openappa-rs/node_modules
 COPY --from=deps /app/archestra-rs/router-rs/node_modules ./archestra-rs/router-rs/node_modules
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
-COPY archestra-rs/vendor/dagger-sdk-0.21.11 ./archestra-rs/vendor/dagger-sdk-0.21.11
 COPY archestra-rs/napi-loader ./archestra-rs/napi-loader
-COPY archestra-rs/sandbox-core ./archestra-rs/sandbox-core
-COPY archestra-rs/sandbox-rs ./archestra-rs/sandbox-rs
 COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
@@ -421,8 +330,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     find archestra-rs -type f -path '*/src/*.rs' -exec touch {} + && \
-    pnpm --filter @archestra/sandbox-rs \
-         --filter @archestra/app-runtime-rs \
+    pnpm --filter @archestra/app-runtime-rs \
          --filter @archestra/image-rs \
          --filter @archestra/openappa-rs \
          --filter @archestra/router-rs build
@@ -456,7 +364,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     --mount=type=cache,id=rust-napi-debug,target=/app/archestra-rs/target/debug \
-    pnpm --filter @archestra/sandbox-rs --filter @archestra/app-runtime-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
+    pnpm --filter @archestra/app-runtime-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
 
 # <----- Builder stage ----->
 FROM builder-base AS builder
@@ -517,13 +425,12 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 
 # <----- Runtime stage (shared by both published images) ----->
 # Everything both images run: the backend, the built frontend it serves, the Node supervisor
-# (docker/scripts/supervisor.mjs), git, kubectl and the Dagger CLI. Two images
+# (docker/scripts/supervisor.mjs) and git. Two images
 # are built on it:
 #   unified-slim  the Kubernetes image (archestra/platform:<version>-slim, the
 #                 Helm chart's default): no bundled PostgreSQL, no quickstart.
 #   unified       the docker run image (archestra/platform:<version>): adds
-#                 PostgreSQL and the quickstart's docker CLI, KinD, manifests and
-#                 Dagger Engine archive.
+#                 PostgreSQL and the quickstart's docker CLI, KinD and kubectl.
 # Both share these layers, so the second costs one build of its own layers and
 # a registry stores and serves the shared ones once.
 #
@@ -542,7 +449,7 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 # node and its libraries. The Kubernetes image is built on it (unified-slim).
 # Keep its digest on the same Node release as the -dev pin below.
 FROM dhi.io/node:24.23.0-alpine3.23@sha256:c69cfc68ad97f68d46946f2280d012a886aaf1e3c17f8f1b3a06b5485d117708 AS runtime-base-distroless
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS runtime
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS runtime
 WORKDIR /app
 # The hardened image runs as UID 1000 by default. This stage installs packages,
 # and the full image starts as root (see the archestra user below).
@@ -633,10 +540,6 @@ RUN apk --no-cache upgrade && \
     # Clean up
     rm -rf /tmp/*
 
-# kubectl: the Dagger CLI reaches the code sandbox's engine through its
-# kube-pod:// connection, which runs kubectl exec.
-COPY --link --from=kubectl-builder /kubectl-binary /usr/local/bin/kubectl
-RUN chmod +x /usr/local/bin/kubectl
 # TODO: Once KinD releases a version compiled with Go >= 1.25.11, remove the kind-builder stage
 # at the top of this file and restore the pre-built binary download below for faster builds.
 # Track releases at: https://github.com/kubernetes-sigs/kind/releases
@@ -655,14 +558,6 @@ RUN chmod +x /usr/local/bin/kubectl
 #     echo "${KIND_SHA256}  /usr/local/bin/kind" | sha256sum -c - && \
 #     chmod +x /usr/local/bin/kind
 
-# install the Dagger CLI. The Rust dagger-sdk used by the N-API sandbox addon needs it to open a session
-# to the Dagger Engine; its npm postinstall download is blocked by
-# ignore-scripts, so the binary is pinned and built from source above.
-# keep DAGGER_VERSION in sync with dagger-sdk in archestra-rs/sandbox-core/Cargo.toml.
-COPY --link --from=dagger-builder /dagger-binary /usr/local/bin/dagger
-RUN chmod +x /usr/local/bin/dagger
-# point the SDK at the baked-in CLI so it never downloads one at runtime.
-ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
 
 
 # The image starts as root, which the quickstart needs (the Docker socket, the
@@ -789,7 +684,6 @@ ENV ARCHESTRA_SENTRY_FRONTEND_DSN=""
 ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
 ENV ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS="620000"
 ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/cloud-database-ca-bundle.pem"
-ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
 # Last, in the runtime stage's order (see there).
 ARG VERSION=dev
 ENV ARCHESTRA_VERSION=${VERSION}
@@ -831,39 +725,9 @@ EXPOSE 5432
 COPY --link --from=docker-cli-builder /docker-binary /usr/local/bin/docker
 COPY --link --from=kind-builder /kind-binary /usr/local/bin/kind
 RUN chmod +x /usr/local/bin/kind /usr/local/bin/docker
-# Dagger Engine manifest applied into the embedded KinD cluster; backs the
-# skill sandbox / code runtime (archestra__run_command and friends). Real
-# deployments provision engines in code instead — the quickstart runs this one
-# and points the backend at it through ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST.
-COPY --link docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
-# Upstream Agent Sandbox controller, applied into the embedded KinD cluster in
-# quickstart mode: every Agent Runtime run is one of its Sandbox resources. Real deployments install it themselves;
-# keep this version in step with the Agent Runtime prerequisites in
-# docs/pages/platform-deployment.md.
-ARG AGENT_SANDBOX_VERSION=v1.0.1
-# GitHub answers a release download with a short-lived signed link, and that
-# link is sometimes refused the moment it is issued. BusyBox wget has no retry
-# option, so retry here; each attempt gets a new link.
-RUN attempt=1; \
-    until wget -q -T 60 -O /app/agent-sandbox.quickstart.yaml \
-        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml"; do \
-        if [ "$attempt" -ge 3 ]; then \
-            echo "ERROR: could not download the Agent Sandbox manifest" >&2; \
-            exit 1; \
-        fi; \
-        attempt=$((attempt + 1)); \
-        sleep 5; \
-    done && \
-    echo "460c1e0272c793c98de82482aed57db1bddb0afcb979c19325dc6cc52289c44c  /app/agent-sandbox.quickstart.yaml" | sha256sum -c -
-# The pre-baked Dagger Engine docker-archive. Quickstart kind-loads it into the
-# embedded node at boot so the engine starts offline instead of pulling ~352MB
-# from the registry on every run (KinD recreates its node each boot and its
-# containerd cannot see the host Docker image cache) — see docker-entrypoint.sh
-# and the commit that introduced the tar (#5275).
-# --link (here and on the other tool and binary COPYs): the layer holds only
-# the copied file, so it keeps its digest when the app layers below change, and
-# a push skips it. Without it, each build uploaded this 389 MB tar again.
-COPY --link --from=dagger-engine-image /dagger-engine.tar /app/dagger-engine.tar
+# kubectl: the quickstart entrypoint sets up the embedded cluster with it.
+COPY --link --from=kubectl-builder /kubectl-binary /usr/local/bin/kubectl
+RUN chmod +x /usr/local/bin/kubectl
 RUN apk del --no-cache apk-tools && \
     test -s /lib/apk/db/installed && \
     ! test -e /usr/bin/curl && ! test -e /sbin/apk

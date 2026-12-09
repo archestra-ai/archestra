@@ -35,7 +35,6 @@ runs:
       with:
         path: |
           platform/archestra-rs/app-runtime-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/sandbox-rs/index.linux-x64-gnu.node
           platform/archestra-rs/image-rs/index.linux-x64-gnu.node
           platform/archestra-rs/openappa-rs/index.linux-x64-gnu.node
           platform/archestra-rs/router-rs/index.linux-x64-gnu.node
@@ -48,7 +47,6 @@ runs:
       with:
         path: |
           platform/archestra-rs/app-runtime-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/sandbox-rs/index.linux-x64-gnu.node
           platform/archestra-rs/image-rs/index.linux-x64-gnu.node
           platform/archestra-rs/openappa-rs/index.linux-x64-gnu.node
           platform/archestra-rs/router-rs/index.linux-x64-gnu.node
@@ -61,9 +59,9 @@ runs:
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit || steps.restore.outputs.cache-hit }}
       run: |
-        if [ "$CACHE_HIT" = "true" ] && node -e 'for (const name of ["@archestra/app-runtime-rs", "@archestra/sandbox-rs", "@archestra/image-rs", "@archestra/openappa-rs", "@archestra/router-rs"]) require(name)'; then
+        if [ "$CACHE_HIT" = "true" ] && node -e 'for (const name of ["@archestra/app-runtime-rs", "@archestra/image-rs", "@archestra/openappa-rs", "@archestra/router-rs"]) require(name)'; then
           echo "usable=true" >> "$GITHUB_OUTPUT"
         else
           echo "usable=false" >> "$GITHUB_OUTPUT"
-          rm -f ../archestra-rs/{app-runtime-rs,sandbox-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
+          rm -f ../archestra-rs/{app-runtime-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
         fi

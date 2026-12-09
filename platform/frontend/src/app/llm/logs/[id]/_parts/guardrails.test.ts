@@ -209,31 +209,24 @@ describe("buildGuardrails", () => {
     expect(labelChange?.target).toEqual({ type: "request", key: "asks" });
   });
 
-  it("places yells on their calls, superyells among them", () => {
+  it("places yells on their calls, oldest first", () => {
     const guardrails = buildGuardrails({
       timeline: timeline(),
       consults: [],
       labelChanges: [],
       yells: [
-        yell({ id: "late", at: 15_000, superyell: true, mcpToolCallId: null }),
-        yell({
-          id: "off",
-          at: 12_000,
-          superyell: true,
-          mcpToolCallId: "write",
-        }),
+        yell({ id: "late", at: 15_000, mcpToolCallId: null }),
+        yell({ id: "write", at: 12_000, mcpToolCallId: "write" }),
         yell({ id: "first", at: 7_000, mcpToolCallId: "read" }),
         yell({ id: "elsewhere", at: 8_000, mcpToolCallId: "not-in-trace" }),
       ],
     });
 
-    expect(
-      guardrails?.yells.map((y) => [y.key, y.toolCallKey, y.superyell]),
-    ).toEqual([
-      ["yell:first", "tool:read", false],
-      ["yell:elsewhere", null, false],
-      ["yell:off", "tool:write", true],
-      ["yell:late", null, true],
+    expect(guardrails?.yells.map((y) => [y.key, y.toolCallKey])).toEqual([
+      ["yell:first", "tool:read"],
+      ["yell:elsewhere", null],
+      ["yell:write", "tool:write"],
+      ["yell:late", null],
     ]);
   });
 
@@ -278,7 +271,6 @@ function timeline() {
 function yell(params: {
   id: string;
   at: number;
-  superyell?: boolean;
   mcpToolCallId: string | null;
 }): OpenAppaYell {
   return {
@@ -291,9 +283,6 @@ function yell(params: {
     toolCallId: `toolu_${params.id}`,
     message: `yell ${params.id}`,
     withTrajectory: false,
-    superyell: params.superyell ?? false,
-    kind: "agent",
-    count: 1,
     hasArchive: false,
     createdAt: at(params.at),
     reportedAt: null,

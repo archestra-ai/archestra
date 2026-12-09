@@ -9,7 +9,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { OpenAppaYellKind } from "@/types/openappa-yell";
 import agentsTable from "./agent";
 import conversationsTable from "./conversation";
 import organizationsTable from "./organization";
@@ -34,15 +33,11 @@ export const openappaYellsTable = pgTable(
     archive: bytea("archive"),
     message: text("message").notNull(),
     withTrajectory: boolean("with_trajectory").notNull(),
-    // Sent through superyell, which in earlier releases also turned guardrails
-    // off for the session. No longer written.
-    superyell: boolean("superyell").notNull().default(false),
-    // Who raised it: the agent's own `yell` call, or (earlier releases) the
-    // platform when it let a blocked call through under Break the glass.
-    kind: text("kind").$type<OpenAppaYellKind>().notNull().default("agent"),
-    // How many calls a platform yell stands for: repeats of the same tool and
-    // kind in a session add to one yell.
-    count: integer("count").notNull().default(1),
+    // Unused columns an earlier release wrote: nothing reads or writes them,
+    // and a later migration drops them.
+    unusedFlag: boolean("superyell").notNull().default(false),
+    unusedKind: text("kind").notNull().default("agent"),
+    unusedCount: integer("count").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

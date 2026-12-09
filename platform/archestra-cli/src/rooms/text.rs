@@ -21,15 +21,6 @@ impl Harness {
         }
     }
 
-    /// The name as people read it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Antigravity => "Antigravity",
-        }
-    }
-
     pub fn from_word(word: &str) -> Self {
         match word {
             "codex" => Self::Codex,
@@ -47,8 +38,7 @@ pub(crate) struct FileRef {
     pub size: u64,
 }
 
-/// A message that is in the list of a person: it mentions them, or it
-/// replies to a message of theirs.
+/// A message that is in the list of a person: it mentions them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Ask {
@@ -93,13 +83,14 @@ where
 /// from the whole session id, such as `claude-8e82`. The session does not
 /// choose it, and it never changes for an id.
 pub(crate) fn handle(harness: Harness, session: &str) -> String {
-    named(harness.word(), session)
+    format!("{}-{}", harness.word(), tag(session))
 }
 
-/// The name of a session that named itself: the word it chose and the tag
-/// of its id, which keeps two sessions with one word apart.
-pub(crate) fn named(word: &str, session: &str) -> String {
-    format!("{word}-{}", tag(session))
+/// The name of a session that named itself: the name it had, and after it
+/// the word it chose, such as `claude-8e82-tests`. Only the word changes
+/// when it names itself again.
+pub(crate) fn named(harness: Harness, session: &str, word: &str) -> String {
+    format!("{}-{word}", handle(harness, session))
 }
 
 /// A word a session may name itself with: a letter, then letters, digits
@@ -155,31 +146,6 @@ pub(crate) fn mentioned(body: &str) -> Vec<String> {
         Some(squash(word.trim_end_matches('.'))).filter(|name| !name.is_empty())
     });
     names.collect()
-}
-
-/// The person in whose list a new message is: the first person of the room
-/// that it mentions, or else the person who wrote the message it replies to;
-/// never the person who posts it themselves (`own_post`: the person posts,
-/// not one of their sessions). Archestra takes a member by their exact name,
-/// so a mention is matched with the names of the room's people.
-pub(crate) fn listed_for(
-    body: &str,
-    people: &[String],
-    me: &str,
-    own_post: bool,
-    parent: Option<&Message>,
-) -> Option<String> {
-    let own = |name: &str| own_post && squash(name) == squash(me);
-    let person = |mention: String| {
-        let mut all = people.iter().map(String::as_str).chain([me]);
-        all.find(|name| squash(name) == mention && !own(name))
-    };
-    if let Some(name) = mentioned(body).into_iter().find_map(person) {
-        return Some(name.to_owned());
-    }
-    parent
-        .filter(|parent| parent.sender_label.is_empty() && !own(&parent.user_name))
-        .map(|parent| parent.user_name.clone())
 }
 
 /// At most `max` characters of `text`, with `...` where it was cut.
@@ -279,33 +245,6 @@ mod tests {
             mentioned("@claude-8e82 and @Ada.Lovelace. not ada@example.com, @"),
             ["claude-8e82", "ada.lovelace"]
         );
-    }
-
-    #[test]
-    fn a_message_is_in_the_list_of_the_person_it_mentions_or_replies_to() {
-        let people = ["Ada Lovelace".to_owned(), "Grace Hopper".to_owned()];
-        let from_person = message(3, "", "which branch?");
-        let from_session = message(3, "claude-8e82", "which branch?");
-        let listed = |body: &str, own_post: bool, parent: Option<&Message>| {
-            listed_for(body, &people, "Grace Hopper", own_post, parent)
-        };
-        assert_eq!(
-            listed("@adalovelace look", false, None).as_deref(),
-            Some("Ada Lovelace")
-        );
-        // A session of Grace mentions Grace: in her list. Grace herself: not.
-        assert_eq!(
-            listed("@GraceHopper done", false, None).as_deref(),
-            Some("Grace Hopper")
-        );
-        assert_eq!(listed("@GraceHopper done", true, None), None);
-        // A reply goes to the person who wrote the message, not to a session.
-        assert_eq!(
-            listed("main", false, Some(&from_person)).as_deref(),
-            Some("Ada Lovelace")
-        );
-        assert_eq!(listed("main", false, Some(&from_session)), None);
-        assert_eq!(listed("no one", false, None), None);
     }
 
     #[test]

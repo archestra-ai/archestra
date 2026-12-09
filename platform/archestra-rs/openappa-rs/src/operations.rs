@@ -263,6 +263,10 @@ pub(crate) fn tool_call_context(input: &Input) -> Value {
         "spawn": input.spawn,
         "presentation": input.presentation,
     });
+    // Recovery reads it back, so a re-driven spawn is released under the same naming.
+    if !input.spawn_naming.is_unnamed() {
+        context["spawn_naming"] = json!(input.spawn_naming);
+    }
     if let Some(spelling) = &input.spelling {
         context["spelling"] = Value::String(spelling.clone());
     }
@@ -700,6 +704,51 @@ mod tests {
     }
 
     #[test]
+    fn a_spawn_naming_is_kept_beside_its_call_and_read_back_for_recovery() {
+        let call = |event: &str, spawn: bool, naming: Option<&str>| {
+            let mut input = serde_json::json!({
+                "presenter": "attended", "organization_id": "organization",
+                "session_id": "session",
+                "event": event,
+                "operation_id": "call:spawn",
+                "tool": "Agent",
+                "arguments": {"prompt": "go"},
+                "spawn": spawn,
+            });
+            if let Some(naming) = naming {
+                input["spawn_naming"] = serde_json::json!(naming);
+            }
+            serde_json::from_value::<crate::input::Input>(input).unwrap()
+        };
+        let named = call("tool_call", true, Some("named"));
+        assert!(crate::input::validate(&named).is_ok());
+        let context = crate::operations::tool_call_context(&named);
+        let recovered = crate::remedy::recorded_call(Some(context), serde_json::json!({})).unwrap();
+        assert_eq!(
+            crate::input::spawn_kind(recovered.spawn, recovered.spawn_naming),
+            Some(appa_runtime_api::SpawnKind::Single(
+                appa_runtime_api::SpawnNaming::Named
+            ))
+        );
+
+        let unnamed = crate::operations::tool_call_context(&call("tool_call", true, None));
+        assert!(
+            unnamed.get("spawn_naming").is_none(),
+            "an old row keeps its shape"
+        );
+        let recovered = crate::remedy::recorded_call(Some(unnamed), serde_json::json!({})).unwrap();
+        assert_eq!(
+            crate::input::spawn_kind(recovered.spawn, recovered.spawn_naming),
+            Some(appa_runtime_api::SpawnKind::Single(
+                appa_runtime_api::SpawnNaming::Unnamed
+            ))
+        );
+
+        assert!(crate::input::validate(&call("tool_call", false, Some("named"))).is_err());
+        assert!(crate::input::validate(&call("prompt", true, Some("named"))).is_err());
+    }
+
+    #[test]
     fn a_declared_return_is_keyed_with_its_call_and_read_back_for_recovery() {
         let spawn = |declares: Option<serde_json::Value>| -> crate::input::Input {
             let mut input = serde_json::json!({
@@ -732,6 +781,7 @@ mod tests {
                 appa_runtime_api::DeclaredArguments {
                     label: Some(appa_runtime_api::LabelSpelling::default()),
                     return_schema: Some(serde_json::json!({"type": "object"})),
+                    no_return: false,
                 }
             ))
         );

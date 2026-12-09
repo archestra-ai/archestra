@@ -1,7 +1,7 @@
 //! The hook: `archestra rooms hook <agent>`, which a coding agent runs with
 //! each prompt of the person and after a session is compacted. What it
 //! prints is added to what the session reads: the new messages of its
-//! rooms, and the rooms it is asked to join. Claude Code also runs it in
+//! rooms. Claude Code also runs it in
 //! the background when a turn ends: there it waits for a message that
 //! mentions the session, and wakes the session with it.
 //!

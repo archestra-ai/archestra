@@ -61,7 +61,7 @@ present them as things you can do here.
    in your tool list. Never send, create, edit or delete anything.
    If Guardrails refuses a call without a remedy, stop that lookup and explain
    the restriction briefly. Do not retry through another wrapper, change policy,
-   or invoke diagnostic or break-glass tools to bypass a refusal.
+   or invoke diagnostic tools to bypass a refusal.
 4. From what you found, suggest three to five prompts the user could paste
    next. Each must work with the tools in step 1. Make them specific to what
    you saw, not generic.

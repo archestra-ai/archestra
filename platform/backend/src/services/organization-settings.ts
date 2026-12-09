@@ -19,7 +19,7 @@ import {
   enterpriseTier,
   MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE,
 } from "@/enterprise-tier";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
@@ -549,9 +549,7 @@ export async function updateDefaultEnvironment(params: {
   // runs the old, looser policy; the manager no-ops when code-runtime/k8s is
   // off. Runs after the DB patch, so a failure surfaces a retryable error.
   if ("networkPolicy" in body || "namespace" in body) {
-    await daggerEnvironmentRuntimeManager.reconcileOrganizationDefault(
-      organization,
-    );
+    await codeSandboxManager.reconcileOrganizationDefault(organization);
   }
 
   // A namespace change provisions the engine in the new namespace above but
@@ -559,7 +557,7 @@ export async function updateDefaultEnvironment(params: {
   // currentOrganization holds the pre-patch namespace (loaded before the
   // patch when the namespace was changing).
   if (namespaceActuallyChanging) {
-    await daggerEnvironmentRuntimeManager.teardownOrganizationDefaultEngine(
+    await codeSandboxManager.teardownOrganizationDefaultEngine(
       organization,
       currentOrganization?.defaultEnvironmentNamespace ?? null,
     );
@@ -567,7 +565,7 @@ export async function updateDefaultEnvironment(params: {
     // the default namespace too; move them along in the background, as a
     // move waits for each old engine to stop.
     trackBackgroundWork(
-      daggerEnvironmentRuntimeManager.reconcileAgentEngines({
+      codeSandboxManager.reconcileAgentEngines({
         organizationId,
       }),
     );

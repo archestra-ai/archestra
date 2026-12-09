@@ -1,17 +1,19 @@
 "use client";
 
 import { Cable } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ClientIcon } from "@/app/connection/client-icon";
 import type { ConnectClient } from "@/app/connection/clients";
 import { useDocsScreenshotMode } from "@/lib/docs-screenshot-mode";
 import { useSeenNavItems } from "@/lib/onboarding/onboarding.query";
+import { useOrganization } from "@/lib/organization.query";
 import { useShellReady } from "@/lib/shell-deferral";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * The Connect row's icon: the logos of the clients Connect supports, one after
- * another, so the row shows what it connects before it is opened.
+ * The Connect row's icon: the logos of the clients the organization offers on
+ * Connect, one after another, so the row shows what it connects before it is
+ * opened.
  *
  * The logos are an introduction, so they play only until the reader has opened
  * Connect once; from then on the row has the plain cable, as it does before
@@ -33,7 +35,8 @@ export function ConnectNavIcon({ className }: { className?: string }) {
     return () => clearInterval(timer);
   }, [clients.length]);
 
-  const client = clients[index];
+  // The list can shrink under the rotation when an admin hides clients.
+  const client = clients[index % clients.length];
   if (!client) return <Cable className={className} />;
   return (
     <span
@@ -67,32 +70,51 @@ const LOGO_INTERVAL_MS = 2000;
 const LOGO_SIZE_PX = 18;
 
 /**
- * The clients that have a logo to show. The client list is loaded after the
- * first paint: it carries every client's setup steps, which the sidebar on
- * every page should not wait for.
+ * The clients the organization offers on Connect that have a logo to show, in
+ * the order an admin set for the Connect page.
  */
 function useClientsWithLogo(enabled: boolean): ConnectClient[] {
-  const [clients, setClients] = useState<ConnectClient[]>([]);
+  const clientList = useClientList(enabled);
+  const { data: org } = useOrganization(enabled);
+  const orgLoaded = !!org;
+  const shownIds = org?.connectionShownClientIds;
+  const order = org?.connectionClientOrder;
+
+  return useMemo(() => {
+    // Until the organization loads, the clients it offers are unknown: the
+    // row keeps the cable rather than show a client an admin has hidden.
+    if (!enabled || !clientList || !orgLoaded) return [];
+    // Products of one vendor share a logo (Claude Code and Claude Desktop):
+    // the rotation shows each logo once.
+    const byLogo = new Map<string, ConnectClient>();
+    for (const client of clientList.visibleClients(shownIds, order)) {
+      const logo = client.iconSrc ?? client.svg;
+      if (logo && !byLogo.has(logo)) byLogo.set(logo, client);
+    }
+    return [...byLogo.values()];
+  }, [enabled, clientList, orgLoaded, shownIds, order]);
+}
+
+type ClientList = typeof import("@/app/connection/clients");
+
+/**
+ * The Connect client list, loaded after the first paint: it carries every
+ * client's setup steps, which the sidebar on every page should not wait for.
+ */
+function useClientList(enabled: boolean): ClientList | null {
+  const [clientList, setClientList] = useState<ClientList | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let cancelled = false;
-    void import("@/app/connection/clients").then(({ CONNECT_CLIENTS }) => {
-      if (cancelled) return;
-      // Products of one vendor share a logo (Claude Code and Claude
-      // Desktop): the rotation shows each logo once.
-      const byLogo = new Map<string, ConnectClient>();
-      for (const client of CONNECT_CLIENTS) {
-        const logo = client.iconSrc ?? client.svg;
-        if (logo && !byLogo.has(logo)) byLogo.set(logo, client);
-      }
-      setClients([...byLogo.values()]);
+    void import("@/app/connection/clients").then((loaded) => {
+      if (!cancelled) setClientList(loaded);
     });
     return () => {
       cancelled = true;
     };
   }, [enabled]);
 
-  return enabled ? clients : [];
+  return enabled ? clientList : null;
 }

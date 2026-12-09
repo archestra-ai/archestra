@@ -11,6 +11,18 @@ import { useMswServer } from "@/test/msw";
 import manager from "./manager";
 import { agentSandboxApi } from "./sandbox-api";
 
+// The manager's own requests, as the cluster sees them: the built-in
+// controller that serves these kinds has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
+
 // The singleton caches clients: keep this fake cluster out of shared workers.
 vi.mock("@/config", async () =>
   (await import("@/test/mocks/config")).configModuleMock({
@@ -58,13 +70,13 @@ afterEach(() => {
   agentSandboxApi.reset();
 });
 
-test("rejects runs until the Agent Sandbox controller is installed", async () => {
+test("rejects runs until Agent Runtime is available", async () => {
   await expect(manager.assertSandboxApiInstalled()).rejects.toMatchObject({
     statusCode: 503,
-    message: expect.stringContaining("Agent Sandbox controller"),
+    message: expect.stringContaining("no Kubernetes cluster"),
   });
 
-  // Installing the controller takes effect without a platform restart.
+  // Agent Runtime becoming available takes effect without a restart.
   serveController({ installed: true });
   await expect(manager.assertSandboxApiInstalled()).resolves.toBeUndefined();
 });

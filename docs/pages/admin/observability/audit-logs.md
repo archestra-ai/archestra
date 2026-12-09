@@ -4,81 +4,49 @@ description: Send administrative audit events to your SIEM through an OpenTeleme
 order: 3
 ---
 
+<!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Send key changes, permission updates, and other recorded administrative actions to your security monitoring stack. Archestra exports metadata from the same persisted events available through its audit API as OpenTelemetry logs. To inspect these events in Archestra's **Logs** under the **Audit** type, see [Logs](/docs/insights/logs).
-
-Invalid LLM Proxy credentials and malformed proxy requests are recorded in [proxy request log events](/docs/admin/observability/tracing#proxy-request-log-events). Search both `archestra.llm_proxy.request` for credentials rejected inside an inference handler and `archestra.llm_proxy.rejected` for requests rejected before the handler. They are not administrative audit events and do not appear among Audit events or in the audit API. For requests blocked before reaching Archestra, use ingress access logs.
+Archestra records administrative actions as audit events: sign-ins, permission changes, API key and OAuth client changes, impersonation. You can browse them in [Logs](/docs/insights/logs) under the **Audit** type. To get them into your SIEM, Archestra sends each event as an OpenTelemetry log to a collector you run.
 
 ## Connect Your Collector
 
-Use a collector that accepts OTLP over HTTP and forwards logs to your destination.
-
-1. Set these environment variables on the backend:
+1. Set these on the backend:
    ```bash
    ARCHESTRA_AUDIT_LOG_OTEL_ENABLED=true
-   ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+   ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT=http://audit-collector:4318
    ```
-   [`ARCHESTRA_AUDIT_LOG_OTEL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_ENABLED) enables audit export. The [OTLP endpoint](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT) is shared with backend logs and traces; audit records go to `/v1/logs`. To send audit records to a collector of their own, set [`ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT`](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT) instead.
-2. For authentication, set the [bearer token](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_BEARER), or the [username](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_USERNAME) and [password](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_AUTH_PASSWORD). A dedicated audit endpoint takes its own [bearer token](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_AUTH_BEARER) or [username](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_AUTH_USERNAME) and [password](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_AUTH_PASSWORD). Use HTTPS for a remote collector.
-3. Enable a logs pipeline in your collector, configure its destination, and restart the backend.
+   Leave out [`ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT`](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT) to use the [shared OTLP endpoint](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT) instead, alongside backend logs and traces. For credentials, see the [audit endpoint settings](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_AUTH_BEARER). Use HTTPS for a remote collector.
+2. In the collector, add a logs pipeline to your SIEM: Splunk through the [HEC exporter](https://help.splunk.com/en?resourceId=gdi_opentelemetry_components_splunk-hec-exporter), Microsoft Sentinel through [Azure Monitor OTLP ingestion](https://learn.microsoft.com/en-us/azure/azure-monitor/containers/opentelemetry-protocol-ingestion), or Elastic with [fields mapped to ECS](https://www.elastic.co/docs/solutions/security/get-started/elastic-security-requirements).
+3. Restart the backend, create a test agent, and look in your SIEM for the event `archestra.audit.agent.created` from the instrumentation scope `archestra-audit`.
 
-For example, this diagnostic collector configuration prints incoming log records:
+## Delivery
 
-```yaml
-receivers:
-  otlp:
-    protocols:
-      http:
-        endpoint: 0.0.0.0:4318
-exporters:
-  debug:
-    verbosity: detailed
-service:
-  pipelines:
-    logs:
-      receivers: [otlp]
-      exporters: [debug]
-```
+- Every event reaches the collector at least once. Archestra saves each event first and sends it within about 15 seconds. A collector outage or a backend restart delays events; it does not lose them.
+- An event can occasionally arrive twice, so deduplicate on `log.record.uid`. If several deployments send to one SIEM, tell them apart with `OTEL_RESOURCE_ATTRIBUTES`, for example `deployment.environment.name=production`.
+- Only events recorded while export is on are sent. For earlier ones, use the [API](#retrieve-events-through-the-api).
+- With [audit retention](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_RETENTION_DAYS) set, events the collector has not accepted yet are kept until it does.
+- To alert when delivery falls behind, watch [`audit_export_oldest_pending_age_seconds`](/docs/admin/observability/metrics/platform#audit_export_oldest_pending_age_seconds).
 
-Create a test agent, then search the collector output for instrumentation scope `archestra-audit` and event name `archestra.audit.agent.created`. Its `log.record.uid` matches the event ID returned by [`GET /api/audit-logs`](/docs/reference/api/operations#tag/audit-log/GET/api/audit-logs). On the shared endpoint, backend logs arrive too; filter by the audit scope to separate them.
+## What an Event Contains
 
-## Route Events to Your SIEM
-
-Your collector connects Archestra's OTLP logs to the destination your security team uses.
-
-- Splunk: use the Collector's [Splunk HEC exporter](https://help.splunk.com/en?resourceId=gdi_opentelemetry_components_splunk-hec-exporter) and select a Platform index and sourcetype.
-- Microsoft Sentinel: configure the target workspace, authentication and ingestion rules using [Azure Monitor OTLP ingestion](https://learn.microsoft.com/en-us/azure/azure-monitor/containers/opentelemetry-protocol-ingestion), or transform records for its Logs Ingestion API.
-- Elastic Security: configure an ingestion endpoint and [map the event fields to ECS](https://www.elastic.co/docs/solutions/security/get-started/elastic-security-requirements).
-
-Receiving OTLP does not configure security detections. Verify that a test event is searchable in the intended index or table and that your rules read its mapped fields.
-
-## Event Content and Delivery
-
-Audit records identify the action and its outcome; the attribute table below lists the exported fields. All records have INFO severity, including denied and failed actions: write security rules against `archestra.audit.outcome`.
-
-- Snapshots, names, emails, raw request URLs, user agents, prompts and responses are excluded. Actor and resource IDs and IP addresses can still identify people; restrict destination access and retention. Some events, including service-account events, have no actor ID.
-- To name who acted, set [`ARCHESTRA_AUDIT_LOG_OTEL_INCLUDE_ACTOR_IDENTITY`](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_INCLUDE_ACTOR_IDENTITY). Records then carry the actor's email and display name, never the resource's name or other free text.
-- Export runs independently of application log levels and trace sampling. Active trace context may accompany a record; it is optional, and the associated trace may not have been retained. Audit export does not add LLM request or MCP tool-call payloads.
-- Delivery uses an in-memory batch and is best-effort. Outages, full queues or abrupt shutdown can lose exports. Enabling export does not replay earlier events or guarantee that every action produced an audit row.
-
-Collector transforms can use these attribute keys:
+Events carry IDs and request metadata, never snapshots, prompts, resource names, URLs or user agents. Every event has INFO severity, including denied and failed actions, so write rules against `archestra.audit.outcome`.
 
 | Information | Attribute |
 | --- | --- |
-| Event identity | `log.record.uid`, `archestra.audit.event_sequence` |
-| Schema and organization | `archestra.audit.schema_version`, `archestra.organization.id` |
-| Action and outcome | `archestra.audit.action`, `archestra.audit.outcome` |
-| Actor | `archestra.audit.actor_type`, `archestra.audit.actor_id`, `archestra.audit.impersonated_by`, and with actor identity on, `archestra.audit.actor_email`, `archestra.audit.actor_name` |
+| Event | `log.record.uid`, `archestra.audit.event_sequence`, `archestra.audit.schema_version`, `archestra.organization.id` |
+| Action | `archestra.audit.action`, `archestra.audit.outcome` |
+| Actor | `archestra.audit.actor_type`, `archestra.audit.actor_id`, `archestra.audit.impersonated_by` |
 | Resource | `archestra.audit.resource_type`, `archestra.audit.resource_id` |
 | Request | `archestra.audit.request_id`, `http.request.method`, `http.route`, `http.response.status_code`, `client.address` |
 
-Missing values are omitted. Behind a trusted reverse proxy, configure [`ARCHESTRA_TRUST_PROXY`](/docs/admin/deployment/configuration#ARCHESTRA_TRUST_PROXY) to preserve the client IP.
+- Missing values are left out. Service-account events, for example, have no actor ID.
+- To name who acted, set [`ARCHESTRA_AUDIT_LOG_OTEL_INCLUDE_ACTOR_IDENTITY`](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_INCLUDE_ACTOR_IDENTITY). Events then also carry `archestra.audit.actor_email` and `archestra.audit.actor_name`.
+- IDs and IP addresses can still identify people, so restrict who can read the events in your SIEM.
+- Behind a reverse proxy, set [`ARCHESTRA_TRUST_PROXY`](/docs/admin/deployment/configuration#ARCHESTRA_TRUST_PROXY) so `client.address` is the client's IP, not the proxy's.
 
 ## Retrieve Events Through the API
 
-Use [`GET /api/audit-logs`](/docs/reference/api/operations#tag/audit-log/GET/api/audit-logs) to retrieve persisted events, including historical records that have not been removed by [audit retention](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_RETENTION_DAYS).
+[`GET /api/audit-logs`](/docs/reference/api/operations#tag/audit-log/GET/api/audit-logs) returns every stored event, including those from before export was turned on. Call it with a [service account](/docs/reference/api#service-accounts) whose role has [`auditLog:read`](/docs/reference/permissions#auditLog:read) and [`auditLog:admin`](/docs/reference/permissions#auditLog:admin). Results come newest first; pass `pagination.nextCursor` as the next `cursor` until `pagination.hasNext` is false.
 
-Authenticate with a dedicated [service account](/docs/reference/api#service-accounts) whose role has [`auditLog:read`](/docs/reference/permissions#auditLog:read) and [`auditLog:admin`](/docs/reference/permissions#auditLog:admin) for organization-wide collection. Pass `pagination.nextCursor` as the next request's `cursor` until `pagination.hasNext` is false. Pages are newest first; use `limit=100` for 100 events per page (the default is 20).
-
-A scheduled collector needs persistent checkpoints, overlapping date windows, retries and deduplication by deployment and event ID. API responses can contain more sensitive fields than the OTLP export, including snapshots; apply your own allowlist before forwarding them.
+The API also returns before-and-after snapshots, which the export leaves out. Filter them out before you forward API results to a SIEM.

@@ -387,11 +387,11 @@ Under `[policy.audience]`, `self` and `internal` specify the provider selectors 
 
 ### Session principal
 
-Multi-user hosts can specify the identity each session acts for by passing an email address as the session's principal during session startup. Within that session, `self` resolves directly to that email address without querying external `self` selectors, and `internal` automatically includes the principal alongside configured organization sources. Child trajectories and root forks inherit the session principal. Sessions initialized without a principal resolve `self` from `[policy.audience] self`.
+Multi-user hosts can specify the identity each session acts for by passing an email address as the session's principal during session startup. Within that session, `self` resolves directly to that email address without querying external `self` selectors, and `internal` automatically includes the principal alongside configured organization sources. A principal does not answer `internal` by itself: without an `internal` source, `internal` stays unresolved. Child trajectories and root forks inherit the session principal. Sessions initialized without a principal resolve `self` from `[policy.audience] self`.
 
 Hosts supply the principal in-process via the embedded runtime API, or over HTTP via the `principal` field in `session_start`. Wire-supplied principals are supported under kagent when `APPA_SESSION_PRINCIPAL=wire` is set (the default, `none`, rejects requests containing a principal). Because `/hook` does not authenticate incoming callers, enable `wire` only when kagent authenticates requests and `/hook` is network-isolated. OpenAPPA relies on the host for authentication and does not verify session credentials directly; hosts must provide the verified address reported by membership providers. Multi-user configurations typically omit `[policy.audience] self`, causing any unauthenticated session lacking a principal to fail `self` checks. Policies referencing `self` in boundary declarations or starting labels still require a declared `self` source at load time.
 
-Policies may omit `self` or `internal`. If a policy check requires members of an omitted audience level (for example, checking `contains = ["internal"]` after output restricted the audience to `self`), the check cannot resolve. OpenAPPA denies the call and names the missing key.
+Policies may omit `self` or `internal`. If a policy check requires members of an omitted audience level (for example, checking `contains = ["internal"]` after output restricted the audience to `self`), the check cannot resolve. OpenAPPA denies the call and names the missing key. A sanitizer whose `from` needs members of an omitted level does not apply. OpenAPPA does not offer it, and still offers the other remedies.
 
 Each selector entry uses the format `provider:selector`. The provider name corresponds to a binding under `[externals.audience.<provider>]`. The selector identifies the specific group or resource to query, matching one of the provider's declared `selectors` templates.
 
@@ -1324,7 +1324,9 @@ A host can also declare the return on the spawn's own `tool_call` event, in the 
 
 If the spawn is blocked, OpenAPPA applies the declaration through the block's declaration plan and checks the call again in the same hook. The call is then released, or blocked only by its other preconditions. If no declaration plan of the block fits `declares`, the block states that the declaration was not applied.
 
-A declaration that already stands for the call, with the same tool and arguments, is kept: `declares` does not replace it. A prospective declaration also takes precedence over `declares`.
+A declaration that already stands for the same call is kept: `declares` does not replace it. A declaration applied from `declares`, or from a prospective declaration, belongs to the call whose `call_id` it came with, and only that call spends it. Two calls with the same tool and arguments under different `call_id`s each declare and spend their own. A plan OpenAPPA applies itself while it checks the call, such as an automatically accepted narrowing, belongs to that call too. A plan the agent executes from a call's block belongs to no `call_id`: the next call with the same tool and arguments spends it, and takes on the declaration it carries from the blocked call. A call that owns a declaration is released only on that declaration, or on a plan that carries it. A prospective declaration also takes precedence over `declares`.
+
+A spawn that would wait behind another is refused before its declaration is applied, so the refusal leaves no declaration standing.
 
 OpenAPPA refuses a `tool_call` that carries `declares` but does not start exactly one subagent. Under a deployment without `context_control` a spawn is released without a prepared child, so OpenAPPA applies no declaration there.
 
@@ -1396,6 +1398,16 @@ A `void return` suppresses all return communication from the child to the parent
 Because no output crosses the boundary into the parent context, the child's `taint` cannot reach the parent's label. The child may accept any label narrowing required for its task. The child must terminate with an empty final message; OpenAPPA blocks non-empty final text or `StructuredOutput` calls and instructs the child to terminate with an empty response.
 
 Use void returns for child agents that perform autonomous mutations through their own tools without returning data. Void contracts govern return communication only; all tool calls issued by the child remain subject to their own policy contracts.
+
+### Parallel single spawns
+
+A child binds to the spawn that released it in one of two ways. A child that presents the `spawn_binding` of the spawn's release binds to that spawn's fork. A child that presents no binding, such as a Claude Code `SubagentStart`, binds to the one single spawn in the family that waits for its child. When two or more spawns wait, OpenAPPA refuses that child.
+
+A host states on each single spawn's `tool_call` which way its child binds, in the `spawn_naming` field (`SpawnNaming` for an embedded host). `named` says the child presents the binding. The default, `unnamed`, says it may not. A `named` spawn carries the host's `call_id`; OpenAPPA refuses one without it.
+
+OpenAPPA releases a single spawn while other single spawns of the family wait for their children only if the new spawn and every waiting spawn are `named`. An `unnamed` spawn is released only while no single spawn of the family waits, and no single spawn is released while an `unnamed` one waits. A refused spawn spends nothing. The hook holds it for up to 60 seconds and checks it again, under the same rule, each time a waiting spawn binds its child or stops waiting; after that it refuses the call, and the model can propose it again.
+
+Each released spawn keeps its own declared return. A declaration made ahead covers only the first spawn proposed after it; every later spawn is checked on its own `declares` or at its own block.
 
 ### Fan-out spawns
 

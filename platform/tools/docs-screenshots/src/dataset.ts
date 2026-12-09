@@ -291,7 +291,6 @@ export const YELLS = [
     id: "5e11a0e1-0000-4000-8000-000000000001",
     user: "priya",
     minutesAgo: 35,
-    superyell: false,
     message:
       "Blocked from opening an issue in acme/sdk after reading #incident-review. The issue only describes the SDK retry bug, with no customer details, but the session can no longer send anything public.",
   },
@@ -299,7 +298,6 @@ export const YELLS = [
     id: "5e11a0e1-0000-4000-8000-000000000002",
     user: "marcus",
     minutesAgo: 180,
-    superyell: true,
     message:
       "Could not publish the v3.2.0 release notes to the public changelog: the notes were drafted after reading the internal release thread, and every approval covered only one call.",
   },
@@ -307,7 +305,6 @@ export const YELLS = [
     id: "5e11a0e1-0000-4000-8000-000000000003",
     user: "daniel",
     minutesAgo: 1440,
-    superyell: false,
     message:
       "The remedy plan offered approval for a GitHub search that needs no approval: reading public issues should not need a review.",
   },

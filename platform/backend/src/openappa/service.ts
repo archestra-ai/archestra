@@ -91,6 +91,7 @@ import type {
 import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
 import {
+  MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
   type RefusalOutcome,
@@ -689,7 +690,13 @@ async function dispatchWithPrincipal(params: {
   principal: { principal?: string };
 }) {
   const { session, event, policy, principal } = params;
-  return traceOpenappaDispatch(
+  const missingFactContext = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    hook: event.event,
+    toolCallId: event.tool_call_id ?? event.operation_id,
+  };
+  const decision = await traceOpenappaDispatch(
     getActiveSessionId() ?? clientSessionId(session.session_id),
     event.event,
     () =>
@@ -701,23 +708,31 @@ async function dispatchWithPrincipal(params: {
               session.organization_id,
               session.session_id,
               (encryption) =>
-                module.dispatchHook(
-                  JSON.stringify({
-                    ...session,
-                    presenter: session.presenter ?? "unknown",
-                    ...event,
-                    ...principal,
-                    // Last, so nothing spread above can override the host's reading.
-                    withhold_consult_content: withholdConsultContent(),
-                  }),
-                  policy,
-                  encryption,
+                notingMissingFact(
+                  module.dispatchHook(
+                    JSON.stringify({
+                      ...session,
+                      presenter: session.presenter ?? "unknown",
+                      ...event,
+                      ...principal,
+                      // Last, so nothing spread above can override the host's reading.
+                      withhold_consult_content: withholdConsultContent(),
+                    }),
+                    policy,
+                    encryption,
+                  ),
+                  missingFactContext,
                 ),
             ),
           policy,
         ),
       ),
   );
+  logMissingFact(
+    "missing_fact" in decision ? decision.missing_fact : undefined,
+    missingFactContext,
+  );
+  return decision;
 }
 
 /**
@@ -1234,6 +1249,54 @@ function refusalOutcomeOf(
   return "outcome" in stated ? stated.outcome : undefined;
 }
 
+/**
+ * Logs a missing fact the runtime decided in this dispatch: the binding names
+ * one only when it drove the runtime to it, never when a receipt replays it.
+ * The ruling names no source by design, so this line is where an operator
+ * learns which external gave no answer and how. An empty `unobtained` means no
+ * consult of this dispatch failed, such as a source no external is registered
+ * for.
+ */
+type MissingFactContext = {
+  organizationId: string;
+  sessionId: string;
+  hook: unknown;
+  toolCallId?: unknown;
+};
+
+function logMissingFact(
+  missingFact: z.infer<typeof MissingFactSchema> | undefined,
+  context: MissingFactContext,
+): void {
+  if (!missingFact) return;
+  logger.warn(
+    { ...context, ...missingFact },
+    "OpenAPPA refused unjudged: a fact its check needs was not obtained",
+  );
+}
+
+/** What a native dispatch reports, the fresh missing fact logged whether it answers or fails. */
+async function notingMissingFact(
+  dispatch: Promise<string>,
+  context: MissingFactContext,
+): Promise<string> {
+  try {
+    return await dispatch;
+  } catch (error) {
+    // A retry answers from the decision already stored and names nothing.
+    logMissingFact(
+      FailedDispatchSchema.safeParse(error).data?.details.missing_fact,
+      context,
+    );
+    throw error;
+  }
+}
+
+/** The loader's `details` on a binding failure that decided before failing. */
+const FailedDispatchSchema = z.object({
+  details: z.object({ missing_fact: MissingFactSchema }),
+});
+
 function isOutputDecision(
   decision: NativeDecision,
 ): decision is NativeOutputDecision {
@@ -1438,7 +1501,15 @@ export async function evaluateToolCalls(
       id: string;
       name: string;
       namespace?: string;
+      arguments: string | object;
     }) => SpawnReturnDeclaration | undefined;
+    /** How a spawn's child names it; unnamed when absent. */
+    spawnNaming?: (call: {
+      id: string;
+      name: string;
+      namespace?: string;
+      arguments: string | object;
+    }) => SpawnNaming;
   },
   policy: SharedPolicy = sharedPolicy(session.organization_id),
 ): Promise<AppaCallDecision[]> {
@@ -1590,6 +1661,9 @@ export async function evaluateToolCalls(
           ? { child_native_id: options.lineage.childNativeId }
           : {}),
         ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
+        ...(spawn && options.spawnNaming?.(call) === "named"
+          ? { spawn_naming: "named" }
+          : {}),
       };
       let decision: Awaited<ReturnType<typeof dispatchCall>>;
       try {
@@ -1907,6 +1981,8 @@ export async function endChildTurn(params: {
  * An Ack on the echo confirms the bytes crossed the trust boundary.
  * The spawn correlation rides the dispatch so the retained operation is the
  * durable authority the parent later verifies the returned bytes against.
+ * `deferred` when the spawn declared a deferred return and the answer would
+ * narrow the parent: nothing crossed, and the parent decides.
  */
 export async function endChild(params: {
   session: OpenAppaSession;
@@ -1915,20 +1991,8 @@ export async function endChild(params: {
   spawnCallId?: string;
   childNativeId?: string;
   answeredCallIds?: readonly string[];
-}): Promise<ChildEndOutcome | HeldStop> {
-  return undeferred(await crossChildValue({ ...params, event: "child_end" }));
-}
-
-/** Only an in-process subagent's own stop is declared deferred. */
-function undeferred<Outcome extends { decision: string }>(
-  outcome: Outcome | DeferredStop,
-): Outcome {
-  if (outcome.decision === "deferred") {
-    throw openappaFailure(
-      new Error("OpenAPPA deferred a return no spawn declared deferred"),
-    );
-  }
-  return outcome as Outcome;
+}): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
+  return crossChildValue({ ...params, event: "child_end" });
 }
 
 /**
@@ -2109,23 +2173,28 @@ function unjudgedAction(
   return action.kind === "refuse_unjudged" ? action : undefined;
 }
 
-/** How a delegation call's child may return, when the platform declares it. */
+/**
+ * How a spawn's child names the spawn when it starts. `named`: the child
+ * presents a marker minted for the spawn's call id, so it binds to that
+ * spawn's fork, and several such spawns can wait for their children at once.
+ * `unnamed`: the child binds as the family's one spawn in flight.
+ */
+export type SpawnNaming = "named" | "unnamed";
+
+/** How a spawn's child may return, when the platform declares it. */
 export type SpawnReturnDeclaration =
-  | { kind: "as_spoken" }
   | { kind: "attested"; schema: Record<string, unknown> }
   | { kind: "deferred" };
 
 /** The `declares` a spawn's tool call carries, as the runtime reads it. */
 type SpawnReturnDeclares =
-  | { label: Record<string, never>; return_schema?: unknown }
+  | { label: Record<string, never>; return_schema: unknown }
   | { deferred: true };
 
 function spawnReturnDeclares(
   declaration: SpawnReturnDeclaration,
 ): SpawnReturnDeclares {
   switch (declaration.kind) {
-    case "as_spoken":
-      return { label: {} };
     case "attested":
       return {
         label: {},
@@ -2271,35 +2340,48 @@ export async function executeRemedyByOffer(params: {
   /** Existing session route, not proof that the offer remains spendable. */
   known: boolean;
 }> {
+  const missingFactContext = {
+    organizationId: params.organizationId,
+    sessionId: params.sessionId,
+    hook: "remedy",
+    toolCallId: params.toolCallId,
+  };
   const decision = await withRuntime(params.organizationId, (module, policy) =>
     withOpenappaContentEncryption(
       params.organizationId,
       params.sessionId,
       (encryption) =>
-        module.executeRemedyByOffer(
-          JSON.stringify({
-            organization_id: params.organizationId,
-            presenter: params.presenter,
-            trajectory: currentTrajectory({
-              session_id: params.sessionId,
-              ...(params.parentId ? { parent_id: params.parentId } : {}),
+        notingMissingFact(
+          module.executeRemedyByOffer(
+            JSON.stringify({
+              organization_id: params.organizationId,
+              presenter: params.presenter,
+              trajectory: currentTrajectory({
+                session_id: params.sessionId,
+                ...(params.parentId ? { parent_id: params.parentId } : {}),
+              }),
+              ...(params.callerId ? { caller_id: params.callerId } : {}),
+              execution_mode: params.toolCallId ? "tracked" : "untracked",
+              ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
+              original_arguments: params.originalArguments,
+              arguments: params.args,
+              presentation: nativePresentation(params.controlToolName),
+              ...(params.ruling ? { ruling: params.ruling } : {}),
+              ...(params.precheckRefusal
+                ? { precheck_refusal: params.precheckRefusal }
+                : {}),
+              withhold_consult_content: withholdConsultContent(),
             }),
-            ...(params.callerId ? { caller_id: params.callerId } : {}),
-            execution_mode: params.toolCallId ? "tracked" : "untracked",
-            ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
-            original_arguments: params.originalArguments,
-            arguments: params.args,
-            presentation: nativePresentation(params.controlToolName),
-            ...(params.ruling ? { ruling: params.ruling } : {}),
-            ...(params.precheckRefusal
-              ? { precheck_refusal: params.precheckRefusal }
-              : {}),
-            withhold_consult_content: withholdConsultContent(),
-          }),
-          policy,
-          encryption,
+            policy,
+            encryption,
+          ),
+          missingFactContext,
         ),
     ),
+  );
+  logMissingFact(
+    "missing_fact" in decision ? decision.missing_fact : undefined,
+    missingFactContext,
   );
   if (decision.decision !== "mcp_result" || !decision.offer) {
     throw new ApiError(503, "OpenAPPA returned no offer lookup state");

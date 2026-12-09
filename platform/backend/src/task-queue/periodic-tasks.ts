@@ -72,6 +72,10 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // read, so this tick is what keeps the catalog current.
   { taskType: "llm_model_sync", intervalSeconds: 60, payload: {} },
   { taskType: "audit_log_cleanup", intervalSeconds: 86400, payload: {} },
+  // Sends audit rows queued for OTLP export and clears each batch once the
+  // destination accepts it. A missed or failed tick only delays delivery: the
+  // rows stay queued. A no-op while audit export is off.
+  { taskType: "audit_log_export", intervalSeconds: 15, payload: {} },
   // Hourly so a busy deployment's backlog drains within the per-tick batch cap.
   { taskType: "headless_sandbox_cleanup", intervalSeconds: 3600, payload: {} },
   // Enqueues an auto-routing plan fit per organization whose settings changed

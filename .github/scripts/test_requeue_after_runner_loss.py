@@ -35,6 +35,23 @@ class LostRunner(unittest.TestCase):
         self.assertFalse(requeue.might_have_lost_runner(job(1, runner="GitHub Actions 12")))
         self.assertFalse(requeue.might_have_lost_runner(job(1, runner=None)))
 
+    def test_the_annotation_says_the_runner_was_lost(self):
+        self.assertTrue(requeue.lost_runner(job(1), ["The self-hosted runner lost communication with the server. Verify the machine."]))
+        self.assertTrue(requeue.lost_runner(job(1, conclusion="cancelled"), ["The runner has received a shutdown signal."]))
+        self.assertFalse(requeue.lost_runner(job(1), ["Process completed with exit code 1."]))
+        self.assertFalse(requeue.lost_runner(job(1), []))
+
+    def test_a_runner_stopped_mid_step_fails_the_job_as_canceled(self):
+        stopped = [{"name": "Build", "conclusion": "cancelled"}, {"name": "Complete job", "conclusion": "success"}]
+        self.assertTrue(requeue.lost_runner(job(1, steps=stopped), ["The operation was canceled."]))
+
+    def test_a_cancelled_job_is_not_a_stopped_runner(self):
+        self.assertFalse(requeue.lost_runner(job(1, conclusion="cancelled"), ["The operation was canceled."]))
+        self.assertFalse(requeue.lost_runner(job(1, runner="GitHub Actions 12"), ["The operation was canceled."]))
+        failed = [{"name": "Test", "conclusion": "failure"}]
+        self.assertFalse(requeue.lost_runner(job(1, steps=failed), ["The operation was canceled."]))
+        self.assertFalse(requeue.lost_runner(job(1), ["Tests failed. The operation was canceled. 70 passed"]))
+
     def test_lost_runner_first(self):
         gate = job(2, completed_at="2026-12-04T00:41:00Z", steps=[{"conclusion": "failure"}])
         self.assertTrue(requeue.lost_runner_first([job(1), gate, job(3, conclusion="cancelled")], {1}))

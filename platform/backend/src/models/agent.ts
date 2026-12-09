@@ -37,6 +37,7 @@ import {
   eq,
   exists,
   getTableColumns,
+  gt,
   gte,
   ilike,
   inArray,
@@ -3431,12 +3432,16 @@ class AgentModel {
     return agents.map((agent) => agent.id);
   }
 
-  /** Existing agents that still need at least one of the supplied tool assignments. */
-  static async findNonBuiltInIdsMissingToolAssignments(params: {
+  /**
+   * One page of the org's non-deleted, non-built-in agent ids in id order,
+   * starting after `afterId`. Lets startup backfills check agents a page at a
+   * time instead of in one statement that grows with the agent count.
+   */
+  static async findNonBuiltInIdPage(params: {
     organizationId: string;
-    toolIds: string[];
+    afterId?: string;
+    limit: number;
   }): Promise<string[]> {
-    if (params.toolIds.length === 0) return [];
     const agents = await db
       .select({ id: schema.agentsTable.id })
       .from(schema.agentsTable)
@@ -3445,6 +3450,38 @@ class AgentModel {
           eq(schema.agentsTable.organizationId, params.organizationId),
           notDeleted(schema.agentsTable),
           isNull(schema.agentsTable.builtInAgentConfig),
+          params.afterId === undefined
+            ? undefined
+            : gt(schema.agentsTable.id, params.afterId),
+        ),
+      )
+      .orderBy(asc(schema.agentsTable.id))
+      .limit(params.limit);
+    return agents.map((agent) => agent.id);
+  }
+
+  /**
+   * Existing agents that still need at least one of the supplied tool
+   * assignments, optionally only among `agentIds`.
+   */
+  static async findNonBuiltInIdsMissingToolAssignments(params: {
+    organizationId: string;
+    toolIds: string[];
+    agentIds?: string[];
+  }): Promise<string[]> {
+    if (params.toolIds.length === 0) return [];
+    if (params.agentIds?.length === 0) return [];
+    const agents = await db
+      .select({ id: schema.agentsTable.id })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.organizationId, params.organizationId),
+          notDeleted(schema.agentsTable),
+          isNull(schema.agentsTable.builtInAgentConfig),
+          params.agentIds === undefined
+            ? undefined
+            : inArray(schema.agentsTable.id, params.agentIds),
           exists(
             db
               .select({ id: schema.toolsTable.id })

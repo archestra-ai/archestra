@@ -21,7 +21,7 @@ const mockGetChatMcpToolUiResourceUris = vi.hoisted(() => vi.fn());
 const mockStartActiveChatSpan = vi.hoisted(() => vi.fn());
 const mockRunSandboxCommand = vi.hoisted(() => vi.fn());
 
-// The Dagger engine is the process boundary: without this mock an enabled
+// The sandbox runtime is the process boundary: without this mock an enabled
 // sandbox genuinely tries to reach an engine and hangs the suite. Everything
 // above it (tool dispatch, RBAC, replay-log persistence) stays real.
 vi.mock("@/sandbox-runtime/sandbox-runtime-service", async (importOriginal) => {

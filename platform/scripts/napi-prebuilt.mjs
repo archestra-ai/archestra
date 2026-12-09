@@ -39,7 +39,6 @@ const PACKAGES = [
   "image-rs",
   "openappa-rs",
   "router-rs",
-  "sandbox-rs",
 ];
 const BINARY = "index.linux-x64-gnu.node";
 const STAMP = ".napi-prebuilt";

@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -300,7 +300,122 @@ describe("EditVirtualKeyDialog", () => {
     expect(screen.getByText("$212 spent this month.")).toBeVisible();
     expect(screen.getByText(/Ask someone who manages limits/)).toBeVisible();
   });
+
+  it("offers only native routes to a passthrough key and keeps the caller's provider key", async () => {
+    const user = userEvent.setup();
+    renderDialog({
+      ...virtualKey,
+      keyType: "passthrough",
+      providerApiKeys: [],
+    });
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole("radio", { name: /Unified Model API/ }),
+    ).toBeDisabled();
+    expect(dialog).toHaveTextContent("Authorization: Bearer $OPENAI_API_KEY");
+    expect(dialog).toHaveTextContent(
+      "X-Archestra-Virtual-Key: $ARCHESTRA_LLM_VIRTUAL_KEY",
+    );
+  });
+
+  it("offers image-only mapped Azure deployments with generation and multipart edit examples", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useModelsWithApiKeys).mockReturnValue({
+      isPending: false,
+      data: [
+        connectModel({
+          modelId: "studio-images",
+          provider: "azure",
+          apiKeys: [{ id: "azure-key" }],
+          inputModalities: ["text", "image"],
+          outputModalities: ["image"],
+        }),
+      ],
+    } as unknown as ReturnType<typeof useModelsWithApiKeys>);
+    renderDialog({
+      ...virtualKey,
+      providerApiKeys: [{ provider: "azure", providerApiKeyId: "azure-key" }],
+    } as unknown as EditableVirtualKey);
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent("/unified-model/images");
+    expect(dialog).toHaveTextContent(
+      "Choose the native provider API for image generation examples.",
+    );
+    await user.click(within(dialog).getByText("Native provider API"));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/azure/images/generations",
+    );
+    expect(dialog).toHaveTextContent('"model": "studio-images"');
+    expect(dialog).not.toHaveTextContent('"messages"');
+    await user.click(within(dialog).getByLabelText("Image operation"));
+    await user.click(screen.getByRole("option", { name: "Edit an image" }));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/azure/images/edits",
+    );
+    expect(dialog).toHaveTextContent("image[]=@edit.png");
+    expect(dialog).toHaveTextContent(
+      "Authorization: Bearer $ARCHESTRA_LLM_VIRTUAL_KEY",
+    );
+    expect(dialog).toHaveTextContent("Save your input image as edit.png");
+    expect(dialog).not.toHaveTextContent("Content-Type: application/json");
+  });
+
+  it("uses a Copilot model's published Responses endpoint in the native example", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useModelsWithApiKeys).mockReturnValue({
+      isPending: false,
+      data: [
+        connectModel({
+          modelId: "gpt-5.4-codex",
+          provider: "github-copilot",
+          apiKeys: [{ id: "copilot-key" }],
+          supportedEndpoints: ["/responses"],
+        }),
+      ],
+    } as unknown as ReturnType<typeof useModelsWithApiKeys>);
+    renderDialog({
+      ...virtualKey,
+      providerApiKeys: [
+        { provider: "github-copilot", providerApiKeyId: "copilot-key" },
+      ],
+    } as unknown as EditableVirtualKey);
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByText("Native provider API"));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/github-copilot/responses",
+    );
+    expect(dialog).toHaveTextContent('"model": "gpt-5.4-codex"');
+  });
 });
+
+/** A synced model that the Connect section's request can pick. */
+function connectModel(
+  model: {
+    modelId: string;
+    provider: string;
+    apiKeys: Array<{ id: string }>;
+  } & Partial<{
+    inputModalities: string[];
+    outputModalities: string[];
+    supportedEndpoints: string[];
+  }>,
+) {
+  return {
+    isBest: true,
+    ignored: false,
+    embeddingDimensions: null,
+    inputModalities: null,
+    outputModalities: null,
+    supportedEndpoints: null,
+    ...model,
+  };
+}
 
 function renderDialog(key: EditableVirtualKey = virtualKey) {
   return render(

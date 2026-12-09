@@ -16,23 +16,17 @@ import {
   usePostRoomMessage,
   useUploadRoomFile,
 } from "./rooms.query";
-import { askedRoomMember, roomMessageSender } from "./rooms.utils";
+import { roomMessageSender } from "./rooms.utils";
 
 /** The box a message to the room is written in, with its files. */
 export function RoomComposer({
   roomId,
-  members,
-  me,
   inputRef,
   replyTo,
   onReplyToChange,
   onSent,
 }: {
   roomId: string;
-  /** The names of the room's members. */
-  members: string[];
-  /** The person's own name. */
-  me: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   /** The message the next one replies to. */
   replyTo: RoomMessage | null;
@@ -50,13 +44,11 @@ export function RoomComposer({
 
   const send = () => {
     if (!canSend) return;
-    const askEmail = askedRoomMember({ body: text, members, me, replyTo });
     postMessage.mutate(
       {
         body: text,
         ...(replyTo ? { replyToSeq: replyTo.seq } : {}),
         ...(files.length > 0 ? { fileIds: files.map((file) => file.id) } : {}),
-        ...(askEmail ? { askEmail } : {}),
       },
       {
         onSuccess: () => {

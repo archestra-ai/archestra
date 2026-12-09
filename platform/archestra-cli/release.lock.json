@@ -1,12 +1,12 @@
 {
   "files": {
-    "archestra-darwin-arm64": "614e9d225074e310df5d4a53aedd938f0b43e86a7dd9199fcb31dac0623a95dc",
-    "archestra-darwin-x86_64": "47beef467c8627afc328576007ea316ae3e1489f70666bb2250d29261fb275a1",
-    "archestra-linux-arm64": "e6e888f30d6e1d7fa029b06c9732497f1c5a7c796f1c40ab6bdb81c4bedc7f73",
-    "archestra-linux-x86_64": "fa09f615f2549d2f7730a1ff704a8d59f3f4acb08d8b1030a7102e8a8e286b93",
-    "archestra-windows-arm64.exe": "b7f8753b7259479a337f8ed3d80c3d8b9a6a1dbf838f8dc3d736ecb2efa99c96",
-    "archestra-windows-x86_64.exe": "aedf4a106bc702a0de023d45871a4a3b1e91f9c76b15fa861efce6673578ec32"
+    "archestra-darwin-arm64": "02f471e1caa0453f0b13615210848491ea1faf60802b83be042e3386b2d1ec95",
+    "archestra-darwin-x86_64": "fb58c05fe0af85853daad0dd5ff35c8c5ab2c3d162f0b53ef1d3b53357b382e1",
+    "archestra-linux-arm64": "c441d02511f95578825285baf0e023c9647b81254191aebe13f9d737bbed967d",
+    "archestra-linux-x86_64": "f1fc8cc48b4f4e05a6bab3f5e55f0b652b05d98ad59fc0d9b4f199877ab22a50",
+    "archestra-windows-arm64.exe": "c05cb6a79b0c31fdc54bcdebffa9bbad71432fd7878674979af1b6f0da4888ac",
+    "archestra-windows-x86_64.exe": "b55d986d74487b4ce80b03a6007cbaa1ba575a1d9eed6a528cce7943e06c398b"
   },
-  "url": "https://github.com/archestra-ai/archestra/releases/download/archestra-cli-v0.1.11",
-  "version": "0.1.11"
+  "url": "https://github.com/archestra-ai/archestra/releases/download/archestra-cli-v0.1.12",
+  "version": "0.1.12"
 }

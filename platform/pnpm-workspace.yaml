@@ -4,7 +4,6 @@ packages:
   - "frontend"
   - "shared"
   - "archestra-rs/napi-loader"
-  - "archestra-rs/sandbox-rs"
   - "archestra-rs/openappa-rs"
   - "archestra-rs/app-runtime-rs"
   - "archestra-rs/image-rs"

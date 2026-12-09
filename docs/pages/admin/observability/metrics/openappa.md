@@ -72,14 +72,9 @@ Alert on [yells](/docs/agents/guardrails/policies#yells) with `openappa_yells_to
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |
-| <span id="openappa_yells_total"></span>`openappa_yells_total` | Counter | `kind`, `superyell` | Committed yells: one per agent or client-failure report. A retried report counts nothing. |
+| <span id="openappa_yells_total"></span>`openappa_yells_total` | Counter | none | Committed yells: one per agent [`yell`](/docs/reference/archestra-mcp-server#yell) call or client-failure report. A retried report counts nothing. |
 
-| Label | Values |
-| --- | --- |
-| `kind` | `agent` for a report: the agent's [`yell`](/docs/reference/archestra-mcp-server#yell) call, or a client that cannot receive remedies |
-| `superyell` | `false`. A yell no longer turns Guardrails off for its session |
-
-Repeats of the same tool and kind merge into one row in the Yells log. The counter is recorded only while yells are enabled ([`ARCHESTRA_OPENAPPA_YELL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED)).
+The counter is recorded only while yells are enabled ([`ARCHESTRA_OPENAPPA_YELL_ENABLED`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED)).
 
 ```promql
 # Any yell in the last 15 minutes

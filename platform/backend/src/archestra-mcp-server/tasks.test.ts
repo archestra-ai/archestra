@@ -19,7 +19,7 @@ import {
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_START_AGENT_RUN_FULL_NAME,
 } from "@archestra/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
 import { A2AManager } from "@/agents/a2a/a2a-manager";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
@@ -2071,7 +2071,7 @@ describe("run tools", () => {
         config.openappa.enabled = originalOpenappa;
       });
 
-      test("a bound run's own proofless call stays refused under a superyell record from an earlier release", async () => {
+      test("a bound run's own proofless call stays refused under a record an earlier release wrote with another reason", async () => {
         const task = await seedRuntimeTask();
         const child = await bindToParent(task.id);
         await writeFile(path.join(root, "workspace", "demo.mp4"), "video");
@@ -2079,7 +2079,7 @@ describe("run tools", () => {
           organizationId: child.organization_id,
           sessionId: child.session_id,
           parentId: child.parent_id ?? null,
-          reason: "superyell",
+          reason: sql`'earlier-release'`,
         });
 
         const result = await postRunFile({

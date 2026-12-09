@@ -563003,7 +563003,6 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "description": "Leave out or blank to name it \"Scheduled <agent> run\", numbered \"(2)\", \"(3)\"… when the project already has that name.",
                     "type": "string"
                   },
                   "agentId": {

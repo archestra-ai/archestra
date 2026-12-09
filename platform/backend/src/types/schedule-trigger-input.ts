@@ -20,12 +20,7 @@ const ScheduleTriggerBodyFieldsSchema = z.object({
 
 // On create the server names a schedule left unnamed: "Scheduled <agent> run",
 // numbered when the project already holds one.
-const CreateScheduleTriggerNameSchema = z
-  .string()
-  .optional()
-  .describe(
-    'Leave out or blank to name it "Scheduled <agent> run", numbered "(2)", "(3)"… when the project already has that name.',
-  );
+const CreateScheduleTriggerNameSchema = z.string().optional();
 
 // A scheduled task is scoped to a project, so create requires projectId — the
 // contract clients see, not just a runtime check.

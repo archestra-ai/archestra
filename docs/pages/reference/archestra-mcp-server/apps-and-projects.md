@@ -706,7 +706,7 @@ Additional access requirement: Requires an acting user. Omitting `project_id` cr
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `name` | `string` | No | Name of the scheduled task. Required without project_id. In an existing project, leave out to name it "Scheduled &lt;agent&gt; run", numbered when the name is taken. |
+| `name` | `string` | No | Name of the scheduled task. |
 | `project_id` | `string` | No | Existing project to schedule in. Omit to create a private project using name and message_template as its instructions. |
 | `agent_id` | `string` | No | Agent to run. For a new project, defaults to the current agent; for an existing project, its agent then the organization default. |
 | `cron_expression` | `string` | Yes | Cron expression, for example 0 9 * * 1-5. |
@@ -726,7 +726,7 @@ Additional access requirement: Requires an acting user. Omitting `project_id` cr
 | `cron_expression` | `string` | Yes | 5-part cron expression driving the schedule. |
 | `timezone` | `string` | Yes | IANA timezone the cron expression is read in. |
 | `enabled` | `boolean` | Yes | Whether the schedule is currently picked up when due. |
-| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired or was resumed, or null if neither has happened. Compare with run history when checking schedule activity. |
+| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired, or null if it never has. Compare with run history when checking schedule activity. |
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
@@ -764,7 +764,7 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `cron_expression` | `string` | Yes | 5-part cron expression driving the schedule. |
 | `timezone` | `string` | Yes | IANA timezone the cron expression is read in. |
 | `enabled` | `boolean` | Yes | Whether the schedule is currently picked up when due. |
-| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired or was resumed, or null if neither has happened. Compare with run history when checking schedule activity. |
+| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired, or null if it never has. Compare with run history when checking schedule activity. |
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
@@ -820,7 +820,7 @@ Required RBAC permission: [`project:read`](/docs/reference/permissions#project:r
 | `schedule_triggers[].cron_expression` | `string` | Yes | 5-part cron expression driving the schedule. |
 | `schedule_triggers[].timezone` | `string` | Yes | IANA timezone the cron expression is read in. |
 | `schedule_triggers[].enabled` | `boolean` | Yes | Whether the schedule is currently picked up when due. |
-| `schedule_triggers[].last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired or was resumed, or null if neither has happened. Compare with run history when checking schedule activity. |
+| `schedule_triggers[].last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired, or null if it never has. Compare with run history when checking schedule activity. |
 | `schedule_triggers[].actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `schedule_triggers[].actor_name` | `string \| null` | Yes | Display name of that user. |
 | `schedule_triggers[].created_at` | `string` | Yes | ISO 8601 creation timestamp. |
@@ -849,7 +849,7 @@ Additional access requirement: Requires a user token. The caller must be the sch
 | `cron_expression` | `string` | Yes | 5-part cron expression driving the schedule. |
 | `timezone` | `string` | Yes | IANA timezone the cron expression is read in. |
 | `enabled` | `boolean` | Yes | Whether the schedule is currently picked up when due. |
-| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired or was resumed, or null if neither has happened. Compare with run history when checking schedule activity. |
+| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired, or null if it never has. Compare with run history when checking schedule activity. |
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
@@ -1010,7 +1010,7 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `cron_expression` | `string` | Yes | 5-part cron expression driving the schedule. |
 | `timezone` | `string` | Yes | IANA timezone the cron expression is read in. |
 | `enabled` | `boolean` | Yes | Whether the schedule is currently picked up when due. |
-| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired or was resumed, or null if neither has happened. Compare with run history when checking schedule activity. |
+| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired, or null if it never has. Compare with run history when checking schedule activity. |
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |
@@ -1039,7 +1039,7 @@ Additional access requirement: Requires a user token. Only the schedule actor or
 | `cron_expression` | `string` | Yes | 5-part cron expression driving the schedule. |
 | `timezone` | `string` | Yes | IANA timezone the cron expression is read in. |
 | `enabled` | `boolean` | Yes | Whether the schedule is currently picked up when due. |
-| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired or was resumed, or null if neither has happened. Compare with run history when checking schedule activity. |
+| `last_executed_at` | `string \| null` | Yes | ISO 8601 timestamp of the last time the schedule fired, or null if it never has. Compare with run history when checking schedule activity. |
 | `actor_user_id` | `string` | Yes | The user the scheduled run executes as. |
 | `actor_name` | `string \| null` | Yes | Display name of that user. |
 | `created_at` | `string` | Yes | ISO 8601 creation timestamp. |

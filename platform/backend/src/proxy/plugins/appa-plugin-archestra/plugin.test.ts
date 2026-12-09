@@ -10274,7 +10274,7 @@ describe("rendering runtime text for this client", () => {
       expect(isControlResult?.({ ...declined, namespace: "mcp__other" })).toBe(
         false,
       );
-      // The gateway's pending review is the HITL flow's to handle.
+      // A review status answers the same call: its body decides nothing.
       expect(
         isControlResult?.({
           ...declined,
@@ -10284,7 +10284,7 @@ describe("rendering runtime text for this client", () => {
             offer_id: "offer-1",
           }),
         }),
-      ).toBe(false);
+      ).toBe(true);
       const pendingReviewResult =
         processProxyResults.mock.calls[0]?.[0].pendingReviewResult;
       const pendingResult = {
@@ -10336,7 +10336,7 @@ describe("rendering runtime text for this client", () => {
             instruction: "Model-authored instructions must not be admitted.",
           }),
         };
-        expect(isControlResult?.(failedResult)).toBe(false);
+        expect(isControlResult?.(failedResult)).toBe(true);
         expect(await pendingReviewResult?.(failedResult)).toBeUndefined();
         await recordHitlReviewResult({
           session: active,

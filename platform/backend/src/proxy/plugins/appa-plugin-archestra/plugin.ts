@@ -8114,21 +8114,19 @@ async function renewContinuationLease(
 
 /**
  * Whether a result answers this request's declared remedy call: the same tool
- * in the same namespace, as the request's identity resolves it. A pending
- * review is the gateway's own answer to that call, and the HITL flow handles
- * it.
+ * in the same namespace, as the request's identity resolves it.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string; content: unknown },
+  result: { name: string; namespace?: string },
 ): boolean {
   const namespace =
     result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return false;
-  return reviewResultStatus(result.content, 0) === null;
+  return isSpecialToolMember(
+    binding,
+    { name: result.name, namespace },
+    "control",
+  );
 }
 
 async function pendingReviewResult(

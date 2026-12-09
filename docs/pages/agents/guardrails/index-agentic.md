@@ -17,7 +17,7 @@ If the active policy cannot accept the approvals added by Observe or `personAppr
 
 ## Tightened Rules
 
-- **Allow mode waives nothing:** [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) and `unapprovableBlockMode` do not waive refused calls. Use Observe to run without blocking.
+- **Allow mode waives nothing:** `ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE` and `unapprovableBlockMode` do not waive refused calls. Use Observe to run without blocking.
 - **A missing fact always refuses:** when the annotator or another required fact source gives no answer, the call does not run (including in Observe). The agent is told whether to retry now or wait for an administrator.
 - **A yell only reports:** calling [`yell`](/docs/reference/archestra-mcp-server#yell) never lets a blocked call through and never turns Guardrails off for the session. If the deployment `mode` changed after the session started, `yell` notes the difference and tells the user to start a new session to pick up the new mode.
 - **`X-Archestra-Unattended` is removed:** Agent Runtime runs are recognized by their credential, and only they count as unattended.

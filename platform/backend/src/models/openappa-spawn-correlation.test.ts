@@ -290,6 +290,40 @@ test("records verbatim inline spawn return fields on allowed spawns and falls ba
       organizationId,
       callerId,
       sessionId,
+      operationId: "call:spawn-mode-as-spoken",
+      root,
+      status: "complete",
+      input: {
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: { label: { trust: null, audience: null } },
+        },
+      },
+      decision: { decision: "allow_call" },
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-mode-no-return",
+      root,
+      status: "complete",
+      input: {
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: { no_return: true },
+        },
+      },
+      decision: { decision: "allow_call" },
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
       operationId: "call:spawn-denied",
       root,
       status: "complete",
@@ -315,6 +349,14 @@ test("records verbatim inline spawn return fields on allowed spawns and falls ba
         fields: { return_schema: schemaWithClosedRoot },
       },
       {
+        toolCallId: "spawn-mode-as-spoken",
+        fields: { return_mode: "as_spoken" },
+      },
+      {
+        toolCallId: "spawn-mode-no-return",
+        fields: { return_mode: "no_return" },
+      },
+      {
         toolCallId: "spawn-denied",
         fields: { no_return: true },
       },
@@ -327,6 +369,8 @@ test("records verbatim inline spawn return fields on allowed spawns and falls ba
     sessionId,
     toolCallIds: [
       "spawn-verbatim",
+      "spawn-mode-as-spoken",
+      "spawn-mode-no-return",
       "spawn-fallback-floor",
       "spawn-default-as-spoken",
       "spawn-denied",
@@ -335,6 +379,8 @@ test("records verbatim inline spawn return fields on allowed spawns and falls ba
 
   expect(Object.fromEntries(restored)).toEqual({
     "spawn-verbatim": { return_schema: schemaWithClosedRoot },
+    "spawn-mode-as-spoken": { return_mode: "as_spoken" },
+    "spawn-mode-no-return": { return_mode: "no_return" },
     "spawn-fallback-floor": { return_label: { trust: "suspicious" } },
   });
 

@@ -559,6 +559,13 @@ function definedInlineFields(
   const next: InlineSpawnReturnFields = {};
   let hasAny = false;
   if (
+    Object.hasOwn(fields, "return_mode") &&
+    fields.return_mode !== undefined
+  ) {
+    next.return_mode = fields.return_mode;
+    hasAny = true;
+  }
+  if (
     Object.hasOwn(fields, "return_label") &&
     fields.return_label !== undefined
   ) {

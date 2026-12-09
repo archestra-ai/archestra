@@ -1003,7 +1003,6 @@ async function admitRuntimeProof(params: {
           callerId: context.openappaSession?.caller_id,
         }),
         action,
-        arguments: params.args,
         secret: config.openappa.offerSigningSecret,
       })
     : null;

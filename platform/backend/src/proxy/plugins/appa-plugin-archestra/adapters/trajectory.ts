@@ -472,7 +472,11 @@ function delegatedParent(params: {
       spawnerNativeId: params.parentNativeId,
     });
     if (!verified) continue;
-    const childIdentity = params.childNativeId ?? marker.spawnCallId;
+    const derivedIdentity =
+      verified.fanOut && marker.spawnCallId
+        ? `${marker.spawnCallId}-${(verified.promptDigest ?? "member").slice(0, 12)}`
+        : marker.spawnCallId;
+    const childIdentity = params.childNativeId ?? derivedIdentity;
     if (childIdentity && `:${marker.parentId}:`.includes(`:${childIdentity}:`))
       continue;
     return {
@@ -481,7 +485,8 @@ function delegatedParent(params: {
       ...(marker.runtimeSessionId
         ? { runtimeSessionId: marker.runtimeSessionId }
         : {}),
-      ...verified,
+      ...(verified.promptDigest ? { promptDigest: verified.promptDigest } : {}),
+      ...(verified.fanOut ? { fanOut: true } : {}),
     };
   }
   return undefined;

@@ -19,7 +19,7 @@ import db, * as database from "@/database";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { scopedSessionId } from "@/openappa/actor";
-import { mintChildReturnMarker } from "@/openappa/child-return";
+import { childReturnMarker } from "@/openappa/child-return";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import {
   consumeHitlRuling,
@@ -1701,7 +1701,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: parent,
       spawnerNativeId: parent,
-      prompt,
       spawnCallId: "call_spawn",
     });
     // A native child can replay stamped context even though its bare CLI ID
@@ -1709,9 +1708,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     const callId = stampToolCallId({
       callId: "call_title",
       sessionId: child,
-      organizationId: h.agent.organizationId,
-      callerId: `user:${h.userId}`,
-      secret: config.openappa.offerSigningSecret,
     });
     const response = await h.app.inject({
       method: "POST",
@@ -1819,7 +1815,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         callerId: `user:${h.userId}`,
         parentId: parent,
         spawnerNativeId: parent,
-        prompt,
         spawnCallId: "call_spawn",
       });
       // A native child can replay stamped context even though its bare CLI ID
@@ -1827,9 +1822,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const callId = stampToolCallId({
         callId: "call_title",
         sessionId: child,
-        organizationId: h.agent.organizationId,
-        callerId: `user:${h.userId}`,
-        secret: config.openappa.offerSigningSecret,
       });
       const response = await h.app.inject({
         method: "POST",
@@ -1875,17 +1867,24 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ],
         },
       });
-      if (proof !== "valid") {
-        expect(response.statusCode, response.body).toBe(
-          proof === "changed" ? 409 : 400,
+      expect(response.statusCode, response.body).toBe(200);
+      // With no marker the child cannot bind; its stamp names a session the
+      // caller never started, so it is ignored and the child opens its own
+      // root rather than a fork.
+      if (proof === "missing") {
+        expect(sent).toHaveLength(1);
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "session_start",
+            session_id: `user:${h.userId}|${child}`,
+          }),
         );
-        expect(sent).toHaveLength(0);
-        expect(h.events.some((event) => event.event === "session_start")).toBe(
+        expect(h.events.some((event) => event.fork_of !== undefined)).toBe(
           false,
         );
         return;
       }
-      expect(response.statusCode, response.body).toBe(200);
+      // The marker binds the spawn, not the prompt text before it.
       expect(sent).toHaveLength(1);
       expect(h.events).toContainEqual(
         expect.objectContaining({
@@ -2331,7 +2330,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: COPILOT_KEY,
       spawnerNativeId: COPILOT_KEY,
-      prompt,
       spawnCallId: "call_spawn",
     });
     const send = (opening: string, subagent: boolean) =>
@@ -2455,7 +2453,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: COPILOT_KEY,
       spawnerNativeId: COPILOT_KEY,
-      prompt,
       spawnCallId: "call_spawn",
     });
     // The child ran through the proxy and crossed its return. Copilot's
@@ -2563,16 +2560,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           {
             type: "function_call_output",
             call_id: readCall,
-            output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Run pwd, elapsed: 3s, total_turns: 1\n\n[Turn 0]\n${value}\n\n${mintChildReturnMarker(
-              {
-                organizationId: h.agent.organizationId,
-                callerId: `user:${h.userId}`,
-                parentId: parent,
-                childId: `${parent}:call_spawn`,
-                spawnCallId: "call_spawn",
-                value,
-              },
-            )}`,
+            output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Run pwd, elapsed: 3s, total_turns: 1\n\n[Turn 0]\n${value}\n\n${childReturnMarker()}`,
           },
         ],
         tools: [
@@ -2661,7 +2649,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             callerId: `user:${h.userId}`,
             parentId: COPILOT_KEY,
             spawnerNativeId: COPILOT_KEY,
-            prompt,
             spawnCallId: "call_spawn",
           })}`,
           model: "archestra/gpt-5.5",
@@ -2705,16 +2692,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       {
         type: "function_call_output",
         call_id: readCall,
-        output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Print current working directory, elapsed: 5s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${value}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value,
-          },
-        )}`,
+        output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Print current working directory, elapsed: 5s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${value}\n\n${childReturnMarker()}`,
       },
     ];
     const send = (input: unknown[]) => {
@@ -3088,14 +3066,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
       ]);
       const original = (reported().at(-1) as { output: string }).output;
-      const nextTurn = `[Turn 1]\n${next}\n\n${mintChildReturnMarker({
-        organizationId: h.agent.organizationId,
-        callerId: `user:${h.userId}`,
-        parentId: parent(),
-        childId: `${parent()}:call_spawn`,
-        spawnCallId: "call_spawn",
-        value: next,
-      })}`;
+      const nextTurn = `[Turn 1]\n${next}\n\n${childReturnMarker()}`;
       const allTurns = `${original}\n\n${nextTurn}`;
       const history = readAgain(reported(), { output: allTurns });
       const response = await send(
@@ -3141,16 +3112,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           kind === "same bytes" ? [crossing, crossing] : [crossing],
         );
         const original = (reported().at(-1) as { output: string }).output;
-        const output = `${original}\n\n[Turn 1]\n${next}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value: next,
-          },
-        )}`;
+        const output = `${original}\n\n[Turn 1]\n${next}\n\n${childReturnMarker()}`;
         const response = await send(readAgain(reported(), { output }));
         expect(response.statusCode, response.body).toBe(200);
         expect(

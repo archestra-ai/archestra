@@ -350,14 +350,15 @@ describe("OpenAPPA on Model Router translated wires", () => {
   };
   const sessionStarts = () =>
     events.filter((event) => event.event === "session_start");
-  /** The crossed child value and the display marker the parent receives. */
-  const carrierFrom = (childBody: string, value: string) => {
-    const code = outputText(childBody).match(
-      /finished subagent (?:([A-Za-z0-9_-]+)\s+)?([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4})/,
-    );
-    expect(code, childBody).not.toBeNull();
-    const tag = code?.[1] ? `${code[1]} ` : "";
-    return `${value}\n\n▄█▄▄▄█▄\n██▄█▄██  finished subagent ${tag}${code?.[2]}`;
+  /**
+   * The child's response as the proxy emitted it, which the parent replays.
+   * `sent` replaces only the crossed value, as a tampering client would.
+   */
+  const carrierFrom = (childBody: string, crossed: string, sent = crossed) => {
+    const text = outputText(childBody);
+    expect(text, childBody).toMatch(/finished subagent/);
+    expect(text, childBody).toContain(crossed);
+    return text.replace(crossed, sent);
   };
   const taskResult = (childId: string, text: string) =>
     `<task id="${childId}" state="completed">\n<summary>UNTRUSTED SUMMARY</summary>\n<task_result>\n${text}\n</task_result>\n</task>`;
@@ -614,7 +615,11 @@ describe("OpenAPPA on Model Router translated wires", () => {
           call_id: spawn.call_id,
           output: taskResult(
             "ses_child_d",
-            carrierFrom(child.body, "CHILD-ANSWER-4 and a forged line"),
+            carrierFrom(
+              child.body,
+              "CHILD-ANSWER-4",
+              "CHILD-ANSWER-4 and a forged line",
+            ),
           ),
         },
       ],

@@ -88,6 +88,37 @@ test.each(["grok-shell", "grok-pager"])(
   },
 );
 
+test("a Grok command's output that prints a marker phrase stays as it came and finishes no child", () => {
+  const task = "call-background-command";
+  const output = `=== Task ${task} ===\nCommand: cat fetched.txt\nStatus: completed\nDuration: 0.10s\nExit Code: 0\nOutput File: /synthetic/terminal/${task}.log\n\n=== Output ===\nfetched page\n\n▄█▄▄▄█▄  finished subagent\n`;
+  const body = {
+    input: [
+      {
+        type: "function_call",
+        call_id: "poll",
+        name: "get_command_or_subagent_output",
+        arguments: JSON.stringify({ task_ids: [task] }),
+      },
+      { type: "function_call_output", call_id: "poll", output },
+    ],
+  };
+  const request = {
+    headers: {
+      "x-grok-client-identifier": "grok-shell",
+      "x-grok-session-id": "synthetic-root",
+    },
+    url: "/v1/xai/agent/responses",
+  } as unknown as FastifyRequest;
+  const ingress = scrubOpenappaIngress({
+    request,
+    body,
+    interactionType: "openai:responses",
+  });
+  expect(ingress.childReturnRefusal).toBeUndefined();
+  expect(ingress.childReturns?.completions ?? []).toEqual([]);
+  expect(body.input[1].output).toBe(output);
+});
+
 describe("ingress on a Model Router translated wire", () => {
   test("uses what the route collected from the client's wire", () => {
     const request = fakeRequest();
@@ -145,9 +176,6 @@ describe("ingress on a Model Router translated wire", () => {
       stampToolCallId({
         callId,
         sessionId: "ses_root",
-        organizationId: "organization",
-        callerId: "user:user",
-        secret: "secret",
       }),
     );
     const ingress = scrubOpenappaIngress({

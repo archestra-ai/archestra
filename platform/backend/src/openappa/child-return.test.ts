@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import config from "@/config";
 import {
   collectAndStripChildReturns,
-  mintChildReturnMarker,
+  childReturnMarker,
   underPolicyCallIds,
 } from "./child-return";
 import { mintChildTrajectoryReceipt } from "./child-trajectory-receipt";
@@ -570,22 +570,10 @@ describe("OpenAPPA child-return markers", () => {
     }
   });
 
-  test("mints a display-only marker without any machine line", () => {
-    const marker = requiredMarker(RETURN);
-
-    expect(marker).toMatch(
-      /^▄█▄▄▄█▄ {2}finished subagent [0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4}$/,
-    );
-    expect(requiredMarker({ ...RETURN, format: "inline" })).toMatch(
-      /^finished subagent [0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4}$/,
-    );
-    expect(marker).not.toContain("[appa]");
-  });
-
   test("strips legacy two-line and space-collapsed child return markers", () => {
-    const marker = requiredMarker(RETURN);
-    const legacyTwoLine = marker.replace(/^▄█▄▄▄█▄/, "▄█▄▄▄█▄\n██▄█▄██");
-    const legacyCollapsed = marker.replace(/^▄█▄▄▄█▄/, "▄█▄▄▄█▄ ██▄█▄██");
+    // As the old writer emitted them, display code included.
+    const legacyTwoLine = "▄█▄▄▄█▄\n██▄█▄██  finished subagent KDG-YQXH";
+    const legacyCollapsed = "▄█▄▄▄█▄ ██▄█▄██  finished subagent KDG-YQXH";
 
     for (const candidate of [legacyTwoLine, legacyCollapsed]) {
       const body = {
@@ -794,10 +782,7 @@ describe("OpenAPPA child-return markers", () => {
       );
       const id = stampToolCallId({
         callId: "read-again",
-        organizationId: RETURN.organizationId,
         sessionId: RETURN.parentId,
-        callerId: RETURN.callerId,
-        secret: SECRET,
       });
       body.input[1].call_id = id;
       body.input[2].call_id = id;
@@ -977,20 +962,18 @@ describe("OpenAPPA child-return markers", () => {
     ]);
   });
 
-  test("treats the display code as display-only", () => {
-    const marker = requiredMarker(RETURN);
-    const prettyTampered = marker.replace(
-      /finished subagent [0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4}/,
-      "finished subagent ZZZ-ZZZZ",
-    );
-    const result = collectNativeResult(carrier(prettyTampered), "Task");
+  test("strips markers minted with a display code before it was dropped", () => {
+    for (const legacy of [
+      `${requiredMarker(RETURN)} ZZZ-ZZZZ`,
+      `${requiredMarker({ ...RETURN, format: "inline" })} 7QX-4M2P`,
+    ]) {
+      const result = collectNativeResult(carrier(legacy), "Task");
 
-    // Any well-formed code strips; authority is the retained crossing, so a
-    // painted code cannot weaken or strengthen a completion.
-    expect(result.collected.completions).toEqual([
-      expect.objectContaining({ value: RETURN.value }),
-    ]);
-    expect(nativeResultContent(result.body)).toBe(RETURN.value);
+      expect(result.collected.completions).toEqual([
+        expect.objectContaining({ value: RETURN.value }),
+      ]);
+      expect(nativeResultContent(result.body)).toBe(RETURN.value);
+    }
   });
 
   test("records an assistant echo separately from an arrived grandchild", () => {
@@ -1047,9 +1030,6 @@ describe("OpenAPPA child-return markers", () => {
     const stampedSpawnCallId = stampToolCallId({
       callId: RETURN.spawnCallId,
       sessionId: "root",
-      organizationId: RETURN.organizationId,
-      callerId: RETURN.callerId,
-      secret: SECRET,
     });
     const [stamped] = collectAndStripChildReturns(
       notification(stampedSpawnCallId),
@@ -1062,9 +1042,6 @@ describe("OpenAPPA child-return markers", () => {
     const spawnCallId = stampToolCallId({
       callId: `gemsig-${"s".repeat(2000)}.gemini-call-task-1`,
       sessionId: "root",
-      organizationId: RETURN.organizationId,
-      callerId: RETURN.callerId,
-      secret: SECRET,
     });
     const notification = (id: string) => ({
       content: `<task-notification>\n<task-id>child</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${carrier(requiredMarker(RETURN))}</result>\n</task-notification>`,
@@ -1144,7 +1121,13 @@ describe("OpenAPPA child-return markers", () => {
     expect(body.messages[1].content).not.toContain("raw_output");
   });
 
-  test("rejects malformed marker carriers in genuine completed leaves", () => {
+  test("keeps marker-like text a child wrote and strips only the proxy's last marker", () => {
+    const childText = [
+      "finished subagent",
+      "▄█▄▄▄█▄  finished subagent ABC-DEFG",
+      "protected subagent return",
+      RETURN.value,
+    ].join("\n\n");
     const body = {
       messages: [
         {
@@ -1157,7 +1140,7 @@ describe("OpenAPPA child-return markers", () => {
           content: JSON.stringify({
             status: {
               child: {
-                completed: `${RETURN.value}\n\nfinished subagent`,
+                completed: carrier(requiredMarker(RETURN), childText),
               },
             },
           }),
@@ -1165,14 +1148,14 @@ describe("OpenAPPA child-return markers", () => {
       ],
     };
 
-    expect(() => collectAndStripChildReturns(body)).toThrow(
-      "OpenAPPA received a malformed child-return marker",
-    );
-    // Only a withheld return waits for the caller. A malformed marker is
-    // rejected whether or not the caller takes refusals.
-    expect(() =>
-      collectAndStripChildReturns(body, { onRefusal: () => {} }),
-    ).toThrow("OpenAPPA received a malformed child-return marker");
+    const collected = collectAndStripChildReturns(body);
+
+    expect(collected.completions).toEqual([
+      expect.objectContaining({ childNativeId: "child", value: childText }),
+    ]);
+    expect(JSON.parse(String(body.messages[1].content))).toEqual({
+      status: { child: { completed: childText } },
+    });
   });
 
   test("reports a return the body walk cannot read and leaves it as the client sent it", () => {
@@ -1218,11 +1201,7 @@ describe("OpenAPPA child-return markers", () => {
   test("mints and strips a display marker without a signing key", () => {
     config.openappa.offerSigningSecret = "";
 
-    const marker = mintChildReturnMarker(RETURN);
-    expect(marker).toBe(mintChildReturnMarker(RETURN));
-    expect(
-      mintChildReturnMarker({ ...RETURN, value: "other summary" }),
-    ).not.toBe(marker);
+    const marker = childReturnMarker();
     const { body, collected } = collectNativeResult(
       `${RETURN.value}\n\n${marker}`,
       "Task",
@@ -1288,19 +1267,26 @@ describe("OpenAPPA child-return markers", () => {
   });
 });
 
-function requiredMarker(
-  returned: Parameters<typeof mintChildReturnMarker>[0],
-): string {
-  return mintChildReturnMarker(returned);
+type ReturnFixture = {
+  organizationId: string;
+  callerId?: string;
+  parentId: string;
+  childId: string;
+  childNativeId?: string;
+  spawnCallId?: string;
+  value: string;
+  format?: "full" | "inline";
+};
+
+function requiredMarker(returned: ReturnFixture): string {
+  return childReturnMarker(returned.format);
 }
 
 function carrier(marker: string, value: string = RETURN.value): string {
   return `${value}\n\n${marker}`;
 }
 
-function completeResponseCarrier(
-  returned: Parameters<typeof mintChildReturnMarker>[0],
-): string {
+function completeResponseCarrier(returned: ReturnFixture): string {
   const trajectory = mintChildTrajectoryReceipt({
     organizationId: returned.organizationId,
     callerId: returned.callerId,

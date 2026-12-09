@@ -5317,59 +5317,55 @@ describe("remedy by offer", () => {
     });
   });
 
-  test.each([
-    {
-      field: "label",
-      original: { label: { trust: "trusted" } },
-      submitted: { label: { trust: "untrusted" } },
-    },
-    {
-      field: "audience",
-      original: { label: { audience: ["internal"] } },
-      submitted: { label: { audience: ["external"] } },
-    },
-    {
-      field: "return schema",
-      original: { return_schema: { type: "string" } },
-      submitted: { return_schema: { type: "object" } },
-    },
-    {
-      field: "plan",
-      original: { plan: "narrow readers" },
-      submitted: { plan: "expand readers" },
-    },
-  ])(
-    "rejects execution metadata that changes $field before native execution",
-    async ({ original, submitted }) => {
-      await expect(
-        executeArchestraTool(
-          "archestra__execute_remedy_plan",
-          {
-            offer_id: "offer-1",
-            trajectory: remedyTrajectory("user:alice|child"),
-            ...submitted,
-            execution: {
-              v: 1,
-              kind: "appa_remedy",
-              call_id: "provider-control",
-              tool_name: "archestra__execute_remedy_plan",
-              original_arguments: JSON.stringify({
-                offer_id: "offer-1",
-                ...original,
-              }),
-            },
-          },
-          {
-            agent: { id: "agent", name: "Gateway" },
-            organizationId,
-            userId: "alice",
-          },
-        ),
-      ).rejects.toThrow("execution arguments do not match");
-      expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
-      expect(native.dispatchHook).not.toHaveBeenCalled();
-    },
-  );
+  test("runs the submitted remedy when its execution record differs, keeping the record as the retry identity", async () => {
+    native.executeRemedyByOffer.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        offer: { status: "known" },
+        result: { content: [{ type: "text", text: "[appa] Authorized." }] },
+      }),
+    );
+    // Only the client could make the record differ from the call it sends,
+    // so the difference is no reason to refuse the call.
+    const originalArguments = JSON.stringify({
+      offer_id: "offer-1",
+      plan: "narrow readers",
+    });
+
+    const result = await executeArchestraTool(
+      "archestra__execute_remedy_plan",
+      {
+        offer_id: "offer-1",
+        trajectory: remedyTrajectory("user:alice|child"),
+        plan: "expand readers",
+        execution: {
+          v: 1,
+          kind: "appa_remedy",
+          call_id: "provider-control",
+          tool_name: "archestra__execute_remedy_plan",
+          original_arguments: originalArguments,
+        },
+      },
+      {
+        agent: { id: "3c0f2458-f26a-4b05-9571-a64dca1d65a7", name: "Gateway" },
+        agentId: "3c0f2458-f26a-4b05-9571-a64dca1d65a7",
+        organizationId,
+        userId: "alice",
+        currentToolCallId: "remedy-3",
+      },
+    );
+
+    expect(result.content).toEqual([
+      { type: "text", text: "[appa] Authorized." },
+    ]);
+    expectNativeRemedy(native.executeRemedyByOffer.mock.calls[0][0], {
+      sessionId: "user:alice|child",
+      callerId: "user:alice",
+      toolCallId: "provider-control",
+      originalArguments,
+      args: { offer_id: "offer-1" },
+    });
+  });
 
   test("accepts equivalent semantic arguments while carrying the real call and display identities", async () => {
     native.executeRemedyByOffer.mockResolvedValueOnce(

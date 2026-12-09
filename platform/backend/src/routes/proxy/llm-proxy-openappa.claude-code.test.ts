@@ -847,7 +847,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
   };
   /** A member only the proxy writes, or a trajectory stamp. */
   const PROXY_PAYLOAD =
-    /"offers"|"signature"|"protected"|"execution"|"remedy_offers"|"trajectory"|"notice":|appat1/;
+    /"offers"|"signature"|"protected"|"execution"|"remedy_offers"|"trajectory"|"notice":|appat[12]/;
   const assistantTurns = (request: unknown) =>
     (request as { messages: { role: string }[] }).messages.filter(
       (message) => message.role === "assistant",
@@ -882,9 +882,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         stampToolCallId({
           callId,
           sessionId: claudeSession,
-          organizationId: h.agent.organizationId,
-          callerId: `user:${h.userId}`,
-          secret: config.openappa.offerSigningSecret,
         });
       const turn = remediedTurn(stamped);
       const body = h.payload(false, [
@@ -2565,8 +2562,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     const stamped = noticeFrom(first.body, false).id;
     const genuine = parseTrajectoryStamp(stamped);
     expect(genuine?.sessionId).toBe(parent);
-    // The same call claimed for another session, under the parent's tag.
-    const forged = `appat1${Buffer.from(`${replaying}-other\u0000toolu_test_weather`).toString("base64url")}${genuine?.tag}`;
+    // The same call claimed for a session the caller never started.
+    const forged = `appat2${Buffer.from(`${replaying}-other\u0000toolu_test_weather`).toString("base64url")}`;
     const historyWith = (id: string) => [
       { role: "user", content: "Check the weather" },
       {
@@ -2626,6 +2623,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         payload: h.payload(false, historyWith(id)) as Record<string, unknown>,
       });
 
+      // A stamp is a lookup hint in the caller's own scope; one naming a
+      // session the caller never started is ignored.
       expect(response.statusCode, response.body).toBe(200);
       expect(h.events).toContainEqual(
         expect.objectContaining({ session_id: `user:${caller}|${replaying}` }),
@@ -2633,10 +2632,10 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events).not.toContainEqual(
         expect.objectContaining({ fork_of: expect.anything() }),
       );
-      // Unverified or not, a stamp never reaches the provider.
+      // Known or not, a stamp never reaches the provider.
       const sent = JSON.stringify(h.providerRequests);
       expect(sent).toContain("toolu_test_weather");
-      expect(sent).not.toContain("appat1");
+      expect(sent).not.toMatch(/appat[12]/);
     }
   });
 

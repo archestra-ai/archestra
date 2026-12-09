@@ -370,9 +370,6 @@ describe("spawn-return-contract", () => {
     const stampedAnthropicId = stampToolCallId({
       sessionId: "550e8400-e29b-41d4-a716-446655440000",
       callId: "toolu_spawn_1",
-      organizationId: "org-1",
-      callerId: "user:1",
-      secret: "test-secret-32-characters-minimum",
     });
     const anthropicBody = {
       messages: [

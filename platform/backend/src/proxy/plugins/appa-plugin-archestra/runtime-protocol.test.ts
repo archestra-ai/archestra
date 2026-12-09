@@ -112,7 +112,6 @@ describe("protected runtime protocol", () => {
         organizationId: org.id,
         callerId: "user:owner",
         action: "get_agent_run",
-        arguments: signed,
         secret,
       }),
     ).toMatchObject({
@@ -224,7 +223,6 @@ describe("protected runtime protocol", () => {
       expect(
         verifyRuntimeToolProof({
           proof: target.runtime_proof,
-          arguments: target,
           organizationId: org.id,
           callerId: "user:owner",
           action: "start_agent_run",
@@ -242,16 +240,6 @@ describe("protected runtime protocol", () => {
         toolCallId: "spawn-one",
         spawn: true,
       });
-      expect(
-        verifyRuntimeToolProof({
-          proof: target.runtime_proof,
-          arguments: { ...target, prompt: "Changed report" },
-          organizationId: org.id,
-          callerId: "user:owner",
-          action: "start_agent_run",
-          secret,
-        }),
-      ).toBeNull();
     });
   }
 
@@ -362,7 +350,6 @@ describe("protected runtime protocol", () => {
         expect(
           verifyRuntimeToolProof({
             proof: signed.runtime_proof,
-            arguments: signed,
             organizationId: org.id,
             callerId: "user:owner",
             action: tool,
@@ -433,7 +420,6 @@ describe("protected runtime protocol", () => {
       expect(
         verifyRuntimeToolProof({
           proof,
-          arguments: signed,
           organizationId: org.id,
           callerId: "user:owner",
           action: tool,
@@ -790,7 +776,6 @@ describe("protected runtime protocol", () => {
     expect(
       verifyRuntimeToolProof({
         proof: envSigned.runtime_proof,
-        arguments: envSigned,
         organizationId: org.id,
         callerId: "user:owner",
         action: "start_agent_run",

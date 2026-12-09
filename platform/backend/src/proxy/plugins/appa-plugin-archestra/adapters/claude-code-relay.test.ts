@@ -383,7 +383,7 @@ describe("claudeCodeRelayArrivals", () => {
     expect(forwarded).toContain(WITHHELD);
   });
 
-  test("a withheld body's diagnostic searches a bounded number of records", () => {
+  test("a withheld body's diagnostic names the step it failed and the records it was read against", () => {
     const unmatched = (records: string[]) => {
       const [arrival] = claudeCodeRelayArrivals({
         messages: [
@@ -396,22 +396,9 @@ describe("claudeCodeRelayArrivals", () => {
       return arrival.admit(records).unmatched;
     };
 
-    expect(unmatched(["all clear"])).toEqual({
-      step: "exact",
-      recordCount: 1,
-      candidateCount: 2,
-      recordLengths: [9],
-      closestRecordLength: 9,
-      firstDiffByteOffset: 9,
-    });
+    expect(unmatched(["all clear"])).toEqual({ step: "exact", recordCount: 1 });
     const many = Array.from({ length: 17 }, (_, i) => `record ${i}`);
-    expect(unmatched(many)).toEqual({
-      step: "exact",
-      recordCount: 17,
-      candidateCount: 34,
-      recordLengths: many.slice(0, 16).map((record) => record.length),
-      budgetExhausted: true,
-    });
+    expect(unmatched(many)).toEqual({ step: "exact", recordCount: 17 });
   });
 
   test("withholds a message no record covers, even one the model has replied to", () => {

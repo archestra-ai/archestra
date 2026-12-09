@@ -5246,13 +5246,15 @@ describe("asking through the client's own question tool", () => {
           expect(repeated.arguments).toContain("Canonical HITL review.");
           expect(repeated.arguments).not.toContain("Can I go ahead?");
         } else {
-          // A client without forms has no second way to ask: no approval.
+          // A client without forms has no second way to ask now: nothing is
+          // sealed, and the next remedy call stages the review again.
           await expect(
-            consumeHitlRuling({ session: trusted.session, offerId }),
-          ).resolves.toBe("none");
-          expect(continuation).toContain(
-            "did not approve the pending OpenAPPA review",
-          );
+            peekHitlRuling({ session: trusted.session, offerId }),
+          ).resolves.toBeUndefined();
+          await expect(
+            getHitlReview({ session: trusted.session, offerId }),
+          ).resolves.toMatchObject({ offerId });
+          expect(continuation).toContain(offerId);
         }
       } finally {
         evaluateToolCalls.mockRestore();
@@ -6199,7 +6201,7 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test("an unreadable inspectable answer closes the review without a ruling", async () => {
+  test("an unreadable inspectable answer records no ruling and leaves the review to be asked again", async () => {
     const offerId = "offer-inspectable-unreadable";
     const { plugin, context, trusted, askCard } = inspectableClaudeReview({
       sessionId: "user:user|claude-inspectable-unreadable",
@@ -6224,14 +6226,15 @@ describe("asking through the client's own question tool", () => {
           },
         ],
       });
-      // Fail closed: no ruling, no giant form re-ask, no continuation text.
+      // No ruling, no giant form re-ask, no continuation text, and no seal:
+      // the review stays open for the next remedy call to stage again.
       expect(outcome?.toolResultUpdates[issued.answerId]).toBeUndefined();
       await expect(
-        consumeHitlRuling({ session: trusted.session, offerId }),
-      ).resolves.toBe("none");
+        peekHitlRuling({ session: trusted.session, offerId }),
+      ).resolves.toBeUndefined();
       await expect(
         getHitlReview({ session: trusted.session, offerId }),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ tool: expect.any(String) });
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);

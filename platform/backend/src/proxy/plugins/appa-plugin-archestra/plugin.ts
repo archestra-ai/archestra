@@ -706,8 +706,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     binding.nativeHitlRulings = nativeAnswers.rulings;
     // An unread answer leaves its review pending. Its own guidance asks again.
     binding.unreadNativeAnswerOfferIds = nativeAnswers.unreadOfferIds;
-    // An answer whose review expired is no ruling. Its own guidance has the
-    // review staged again.
+    // An answer whose review expired, or that could not be read, is no
+    // ruling. Its own guidance has the review staged again.
     binding.expiredNativeQuestionOfferIds = nativeAnswers.expiredOfferIds;
     // An inspect answer asks for the same card again. The instruction rides
     // the answer's own result text, so the request's earlier messages stay
@@ -7530,6 +7530,14 @@ async function recordNativeHitlRulings(params: {
               reason: "stale_card",
             });
           break;
+        case "unreadable":
+          expiredOfferIds.push(...claim.offerIds);
+          await noteAnswerNotRecorded({
+            binding: params.binding,
+            offerIds: claim.offerIds,
+            reason: "answer_unreadable",
+          });
+          break;
       }
       continue;
     }
@@ -7615,12 +7623,17 @@ async function recordNativeHitlRulings(params: {
         }
         continue;
       }
+      // As with an expired review, nothing is sealed: the next remedy call
+      // stages the review again and the user is asked again.
+      expiredOfferIds.push(...claim.offerIds);
+      await noteAnswerNotRecorded({
+        binding: params.binding,
+        offerIds: claim.offerIds,
+        reason: "answer_unreadable",
+      });
+      continue;
     }
-    if (
-      isNativeNoAnswer(reading) ||
-      reading === "unrecognized" ||
-      reading === "none"
-    ) {
+    if (isNativeNoAnswer(reading) || reading === "none") {
       for (const offerId of claim.offerIds) {
         const review = await getHitlReview({
           session: params.binding.session,
@@ -7709,13 +7722,15 @@ type HitlReviewContinuation = {
 
 type InspectableHitlAnswerOutcome =
   | { kind: "ruling"; ruling: RecordedNativeHitlRuling }
-  | { kind: "continued"; continuation: HitlReviewContinuation };
+  | { kind: "continued"; continuation: HitlReviewContinuation }
+  /** Read as no answer: the review stays open and is staged again. */
+  | { kind: "unreadable" };
 
 /**
  * Reads the answer to a card that offered Inspect. Allow and Deny record the
  * ruling; Inspect asks for the complete review as conversation text. A known
- * no-answer seals the review; an unreadable answer fails closed without the
- * form. A stale answer — a card superseded before its inspection text was
+ * no-answer seals the review; an unreadable answer records nothing and the
+ * review is staged again. A stale answer — a card superseded before its inspection text was
  * delivered, a forged marker — changes nothing.
  */
 async function recordInspectableHitlAnswer(params: {
@@ -7825,15 +7840,13 @@ async function recordInspectableHitlAnswer(params: {
     // A label this card never offered is no answer at all.
     return { kind: "ruling", ruling: await sealInspectableClosure(params) };
   }
-  // An answer the adapter cannot read closes the review without a ruling:
-  // the gateway form would show the whole question again, and a form
-  // approval must not skip the inspection the reviewer requested.
+  // An answer the adapter cannot read is no ruling. It is not taken to the
+  // gateway form either: a form approval must not skip the inspection the
+  // reviewer requested.
+  if (reading === "unrecognized") return { kind: "unreadable" };
   return {
     kind: "ruling",
-    ruling: await sealInspectableClosure({
-      ...params,
-      ...(reading === "unrecognized" ? {} : { closure: reading }),
-    }),
+    ruling: await sealInspectableClosure({ ...params, closure: reading }),
   };
 }
 
@@ -8525,7 +8538,7 @@ function unreadNativeAnswerGuidance(offerIds: readonly string[]): string {
 
 function expiredNativeQuestionGuidance(offerIds: readonly string[]): string {
   return [
-    "The last approval question was answered after its OpenAPPA review expired, so the platform recorded no ruling and the call stays blocked.",
+    "The platform could not record the answer to the last approval question, so there is no ruling and the call stays blocked.",
     "Call execute_remedy_plan again with the plan shown earlier in the conversation; the platform then asks the user again.",
     "Retry the blocked call only after execute_remedy_plan reports that the plan is authorized.",
     `Offer IDs: ${JSON.stringify(offerIds)}.`,

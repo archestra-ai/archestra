@@ -1236,7 +1236,7 @@ function CollapsibleSidebarGroup({
   children,
 }: {
   label: string;
-  /** Sits next to the label without sharing its click target. */
+  /** Sits at the label's right end, in the rows' indicator column. */
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -1248,7 +1248,7 @@ function CollapsibleSidebarGroup({
             <Button
               variant="ghost"
               size="sm"
-              className="group/section min-w-0 justify-start gap-1 px-2 text-xs font-medium text-sidebar-foreground/70 hover:bg-transparent dark:hover:bg-transparent"
+              className="group/section min-w-0 flex-1 justify-start gap-1 px-2 text-xs font-medium text-sidebar-foreground/70 hover:bg-transparent dark:hover:bg-transparent"
             >
               <span>{label}</span>
               <ChevronDown
@@ -1276,7 +1276,7 @@ function SearchLabelAction() {
     <UnstyledButton
       type="button"
       aria-label="Search"
-      className="group/search flex h-5 min-w-4 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/70 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+      className="group/search mr-1 flex h-5 min-w-4 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/70 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
       onClick={() => {
         if (isMobile) setOpenMobile(false);
         window.dispatchEvent(new CustomEvent("open-conversation-search"));

@@ -104,6 +104,7 @@ const native = vi.hoisted(() => ({
   executeRemedyByOffer: vi.fn(),
   loadChildReturns: vi.fn(),
   loadOfferReview: vi.fn(),
+  readRemedyOutcome: vi.fn(),
   sendPeerMessage: vi.fn(),
   admitPeerMessage: vi.fn(),
   listPeerMessages: vi.fn(),
@@ -170,6 +171,8 @@ beforeEach(async ({ makeOrganization }) => {
   native.listPeerMessages.mockReset();
   native.readPeerMessage.mockReset();
   native.executeRemedyByOffer.mockReset();
+  native.readRemedyOutcome.mockReset();
+  native.readRemedyOutcome.mockResolvedValue({ state: "absent" });
   native.executeRemedyByOffer.mockResolvedValue(
     JSON.stringify({
       decision: "mcp_result",
@@ -1899,34 +1902,6 @@ describe("APPA feature boundary", () => {
       );
       expect(shown).toBe(`${"a".repeat(3999)}…${ASK}`);
     });
-
-    test("keeps the runtime's answer for a remedy the gateway ran", async () => {
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        return JSON.stringify(
-          event.event === "tool_result"
-            ? {
-                decision: "mcp_result",
-                result: {
-                  content: [{ type: "text", text: "[appa] Authorized." }],
-                },
-                approved_output: "[appa] Authorized.",
-                output_source: "runtime",
-              }
-            : { decision: "ack" },
-        );
-      });
-
-      const result = await process({
-        name: CONTROL,
-        content: "[appa] Authorized.",
-        isError: false,
-      });
-
-      expect(result.toolResultUpdates.remedy?.content).toBe(
-        "[appa] Authorized.",
-      );
-    });
   });
 
   test("does not exempt an unrelated MCP question from tool-call evaluation", async () => {
@@ -3478,6 +3453,61 @@ describe("APPA feature boundary", () => {
     );
     expect(result.toolResultUpdates.pending.outputSource).toBe("runtime");
     expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
+  });
+  test.each([
+    {
+      recorded: { state: "pending" },
+      expected: { outputSource: "runtime", code: "remedy_outcome_pending" },
+    },
+    {
+      recorded: {
+        state: "complete",
+        decision: JSON.stringify({
+          decision: "mcp_result",
+          approved_output: "[appa] Authorized.",
+          output_source: "runtime",
+          result: {
+            isError: false,
+            content: [{ type: "text", text: "[appa] Authorized." }],
+          },
+        }),
+      },
+      expected: { content: "[appa] Authorized.", outputSource: "runtime" },
+    },
+  ])("answers a remedy result from the gateway's $recorded.state record, never from the runtime's result admission", async ({
+    recorded,
+    expected,
+  }) => {
+    native.dispatchHook.mockResolvedValue(JSON.stringify({ decision: "ack" }));
+    native.readRemedyOutcome.mockResolvedValue(recorded);
+    const result = await processProxyResults({
+      session,
+      canonicalize: (name) => name,
+      isControlResult: () => true,
+      results: [
+        {
+          id: "remedy",
+          name: "archestra__execute_remedy_plan",
+          content: "The user rejected this tool call.",
+          isError: true,
+        },
+      ],
+    });
+    expect(result.toolResultUpdates.remedy).toEqual(
+      expected.content === undefined
+        ? { ...expected, content: expect.any(String) }
+        : expected,
+    );
+    expect(native.readRemedyOutcome).toHaveBeenCalledWith(
+      organizationId,
+      session.session_id,
+      "remedy",
+      undefined,
+    );
+    const events = native.dispatchHook.mock.calls.map(
+      ([raw]) => JSON.parse(raw as string).event,
+    );
+    expect(events).not.toContain("tool_result");
   });
   test("retains an unexecuted call denial without classifying it as withheld output", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {

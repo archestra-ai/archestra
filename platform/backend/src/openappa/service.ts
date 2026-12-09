@@ -1043,7 +1043,14 @@ async function approveToolResult(params: {
     policy: params.policy,
     principal: params.principal,
   });
-  const content = extractApprovedOutput(decision, params.output);
+  return processedResult(decision, params.output);
+}
+
+function processedResult(
+  decision: NativeDecision,
+  output: string,
+): ProcessedToolResult {
+  const content = extractApprovedOutput(decision, output);
   const outputSource =
     ("output_source" in decision ? decision.output_source : undefined) ??
     ("reason" in decision && decision.reason ? "runtime" : "tool");
@@ -1156,6 +1163,73 @@ function truncated(text: string, limit: number): string {
 export const UNRELEASED_CALL_CODE = "unreleased_call";
 const MAX_UNEXECUTED_RESULT_CHARS = 4000;
 
+/**
+ * The answer to this session's own remedy call. The gateway's dispatch of the
+ * remedy is the one writer of its records, and may still run or finish after
+ * this result arrives, so the remedy's operation receipt answers it, and
+ * nothing is claimed. A placeholder and a background run's early result read
+ * the same record. With no dispatch on record, the model reads what the
+ * client returned, such as a decline.
+ */
+async function controlResult(params: {
+  session: OpenAppaSession;
+  result: CommonToolResult;
+}): Promise<ProcessedToolResult> {
+  const recorded = await readRemedyOutcome(params.session, params.result.id);
+  switch (recorded.state) {
+    case "complete":
+      return processedResult(recorded.decision, "");
+    case "pending":
+      return REMEDY_OUTCOME_PENDING;
+    case "absent":
+      return unexecutedControlResult(params.result.content);
+  }
+}
+
+const REMEDY_OUTCOME_PENDING: ProcessedToolResult = {
+  content:
+    "[appa] This remedy's outcome is pending; its result arrives separately.",
+  outputSource: "runtime",
+  code: "remedy_outcome_pending",
+};
+
+const RecordedRemedySchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("absent") }),
+  z.object({ state: z.literal("pending") }),
+  z.object({
+    state: z.literal("complete"),
+    decision: z
+      .string()
+      .transform((raw) => NativeDecisionSchema.parse(JSON.parse(raw))),
+  }),
+]);
+
+async function readRemedyOutcome(
+  session: OpenAppaSession,
+  toolCallId: string,
+): Promise<z.infer<typeof RecordedRemedySchema>> {
+  try {
+    const module = await binding();
+    return RecordedRemedySchema.parse(
+      await withNativeStorageRetry(() =>
+        withOpenappaContentEncryption(
+          session.organization_id,
+          session.session_id,
+          (encryption) =>
+            module.readRemedyOutcome(
+              session.organization_id,
+              session.session_id,
+              toolCallId,
+              encryption,
+            ),
+        ),
+      ),
+    );
+  } catch (error) {
+    throw openappaFailure(error);
+  }
+}
+
 function isOutputDecision(
   decision: NativeDecision,
 ): decision is NativeOutputDecision {
@@ -1184,9 +1258,9 @@ export async function processProxyResults(params: {
   isUserQuestion?: (result: CommonToolResult) => boolean;
   controlToolName?: string;
   /**
-   * Whether a result answers this request's own remedy call, and is not a
-   * pending review. When the runtime has no record of such a result, its
-   * remedy never ran, and the model reads what the client returned.
+   * Whether a result answers this session's own remedy call, and is not a
+   * pending review. Its answer is the outcome the gateway recorded for that
+   * remedy; with none recorded, the model reads what the client returned.
    */
   isControlResult?: (result: CommonToolResult) => boolean;
   /** Canonical status for this session's server-staged, still-pending review. */
@@ -1272,6 +1346,13 @@ export async function processProxyResults(params: {
         continue;
       // The runtime released no question call, so it would withhold the answer.
       if (params.isUserQuestion?.(result) === true) continue;
+      if (params.isControlResult?.(result) === true) {
+        updates[result.id] = await controlResult({
+          session: params.session,
+          result,
+        });
+        continue;
+      }
       const spawn = params.classifySpawnResult?.(result);
       if (spawn === "pending") continue;
       const error =
@@ -1297,10 +1378,7 @@ export async function processProxyResults(params: {
           : undefined;
       updates[result.id] = pendingReview
         ? { content: pendingReview, outputSource: "runtime" }
-        : approved.code === UNRELEASED_CALL_CODE &&
-            params.isControlResult?.(result) === true
-          ? unexecutedControlResult(result.content)
-          : approved;
+        : approved;
     } catch (error) {
       // Preserve every sibling decision, including hard refusals and retained
       // native results. The proxy decides whether this entire batch can waive.

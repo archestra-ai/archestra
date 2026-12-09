@@ -9519,6 +9519,42 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
+  test("knows a remedy result in a request that declares no tools by the control call its history restored", async () => {
+    const plugin = new AppaPluginArchestra([]);
+    const context = requestContext({ sessionId: "tool-free-control" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: undefined,
+      historicalControlToolName: "archestra__execute_remedy_plan",
+      customTools: new Set(),
+    };
+    const processProxyResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} } as never);
+    const remedy = {
+      id: "remedy",
+      name: "archestra__execute_remedy_plan",
+      content: "Command running in background.",
+      isError: false,
+    };
+    try {
+      await plugin.onSessionInit(context);
+      await plugin.onToolResults({
+        ...context,
+        toolResults: [remedy],
+      } as never);
+      const isControlResult =
+        processProxyResults.mock.calls[0]?.[0].isControlResult;
+
+      expect(isControlResult?.(remedy)).toBe(true);
+      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
+    } finally {
+      processProxyResults.mockRestore();
+    }
+  });
+
   test("refuses illegal Codex spawn fields before offering a return contract", async () => {
     const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
     const context = requestContext({ sessionId: "codex-spawn-schema" });

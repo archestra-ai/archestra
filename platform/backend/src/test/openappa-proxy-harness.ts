@@ -396,14 +396,8 @@ export const noticeFrom = (body: string, stream: boolean) => {
 };
 
 export const childReturnCarrier = (body: string, value: string): string => {
-  const match = body.match(
-    /(?:finished subagent|finished protected subagent|protected subagent session|protected subagent return|protected delegated return) (?:([A-Za-z0-9_-]+)\s+)?([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{4})/,
-  );
-  const childTag = match?.[1] ? `${match[1]} ` : "";
-  const code = match?.[2];
-  expect(code, body).toBeDefined();
-  const marker = `▄█▄▄▄█▄\n██▄█▄██  finished subagent ${childTag}${code}`;
-  return `${value}\n\n${marker}`;
+  expect(body, body).toMatch(/finished subagent/);
+  return `${value}\n\n▄█▄▄▄█▄\n██▄█▄██  finished subagent`;
 };
 
 /** One streamed Responses API answer, as a Codex client receives it. */

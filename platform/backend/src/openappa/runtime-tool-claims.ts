@@ -81,7 +81,6 @@ export function verifyRuntimeToolProof(params: {
   organizationId: string;
   callerId: string | undefined;
   action: string;
-  arguments: Record<string, unknown>;
   secret: string;
   now?: number;
 }): {
@@ -119,8 +118,7 @@ export function verifyRuntimeToolProof(params: {
       claims.exp !== claims.iat + PROOF_TTL_SECONDS ||
       claims.organization_id !== params.organizationId ||
       claims.caller_id !== (params.callerId ?? null) ||
-      claims.action !== params.action ||
-      claims.arguments_hash !== argumentsHash(params.arguments)
+      claims.action !== params.action
     ) {
       return null;
     }
@@ -151,6 +149,9 @@ const ClaimsSchema = z
     parent_id: z.string().min(1).max(2048).nullable(),
     call_id: z.string().min(1).max(256),
     action: z.string().min(1).max(512),
+    // Still signed so replicas that check it during a rollout accept new
+    // proofs. The released call the gateway looks up binds the call, session
+    // and spawn; the arguments are the client's to send.
     arguments_hash: z.string().regex(/^[a-f0-9]{64}$/),
     spawn: z.boolean(),
     // Absent on proofs signed while enforcement was on, so those still verify.

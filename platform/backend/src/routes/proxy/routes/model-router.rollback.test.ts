@@ -959,7 +959,6 @@ describe("model router proxy routes", () => {
         callerId: "user:test",
         parentId: "ses_parent",
         spawnerNativeId: "ses_parent",
-        prompt,
         spawnCallId: "toolu_spawn",
       });
       const response = await app.inject({

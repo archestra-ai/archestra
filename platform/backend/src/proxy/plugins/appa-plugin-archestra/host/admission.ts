@@ -21,7 +21,6 @@ import {
   APPA_SUBAGENT_BINDING_HEADER,
   verifySubagentBinding,
 } from "@/openappa/subagent-binding";
-import { stampedSessions } from "@/openappa/trajectory-stamp";
 import {
   isUnenforcedSession,
   unenforcedSessionReason,
@@ -506,7 +505,7 @@ export async function admitOpenappaRequest(params: {
           codes: ingress.strippedReceiptCodes,
         })
       : [];
-    // History carrying verified stamps or session receipts identifies
+    // History carrying stamps or verified session receipts identifies
     // parent context. A new session opens as a fork of its deepest ancestor.
     const traceable =
       callerId &&
@@ -520,15 +519,6 @@ export async function admitOpenappaRequest(params: {
         body,
         sessionId: identity.sessionId,
       });
-    const stamped =
-      traceable && callerId
-        ? stampedSessions({
-            stamps: ingress.trajectoryStamps,
-            organizationId: agent.organizationId,
-            callerId,
-            secret: config.openappa.offerSigningSecret,
-          })
-        : [];
     fillAppaSessionHeaders(headers, identity);
     let session = sessionFromHeaders({
       headers,
@@ -605,7 +595,14 @@ export async function admitOpenappaRequest(params: {
     // Resolve the signed child binding first: ordinary fork tracing applies
     // only to requests that did not bind to a child trajectory.
     const traced =
-      traceable && !trajectory.child ? [...stamped, ...receiptSessions] : [];
+      traceable && callerId && !trajectory.child
+        ? await tracedSessions({
+            organizationId: agent.organizationId,
+            callerId,
+            stamped: ingress.trajectoryStamps.map((stamp) => stamp.sessionId),
+            receiptSessions,
+          })
+        : [];
     const forkOf =
       traced.length > 0 && callerId && identity.sessionId
         ? await forkedSession({
@@ -970,4 +967,33 @@ async function recordedReviewedSession(
     session_id: member.sessionId,
     ...(member.parentId ? { parent_id: member.parentId } : {}),
   };
+}
+
+/**
+ * The sessions a history traces back to. A stamp is only a lookup hint read
+ * under this caller's scope, so one naming no session this caller started is
+ * ignored. Receipts name sessions the caller already owns.
+ */
+async function tracedSessions(params: {
+  organizationId: string;
+  callerId: string;
+  stamped: readonly string[];
+  receiptSessions: readonly string[];
+}): Promise<string[]> {
+  const stamped = [...new Set(params.stamped)];
+  const started = await OpenAppaSessionModel.startedSessionIds({
+    organizationId: params.organizationId,
+    sessionIds: stamped.map((session) =>
+      scopedSessionId(params.callerId, session),
+    ),
+  });
+  const known = stamped.filter((session) =>
+    started.has(scopedSessionId(params.callerId, session)),
+  );
+  if (known.length < stamped.length)
+    logger.info(
+      { ignored: stamped.length - known.length },
+      "OpenAPPA ignored trajectory stamps that name no session this caller started",
+    );
+  return [...new Set([...known, ...params.receiptSessions])];
 }

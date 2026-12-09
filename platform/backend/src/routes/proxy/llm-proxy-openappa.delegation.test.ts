@@ -1966,7 +1966,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             toolCallId: withoutTrajectoryStamp(call.id),
             blockCount: 1,
             blockTypes: ["text"],
-            firstLine: "API Error: 401 CHILD FAILED",
             ...(isError ? { clientError: "API Error: 401 CHILD FAILED" } : {}),
           },
         ]);

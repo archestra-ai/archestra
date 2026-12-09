@@ -6669,9 +6669,9 @@ function outputTexts(value: unknown, depth = 0): string[] {
 }
 
 /**
- * A spawn result reported to the runtime as a failed spawn, by its shape. The
- * text is the client's, so only its first line, and for an error a bounded
- * prefix, reach the log.
+ * A spawn result reported to the runtime as a failed spawn, by its shape. Its
+ * block types and status are logged only as known values, so no result text
+ * reaches the log apart from a client error's bounded prefix.
  */
 function logFailedSpawn(
   session: OpenAppaSession,
@@ -6690,18 +6690,45 @@ function logFailedSpawn(
       toolName: result.name,
       toolCallId: result.id,
       blockCount: blocks.length,
-      blockTypes: blocks.map((block) => {
-        const type = asRecord(block)?.type;
-        return typeof type === "string" ? type : typeof block;
-      }),
+      blockTypes: blocks.map((block) =>
+        knownOrOther(
+          KNOWN_BLOCK_TYPES,
+          typeof block === "string" ? "string" : asRecord(block)?.type,
+        ),
+      ),
       ...(status === undefined
         ? {}
-        : { status: JSON.stringify(status).slice(0, 80) }),
-      firstLine: text.split("\n", 1)[0].slice(0, 80),
+        : { status: knownOrOther(KNOWN_SPAWN_STATUSES, status) }),
       ...(result.isError ? { clientError: text.slice(0, 500) } : {}),
     },
     "OpenAPPA reported a spawn result as a failed spawn",
   );
+}
+
+const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([
+  "string",
+  "text",
+  "image",
+  "document",
+  "resource",
+  "resource_link",
+  "search_result",
+  "tool_reference",
+]);
+
+const KNOWN_SPAWN_STATUSES: ReadonlySet<string> = new Set([
+  "async_launched",
+  "remote_launched",
+  "teammate_spawned",
+  "completed",
+  "running",
+  "failed",
+  "cancelled",
+  "error",
+]);
+
+function knownOrOther(known: ReadonlySet<string>, value: unknown): string {
+  return typeof value === "string" && known.has(value) ? value : "other";
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | undefined {

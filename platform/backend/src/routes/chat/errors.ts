@@ -39,6 +39,7 @@ import { getActiveSessionId } from "@/observability/request-context";
 import { captureRawProviderErrorInSentry } from "@/observability/sentry";
 import { MICROSOFT_365_COPILOT_TOOLS_UNSUPPORTED_MESSAGE } from "@/routes/proxy/adapters/microsoft-365-copilot-graph-translator";
 import { ActiveChatRunShutdownError } from "@/services/active-chat-run";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import {
   GithubCopilot,
   SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
@@ -1736,16 +1737,21 @@ export function mapProviderError(
     };
   }
 
-  // Our own graceful shutdown stopped the run. The AI SDK reports it as
-  // "Failed to process successful response", with the shutdown abort as the
-  // cause. Answer the way the stream itself does (see ui-stream-response.ts):
-  // a retryable network error, so the client re-sends the turn to a replica
-  // that is not shutting down. Not a provider failure, so nothing is reported.
+  // Our own graceful shutdown stopped the run: a chat reply, or a queued task
+  // such as a scheduled run, which the queue hands back to run again. The AI
+  // SDK reports it as "Failed to process successful response", with the
+  // shutdown abort as the cause. Answer the way the stream itself does (see
+  // ui-stream-response.ts): a retryable network error, so the client re-sends
+  // the turn to a replica that is not shutting down. Not a provider failure,
+  // so nothing is reported.
   const shutdown = findShutdownAbort(error);
   if (shutdown) {
     return {
       code: ChatErrorCode.NetworkError,
-      message: shutdown.message,
+      message:
+        shutdown instanceof ActiveChatRunShutdownError
+          ? shutdown.message
+          : ChatErrorMessages[ChatErrorCode.NetworkError],
       isRetryable: true,
     };
   }
@@ -2241,11 +2247,15 @@ function isProviderInternalFailureMessage(message: string): boolean {
 /** The shutdown abort in an error's cause chain, if the run was stopped by one. */
 function findShutdownAbort(
   error: unknown,
-): ActiveChatRunShutdownError | undefined {
+): ActiveChatRunShutdownError | TaskInterruptedByShutdownError | undefined {
   let current = error;
   // A few levels cover the SDK's wrapping; the bound guards a cyclic chain.
   for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
-    if (current instanceof ActiveChatRunShutdownError) return current;
+    if (
+      current instanceof ActiveChatRunShutdownError ||
+      current instanceof TaskInterruptedByShutdownError
+    )
+      return current;
     current = current.cause;
   }
   return undefined;

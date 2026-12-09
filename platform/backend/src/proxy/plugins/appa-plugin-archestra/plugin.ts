@@ -2807,7 +2807,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     binding: AppaPluginBinding,
     context: LlmProxyToolCallsContext,
     session: OpenAppaSession,
-  ): ((prompt: string, callId: string) => string | undefined) | undefined {
+  ): ((callId: string) => string | undefined) | undefined {
     const spawnerNativeId = binding.spawnerNativeId;
     if (
       !binding.request.delegation ||
@@ -2825,13 +2825,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // The spawner's current trajectory, as the client knows it: the caller
     // scope never reaches a client transcript.
     const parentId = withoutCallerScope(session, session.session_id);
-    return (prompt, callId) =>
+    return (callId) =>
       mintDelegationMarker({
         organizationId: session.organization_id,
         callerId: session.caller_id,
         parentId,
         spawnerNativeId,
-        prompt,
         spawnCallId: callId,
         ...(binding.runtimeSessionId
           ? { runtimeSessionId: binding.runtimeSessionId }
@@ -3434,7 +3433,7 @@ async function correlatedClaudeTeammateId(
           organizationId: session.organization_id,
           callerId: session.caller_id,
           spawnerNativeId: parentNativeId,
-        })?.promptDigest,
+        }),
     );
   const spawnCallId = marker ? marker.spawnCallId : receipt?.spawnCallId;
   if (!spawnCallId) return undefined;
@@ -6259,7 +6258,7 @@ function withAddedArguments(
 function withDelegationMarker(params: {
   call: ToolCall;
   adapter: AppaClientAdapter;
-  mint: (prompt: string, callId: string) => string | undefined;
+  mint: (callId: string) => string | undefined;
 }): { call: ToolCall; annotation: LlmProxyToolCallAnnotation } | undefined {
   const { call } = params;
   const prompt = markablePrompt(params.adapter, call);
@@ -6268,14 +6267,14 @@ function withDelegationMarker(params: {
   let next: unknown;
   switch (prompt.kind) {
     case "text": {
-      const marker = params.mint(prompt.value, call.id);
+      const marker = params.mint(call.id);
       if (!marker) return undefined;
       appended = `\n\n${marker}`;
       next = prompt.value + appended;
       break;
     }
     case "items": {
-      const marker = params.mint("", call.id);
+      const marker = params.mint(call.id);
       if (!marker) return undefined;
       appended = { type: "text", text: marker };
       next = [...prompt.value, appended];
@@ -6337,7 +6336,7 @@ function markablePrompt(
 function spawnNamingOf(params: {
   call: ToolCall;
   adapter: AppaClientAdapter | undefined;
-  mint: ((prompt: string, callId: string) => string | undefined) | undefined;
+  mint: ((callId: string) => string | undefined) | undefined;
   runtimeCall: boolean;
 }): SpawnNaming {
   return params.mint &&

@@ -4549,7 +4549,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           callerId: `user:${h.userId}`,
           parentId: "refusal-root",
           spawnerNativeId: "refusal-root",
-          prompt,
           spawnCallId: "spawn-refusal",
         });
         const send = (messages: unknown[]) => {
@@ -4677,7 +4676,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           callerId: `user:${h.userId}`,
           parentId: `${session}:a1`,
           spawnerNativeId: session,
-          prompt: spawnPrompt,
           spawnCallId: "spawn-g",
         });
         h.events.length = 0;

@@ -4325,7 +4325,6 @@ describe("APPA request preflight", () => {
       callerId: "user:u",
       parentId: "s1:a1",
       spawnerNativeId: "s1",
-      prompt,
     });
     const history = () => [
       { role: "user", content: `${prompt}\n\n${marker}` },

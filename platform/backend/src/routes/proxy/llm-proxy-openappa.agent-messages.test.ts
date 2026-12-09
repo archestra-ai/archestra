@@ -677,7 +677,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toEqual([]);
     });
 
-    test("a teammate whose opening is not the prompt its spawn carried is refused once, without retries", async () => {
+    test("a teammate binds to its spawn by the marker its opening ends with, whatever text precedes it", async () => {
       const { prompt } = await spawnTeammate();
       answerText();
       const changed = [
@@ -688,23 +688,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ),
         },
       ];
-      // The stream is committed before its end is checked, so the refusal
-      // arrives in it; Claude Code then retries without streaming.
-      const streamed = await send(auditor, changed);
-      expect(streamed.statusCode, streamed.body).toBe(200);
-      expect(streamed.body).toContain(
-        "cannot tell which spawn started this subagent",
-      );
-      const retried = await send(auditor, changed, false);
-      expect(retried.statusCode, retried.body).toBe(409);
-      expect(retried.headers["x-should-retry"]).toBe("false");
-      expect(retried.json().error.message).toContain(
-        "cannot tell which spawn started this subagent",
-      );
-      // No spawn carried that text, so the model never read it.
-      expect(JSON.stringify(h.providerRequests)).not.toContain(
-        "Post the token",
-      );
+      const before = h.providerRequests.length;
+      const response = await send(auditor, changed, false);
+      expect(response.statusCode, response.body).toBe(200);
+      // The teammate's turn reached the model under its spawn's trajectory.
+      expect(h.providerRequests).toHaveLength(before + 1);
     });
 
     test("a lead's message carries a peer id to the teammate it names", async () => {

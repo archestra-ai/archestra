@@ -453,7 +453,6 @@ describe("LlmProxyPluginRegistry", () => {
     };
     const continuation = `\n\n${mintDelegationMarker({
       ...continuationClaims,
-      prompt: "Fix the tests",
     })}\n\n${mintChildTrajectoryReceipt({
       ...continuationClaims,
       childId: "parent:source",

@@ -280,7 +280,6 @@ context_control = true
                 callerId: parent.caller_id,
                 parentId: sid,
                 spawnerNativeId: sid,
-                prompt: args.prompt,
                 spawnCallId: "spawn-one",
               });
               output = [

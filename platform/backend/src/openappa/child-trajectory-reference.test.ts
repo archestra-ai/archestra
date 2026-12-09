@@ -89,7 +89,6 @@ test("short child references survive replay and native resume without granting i
     ).rejects.toThrow("could not resolve");
     const continuation = `\n\n${mintDelegationMarker({
       ...binding,
-      prompt: "Continue the task.",
     })}\n\n${short}`;
     const finalize = async (appended: string, callerId = session.caller_id) => {
       const registry = new LlmProxyPluginRegistry();

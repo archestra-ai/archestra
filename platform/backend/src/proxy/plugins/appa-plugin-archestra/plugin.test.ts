@@ -8770,7 +8770,6 @@ describe("rendering runtime text for this client", () => {
         callerId: "user:user",
         parentId: "s1",
         spawnerNativeId: "s1",
-        prompt: "task",
         spawnCallId: "spawn-call",
       });
       if (!marker) throw new Error("expected delegation marker");
@@ -8872,7 +8871,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -8963,7 +8961,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -9044,7 +9041,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -11459,7 +11455,6 @@ describe("AppaPluginArchestra", () => {
         callerId: mode === "foreign marker caller" ? "user:other" : "user:user",
         parentId: parent,
         spawnerNativeId: lead,
-        prompt: "Audit the triggers",
         spawnCallId: "spawn-call",
         ...(mode === "nested teammate"
           ? { runtimeSessionId: scoped("workspace") }
@@ -11985,7 +11980,6 @@ describe("AppaPluginArchestra", () => {
         callerId: "user:user",
         parentId: "s1",
         spawnerNativeId: "s1",
-        prompt: "task",
         spawnCallId: "spawn-call",
       });
       if (!marker) throw new Error("expected delegation marker");
@@ -14654,7 +14648,6 @@ function marked(params: {
     callerId: params.callerId ?? "user:user",
     parentId: params.parentId,
     spawnerNativeId: params.spawner,
-    prompt,
     spawnCallId: params.spawnCallId,
   });
   return `${prompt}\n\n${marker}`;

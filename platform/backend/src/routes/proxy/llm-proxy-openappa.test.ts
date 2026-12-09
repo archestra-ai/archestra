@@ -1705,7 +1705,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: parent,
       spawnerNativeId: parent,
-      prompt,
       spawnCallId: "call_spawn",
     });
     // A native child can replay stamped context even though its bare CLI ID
@@ -1823,7 +1822,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         callerId: `user:${h.userId}`,
         parentId: parent,
         spawnerNativeId: parent,
-        prompt,
         spawnCallId: "call_spawn",
       });
       // A native child can replay stamped context even though its bare CLI ID
@@ -2335,7 +2333,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: COPILOT_KEY,
       spawnerNativeId: COPILOT_KEY,
-      prompt,
       spawnCallId: "call_spawn",
     });
     const send = (opening: string, subagent: boolean) =>
@@ -2459,7 +2456,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: COPILOT_KEY,
       spawnerNativeId: COPILOT_KEY,
-      prompt,
       spawnCallId: "call_spawn",
     });
     // The child ran through the proxy and crossed its return. Copilot's
@@ -2656,7 +2652,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             callerId: `user:${h.userId}`,
             parentId: COPILOT_KEY,
             spawnerNativeId: COPILOT_KEY,
-            prompt,
             spawnCallId: "call_spawn",
           })}`,
           model: "archestra/gpt-5.5",

@@ -6,8 +6,8 @@
  * When APPA allows a spawn call, it appends a signed marker line to the spawn prompt.
  * The child receives this marker in its opening message, and subsequent requests read it back.
  *
- * The signature covers the organization, caller, spawner conversation, and prompt text.
- * The marker cannot be moved to another conversation, caller, or prompt.
+ * The signature covers the organization, caller, spawner conversation and
+ * spawn call. The marker cannot be moved to another conversation or caller.
  * The proxy removes transport markers from message text and spawn prompts before provider dispatch.
  */
 import {
@@ -27,8 +27,16 @@ export type AppaDelegationMarker = {
   token: string;
   /** The spawner's trajectory, without the caller scope. */
   parentId: string;
-  /** Digest of the text the marker closes. */
-  promptDigest: string;
+  /**
+   * Digest of the text the marker closes, unsigned; absent for a line that
+   * stands alone. It names the opening prompt among later messages.
+   */
+  promptDigest?: string;
+  /**
+   * Digest of that text after a leading client preamble. Only a marker minted
+   * before the signature dropped the prompt needs it.
+   */
+  legacyPromptDigest?: string;
   /** Original provider call whose spawn opened this child. */
   spawnCallId?: string;
   /**
@@ -52,8 +60,6 @@ export function mintDelegationMarker(params: {
   callerId: string | undefined;
   parentId: string;
   spawnerNativeId: string;
-  /** The text the line is appended to; empty for a line that stands alone. */
-  prompt: string;
   spawnCallId?: string;
   /** Scoped workspace session. Omit outside a runtime; never copy a client header. */
   runtimeSessionId?: string;
@@ -73,7 +79,6 @@ export function mintDelegationMarker(params: {
     callerId: params.callerId,
     parentId: params.parentId,
     spawnerNativeId: params.spawnerNativeId,
-    promptDigest: digestOf(params.prompt),
     nonce,
     spawnCallId: params.spawnCallId,
     runtimeSessionId: params.runtimeSessionId,
@@ -87,52 +92,54 @@ export function mintDelegationMarker(params: {
 }
 
 /**
- * Returns what `marker` binds when this server signed it for a spawn from
- * `spawnerNativeId` for this organization, caller, and prompt text, and
- * undefined otherwise. It names the prompt by the digest of the text the
- * marker closes; a line pushed as an item of its own binds no prompt.
+ * Whether this server signed `marker` for a spawn from `spawnerNativeId` for
+ * this organization and caller.
  */
 export function verifyDelegatedPrompt(params: {
   marker: AppaDelegationMarker;
   organizationId: string;
   callerId: string | undefined;
   spawnerNativeId: string;
-}): { promptDigest?: string } | undefined {
+}): boolean {
   const key = delegationKey();
-  if (!key) return undefined;
+  if (!key) return false;
   const token = parseMarkerToken(params.marker.token);
-  if (!token) return undefined;
+  if (!token) return false;
   if (
     params.marker.spawnCallId !== token.spawnCallId ||
     params.marker.runtimeSessionId !== token.runtimeSessionId
   )
-    return undefined;
+    return false;
   const actual = Buffer.from(token.tag, "utf8");
-  // A line pushed as an item of its own closes no text, but a client may
-  // still join it to the text before it.
-  const digests = new Set([params.marker.promptDigest, EMPTY_PROMPT_DIGEST]);
-  for (const promptDigest of digests) {
+  const claims = {
+    key,
+    organizationId: params.organizationId,
+    callerId: params.callerId,
+    parentId: params.marker.parentId,
+    spawnerNativeId: params.spawnerNativeId,
+    nonce: token.nonce,
+    spawnCallId: token.spawnCallId,
+    runtimeSessionId: params.marker.runtimeSessionId,
+  };
+  // Markers minted before the deploy that dropped the prompt from the
+  // signature still sign its digest; their children may still be running.
+  const legacyDigests = new Set([
+    params.marker.promptDigest ?? EMPTY_PROMPT_DIGEST,
+    params.marker.legacyPromptDigest ?? EMPTY_PROMPT_DIGEST,
+    EMPTY_PROMPT_DIGEST,
+  ]);
+  return [undefined, ...legacyDigests].some((promptDigest) => {
     const expected = Buffer.from(
-      delegationTag({
-        key,
-        organizationId: params.organizationId,
-        callerId: params.callerId,
-        parentId: params.marker.parentId,
-        spawnerNativeId: params.spawnerNativeId,
-        promptDigest,
-        nonce: token.nonce,
-        spawnCallId: token.spawnCallId,
-        runtimeSessionId: params.marker.runtimeSessionId,
-      }),
+      delegationTag({ ...claims, promptDigest }),
       "utf8",
     );
-    if (actual.length === expected.length && timingSafeEqual(actual, expected))
-      return promptDigest === EMPTY_PROMPT_DIGEST ? {} : { promptDigest };
-  }
-  return undefined;
+    return (
+      actual.length === expected.length && timingSafeEqual(actual, expected)
+    );
+  });
 }
 
-/** Whether `text` is the prompt a verified marker bound by `promptDigest`. */
+/** Whether `text` is the prompt a marker closed, as its `promptDigest` names it. */
 export function isDelegatedPrompt(text: string, promptDigest: string): boolean {
   return digestOf(text) === promptDigest;
 }
@@ -164,12 +171,6 @@ export function isDelegationMarkerItem(value: unknown): boolean {
 export function collectDelegationMarkers(params: {
   family: AppaWireFamily;
   body: unknown;
-  /**
-   * The prompt the text before a marker carries, as the spawner handed it:
-   * a client that puts a preamble in front of a child's opening message
-   * (the Copilot CLI's datetime line) names what to take the digest over.
-   */
-  openingPrompt?: (text: string) => string;
 }): AppaDelegationMarker[] {
   return userTexts(params).flatMap((text) => {
     // Continuations append an actor receipt after the prompt proof. Some
@@ -178,7 +179,6 @@ export function collectDelegationMarkers(params: {
     const marker = trailingMarker(
       stripChildTrajectoryReceipts(stripChildTrajectoryReferences(text).text)
         .text,
-      params.openingPrompt,
     );
     return marker ? [marker] : [];
   });
@@ -342,20 +342,26 @@ function delegationTag(params: {
   callerId: string | undefined;
   parentId: string;
   spawnerNativeId: string;
-  promptDigest: string;
+  /** Signed only by markers minted before the prompt left the signature. */
+  promptDigest?: string;
   nonce: string;
   spawnCallId?: string;
   runtimeSessionId?: string;
 }): string {
+  const version = params.runtimeSessionId
+    ? "v3"
+    : params.spawnCallId
+      ? "v2"
+      : "v1";
   return createHmac("sha256", params.key)
     .update(
       JSON.stringify([
-        params.runtimeSessionId ? "v3" : params.spawnCallId ? "v2" : "v1",
+        params.promptDigest === undefined ? `${version}-unprompted` : version,
         params.organizationId,
         params.callerId ?? "",
         params.parentId,
         params.spawnerNativeId,
-        params.promptDigest,
+        ...(params.promptDigest === undefined ? [] : [params.promptDigest]),
         ...(params.spawnCallId ? [params.spawnCallId] : []),
         ...(params.runtimeSessionId ? [params.runtimeSessionId] : []),
         params.nonce,
@@ -372,10 +378,7 @@ function digestOf(text: string): string {
 
 const EMPTY_PROMPT_DIGEST = digestOf("");
 
-function trailingMarker(
-  text: string,
-  openingPrompt: (text: string) => string = (prompt) => prompt,
-): AppaDelegationMarker | undefined {
+function trailingMarker(text: string): AppaDelegationMarker | undefined {
   if (!text.includes(MARKER_PREFIX)) return undefined;
   const trimmed = closingBody(text.trimEnd()).trimEnd();
   const lineStart = trimmed.lastIndexOf("\n") + 1;
@@ -383,12 +386,15 @@ function trailingMarker(
   if (!match) return undefined;
   const token = parseMarkerToken(match[1]);
   if (!token) return undefined;
+  const prompt = trimmed.slice(0, lineStart);
+  const afterPreamble = prompt.replace(LEGACY_CLIENT_PREAMBLE, "");
   return {
     token: match[1],
     parentId: match[2],
-    promptDigest: digestOf(
-      openingPrompt(withoutClientPreamble(trimmed.slice(0, lineStart))),
-    ),
+    ...(prompt.trim() ? { promptDigest: digestOf(prompt) } : {}),
+    ...(afterPreamble !== prompt
+      ? { legacyPromptDigest: digestOf(afterPreamble) }
+      : {}),
     ...(token.spawnCallId ? { spawnCallId: token.spawnCallId } : {}),
     ...(token.runtimeSessionId
       ? { runtimeSessionId: token.runtimeSessionId }
@@ -397,24 +403,12 @@ function trailingMarker(
 }
 
 /**
- * The spawn prompt without the repository summary Kimi Code puts in front of
- * it when it starts a subagent: a `<git-context>` block and a blank line. Kimi
- * Code builds the block from the working directory, remote, branch, changed
- * files and recent commits, as Claude Code puts its git status in the system
- * prompt; the model did not write it, so the marker does not sign it.
+ * The preamble Copilot CLI (a datetime line) and Kimi Code (a `<git-context>`
+ * block) put in front of a child's prompt. Legacy markers signed the prompt
+ * without it.
  */
-function withoutClientPreamble(text: string): string {
-  const unavailable = KIMI_GIT_CONTEXT_UNAVAILABLE.exec(text);
-  if (unavailable) return text.slice(unavailable[0].length);
-  if (!text.startsWith(KIMI_GIT_CONTEXT_OPEN)) return text;
-  const end = text.indexOf(KIMI_GIT_CONTEXT_CLOSE);
-  return end === -1 ? text : text.slice(end + KIMI_GIT_CONTEXT_CLOSE.length);
-}
-
-const KIMI_GIT_CONTEXT_OPEN = "<git-context>\nWorking directory: ";
-const KIMI_GIT_CONTEXT_CLOSE = "\n</git-context>\n\n";
-const KIMI_GIT_CONTEXT_UNAVAILABLE =
-  /^<git-context status="unavailable" reason="[a-z-]+"\/>\n\n/;
+const LEGACY_CLIENT_PREAMBLE =
+  /^(?:<current_datetime>[^<]*<\/current_datetime>|<git-context status="unavailable" reason="[a-z-]+"\/>|<git-context>\nWorking directory: [\s\S]*?\n<\/git-context>)\r?\n\r?\n/;
 
 /**
  * The text a marker may end: the text itself, or the body of the teammate

@@ -282,12 +282,6 @@ export type AppaClientAdapter = {
     context: AppaMatchContext,
   ): AppaSessionIdentity | undefined;
   /**
-   * The prompt a child's opening message carries, as the spawner handed it:
-   * without the preamble this client puts in front of it. A delegation
-   * marker closes that prompt, so its digest is taken over this text.
-   */
-  childOpeningPrompt?(text: string): string;
-  /**
    * False for a client whose body fields carry no known session meaning:
    * when `extractSessionIdentity` finds nothing, the request binds the
    * credential's fallback root instead of a generic body field.

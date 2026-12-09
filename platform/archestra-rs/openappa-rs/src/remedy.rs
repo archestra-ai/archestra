@@ -286,6 +286,15 @@ pub async fn read_remedy_outcome(
     let result = AssertUnwindSafe(async move {
         let state = initialized().await?.encrypted(encryption)?;
         let leased = state.lease().await?;
+        let pg = &Sql(&leased.state.store);
+        let operation_id = tracked_remedy_operation(&tool_call_id);
+        let Some(session_id) = remedy_session(pg, &organization_id, &session_id, &operation_id)?
+        else {
+            return Ok(RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            });
+        };
         let key = OperationKey {
             session: SessionScope {
                 organization_id,
@@ -293,24 +302,22 @@ pub async fn read_remedy_outcome(
             },
             // The read matches the session and operation alone; no binding narrows it.
             binding: ReceiptBinding::Session { caller_id: None },
-            operation_id: tracked_remedy_operation(&tool_call_id),
+            operation_id,
         };
-        Ok(
-            match read_operation_state(&Sql(&leased.state.store), &key)? {
-                OperationState::Absent => RecordedRemedy {
-                    state: "absent".to_owned(),
-                    decision: None,
-                },
-                OperationState::Pending { .. } => RecordedRemedy {
-                    state: "pending".to_owned(),
-                    decision: None,
-                },
-                OperationState::Complete(completed) => RecordedRemedy {
-                    state: "complete".to_owned(),
-                    decision: Some(completed.decision.to_string()),
-                },
+        Ok(match read_operation_state(pg, &key)? {
+            OperationState::Absent => RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
             },
-        )
+            OperationState::Pending { .. } => RecordedRemedy {
+                state: "pending".to_owned(),
+                decision: None,
+            },
+            OperationState::Complete(completed) => RecordedRemedy {
+                state: "complete".to_owned(),
+                decision: Some(completed.decision.to_string()),
+            },
+        })
     })
     .catch_unwind()
     .await;
@@ -318,6 +325,60 @@ pub async fn read_remedy_outcome(
         Ok(result) => result,
         Err(_) => Err(panicked("OpenAPPA panicked while reading a remedy outcome")),
     }
+}
+
+/// The session that holds the remedy's receipt: this one, or the nearest session it was
+/// forked from, where the receipt predates the fork. A fork replays its source's history,
+/// so a remedy the source ran answers the fork's copy of its result, as
+/// [`inherited_result`] answers an ordinary call's.
+fn remedy_session(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    session_id: &str,
+    operation_id: &str,
+) -> napi::Result<Option<String>> {
+    let (organization_id, mut session, operation_id) = (
+        organization_id.to_owned(),
+        session_id.to_owned(),
+        operation_id.to_owned(),
+    );
+    pg.with_client(move |client| {
+        if client
+            .query_opt(
+                "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                &[&organization_id, &session, &operation_id],
+            )?
+            .is_some()
+        {
+            return Ok(Some(session));
+        }
+        for _ in 0..MAX_FORK_DEPTH {
+            let Some((parent, forked_at)) = client
+                .query_opt(
+                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&session)],
+                )?
+                .and_then(|row| {
+                    row.get::<_, Option<String>>(0)
+                        .zip(row.get::<_, Option<SystemTime>>(1))
+                })
+            else {
+                return Ok(None);
+            };
+            if client
+                .query_opt(
+                    "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3 AND created_at < $4",
+                    &[&organization_id, &parent, &operation_id, &forked_at],
+                )?
+                .is_some()
+            {
+                return Ok(Some(parent));
+            }
+            session = parent;
+        }
+        Ok(None)
+    })
+    .map_err(sql_failure)
 }
 
 /// The review entry for `offer_id` among a session's receipts, newest first,

@@ -250,7 +250,9 @@ const RELAY_CLOSINGS = [
 /** More messages than one delivery holds: the text is read as one arrival. */
 const MAX_MESSAGES_PER_TEXT = 64;
 
-const MAX_LOGGED_RECORDS = 16;
+/** What one withheld body's diagnostic may search for its closest record. */
+const MAX_VISITED_CANDIDATES = 16;
+const MAX_COMPARED_CHARACTERS = 64 * 1024;
 
 const ATTRIBUTE = /([A-Za-z_-]+)="([^"]*)"/g;
 const COORDINATOR =
@@ -582,8 +584,8 @@ function admitBody(params: {
           : "exact",
     compared:
       report !== undefined ? withoutChildReturnMarker(report) : unmarked,
-    candidates: [...records.exact, ...enveloped],
-    recordLengths: [...records.exact].map((record) => record.length),
+    records: records.exact,
+    enveloped,
   });
   return {
     ...(protocol ?? { text: WITHHELD_MESSAGE, withheld: true }),
@@ -591,36 +593,55 @@ function admitBody(params: {
   };
 }
 
-/** Where the compared text parts from its closest record; nothing of either text. */
+/**
+ * Where the compared text parts from its closest record; nothing of either
+ * text. The search runs on the request path, so it visits a bounded number of
+ * candidates and characters, and names no closest record past that budget.
+ */
 function unmatchedBody(params: {
   step: AppaRelayUnmatched["step"];
   compared: string;
-  candidates: readonly string[];
-  recordLengths: number[];
+  records: ReadonlySet<string>;
+  enveloped: ReadonlySet<string>;
 }): AppaRelayUnmatched {
+  const { compared, records, enveloped } = params;
+  const candidateCount = records.size + enveloped.size;
+  let budget = MAX_COMPARED_CHARACTERS;
+  let exhausted = candidateCount > MAX_VISITED_CANDIDATES;
   let closest: { record: string; shared: number } | undefined;
-  for (const record of params.candidates) {
+  for (const record of exhausted ? [] : [...records, ...enveloped]) {
     let shared = 0;
     while (
       shared < record.length &&
-      shared < params.compared.length &&
-      record[shared] === params.compared[shared]
-    )
+      shared < compared.length &&
+      record[shared] === compared[shared]
+    ) {
       shared++;
+      if (--budget <= 0) break;
+    }
+    if (budget <= 0) {
+      exhausted = true;
+      break;
+    }
     if (!closest || shared > closest.shared) closest = { record, shared };
   }
   return {
     step: params.step,
-    recordCount: params.recordLengths.length,
-    recordLengths: params.recordLengths.slice(0, MAX_LOGGED_RECORDS),
-    ...(closest
-      ? {
-          closestRecordLength: closest.record.length,
-          firstDiffByteOffset: Buffer.byteLength(
-            params.compared.slice(0, closest.shared),
-          ),
-        }
-      : {}),
+    recordCount: records.size,
+    candidateCount,
+    recordLengths: [...records]
+      .slice(0, MAX_VISITED_CANDIDATES)
+      .map((record) => record.length),
+    ...(exhausted
+      ? { budgetExhausted: true }
+      : closest
+        ? {
+            closestRecordLength: closest.record.length,
+            firstDiffByteOffset: Buffer.byteLength(
+              compared.slice(0, closest.shared),
+            ),
+          }
+        : {}),
   };
 }
 

@@ -5511,7 +5511,8 @@ function logWithheldArrival(params: {
     {
       sessionId: params.session.session_id,
       kind: arrival.kind,
-      from: arrival.from,
+      // The sender as its envelope names it, unverified, so cut.
+      from: arrival.from.slice(0, 64),
       path: params.path,
       ...unmatched,
       step: params.step ?? unmatched?.step ?? "unparsed",
@@ -5730,20 +5731,20 @@ async function admitStructuredRelay(params: {
     crossings: params.crossings,
     addresses: params.addresses,
   });
+  // A recorded body is admitted whole: every record `recorded` matches, `admit` keeps.
   if (arrival.recorded?.(records)) {
-    const { withheld, unmatched } = arrival.admit(records);
-    if (withheld)
-      logWithheldArrival({
-        session: params.session,
-        arrival,
-        path: "relay",
-        unmatched,
-      });
+    arrival.admit(records);
     return;
   }
   arrival.replace(
     inboxDiscoveryNotice(params.tools, protocolRequestId(arrival.body)),
   );
+  logWithheldArrival({
+    session: params.session,
+    arrival,
+    path: "relay",
+    step: "structured_unrecorded",
+  });
 }
 
 async function heldPeerNotice(

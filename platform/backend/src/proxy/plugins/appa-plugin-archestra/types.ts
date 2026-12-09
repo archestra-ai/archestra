@@ -565,10 +565,14 @@ export type AppaRelayUnmatched = {
   /** The last match the body failed. */
   step: "exact" | "unmarked" | "handback_report" | "team_protocol";
   recordCount: number;
+  /** The records and their enveloped forms the closest match is chosen from. */
+  candidateCount: number;
   recordLengths: number[];
   /** Against the record sharing the longest prefix with the compared text. */
   closestRecordLength?: number;
   firstDiffByteOffset?: number;
+  /** The search stopped at its budget, so no closest record is named. */
+  budgetExhausted?: true;
 };
 
 /** The arguments of the platform's ask_user tool. */

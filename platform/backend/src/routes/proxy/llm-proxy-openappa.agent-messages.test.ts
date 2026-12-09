@@ -878,6 +878,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           path: "relay",
           step: "exact",
           recordCount: 1,
+          candidateCount: 2,
           recordLengths: ["Three triggers are stuck".length],
           closestRecordLength: "Three triggers are stuck".length,
           firstDiffByteOffset: "Three triggers are stuck".length,
@@ -1264,6 +1265,25 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Message withheld. Its text is not shown here.",
         );
         expect(forwarded()).toContain("did it create pr?");
+        // The structured message no record covers is logged where it is missed.
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.map(([fields]) => fields)
+            .filter(
+              (fields) =>
+                typeof fields === "object" &&
+                fields !== null &&
+                "step" in fields &&
+                fields.step === "structured_unrecorded",
+            ),
+        ).toEqual([
+          expect.objectContaining({
+            kind: "teammate",
+            from: "sched-tools",
+            path: "relay",
+          }),
+        ]);
       });
 
       test("a message the lead has not read is withheld, and stays withheld once the lead replies", async () => {

@@ -684,7 +684,7 @@ jobs:
       - name: Set up Node.js for triage parity
         uses: actions/setup-node@v7.0.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
 
       - name: Run Node triage parity test
         run: node --test ../.agents/skills/archestra-dev-bench-analysis/bin/render-triage.test.mjs

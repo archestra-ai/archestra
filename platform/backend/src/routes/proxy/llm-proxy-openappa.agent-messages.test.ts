@@ -833,7 +833,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(forwarded()).toContain("Another Claude session sent a message:");
     });
 
-    test("a withheld message is logged by where it parts from its closest record, never by its text", async () => {
+    test("a withheld message is logged with a bounded prefix of its body", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -842,7 +842,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
       ]);
       answerText();
-      const body = "Three triggers are stuck <\\b>and one more";
+      const body = `Three triggers are stuck <\\b>${"x".repeat(600)}`;
       const response = await send(undefined, [
         { role: "user", content: "Audit the triggers with a teammate" },
         { role: "assistant", content: "The auditor is on it." },
@@ -866,16 +866,12 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           path: "relay",
           step: "exact",
           recordCount: 1,
-          candidateCount: 2,
-          recordLengths: ["Three triggers are stuck".length],
-          closestRecordLength: "Three triggers are stuck".length,
-          firstDiffByteOffset: "Three triggers are stuck".length,
           bodyLength: body.length,
+          bodyPrefix: body.slice(0, 500),
           hasEscape: true,
           hasHarnessNote: false,
         },
       ]);
-      expect(JSON.stringify(withheld)).not.toContain("and one more");
     });
 
     test("a lead reads a teammate's message only against what that teammate crossed", async () => {

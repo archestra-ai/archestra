@@ -64,7 +64,7 @@ export async function summarizeHitlReview(params: {
     });
   } catch (error) {
     logger.warn(
-      { tool: review.tool, reason: classifySummaryError(error) },
+      { tool: review.tool, err: error },
       "OpenAPPA review summary generation claim failed",
     );
     return undefined;
@@ -80,12 +80,10 @@ export async function summarizeHitlReview(params: {
     }
     summary = await generateSummary({ session, review, prose, selection });
   } catch (error) {
-    // Transient failures (including the wall timeout) are not cached. Only a
-    // closed-set classification is logged: an upstream error can quote the
-    // request, so its message and name never reach the logs.
+    // Transient failures (including the wall timeout) are not cached.
     await releaseGenerationClaim(key);
     logger.warn(
-      { tool: review.tool, reason: classifySummaryError(error) },
+      { tool: review.tool, err: error },
       "OpenAPPA review summary generation failed",
     );
     return undefined;
@@ -104,7 +102,7 @@ export async function summarizeHitlReview(params: {
   } catch (error) {
     // A cache outage must not hide a summary that was already computed.
     logger.warn(
-      { tool: review.tool, reason: classifySummaryError(error) },
+      { tool: review.tool, err: error },
       "OpenAPPA review summary could not be cached",
     );
     return summary;
@@ -185,23 +183,6 @@ function recentSpends(value: unknown, now: number): number[] {
     (spentAt): spentAt is number =>
       typeof spentAt === "number" && now - spentAt < SUMMARY_BUDGET_WINDOW_MS,
   );
-}
-
-type SummaryFailureReason = "timeout" | "auth" | "rate_limit" | "unknown";
-
-/**
- * Closed-set classification for logs. An upstream error's message — and even
- * its name — can quote request secrets, so only known structural signals are
- * read and arbitrary values are never logged.
- */
-function classifySummaryError(error: unknown): SummaryFailureReason {
-  if (!(error instanceof Error)) return "unknown";
-  if (error.name === "TimeoutError" || error.name === "AbortError")
-    return "timeout";
-  const status = (error as { statusCode?: unknown }).statusCode;
-  if (status === 401 || status === 403) return "auth";
-  if (status === 429) return "rate_limit";
-  return "unknown";
 }
 
 /** Prose argument fields worth summarizing; command/code fields never are. */

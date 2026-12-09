@@ -59,6 +59,7 @@ import {
   verifyDelegatedPrompt,
 } from "@/openappa/delegation";
 import { recoverDiagnosticTurn } from "@/openappa/diagnostic-recovery";
+import { openappaEncryptedChat } from "@/openappa/encrypted-chat";
 import {
   GrokChildResumeRefusal,
   grokChildResumeSuffix,
@@ -5516,7 +5517,7 @@ function logWithheldArrival(params: {
       path: params.path,
       ...unmatched,
       step: params.step ?? unmatched?.step ?? "unparsed",
-      bodyLength: Buffer.byteLength(arrival.body),
+      ...loggedBody(params.session, arrival.body),
       hasEscape: arrival.body.includes("<\\"),
       hasHarnessNote: arrival.body.includes("[harness:"),
     },
@@ -6677,6 +6678,7 @@ function logFailedSpawn(
   const text = resultText(result.content) ?? "";
   const status =
     asRecord(result.content)?.status ?? parseJsonObject(text)?.status;
+  const { bodyPrefix, bodyLength } = loggedBody(session, text);
   logger.info(
     {
       sessionId: session.session_id,
@@ -6693,10 +6695,32 @@ function logFailedSpawn(
       ...(status === undefined
         ? {}
         : { status: knownOrOther(KNOWN_SPAWN_STATUSES, status) }),
-      ...(result.isError ? { clientError: text.slice(0, 500) } : {}),
+      resultLength: bodyLength,
+      ...(bodyPrefix === undefined ? {} : { resultPrefix: bodyPrefix }),
     },
     "OpenAPPA reported a spawn result as a failed spawn",
   );
+}
+
+const LOGGED_BODY_PREFIX_CHARS = 500;
+
+/**
+ * A body's length and, unless its content is encrypted at rest, its first
+ * characters, for a diagnostic log.
+ */
+function loggedBody(
+  session: OpenAppaSession,
+  body: string,
+): { bodyLength: number; bodyPrefix?: string } {
+  const encrypted =
+    Boolean(config.contentEncryption.secret) ||
+    openappaEncryptedChat(session.organization_id, session.session_id) !== null;
+  return {
+    bodyLength: body.length,
+    ...(encrypted
+      ? {}
+      : { bodyPrefix: body.slice(0, LOGGED_BODY_PREFIX_CHARS) }),
+  };
 }
 
 const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([

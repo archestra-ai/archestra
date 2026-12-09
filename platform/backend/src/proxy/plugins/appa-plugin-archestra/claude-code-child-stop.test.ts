@@ -1298,9 +1298,6 @@ function claudeCodeRequest(params: {
     interactionType: "anthropic:messages",
   });
   const trusted: AppaTrustedContext = {
-    ...(ingress.childReturnRefusal
-      ? { childReturnRefusal: ingress.childReturnRefusal }
-      : {}),
     session: {
       organization_id: params.organizationId,
       caller_id: params.callerId,

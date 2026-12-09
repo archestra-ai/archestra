@@ -47,7 +47,7 @@ test.each(["openai:responses", "openai:chatCompletions"] as const)(
         body,
         interactionType: family,
       });
-      expect(ingress.childReturnRefusal).toBeUndefined();
+      expect(ingress.childReturns?.withheld).toEqual([]);
       expect(ingress.childReturns?.completions).toEqual([
         expect.objectContaining({
           value,

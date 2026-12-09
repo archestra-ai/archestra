@@ -11770,7 +11770,6 @@ describe("AppaPluginArchestra", () => {
             callerId: "user:user",
             action:
               name === "archestra__get_agent_run" ? "get_agent_run" : name,
-            arguments: original,
             secret: config.openappa.offerSigningSecret,
           }),
         ).toMatchObject({

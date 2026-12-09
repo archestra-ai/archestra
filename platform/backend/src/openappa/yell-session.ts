@@ -24,9 +24,13 @@ export const YellArgumentsSchema = z.strictObject({
     .string()
     .min(1)
     .max(1024)
+    .refine(
+      (value) => !/\p{Cc}/u.test(value),
+      "A session ID has no control characters",
+    )
     .optional()
     .describe(
-      "When the report is about another session, such as a failed session or subagent you investigated, its session ID from list_llm_sessions. Attaches that session's policy decisions beside this session's. You must be able to read its logs.",
+      "When the report is about another session you investigated, its session ID from list_llm_sessions. For a subagent, pass its parent session's ID: the report carries the whole session family. Attaches that session's policy decisions beside this session's. You must be able to read its logs.",
     ),
 });
 

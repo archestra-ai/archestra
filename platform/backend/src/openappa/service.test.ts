@@ -845,29 +845,57 @@ describe("APPA feature boundary", () => {
   );
 
   test.for([
-    { caller: "member", owner: "caller", attached: true },
-    { caller: "member", owner: "other", attached: false },
-    { caller: "admin", owner: "other", attached: true },
+    { caller: "editor", owner: "caller", refusal: null },
+    {
+      caller: "editor",
+      owner: "other",
+      refusal:
+        'No session you can read has ID "failed-run" and guardrail decisions',
+    },
+    {
+      caller: "member",
+      owner: "caller",
+      refusal: "Attaching a session needs permission to read LLM logs",
+    },
+    { caller: "admin", owner: "other", refusal: null },
+    {
+      // The caller's own subagent row in another user's family: the export
+      // would carry that user's whole family.
+      caller: "editor",
+      owner: "family",
+      refusal:
+        'No session you can read has ID "failed-run" and guardrail decisions',
+    },
   ] as const)(
     "a yell naming a session attaches it only when the caller may read its logs ($caller, $owner's session)",
-    async ({ caller, owner, attached }, { makeUser, makeMember }) => {
+    async ({ caller, owner, refusal }, { makeUser, makeMember }) => {
       config.openappa.yellEnabled = true;
       const reporter = await makeUser();
       await makeMember(reporter.id, organizationId, { role: caller });
       const other = await makeUser();
       await makeMember(other.id, organizationId);
       const ownerId = owner === "caller" ? reporter.id : other.id;
-      const investigated = `user:${ownerId}|failed-run`;
+      const top = `user:${ownerId}|${owner === "family" ? "parent-run" : "failed-run"}`;
+      const investigated = `user:${reporter.id}|failed-run`;
+      const row = (sessionId: string, callerId: string, parentId?: string) => ({
+        organizationId,
+        callerId,
+        sessionId,
+        parentId,
+        actor: openappaActor(sessionId),
+        root: openappaActor(top),
+        startDecision: { decision: "ack" },
+      });
       await database.default
         .insert(database.schema.openappaSessionsTable)
-        .values({
-          organizationId,
-          callerId: `user:${ownerId}`,
-          sessionId: investigated,
-          actor: openappaActor(investigated),
-          root: openappaActor(investigated),
-          startDecision: { decision: "ack" },
-        });
+        .values(
+          owner === "family"
+            ? [
+                row(top, `user:${ownerId}`),
+                row(investigated, `user:${reporter.id}`, top),
+              ]
+            : [row(top, `user:${ownerId}`)],
+        );
       native.dispatchHook.mockResolvedValueOnce(
         JSON.stringify({
           decision: "mcp_result",
@@ -896,13 +924,13 @@ describe("APPA feature boundary", () => {
         status: "all",
         limit: 20,
       });
-      if (attached) {
+      if (refusal === null) {
         expect(result.isError).not.toBe(true);
         expect(yells).toEqual([
           expect.objectContaining({
             session_id: "investigation",
             arguments: args,
-            yell_subject: investigated,
+            yell_subject: top,
           }),
         ]);
         expect(saved.data).toHaveLength(1);
@@ -912,7 +940,7 @@ describe("APPA feature boundary", () => {
           content: [
             {
               type: "text",
-              text: 'No session you can read has ID "failed-run" and guardrail decisions',
+              text: expect.stringContaining(refusal),
             },
           ],
         });

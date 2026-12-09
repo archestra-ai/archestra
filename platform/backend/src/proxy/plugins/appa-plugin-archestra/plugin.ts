@@ -4944,9 +4944,12 @@ async function admitRelayReports(params: {
   if (!adapter?.admitRelayReport) return;
   const reports = params.results.filter(
     (result) =>
-      // Ingress restored this server-issued ruling under the original call
-      // name. The message never ran, so this is not a native delivery receipt.
-      // Use the verified provenance set, never a client-supplied text prefix.
+      // Ingress restored a ruling under the original call name. The set is
+      // not provenance: a model can emit a self-naming notice call and put
+      // its own id in it. Exempting these is safe because restoration
+      // overwrites the result with the ruling text from the call's own
+      // arguments, so it only ever holds the model's own text, never child or
+      // relay bytes.
       !params.binding.request.restoredNoticeCallIds?.has(result.id) &&
       adapter.isRelayTool?.(result.name, result.namespace) &&
       (!result.isError || adapter.admitsFailedRelayReports) &&

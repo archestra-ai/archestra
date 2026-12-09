@@ -3933,6 +3933,10 @@ async function approveChildReturnCarriers(params: {
   const completionResults = nativeResults.filter(
     (result) => !omitted.has(result.id),
   );
+  // Child-result envelopes the loop below rewrites whole.
+  const rewrittenEnvelopes = new Set(
+    completionResults.map((result) => withoutTrajectoryStamp(result.id)),
+  );
   if (completions.length === 0 && completionResults.length === 0) {
     return {
       updates: {},
@@ -4075,8 +4079,9 @@ async function approveChildReturnCarriers(params: {
       : undefined;
     // A native client can frame a host rejection as a completed child result.
     // It is not a crossing. A durable rejection with this parent and child
-    // settles it whatever the client shows: the result is rewritten to the
-    // fixed failure status, so none of its bytes reach the model.
+    // settles a child result whatever it shows, since that result is rewritten
+    // to the fixed failure status. Any other carrier keeps its bytes, so it
+    // must show the exact diagnostic (legacy clients) or fixed status.
     if (
       candidates.length === 0 &&
       adapter?.id === "grok-build" &&
@@ -4091,7 +4096,10 @@ async function approveChildReturnCarriers(params: {
         (record) =>
           record.childNativeId === completion.childNativeId &&
           (expectedSpawn === undefined ||
-            withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn),
+            withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn) &&
+          (rewrittenEnvelopes.has(envelopeId) ||
+            completion.value === GROK_REJECTED_CHILD_RETURN ||
+            completion.value === record.notice),
       );
       if (
         rejected.length > 0 &&

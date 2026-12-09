@@ -9,7 +9,7 @@ import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
 import {
-  mintChildReturnMarker,
+  childReturnMarker,
   WITHHELD_CHILD_RETURN,
 } from "@/openappa/child-return";
 import {
@@ -244,9 +244,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
                 id: stampToolCallId({
                   callId: "call_ghost",
                   sessionId: "never-started",
-                  organizationId: h.agent.organizationId,
-                  callerId: `user:${h.userId}`,
-                  secret,
                 }),
                 type: "function",
                 function: { name: "bash", arguments: "{}" },
@@ -1792,21 +1789,13 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           role: "user",
           // Each child's turn ended with the marker the proxy appends to a
           // crossed return.
-          content: Object.entries(reports).map(([id, value], index) => ({
+          content: Object.entries(reports).map(([id, value]) => ({
             type: "tool_result",
             tool_use_id: id,
             content: [
               {
                 type: "text",
-                text: `${value}\n\n${mintChildReturnMarker({
-                  organizationId: h.agent.organizationId,
-                  callerId: `user:${h.userId}`,
-                  parentId: `user:${h.userId}|${session}`,
-                  childId: `user:${h.userId}|${session}:c${index}`,
-                  childNativeId: `c${index}`,
-                  spawnCallId: id,
-                  value,
-                })}`,
+                text: `${value}\n\n${childReturnMarker()}`,
               },
             ],
           })),
@@ -1873,15 +1862,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
               content: [
                 {
                   type: "text",
-                  text: `\n\n${mintChildReturnMarker({
-                    organizationId: h.agent.organizationId,
-                    callerId: `user:${h.userId}`,
-                    parentId: `user:${h.userId}|${session}`,
-                    childId: `user:${h.userId}|${session}:c0`,
-                    childNativeId: "c0",
-                    spawnCallId: "toolu_empty",
-                    value: "",
-                  })}`,
+                  text: `\n\n${childReturnMarker()}`,
                 },
               ],
             },
@@ -1923,16 +1904,31 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events.filter((event) => event.spawned_id)).toEqual([]);
     });
 
-    test.for([false, true])(
-      "a Claude Code subagent that failed before it returned closes its spawn, and the parent goes on (is_error=%s)",
-      async (isError) => {
+    // Claude Code's own error for a spawn that failed, as its Agent tool words
+    // an unknown subagent type (2.1.340), longer than the model is shown.
+    const clientError = `Agent type 'reviewr' not found. Available agents: ${Array.from(
+      { length: 60 },
+      (_, index) => `agent-${index}`,
+    ).join(", ")}`;
+    const neverStarted =
+      "the subagent did not start, so it returned no result. This subagent call is closed. You can start the subagent again. If it does not start again, tell the user that the subagent could not start.";
+    test.for([
+      { isError: false, reason: "not_taken" },
+      { isError: true, reason: "not_taken" },
+      { isError: false, reason: "never_started" },
+      { isError: true, reason: "never_started" },
+    ] as const)(
+      "a Claude Code subagent that failed before it returned closes its spawn, and the parent goes on (is_error=$isError, $reason)",
+      async ({ isError, reason: closed }) => {
         config.openappa.offerSigningSecret = secret;
         const session = "3c1d9e2a-6f4b-4a8e-9d2c-5e7f8a9b0c1d";
         native.loadChildReturns.mockImplementation(async () => []);
         // The runtime closes a spawn that returned nothing and withholds the
         // client's text.
         const reason =
-          "the spawn did not take: no prepared fork to open this child";
+          closed === "never_started"
+            ? neverStarted
+            : "the spawn did not take: no prepared fork to open this child";
         const fallback = native.dispatchHook.getMockImplementation();
         native.dispatchHook.mockImplementation(async (raw: string) => {
           const event = JSON.parse(raw);
@@ -2007,9 +2003,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
                 type: "tool_result",
                 tool_use_id: call.id,
                 ...(isError ? { is_error: true } : {}),
-                content: [
-                  { type: "text", text: "API Error: 401 CHILD FAILED" },
-                ],
+                content: [{ type: "text", text: clientError }],
               },
             ],
           },
@@ -2023,8 +2017,17 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           }),
         );
         const forwarded = JSON.stringify(h.providerRequests.at(-1));
-        expect(forwarded).toContain(`[appa] Tool output withheld: ${reason}`);
-        expect(forwarded).not.toContain("CHILD FAILED");
+        const withheld = `[appa] Tool output withheld: ${reason}`;
+        // Only a spawn that never started reports Claude Code's own error,
+        // and only an error result: other bytes may be a child's.
+        if (isError && closed === "never_started") {
+          const reported = `${withheld}\nClaude Code reported: ${clientError.slice(0, 500).trimEnd()}…`;
+          expect(forwarded).toContain(JSON.stringify(reported).slice(1, -1));
+          expect(forwarded).not.toContain(clientError.slice(0, 501));
+        } else {
+          expect(forwarded).toContain(withheld);
+          expect(forwarded).not.toContain("Available agents");
+        }
         // One line per failed spawn, by the branch that classified it.
         expect(infoWith("branch")).toEqual([
           {
@@ -2034,7 +2037,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             toolCallId: withoutTrajectoryStamp(call.id),
             blockCount: 1,
             blockTypes: ["text"],
-            ...(isError ? { clientError: "API Error: 401 CHILD FAILED" } : {}),
+            resultLength: clientError.length,
+            resultPrefix: clientError.slice(0, 500),
           },
         ]);
       },
@@ -2312,9 +2316,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           call_id: stampToolCallId({
             callId: "call_ghost",
             sessionId: "never-started",
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            secret,
           }),
           name: "exec_command",
           arguments: "{}",
@@ -4655,7 +4656,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           callerId: `user:${h.userId}`,
           parentId: "refusal-root",
           spawnerNativeId: "refusal-root",
-          prompt,
           spawnCallId: "spawn-refusal",
         });
         const send = (messages: unknown[]) => {
@@ -4783,7 +4783,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           callerId: `user:${h.userId}`,
           parentId: `${session}:a1`,
           spawnerNativeId: session,
-          prompt: spawnPrompt,
           spawnCallId: "spawn-g",
         });
         h.events.length = 0;

@@ -51,7 +51,6 @@ describe("runtime workspace child anchor", () => {
       callerId: CALLER,
       parentId: WORKSPACE,
       spawnerNativeId: "s1",
-      prompt: "inspect the failure",
       spawnCallId: "spawn-call",
     });
     const context = childRequest({

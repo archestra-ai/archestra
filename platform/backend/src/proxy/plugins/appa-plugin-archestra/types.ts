@@ -279,12 +279,6 @@ export type AppaClientAdapter = {
     context: AppaMatchContext,
   ): AppaSessionIdentity | undefined;
   /**
-   * The prompt a child's opening message carries, as the spawner handed it:
-   * without the preamble this client puts in front of it. A delegation
-   * marker closes that prompt, so its digest is taken over this text.
-   */
-  childOpeningPrompt?(text: string): string;
-  /**
    * False for a client whose body fields carry no known session meaning:
    * when `extractSessionIdentity` finds nothing, the request binds the
    * credential's fallback root instead of a generic body field.
@@ -321,6 +315,11 @@ export type AppaClientAdapter = {
   classifySpawnResult?(
     result: CommonToolResult,
   ): AppaSpawnResultDisposition | undefined;
+  /**
+   * The client named to the model as reporting an error result of a spawn
+   * that never started. Without it, the model reads only that it did not start.
+   */
+  readonly spawnErrorReporter?: string;
   /** True when this local tool returns completed child output to the parent. */
   isChildCompletionResult?(result: CommonToolResult): boolean;
   /**
@@ -557,19 +556,11 @@ export type AppaRelayArrival = {
   replace(text: string): void;
 };
 
-/** Why a withheld body matched no record, for the host's logs. Never the body. */
+/** Why a withheld body matched no record, for the host's logs. */
 export type AppaRelayUnmatched = {
   /** The last match the body failed. */
   step: "exact" | "unmarked" | "handback_report" | "team_protocol";
   recordCount: number;
-  /** The records and their enveloped forms the closest match is chosen from. */
-  candidateCount: number;
-  recordLengths: number[];
-  /** Against the record sharing the longest prefix with the compared text. */
-  closestRecordLength?: number;
-  firstDiffByteOffset?: number;
-  /** The search stopped at its budget, so no closest record is named. */
-  budgetExhausted?: true;
 };
 
 /** The arguments of the platform's ask_user tool. */

@@ -79,10 +79,24 @@ const NO_HANDBACK_STATUS =
  * reports later, so no retained return exists for them.
  */
 const TEAMMATE_LAUNCH_STATUS = "Spawned successfully.";
+const CLOUD_LAUNCH_STATUS = "Cloud agent launched.";
 const LAUNCH_ACKNOWLEDGEMENTS = [
   { status: TEAMMATE_LAUNCH_STATUS, labels: ["agent_id", "name"] },
-  { status: "Cloud agent launched.", labels: ["taskId"] },
+  { status: CLOUD_LAUNCH_STATUS, labels: ["taskId"] },
 ] as const;
+/** The Agent tool's launch records: the status each reads as, and its id fields. */
+const LAUNCH_RECORDS: Readonly<
+  Record<string, { status: string; fields: readonly string[] }>
+> = {
+  async_launched: {
+    status: ASYNC_LAUNCH_STATUS,
+    fields: ["agent_id", "agentId", "task_id", "taskId"],
+  },
+  remote_launched: {
+    status: CLOUD_LAUNCH_STATUS,
+    fields: ["task_id", "taskId"],
+  },
+};
 /** Claude Code's messages between a lead, its teammates, and other agents. */
 const RELAY_TOOLS = new Set(["SendMessage"]);
 /**
@@ -99,6 +113,7 @@ const MAX_CHILD_ID_LENGTH = 128;
 export class AppaClaudeCodeAdapter implements AppaClientAdapter {
   readonly id: "claude-code" | "claude-desktop" = "claude-code";
   readonly trajectoryPrefix: string = "cc";
+  readonly spawnErrorReporter = "Claude Code";
   protected readonly provenance: {
     header: NonNullable<AppaSessionIdentity["provenance"]>;
     metadata: NonNullable<AppaSessionIdentity["provenance"]>;
@@ -272,9 +287,11 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
 
   teammateLaunches(requestBody: unknown): Map<string, AppaTeammateLaunch> {
     const launches = new Map<string, AppaTeammateLaunch>();
-    for (const { text, callId, teammate } of spawnResultTexts(requestBody)) {
+    for (const { text, content, callId, teammate } of spawnResultTexts(
+      requestBody,
+    )) {
       if (!text.startsWith(TEAMMATE_LAUNCH_STATUS)) {
-        const identifier = childLaunchIdentifier(text);
+        const identifier = childLaunchIdentifier(content);
         if (identifier?.label === "agentId" && isChildId(teammate)) {
           launches.set(teammate, {
             childNativeId: identifier.value,
@@ -341,11 +358,8 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
     if (!CHILD_SPAWN_TOOLS.has(localToolName(result.name)) || result.isError)
       return undefined;
     const identifier = childLaunchIdentifier(result.content);
-    const status = launchText(result.content)?.startsWith(NO_HANDBACK_STATUS)
-      ? NO_HANDBACK_STATUS
-      : ASYNC_LAUNCH_STATUS;
     return identifier
-      ? `${status}\n${identifier.label}: ${identifier.value}`
+      ? `${identifier.status}\n${identifier.label}: ${identifier.value}`
       : launchAcknowledgement(result.content);
   }
 
@@ -764,25 +778,33 @@ function claudeUserMetadata(
 
 function childLaunchIdentifier(
   content: unknown,
-): { label: "agentId" | "taskId"; value: string } | undefined {
+): { status: string; label: "agentId" | "taskId"; value: string } | undefined {
   const text = launchText(content);
   const record =
     asRecord(content) ?? (text ? asRecord(parseJson(text)) : undefined);
-  if (record?.status === "async_launched") {
-    return launchIdentifierFromRecord(record);
+  const launch =
+    typeof record?.status === "string"
+      ? LAUNCH_RECORDS[record.status]
+      : undefined;
+  if (record && launch) {
+    const identifier = launchIdentifierFromRecord(record, launch.fields);
+    return identifier && { status: launch.status, ...identifier };
   }
-  if (
-    !text ||
-    (!text.startsWith(ASYNC_LAUNCH_STATUS) &&
-      !text.startsWith(NO_HANDBACK_STATUS))
-  )
-    return undefined;
+  // A subagent without a handback ran, so its status counts only as the whole
+  // result: a block after it may be the subagent's.
+  const status = text?.startsWith(ASYNC_LAUNCH_STATUS)
+    ? ASYNC_LAUNCH_STATUS
+    : text?.startsWith(NO_HANDBACK_STATUS) && launchText(content, "none")
+      ? NO_HANDBACK_STATUS
+      : undefined;
+  if (!text || !status) return undefined;
   const match =
     /^(agentId|agent_id|taskId|task_id):[ \t]*([^\s()]+)(?:[ \t]+\([^\r\n]*\))?[ \t]*$/im.exec(
       text,
     );
   if (!match?.[1] || !match[2]) return undefined;
-  return launchIdentifier(match[1], match[2]);
+  const identifier = launchIdentifier(match[1], match[2]);
+  return identifier && { status, ...identifier };
 }
 
 /**
@@ -818,16 +840,22 @@ function argumentRecord(args: unknown): Record<string, unknown> | undefined {
   return asRecord(args) ?? (raw ? asRecord(parseJson(raw)) : undefined);
 }
 
+/** A spawn result's launch text, with the content it was read from. */
+type SpawnResultText = {
+  text: string;
+  content: unknown;
+  callId: string;
+  teammate: string;
+};
+
 /**
  * The text of every successful result of a model's teammate spawn in a
  * Messages request, in order, with the call it answers and the teammate name
  * that call gave. Any other tool can return text that reads like a launch
  * receipt, so only the one result of such a call counts.
  */
-function spawnResultTexts(
-  requestBody: unknown,
-): Array<{ text: string; callId: string; teammate: string }> {
-  const results: Array<{ text: string; callId: string; teammate: string }> = [];
+function spawnResultTexts(requestBody: unknown): SpawnResultText[] {
+  const results: SpawnResultText[] = [];
   const spawns = new Map<string, string>();
   const messages = asRecord(requestBody)?.messages;
   for (const message of Array.isArray(messages) ? messages : []) {
@@ -855,7 +883,7 @@ function spawnResultTexts(
       spawns.delete(callId);
       if (part.is_error === true) continue;
       const text = launchText(part.content);
-      if (text) results.push({ text, callId, teammate });
+      if (text) results.push({ text, content: part.content, callId, teammate });
     }
   }
   return results;
@@ -873,24 +901,38 @@ function isToolModelCall(requestBody: unknown): boolean {
   );
 }
 
-function launchText(content: unknown): string | undefined {
-  const block =
-    Array.isArray(content) && content.length === 1
-      ? asRecord(content[0])
-      : undefined;
-  return (
-    typeof content === "string"
-      ? content
-      : block?.type === "text"
-        ? stringField(block.text)
-        : undefined
-  )?.trim();
+/**
+ * The text a launch reads as: the whole result, or its first text block when
+ * every later block is text that Claude Code adds after a launch line. Those
+ * later blocks never cross. A foreground child's completion is its own blocks
+ * followed by Claude Code's trailer naming the agent and its usage, so a
+ * result carrying that trailer is no launch, whatever its first block says.
+ */
+function launchText(
+  content: unknown,
+  trailing: "metadata" | "none" = "metadata",
+): string | undefined {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content) || content.length === 0) return undefined;
+  if (trailing === "none" && content.length > 1) return undefined;
+  const texts = content.map((block) => {
+    const part = asRecord(block);
+    return part?.type === "text" ? stringField(part.text) : undefined;
+  });
+  if (texts.slice(1).some((text) => text === undefined || isAgentTrailer(text)))
+    return undefined;
+  return texts[0]?.trim();
+}
+
+function isAgentTrailer(text: string): boolean {
+  return text.includes("<usage>") || /^\s*agent_?id:/im.test(text);
 }
 
 function launchIdentifierFromRecord(
   record: Record<string, unknown>,
+  fields: readonly string[],
 ): { label: "agentId" | "taskId"; value: string } | undefined {
-  for (const field of ["agent_id", "agentId", "task_id", "taskId"] as const) {
+  for (const field of fields) {
     const value = stringField(record[field]);
     if (value) return launchIdentifier(field, value);
   }

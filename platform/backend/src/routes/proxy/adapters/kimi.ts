@@ -12,12 +12,14 @@ import { metrics } from "@/observability";
 import type { CreateClientOptions } from "@/types";
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
 import { createOpenAiCompatibleAdapterFactory } from "./openai-compatible-adapter";
+import { withSystemForDeveloperRole } from "./openai-translator-utils";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
 
 export const kimiAdapterFactory = createOpenAiCompatibleAdapterFactory({
   provider: "kimi",
   interactionType: "kimi:chatCompletions",
   getBaseUrl: () => config.llm.kimi.baseUrl,
+  prepareRequest: withSystemForDeveloperRole,
   createClient(
     apiKey: string | undefined,
     options: CreateClientOptions,

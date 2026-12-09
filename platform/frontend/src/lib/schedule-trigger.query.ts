@@ -55,6 +55,7 @@ export type ScheduleTrigger = {
     id: string;
     name: string | null;
     agentType: string | null;
+    usesRuntime?: boolean;
   } | null;
 };
 

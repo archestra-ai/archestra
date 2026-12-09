@@ -2,8 +2,8 @@
 import { expect, test } from "vitest";
 import { AppaGrokAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/grok";
 import {
+  childReturnMarker,
   collectAndStripChildReturns,
-  mintChildReturnMarker,
   WITHHELD_CHILD_RETURN,
 } from "./child-return";
 import { grokChildOutputs } from "./grok-child-return";
@@ -113,15 +113,7 @@ test("launch descriptions cannot smuggle output into parent inference", () => {
 
 test("display markers are removed but never substituted for durable return admission", () => {
   const value = "Exact admitted value";
-  const marker = mintChildReturnMarker({
-    organizationId: "synthetic",
-    callerId: "synthetic",
-    parentId: "root",
-    childId: `root:${child}`,
-    childNativeId: child,
-    spawnCallId: "spawn",
-    value,
-  });
+  const marker = childReturnMarker();
   const input = body(`${value}\n\n${marker}${footer()}`);
   const result = collectAndStripChildReturns(input, {
     grokSubagentReturns: true,

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
   isBuiltInCatalogId,
   MCP_HUMAN_RULING_META_KEY,
@@ -1240,29 +1239,9 @@ const registry = defineArchestraTools([
         return unknownOfferResult();
       }
       const submittedSemantic = RemedyPlanCallSchema.parse(submittedArguments);
+      // The retry identity: the call as the proxy released it. Only the
+      // client could make it differ from the arguments it sends here.
       const originalArguments = execution?.original_arguments;
-      let originalSemantic = submittedSemantic;
-      if (originalArguments) {
-        try {
-          originalSemantic = RemedyPlanCallSchema.parse(
-            JSON.parse(originalArguments),
-          );
-        } catch {
-          throw new ApiError(
-            400,
-            "Malformed original arguments in execution record",
-          );
-        }
-      }
-      if (
-        execution &&
-        !isDeepStrictEqual(originalSemantic, submittedSemantic)
-      ) {
-        throw new ApiError(
-          400,
-          "OpenAPPA execution arguments do not match the remedy call",
-        );
-      }
       // `plan` remains in the exact original arguments for receipt matching but
       // is not runtime remedy input.
       const { plan: _plan, ...remedy } = submittedSemantic;

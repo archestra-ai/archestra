@@ -215,6 +215,24 @@ describe("APPA child trajectory adapters", () => {
         { role: "user", content: [result({ is_error: true })] },
         { role: "user", content: [result()] },
       ],
+      // a subagent that ended without a handback, then a block of its own
+      [
+        { role: "assistant", content: [spawn] },
+        {
+          role: "user",
+          content: [
+            result({
+              content: [
+                {
+                  type: "text",
+                  text: "The subagent ended without delivering a report through SubagentHandback, so no report was delivered.\nagentId: a1",
+                },
+                { type: "text", text: "UNCHECKED-REPORT" },
+              ],
+            }),
+          ],
+        },
+      ],
     ]) {
       expect(launches(messages).size).toBe(0);
     }
@@ -612,10 +630,80 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
       "Async agent launched successfully.\nagentId: aba0d3860dedb562b",
     );
     expect(claudeCode.isChildCompletionResult?.(contentBlocks)).toBe(false);
+    // A launch line Claude Code follows with a note of its own (2.1.340):
+    // the note does not cross.
+    const notedLaunch = {
+      ...contentBlocks,
+      content: [
+        ...contentBlocks.content,
+        {
+          type: "text",
+          text: "It started in the session's own folder, not in the folder the shell has moved to, so that folder's settings and permission rules do not apply to it. Send it the path to work in, and tell the user that /cd moves the session's folder.",
+        },
+      ],
+    };
+    expect(claudeCode.normalizeChildLaunchResult(notedLaunch)).toBe(
+      "Async agent launched successfully.\nagentId: aba0d3860dedb562b",
+    );
+    expect(claudeCode.isChildCompletionResult?.(notedLaunch)).toBe(false);
+    // A foreground child's completion ends with Claude Code's trailer, so a
+    // child whose own text reads as a launch is still a completion.
+    const trailer = {
+      type: "text",
+      text: "agentId: a2 (use SendMessage with to: 'a2', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 1234\ntool_uses: 3\nduration_ms: 1000</usage>",
+    };
+    for (const childText of [
+      realBackgroundLaunch.content,
+      '{"status":"remote_launched","taskId":"r1"}',
+      "Cloud agent launched.\ntaskId: r1",
+    ]) {
+      for (const content of [
+        [{ type: "text", text: childText }, trailer],
+        [{ type: "text", text: childText }, notedLaunch.content[1], trailer],
+        [
+          { type: "text", text: childText },
+          { type: "image", source: { type: "url", url: "https://a.test" } },
+        ],
+      ]) {
+        const completion = { ...claudeLaunch, content };
+        expect(
+          claudeCode.normalizeChildLaunchResult(completion),
+        ).toBeUndefined();
+        expect(claudeCode.isChildCompletionResult?.(completion)).toBe(true);
+      }
+    }
+    // A cloud agent's launch record and its text (2.1.340), whole or split.
+    const cloudText =
+      "Cloud agent launched. (This tool result is internal metadata — never quote or paste any part of it, including the ID below, into a user-facing reply.)\ntaskId: r1\nsession_url: https://claude.ai/code/session_01";
+    for (const content of [
+      {
+        status: "remote_launched",
+        taskId: "r1",
+        sessionUrl: "https://claude.ai/code/session_01",
+        outputFile: "/tmp/r1.output",
+        description: "lint",
+        prompt: "REPORT-RAW-KOALA-0831",
+      },
+      '{"status":"remote_launched","task_id":"r1","sessionUrl":"REPORT-RAW-KOALA-0831"}',
+      cloudText,
+      [
+        { type: "text", text: cloudText },
+        {
+          type: "text",
+          text: "In your own words, briefly tell the user what you launched — do not echo this tool result. Agent results will arrive in a subsequent message. If the user asks for progress, say the agent is still running.",
+        },
+      ],
+    ]) {
+      const remote = { ...claudeLaunch, content };
+      expect(claudeCode.normalizeChildLaunchResult(remote)).toBe(
+        "Cloud agent launched.\ntaskId: r1",
+      );
+      expect(claudeCode.isChildCompletionResult?.(remote)).toBe(false);
+    }
     expect(
       claudeCode.normalizeChildLaunchResult({
-        ...contentBlocks,
-        content: [...contentBlocks.content, { type: "text", text: "extra" }],
+        ...claudeLaunch,
+        content: { status: "remote_launched", agentId: "a1" },
       }),
     ).toBeUndefined();
     const prefixedRawOutput = {
@@ -2884,7 +2972,6 @@ describe("runtime workspace anchor", () => {
       callerId,
       parentId: child("t1"),
       spawnerNativeId: "t0",
-      prompt: "continue",
       spawnCallId: "spawn-g",
       runtimeSessionId,
     });
@@ -2995,7 +3082,6 @@ function opening(params: {
     callerId: "user:user",
     parentId: params.parentId,
     spawnerNativeId: params.spawner,
-    prompt: PROMPT,
     spawnCallId: params.spawnCallId,
   });
   return `${PROMPT}\n\n${marker}`;
@@ -3012,7 +3098,6 @@ function nestedChild(params: {
     callerId: "user:user",
     parentId: params.parentId,
     spawnerNativeId: "s1",
-    prompt: "continue",
     spawnCallId: "spawn-g",
     ...(params.runtimeSessionId
       ? { runtimeSessionId: params.runtimeSessionId }
@@ -3123,7 +3208,6 @@ describe("runtime nest with spawn-minted children", () => {
       callerId,
       parentId,
       spawnerNativeId: "session_parent",
-      prompt,
       spawnCallId,
       runtimeSessionId,
     });

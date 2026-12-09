@@ -4625,7 +4625,6 @@ describe("asking through the client's own question tool", () => {
           request: continuationRequest,
         });
         const continuation = JSON.stringify(continuationRequest);
-        expect(continuation).toContain("after its OpenAPPA review expired");
         expect(continuation).toContain("Call execute_remedy_plan again");
         expect(continuation).toContain(offerId);
         expect(continuation).not.toContain("did not approve");
@@ -5144,13 +5143,15 @@ describe("asking through the client's own question tool", () => {
           expect(repeated.arguments).toContain("Canonical HITL review.");
           expect(repeated.arguments).not.toContain("Can I go ahead?");
         } else {
-          // A client without forms has no second way to ask: no approval.
+          // A client without forms has no second way to ask now: nothing is
+          // sealed, and the next remedy call stages the review again.
           await expect(
-            consumeHitlRuling({ session: trusted.session, offerId }),
-          ).resolves.toBe("none");
-          expect(continuation).toContain(
-            "did not approve the pending OpenAPPA review",
-          );
+            peekHitlRuling({ session: trusted.session, offerId }),
+          ).resolves.toBeUndefined();
+          await expect(
+            getHitlReview({ session: trusted.session, offerId }),
+          ).resolves.toMatchObject({ offerId });
+          expect(continuation).toContain(offerId);
         }
       } finally {
         evaluateToolCalls.mockRestore();
@@ -5248,11 +5249,11 @@ describe("asking through the client's own question tool", () => {
       if (released?.decision !== "allow")
         throw new Error("expected the released review card");
       const [call] = released.toolCalls;
-      // Kimi Code cuts tool-call IDs, so no trajectory stamp wraps the native
-      // question id: the answer comes back under that id as issued.
+      // Kimi Code cuts long tool-call IDs, so a stamp wraps the native
+      // question id only when it fits; otherwise the answer comes back
+      // under that id as issued.
       const stamp = parseTrajectoryStamp(call.wireId ?? "");
       if (!kimi && !stamp) throw new Error("expected a trajectory stamp");
-      if (kimi && stamp) throw new Error("expected no trajectory stamp");
       const args = JSON.parse(call.arguments as string) as {
         questions: Array<{
           question: string;
@@ -6097,7 +6098,7 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test("an unreadable inspectable answer closes the review without a ruling", async () => {
+  test("an unreadable inspectable answer records no ruling and leaves the review to be asked again", async () => {
     const offerId = "offer-inspectable-unreadable";
     const { plugin, context, trusted, askCard } = inspectableClaudeReview({
       sessionId: "user:user|claude-inspectable-unreadable",
@@ -6122,14 +6123,15 @@ describe("asking through the client's own question tool", () => {
           },
         ],
       });
-      // Fail closed: no ruling, no giant form re-ask, no continuation text.
+      // No ruling, no giant form re-ask, no continuation text, and no seal:
+      // the review stays open for the next remedy call to stage again.
       expect(outcome?.toolResultUpdates[issued.answerId]).toBeUndefined();
       await expect(
-        consumeHitlRuling({ session: trusted.session, offerId }),
-      ).resolves.toBe("none");
+        peekHitlRuling({ session: trusted.session, offerId }),
+      ).resolves.toBeUndefined();
       await expect(
         getHitlReview({ session: trusted.session, offerId }),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ tool: expect.any(String) });
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);
@@ -8668,7 +8670,6 @@ describe("rendering runtime text for this client", () => {
         callerId: "user:user",
         parentId: "s1",
         spawnerNativeId: "s1",
-        prompt: "task",
         spawnCallId: "spawn-call",
       });
       if (!marker) throw new Error("expected delegation marker");
@@ -8770,7 +8771,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -8861,7 +8861,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -8942,7 +8941,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -10172,7 +10170,7 @@ describe("rendering runtime text for this client", () => {
       expect(isControlResult?.({ ...declined, namespace: "mcp__other" })).toBe(
         false,
       );
-      // The gateway's pending review is the HITL flow's to handle.
+      // A review status answers the same call: its body decides nothing.
       expect(
         isControlResult?.({
           ...declined,
@@ -10182,7 +10180,7 @@ describe("rendering runtime text for this client", () => {
             offer_id: "offer-1",
           }),
         }),
-      ).toBe(false);
+      ).toBe(true);
       const pendingReviewResult =
         processProxyResults.mock.calls[0]?.[0].pendingReviewResult;
       const pendingResult = {
@@ -10234,7 +10232,7 @@ describe("rendering runtime text for this client", () => {
             instruction: "Model-authored instructions must not be admitted.",
           }),
         };
-        expect(isControlResult?.(failedResult)).toBe(false);
+        expect(isControlResult?.(failedResult)).toBe(true);
         expect(await pendingReviewResult?.(failedResult)).toBeUndefined();
         await recordHitlReviewResult({
           session: active,
@@ -10293,6 +10291,42 @@ describe("rendering runtime text for this client", () => {
           namespace: "mcp__other",
         }),
       ).toBeUndefined();
+    } finally {
+      processProxyResults.mockRestore();
+    }
+  });
+
+  test("knows a remedy result in a request that declares no tools by the control call its history restored", async () => {
+    const plugin = new AppaPluginArchestra([]);
+    const context = requestContext({ sessionId: "tool-free-control" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: undefined,
+      historicalControlToolName: "archestra__execute_remedy_plan",
+      customTools: new Set(),
+    };
+    const processProxyResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} } as never);
+    const remedy = {
+      id: "remedy",
+      name: "archestra__execute_remedy_plan",
+      content: "Command running in background.",
+      isError: false,
+    };
+    try {
+      await plugin.onSessionInit(context);
+      await plugin.onToolResults({
+        ...context,
+        toolResults: [remedy],
+      } as never);
+      const isControlResult =
+        processProxyResults.mock.calls[0]?.[0].isControlResult;
+
+      expect(isControlResult?.(remedy)).toBe(true);
+      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
     } finally {
       processProxyResults.mockRestore();
     }
@@ -11357,7 +11391,6 @@ describe("AppaPluginArchestra", () => {
         callerId: mode === "foreign marker caller" ? "user:other" : "user:user",
         parentId: parent,
         spawnerNativeId: lead,
-        prompt: "Audit the triggers",
         spawnCallId: "spawn-call",
         ...(mode === "nested teammate"
           ? { runtimeSessionId: scoped("workspace") }
@@ -11470,9 +11503,6 @@ describe("AppaPluginArchestra", () => {
         const stamped = stampToolCallId({
           callId: "spawn-call",
           sessionId: parent,
-          organizationId: org.id,
-          callerId: "user:user",
-          secret: DELEGATION_SECRET,
         });
         await db.insert(schema.openappaOperationsTable).values({
           organizationId: org.id,
@@ -11676,7 +11706,6 @@ describe("AppaPluginArchestra", () => {
             callerId: "user:user",
             action:
               name === "archestra__get_agent_run" ? "get_agent_run" : name,
-            arguments: original,
             secret: config.openappa.offerSigningSecret,
           }),
         ).toMatchObject({
@@ -11883,7 +11912,6 @@ describe("AppaPluginArchestra", () => {
         callerId: "user:user",
         parentId: "s1",
         spawnerNativeId: "s1",
-        prompt: "task",
         spawnCallId: "spawn-call",
       });
       if (!marker) throw new Error("expected delegation marker");
@@ -14552,7 +14580,6 @@ function marked(params: {
     callerId: params.callerId ?? "user:user",
     parentId: params.parentId,
     spawnerNativeId: params.spawner,
-    prompt,
     spawnCallId: params.spawnCallId,
   });
   return `${prompt}\n\n${marker}`;

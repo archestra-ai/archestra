@@ -41,9 +41,6 @@ const QUESTION_HEADER_MAX_LENGTH = 40;
 const SESSION_KEY = /^[A-Za-z0-9_.:-]{1,512}$/;
 const BACKGROUND_LAUNCH =
   /^Agent started in background with agent_id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\./;
-/** Copilot opens every user message, a child's included, with the current time. */
-const OPENING_PREAMBLE =
-  /^<current_datetime>[^<]*<\/current_datetime>\r?\n\r?\n/;
 
 /**
  * GitHub Copilot CLI on the proxy's OpenAI Responses wire.
@@ -131,11 +128,6 @@ export class AppaCopilotCliAdapter implements AppaClientAdapter {
 
   nativeConversationId(context: AppaMatchContext): string | undefined {
     return sessionKey(context);
-  }
-
-  /** The `task` prompt as the spawner wrote it, after Copilot's datetime line. */
-  childOpeningPrompt(text: string): string {
-    return text.replace(OPENING_PREAMBLE, "");
   }
 
   isSpawnTool(name: string, namespace?: string): boolean {

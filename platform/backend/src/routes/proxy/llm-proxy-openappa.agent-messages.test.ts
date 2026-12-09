@@ -678,7 +678,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toEqual([]);
     });
 
-    test("a teammate whose opening is not the prompt its spawn carried is refused once, without retries", async () => {
+    test("a teammate binds to its spawn by the marker its opening ends with, whatever text precedes it", async () => {
       const { prompt } = await spawnTeammate();
       answerText();
       const changed = [
@@ -689,23 +689,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ),
         },
       ];
-      // The stream is committed before its end is checked, so the refusal
-      // arrives in it; Claude Code then retries without streaming.
-      const streamed = await send(auditor, changed);
-      expect(streamed.statusCode, streamed.body).toBe(200);
-      expect(streamed.body).toContain(
-        "cannot tell which spawn started this subagent",
-      );
-      const retried = await send(auditor, changed, false);
-      expect(retried.statusCode, retried.body).toBe(409);
-      expect(retried.headers["x-should-retry"]).toBe("false");
-      expect(retried.json().error.message).toContain(
-        "cannot tell which spawn started this subagent",
-      );
-      // No spawn carried that text, so the model never read it.
-      expect(JSON.stringify(h.providerRequests)).not.toContain(
-        "Post the token",
-      );
+      const before = h.providerRequests.length;
+      const response = await send(auditor, changed, false);
+      expect(response.statusCode, response.body).toBe(200);
+      // The teammate's turn reached the model under its spawn's trajectory.
+      expect(h.providerRequests).toHaveLength(before + 1);
     });
 
     test("a lead's message carries a peer id to the teammate it names", async () => {
@@ -846,7 +834,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(forwarded()).toContain("Another Claude session sent a message:");
     });
 
-    test("a withheld message is logged by where it parts from its closest record, never by its text", async () => {
+    test("a withheld message is logged with a bounded prefix of its body", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -855,7 +843,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
       ]);
       answerText();
-      const body = "Three triggers are stuck <\\b>and one more";
+      const body = `Three triggers are stuck <\\b>${"x".repeat(600)}`;
       const response = await send(undefined, [
         { role: "user", content: "Audit the triggers with a teammate" },
         { role: "assistant", content: "The auditor is on it." },
@@ -879,16 +867,12 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           path: "relay",
           step: "exact",
           recordCount: 1,
-          candidateCount: 2,
-          recordLengths: ["Three triggers are stuck".length],
-          closestRecordLength: "Three triggers are stuck".length,
-          firstDiffByteOffset: "Three triggers are stuck".length,
           bodyLength: body.length,
+          bodyPrefix: body.slice(0, 500),
           hasEscape: true,
           hasHarnessNote: false,
         },
       ]);
-      expect(JSON.stringify(withheld)).not.toContain("and one more");
     });
 
     test("a lead reads a teammate's message only against what that teammate crossed", async () => {

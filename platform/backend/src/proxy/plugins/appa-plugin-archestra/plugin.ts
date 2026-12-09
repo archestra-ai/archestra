@@ -18,6 +18,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
+  truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
@@ -40,7 +41,7 @@ import { childSessionId, clientSessionId } from "@/openappa/actor";
 import { policyCallId } from "@/openappa/call-id";
 import {
   type AppaChildReturnCompletion,
-  mintChildReturnMarker,
+  childReturnMarker,
   WITHHELD_CHILD_RETURN,
 } from "@/openappa/child-return";
 import {
@@ -55,6 +56,7 @@ import {
   mintDelegationMarker,
   verifyDelegatedPrompt,
 } from "@/openappa/delegation";
+import { openappaEncryptedChat } from "@/openappa/encrypted-chat";
 import {
   GrokChildResumeRefusal,
   grokChildResumeSuffix,
@@ -633,8 +635,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     binding.nativeHitlRulings = nativeAnswers.rulings;
     // An unread answer leaves its review pending. Its own guidance asks again.
     binding.unreadNativeAnswerOfferIds = nativeAnswers.unreadOfferIds;
-    // An answer whose review expired is no ruling. Its own guidance has the
-    // review staged again.
+    // An answer whose review expired, or that could not be read, is no
+    // ruling. Its own guidance has the review staged again.
     binding.expiredNativeQuestionOfferIds = nativeAnswers.expiredOfferIds;
     // An inspect answer asks for the same card again. The instruction rides
     // the answer's own result text, so the request's earlier messages stay
@@ -950,6 +952,27 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     });
     binding.requiresRemedyContinuation =
       binding.pendingRemedyContinuation !== undefined;
+    // A spawn the runtime closed as never started also reads the client's own
+    // error, such as an unknown subagent type, so the model can correct the
+    // call. No subagent ran, so that text is the client's alone. It is added
+    // after remedy detection, which must read only the runtime's ruling.
+    const reporter = binding.adapter?.spawnErrorReporter;
+    for (const answer of toolResults) {
+      const settled = result.toolResultUpdates[answer.id];
+      const error = resultText(answer.content)?.trim();
+      if (
+        reporter &&
+        answer.isError === true &&
+        binding.adapter?.isSpawnTool(
+          answer.name,
+          answer.namespace,
+          answer.arguments,
+        ) &&
+        error &&
+        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
+      )
+        settled.content += `\n${reporter} reported: ${truncateCharsWithEllipsis(error, 500)}`;
+    }
     if (result.returnContract) {
       binding.returnContract = result.returnContract;
     }
@@ -1933,9 +1956,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           runtimeProofs.push({
             id: call.id,
             name: call.name,
-            action: runtime.action,
-            session,
-            spawn: runtime.spawn,
             wrapped: runtime.wrapper !== undefined,
           });
           released.push(signedCall({ call, runtime, proof }));
@@ -1988,7 +2008,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                 name: call.name,
                 field: "prompt",
                 appended,
-                continuationCallerId: session.caller_id,
               },
             };
           } catch (error) {
@@ -2438,16 +2457,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ? { decision: "release" }
         : { decision: "replace", responseText: admitted };
     }
-    const marker = mintChildReturnMarker({
-      organizationId: binding.session.organization_id,
-      callerId: binding.session.caller_id,
-      parentId: binding.session.parent_id,
-      childId: binding.session.session_id,
-      ...(childNativeId ? { childNativeId } : {}),
-      spawnCallId,
-      value: admitted,
-      ...(binding.adapter?.id === "codex" ? { format: "inline" as const } : {}),
-    });
+    const marker = childReturnMarker(
+      binding.adapter?.id === "codex" ? "inline" : "full",
+    );
     return {
       decision: "replace",
       responseText: `${admitted}\n\n${marker}`,
@@ -2649,7 +2661,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     binding: AppaPluginBinding,
     context: LlmProxyToolCallsContext,
     session: OpenAppaSession,
-  ): ((prompt: string, callId: string) => string | undefined) | undefined {
+  ): ((callId: string) => string | undefined) | undefined {
     const spawnerNativeId = binding.spawnerNativeId;
     if (
       !binding.request.delegation ||
@@ -2667,13 +2679,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // The spawner's current trajectory, as the client knows it: the caller
     // scope never reaches a client transcript.
     const parentId = withoutCallerScope(session, session.session_id);
-    return (prompt, callId) =>
+    return (callId) =>
       mintDelegationMarker({
         organizationId: session.organization_id,
         callerId: session.caller_id,
         parentId,
         spawnerNativeId,
-        prompt,
         spawnCallId: callId,
         ...(binding.runtimeSessionId
           ? { runtimeSessionId: binding.runtimeSessionId }
@@ -3276,7 +3287,7 @@ async function correlatedClaudeTeammateId(
           organizationId: session.organization_id,
           callerId: session.caller_id,
           spawnerNativeId: parentNativeId,
-        })?.promptDigest,
+        }) !== undefined,
     );
   const spawnCallId = marker ? marker.spawnCallId : receipt?.spawnCallId;
   if (!spawnCallId) return undefined;
@@ -3847,38 +3858,18 @@ async function approveChildReturnCarriers(params: {
         "OpenAPPA withheld a subagent result",
       );
   };
-  const omissionCandidates =
-    adapter?.id === "grok-build"
-      ? nativeResults.filter(
-          (result) => result.content === GROK_OMITTED_TOOL_RESULT,
-        )
-      : [];
-  if (omissionCandidates.length > 0) {
-    const completed = await OpenAppaSessionModel.completedToolResultIds({
-      organizationId: params.binding.session.organization_id,
-      sessionId: params.binding.session.session_id,
-      callerId: params.binding.session.caller_id,
-      parentId: params.binding.session.parent_id,
-      toolCallIds: omissionCandidates.map((result) =>
-        withoutTrajectoryStamp(result.id),
-      ),
-    });
-    for (const result of omissionCandidates) {
-      if (completed.has(withoutTrajectoryStamp(result.id))) {
-        omitted.add(result.id);
-      }
-    }
-    // The fixed placeholder carries no child bytes. Keep it omitted rather
-    // than restoring the old output or submitting a new return to the runtime.
-    // Unknown/pending calls remain in completionResults and fail closed.
-    if (omitted.size > 0)
-      logger.info(
-        { count: omitted.size },
-        "Grok replayed omitted child results with completed receipts",
-      );
-  }
+  // Grok replaces a result too old to keep with a fixed placeholder. It
+  // carries no child bytes, so it stays omitted rather than restoring the old
+  // output or submitting a new return to the runtime.
+  if (adapter?.id === "grok-build")
+    for (const result of nativeResults)
+      if (result.content === GROK_OMITTED_TOOL_RESULT) omitted.add(result.id);
   const completionResults = nativeResults.filter(
     (result) => !omitted.has(result.id),
+  );
+  // Child-result envelopes the loop below rewrites whole.
+  const rewrittenEnvelopes = new Set(
+    completionResults.map((result) => withoutTrajectoryStamp(result.id)),
   );
   if (completions.length === 0 && completionResults.length === 0) {
     return returned();
@@ -4015,9 +4006,10 @@ async function approveChildReturnCarriers(params: {
       ? withoutTrajectoryStamp(completion.envelopeId)
       : undefined;
     // A native client can frame a host rejection as a completed child result.
-    // It is not a crossing. Match the exact diagnostic (legacy clients) or
-    // fixed status against a durable rejection with this parent and child.
-    // Never accept a client-supplied failure string on its own.
+    // It is not a crossing. A durable rejection with this parent and child
+    // settles a child result whatever it shows, since that result is rewritten
+    // to the fixed failure status. Any other carrier keeps its bytes, so it
+    // must show the exact diagnostic (legacy clients) or fixed status.
     if (
       candidates.length === 0 &&
       adapter?.id === "grok-build" &&
@@ -4036,7 +4028,8 @@ async function approveChildReturnCarriers(params: {
           record.childNativeId === completion.childNativeId &&
           (expectedSpawn === undefined ||
             withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn) &&
-          (completion.value === GROK_REJECTED_CHILD_RETURN ||
+          (rewrittenEnvelopes.has(envelopeId) ||
+            completion.value === GROK_REJECTED_CHILD_RETURN ||
             completion.value === record.notice),
       );
       if (
@@ -4714,9 +4707,6 @@ async function signObservedRuntimeCalls(
       runtimeProofs.push({
         id: call.id,
         name: call.name,
-        action: runtime.action,
-        session: observer.session,
-        spawn: false,
         wrapped: runtime.wrapper !== undefined,
       });
       toolCalls.push(signedCall({ call, runtime, proof }));
@@ -4779,9 +4769,12 @@ async function admitRelayReports(params: {
   if (!adapter?.admitRelayReport) return;
   const reports = params.results.filter(
     (result) =>
-      // Ingress restored this server-issued ruling under the original call
-      // name. The message never ran, so this is not a native delivery receipt.
-      // Use the verified provenance set, never a client-supplied text prefix.
+      // Ingress restored a ruling under the original call name. The set is
+      // not provenance: a model can emit a self-naming notice call and put
+      // its own id in it. Exempting these is safe because restoration
+      // overwrites the result with the ruling text from the call's own
+      // arguments, so it only ever holds the model's own text, never child or
+      // relay bytes.
       !params.binding.request.restoredNoticeCallIds?.has(result.id) &&
       adapter.isRelayTool?.(result.name, result.namespace) &&
       (!result.isError || adapter.admitsFailedRelayReports) &&
@@ -5348,7 +5341,7 @@ function logWithheldArrival(params: {
       path: params.path,
       ...unmatched,
       step: params.step ?? unmatched?.step ?? "unparsed",
-      bodyLength: Buffer.byteLength(arrival.body),
+      ...loggedBody(params.session, arrival.body),
       hasEscape: arrival.body.includes("<\\"),
       hasHarnessNote: arrival.body.includes("[harness:"),
     },
@@ -5922,16 +5915,9 @@ async function admitChildHandback(params: {
       feedback: admitted || "OpenAPPA withheld the child return",
     };
   }
-  const marker = mintChildReturnMarker({
-    organizationId: binding.session.organization_id,
-    callerId: binding.session.caller_id,
-    parentId: binding.session.parent_id,
-    childId: binding.session.session_id,
-    ...(childNativeId ? { childNativeId } : {}),
-    spawnCallId,
-    value: admitted,
-    ...(binding.adapter?.id === "codex" ? { format: "inline" as const } : {}),
-  });
+  const marker = childReturnMarker(
+    binding.adapter?.id === "codex" ? "inline" : "full",
+  );
   const returnText = admitted ? `${admitted}\n\n${marker}` : marker;
   const rewritten = adapter?.rewriteChildHandback?.(call.arguments, returnText);
   return {
@@ -6099,7 +6085,7 @@ function withAddedArguments(
 function withDelegationMarker(params: {
   call: ToolCall;
   adapter: AppaClientAdapter;
-  mint: (prompt: string, callId: string) => string | undefined;
+  mint: (callId: string) => string | undefined;
 }): { call: ToolCall; annotation: LlmProxyToolCallAnnotation } | undefined {
   const { call } = params;
   const prompt = markablePrompt(params.adapter, call);
@@ -6108,14 +6094,14 @@ function withDelegationMarker(params: {
   let next: unknown;
   switch (prompt.kind) {
     case "text": {
-      const marker = params.mint(prompt.value, call.id);
+      const marker = params.mint(call.id);
       if (!marker) return undefined;
       appended = `\n\n${marker}`;
       next = prompt.value + appended;
       break;
     }
     case "items": {
-      const marker = params.mint("", call.id);
+      const marker = params.mint(call.id);
       if (!marker) return undefined;
       appended = { type: "text", text: marker };
       next = [...prompt.value, appended];
@@ -6177,7 +6163,7 @@ function markablePrompt(
 function spawnNamingOf(params: {
   call: ToolCall;
   adapter: AppaClientAdapter | undefined;
-  mint: ((prompt: string, callId: string) => string | undefined) | undefined;
+  mint: ((callId: string) => string | undefined) | undefined;
   runtimeCall: boolean;
 }): SpawnNaming {
   return params.mint &&
@@ -6504,7 +6490,7 @@ function outputTexts(value: unknown, depth = 0): string[] {
 /**
  * A spawn result reported to the runtime as a failed spawn, by its shape. Its
  * block types and status are logged only as known values, so no result text
- * reaches the log apart from a client error's bounded prefix.
+ * reaches the log apart from the bounded prefix `loggedBody` allows.
  */
 function logFailedSpawn(
   session: OpenAppaSession,
@@ -6516,6 +6502,7 @@ function logFailedSpawn(
   const text = resultText(result.content) ?? "";
   const status =
     asRecord(result.content)?.status ?? parseJsonObject(text)?.status;
+  const { bodyPrefix, bodyLength } = loggedBody(session, text);
   logger.info(
     {
       sessionId: session.session_id,
@@ -6532,11 +6519,40 @@ function logFailedSpawn(
       ...(status === undefined
         ? {}
         : { status: knownOrOther(KNOWN_SPAWN_STATUSES, status) }),
-      ...(result.isError ? { clientError: text.slice(0, 500) } : {}),
+      resultLength: bodyLength,
+      ...(bodyPrefix === undefined ? {} : { resultPrefix: bodyPrefix }),
     },
     "OpenAPPA reported a spawn result as a failed spawn",
   );
 }
+
+const LOGGED_BODY_PREFIX_CHARS = 500;
+
+/**
+ * A body's length and, unless its content is encrypted at rest, its first
+ * characters, for a diagnostic log.
+ */
+function loggedBody(
+  session: OpenAppaSession,
+  body: string,
+): { bodyLength: number; bodyPrefix?: string } {
+  const encrypted =
+    Boolean(config.contentEncryption.secret) ||
+    openappaEncryptedChat(session.organization_id, session.session_id) !== null;
+  return {
+    bodyLength: body.length,
+    ...(encrypted
+      ? {}
+      : { bodyPrefix: body.slice(0, LOGGED_BODY_PREFIX_CHARS) }),
+  };
+}
+
+/**
+ * How the runtime's reason for closing a spawn that never started begins. It
+ * closes one so only when no subagent bound to the spawn's fork.
+ */
+const SPAWN_NEVER_STARTED =
+  "the subagent did not start, so it returned no result.";
 
 const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([
   "string",
@@ -7372,6 +7388,14 @@ async function recordNativeHitlRulings(params: {
               reason: "stale_card",
             });
           break;
+        case "unreadable":
+          expiredOfferIds.push(...claim.offerIds);
+          await noteAnswerNotRecorded({
+            binding: params.binding,
+            offerIds: claim.offerIds,
+            reason: "answer_unreadable",
+          });
+          break;
       }
       continue;
     }
@@ -7457,12 +7481,17 @@ async function recordNativeHitlRulings(params: {
         }
         continue;
       }
+      // As with an expired review, nothing is sealed: the next remedy call
+      // stages the review again and the user is asked again.
+      expiredOfferIds.push(...claim.offerIds);
+      await noteAnswerNotRecorded({
+        binding: params.binding,
+        offerIds: claim.offerIds,
+        reason: "answer_unreadable",
+      });
+      continue;
     }
-    if (
-      isNativeNoAnswer(reading) ||
-      reading === "unrecognized" ||
-      reading === "none"
-    ) {
+    if (isNativeNoAnswer(reading) || reading === "none") {
       for (const offerId of claim.offerIds) {
         const review = await getHitlReview({
           session: params.binding.session,
@@ -7551,13 +7580,15 @@ type HitlReviewContinuation = {
 
 type InspectableHitlAnswerOutcome =
   | { kind: "ruling"; ruling: RecordedNativeHitlRuling }
-  | { kind: "continued"; continuation: HitlReviewContinuation };
+  | { kind: "continued"; continuation: HitlReviewContinuation }
+  /** Read as no answer: the review stays open and is staged again. */
+  | { kind: "unreadable" };
 
 /**
  * Reads the answer to a card that offered Inspect. Allow and Deny record the
  * ruling; Inspect asks for the complete review as conversation text. A known
- * no-answer seals the review; an unreadable answer fails closed without the
- * form. A stale answer — a card superseded before its inspection text was
+ * no-answer seals the review; an unreadable answer records nothing and the
+ * review is staged again. A stale answer — a card superseded before its inspection text was
  * delivered, a forged marker — changes nothing.
  */
 async function recordInspectableHitlAnswer(params: {
@@ -7667,15 +7698,13 @@ async function recordInspectableHitlAnswer(params: {
     // A label this card never offered is no answer at all.
     return { kind: "ruling", ruling: await sealInspectableClosure(params) };
   }
-  // An answer the adapter cannot read closes the review without a ruling:
-  // the gateway form would show the whole question again, and a form
-  // approval must not skip the inspection the reviewer requested.
+  // An answer the adapter cannot read is no ruling. It is not taken to the
+  // gateway form either: a form approval must not skip the inspection the
+  // reviewer requested.
+  if (reading === "unrecognized") return { kind: "unreadable" };
   return {
     kind: "ruling",
-    ruling: await sealInspectableClosure({
-      ...params,
-      ...(reading === "unrecognized" ? {} : { closure: reading }),
-    }),
+    ruling: await sealInspectableClosure({ ...params, closure: reading }),
   };
 }
 
@@ -7940,21 +7969,22 @@ async function renewContinuationLease(
 
 /**
  * Whether a result answers this request's declared remedy call: the same tool
- * in the same namespace, as the request's identity resolves it. A pending
- * review is the gateway's own answer to that call, and the HITL flow handles
- * it.
+ * in the same namespace, as the request's identity resolves it. A request that
+ * declares no tools has only the control call its history restored.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string; content: unknown },
+  result: { name: string; namespace?: string },
 ): boolean {
+  if (!binding.request.tools)
+    return result.name === binding.request.historicalControlToolName;
   const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return false;
-  return reviewResultStatus(result.content, 0) === null;
+    result.namespace ?? binding.request.tools.namespaces?.get(result.name);
+  return isSpecialToolMember(
+    binding,
+    { name: result.name, namespace },
+    "control",
+  );
 }
 
 async function pendingReviewResult(
@@ -8367,7 +8397,7 @@ function unreadNativeAnswerGuidance(offerIds: readonly string[]): string {
 
 function expiredNativeQuestionGuidance(offerIds: readonly string[]): string {
   return [
-    "The last approval question was answered after its OpenAPPA review expired, so the platform recorded no ruling and the call stays blocked.",
+    "The platform could not record the answer to the last approval question, so there is no ruling and the call stays blocked.",
     "Call execute_remedy_plan again with the plan shown earlier in the conversation; the platform then asks the user again.",
     "Retry the blocked call only after execute_remedy_plan reports that the plan is authorized.",
     `Offer IDs: ${JSON.stringify(offerIds)}.`,
@@ -8975,11 +9005,10 @@ function trajectoryStamper(
     ) => LlmProxyToolCallsContext["toolCalls"][number])
   | undefined {
   const { session, stampSessionId } = binding;
-  const callerId = session.caller_id;
-  const secret = config.openappa.offerSigningSecret;
+  // An unsigned deployment runs without OpenAPPA's wire identities.
   if (
-    !callerId ||
-    secret.length === 0 ||
+    !session.caller_id ||
+    config.openappa.offerSigningSecret.length === 0 ||
     !appaWireFamily(context.interactionType) ||
     !stampSessionId ||
     shortensToolCallIds(context)
@@ -8992,9 +9021,6 @@ function trajectoryStamper(
       // such as the signed native-question ID used to claim a HITL answer.
       callId: call.wireId ?? call.id,
       sessionId: stampSessionId,
-      organizationId: session.organization_id,
-      callerId,
-      secret,
     });
     // A client that cuts longer IDs would send back one the proxy cannot match.
     return limit !== undefined && wireId.length > limit

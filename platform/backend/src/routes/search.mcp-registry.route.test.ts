@@ -1214,6 +1214,47 @@ describe("MCP registry list routes", () => {
       };
       expect(page.attentionTiers).toEqual([[own.id]]);
     });
+
+    test("ranks the caller's own lapsed sign-in on an item reached only through Admin access", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const member = await makeUser();
+      await makeMember(member.id, ctx.organizationId, { role: "member" });
+      const oauthFailure = {
+        oauthRefreshError: "refresh_failed" as const,
+        oauthRefreshFailedAt: new Date("2026-09-01T00:00:00Z"),
+      };
+      const theirs = await makeItem(makeInternalMcpCatalog, "theirs", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: theirs.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+        ...oauthFailure,
+      });
+      const orgOnly = await makeItem(makeInternalMcpCatalog, "org-only", {
+        access: "personal",
+        authorId: member.id,
+        serverType: "remote",
+      });
+      await makeMcpServer({
+        catalogId: orgOnly.id,
+        ownerId: member.id,
+        scope: "org",
+        ...oauthFailure,
+      });
+
+      const page = (await search({ sortBy: "attention" })) as RegistryPage & {
+        attentionTiers?: string[][];
+      };
+      expect(page.attentionTiers).toEqual([[theirs.id]]);
+    });
   });
 
   describe("GET /api/internal_mcp_catalog/:id/icon", () => {

@@ -670,6 +670,57 @@ describe("computeMcpServerIssues", () => {
     expect(attentionSortRank(issues.get("r"))).toBe(2);
     expect(attentionRankTiers(issues)).toEqual([[]]);
   });
+
+  // The admin's own sign-in or install is theirs to fix wherever the item
+  // sits: their tool calls fail through it. It counts and ranks, and only it:
+  // an org connection next to it on the same item still does not.
+  it("counts the admin's own connection and install on an item reached only through Admin access", () => {
+    const issues = computeMcpServerIssues({
+      items: [
+        item({ id: "r", serverType: "remote", adminAccessOnly: true }),
+        item({ id: "l", adminAccessOnly: true }),
+        item({ id: "org-only", serverType: "remote", adminAccessOnly: true }),
+      ],
+      servers: [
+        server({
+          id: "my-conn",
+          catalogId: "r",
+          oauthRefreshError: "refresh_failed",
+        }),
+        server({
+          id: "my-install",
+          catalogId: "l",
+          localInstallationStatus: "error",
+        }),
+        server({
+          id: "org-conn",
+          catalogId: "org-only",
+          ownerId: OTHER,
+          scope: "org",
+          oauthRefreshError: "refresh_failed",
+        }),
+      ],
+      deploymentStatuses: {},
+      viewer: admin,
+    });
+
+    expect(issues.get("r")).toEqual([
+      expect.objectContaining({
+        audience: "you",
+        adminAccessOnly: true,
+        viewerOwned: true,
+      }),
+    ]);
+    expect(attentionCatalogIds(issues, { audience: "you" })).toEqual([
+      "r",
+      "l",
+    ]);
+    expect(attentionKindCounts(issues, { audience: "you" })).toEqual([
+      { kind: "failed-to-start", count: 1 },
+      { kind: "needs-reauth", count: 1 },
+    ]);
+    expect(attentionRankTiers(issues)).toEqual([["l", "r"]]);
+  });
 });
 
 describe("facets", () => {

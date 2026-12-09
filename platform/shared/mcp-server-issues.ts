@@ -80,11 +80,18 @@ export interface McpServerIssue {
    */
   noDeployment?: boolean;
   /**
-   * The viewer reaches the item only through Admin access. The issue still
-   * shows on the item's row and page, but no facet counts it and it is not
-   * ranked: the count and Action required cover what the default list shows.
+   * The viewer reaches the item only through Admin access. Its issues still
+   * show on the item's row and page, but no facet counts them and they are
+   * not ranked, unless they are `viewerOwned`: the count and Action required
+   * cover what the default list shows, plus the viewer's own connections and
+   * installs wherever they are.
    */
   adminAccessOnly?: boolean;
+  /**
+   * Set with `adminAccessOnly` when the issue is on a personal connection or
+   * install the viewer owns.
+   */
+  viewerOwned?: boolean;
 }
 
 /** One of the viewer's own alert dismissals, as the issue rule reads it. */
@@ -225,12 +232,13 @@ export function attentionCatalogIds(
     // re-authenticated, and the list never shows it.
     if (catalogId === ARCHESTRA_MCP_CATALOG_ID) continue;
     // Neither does the default list show an item reached only through Admin
-    // access, so no count names it.
-    if (issues.some((issue) => issue.adminAccessOnly)) continue;
+    // access, so only the viewer's own connections and installs on it count.
+    const counted = countedIssues(issues);
+    if (counted.length === 0) continue;
     const matches =
       audience === "muted"
-        ? issues.some((issue) => issue.muted)
-        : audienceFacetOf(issues) === audience;
+        ? counted.some((issue) => issue.muted)
+        : audienceFacetOf(counted) === audience;
     if (matches) ids.push(catalogId);
   }
   return ids;
@@ -249,7 +257,7 @@ export function attentionKindCounts(
   const counts = new Map<McpServerIssueKind, number>();
   for (const catalogId of attentionCatalogIds(issuesByCatalog, { audience })) {
     const kinds = new Set(
-      facetIssues(issuesByCatalog.get(catalogId) ?? [], audience).map(
+      facetIssues(countedIssues(issuesByCatalog.get(catalogId)), audience).map(
         (issue) => issue.kind,
       ),
     );
@@ -264,8 +272,7 @@ export function attentionKindCounts(
 export function attentionSortRank(
   issues: McpServerIssue[] | undefined,
 ): number {
-  const own = facetIssues(issues ?? [], "you");
-  return own.length > 0 && !own.some((issue) => issue.adminAccessOnly) ? 0 : 2;
+  return facetIssues(countedIssues(issues), "you").length > 0 ? 0 : 2;
 }
 
 /**
@@ -532,6 +539,16 @@ export function withSharedMultitenantStatuses({
 // ===== Internal pieces =====
 
 /**
+ * The issues the counts and the attention order read: all but those on an
+ * item reached only through Admin access that are not the viewer's own.
+ */
+function countedIssues(issues: McpServerIssue[] | undefined): McpServerIssue[] {
+  return (issues ?? []).filter(
+    (issue) => !issue.adminAccessOnly || issue.viewerOwned,
+  );
+}
+
+/**
  * The audience facet an item lands in, or null when it has nothing
  * outstanding left. Muted issues are dropped first: a muted item leaves both
  * audience counts and is reached through the Muted facet instead.
@@ -563,6 +580,15 @@ function computeItemIssues({
   const isLocal = item.serverType === "local";
   const viewerCanFix = (s: InstalledServerForIssues) =>
     canFixInstall({ server: s, viewer });
+  // The viewer's own personal connection or install: theirs to fix wherever
+  // the item sits, so it counts even on an item reached only through Admin
+  // access. Marked only there, the one place it changes a count.
+  const viewerOwns = (s: InstalledServerForIssues) =>
+    !!item.adminAccessOnly &&
+    !!viewer.userId &&
+    s.ownerId === viewer.userId &&
+    !s.teamId &&
+    s.scope !== "org";
   const push = (
     input: Omit<
       McpServerIssue,
@@ -653,6 +679,9 @@ function computeItemIssues({
         kind,
         audience: viewerCanFix(s) ? "you" : "others",
         serverId: item.multitenant ? undefined : s.id,
+        ...((item.multitenant ? servers.some(viewerOwns) : viewerOwns(s))
+          ? { viewerOwned: true }
+          : {}),
         ...(kind === "not-running" && entry?.state === "not_created"
           ? { noDeployment: true }
           : {}),
@@ -704,6 +733,7 @@ function computeItemIssues({
       kind: "needs-reauth",
       audience: onViewerConnection && canReauthenticate ? "you" : "others",
       onViewerConnection,
+      ...(viewerOwns(s) ? { viewerOwned: true } : {}),
       serverId: s.id,
       detail:
         s.oauthRefreshErrorDescription ?? s.oauthRefreshErrorMessage ?? null,

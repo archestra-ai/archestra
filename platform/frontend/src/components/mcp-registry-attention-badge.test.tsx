@@ -171,6 +171,34 @@ describe("McpRegistryAttentionBadge over the issue rule", () => {
       }),
     ).toHaveAttribute("href", "/mcp/registry?status=needs-my-action");
   });
+
+  // The admin's own sign-in is theirs to renew wherever the item sits, so it
+  // counts, and the link turns Admin access on to open that row too.
+  it("counts the admin's own lapsed sign-in on an item reached only through Admin access", () => {
+    viewer.isAdmin = true;
+    givenIndex([
+      lapsedConnection("mine", { ownerId: ME }),
+      lapsedConnection("mine-elsewhere", {
+        ownerId: ME,
+        adminAccessOnly: true,
+      }),
+      lapsedConnection("org-only", {
+        ownerId: OTHER,
+        scope: "org",
+        adminAccessOnly: true,
+      }),
+    ]);
+    render(<McpRegistryAttentionBadge />);
+
+    expect(
+      screen.getByRole("link", {
+        name: "2 MCP servers need attention, show them",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/mcp/registry?status=needs-my-action&access=mine,shared,org,others",
+    );
+  });
 });
 
 /** Every listed catalog item carries the given kinds, all the viewer's to fix. */

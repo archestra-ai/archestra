@@ -838,12 +838,14 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
 
 // The gateway's dispatch of a remedy is the one writer of its records, and
 // Claude Code may run the remedy in the background. A result for that call,
-// a placeholder or the real one, reads what the dispatch recorded whenever it
+// an early report or the real one, reads what the dispatch recorded whenever it
 // arrives, and the proxy writes no receipt of its own.
 describe("a Claude Code remedy result read from the gateway's record", () => {
   const REMEDY = "toolu-remedy";
   const CONTROL = "archestra__execute_remedy_plan";
   const declare = { label: {} };
+  /** What a client reports for a call it moved to the background. */
+  const EARLY = "Command running in background with ID: remedy-1.";
 
   const startRemedy = async (
     fixtures: Pick<
@@ -905,7 +907,7 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
   };
 
   ledgerTest(
-    "a placeholder ahead of the dispatch confirms nothing, and the remedy still runs under its id",
+    "a result ahead of the dispatch confirms nothing, and the remedy still runs under its id",
     async ({ makeOrganization, makeAdmin, makeMember }) => {
       const remedy = await startRemedy({
         makeOrganization,
@@ -913,7 +915,7 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
         makeMember,
       });
 
-      expect(await remedy.report(PENDING_RESULT)).toEqual({
+      expect(await remedy.report(EARLY)).toEqual({
         content: expect.any(String),
         outputSource: "runtime",
         code: "remedy_outcome_unconfirmed",
@@ -921,9 +923,7 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
       expect(await remedy.receipts()).toEqual({ operations: [], results: [] });
 
       const decision = await remedy.run();
-      expect(await remedy.report(PENDING_RESULT)).toEqual(
-        remedy.replayed(decision),
-      );
+      expect(await remedy.report(EARLY)).toEqual(remedy.replayed(decision));
     },
   );
 
@@ -948,7 +948,7 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
       );
       const held = await remedy.receipts();
 
-      expect(await remedy.report(PENDING_RESULT)).toEqual({
+      expect(await remedy.report(EARLY)).toEqual({
         content: expect.any(String),
         outputSource: "runtime",
         code: "remedy_outcome_pending",
@@ -974,9 +974,7 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
       const between = await remedy.receipts();
       expect(between.results).toEqual([]);
 
-      expect(await remedy.report(PENDING_RESULT)).toEqual(
-        remedy.replayed(decision),
-      );
+      expect(await remedy.report(EARLY)).toEqual(remedy.replayed(decision));
       expect(await remedy.receipts()).toEqual(between);
     },
   );
@@ -992,10 +990,7 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
       const decision = await remedy.run();
       const completed = await remedy.receipts();
 
-      for (const content of [
-        PENDING_RESULT,
-        "The user rejected this tool call.",
-      ]) {
+      for (const content of [EARLY, "The user rejected this tool call."]) {
         expect(await remedy.report(content)).toEqual(remedy.replayed(decision));
       }
       expect(await remedy.receipts()).toEqual(completed);

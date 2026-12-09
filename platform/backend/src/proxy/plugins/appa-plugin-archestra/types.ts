@@ -552,9 +552,27 @@ export type AppaRelayArrival = {
    * Keeps the text the records show its sender sent here, and withholds the
    * rest in the request the model reads. Records are the retained values.
    */
-  admit(records: readonly string[]): { withheld: boolean };
+  admit(records: readonly string[]): {
+    withheld: boolean;
+    unmatched?: AppaRelayUnmatched;
+  };
   /** Replaces the text the model reads. Does not decide whether it crossed. */
   replace(text: string): void;
+};
+
+/** Why a withheld body matched no record, for the host's logs. Never the body. */
+export type AppaRelayUnmatched = {
+  /** The last match the body failed. */
+  step: "exact" | "unmarked" | "handback_report" | "team_protocol";
+  recordCount: number;
+  /** The records and their enveloped forms the closest match is chosen from. */
+  candidateCount: number;
+  recordLengths: number[];
+  /** Against the record sharing the longest prefix with the compared text. */
+  closestRecordLength?: number;
+  firstDiffByteOffset?: number;
+  /** The search stopped at its budget, so no closest record is named. */
+  budgetExhausted?: true;
 };
 
 /** The arguments of the platform's ask_user tool. */

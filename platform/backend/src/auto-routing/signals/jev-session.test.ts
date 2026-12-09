@@ -155,6 +155,8 @@ describe("JevSessionSource", () => {
       makeSecret,
       makeLlmProviderApiKey,
     }) => {
+      // A stored key is still sent as itself with Microsoft Entra ID on.
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(true);
       const endpoint =
         "https://res.cognitiveservices.azure.com/providers/microsoft/v1/systemone";
       const org = await makeOrganization();
@@ -274,6 +276,34 @@ describe("JevSessionSource", () => {
       });
 
       expect(result.pLong).toBe(0.35);
+    });
+
+    test("Microsoft Entra ID token timeouts open the circuit", async ({
+      makeOrganization,
+      makeLlmProviderApiKey,
+    }) => {
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(true);
+      const tokenProvider = vi.fn(() => delay("infinite").then(() => "token"));
+      vi.mocked(getAzureCognitiveServicesBearerTokenProvider).mockReturnValue(
+        tokenProvider,
+      );
+      const org = await makeOrganization();
+      const key = await makeLlmProviderApiKey(org.id, null, {
+        provider: "azure",
+        baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      });
+      const ctx = {
+        organizationId: org.id,
+        apiKeyId: key.id,
+        timeoutMs: 20,
+        useCircuitBreaker: true,
+      };
+
+      for (let i = 0; i < 3; i++) {
+        await expectSourceError(source.read(INPUT, ctx), "timeout");
+      }
+      await expectSourceError(source.read(INPUT, ctx), "circuit_open");
+      expect(tokenProvider).toHaveBeenCalledTimes(3);
     });
 
     test("a keyless Azure Foundry key cannot score without Microsoft Entra ID", async ({

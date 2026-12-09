@@ -218,29 +218,27 @@ export class JevSessionSource implements PreRunSignalSource<
     const timeoutMs = ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs;
     // Without a key, the breaker keys on the key's id alone: tokens rotate.
     const normalizedApiKey = apiKey?.replace(/^Bearer\s+/i, "") ?? "";
-    // A process's first token can take most of a read's time, so it gets its
-    // own; the token is then cached until shortly before it expires.
-    const credential = entraId
-      ? await entraIdToken(AbortSignal.timeout(timeoutMs))
-      : normalizedApiKey;
-    let endpoint: DecisionEndpoint;
-    try {
-      endpoint = decisionEndpoint({
-        provider,
-        apiKey: credential,
-        entraId,
-        baseUrl: baseUrl ?? null,
-        model: this.spec.model,
-      });
-    } catch (error) {
-      throw new SignalSourceError(
-        "http",
-        "Decision model endpoint URL is invalid",
-        {
-          cause: error,
-        },
-      );
-    }
+    const endpointFor = (credential: string): DecisionEndpoint => {
+      try {
+        return decisionEndpoint({
+          provider,
+          apiKey: credential,
+          entraId,
+          baseUrl: baseUrl ?? null,
+          model: this.spec.model,
+        });
+      } catch (error) {
+        throw new SignalSourceError(
+          "http",
+          "Decision model endpoint URL is invalid",
+          {
+            cause: error,
+          },
+        );
+      }
+    };
+    // A keyless key's token is fetched once the breaker lets the read through.
+    let endpoint = endpointFor(normalizedApiKey);
     const { url } = endpoint;
     assertHttpUrl(url);
     let permit: CircuitPermit | null = null;
@@ -274,6 +272,13 @@ export class JevSessionSource implements PreRunSignalSource<
       throw error;
     }
     try {
+      if (entraId) {
+        // A process's first token can take most of a read's time, so it gets
+        // its own; the token is then cached until shortly before it expires.
+        endpoint = endpointFor(
+          await entraIdToken(AbortSignal.timeout(timeoutMs)),
+        );
+      }
       const timeout = AbortSignal.timeout(timeoutMs);
       const body = await postDecisions({
         url,

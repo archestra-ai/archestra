@@ -174,6 +174,8 @@ Let Archestra sign in to Azure as itself, so no Azure key is stored anywhere. It
 2. Give that identity a role on the Azure resource: **Cognitive Services OpenAI User** for Azure OpenAI, or **Cognitive Services User** for Foundry Models.
 3. Add Azure as above, with the API key empty.
 
+The same identity scores sessions for [Auto Routing](/docs/llm-proxy/auto-routing) when you pick a Microsoft decision model, such as `Microsoft-Decision-1.1`, on a keyless Azure key. With Entra ID on, Archestra also adds an organization-wide **Azure OpenAI Entra ID** key for the resource in `ARCHESTRA_AZURE_OPENAI_BASE_URL`. Its decision models appear in the router's decision-model picker, so you can turn off key authentication on the Foundry resource.
+
 To try the flow on your laptop first, see the [keyless example](https://github.com/archestra-ai/examples/tree/main/azure-openai-keyless).
 
 ### On AKS
@@ -227,6 +229,7 @@ The subject must match your Helm release's namespace and service account. See Mi
 | No models after **Test & Create** | Check that **Base URL** is the resource, not a deployment URL. With Entra ID, give the identity **Cognitive Services OpenAI User** on the backing Azure AI Services resource, at its full resource scope. |
 | A model you see in Azure is missing | Check that it has a deployment on the configured resource. Archestra lists deployments, not the model catalog. |
 | Deployments appear, but inference returns 401 or 403 | Discovery access does not grant inference access. Check the identity's inference role on the configured resource, or use its existing API key. |
+| A keyless router's decision model fails with 401 or 403 | Give the identity **Cognitive Services User** on the Foundry resource that serves the decision model, as in step 2 of [Sign In Without a Key](#sign-in-without-a-key). |
 | An image or realtime model rejects a text endpoint | Use the matching endpoint above, or select the model in Chat. |
 | A Claude model fails with "does not serve the OpenAI Chat Completions API" | Foundry serves Claude here only over the Responses API. Send the request to `/responses`, or add the resource as the [Anthropic provider](/docs/llm-proxy/providers/anthropic#anthropic-on-microsoft-foundry). |
 | `'max_tokens' is not supported with this model` | Use a Foundry v1 URL, or set [`ARCHESTRA_AZURE_OPENAI_API_VERSION`](/docs/admin/deployment/configuration#ARCHESTRA_AZURE_OPENAI_API_VERSION) to `2024-09-01` or later. Archestra then sends `max_completion_tokens` to OpenAI model deployments. |

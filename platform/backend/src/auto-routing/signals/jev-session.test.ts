@@ -1,12 +1,25 @@
 import { delay, HttpResponse, http } from "msw";
+import { vi } from "vitest";
+import {
+  getAzureCognitiveServicesBearerTokenProvider,
+  isAzureOpenAiEntraIdEnabled,
+} from "@/clients/azure-openai-credentials";
 import config from "@/config";
 import { secretManager } from "@/secrets-manager";
 import { beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { scoringContext } from "../scoring-context";
-import { JevSessionSource } from "./jev-session";
+import { JevSessionSource, scorerState } from "./jev-session";
 import { JEV_SESSION_SPEC } from "./spec";
 import { SignalSourceError } from "./types";
+
+vi.mock("@/clients/azure-openai-credentials", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/clients/azure-openai-credentials")
+  >()),
+  isAzureOpenAiEntraIdEnabled: vi.fn(),
+  getAzureCognitiveServicesBearerTokenProvider: vi.fn(),
+}));
 
 const TYPESAFE_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 
@@ -47,6 +60,7 @@ describe("JevSessionSource", () => {
 
   beforeEach(
     async ({ makeOrganization, makeSecret, makeLlmProviderApiKey }) => {
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(false);
       organizationId = (await makeOrganization()).id;
       const secret = await makeSecret({ secret: { apiKey: "sk-typesafe" } });
       secretId = secret.id;
@@ -182,6 +196,119 @@ describe("JevSessionSource", () => {
           },
         },
       ]);
+    });
+
+    test("a keyless Azure Foundry key asks with a Microsoft Entra ID token", async ({
+      makeOrganization,
+      makeLlmProviderApiKey,
+    }) => {
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(true);
+      const tokenProvider = vi.fn().mockResolvedValue("entra-token");
+      vi.mocked(getAzureCognitiveServicesBearerTokenProvider).mockReturnValue(
+        tokenProvider,
+      );
+      const endpoint =
+        "https://res.cognitiveservices.azure.com/providers/microsoft/v1/systemone";
+      const org = await makeOrganization();
+      const key = await makeLlmProviderApiKey(org.id, null, {
+        provider: "azure",
+        baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      });
+      const ctx = { organizationId: org.id, apiKeyId: key.id };
+      const requests: {
+        authorization: string | null;
+        apiKey: string | null;
+      }[] = [];
+      server.use(
+        http.post(endpoint, ({ request }) => {
+          requests.push({
+            authorization: request.headers.get("authorization"),
+            apiKey: request.headers.get("api-key"),
+          });
+          return HttpResponse.json({
+            model: "microsoft-decision-1.1",
+            answers: ANSWERS.answers,
+          });
+        }),
+      );
+
+      expect(await scorerState(org.id, key.id)).toBe("ready");
+      const result = await new JevSessionSource({
+        ...JEV_SESSION_SPEC,
+        model: "Microsoft-Decision-1.1",
+      }).read(INPUT, { ...ctx, useCircuitBreaker: true });
+
+      expect(result.pLong).toBe(0.35);
+      expect(requests).toEqual([
+        { authorization: "Bearer entra-token", apiKey: null },
+      ]);
+    });
+
+    test("a slow first Microsoft Entra ID token leaves the decision call its full time", async ({
+      makeOrganization,
+      makeLlmProviderApiKey,
+    }) => {
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(true);
+      vi.mocked(getAzureCognitiveServicesBearerTokenProvider).mockReturnValue(
+        () => delay(300).then(() => "entra-token"),
+      );
+      const org = await makeOrganization();
+      const key = await makeLlmProviderApiKey(org.id, null, {
+        provider: "azure",
+        baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      });
+      server.use(
+        http.post(
+          "https://res.cognitiveservices.azure.com/providers/microsoft/v1/systemone",
+          async () => {
+            await delay(300);
+            return HttpResponse.json({ answers: ANSWERS.answers });
+          },
+        ),
+      );
+
+      const result = await source.read(INPUT, {
+        organizationId: org.id,
+        apiKeyId: key.id,
+        timeoutMs: 500,
+      });
+
+      expect(result.pLong).toBe(0.35);
+    });
+
+    test("a keyless Azure Foundry key cannot score without Microsoft Entra ID", async ({
+      makeOrganization,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await makeOrganization();
+      const key = await makeLlmProviderApiKey(org.id, null, {
+        provider: "azure",
+        baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      });
+      const ctx = { organizationId: org.id, apiKeyId: key.id };
+
+      expect(await scorerState(org.id, key.id)).toBe("no_jev_key");
+      await expectSourceError(source.read(INPUT, ctx), "no_credentials");
+    });
+
+    test("a failed Microsoft Entra ID token reads as missing credentials", async ({
+      makeOrganization,
+      makeLlmProviderApiKey,
+    }) => {
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(true);
+      vi.mocked(getAzureCognitiveServicesBearerTokenProvider).mockReturnValue(
+        vi.fn().mockRejectedValue(new Error("no workload identity")),
+      );
+      const org = await makeOrganization();
+      const key = await makeLlmProviderApiKey(org.id, null, {
+        provider: "azure",
+        baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      });
+
+      await expectSourceError(
+        source.read(INPUT, { organizationId: org.id, apiKeyId: key.id }),
+        "no_credentials",
+      );
     });
 
     test("Gemini takes the state as input text with an x-goog-api-key header", async ({

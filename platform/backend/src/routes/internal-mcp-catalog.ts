@@ -339,6 +339,11 @@ const McpRegistryIssueIndexSchema = z.object({
       icon: z.string().optional(),
       iconUrl: z.string().optional(),
       alertMutes: z.array(McpServerAlertMuteSchema).optional(),
+      /**
+       * Present when the caller reaches the item only through Admin access:
+       * it is not theirs, not shared with them and not organization-wide.
+       */
+      adminAccessOnly: z.literal(true).optional(),
     }),
   ),
   servers: z.array(
@@ -820,13 +825,14 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       return reply.send({
         catalogItems: catalogItems.map(
-          ({ emojiIcon, hasImageIcon, updatedAt, ...item }) =>
+          ({ emojiIcon, hasImageIcon, updatedAt, adminAccessOnly, ...item }) =>
             withoutEmptyFields({
               ...item,
               icon: emojiIcon,
               iconUrl: hasImageIcon
                 ? catalogIconUrl(item.id, `u${updatedAt.getTime()}`)
                 : null,
+              adminAccessOnly: adminAccessOnly ? (true as const) : null,
             }),
         ),
         servers: servers.map(withoutEmptyFields),

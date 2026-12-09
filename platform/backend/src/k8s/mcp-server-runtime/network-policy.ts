@@ -1,5 +1,9 @@
 import type * as k8s from "@kubernetes/client-node";
 import type { ClusterIpFamily } from "@/k8s/cluster-ip-families";
+import {
+  dnsEgressCiliumEndpoints,
+  dnsEgressNetworkPolicyPeers,
+} from "@/k8s/dns-egress";
 import { sanitizeMetadataLabels } from "@/k8s/shared";
 import { networkPolicyDomains } from "@/services/environments/network-policy-domains";
 import type {
@@ -270,18 +274,18 @@ export function buildUnrestrictedFloorPolicy(params: {
       podSelector: { matchLabels: params.podSelectorLabels },
       policyTypes: ["Egress"],
       egress: [
-        // Selector-based DNS to the kube-dns pods (DNAT-proof): kube-proxy DNATs
-        // the resolver ClusterIP to a CoreDNS pod IP before the egress policy is
-        // evaluated, so an ipBlock allow for the ClusterIP would never match.
-        // Same rule the restricted path emits. The AWS ANP floor keeps the
-        // ClusterIP rule since ApplicationNetworkPolicy cannot express selector
-        // peers and is not subject to kube-proxy DNAT.
+        // Selector-based DNS to the DNS server pods (DNAT-proof): kube-proxy or
+        // Cilium rewrites the resolver ClusterIP to a CoreDNS or node-local-dns
+        // pod IP before the egress policy is evaluated, so an ipBlock allow for
+        // the ClusterIP would never match. Same rule the restricted path emits.
+        // The AWS ANP floor keeps the ClusterIP rule since
+        // ApplicationNetworkPolicy cannot express selector peers and is not
+        // subject to kube-proxy DNAT.
         buildDnsEgressRule(),
-        // Also allow :53 to the resolved nameserver IP(s), for clusters whose
-        // resolver is not a labelled kube-dns pod (NodeLocal DNSCache, custom
-        // DNS) — its resolv.conf nameserver may be a link-local/private IP the
-        // public rule below blocks. Empty when the resolver is unknown; the
-        // selector rule above still covers the standard kube-dns case.
+        // Also allow :53 to the resolved nameserver IP(s), for resolvers that
+        // are not a pod, such as a link-local NodeLocal DNSCache on the host
+        // network, which the public rule below blocks. Empty when the
+        // resolver is unknown.
         ...buildResolverIpDnsEgressRules(params.clusterDnsIps ?? []),
         ...floorPublicEgressRules({
           additionalDeniedCidrs: params.additionalDeniedCidrs ?? [],
@@ -552,14 +556,7 @@ function buildAwsDnsBootstrapEgressRules(
 
 function buildCiliumDnsEgressRule(): Record<string, unknown> {
   return {
-    toEndpoints: [
-      {
-        matchLabels: {
-          "k8s:io.kubernetes.pod.namespace": "kube-system",
-          "k8s:k8s-app": "kube-dns",
-        },
-      },
-    ],
+    toEndpoints: dnsEgressCiliumEndpoints(),
     toPorts: [
       {
         ports: [{ port: "53", protocol: "ANY" }],
@@ -571,10 +568,10 @@ function buildCiliumDnsEgressRule(): Record<string, unknown> {
   };
 }
 
-// Explicit :53 allow to the resolved cluster resolver IP(s), for plain-
-// NetworkPolicy clusters whose resolver is not a labelled kube-dns pod (NodeLocal
-// DNSCache, custom DNS). Empty when the resolver could not be determined — the
-// selector-based rule still covers the standard kube-dns case.
+// Explicit :53 allow to the resolved cluster resolver IP(s), for resolvers that
+// are not a pod (a link-local or host address). It does not match a Service
+// ClusterIP that gets rewritten to a pod IP; the selector rule covers that.
+// Empty when the resolver could not be determined.
 function buildResolverIpDnsEgressRules(
   clusterDnsIps: string[],
 ): k8s.V1NetworkPolicyEgressRule[] {
@@ -596,20 +593,7 @@ function buildResolverIpDnsEgressRules(
 
 function buildDnsEgressRule(): k8s.V1NetworkPolicyEgressRule {
   return {
-    to: [
-      {
-        namespaceSelector: {
-          matchLabels: {
-            "kubernetes.io/metadata.name": "kube-system",
-          },
-        },
-        podSelector: {
-          matchLabels: {
-            "k8s-app": "kube-dns",
-          },
-        },
-      },
-    ],
+    to: dnsEgressNetworkPolicyPeers(),
     ports: [
       {
         protocol: "UDP",

@@ -373,6 +373,8 @@ export function buildP4ShimNetworkPolicy(params: {
    * shim is unreachable rather than reachable by anyone.
    */
   clientAddresses?: string[];
+  /** DNS server pods the shim may query, from `dnsEgressNetworkPolicyPeers`. */
+  dnsPeers: k8s.V1NetworkPolicyPeer[];
 }): k8s.V1NetworkPolicy {
   const ingressRule = buildP4ShimIngressRule(params);
 
@@ -388,15 +390,16 @@ export function buildP4ShimNetworkPolicy(params: {
       ],
     }));
 
-  // In-cluster DNS so the shim can resolve the Perforce host itself. The
-  // namespaceSelector matches all namespaces; the pod selector narrows to
-  // kube-dns/CoreDNS.
+  // In-cluster DNS so the shim can resolve the Perforce host itself: kube-dns
+  // pods in any namespace, plus the DNS server pods egress policies allow
+  // (node-local-dns and any the operator added).
   egressRules.push({
     to: [
       {
         namespaceSelector: {},
         podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
       },
+      ...params.dnsPeers,
     ],
     ports: [
       { protocol: "UDP", port: 53 as unknown as k8s.IntOrString },

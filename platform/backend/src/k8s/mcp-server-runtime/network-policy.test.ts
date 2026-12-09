@@ -83,6 +83,18 @@ describe("managed MCP Kubernetes NetworkPolicy", () => {
               },
             },
           },
+          {
+            namespaceSelector: {
+              matchLabels: {
+                "kubernetes.io/metadata.name": "kube-system",
+              },
+            },
+            podSelector: {
+              matchLabels: {
+                "k8s-app": "node-local-dns",
+              },
+            },
+          },
         ],
         ports: [
           { protocol: "UDP", port: 53 },
@@ -166,6 +178,12 @@ describe("managed MCP Kubernetes NetworkPolicy", () => {
                 matchLabels: {
                   "k8s:io.kubernetes.pod.namespace": "kube-system",
                   "k8s:k8s-app": "kube-dns",
+                },
+              },
+              {
+                matchLabels: {
+                  "k8s:io.kubernetes.pod.namespace": "kube-system",
+                  "k8s:k8s-app": "node-local-dns",
                 },
               },
             ],
@@ -628,6 +646,12 @@ describe("MCP egress floor and default-deny baseline builders", () => {
           matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
         },
         podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+      },
+      {
+        namespaceSelector: {
+          matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+        },
+        podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
       },
     ],
     ports: [

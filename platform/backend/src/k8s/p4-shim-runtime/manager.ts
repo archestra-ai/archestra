@@ -6,6 +6,7 @@ import { createSocket } from "node:dgram";
 import { lookup } from "node:dns/promises";
 import * as k8s from "@kubernetes/client-node";
 import config from "@/config";
+import { dnsEgressNetworkPolicyPeers } from "@/k8s/dns-egress";
 import { getMcpImagePullPolicy } from "@/k8s/mcp-server-runtime/image-pull-policy";
 import {
   createK8sClients,
@@ -625,6 +626,7 @@ class P4ShimRuntimeManager {
           egressTargets: [],
           restrictIngressToClientPods: params.inCluster,
           clientAddresses: params.clientAddresses,
+          dnsPeers: dnsEgressNetworkPolicyPeers(),
         }),
       });
     } catch (error) {
@@ -655,6 +657,7 @@ class P4ShimRuntimeManager {
       egressTargets: params.egressTargets,
       restrictIngressToClientPods: params.inCluster,
       clientAddresses: params.clientAddresses,
+      dnsPeers: dnsEgressNetworkPolicyPeers(),
     });
     const name = p4ShimNames(params.scope).networkPolicy;
     try {

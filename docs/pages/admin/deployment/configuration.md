@@ -860,7 +860,13 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
 - **`ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS`** - Cluster resolver addresses that [environment](/docs/admin/environments) egress policies allow DNS to.
   - Default: unset (discovery reads the `kube-system/kube-dns` Service when permitted, then falls back to the platform pod's `/etc/resolv.conf` when running in-cluster)
   - Values: comma-separated IP addresses, for example `172.20.0.10`. Helm also accepts a list under `archestra.orchestrator.kubernetes.clusterDnsIps`.
-  - Set verified resolver addresses when discovery fails or workloads use a different resolver from the platform pod, such as custom or NodeLocal DNS. Explicit addresses bypass discovery.
+  - Set verified resolver addresses when discovery fails or workloads use a different resolver from the platform pod, such as a custom resolver on the host network. Explicit addresses bypass discovery.
+  - An address that the cluster rewrites to a pod, such as the `kube-dns` Service address under Cilium's local redirect policy, doesn't match. Allow the pods that answer with [`ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS) instead.
+
+- **`ARCHESTRA_ORCHESTRATOR_K8S_DNS_EGRESS_SELECTORS`** - Extra DNS server pods that [environment](/docs/admin/environments) egress policies allow DNS to.
+  - Default: unset. CoreDNS (`k8s-app: kube-dns`) and NodeLocal DNSCache (`k8s-app: node-local-dns`) pods in `kube-system` are always allowed.
+  - Values: a JSON array of `{"namespace": "...", "matchLabels": {...}}`, for example `[{"namespace":"kube-system","matchLabels":{"k8s-app":"my-dns-cache"}}]`. Helm also accepts a list under `archestra.orchestrator.kubernetes.dnsEgressSelectors`. A malformed value stops the platform from starting.
+  - Add the DNS server pods your cluster uses when they are labelled differently or run in another namespace. Policies are updated when the platform restarts.
 
 - **`ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DOMAIN`** - Cluster DNS domain used to build in-cluster Service addresses.
   - Default: `cluster.local`

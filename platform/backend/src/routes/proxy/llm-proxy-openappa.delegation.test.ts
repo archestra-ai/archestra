@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
+import logger from "@/logging";
 import { InteractionModel, ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
@@ -19,6 +20,7 @@ import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra"
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { beforeEach, describe, expect, test } from "@/test";
 import { createAnthropicTestClient } from "@/test/llm-provider-stubs";
+import { spyOnLogger } from "@/test/logging";
 import { native } from "@/test/openappa-native-mock";
 import {
   childReturnCarrier,
@@ -37,6 +39,18 @@ vi.mock(
   async () => (await import("@/test/openappa-native-mock")).native,
 );
 vi.mock("@/cache-manager");
+
+spyOnLogger();
+
+/** The fields of each info line that carries `field`. */
+const infoWith = (field: string) =>
+  vi
+    .mocked(logger.info)
+    .mock.calls.flatMap(([fields]) =>
+      typeof fields === "object" && fields !== null && field in fields
+        ? [fields]
+        : [],
+    );
 
 describe("OpenAPPA on the existing LLM proxy", () => {
   const h = useOpenAppaProxyHarness();
@@ -1940,8 +1954,80 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         const forwarded = JSON.stringify(h.providerRequests.at(-1));
         expect(forwarded).toContain(`[appa] Tool output withheld: ${reason}`);
         expect(forwarded).not.toContain("CHILD FAILED");
+        // One line per failed spawn, by the branch that classified it.
+        expect(infoWith("branch")).toEqual([
+          {
+            sessionId: expect.any(String),
+            branch: isError ? "is_error" : "unrecognized_non_error",
+            toolName: "Agent",
+            toolCallId: call.id,
+            blockCount: 1,
+            blockTypes: ["text"],
+            firstLine: "API Error: 401 CHILD FAILED",
+            ...(isError ? { clientError: "API Error: 401 CHILD FAILED" } : {}),
+          },
+        ]);
       },
     );
+
+    test("tool results the runtime never released are logged once per request", async () => {
+      native.dispatchHook.mockImplementation(
+        ((fallback) => async (raw: string) => {
+          const event = JSON.parse(raw);
+          if (event.event !== "tool_result") return fallback?.(raw);
+          return JSON.stringify({
+            decision: "replace_output",
+            code: "unreleased_call",
+            output_source: "runtime",
+            approved_output:
+              "[appa] Tool output withheld: this result has no record of releasing a call.",
+          });
+        })(native.dispatchHook.getMockImplementation()),
+      );
+      h.options = { includeToolUse: false, streamStopReason: "end_turn" };
+      const ids = ["toolu_a", "toolu_b", "toolu_c"];
+      const response = await h.app.inject({
+        method: "POST",
+        url: h.url(),
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...h.externalClientHeaders(),
+          "user-agent": "claude-cli/2.1.285 (external, cli)",
+          "x-claude-code-session-id": "6a1d9e2a-6f4b-4a8e-9d2c-5e7f8a9b0c1d",
+        },
+        payload: h.payload(false, [
+          { role: "user", content: "Read three files" },
+          {
+            role: "assistant",
+            content: ids.map((id) => ({
+              type: "tool_use",
+              id,
+              name: "Read",
+              input: { file_path: `/tmp/${id}` },
+            })),
+          },
+          {
+            role: "user",
+            content: ids.map((id) => ({
+              type: "tool_result",
+              tool_use_id: id,
+              content: "file text",
+            })),
+          },
+        ]),
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(infoWith("contiguous")).toEqual([
+        expect.objectContaining({
+          count: 3,
+          minLaterResults: 0,
+          maxLaterResults: 2,
+          contiguous: true,
+        }),
+      ]);
+    });
 
     test("a Codex spawn_agent keeps its namespace on the re-emitted stream, and its grandchild binds under the root", async ({
       makeAgent,

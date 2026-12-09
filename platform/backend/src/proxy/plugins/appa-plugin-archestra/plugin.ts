@@ -219,7 +219,11 @@ import {
 } from "./adapters/claude-side-request";
 import { labeledQuestionRuling } from "./adapters/native-question-ruling";
 import { openCodeReviewQuestion } from "./adapters/opencode-review";
-import { nativeId, referencesChildTranscriptPath } from "./adapters/trajectory";
+import {
+  nativeId,
+  referencesChildTranscriptPath,
+  resultText,
+} from "./adapters/trajectory";
 import { appaTrajectory } from "./session-identity";
 import {
   APPA_CHILD_TRAJECTORY_RECEIPT,
@@ -853,6 +857,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         const content = childResultUpdates[result.id];
         return content === undefined ? result : { ...result, content };
       });
+    const failedSpawn = (answer: CommonToolResult) => {
+      logFailedSpawn(governed, answer);
+      return "failed" as const;
+    };
     const result = await processProxyResults({
       session: governed,
       results: nonHandbackResults,
@@ -876,7 +884,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                 : "pending"
               : "failed";
           }
-          return answer.isError ? "failed" : "pending";
+          return answer.isError ? failedSpawn(answer) : "pending";
         }
         if (
           !binding.adapter?.isSpawnTool(
@@ -891,7 +899,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         if (childReturns.failedSpawns.has(answer.id)) return "failed";
         return (
           binding.adapter.classifySpawnResult?.(answer) ??
-          (answer.isError ? "failed" : "pending")
+          (answer.isError ? failedSpawn(answer) : "pending")
         );
       },
       controlToolName:
@@ -922,20 +930,28 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         delete settled.refused;
       }
     }
-    for (const [index, answer] of context.toolResults.entries()) {
-      if (result.toolResultUpdates[answer.id]?.code !== "unreleased_call")
-        continue;
+    // 0 for the request's last tool result; above 0 for one the client
+    // replays from earlier in its history. One line per request: a client
+    // replays the same results on every request.
+    const unreleased = context.toolResults.flatMap((answer, index) =>
+      result.toolResultUpdates[answer.id]?.code === "unreleased_call"
+        ? [context.toolResults.length - 1 - index]
+        : [],
+    );
+    if (unreleased.length > 0) {
       logger.info(
         {
           sessionId: governed.session_id,
           callerId: governed.caller_id,
-          toolCallId: answer.id,
           thread: trustedContext?.thread ?? "none",
-          // 0 for the request's last tool result; above 0 for one the client
-          // replays from earlier in its history.
-          laterResults: context.toolResults.length - 1 - index,
+          count: unreleased.length,
+          minLaterResults: Math.min(...unreleased),
+          maxLaterResults: Math.max(...unreleased),
+          contiguous:
+            Math.max(...unreleased) - Math.min(...unreleased) ===
+            unreleased.length - 1,
         },
-        "OpenAPPA has no record of releasing the call this tool result answers",
+        "OpenAPPA has no record of releasing the calls these tool results answer",
       );
     }
     for (const [id, notice] of unansweredNotices) {
@@ -4269,8 +4285,10 @@ async function approveChildReturnCarriers(params: {
       !crossedSpawns.has(id) &&
       !named.has(id) &&
       !unenforcedReturn({ spawnCallId: id })
-    )
+    ) {
       failedSpawns.add(result.id);
+      logFailedSpawn(params.binding.session, result);
+    }
   }
   const returnResults = completionResults.filter(
     (result) => !failedSpawns.has(result.id),
@@ -6645,6 +6663,42 @@ function outputTexts(value: unknown, depth = 0): string[] {
     if (typeof item.text === "string") return [item.text];
     return outputTexts(item.content, depth + 1);
   });
+}
+
+/**
+ * A spawn result reported to the runtime as a failed spawn, by its shape. The
+ * text is the client's, so only its first line, and for an error a bounded
+ * prefix, reach the log.
+ */
+function logFailedSpawn(
+  session: OpenAppaSession,
+  result: CommonToolResult,
+): void {
+  const blocks = Array.isArray(result.content)
+    ? result.content
+    : [result.content];
+  const text = resultText(result.content) ?? "";
+  const status =
+    asRecord(result.content)?.status ?? parseJsonObject(text)?.status;
+  logger.info(
+    {
+      sessionId: session.session_id,
+      branch: result.isError ? "is_error" : "unrecognized_non_error",
+      toolName: result.name,
+      toolCallId: result.id,
+      blockCount: blocks.length,
+      blockTypes: blocks.map((block) => {
+        const type = asRecord(block)?.type;
+        return typeof type === "string" ? type : typeof block;
+      }),
+      ...(status === undefined
+        ? {}
+        : { status: JSON.stringify(status).slice(0, 80) }),
+      firstLine: text.split("\n", 1)[0].slice(0, 80),
+      ...(result.isError ? { clientError: text.slice(0, 500) } : {}),
+    },
+    "OpenAPPA reported a spawn result as a failed spawn",
+  );
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | undefined {

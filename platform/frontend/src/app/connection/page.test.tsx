@@ -154,6 +154,7 @@ vi.mock("./connect-command-panel", () => ({
     variant?: string;
     exclude?: readonly string[];
     onStarted?: () => void;
+    onRoutingChange?: (routed: boolean) => void;
     terminal?: boolean;
     platform?: string;
   }) => (
@@ -166,6 +167,11 @@ vi.mock("./connect-command-panel", () => ({
       {props.onStarted && (
         <button type="button" onClick={props.onStarted}>
           Installer downloaded
+        </button>
+      )}
+      {props.onRoutingChange && (
+        <button type="button" onClick={() => props.onRoutingChange?.(false)}>
+          No provider to route
         </button>
       )}
     </div>
@@ -1074,10 +1080,56 @@ describe("ConnectPage (no connect request)", () => {
     );
     expect(within(band).getByRole("note")).toBe(notice);
 
-    // Without the proxy Desktop keeps syncing, so the note goes.
-    await userEvent.click(control);
+    // A proxy with no provider to back it routes nothing: Desktop keeps
+    // syncing, so the note goes until the panel routes again.
+    await userEvent.click(
+      within(band).getByRole("button", { name: "No provider to route" }),
+    );
+    expect(within(band).queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("drops the Desktop note once the LLM proxy is off, and hands the focus to the card's control", async () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-desktop") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    const band = screen.getByRole("region", { name: "Connect" });
+    await userEvent.click(
+      within(within(band).getByRole("note")).getByRole("button", {
+        name: "Choose what to include",
+      }),
+    );
     await userEvent.click(screen.getByRole("switch", { name: /LLM proxy/ }));
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    // Without the proxy Desktop keeps syncing. The note's control went with
+    // it, so the card's own Choose what to include takes the focus back.
+    expect(within(band).queryByRole("note")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("complementary", {
+            name: "What Claude Desktop gets",
+          }),
+        ).getByRole("button", { name: /Choose what to include/ }),
+      ).toHaveFocus(),
+    );
   });
 
   it("keeps the conversation note to Claude Desktop", () => {

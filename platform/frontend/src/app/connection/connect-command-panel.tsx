@@ -246,6 +246,12 @@ interface ConnectCommandPanelProps {
   variant?: "full" | "download";
   /** The download band's installer started downloading, or its command was copied. */
   onStarted?: () => void;
+  /**
+   * Whether the setup sends the client's model requests through the LLM
+   * proxy, reported as it changes. The proxy can be on with nothing to route,
+   * for example when no provider can back it.
+   */
+  onRoutingChange?: (routed: boolean) => void;
   /** The download band shows its terminal command instead of the installer. */
   terminal?: boolean;
   /** The Connect page's OS choice; overrides the OS detected here. */
@@ -313,6 +319,7 @@ export function ConnectCommandPanel({
   pluginSlugs,
   variant = "full",
   onStarted,
+  onRoutingChange,
   terminal = false,
   platform: platformChoice,
   setupCache,
@@ -921,6 +928,12 @@ export function ConnectCommandPanel({
     !!(activeLlmProxyId && provider) &&
     !cursorRoutingUnavailable &&
     !primaryRoutingBlocked;
+  // Reported once the keys and the permission that decide it are known, so a
+  // note that follows it does not come and go while they load.
+  useEffect(() => {
+    if (availableKeysPending || canAttribute === undefined) return;
+    onRoutingChange?.(proxyActive);
+  }, [onRoutingChange, proxyActive, availableKeysPending, canAttribute]);
   // A virtual key is called for, but nothing can back it: the client routes only
   // providers with no configured key (and none are per-user). Like Cursor, the
   // setup then goes ahead without model routing, and a notice says why and how
@@ -2418,48 +2431,51 @@ export function ConnectCommandPanel({
               setup restarts the app.
             </p>
           )}
-          {client.id === "claude-desktop" && proxyActive && (
-            <DesktopHistoryNotice
-              withReturnGuidance
-              keepSync={
-                <>
-                  <span>
-                    {connectRequest
-                      ? "To keep sync, turn off"
-                      : "To keep sync, clear"}
-                  </span>{" "}
-                  <span className="font-medium">
-                    {connectRequest
-                      ? "Model routing"
-                      : "Route model requests through the LLM Proxy"}
-                  </span>{" "}
-                  in{" "}
-                  <TextButton
-                    className="font-medium"
-                    onClick={() => {
-                      setCustomizing(true);
-                      // The section renders on this click: focus its proxy
-                      // control on the next frame.
-                      requestAnimationFrame(() =>
-                        document
-                          .getElementById(
-                            connectRequest
-                              ? MODEL_ROUTING_SWITCH_ID
-                              : "connect-include-proxy",
-                          )
-                          ?.focus(),
-                      );
-                    }}
-                  >
+          {/* A decided request has no options left to change. */}
+          {client.id === "claude-desktop" &&
+            proxyActive &&
+            !connectRequestDecided && (
+              <DesktopHistoryNotice
+                withReturnGuidance
+                keepSync={
+                  <>
                     <span>
-                      {connectRequest ? "Setup options" : "Customize setup"}
-                    </span>
-                  </TextButton>
-                  .
-                </>
-              }
-            />
-          )}
+                      {connectRequest
+                        ? "To keep sync, turn off"
+                        : "To keep sync, clear"}
+                    </span>{" "}
+                    <span className="font-medium">
+                      {connectRequest
+                        ? "Model routing"
+                        : "Route model requests through the LLM Proxy"}
+                    </span>{" "}
+                    in{" "}
+                    <TextButton
+                      className="font-medium"
+                      onClick={() => {
+                        setCustomizing(true);
+                        // The section renders on this click: focus its proxy
+                        // control on the next frame.
+                        requestAnimationFrame(() =>
+                          document
+                            .getElementById(
+                              connectRequest
+                                ? MODEL_ROUTING_SWITCH_ID
+                                : "connect-include-proxy",
+                            )
+                            ?.focus(),
+                        );
+                      }}
+                    >
+                      <span>
+                        {connectRequest ? "Setup options" : "Customize setup"}
+                      </span>
+                    </TextButton>
+                    .
+                  </>
+                }
+              />
+            )}
           <output
             className="sr-only"
             aria-live="polite"

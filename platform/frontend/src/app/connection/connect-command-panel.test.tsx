@@ -4127,15 +4127,43 @@ describe("setup choices on the approval page", () => {
     }
   });
 
+  it("drops the Desktop note once the request is decided, with no options left to change", async () => {
+    const user = userEvent.setup();
+    const { finish } = renderApproval({ client: findClient("claude-desktop") });
+    try {
+      await screen.findByText("ABCD-1234");
+      expect(await screen.findByRole("note")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Deny" }));
+      await screen.findByText(
+        "Connection denied. The installer cannot apply this setup.",
+      );
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    } finally {
+      finish();
+    }
+  });
+
   function renderApproval(props?: Parameters<typeof renderPanelProps>[0]) {
+    const clientId = props?.client?.id ?? "claude-code";
     const server = setupServer(
       http.get("http://localhost:9000/api/client-connections/demo", () =>
         HttpResponse.json({
-          clientId: props?.client?.id ?? "claude-code",
+          clientId,
           platform: "macos",
           userCode: "ABCD-1234",
           expiresAt: "2099-01-01T00:00:00Z",
         }),
+      ),
+      http.post(
+        "http://localhost:9000/api/client-connections/demo/decision",
+        async ({ request }) => {
+          const { decision } = (await request.json()) as { decision: string };
+          return HttpResponse.json({
+            status: decision === "deny" ? "denied" : "approved",
+            clientId,
+            platform: "macos",
+          });
+        },
       ),
     );
     server.listen({ onUnhandledRequest: "error" });

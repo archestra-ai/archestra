@@ -7,6 +7,7 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import * as database from "@/database";
 import db, { schema } from "@/database";
+import logger from "@/logging";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
@@ -56,6 +57,7 @@ import { GrokDeferredTools } from "@/routes/proxy/utils/grok-deferred-tools";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { spyOnLogger } from "@/test/logging";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
@@ -81,6 +83,7 @@ import { withoutRemedySections } from "./utils";
 
 // The real cache, stored in this file's test database.
 setupTestCacheManager();
+spyOnLogger();
 
 beforeEach(async () => {
   config.openappa.enabled = true;
@@ -5741,6 +5744,57 @@ describe("asking through the client's own question tool", () => {
       await plugin.onCleanup(context);
     }
   });
+
+  test.for(["decided", "gone"] as const)(
+    "an approval review no longer pending names why no card was issued (%s)",
+    async (cause) => {
+      const offerId = `offer-unavailable-${cause}`;
+      const { plugin, context, trusted } = inspectableClaudeReview({
+        sessionId: `user:user|unavailable-${cause}`,
+        offerId,
+      });
+      await plugin.onSessionInit(context);
+      await stageInspectableReview(trusted.session, offerId);
+      // A ruling not yet spent keeps its record; an expired review keeps none.
+      if (cause === "decided")
+        await recordHitlRuling({
+          session: trusted.session,
+          offerId,
+          ruling: "deny",
+        });
+      else await clearHitlReview({ session: trusted.session, offerId });
+      vi.mocked(logger.info).mockClear();
+      try {
+        const result = await plugin.onPrepareToolCalls({
+          ...context,
+          canShowToolCallReview: true,
+          toolCalls: [
+            {
+              id: `toolu_${cause}`,
+              name: "archestra__ask_user",
+              arguments: JSON.stringify({
+                question: "Approve?",
+                options: [{ label: "Approve" }, { label: "Deny" }],
+                remedy_offer_ids: [offerId],
+              }),
+            },
+          ],
+        });
+        expect(result?.decision).toBe("refuse");
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.flatMap(([fields]) =>
+              typeof fields === "object" && fields && "cause" in fields
+                ? [fields]
+                : [],
+            ),
+        ).toEqual([{ sessionId: trusted.session.session_id, offerId, cause }]);
+      } finally {
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("shows a long Claude Code review with a pointer to Inspect and emits no text", async () => {
     const offerId = "offer-inspectable";

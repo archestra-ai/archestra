@@ -1457,9 +1457,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             inspectsNatively(binding, context.canShowToolCallReview === true),
         });
         if (canonical.invalidOfferCount || canonical.reviewUnavailable) {
-          const message = canonical.reviewUnavailable
-            ? "The pending approval review changed or expired before its card could be issued. Request the current review again; no permission was granted."
-            : "Submit each pending OpenAPPA HITL offer in a separate ask_user call.";
+          const message =
+            canonical.reviewUnavailable === "decided"
+              ? "This approval review was already decided, and its remedy's result is still pending. There is nothing to approve again."
+              : canonical.reviewUnavailable
+                ? "The pending approval review changed or expired before its card could be issued. Request the current review again; no permission was granted."
+                : "Submit each pending OpenAPPA HITL offer in a separate ask_user call.";
           return {
             decision: "refuse",
             refusal: {
@@ -6999,7 +7002,8 @@ async function canonicalizeHitlAskUserCall(params: {
 }): Promise<{
   call: LlmProxyToolCallsContext["toolCalls"][number];
   invalidOfferCount: boolean;
-  reviewUnavailable?: boolean;
+  /** Why no card was issued: a stored ruling, or a review that expired or changed. */
+  reviewUnavailable?: "decided" | "gone";
   offerIds: string[];
   /** The card offers Inspect; its answers resolve inspection state. */
   inspectable?: boolean;
@@ -7058,10 +7062,26 @@ async function canonicalizeHitlAskUserCall(params: {
     }
     // A missing snapshot here can be a concurrent replacement, not an absent
     // feature. Never downgrade it to the old, potentially unreadable card.
+    // A sealed or not yet spent ruling keeps its record; an expired or
+    // re-staged review does not.
+    const reviewUnavailable = (await peekHitlDecision({
+      session: params.binding.session,
+      offerId: params.offerIds[0],
+    }))
+      ? "decided"
+      : "gone";
+    logger.info(
+      {
+        sessionId: params.binding.session.session_id,
+        offerId: params.offerIds[0],
+        cause: reviewUnavailable,
+      },
+      "OpenAPPA issued no approval card for a review that is no longer pending",
+    );
     return {
       call: params.call,
       invalidOfferCount: false,
-      reviewUnavailable: true,
+      reviewUnavailable,
       offerIds: [],
     };
   }

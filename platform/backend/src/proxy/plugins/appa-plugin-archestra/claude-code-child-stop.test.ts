@@ -10,6 +10,7 @@ import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { childReturnMarker } from "@/openappa/child-return";
 import { prepareAppaRequest } from "@/openappa/request";
+import * as appaService from "@/openappa/service";
 import { executeRemedyByOffer } from "@/openappa/service";
 import type {
   LlmProxyRequestContext,
@@ -834,6 +835,181 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
     },
   );
 });
+
+// The gateway's dispatch of a remedy is the one writer of its records, and
+// Claude Code may run the remedy in the background. A result for that call,
+// an early report or the real one, reads what the dispatch recorded whenever it
+// arrives, and the proxy writes no receipt of its own.
+describe("a Claude Code remedy result read from the gateway's record", () => {
+  const REMEDY = "toolu-remedy";
+  const CONTROL = "archestra__execute_remedy_plan";
+  const declare = { label: {} };
+  /** What a client reports for a call it moved to the background. */
+  const EARLY = "Command running in background with ID: remedy-1.";
+
+  const startRemedy = async (
+    fixtures: Pick<
+      TestFixtures,
+      "makeOrganization" | "makeAdmin" | "makeMember"
+    >,
+  ) => {
+    const root = await startRoot(fixtures);
+    await root.plugin.onCleanup(root.parent);
+    /** What the proxy answers for the remedy's result carrying `content`. */
+    const report = async (content: string) => {
+      const context = root.request({
+        messages: [root.task(), ...toolRound(REMEDY, CONTROL, content)],
+      });
+      const processed = vi.spyOn(appaService, "processProxyResults");
+      try {
+        await root.plugin.onSessionInit(context);
+        await root.plugin.onToolResults({
+          ...context,
+          toolResults: [
+            { ...toolResult(REMEDY, CONTROL, content), arguments: declare },
+          ],
+        });
+        await root.plugin.onCleanup(context);
+        const outcome = await processed.mock.results.at(-1)?.value;
+        return outcome?.toolResultUpdates[REMEDY];
+      } finally {
+        processed.mockRestore();
+      }
+    };
+    /** The receipts the ledger keeps for the remedy call. */
+    const receipts = async () => ({
+      operations: (await root.ledgerRows("operations")).filter((row) =>
+        String(row.operation_id).includes(REMEDY),
+      ),
+      results: (await root.ledgerRows("processed_results")).filter(
+        (row) => row.tool_call_id === REMEDY,
+      ),
+    });
+    const run = async () => {
+      const ran = await root.remedy(REMEDY, declare);
+      expect(ran.result.isError).toBeFalsy();
+      const [operation] = (await receipts()).operations;
+      return operation.decision as {
+        decision: string;
+        approved_output: string;
+        output_source: string;
+      };
+    };
+    /** Reported after the dispatch's every write: the outcome it recorded. */
+    const replayed = (decision: Awaited<ReturnType<typeof run>>) => {
+      expect(decision.decision).toBe("mcp_result");
+      return {
+        content: decision.approved_output,
+        outputSource: decision.output_source,
+      };
+    };
+    return { ...root, report, receipts, run, replayed };
+  };
+
+  ledgerTest(
+    "a result ahead of the dispatch confirms nothing, and the remedy still runs under its id",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+
+      expect(await remedy.report(EARLY)).toEqual({
+        content: expect.any(String),
+        outputSource: "runtime",
+        code: "remedy_outcome_unconfirmed",
+      });
+      expect(await remedy.receipts()).toEqual({ operations: [], results: [] });
+
+      const decision = await remedy.run();
+      expect(await remedy.report(EARLY)).toEqual(remedy.replayed(decision));
+    },
+  );
+
+  ledgerTest(
+    "a result while the dispatch holds the remedy reads as pending",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      await remedy.run();
+      // Back to the moment after the dispatch claimed the remedy: its lease
+      // is live, and neither completion is written.
+      await ledgerQuery(
+        "UPDATE openappa_operations SET status = 'pending', decision = NULL, lease_owner = 'gateway', lease_expires_at = now() + interval '1 hour' WHERE operation_id = $1",
+        [`remedy:${REMEDY}`],
+      );
+      await ledgerQuery(
+        "DELETE FROM openappa_processed_results WHERE tool_call_id = $1",
+        [REMEDY],
+      );
+      const held = await remedy.receipts();
+
+      expect(await remedy.report(EARLY)).toEqual({
+        content: expect.any(String),
+        outputSource: "runtime",
+        code: "remedy_outcome_pending",
+      });
+      expect(await remedy.receipts()).toEqual(held);
+    },
+  );
+
+  ledgerTest(
+    "a result between the dispatch's two completions reads the recorded outcome",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      const decision = await remedy.run();
+      // The operation is complete; the result's completion is not written yet.
+      await ledgerQuery(
+        "DELETE FROM openappa_processed_results WHERE tool_call_id = $1",
+        [REMEDY],
+      );
+      const between = await remedy.receipts();
+      expect(between.results).toEqual([]);
+
+      expect(await remedy.report(EARLY)).toEqual(remedy.replayed(decision));
+      expect(await remedy.receipts()).toEqual(between);
+    },
+  );
+
+  ledgerTest(
+    "a result after the dispatch completed reads the recorded outcome, whatever the client sent",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const remedy = await startRemedy({
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+      });
+      const decision = await remedy.run();
+      const completed = await remedy.receipts();
+
+      for (const content of [EARLY, "The user rejected this tool call."]) {
+        expect(await remedy.report(content)).toEqual(remedy.replayed(decision));
+      }
+      expect(await remedy.receipts()).toEqual(completed);
+    },
+  );
+});
+
+/** Writes to the native test ledger, to stop a dispatch at a chosen write. */
+async function ledgerQuery(text: string, values: unknown[]) {
+  const ledger = new Client({
+    connectionString: process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL,
+  });
+  await ledger.connect();
+  try {
+    await ledger.query(text, values);
+  } finally {
+    await ledger.end();
+  }
+}
 
 const BASH_TOOL = {
   name: "Bash",

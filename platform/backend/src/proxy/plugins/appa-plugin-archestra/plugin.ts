@@ -19,6 +19,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
+  truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { isOpenCodeFamilyClient } from "@archestra/shared/opencode-family";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -1024,6 +1025,27 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     });
     binding.requiresRemedyContinuation =
       binding.pendingRemedyContinuation !== undefined;
+    // A spawn the runtime closed as never started also reads the client's own
+    // error, such as an unknown subagent type, so the model can correct the
+    // call. No subagent ran, so that text is the client's alone. It is added
+    // after remedy detection, which must read only the runtime's ruling.
+    const reporter = binding.adapter?.spawnErrorReporter;
+    for (const answer of toolResults) {
+      const settled = result.toolResultUpdates[answer.id];
+      const error = resultText(answer.content)?.trim();
+      if (
+        reporter &&
+        answer.isError === true &&
+        binding.adapter?.isSpawnTool(
+          answer.name,
+          answer.namespace,
+          answer.arguments,
+        ) &&
+        error &&
+        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
+      )
+        settled.content += `\n${reporter} reported: ${truncateCharsWithEllipsis(error, 500)}`;
+    }
     if (result.returnContract) {
       binding.returnContract = result.returnContract;
     }
@@ -6642,7 +6664,7 @@ function outputTexts(value: unknown, depth = 0): string[] {
 /**
  * A spawn result reported to the runtime as a failed spawn, by its shape. Its
  * block types and status are logged only as known values, so no result text
- * reaches the log apart from a client error's bounded prefix.
+ * reaches the log apart from the bounded prefix `loggedBody` allows.
  */
 function logFailedSpawn(
   session: OpenAppaSession,
@@ -6698,6 +6720,13 @@ function loggedBody(
       : { bodyPrefix: body.slice(0, LOGGED_BODY_PREFIX_CHARS) }),
   };
 }
+
+/**
+ * How the runtime's reason for closing a spawn that never started begins. It
+ * closes one so only when no subagent bound to the spawn's fork.
+ */
+const SPAWN_NEVER_STARTED =
+  "the subagent did not start, so it returned no result.";
 
 const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([
   "string",
@@ -8114,21 +8143,22 @@ async function renewContinuationLease(
 
 /**
  * Whether a result answers this request's declared remedy call: the same tool
- * in the same namespace, as the request's identity resolves it. A pending
- * review is the gateway's own answer to that call, and the HITL flow handles
- * it.
+ * in the same namespace, as the request's identity resolves it. A request that
+ * declares no tools has only the control call its history restored.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string; content: unknown },
+  result: { name: string; namespace?: string },
 ): boolean {
+  if (!binding.request.tools)
+    return result.name === binding.request.historicalControlToolName;
   const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return false;
-  return reviewResultStatus(result.content, 0) === null;
+    result.namespace ?? binding.request.tools.namespaces?.get(result.name);
+  return isSpecialToolMember(
+    binding,
+    { name: result.name, namespace },
+    "control",
+  );
 }
 
 async function pendingReviewResult(

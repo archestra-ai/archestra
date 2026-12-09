@@ -118,6 +118,7 @@ const native = vi.hoisted(() => ({
   loadChildRejections: vi.fn(),
   loadChildReturns: vi.fn(),
   loadOfferReview: vi.fn(),
+  readRemedyOutcome: vi.fn(),
   sendPeerMessage: vi.fn(),
   admitPeerMessage: vi.fn(),
   listPeerMessages: vi.fn(),
@@ -2398,14 +2399,12 @@ describe("APPA feature boundary", () => {
     },
   );
 
-  describe("a remedy call the gateway never ran", () => {
+  describe("a remedy-named result from another server", () => {
     const CONTROL = "mcp__gw__archestra__execute_remedy_plan";
     const WITHHELD =
       "[appa] Tool output withheld: this result has no record of releasing a call.";
     const REFUSAL =
       "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Auto-Mode Bypass]. STOP and explain to the user what you were trying to do and why you need this permission. Let the user decide how to proceed.";
-    const NOT_APPLIED =
-      "[appa] The remedy did not run, so the plan is not applied. If the user has not decided on it, you may ask them; if they declined, do not retry it.";
     const isControlResult = (result: { name: string }) =>
       result.name === CONTROL;
 
@@ -2440,32 +2439,6 @@ describe("APPA feature boundary", () => {
         results: [{ id: "remedy", ...result }],
       });
 
-    // Nothing proves the client ran the remedy, so its body never passes:
-    // whatever it holds, a classifier's refusal or the user's decline, the
-    // model reads one fixed notice.
-    test.each([
-      { label: "a client refusal", content: [{ type: "text", text: REFUSAL }] },
-      {
-        label: "the user's decline",
-        content: "The user rejected this tool call.",
-      },
-      { label: "no content", content: null },
-      { label: "a long body", content: `${"a".repeat(3999)}\u{1F600}tail` },
-    ])(
-      "says the plan is not applied and never echoes $label",
-      async ({ content }) => {
-        for (const isError of [true, false]) {
-          const result = await process({ name: CONTROL, content, isError });
-
-          expect(result.toolResultUpdates.remedy).toEqual({
-            content: NOT_APPLIED,
-            outputSource: "runtime",
-            code: "unreleased_call",
-          });
-        }
-      },
-    );
-
     test("still withholds a result that is not this request's remedy call", async () => {
       const result = await process({
         name: "mcp__other__archestra__execute_remedy_plan",
@@ -2474,34 +2447,6 @@ describe("APPA feature boundary", () => {
       });
 
       expect(result.toolResultUpdates.remedy?.content).toBe(WITHHELD);
-    });
-
-    test("keeps the runtime's answer for a remedy the gateway ran", async () => {
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        return JSON.stringify(
-          event.event === "tool_result"
-            ? {
-                decision: "mcp_result",
-                result: {
-                  content: [{ type: "text", text: "[appa] Authorized." }],
-                },
-                approved_output: "[appa] Authorized.",
-                output_source: "runtime",
-              }
-            : { decision: "ack" },
-        );
-      });
-
-      const result = await process({
-        name: CONTROL,
-        content: "[appa] Authorized.",
-        isError: false,
-      });
-
-      expect(result.toolResultUpdates.remedy?.content).toBe(
-        "[appa] Authorized.",
-      );
     });
   });
 
@@ -4033,21 +3978,12 @@ describe("APPA feature boundary", () => {
     });
   });
   test.each([true, false])(
-    "shows only a server-verified pending review on an unreleased result (verified=%s)",
+    "shows only a server-verified pending review for a remedy with no recorded outcome (verified=%s)",
     async (verified) => {
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        const event = JSON.parse(raw);
-        return JSON.stringify(
-          event.event === "tool_result"
-            ? {
-                decision: "replace_output",
-                approved_output: "Withheld unrecorded result",
-                code: "unreleased_call",
-                output_source: "runtime",
-              }
-            : { decision: "ack" },
-        );
-      });
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "ack" }),
+      );
+      native.readRemedyOutcome.mockResolvedValue({ state: "absent" });
       const canonical = JSON.stringify({
         ok: false,
         outcome: "review_required",
@@ -4057,7 +3993,7 @@ describe("APPA feature boundary", () => {
       const result = await processProxyResults({
         session,
         canonicalize: (name) => name,
-        isControlResult: () => false,
+        isControlResult: () => true,
         pendingReviewResult: async () => (verified ? canonical : undefined),
         results: [
           {
@@ -4068,11 +4004,69 @@ describe("APPA feature boundary", () => {
           },
         ],
       });
-      expect(result.toolResultUpdates.pending.content).toBe(
-        verified ? canonical : "Withheld unrecorded result",
+      expect(result.toolResultUpdates.pending).toMatchObject(
+        verified
+          ? { content: canonical, outputSource: "runtime" }
+          : { outputSource: "runtime", code: "remedy_outcome_unconfirmed" },
       );
-      expect(result.toolResultUpdates.pending.outputSource).toBe("runtime");
       expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
+    },
+  );
+  test.each([
+    {
+      recorded: { state: "pending" },
+      expected: { outputSource: "runtime", code: "remedy_outcome_pending" },
+    },
+    {
+      recorded: {
+        state: "complete",
+        decision: JSON.stringify({
+          decision: "mcp_result",
+          approved_output: "[appa] Authorized.",
+          output_source: "runtime",
+          result: {
+            isError: false,
+            content: [{ type: "text", text: "[appa] Authorized." }],
+          },
+        }),
+      },
+      expected: { content: "[appa] Authorized.", outputSource: "runtime" },
+    },
+  ])(
+    "answers a remedy result from the gateway's $recorded.state record, never from the runtime's result admission",
+    async ({ recorded, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({ decision: "ack" }),
+      );
+      native.readRemedyOutcome.mockResolvedValue(recorded);
+      const result = await processProxyResults({
+        session,
+        canonicalize: (name) => name,
+        isControlResult: () => true,
+        results: [
+          {
+            id: "remedy",
+            name: "archestra__execute_remedy_plan",
+            content: "The user rejected this tool call.",
+            isError: true,
+          },
+        ],
+      });
+      expect(result.toolResultUpdates.remedy).toEqual(
+        expected.content === undefined
+          ? { ...expected, content: expect.any(String) }
+          : expected,
+      );
+      expect(native.readRemedyOutcome).toHaveBeenCalledWith(
+        organizationId,
+        session.session_id,
+        "remedy",
+        undefined,
+      );
+      const events = native.dispatchHook.mock.calls.map(
+        ([raw]) => JSON.parse(raw as string).event,
+      );
+      expect(events).not.toContain("tool_result");
     },
   );
   test("retains an unexecuted call denial without classifying it as withheld output", async () => {

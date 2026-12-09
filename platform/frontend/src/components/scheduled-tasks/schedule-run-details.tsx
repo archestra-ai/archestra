@@ -16,9 +16,12 @@ import { useResolveRunChat } from "./use-resolve-run-chat";
 export function ScheduleRunDetails({
   run,
   timezone,
+  current = false,
 }: {
   run: ScheduleTriggerRun;
   timezone: string;
+  /** The run this page is showing; opening it again would go nowhere. */
+  current?: boolean;
 }) {
   const { resolve, isResolving } = useResolveRunChat();
   const href = runHref({ triggerId: run.triggerId, run });
@@ -67,7 +70,11 @@ export function ScheduleRunDetails({
         </InlineNotice>
       )}
       <div className="flex items-center gap-2">
-        {href ? (
+        {current ? (
+          <span className="text-muted-foreground">
+            You&apos;re viewing this run.
+          </span>
+        ) : href ? (
           <Button size="xs" variant="outline" asChild>
             <Link href={href}>
               Open run

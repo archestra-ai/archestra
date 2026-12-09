@@ -45,7 +45,7 @@ type PrimaryProviders = NonNullable<
 >;
 
 /**
- * The native provider catalog plus managed Azure and Copilot providers.
+ * The native provider catalog plus managed Azure, Copilot and vLLM providers.
  * Other primary providers without a verified client wire remain unsupported.
  */
 function openCodeCatalog(params: {
@@ -79,7 +79,11 @@ function openCodeCatalog(params: {
     if (passthrough) catalog.passthrough.push(id);
   }
   for (const entry of params.primaryProviders ?? []) {
-    if (entry.provider !== "azure" && entry.provider !== "github-copilot")
+    if (
+      entry.provider !== "azure" &&
+      entry.provider !== "github-copilot" &&
+      entry.provider !== "vllm"
+    )
       continue;
     const id = `archestra-${entry.provider}`;
     catalog.routes[id] = params.modelRouterUrl;

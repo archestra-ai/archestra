@@ -546,6 +546,7 @@ describe("POST /api/connection-setups", () => {
     for (const [provider, extra] of [
       ["anthropic", {}],
       ["vllm", { baseUrl: "https://models.example/v1" }],
+      ["ollama", {}],
     ] as const) {
       const key = await makeLlmProviderApiKey(organizationId, secret.id, {
         provider,
@@ -584,6 +585,7 @@ describe("POST /api/connection-setups", () => {
     );
     expect(mappings.map((key) => key.provider).sort()).toEqual([
       "anthropic",
+      "ollama",
       "vllm",
     ]);
     const script = await app.inject({
@@ -591,11 +593,13 @@ describe("POST /api/connection-setups", () => {
       url: `/api/connection-setups/script/${rawToken}`,
     });
     expect(script.statusCode).toBe(200);
-    // Anthropic maps onto OpenCode's own provider; vLLM has none, so the
-    // installer names it instead of adding a provider.
+    // Anthropic maps onto OpenCode's own provider and vLLM onto a managed
+    // Unified Model API provider. Ollama has neither, so the installer names
+    // it instead of adding a provider.
     expect(script.body).toContain('"anthropic":["anthropic-model"]');
     expect(script.body).toContain('"archestra-anthropic":"anthropic"');
-    expect(script.body).not.toContain("archestra-vllm");
+    expect(script.body).toContain('"archestra-vllm":["vllm-model"]');
+    expect(script.body).not.toContain("archestra-ollama");
     expect(script.body).toMatch(/"unsupported":\["Test API Key [0-9a-f]{8}"\]/);
     expect(script.body).toContain("opencode-primary.key");
   });
@@ -1385,7 +1389,11 @@ describe("POST /api/connection-setups", () => {
         url: `/api/connection-setups/script/${rawToken}`,
       });
       expect(script.statusCode).toBe(200);
-      if (provider === "azure" || provider === "github-copilot") {
+      if (
+        provider === "azure" ||
+        provider === "github-copilot" ||
+        provider === "vllm"
+      ) {
         expect(script.body).toContain(`"archestra-${provider}"`);
         expect(script.body).toContain("example/coder");
         expect(script.body).toContain('"modelRouter":{');

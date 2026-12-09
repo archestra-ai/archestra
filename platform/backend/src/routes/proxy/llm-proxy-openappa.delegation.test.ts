@@ -15,7 +15,10 @@ import {
 } from "@/openappa/child-trajectory-receipt";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import * as appaService from "@/openappa/service";
-import { stampToolCallId } from "@/openappa/trajectory-stamp";
+import {
+  stampToolCallId,
+  withoutTrajectoryStamp,
+} from "@/openappa/trajectory-stamp";
 import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra";
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { beforeEach, describe, expect, test } from "@/test";
@@ -1960,7 +1963,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             sessionId: expect.any(String),
             branch: isError ? "is_error" : "unrecognized_non_error",
             toolName: "Agent",
-            toolCallId: call.id,
+            toolCallId: withoutTrajectoryStamp(call.id),
             blockCount: 1,
             blockTypes: ["text"],
             firstLine: "API Error: 401 CHILD FAILED",

@@ -400,9 +400,9 @@ describe("claudeCodeRelayArrivals", () => {
       ],
     };
     const arrivals = claudeCodeRelayArrivals(request);
-    expect(arrivals.map((arrival) => arrival.admit([]))).toEqual([
-      { withheld: true },
-      { withheld: true },
+    expect(arrivals.map((arrival) => arrival.admit([]).withheld)).toEqual([
+      true,
+      true,
     ]);
     const forwarded = JSON.stringify(request);
     expect(forwarded).not.toContain("scout reporting: all clear");

@@ -1,3 +1,4 @@
+import { firstAvailableNumberedName } from "@archestra/shared/utils";
 import { Cron } from "croner";
 import {
   and,
@@ -11,7 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import { decodeCursor } from "@/database/utils/pagination";
 import type {
@@ -146,40 +147,44 @@ class ScheduleTriggerModel {
     return trigger ?? null;
   }
 
-  /** Names of the project's schedules, any actor's, that start with `prefix`. */
-  static async findNamesInProjectByPrefix(params: {
-    projectId: string;
-    prefix: string;
-  }): Promise<string[]> {
-    const rows = await db
-      .select({ name: schema.scheduleTriggersTable.name })
-      .from(schema.scheduleTriggersTable)
-      .where(
-        and(
-          eq(schema.scheduleTriggersTable.projectId, params.projectId),
-          ilike(
-            schema.scheduleTriggersTable.name,
-            `${escapeLikePattern(params.prefix)}%`,
-          ),
-        ),
-      );
-    return rows.map((row) => row.name);
-  }
-
-  static async create(data: InsertScheduleTrigger): Promise<ScheduleTrigger> {
-    const { actorUserId, ...parsed } = InsertScheduleTriggerSchema.parse(data);
-    const actor = ownerColumnValues(actorUserId);
-    const [created] = await db
-      .insert(schema.scheduleTriggersTable)
-      .values({
-        ...parsed,
-        actingUserId: actor.userId,
-        actingServiceAccountId: actor.serviceAccountId,
-        cronExpression: normalizeCronExpression(parsed.cronExpression),
-        timezone: normalizeTimezone(parsed.timezone),
-      })
-      .returning();
-
+  static async create(
+    data:
+      | InsertScheduleTrigger
+      | (Omit<InsertScheduleTrigger, "name"> & {
+          projectId: string;
+          agentName: string;
+        }),
+  ): Promise<ScheduleTrigger> {
+    const created =
+      "agentName" in data
+        ? await db.transaction(async (tx) => {
+            const { agentName, ...values } = data;
+            const base = `Scheduled ${agentName} run`;
+            // Serialize automatic names in this project until the insert commits.
+            await tx
+              .select({ id: schema.projectsTable.id })
+              .from(schema.projectsTable)
+              .where(eq(schema.projectsTable.id, values.projectId))
+              .for("no key update");
+            const table = schema.scheduleTriggersTable;
+            const taken = await tx
+              .select({ name: table.name })
+              .from(table)
+              .where(
+                and(
+                  eq(table.projectId, values.projectId),
+                  ilike(table.name, `${escapeLikePattern(base)}%`),
+                ),
+              );
+            return insertScheduleTrigger(tx, {
+              ...values,
+              name: firstAvailableNumberedName(
+                base,
+                taken.map((row) => row.name),
+              ),
+            });
+          })
+        : await insertScheduleTrigger(db, data);
     return (await ScheduleTriggerModel.findById(created.id)) ?? created;
   }
 
@@ -309,6 +314,25 @@ class ScheduleTriggerModel {
 }
 
 export default ScheduleTriggerModel;
+
+async function insertScheduleTrigger(
+  executor: typeof db | Transaction,
+  values: InsertScheduleTrigger,
+) {
+  const { actorUserId, ...parsed } = InsertScheduleTriggerSchema.parse(values);
+  const actor = ownerColumnValues(actorUserId);
+  const [created] = await executor
+    .insert(schema.scheduleTriggersTable)
+    .values({
+      ...parsed,
+      actingUserId: actor.userId,
+      actingServiceAccountId: actor.serviceAccountId,
+      cronExpression: normalizeCronExpression(parsed.cronExpression),
+      timezone: normalizeTimezone(parsed.timezone),
+    })
+    .returning();
+  return created;
+}
 
 function buildListFilters(
   params: Pick<

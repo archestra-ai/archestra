@@ -160,12 +160,10 @@ export async function createScheduleTrigger(params: {
 
   await requireRuntimeForServiceAccountActor({ actorUserId: userId, agentId });
 
-  const name =
-    body.name?.trim() || (await generateScheduleName({ projectId, agentName }));
-
-  const trigger = await ScheduleTriggerModel.create({
+  const name = body.name?.trim();
+  return ScheduleTriggerModel.create({
     organizationId,
-    name,
+    ...(name ? { name } : { agentName }),
     agentId,
     projectId,
     messageTemplate: body.messageTemplate,
@@ -174,8 +172,6 @@ export async function createScheduleTrigger(params: {
     enabled: body.enabled ?? true,
     actorUserId: userId,
   });
-
-  return trigger;
 }
 
 export async function updateScheduleTrigger(params: {
@@ -324,31 +320,6 @@ async function findMatchingScheduledProject(
     trigger.enabled === (body.enabled ?? true)
     ? trigger
     : null;
-}
-
-/**
- * "Scheduled <agent> run", numbered "(2)", "(3)"… after the first free slot
- * when the project already holds that name. Concurrent creates may share a
- * name; nothing requires names to be unique.
- */
-async function generateScheduleName(params: {
-  projectId: string;
-  agentName: string;
-}): Promise<string> {
-  const base = `Scheduled ${params.agentName} run`;
-  const taken = new Set(
-    (
-      await ScheduleTriggerModel.findNamesInProjectByPrefix({
-        projectId: params.projectId,
-        prefix: base,
-      })
-    ).map((name) => name.toLowerCase()),
-  );
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let suffix = 2; ; suffix++) {
-    const candidate = `${base} (${suffix})`;
-    if (!taken.has(candidate.toLowerCase())) return candidate;
-  }
 }
 
 async function requireRuntimeForServiceAccountActor(params: {

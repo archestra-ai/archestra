@@ -339,9 +339,12 @@ describe("schedule trigger routes", () => {
     };
 
     expect(await create()).toBe("Scheduled Nightly Bot run");
-    await create("Scheduled Nightly Bot run (3)");
+    await create("SCHEDULED NIGHTLY BOT RUN (3)");
     expect(await create("   ")).toBe("Scheduled Nightly Bot run (2)");
-    expect(await create()).toBe("Scheduled Nightly Bot run (4)");
+    expect((await Promise.all([create(), create()])).sort()).toEqual([
+      "Scheduled Nightly Bot run (4)",
+      "Scheduled Nightly Bot run (5)",
+    ]);
   });
 
   test("POST create associates the trigger with its project", async ({

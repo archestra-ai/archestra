@@ -456,15 +456,13 @@ function delegatedParent(params: {
   const trusted = params.context.trustedContext;
   if (!trusted) return undefined;
   for (const marker of trusted.request.delegation?.markers ?? []) {
-    if (
-      !verifyDelegatedPrompt({
-        marker,
-        organizationId: trusted.session.organization_id,
-        callerId: trusted.session.caller_id,
-        spawnerNativeId: params.parentNativeId,
-      })
-    )
-      continue;
+    const verified = verifyDelegatedPrompt({
+      marker,
+      organizationId: trusted.session.organization_id,
+      callerId: trusted.session.caller_id,
+      spawnerNativeId: params.parentNativeId,
+    });
+    if (!verified) continue;
     const childIdentity = params.childNativeId ?? marker.spawnCallId;
     if (childIdentity && `:${marker.parentId}:`.includes(`:${childIdentity}:`))
       continue;
@@ -474,7 +472,7 @@ function delegatedParent(params: {
       ...(marker.runtimeSessionId
         ? { runtimeSessionId: marker.runtimeSessionId }
         : {}),
-      ...(marker.promptDigest ? { promptDigest: marker.promptDigest } : {}),
+      ...(verified.promptDigest ? { promptDigest: verified.promptDigest } : {}),
     };
   }
   return undefined;

@@ -3433,7 +3433,7 @@ async function correlatedClaudeTeammateId(
           organizationId: session.organization_id,
           callerId: session.caller_id,
           spawnerNativeId: parentNativeId,
-        }),
+        }) !== undefined,
     );
   const spawnCallId = marker ? marker.spawnCallId : receipt?.spawnCallId;
   if (!spawnCallId) return undefined;

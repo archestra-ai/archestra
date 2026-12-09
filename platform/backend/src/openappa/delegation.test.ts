@@ -118,20 +118,29 @@ describe("delegation markers", () => {
       `${gitContext}${PROMPT}\n\n${legacy}`,
       `<git-context status="unavailable" reason="not-a-repo"/>\n\n${PROMPT}\n\n${legacy}`,
       `<current_datetime>2026-10-28T23:02:45.311+04:00</current_datetime>\n\n${PROMPT}\n\n${legacy}`,
-      legacyMarker("", spawnCallId),
     ]) {
       const read = readBack(opening);
       expect(read.spawnCallId).toBe(spawnCallId);
-      expect(verify(read)).toBe(true);
+      // The digest that verified names the opening, preamble or not.
+      expect(verified(read)).toEqual({ promptDigest: promptDigest(PROMPT) });
     }
+    // A legacy line minted with no prompt names no opening, even joined to
+    // text before it.
+    for (const opening of [
+      legacyMarker("", spawnCallId),
+      `${PROMPT}\n${legacyMarker("", spawnCallId)}`,
+    ])
+      expect(verified(readBack(opening))).toEqual({});
     // A legacy tag still binds the prompt it signed.
     expect(verify(readBack(`Something else.\n\n${legacy}`))).toBe(false);
   });
 
   test("a marker pushed as an item of its own verifies alone or joined to the text before it", () => {
     const marker = mintDelegationMarker({ ...SPAWN });
-    expect(verify(readBack(marker ?? ""))).toBe(true);
-    expect(verify(readBack(`${PROMPT}\n${marker}`))).toBe(true);
+    expect(verified(readBack(marker ?? ""))).toEqual({});
+    expect(verified(readBack(`${PROMPT}\n${marker}`))).toEqual({
+      promptDigest: promptDigest(PROMPT),
+    });
   });
 
   test("a CRLF-formatted marker line reads back, verifies, and is recognized", () => {
@@ -277,13 +286,7 @@ describe("collecting delegation markers", () => {
     );
     expect(read.spawnCallId).toBe("toolu_spawn_1");
     expect(verify(read)).toBe(true);
-    const bound = verifyDelegatedPrompt({
-      marker: read,
-      organizationId: SPAWN.organizationId,
-      callerId: SPAWN.callerId,
-      spawnerNativeId: SPAWN.spawnerNativeId,
-    });
-    expect(bound).toBe(true);
+    expect(verified(read)).toEqual({ promptDigest: promptDigest(PROMPT) });
     expect(isDelegatedPrompt(PROMPT, read.promptDigest ?? "")).toBe(true);
     expect(
       isDelegatedPrompt(
@@ -977,6 +980,17 @@ function verify(
     spawnerNativeId: string;
   }> = {},
 ): boolean {
+  return verified(marker, overrides) !== undefined;
+}
+
+function verified(
+  marker: AppaDelegationMarker,
+  overrides: Partial<{
+    organizationId: string;
+    callerId: string | undefined;
+    spawnerNativeId: string;
+  }> = {},
+) {
   return verifyDelegatedPrompt({
     marker,
     organizationId: SPAWN.organizationId,
@@ -985,6 +999,9 @@ function verify(
     ...overrides,
   });
 }
+
+const promptDigest = (prompt: string) =>
+  createHash("sha256").update(prompt.trim()).digest("hex");
 
 /** A marker as the server minted it while the signature still bound the prompt. */
 function legacyMarker(prompt: string, spawnCallId: string): string {

@@ -91,25 +91,31 @@ export function mintDelegationMarker(params: {
   return `${MARKER_PREFIX}${token} — child of ${params.parentId}.`;
 }
 
+/** A marker this server signed, with the digest that names its opening prompt. */
+export type VerifiedDelegation = {
+  /** Absent when no opening prompt is known, as for a standalone line. */
+  promptDigest?: string;
+};
+
 /**
  * Whether this server signed `marker` for a spawn from `spawnerNativeId` for
- * this organization and caller.
+ * this organization and caller; `undefined` when it did not.
  */
 export function verifyDelegatedPrompt(params: {
   marker: AppaDelegationMarker;
   organizationId: string;
   callerId: string | undefined;
   spawnerNativeId: string;
-}): boolean {
+}): VerifiedDelegation | undefined {
   const key = delegationKey();
-  if (!key) return false;
+  if (!key) return undefined;
   const token = parseMarkerToken(params.marker.token);
-  if (!token) return false;
+  if (!token) return undefined;
   if (
     params.marker.spawnCallId !== token.spawnCallId ||
     params.marker.runtimeSessionId !== token.runtimeSessionId
   )
-    return false;
+    return undefined;
   const actual = Buffer.from(token.tag, "utf8");
   const claims = {
     key,
@@ -121,14 +127,7 @@ export function verifyDelegatedPrompt(params: {
     spawnCallId: token.spawnCallId,
     runtimeSessionId: params.marker.runtimeSessionId,
   };
-  // Markers minted before the deploy that dropped the prompt from the
-  // signature still sign its digest; their children may still be running.
-  const legacyDigests = new Set([
-    params.marker.promptDigest ?? EMPTY_PROMPT_DIGEST,
-    params.marker.legacyPromptDigest ?? EMPTY_PROMPT_DIGEST,
-    EMPTY_PROMPT_DIGEST,
-  ]);
-  return [undefined, ...legacyDigests].some((promptDigest) => {
+  const signs = (promptDigest: string | undefined) => {
     const expected = Buffer.from(
       delegationTag({ ...claims, promptDigest }),
       "utf8",
@@ -136,7 +135,23 @@ export function verifyDelegatedPrompt(params: {
     return (
       actual.length === expected.length && timingSafeEqual(actual, expected)
     );
-  });
+  };
+  if (signs(undefined))
+    return params.marker.promptDigest
+      ? { promptDigest: params.marker.promptDigest }
+      : {};
+  // Markers minted before the deploy that dropped the prompt from the
+  // signature still sign its digest; their children may still be running.
+  // The digest that verified is the one that names the opening prompt.
+  const legacyDigests = new Set([
+    params.marker.promptDigest ?? EMPTY_PROMPT_DIGEST,
+    params.marker.legacyPromptDigest ?? EMPTY_PROMPT_DIGEST,
+    EMPTY_PROMPT_DIGEST,
+  ]);
+  for (const promptDigest of legacyDigests)
+    if (signs(promptDigest))
+      return promptDigest === EMPTY_PROMPT_DIGEST ? {} : { promptDigest };
+  return undefined;
 }
 
 /** Whether `text` is the prompt a marker closed, as its `promptDigest` names it. */

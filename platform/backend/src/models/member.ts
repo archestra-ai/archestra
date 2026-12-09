@@ -453,6 +453,9 @@ class MemberModel {
         eq(schema.membersTable.userId, schema.usersTable.id),
       )
       .where(eq(schema.membersTable.organizationId, params.organizationId))
+      // The audience roster is digested as a list, so its order must not
+      // depend on how the rows happen to be stored.
+      .orderBy(schema.usersTable.email)
       .limit(params.limit);
     return rows.map((row) => row.email);
   }

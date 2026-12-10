@@ -207,6 +207,9 @@ export interface DispatchPolicy {
   guardrails?: GuardrailsSettings
 }
 
+/** Decide a turn's ordinary proposals under one authenticated session envelope. */
+export declare function dispatchToolCalls(input: string, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<string>
+
 export interface EditedPolicy {
   /** The edited document, absent when an edit was refused. */
   content?: string

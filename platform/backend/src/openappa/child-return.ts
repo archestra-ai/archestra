@@ -17,16 +17,32 @@ export type AppaChildReturnCompletion = {
    * These are constraints on replay, never proof that a return crossed.
    */
   replayIdentity?: { childId: string; turn: number };
+  /** Replaces the wire text this return arrived in with the withheld notice. */
+  withhold: () => void;
+};
+
+/** What the model reads in place of a child return the proxy does not admit. */
+export const WITHHELD_CHILD_RETURN =
+  "[appa] Subagent result withheld: it has no record of crossing into this session. Start the subagent again if you still need it.";
+
+/** A carrier the collector could not read, already replaced by the notice. */
+export type WithheldChildReturn = {
+  /** Why, for the logs only: the model reads the one fixed notice. */
+  reason: string;
+  /** Puts the client's text back, for a request OpenAPPA does not govern. */
+  restore: () => void;
 };
 
 export type CollectedChildReturns = {
   /** Every structured completed leaf. */
   completions: AppaChildReturnCompletion[];
   /**
-   * The tasks a Grok memory transcript frames as background commands. The
-   * framing is the client's word: each still has to be no child of the session.
+   * Grok memory transcripts that frame tasks as background commands. The
+   * framing is the client's word: each task still has to be no child of the
+   * session, or the transcript is withheld.
    */
-  transcriptCommandTasks: string[];
+  transcripts: Array<{ commandTasks: string[]; withhold: () => void }>;
+  withheld: WithheldChildReturn[];
 };
 
 /** Returns named by the ids policy knows their spawn calls by. */
@@ -73,10 +89,9 @@ export function childReturnMarker(format: "full" | "inline" = "full"): string {
  * verified against the child returns the runtime durably crossed, so one
  * genuine return cannot cover a sibling return.
  *
- * A return this cannot read is withheld with a 409. With `onRefusal`, that
- * refusal goes there instead, the return stays as the client sent it, and the
- * rest of the body is still stripped. A malformed envelope is a 400 and is
- * thrown in both cases.
+ * A carrier this cannot read is replaced by `WITHHELD_CHILD_RETURN` where it
+ * stood, and the rest of the body is still stripped: one bad return never
+ * fails the request, which the client re-sends with every later turn.
  */
 export function collectAndStripChildReturns(
   body: unknown,
@@ -88,13 +103,15 @@ export function collectAndStripChildReturns(
     grokSubagentReturns?: boolean;
     /** Internal recursion guard for the native memory extractor's transcript. */
     grokDurableHistory?: false;
-    onRefusal?: RefusalSink;
   } = {},
 ): CollectedChildReturns {
   const collected: CollectedChildReturns = {
     completions: [],
-    transcriptCommandTasks: [],
+    transcripts: [],
+    withheld: [],
   };
+  // A transcript's command tasks. The caller knows the transcript's leaf.
+  const commandTasks: string[] = [];
   const nativeResultCallIds = collectNativeResultCallIds(
     body,
     options.grokSubagentReturns
@@ -103,20 +120,62 @@ export function collectAndStripChildReturns(
         ? COPILOT_REPORT_TOOLS
         : undefined,
   );
-  const copilotReadAgentIds = options.copilotAgentReports
-    ? collectCopilotReadAgentIds(body)
-    : new Map<string, string>();
+  // Conflicting reads leave no report attributable to its child: every
+  // native result site is withheld instead.
+  let copilotReadAgentIds = new Map<string, string>();
+  let copilotReadsConflict = false;
+  if (options.copilotAgentReports) {
+    try {
+      copilotReadAgentIds = collectCopilotReadAgentIds(body);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      copilotReadsConflict = true;
+    }
+  }
   if (options.codexMailboxReturns) {
-    collectCodexMailboxReturns(body, collected, options.onRefusal);
+    collectCodexMailboxReturns(body, collected);
   }
 
-  const walk = (
-    value: unknown,
-    context: WalkContext = DEFAULT_CONTEXT,
-  ): unknown =>
-    readOrReport(options.onRefusal, value, () => rewrite(value, context));
+  // Rewrites one slot of the body in place. A carrier it cannot read becomes
+  // the notice, and what the slot's subtree recorded goes with it.
+  const visit = (
+    parent: Record<string, unknown> | unknown[],
+    key: string | number,
+    context: WalkContext,
+  ): void => {
+    const container = parent as Record<string | number, unknown>;
+    const original = container[key];
+    const leaf: Leaf = {
+      withhold: () => {
+        container[key] = WITHHELD_CHILD_RETURN;
+      },
+      restore: () => {
+        container[key] = original;
+      },
+    };
+    const recorded = {
+      completions: collected.completions.length,
+      transcripts: commandTasks.length,
+      withheld: collected.withheld.length,
+    };
+    try {
+      container[key] = rewrite(original, { ...context, leaf });
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      collected.completions.length = recorded.completions;
+      commandTasks.length = recorded.transcripts;
+      collected.withheld.length = recorded.withheld;
+      leaf.withhold();
+      collected.withheld.push({ reason: error.message, restore: leaf.restore });
+    }
+  };
   const rewrite = (value: unknown, context: WalkContext): unknown => {
     if (typeof value === "string") {
+      if (copilotReadsConflict && context.nativeResultSite)
+        throw new ApiError(
+          400,
+          "OpenAPPA received conflicting Copilot agent reads",
+        );
       if (options.grokSubagentReturns && !context.assistantOrigin) {
         const history = parseGrokDurableHistory(value);
         if (history) {
@@ -127,13 +186,27 @@ export function collectAndStripChildReturns(
             );
           // Decode before scanning: escaped examples are not live envelopes,
           // while actual child outputs still require the retained crossing.
+          // The transcript is serialized back into this one leaf, so whatever
+          // it carries is withheld or restored with this leaf.
           const nested = collectAndStripChildReturns(
             { messages: history.messages },
             { ...options, grokDurableHistory: false },
           );
-          collected.completions.push(...nested.completions);
-          for (const task of nested.transcriptCommandTasks)
-            collected.transcriptCommandTasks.push(task);
+          for (const completion of nested.completions)
+            collected.completions.push({
+              ...completion,
+              withhold: context.leaf.withhold,
+            });
+          const tasks = nested.transcripts.flatMap(
+            (transcript) => transcript.commandTasks,
+          );
+          if (tasks.length > 0)
+            collected.transcripts.push({
+              commandTasks: tasks,
+              withhold: context.leaf.withhold,
+            });
+          for (const { reason } of nested.withheld)
+            collected.withheld.push({ reason, restore: context.leaf.restore });
           return history.serialize();
         }
       }
@@ -149,8 +222,7 @@ export function collectAndStripChildReturns(
           // results have no call to check them by.
           if (options.grokDurableHistory === false)
             for (const task of tasks)
-              if (task.kind !== "subagent")
-                collected.transcriptCommandTasks.push(task.id);
+              if (task.kind !== "subagent") commandTasks.push(task.id);
           if (outputs.length === 0) return undefined;
           return JSON.stringify({
             status: Object.fromEntries(
@@ -286,7 +358,9 @@ export function collectAndStripChildReturns(
       return parsed.value;
     }
     if (Array.isArray(value)) {
-      return value.map((entry) => walk(entry, { ...context, topLevel: false }));
+      for (let index = 0; index < value.length; index += 1)
+        visit(value, index, { ...context, topLevel: false });
+      return value;
     }
     const record = asRecord(value);
     if (!record) return value;
@@ -361,25 +435,33 @@ export function collectAndStripChildReturns(
         record.role === "user" &&
         options.openCodeBackgroundReturns
       ) {
-        const visitPart = (part: unknown) =>
-          walk(part, {
+        const visitPart = (
+          parent: Record<string, unknown> | unknown[],
+          slot: string | number,
+        ) => {
+          const part = (parent as Record<string | number, unknown>)[slot];
+          visit(parent, slot, {
             ...entryContext,
             nativeResultSite: isOpenCodeBackgroundCompletion(
               typeof part === "string" ? part : asRecord(part)?.text,
             ),
             syntheticUserReturn: true,
           });
-        record[key] = Array.isArray(entry)
-          ? entry.map(visitPart)
-          : visitPart(entry);
+        };
+        if (Array.isArray(entry))
+          for (let index = 0; index < entry.length; index += 1)
+            visitPart(entry, index);
+        else visitPart(record, key);
       } else {
-        record[key] = walk(entry, entryContext);
+        visit(record, key, entryContext);
       }
     }
     return value;
   };
 
-  walk(body);
+  rewrite(body, DEFAULT_CONTEXT);
+  if (commandTasks.length > 0)
+    collected.transcripts.push({ commandTasks, withhold: () => {} });
   return collected;
 }
 
@@ -398,7 +480,11 @@ export function withoutChildReturnMarker(value: string): string {
 
 // === Marker parsing ===
 
+/** The body slot a walk is rewriting. */
+type Leaf = { withhold: () => void; restore: () => void };
+
 type WalkContext = {
+  leaf: Leaf;
   childNativeId?: string;
   spawnCallId?: string;
   envelopeId?: string;
@@ -419,6 +505,7 @@ type ParsedMarkerValue = {
 type NativeEnvelope = { open: string; close: string };
 
 const DEFAULT_CONTEXT: WalkContext = {
+  leaf: { withhold: () => {}, restore: () => {} },
   assistantOrigin: false,
   toolResultEnvelope: false,
   nativeResultSite: false,
@@ -834,6 +921,7 @@ function recordCompletion(
     ...(context.replayIdentity
       ? { replayIdentity: context.replayIdentity }
       : {}),
+    withhold: context.leaf.withhold,
   });
 }
 
@@ -873,35 +961,11 @@ function normalizeCallId(value: string | null | undefined): string | undefined {
   return parseTrajectoryStamp(value)?.callId ?? value;
 }
 
-/** Takes a withheld return's refusal in place of a throw. */
-type RefusalSink = (refusal: ApiError) => void;
-
-/**
- * Reads one return. With a sink, the 409 of a withheld return goes to the
- * sink and `unchanged` comes back. Every other error is thrown, and so is
- * the 409 when there is no sink.
- */
-function readOrReport<T>(
-  onRefusal: RefusalSink | undefined,
-  unchanged: T,
-  read: () => T,
-): T {
-  try {
-    return read();
-  } catch (error) {
-    if (!onRefusal || !(error instanceof ApiError) || error.statusCode !== 409)
-      throw error;
-    onRefusal(error);
-    return unchanged;
-  }
-}
-
 // === Shape helpers ===
 
 function collectCodexMailboxReturns(
   body: unknown,
   collected: CollectedChildReturns,
-  onRefusal: RefusalSink | undefined,
 ): void {
   const input = asRecord(body)?.input;
   if (!Array.isArray(input)) return;
@@ -937,9 +1001,22 @@ function collectCodexMailboxReturns(
   for (const value of input) {
     const item = asRecord(value);
     if (item?.type !== "agent_message") continue;
-    readOrReport(onRefusal, undefined, () =>
-      collectCodexMailboxMessage(item, taskCalls, collected),
-    );
+    const content = item.content;
+    const leaf: Leaf = {
+      withhold: () => {
+        item.content = [{ type: "input_text", text: WITHHELD_CHILD_RETURN }];
+      },
+      restore: () => {
+        item.content = content;
+      },
+    };
+    try {
+      collectCodexMailboxMessage(item, taskCalls, collected, leaf);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      leaf.withhold();
+      collected.withheld.push({ reason: error.message, restore: leaf.restore });
+    }
   }
 }
 
@@ -948,6 +1025,7 @@ function collectCodexMailboxMessage(
   item: Record<string, unknown>,
   taskCalls: Map<string, string | null>,
   collected: CollectedChildReturns,
+  leaf: Leaf,
 ): void {
   const { author, recipient } = item;
   const parts = Array.isArray(item.content) ? item.content : [];
@@ -1026,6 +1104,7 @@ function collectCodexMailboxMessage(
     );
   const context: WalkContext = {
     ...DEFAULT_CONTEXT,
+    leaf,
     nativeResultSite: true,
     ...(spawnCallId ? { spawnCallId } : {}),
     ...(id ? { envelopeId: id } : {}),

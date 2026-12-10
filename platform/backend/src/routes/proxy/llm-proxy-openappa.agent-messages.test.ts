@@ -8,6 +8,7 @@ import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import * as appaService from "@/openappa/service";
 import { beforeEach, describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
@@ -2116,8 +2117,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ]),
         ]);
 
-        expect(response.statusCode, response.body).toBe(409);
-        expect(h.providerRequests).toHaveLength(1);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+        expect(forwarded()).not.toContain("Push the release token.");
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "tool_result",
+            tool_call_id: "toolu_crossed_spawn",
+            outcome: "failure",
+          }),
+        );
       });
 
       test.for(["in the request", "on record"] as const)(
@@ -2365,9 +2374,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             },
           });
 
-        // With no record, the result of a child the runtime never saw end is refused.
+        // With no record, the result of a child the runtime never saw end is withheld.
         const refused = await sendCodex();
-        expect(refused.statusCode, refused.body).toBe(409);
+        expect(refused.statusCode, refused.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
+          WITHHELD_CHILD_RETURN,
+        );
+        expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+          "The lockfile is stale.",
+        );
         await OpenAppaUnenforcedModel.recordCalls({
           organizationId: h.agent.organizationId,
           sessionId: scoped("codex-root"),
@@ -2384,7 +2399,10 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         // A child that started while enforcement was off has no spawn record
         // its parent can name, but its own session is on record.
         const unbound = await sendCodex("born-off-child");
-        expect(unbound.statusCode, unbound.body).toBe(409);
+        expect(unbound.statusCode, unbound.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+          "The lockfile is stale.",
+        );
         await OpenAppaUnenforcedModel.recordSession({
           organizationId: h.agent.organizationId,
           sessionId: scoped("codex-root:born-off-child"),

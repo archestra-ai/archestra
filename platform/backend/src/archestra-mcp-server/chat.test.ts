@@ -10,6 +10,7 @@ import { vi } from "vitest";
 import { scopedSessionId, sessionCallerId } from "@/openappa/actor";
 import { currentTrajectory } from "@/openappa/current-trajectory";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   clearHitlReview,
   consumeHitlRuling,
   getHitlAskUserArguments,
@@ -22,6 +23,7 @@ import type { OpenAppaSession } from "@/openappa/service";
 import { workloadPrincipal } from "@/services/agent-runtime/runtime-identity";
 import { beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { seedChildSpawn } from "@/test/openappa-child-spawn";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import type { Agent } from "@/types";
 import {
@@ -29,6 +31,7 @@ import {
   executeArchestraTool,
   getArchestraMcpTools,
 } from ".";
+import { errorResult } from "./helpers";
 
 // The real cache, stored in this file's test database.
 setupTestCacheManager();
@@ -392,6 +395,68 @@ describe("chat tool execution", () => {
         ],
       },
       mockContext,
+    );
+    expect(result.isError).toBe(true);
+    expect(elicit).not.toHaveBeenCalled();
+  });
+
+  test("ask_user takes plain strings as option labels", async () => {
+    const requests: unknown[] = [];
+    mockContext = {
+      ...mockContext,
+      elicitation: {
+        elicit: async ({ requestedSchema }) => {
+          requests.push(requestedSchema);
+          return {
+            status: "answered" as const,
+            result: { action: "accept" as const, content: { choice: "main" } },
+          };
+        },
+      },
+    };
+
+    const result = await executeArchestraTool(
+      TOOL_ASK_USER_FULL_NAME,
+      { question: "Which branch?", options: ["main", { label: "feature" }] },
+      mockContext,
+    );
+
+    expect(requests[0]).toMatchObject({
+      properties: { choice: { enum: ["main", "feature"] } },
+    });
+    expect(result.structuredContent).toEqual({
+      action: "accept",
+      selected: ["main"],
+    });
+  });
+
+  test("ask_user repairs JSON-encoded options", async () => {
+    const requests: unknown[] = [];
+    const result = await executeArchestraTool(
+      TOOL_ASK_USER_FULL_NAME,
+      { question: "Which branch?", options: '["main", "feature"]' },
+      {
+        ...mockContext,
+        elicitation: {
+          elicit: async ({ requestedSchema }) => {
+            requests.push(requestedSchema);
+            return { status: "unanswered" as const };
+          },
+        },
+      },
+    );
+    expect(requests[0]).toMatchObject({
+      properties: { choice: { enum: ["main", "feature"] } },
+    });
+    expect(result.structuredContent).toMatchObject({ timedOut: true });
+  });
+
+  test("an ordinary question without options is refused before any form", async () => {
+    const elicit = vi.fn(async () => ({ status: "unanswered" as const }));
+    const result = await executeArchestraTool(
+      TOOL_ASK_USER_FULL_NAME,
+      { question: "Which branch?", remedy_offer_ids: ["offer-gone"] },
+      { ...mockContext, elicitation: { elicit } },
     );
     expect(result.isError).toBe(true);
     expect(elicit).not.toHaveBeenCalled();
@@ -1194,6 +1259,152 @@ describe("chat tool execution", () => {
       closure: "unavailable",
     });
     expect(await consumeHitlRuling({ session, offerId })).not.toBe("deny");
+  });
+
+  test.each([
+    ["no options", {}],
+    ["plain-string options", { options: ["Yes"] }],
+  ])(
+    "a live review with %s shows its own approval card",
+    async (_, modelOptions) => {
+      const offerId = "offer-options";
+      const session = reviewSession({
+        sessionId: scopedSessionId(`user:${mockContext.userId}`, sessionId),
+      });
+      await stageHitlReview({
+        session,
+        review: { offerId, text: "Review this exact call." },
+      });
+      const requests: unknown[] = [];
+      mockContext = {
+        ...mockContext,
+        elicitation: {
+          elicit: async ({ requestedSchema }) => {
+            requests.push(requestedSchema);
+            return {
+              status: "answered" as const,
+              result: {
+                action: "accept" as const,
+                content: { choice: "Deny" },
+              },
+            };
+          },
+        },
+      };
+
+      const result = await executeArchestraTool(
+        TOOL_ASK_USER_FULL_NAME,
+        {
+          question: "May I?",
+          ...modelOptions,
+          remedy_offer_ids: [offerId],
+          trajectory: trajectory(),
+        },
+        mockContext,
+      );
+
+      expect(requests[0]).toMatchObject({
+        properties: { choice: { enum: ["Approve", "Deny"] } },
+      });
+      expect(result.structuredContent).toEqual({
+        action: "accept",
+        selected: ["Deny"],
+      });
+      expect(await consumeHitlRuling({ session, offerId })).toBe("deny");
+    },
+  );
+
+  describe("a review in a native subagent", () => {
+    const offerId = "offer-subagent";
+    let child: OpenAppaSession & { parent_id: string };
+    let asked: number;
+
+    beforeEach(async () => {
+      const parentId = scopedSessionId(`user:${mockContext.userId}`, sessionId);
+      child = {
+        organization_id: mockContext.organizationId as string,
+        caller_id: `user:${mockContext.userId}`,
+        session_id: `${parentId}:agent-1`,
+        parent_id: parentId,
+      };
+      await stageHitlReview({
+        session: child,
+        review: { offerId, text: "Review this child's exact call." },
+      });
+      asked = 0;
+      mockContext = {
+        ...mockContext,
+        elicitation: {
+          elicit: async () => {
+            asked += 1;
+            return {
+              status: "answered" as const,
+              result: {
+                action: "accept" as const,
+                content: { choice: "Approve" },
+              },
+            };
+          },
+        },
+      };
+    });
+
+    const askUser = () =>
+      executeArchestraTool(
+        TOOL_ASK_USER_FULL_NAME,
+        {
+          question: "Approve?",
+          remedy_offer_ids: [offerId],
+          trajectory: trajectory({
+            sessionId: child.session_id,
+            parentId: child.parent_id,
+          }),
+        },
+        mockContext,
+      );
+
+    test("started in the background, it closes as unavailable without a form", async () => {
+      await seedChildSpawn({
+        child,
+        spawnCallId: "spawn-1",
+        spawnArguments: { prompt: "Audit.", run_in_background: true },
+      });
+
+      const result = await askUser();
+
+      expect(asked).toBe(0);
+      expect(result).toEqual(errorResult(BACKGROUND_CHILD_REVIEW_MESSAGE));
+      expect(await peekHitlDecision({ session: child, offerId })).toEqual({
+        ruling: "none",
+        closure: "unavailable",
+      });
+      // A retry, still without options, reads the closure.
+      expect(await askUser()).toEqual(
+        errorResult(
+          "This review is already closed. Keep the call blocked. Do not ask again.",
+        ),
+      );
+      expect(asked).toBe(0);
+    });
+
+    test("started in the foreground, it still asks", async () => {
+      await seedChildSpawn({
+        child,
+        spawnCallId: "spawn-1",
+        spawnArguments: { prompt: "Audit." },
+      });
+
+      const result = await askUser();
+
+      expect(asked).toBe(1);
+      expect(result.structuredContent).toEqual({
+        action: "accept",
+        selected: ["Approve"],
+      });
+      expect(await consumeHitlRuling({ session: child, offerId })).toBe(
+        "approve",
+      );
+    });
   });
 
   test("a staged HITL review never goes to a messaging thread's question buttons", async () => {

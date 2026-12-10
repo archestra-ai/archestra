@@ -21,9 +21,8 @@ import type {
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { cn } from "@/lib/utils/tailwind";
 import {
-  isManualSchedule,
-  MANUAL_SCHEDULE_DESCRIPTION,
-  MANUAL_SCHEDULE_LABEL,
+  isPausedSchedule,
+  PAUSED_SCHEDULE_LABEL,
   nextScheduleTime as nextTime,
   scheduleDateTime,
   scheduleTimezone,
@@ -92,10 +91,8 @@ export function ScheduleExecutionHistory({
   }
   const timezone = scheduleTimezone(schedule.timezone);
   const agentName = schedule.agent?.name ?? "Default agent";
-  const manual = isManualSchedule(schedule);
-  const cadence = manual
-    ? MANUAL_SCHEDULE_DESCRIPTION
-    : formatCronSchedule(schedule.cronExpression);
+  const paused = isPausedSchedule(schedule);
+  const cadence = formatCronSchedule(schedule.cronExpression);
   const dayFormat = new Intl.DateTimeFormat("en-US", {
     timeZone: schedule.timezone,
     month: "short",
@@ -142,7 +139,7 @@ export function ScheduleExecutionHistory({
             {schedule.name}
           </h2>
           <Badge variant="outline" className="shrink-0">
-            {manual ? MANUAL_SCHEDULE_LABEL : "Active"}
+            {paused ? PAUSED_SCHEDULE_LABEL : "Active"}
           </Badge>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {actions}
@@ -171,10 +168,10 @@ export function ScheduleExecutionHistory({
           </Link>
           <div
             className="flex min-w-0 items-center justify-end gap-1"
-            title={manual ? cadence : `${cadence} · ${schedule.timezone}`}
+            title={`${cadence} · ${schedule.timezone}`}
           >
             <span className="truncate">{cadence}</span>
-            {!manual && <span className="shrink-0">· {timezone}</span>}
+            <span className="shrink-0">· {timezone}</span>
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-3 border-y py-2 text-xs">
@@ -183,7 +180,7 @@ export function ScheduleExecutionHistory({
             <dd
               className="mt-0.5 truncate font-medium tabular-nums"
               title={
-                manual
+                paused
                   ? nextTime(schedule)
                   : `${nextTime(schedule)} · ${schedule.timezone}`
               }

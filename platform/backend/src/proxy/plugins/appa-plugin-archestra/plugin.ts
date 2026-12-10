@@ -306,6 +306,8 @@ type AppaPluginBinding = {
   sideRequest: ClaudeSideRequest | undefined;
   /** True on internal loopback Chat requests. */
   chat: boolean;
+  /** Server-verified persisted conversations row ID when executing within UI Chat. */
+  conversationId?: string;
   /**
    * A compaction request: a client's own, or the platform's summary request.
    * It never opens or ends a turn, never returns a child's result, and makes
@@ -498,6 +500,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           })
         : undefined,
       chat,
+      conversationId:
+        trustedContext.conversationId ??
+        (chat &&
+        !trajectory.session.parent_id &&
+        UUID_IDENTIFIER_PATTERN.test(trajectory.session.session_id)
+          ? trajectory.session.session_id
+          : undefined),
       compaction:
         trustedContext.compaction === true || isSummaryRequest(trustedContext),
       threadContinue: trustedContext.thread === "continue",
@@ -4215,6 +4224,9 @@ async function preflightInvalidRunToolCalls(params: {
         agentId,
         organizationId: params.session.organization_id,
         userId,
+        ...(params.binding.conversationId
+          ? { conversationId: params.binding.conversationId }
+          : {}),
       });
       if (refusal) invalid.set(call.id, refusal);
     } catch (error) {

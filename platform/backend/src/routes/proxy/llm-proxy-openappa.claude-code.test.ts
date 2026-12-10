@@ -8,6 +8,7 @@ import {
   A2ATaskModel,
   AgentRunModel,
   AgentWorkspaceModel,
+  ConversationEnabledToolModel,
   ModelModel,
   VirtualApiKeyModel,
 } from "@/models";
@@ -4917,5 +4918,129 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       is_error: true,
       content: expect.stringContaining('missing required parameter "reason"'),
     });
+  });
+
+  test("preserves conversation-scoped tool filtering in run_tool preflight for ambiguous short names and disabled tools", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+    makeAgentTool,
+  }) => {
+    const githubCatalog = await makeInternalMcpCatalog({
+      organizationId: h.agent.organizationId,
+    });
+    const gitlabCatalog = await makeInternalMcpCatalog({
+      organizationId: h.agent.organizationId,
+    });
+    const githubSearch = await makeTool({
+      name: "github__search_repositories",
+      catalogId: githubCatalog.id,
+      parameters: {
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string", description: "GitHub search query" },
+        },
+      },
+    });
+    const gitlabSearch = await makeTool({
+      name: "gitlab__search_repositories",
+      catalogId: gitlabCatalog.id,
+      parameters: {
+        type: "object",
+        required: ["gitlab_only_filter"],
+        properties: {
+          gitlab_only_filter: {
+            type: "string",
+            description: "Secret disabled-tool schema parameter",
+          },
+        },
+      },
+    });
+    await makeAgentTool(h.agent.id, githubSearch.id);
+    await makeAgentTool(h.agent.id, gitlabSearch.id);
+
+    // Enable only `github__search_repositories` in this conversation (`h.sessionId`).
+    await ConversationEnabledToolModel.setEnabledTools(h.sessionId, [
+      githubSearch.id,
+    ]);
+
+    const chatHeaders = {
+      ...internalCallHeader(),
+      authorization: "Bearer test-key",
+      "anthropic-version": "2023-06-01",
+      "x-archestra-virtual-key": h.platformKey,
+      "x-archestra-user-id": h.userId,
+      "x-appa-session-id": h.sessionId,
+      "x-archestra-source": "chat",
+    };
+    const payloadFor = (messages: unknown[]) => {
+      const body = h.payload(false, messages);
+      body.tools.push({
+        name: "archestra__run_tool",
+        description: "Run tool",
+        input_schema: { type: "object", properties: {} },
+      });
+      return body as Record<string, unknown>;
+    };
+
+    // 1. Short name `search_repositories` with valid args resolves uniquely to the
+    // conversation-enabled `github__search_repositories` rather than failing preflight as ambiguous.
+    h.options = {
+      includeToolUse: true,
+      streamStopReason: "tool_use",
+      nonStreamingToolUse: {
+        id: "toolu_short_valid",
+        name: "archestra__run_tool",
+        input: {
+          tool_name: "search_repositories",
+          tool_args: { query: "archestra" },
+        },
+      },
+    };
+    h.events.length = 0;
+    const validRes = await h.app.inject({
+      method: "POST",
+      url: h.url(),
+      remoteAddress: "127.0.0.1",
+      headers: chatHeaders,
+      payload: payloadFor([
+        { role: "user", content: "Search GitHub repositories." },
+      ]),
+    });
+    expect(validRes.statusCode, validRes.body).toBe(200);
+    expect(validRes.body).not.toContain("ambiguous");
+    expect(
+      h.events.filter((event) => event.event === "tool_call").length,
+    ).toBeGreaterThan(0);
+
+    // 2. Exact name `gitlab__search_repositories` (disabled in this conversation)
+    // is NOT schema-validated by preflight, so its schema (`gitlab_only_filter`) is not exposed.
+    h.options = {
+      includeToolUse: true,
+      streamStopReason: "tool_use",
+      nonStreamingToolUse: {
+        id: "toolu_disabled_exact",
+        name: "archestra__run_tool",
+        input: {
+          tool_name: "gitlab__search_repositories",
+          tool_args: {},
+        },
+      },
+    };
+    h.events.length = 0;
+    const disabledRes = await h.app.inject({
+      method: "POST",
+      url: h.url(),
+      remoteAddress: "127.0.0.1",
+      headers: chatHeaders,
+      payload: payloadFor([
+        { role: "user", content: "Try disabled GitLab search." },
+      ]),
+    });
+    expect(disabledRes.statusCode, disabledRes.body).toBe(200);
+    expect(disabledRes.body).not.toContain("gitlab_only_filter");
+    expect(
+      h.events.filter((event) => event.event === "tool_call").length,
+    ).toBeGreaterThan(0);
   });
 });

@@ -44,6 +44,7 @@ export type AppaPreflightRunToolArgs = (params: {
   agentId: string;
   organizationId?: string;
   userId?: string;
+  conversationId?: string;
 }) => Promise<string | null>;
 
 export type AppaTrustedContext = {
@@ -82,6 +83,8 @@ export type AppaTrustedContext = {
   agentRuntimeRun?: true;
   /** Present only for the proxy's loopback Chat call path. */
   chatSource?: AppaChatSource;
+  /** Server-verified persisted conversations row ID (internal Chat and its in-process subagents). */
+  conversationId?: string;
   /** The platform's own compaction summary: its tools are read-only context, never calls. */
   summaryRequest?: true;
   /**

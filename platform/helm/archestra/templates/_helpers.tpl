@@ -159,10 +159,35 @@ Percentage maxSurge values round up, matching Kubernetes Deployment behavior.
 {{- add $replicas $surge -}}
 {{- end }}
 
+{{/* Budget the Guardrails pool at its backend default or literal override.
+When Kubernetes supplies the limit at pod startup, reserve its supported maximum. */}}
+{{- define "archestra-platform.guardrailsPoolReserve" -}}
+{{- $name := "ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS" -}}
+{{- $reserve := 12 -}}
+{{- range .Values.archestra.envFrom -}}
+  {{- if hasPrefix (.prefix | default "") $name -}}{{- $reserve = 64 -}}{{- end -}}
+{{- end -}}
+{{- if hasKey .Values.archestra.env $name -}}
+  {{- $value := index .Values.archestra.env $name | toString | trim -}}
+  {{/* parsePoolSize reads a base-ten integer prefix and falls back to 12 outside 1..64. */}}
+  {{- $parsed := atoi (regexFind "^[+-]?[0-9]+" $value) -}}
+  {{- if contains "$(" $value -}}
+    {{- $reserve = 64 -}}
+  {{- else if and (ge $parsed 1) (le $parsed 64) -}}
+    {{- $reserve = $parsed -}}
+  {{- else -}}
+    {{- $reserve = 12 -}}
+  {{- end -}}
+{{- end -}}
+{{- range concat (.Values.archestra.envFromSecrets | default list) (.Values.archestra.envWithValueFrom | default list) -}}
+  {{- if eq .name $name -}}{{- $reserve = 64 -}}{{- end -}}
+{{- end -}}
+{{- $reserve -}}
+{{- end -}}
+
 {{/*
 Divide the connection budget across web and worker rollout pods. Each pod
-reserves ten cache connections and two notification listeners outside its query
-pool. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
+reserves its Guardrails pool, ten cache connections and two notification listeners. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
 */}}
 {{- define "archestra-platform.databasePoolMax" -}}
 {{- $webReplicas := int .Values.archestra.replicaCount -}}
@@ -184,10 +209,12 @@ pool. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headro
 {{- else -}}
   {{- $budget := int .Values.archestra.database.connectionBudget -}}
   {{- $connectionsPerPod := div $budget $peakPods -}}
-  {{- if lt $connectionsPerPod 13 -}}
-    {{- fail (printf "Configuration error: archestra.database.connectionBudget (%d) must provide at least 13 connections (1 query, 10 cache, 2 listeners) for each of the %d peak backend pods." $budget $peakPods) -}}
+  {{- $guardrails := int (include "archestra-platform.guardrailsPoolReserve" .) -}}
+  {{- $reserved := add 12 $guardrails -}}
+  {{- if le $connectionsPerPod $reserved -}}
+    {{- fail (printf "Configuration error: archestra.database.connectionBudget (%d) must provide at least %d connections (1 query, 10 cache, 2 listeners, %d Guardrails) for each of the %d peak backend pods." $budget (add1 $reserved) $guardrails $peakPods) -}}
   {{- end -}}
-  {{- min 500 (sub $connectionsPerPod 12) -}}
+  {{- min 500 (sub $connectionsPerPod $reserved) -}}
 {{- end -}}
 {{- end }}
 

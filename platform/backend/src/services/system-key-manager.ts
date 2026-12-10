@@ -80,7 +80,13 @@ class SystemKeyManager {
         isAzureOpenAiEntraIdEnabled() && Boolean(config.llm.azure.baseUrl),
       customFetch: async () => {
         const models = await fetchAzureModels("", config.llm.azure.baseUrl);
-        return models.map((m) => ({ id: m.id, displayName: m.displayName }));
+        // Preserve capabilities so Microsoft's decision models keep their
+        // `decisions` output, which offers them to the auto-routing picker.
+        return models.map((m) => ({
+          id: m.id,
+          displayName: m.displayName,
+          capabilities: m.capabilities,
+        }));
       },
     },
     {
@@ -274,6 +280,17 @@ class SystemKeyManager {
     const upsertedModels = await ModelModel.bulkUpsert(modelsToUpsert, {
       fromProviderCatalog: true,
     });
+    // As a normal model sync does: a row synced before the fetcher classified
+    // it (a decision model stored as text) takes its classification now.
+    const authoritativeIds = new Set(
+      models
+        .filter((model) => model.capabilities?.authoritative)
+        .map((model) => model.id),
+    );
+    if (authoritativeIds.size > 0)
+      await ModelModel.applyAuthoritativeCapabilities(
+        modelsToUpsert.filter((model) => authoritativeIds.has(model.modelId)),
+      );
 
     logger.info(
       { provider, apiKeyId, upsertedCount: upsertedModels.length },

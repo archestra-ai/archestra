@@ -40,6 +40,7 @@ vi.mock("@/lib/schedule-trigger.query", () => ({
   useUpdateScheduleTrigger: vi.fn(),
   useDeleteScheduleTrigger: vi.fn(),
   useDisableScheduleTrigger: vi.fn(),
+  useEnableScheduleTrigger: vi.fn(),
   useRunScheduleTriggerNow: vi.fn(),
 }));
 
@@ -68,6 +69,7 @@ import {
   useCreateScheduleTrigger,
   useDeleteScheduleTrigger,
   useDisableScheduleTrigger,
+  useEnableScheduleTrigger,
   useRunScheduleTriggerNow,
   useScheduleTrigger,
   useScheduleTriggerRuns,
@@ -152,6 +154,10 @@ beforeEach(() => {
     mutate: vi.fn(),
     isPending: false,
   } as unknown as ReturnType<typeof useDisableScheduleTrigger>);
+  vi.mocked(useEnableScheduleTrigger).mockReturnValue({
+    mutate: vi.fn(),
+    isPending: false,
+  } as unknown as ReturnType<typeof useEnableScheduleTrigger>);
   vi.mocked(useRunScheduleTriggerNow).mockReturnValue({
     mutate: vi.fn(),
     isPending: false,
@@ -261,10 +267,9 @@ describe("ProjectSchedulesSection with project read+create", () => {
     expect(screen.getByText("Daily report")).toBeInTheDocument();
     expect(screen.getAllByText("Reporter")).toHaveLength(2);
     expect(screen.getByText("Active")).toBeInTheDocument();
-    // A manual schedule says so instead of showing its leftover cron.
-    expect(screen.getByText("Manual")).toBeInTheDocument();
-    expect(screen.getByText("Runs only when you start it")).toBeInTheDocument();
-    expect(screen.getAllByText(/At 09:00/)).toHaveLength(1);
+    // A paused schedule keeps showing the cadence it resumes on.
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(screen.getAllByText(/At 09:00/)).toHaveLength(2);
   });
 
   it("keeps another actor's schedule read-only for a project collaborator", async () => {
@@ -377,19 +382,23 @@ describe("ProjectSchedulesSection with project read+create", () => {
     );
   });
 
-  it("runs a manual schedule from its card instead of offering to resume it, and confirms deletion", async () => {
+  it("shows a paused schedule's cadence, resumes it from its card, runs it from the menu, and confirms deletion", async () => {
     const user = userEvent.setup();
     vi.mocked(useScheduleTriggers).mockReturnValue({
       data: { data: [{ ...SCHEDULE, enabled: false }] },
     } as unknown as ReturnType<typeof useScheduleTriggers>);
     render(<ProjectSchedulesSection projectId="project-1" />);
 
-    expect(
-      screen.queryByRole("button", { name: /^(Resume|Pause) Weekly summary$/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(screen.getByText(/At 09:00.*UTC/)).toBeInTheDocument();
     await user.click(
-      screen.getByRole("button", { name: "Run Weekly summary now" }),
+      screen.getByRole("button", { name: "Resume Weekly summary" }),
     );
+    expect(useEnableScheduleTrigger().mutate).toHaveBeenCalledWith(SCHEDULE.id);
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Weekly summary" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Run now" }));
     expect(useRunScheduleTriggerNow().mutate).toHaveBeenCalledWith(
       SCHEDULE.id,
       expect.any(Object),
@@ -408,7 +417,7 @@ describe("ProjectSchedulesSection with project read+create", () => {
   });
 });
 
-describe("ProjectSchedulesSection manual schedule someone else set up", () => {
+describe("ProjectSchedulesSection paused schedule someone else set up", () => {
   beforeEach(() => {
     mockSchedulePermissions({ read: true, create: true, update: true });
   });
@@ -469,7 +478,9 @@ describe("ProjectSchedulesSection default agent", () => {
     const field = screen.getByText("Schedule", {
       selector: "label",
     }).parentElement;
-    return within(field as HTMLElement).getByRole("combobox");
+    return within(field as HTMLElement).getByRole("combobox", {
+      name: "Schedule",
+    });
   }
 
   it("preselects the project's default agent when creating a schedule", async () => {
@@ -486,18 +497,21 @@ describe("ProjectSchedulesSection default agent", () => {
     );
 
     await waitFor(() => expect(agentPicker()).toHaveTextContent("Test1 Agent"));
-    expect(schedulePicker()).toHaveTextContent("Manual");
-    expect(screen.queryByText("Timezone")).not.toBeInTheDocument();
+    expect(schedulePicker()).toHaveTextContent("Daily");
+    expect(
+      screen.queryByRole("switch", { name: "Active" }),
+    ).not.toBeInTheDocument();
     const nameInput = screen.getByRole("textbox", { name: "Name" });
     const promptInput = screen.getByRole("textbox", { name: "Task prompt" });
-    expect(nameInput).toBeRequired();
+    expect(nameInput).not.toBeRequired();
     expect(promptInput).toBeRequired();
-    await userEvent.type(nameInput, "On-demand report");
+    // Left unnamed, the server names it.
     await userEvent.type(promptInput, "Write a report");
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(useCreateScheduleTrigger().mutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ enabled: false, projectId: "project-1" }),
-    );
+    const created = vi.mocked(useCreateScheduleTrigger().mutateAsync).mock
+      .calls[0][0];
+    expect(created).toMatchObject({ enabled: true, projectId: "project-1" });
+    expect(created).not.toHaveProperty("name");
     await userEvent.click(schedulePicker());
     await userEvent.click(screen.getByRole("option", { name: "Every hour" }));
     expect(screen.getByText("Timezone")).toBeVisible();
@@ -553,15 +567,11 @@ describe("ProjectSchedulesSection default agent", () => {
         cronExpression: SCHEDULE.cronExpression,
       }),
     });
-    const schedulePicker = screen.getByText("Schedule", {
-      selector: "label",
-    }).parentElement;
-    await userEvent.click(
-      within(schedulePicker as HTMLElement).getByRole("combobox", {
-        name: "Schedule",
-      }),
-    );
-    await userEvent.click(screen.getByRole("option", { name: "Manual" }));
+    // The Active switch pauses it; the cadence stays as it was.
+    await userEvent.click(screen.getByRole("switch", { name: "Active" }));
+    expect(
+      screen.getByText("Paused. Runs only when you start it."),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(useUpdateScheduleTrigger().mutateAsync).toHaveBeenLastCalledWith({
       id: SCHEDULE.id,

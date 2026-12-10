@@ -338,12 +338,20 @@ async fn admit(
         Ok(digest) => digest,
         Err(_) => return Ok(unverified()),
     };
+    let row = state
+        .store
+        .load_embedded_peer(&actor.root, id.as_str())
+        .map_err(crate::errors::storage)?;
+    if !row.is_some_and(|row| {
+        row.sender == runtime_trajectory(&sender) && row.digest == digest.to_string()
+    }) {
+        return Ok(unverified());
+    }
     match state.runtime.receive_embedded_peer(
         &actor.root,
         current_trajectory(actor),
         &id,
-        &TrajectoryId(runtime_trajectory(&sender)),
-        &digest,
+        appa_runtime::api::PeerReceive::Take,
     ) {
         Ok(EmbeddedPeerArrival::Direct { id, body }) => {
             if body.is_empty() {

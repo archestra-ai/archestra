@@ -24,6 +24,7 @@ import { grokToolName } from "@/routes/mcp-gateway/grok-tool-names";
 import { anthropicAdapterFactory } from "@/routes/proxy/adapters/anthropic";
 import { resolveGatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { mockToolBatch } from "@/test/openappa-native-mock";
 import { recordQueries } from "@/test/query-counter";
 import { ApiError } from "@/types/api";
 import { openappaActor } from "./actor";
@@ -114,6 +115,7 @@ const native = vi.hoisted(() => ({
   initializeOpenappa: vi.fn(),
   collectOpenappaMetrics: vi.fn(() => ""),
   dispatchHook: vi.fn(),
+  dispatchToolCalls: vi.fn(),
   executeRemedyByOffer: vi.fn(),
   loadChildRejections: vi.fn(),
   loadChildReturns: vi.fn(),
@@ -189,6 +191,9 @@ beforeEach(async ({ makeOrganization, makeAgent }) => {
       offer: { status: "known" },
       result: { content: [{ type: "text", text: "[appa] Authorized." }] },
     }),
+  );
+  native.dispatchToolCalls.mockImplementation(
+    mockToolBatch(native.dispatchHook),
   );
   native.dispatchHook.mockImplementation(async (raw: string) => {
     const event = JSON.parse(raw);
@@ -1357,9 +1362,7 @@ describe("APPA feature boundary", () => {
   });
 
   test("proposes every call in provider order and answers each one on its own", async () => {
-    // The runtime decides a batch, one call at a time: it releases the first and
-    // refuses the second while that one is outstanding. Neither answer is the
-    // proxy's, and the refusal reaches the model as this call's own ruling.
+    // A recorded denial and a release keep their positions across the native boundary.
     native.dispatchHook
       .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }))
       .mockResolvedValueOnce(
@@ -1377,6 +1380,7 @@ describe("APPA feature boundary", () => {
       canonicalize: (name) => name,
     });
 
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
     expect(decisions).toEqual([
       { kind: "allow" },
       {
@@ -1391,6 +1395,111 @@ describe("APPA feature boundary", () => {
         ([raw]) => JSON.parse(raw).operation_id,
       ),
     ).toEqual(["call:first", "call:second"]);
+  });
+
+  test("batches ordinary calls once, preserves local decisions, then runs declaring spawns in order", async () => {
+    const sequence: string[] = [];
+    const ordinary = Array.from({ length: 5 }, (_, i) => ({
+      id: `read-${i}`,
+      name: "read_file",
+      arguments: {},
+    }));
+    native.dispatchToolCalls.mockImplementationOnce(async (raw) => {
+      const proposals = JSON.parse(raw).calls;
+      expect(
+        proposals.map((p: { operation_id: string }) => p.operation_id),
+      ).toEqual(ordinary.map((call) => `call:${call.id}`));
+      sequence.push("ordinary");
+      return JSON.stringify(ordinary.map(() => ({ decision: "allow_call" })));
+    });
+    native.dispatchHook.mockImplementation(async (raw) => {
+      const event = JSON.parse(raw);
+      expect(event.declares).toBeDefined();
+      sequence.push(`start ${event.operation_id}`);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      sequence.push(`end ${event.operation_id}`);
+      return JSON.stringify({
+        decision: "allow_call",
+        spawn_binding: event.operation_id,
+      });
+    });
+    const spawn = (id: string) => ({
+      id,
+      name: "agent__research",
+      arguments: {},
+    });
+    const calls = [
+      ordinary[0],
+      spawn("one"),
+      { id: "bad", name: "read_file", arguments: "{" },
+      { id: "ask", name: "question", arguments: {} },
+      spawn("two"),
+      ...ordinary.slice(1),
+    ];
+    const decisions = await evaluateToolCalls(session, calls, {
+      canonicalize: (name) => name,
+      isUserQuestion: (name) => name === "question",
+      spawnCallIds: new Set(["one", "two"]),
+      declareSpawnReturn: () => ({ kind: "deferred" }),
+    });
+    expect(decisions.map((decision) => decision.kind)).toEqual([
+      "allow",
+      "allow",
+      "deny",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+    ]);
+    expect(sequence).toEqual([
+      "ordinary",
+      "start call:one",
+      "end call:one",
+      "start call:two",
+      "end call:two",
+    ]);
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
+  });
+
+  test("retries a moved batch and cancels every known admission on a receipt failure", async () => {
+    const allowed = { decision: "allow_call" };
+    native.dispatchToolCalls
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          allowed,
+          { error: { code: "policy_moved", message: "policy moved" } },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          allowed,
+          {
+            admitted: true,
+            error: { code: "storage", message: "could not complete receipt" },
+          },
+        ]),
+      );
+    const calls = ["first", "second"].map((id) => ({
+      id,
+      name: "read_file",
+      arguments: {},
+    }));
+    await expect(
+      evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
+    ).rejects.toThrow();
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(2);
+    expect(
+      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+    ).toEqual(
+      calls.map((call) =>
+        expect.objectContaining({
+          event: "cancel_call",
+          tool_call_id: call.id,
+        }),
+      ),
+    );
   });
 
   // SPDX-SnippetBegin
@@ -2121,19 +2230,25 @@ describe("APPA feature boundary", () => {
     ).rejects.toThrow("Guardrails failed unexpectedly");
   });
 
-  test("cancels admitted calls via Promise.allSettled and logs failure when cancellation rejects", async () => {
+  test("cancels one call at a time and continues after a cancellation fails", async () => {
     vi.mocked(logger.warn).mockClear();
+    const completed: string[] = [];
+    let inFlight = 0;
+    let peak = 0;
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);
-      if (event.event === "cancel_call") {
-        if (event.tool_call_id === "bad") throw new Error("database timeout");
-        return JSON.stringify({ decision: "ack" });
-      }
-      return JSON.stringify({ decision: "allow_call" });
+      peak = Math.max(peak, ++inFlight);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      inFlight--;
+      completed.push(event.tool_call_id);
+      if (event.tool_call_id === "bad") throw new Error("database timeout");
+      return JSON.stringify({ decision: "ack" });
     });
 
-    await cancelCalls(session, ["good", "bad"]);
+    await cancelCalls(session, ["bad", "good"]);
 
+    expect(peak).toBe(1);
+    expect(completed).toEqual(["bad", "good"]);
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
       expect.objectContaining({
         toolCallId: "bad",
@@ -4453,6 +4568,32 @@ describe("a policy saved mid-conversation", () => {
     expect(second.content).toContain('"after"');
     expect(second.compositionHash).toBe(stored?.contentHash);
     expect(first.compositionHash).not.toBe(second.compositionHash);
+  });
+
+  test("a batch whose policy moved retries every proposal under the new composition", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await save({ userId: user.id, tool: "before", revision: 0 });
+    const calls = [read, { ...read, id: "second" }];
+    native.dispatchToolCalls
+      .mockImplementationOnce(async () => {
+        await save({ userId: user.id, tool: "after", revision: 1 });
+        throw policyMoved();
+      })
+      .mockResolvedValueOnce(
+        JSON.stringify(calls.map(() => ({ decision: "allow_call" }))),
+      );
+    expect(
+      await evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
+    ).toEqual(calls.map(() => ({ kind: "allow" })));
+    expect(
+      native.dispatchToolCalls.mock.calls.map(([, policy]) => policy.content),
+    ).toEqual([
+      expect.stringContaining('"before"'),
+      expect.stringContaining('"after"'),
+    ]);
+    expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
   test("a call whose policy moved is retried with the policy read again", async ({

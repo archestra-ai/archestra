@@ -48,6 +48,10 @@ delta = { audience = ["internal"] }
 [[policy.tool]]
 name = "mcp/archestra/read_peer_message"
 delta = {}
+[[policy.tool]]
+name = "host/archestra/post_public"
+delta = {}
+requires = { audience = { contains = ["public"] } }
 [policy.deployment]
 context_control = true
 ${
@@ -247,37 +251,40 @@ builtin = "redact-email"
           tool_call_id: "read-held",
           tool: "archestra__read_peer_message",
         };
-        const blocked = JSON.parse(
-          await native.readPeerMessage(JSON.stringify(readInput), policy),
-        );
-        expect(blocked.decision, JSON.stringify(blocked)).toBe("deny_call");
-        // Peer reads preserve their captured body and label. An unscoped
-        // return sanitizer cannot silently launder this message crossing.
-        expect(blocked.offers).toHaveLength(1);
-        const selected = await remedy(child, "accept-peer", {
-          offer_id: blocked.offers[0].offer_id,
-          label: { audience: ["internal"] },
-        });
-        expect(
-          selected.result?.isError,
-          JSON.stringify({ selected, blocked }),
-        ).toBeFalsy();
+        const postsPublicly = async (callId: string) => {
+          const call = await hook(child, {
+            event: "tool_call",
+            operation_id: `call:${callId}`,
+            tool: "post_public",
+            arguments: {},
+            presentation,
+          });
+          if (call.decision === "allow_call") {
+            await hook(child, {
+              event: "tool_result",
+              tool_call_id: callId,
+              output: "posted",
+              outcome: "success",
+            });
+          }
+          return call.decision;
+        };
+        expect(await postsPublicly("post-before-read")).toBe("allow_call");
+        // The floor the parent declared holds the message's label, so the
+        // runtime accepts the narrowing at the read itself. Peer reads keep
+        // their captured body and label: an unscoped return sanitizer does
+        // not launder this crossing.
         const read = JSON.parse(
-          await native.readPeerMessage(
-            JSON.stringify({ ...readInput, tool_call_id: "read-retry" }),
-            policy,
-          ),
+          await native.readPeerMessage(JSON.stringify(readInput), policy),
         );
         expect(read.decision, JSON.stringify(read)).toBe("mcp_result");
         expect(read.result?.isError, JSON.stringify(read)).toBeFalsy();
         const output = JSON.stringify(read.result);
         expect(output).toContain("synthetic@example.invalid");
+        expect(await postsPublicly("post-after-read")).toBe("deny_call");
         expect(
           JSON.parse(
-            await native.readPeerMessage(
-              JSON.stringify({ ...readInput, tool_call_id: "read-retry" }),
-              policy,
-            ),
+            await native.readPeerMessage(JSON.stringify(readInput), policy),
           ),
         ).toEqual(read);
         const counts = await ledger.query(

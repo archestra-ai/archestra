@@ -34,9 +34,6 @@ vi.mock("@/lib/integration-overrides", () => ({
 vi.mock("@/components/slack-bot-edit-dialog", () => ({
   SlackBotEditDialog: () => null,
 }));
-vi.mock("./agent-channel-tools-notice", () => ({
-  AgentChannelToolsNotice: () => null,
-}));
 vi.mock("@/lib/agent-runtime.query", () => ({
   useAgentRuntimePreflight: vi.fn(),
 }));

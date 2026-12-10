@@ -145,6 +145,9 @@ vi.mock("./agent-work-sources", () => ({
 vi.mock("@/components/agent-saved-setup-banner", () => ({
   AgentSavedSetupBanner: () => null,
 }));
+vi.mock("./agent-channel-tools-notice", () => ({
+  AgentChannelToolsNotice: () => null,
+}));
 vi.mock("@/components/agent-runtime-account-row", () => ({
   AgentRuntimeAccountRow: () => <div data-testid="account-row" />,
 }));

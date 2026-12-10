@@ -108,6 +108,10 @@ pub(crate) struct Input {
     /// Host-only loopback capture endpoint; never part of model tool arguments.
     #[serde(default)]
     pub(crate) yell_receiver: Option<YellReceiver>,
+    /// Host-only: the session, as `openappa_sessions` names it, that a yell's `session_id`
+    /// resolved to after the host checked the caller may read it.
+    #[serde(default)]
+    pub(crate) yell_subject: Option<String>,
     pub(crate) organization_id: String,
     #[serde(default)]
     pub(crate) caller_id: Option<String>,

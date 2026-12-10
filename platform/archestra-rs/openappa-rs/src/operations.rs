@@ -621,6 +621,9 @@ pub(crate) fn finish_operation(
 pub(crate) struct YellArguments {
     pub(crate) message: String,
     pub(crate) with_trajectory: bool,
+    /// The session the report is about, as the model named it.
+    #[serde(default)]
+    pub(crate) session_id: Option<String>,
 }
 
 #[cfg(test)]

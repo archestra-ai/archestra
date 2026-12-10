@@ -70,6 +70,7 @@ import {
   getHitlAskUserArguments,
   getHitlInspectableAskUserArguments,
   getHitlReview,
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   getHitlReviewResult,
   HITL_QUESTION_TTL_MS,
   type HitlAnswerNotRecordedReason,
@@ -6784,14 +6785,25 @@ function parseAskUserArguments(
     }
   }
   const args = value as Partial<AskUserArguments> | null;
-  if (
-    typeof args?.question !== "string" ||
-    !Array.isArray(args.options) ||
-    !args.options.every((option) => typeof option?.label === "string")
-  ) {
+  // The gateway takes a plain string as an option's label.
+  const options: unknown[] | undefined = Array.isArray(args?.options)
+    ? args.options.map((option: unknown) =>
+        typeof option === "string" ? { label: option } : option,
+      )
+    : undefined;
+  if (typeof args?.question !== "string" || !options?.every(isLabelledOption))
     return undefined;
-  }
-  return args as AskUserArguments;
+  return { ...args, question: args.question, options };
+}
+
+function isLabelledOption(
+  option: unknown,
+): option is AskUserArguments["options"][number] {
+  return (
+    typeof option === "object" &&
+    option !== null &&
+    typeof (option as { label?: unknown }).label === "string"
+  );
 }
 
 /** Codex names the namespace of an MCP server's tools `mcp__<server>`. */
@@ -8023,7 +8035,11 @@ async function pendingReviewResult(
     ok: false,
     outcome,
     offer_id: offerId,
-    instruction: reviewStatusInstruction(outcome),
+    instruction:
+      outcome === "review_unavailable" &&
+      (await OpenAppaSpawnCorrelationModel.isBackgroundChild(binding.session))
+        ? BACKGROUND_CHILD_REVIEW_MESSAGE
+        : reviewStatusInstruction(outcome),
   });
 }
 

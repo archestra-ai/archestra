@@ -3215,6 +3215,53 @@ describe("asking through the client's own question tool", () => {
     },
   );
 
+  test("converts an ordinary question with plain-string options to OpenCode's form", async () => {
+    const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
+    const context = requestContext({ sessionId: "opencode-string-options" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: {
+        control: { name: "archestra__execute_remedy_plan" },
+        notice: { name: "archestra__get_remedy_plans" },
+        askUser: { name: "archestra__ask_user" },
+        platformToolNames: new Set(["archestra__ask_user"]),
+        namespaces: new Map(),
+      },
+      customTools: new Set(),
+      declaredTools: [{ name: "question" }],
+    };
+    context.headers = { "x-opencode-session": "s" };
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onPrepareToolCalls({
+        ...context,
+        toolCalls: [
+          {
+            id: "call_strings",
+            name: "archestra__ask_user",
+            arguments: JSON.stringify({
+              question: "Which branch?",
+              options: ["main", { label: "feature" }],
+            }),
+          },
+        ],
+      });
+      if (outcome?.decision !== "allow")
+        throw new Error("expected a native question");
+      expect(outcome.toolCalls[0].name).toBe("question");
+      const released = JSON.parse(outcome.toolCalls[0].arguments as string);
+      expect(
+        released.questions[0].options.map(
+          (option: { label: string }) => option.label,
+        ),
+      ).toEqual(["main", "feature"]);
+    } finally {
+      await plugin.onCleanup(context);
+    }
+  });
+
   test("keeps the provider question id when no server-held review replaces the text", async () => {
     const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
     const context = requestContext({

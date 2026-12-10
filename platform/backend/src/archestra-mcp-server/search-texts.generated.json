@@ -24,7 +24,7 @@
     "searchText": "set write save store value by key in app data store, key-value storage, persist JSON object or array, per-user private or app-wide shared scope, optimistic concurrency revision check, create only if absent, claim key ownership, update app state"
   },
   "ask_user": {
-    "definitionHash": "ed5f30e91a4a1f405399d6ecd03c23fd29c6bf4f119ff2c09e7051995cecf0ac",
+    "definitionHash": "5c82ca9f36ef8e13ae275390c7c7fa41e357133369e95f8d52e7b8519adb8698",
     "searchText": "ask user multiple-choice question, pick from options, yes or no confirmation, single or multiple selection, interactive form elicitation, clarify user preference, guardrail review approval, remedy offer decision, blocked ruling, user input prompt, free-text answer"
   },
   "assign_knowledge_base_to_agent": {

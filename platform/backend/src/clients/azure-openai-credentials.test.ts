@@ -60,6 +60,20 @@ describe("azure-openai-credentials", () => {
     );
   });
 
+  test("uses the Cognitive Services scope for Foundry routes whatever the endpoint", async () => {
+    // A fresh module: the provider cache outlives each test's mock calls.
+    vi.resetModules();
+    const identity = await import("@azure/identity");
+    const credentials = await import("./azure-openai-credentials");
+
+    credentials.getAzureCognitiveServicesBearerTokenProvider();
+
+    expect(identity.getBearerTokenProvider).toHaveBeenCalledWith(
+      expect.anything(),
+      "https://cognitiveservices.azure.com/.default",
+    );
+  });
+
   test("creates a cached bearer token provider with the Azure management scope", () => {
     const provider = getAzureManagementBearerTokenProvider();
     const sameProvider = getAzureManagementBearerTokenProvider();

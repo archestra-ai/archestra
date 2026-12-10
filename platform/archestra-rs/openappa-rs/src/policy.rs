@@ -789,6 +789,7 @@ mod tests {
             Arc::new(open(config, Arc::new(LogStore::open(Backend::Memory).unwrap())).unwrap());
         let actor = started(&runtime, "yelling").await;
         let request = || embedded::Request {
+            subject: None,
             actor: actor.clone(),
             harness: crate::adapter::harness(),
             endpoint: "http://127.0.0.1:1".into(),

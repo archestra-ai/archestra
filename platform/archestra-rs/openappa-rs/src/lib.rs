@@ -1453,6 +1453,7 @@ impl State {
                     hostname: reporting.hostname.clone(),
                     message: args.message,
                     with_trajectory: args.with_trajectory,
+                    subject: None,
                 },
             )
             .await;

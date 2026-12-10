@@ -8,7 +8,7 @@ use crate::{
     remedy::sha256_hex,
 };
 use appa_eventlog::{OperationKey, ProcessedResultKey, ReceiptBinding, SessionScope};
-use appa_runtime::api::EmbeddedPresentationOptions;
+use appa_runtime::api::{EmbeddedPresentationOptions, ImportSource};
 use appa_runtime_api::{HookDecision, RefusalClass, TrajectoryId, WireDecision};
 use serde_json::Value;
 
@@ -216,6 +216,41 @@ pub(crate) fn recorded_root(pg: &Sql<'_>, key: &SessionKey) -> napi::Result<Opti
             .map(|row| row.get::<_, String>(0)))
     })
     .map_err(sql_failure)
+}
+
+/// The root and trajectory of this caller's session `session_id`, or `None` before it
+/// started.
+pub(crate) fn started_trajectory(
+    pg: &Sql<'_>,
+    input: &Input,
+    session_id: &str,
+) -> napi::Result<Option<(TrajectoryId, TrajectoryId)>> {
+    let key = SessionKey::new(&input.organization_id, session_id);
+    let (lookup, caller_id) = (key.clone(), input.caller_id.clone());
+    let row = pg
+        .with_client(move |client| {
+            Ok(client
+                .query_opt(
+                    "SELECT root, parent_id IS NOT NULL FROM openappa_sessions WHERE organization_id = $1 AND actor = $2 AND caller_id IS NOT DISTINCT FROM $3",
+                    &[&lookup.organization_id, &lookup.actor, &caller_id],
+                )?
+                .map(|row| (row.get::<_, String>(0), row.get::<_, bool>(1))))
+        })
+        .map_err(sql_failure)?;
+    // A top-level session's trajectory is its root, a child's is its actor.
+    Ok(row.map(|(root, is_child)| match is_child {
+        true => (TrajectoryId(root), TrajectoryId(key.actor)),
+        false => (TrajectoryId(root.clone()), TrajectoryId(root)),
+    }))
+}
+
+/// A session that never started has no label to read: it imports at the floor, so the
+/// context it left in the history narrows the session instead of refusing it.
+pub(crate) fn import_source(started: Option<(TrajectoryId, TrajectoryId)>) -> ImportSource {
+    match started {
+        Some((root, trajectory)) => ImportSource::Session { root, trajectory },
+        None => ImportSource::Floor,
+    }
 }
 
 /// The label of the session `key` names, read through `state`'s pinned view.

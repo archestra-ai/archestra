@@ -85,6 +85,7 @@ pub async fn execute_remedy_by_offer(
         parent_id: owner.parent_id,
         principal: None,
         fork_of: None,
+        imports: Vec::new(),
         presenter: input.presenter,
         event: HookEventKind::Remedy,
         operation_id: None,

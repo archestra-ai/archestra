@@ -128,6 +128,10 @@ pub(crate) struct Input {
     /// initialized from that session's state. Mutually exclusive with `parent_id`.
     #[serde(default)]
     pub(crate) fork_of: Option<String>,
+    /// Sessions of the same caller whose context the history carries outside this
+    /// session's own fork line. Their current labels join this session before any event.
+    #[serde(default)]
+    pub(crate) imports: Vec<String>,
     /// Who presents the event, as the host authenticated the request.
     pub(crate) presenter: Presenter,
     pub(crate) event: HookEventKind,
@@ -415,17 +419,19 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
             return Err(invalid_input(format!("invalid {name} identity")));
         }
     }
-    for (name, value) in [
+    let identities = [
         ("caller", &input.caller_id),
         ("parent", &input.parent_id),
         ("fork", &input.fork_of),
         ("operation", &input.operation_id),
         ("tool call", &input.tool_call_id),
         ("spawn call", &input.spawn_call_id),
-    ] {
-        if let Some(value) = value
-            && (value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control))
-        {
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| value.as_deref().map(|value| (name, value)))
+    .chain(input.imports.iter().map(|value| ("import", value.as_str())));
+    for (name, value) in identities {
+        if value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
             return Err(invalid_input(format!("invalid {name} identity")));
         }
     }

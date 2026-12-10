@@ -89,9 +89,8 @@ export async function readAsAgent(params: {
   const { provider, channel } = located;
   if (!provider.readAgentChannelMessages) {
     return refuse(
-      provider.providerId === "telegram"
-        ? "Telegram bots cannot read message history, so this agent cannot read its Telegram groups. It can still post there."
-        : `${provider.displayName} does not support reading yet.`,
+      provider.agentChannelReadRefusal ??
+        `${provider.displayName} does not support reading yet.`,
     );
   }
   try {

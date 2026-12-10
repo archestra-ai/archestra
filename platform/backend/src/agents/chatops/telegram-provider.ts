@@ -395,6 +395,9 @@ class TelegramProvider implements ChatOpsProvider {
    * There is no reading: Telegram bots cannot fetch message history, and a
    * bot's own updates hold only what arrived while it listened.
    */
+  readonly agentChannelReadRefusal =
+    "Telegram bots cannot read message history, so this agent cannot read its Telegram groups. It can still post there.";
+
   async listAgentChannels(agentId: string): Promise<AgentChannel[]> {
     return (await ChatOpsChannelBindingModel.findByAgentId(agentId))
       .filter(

@@ -666,6 +666,13 @@ export interface ChatOpsProvider {
    */
   listAgentChannels?(agentId: string): Promise<AgentChannel[]>;
 
+  /**
+   * Why this provider's channels cannot be read, when it has no
+   * `readAgentChannelMessages`. Agents are told this instead of a generic
+   * "not supported yet".
+   */
+  readonly agentChannelReadRefusal?: string;
+
   /** Post a new message, or with `threadId` a reply in that thread. */
   postAgentChannelMessage?(params: {
     channel: AgentChannel;

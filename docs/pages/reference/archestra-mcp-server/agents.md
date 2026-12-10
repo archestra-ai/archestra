@@ -275,7 +275,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
-Additional access requirement: Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, or a Telegram group assigned to it, never a direct message.
+Additional access requirement: A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.
 
 #### Input
 
@@ -290,7 +290,7 @@ Additional access requirement: Refused when called directly through the agent's 
 
 Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
-Additional access requirement: Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, never a direct message.
+Additional access requirement: A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.
 
 #### Input
 

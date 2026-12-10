@@ -92,9 +92,9 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
   read_channel_messages:
-    "Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, never a direct message.",
+    "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
   post_channel_message:
-    "Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, or a Telegram group assigned to it, never a direct message.",
+    "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
   get_resource_permissions:
     "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
   update_resource_permissions:

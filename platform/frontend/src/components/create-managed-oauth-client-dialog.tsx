@@ -123,7 +123,7 @@ export function CreateManagedOAuthClientDialog({
                 { ...values, labels },
                 providedGateways,
               ),
-            );
+            ).catch(() => undefined);
         })}
       >
         <DialogBody className="space-y-5 pb-0">

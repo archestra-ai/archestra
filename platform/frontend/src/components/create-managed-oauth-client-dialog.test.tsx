@@ -1,11 +1,25 @@
+import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { memo } from "react";
+import { HttpResponse, http } from "msw";
+import { setupServer } from "msw/node";
+import { memo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useModelsWithApiKeys } from "@/lib/llm-models.query";
+import { useCreateOauthClient } from "@/lib/oauth-clients.query";
 import {
   useAppearanceSettings,
   useOrganization,
@@ -56,6 +70,11 @@ const GATEWAYS = [
 const PROVIDER_KEYS = [
   { id: "pk-1", name: "Main OpenAI", provider: "openai", scope: "org" },
 ] as never[];
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
 
 function renderDialog(
   overrides: Partial<Parameters<typeof CreateManagedOAuthClientDialog>[0]> = {},
@@ -111,6 +130,98 @@ beforeEach(() => {
 });
 
 describe("CreateManagedOAuthClientDialog", () => {
+  it.each([
+    {
+      status: 400,
+      message: "Enter a valid redirect URL.",
+      type: "api_validation_error",
+    },
+    {
+      status: 500,
+      message: "The client could not be saved.",
+      type: "api_internal_server_error",
+    },
+  ])(
+    "keeps a rejected $status submission editable and lets it succeed on retry",
+    async ({ status, message, type }) => {
+      const user = userEvent.setup();
+      archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
+      const submissions: unknown[] = [];
+      server.use(
+        http.post(
+          "http://localhost:9000/api/oauth-clients",
+          async ({ request }) => {
+            submissions.push(await request.json());
+            return submissions.length === 1
+              ? HttpResponse.json({ error: { message, type } }, { status })
+              : HttpResponse.json({ id: "client-synthetic", scopes: ["mcp"] });
+          },
+        ),
+      );
+      function CreateClient() {
+        const create = useCreateOauthClient();
+        const [created, setCreated] = useState(false);
+        return created ? (
+          <p>Client created</p>
+        ) : (
+          <CreateManagedOAuthClientDialog
+            open
+            onOpenChange={() => {}}
+            gateways={GATEWAYS}
+            providerApiKeys={[]}
+            isSubmitting={create.isPending}
+            onSubmit={async (body) => {
+              await create.mutateAsync(body);
+              setCreated(true);
+            }}
+          />
+        );
+      }
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CreateClient />
+        </QueryClientProvider>,
+      );
+      await user.type(screen.getByLabelText("Name"), "Synthetic application");
+      await user.click(screen.getByRole("radio", { name: /For its users/ }));
+      await continueStep(user);
+      await user.type(
+        screen.getByLabelText("Redirect URIs"),
+        "invalid-redirect",
+      );
+      await continueStep(user);
+      await user.click(screen.getByRole("button", { name: "Create client" }));
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(message, expect.anything()),
+      );
+      expect(screen.queryByText("Client created")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Create client" }),
+      ).toBeEnabled();
+      expect(submissions).toHaveLength(1);
+      await user.click(
+        screen.getByRole("button", { name: "Edit Redirect URIs" }),
+      );
+      const redirects = screen.getByLabelText("Redirect URIs");
+      expect(redirects).toHaveValue("invalid-redirect");
+      await user.clear(redirects);
+      await user.type(redirects, "https://app.example.com/callback");
+      await continueStep(user);
+      await user.click(screen.getByRole("button", { name: "Create client" }));
+      expect(await screen.findByText("Client created")).toBeVisible();
+      expect(submissions).toEqual([
+        expect.objectContaining({
+          name: "Synthetic application",
+          redirectUris: ["invalid-redirect"],
+        }),
+        expect.objectContaining({
+          name: "Synthetic application",
+          redirectUris: ["https://app.example.com/callback"],
+        }),
+      ]);
+    },
+  );
+
   it("keeps multiple targets and provider-key edits reactive with stable form props", async () => {
     const user = userEvent.setup();
     const save = vi.fn();

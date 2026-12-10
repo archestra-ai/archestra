@@ -6,9 +6,14 @@ import {
   TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
   TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
 } from "@archestra/shared";
+import { KeyRound } from "lucide-react";
 import { useMemo } from "react";
-import { AgentSetupBanner } from "@/components/agent-setup-banner";
 import { Button } from "@/components/ui/button";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { useBulkAssignTools } from "@/lib/agent-tools.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useProfileToolsWithIds } from "@/lib/chat/chat.query";
@@ -30,9 +35,9 @@ const CHANNEL_TOOLS = [
 ] as const;
 
 /**
- * A setup row for an agent with channels that lacks the tools to post or read
- * there without being mentioned, in the same compact list the overview uses
- * for what a runtime agent still needs. A new Slack or Jira bot brings them, but bots
+ * A notice for an agent with channels that lacks the tools to post or read
+ * there without being mentioned, in the same strip the project page uses for
+ * a connection to reconnect. A new Slack or Jira bot brings them, but bots
  * made before that, Telegram groups, and an admin's removal leave them out.
  * Agents on Auto tools reach every tool unassigned, so callers skip them.
  */
@@ -80,40 +85,35 @@ function ChannelToolsBanner({
 
   const assignable = canAssign && toolIds.length === missing.length;
   return (
-    <AgentSetupBanner
-      key={agentId}
-      items={[
-        {
-          id: "channel-tools",
-          label:
-            missing.length === 1
-              ? `${missing[0].title} isn't assigned`
-              : "Channel tools aren't assigned",
-          description: `${missing.length === 1 ? "Without it" : "Without Post Channel Message and Read Channel Messages"}, it only answers when someone mentions it and can't ${missing.map((tool) => tool.verb).join(" or ")} in its channels on its own.`,
-          status: "now",
-          ...(assignable && {
-            action: (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={assign.isPending}
-                onClick={() =>
-                  assign.mutate({
-                    assignments: toolIds.map((toolId) => ({
-                      agentId,
-                      toolId,
-                    })),
-                  })
-                }
-              >
-                {assign.isPending ? "Assigning…" : "Assign"}
-              </Button>
-            ),
-          }),
-        },
-      ]}
-    />
+    <InlineNotice>
+      <KeyRound />
+      <InlineNoticeBody>
+        <span className="font-medium">
+          {missing.length === 1
+            ? `${missing[0].title} isn't assigned`
+            : "Channel tools aren't assigned"}
+        </span>
+        <InlineNoticeText>
+          {`It only answers when someone mentions it, and can't ${missing.map((tool) => tool.verb).join(" or ")} in its channels on its own.`}
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      {assignable && (
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="ml-auto shrink-0 bg-background"
+          disabled={assign.isPending}
+          onClick={() =>
+            assign.mutate({
+              assignments: toolIds.map((toolId) => ({ agentId, toolId })),
+            })
+          }
+        >
+          {assign.isPending ? "Assigning…" : "Assign"}
+        </Button>
+      )}
+    </InlineNotice>
   );
 }
 

@@ -136,10 +136,9 @@ describe("AgentChannelToolsNotice", () => {
 
     render(<AgentChannelToolsNotice agentId="a1" canAssign={false} />);
 
-    // With nothing to click, the reason reads inline instead of on hover.
     expect(
       screen.getByText(
-        /Without Post Channel Message and Read Channel Messages, it only answers when someone mentions it and can't post or read in its channels on its own/,
+        /It only answers when someone mentions it, and can't post or read in its channels on its own/,
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Assign" })).toBeNull();

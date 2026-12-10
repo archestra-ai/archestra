@@ -1338,24 +1338,90 @@ describe("APPA feature boundary", () => {
     expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
   });
 
-  test("retries a moved batch and cancels every known admission on a receipt failure", async () => {
-    const allowed = { decision: "allow_call" };
-    native.dispatchToolCalls
-      .mockResolvedValueOnce(
-        JSON.stringify([
-          allowed,
-          { error: { code: "policy_moved", message: "policy moved" } },
-        ]),
-      )
-      .mockResolvedValueOnce(
-        JSON.stringify([
-          allowed,
-          {
-            admitted: true,
-            error: { code: "storage", message: "could not complete receipt" },
+  test("retries only the unreleased call when policy moves for one sibling", async () => {
+    native.dispatchToolCalls.mockResolvedValueOnce(
+      JSON.stringify([
+        { decision: "allow_call" },
+        { error: { code: "policy_moved", message: "policy moved" } },
+      ]),
+    );
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({ decision: "allow_call" }),
+    );
+    const calls = ["first", "second"].map((id) => ({
+      id,
+      name: "read_file",
+      arguments: {},
+    }));
+    expect(
+      await evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
+    ).toEqual([{ kind: "allow" }, { kind: "allow" }]);
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
+    expect(
+      native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
+    ).toEqual([
+      expect.objectContaining({
+        event: "tool_call",
+        operation_id: "call:second",
+      }),
+    ]);
+  });
+
+  test("a saturated annotator returns a per-call notice alongside a released sibling", async () => {
+    native.dispatchToolCalls.mockResolvedValueOnce(
+      JSON.stringify([
+        { decision: "allow_call" },
+        {
+          decision: "deny_call",
+          feedback: "The annotator gave no answer.",
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "later",
+          missing_fact: {
+            refused: "call",
+            tool: "read_file",
+            retry: "later",
+            unobtained: [
+              {
+                role: "annotator",
+                external: "classifier",
+                class: "saturated",
+                status: null,
+              },
+            ],
           },
-        ]),
-      );
+        },
+      ]),
+    );
+    const calls = ["first", "second"].map((id) => ({
+      id,
+      name: "read_file",
+      arguments: {},
+    }));
+    const decisions = await evaluateToolCalls(session, calls, {
+      canonicalize: (name) => name,
+    });
+    expect(decisions).toEqual([
+      { kind: "allow" },
+      expect.objectContaining({
+        kind: "deny",
+        outcome: { kind: "missing_fact", retry: "later" },
+        proxyNotice: true,
+      }),
+    ]);
+    expect(native.dispatchHook).not.toHaveBeenCalled();
+  });
+
+  test("cancels every known admission on a receipt failure", async () => {
+    native.dispatchToolCalls.mockResolvedValueOnce(
+      JSON.stringify([
+        { decision: "allow_call" },
+        {
+          admitted: true,
+          error: { code: "storage", message: "could not complete receipt" },
+        },
+      ]),
+    );
     const calls = ["first", "second"].map((id) => ({
       id,
       name: "read_file",
@@ -1364,7 +1430,7 @@ describe("APPA feature boundary", () => {
     await expect(
       evaluateToolCalls(session, calls, { canonicalize: (name) => name }),
     ).rejects.toThrow();
-    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(2);
+    expect(native.dispatchToolCalls).toHaveBeenCalledTimes(1);
     expect(
       native.dispatchHook.mock.calls.map(([raw]) => JSON.parse(raw)),
     ).toEqual(

@@ -1067,12 +1067,13 @@ impl State {
         if decisions.len() != calls.len() {
             return Err(invariant("incomplete tool-call batch"));
         }
-        for ((index, (operation, _)), decision) in indices.into_iter().zip(calls).zip(decisions) {
+        for ((index, (operation, _)), outcome) in indices.into_iter().zip(calls).zip(decisions) {
+            let decision = &outcome.decision;
             let input = &inputs[index];
             // The batch already committed its releases. A failed receipt write
             // must preserve the other replies and the identity of every release.
             let mut reply = self
-                .finish_batch_call(receipts, input, &operation, &decision)
+                .finish_batch_call(receipts, input, &operation, &outcome)
                 .unwrap_or_else(|error| {
                     batch_failure(
                         error,
@@ -1082,7 +1083,7 @@ impl State {
                         ),
                     )
                 });
-            if let Some(retry) = missing_fact_retry(&decision) {
+            if let Some(retry) = missing_fact_retry(decision) {
                 reply["missing_fact"] = json!({"refused": Refused::Call, "tool":input.tool,"retry":retry, "unobtained":consults.unobtained(Some(&operation))});
             }
             answers[index] = reply;
@@ -1136,20 +1137,22 @@ impl State {
         receipts: &lease::Receipts,
         input: &Input,
         operation: &str,
-        decision: &HookDecision,
+        outcome: &appa_runtime::api::EmbeddedHookOutcome,
     ) -> napi::Result<Value> {
+        let decision = &outcome.decision;
         let key = operation_key(input, session_binding(input), operation.to_owned());
         if matches!(
             decision,
             HookDecision::Refuse {
                 class: appa_runtime_api::RefusalClass::UndeclaredTool
-                    | appa_runtime_api::RefusalClass::AnnotationRefused,
+                    | appa_runtime_api::RefusalClass::AnnotationRefused
+                    | appa_runtime_api::RefusalClass::PolicyMoved,
                 ..
             }
         ) {
             receipts.discard_operation(&key)?;
         }
-        let answer = wire(decision)?;
+        let answer = with_presentation_offers(wire(decision)?, outcome.presentation.as_ref())?;
         if judged(decision) {
             finish_operation(
                 &self.store,

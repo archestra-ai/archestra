@@ -808,15 +808,6 @@ function sessionDispatch(session: OpenAppaSession, policy: SharedPolicy) {
             },
           );
         }
-        for (const reply of replies) {
-          if (
-            "error" in reply &&
-            isPolicyMoved(
-              Object.assign(new Error(reply.error.message), reply.error),
-            )
-          )
-            throw Object.assign(new Error(reply.error.message), reply.error);
-        }
         return replies;
       },
     );
@@ -1958,6 +1949,9 @@ export async function evaluateToolCalls(
         ordinary.map((item) => item.event),
         (position) => admitted.add(calls[ordinary[position].index].id),
       );
+      const retryOne = new Error(
+        "Retry this unreleased proposal under the current policy",
+      );
       const settled = await Promise.allSettled(
         ordinary.map(async (item, position) => {
           decisions[item.index] = await item.decide(() =>
@@ -1967,6 +1961,12 @@ export async function evaluateToolCalls(
               () =>
                 observeOpenappaDispatch("tool_call", async () => {
                   const reply = (await batch)[position];
+                  if (
+                    "error" in reply &&
+                    reply.error.code === "policy_moved" &&
+                    !reply.admitted
+                  )
+                    throw retryOne;
                   if ("error" in reply)
                     throw await dispatchFailure({
                       organizationId: session.organization_id,
@@ -1981,8 +1981,40 @@ export async function evaluateToolCalls(
           );
         }),
       );
-      for (const result of settled)
-        if (result.status === "rejected") throw result.reason;
+      const moved: typeof ordinary = [];
+      for (const [position, result] of settled.entries()) {
+        if (result.status === "fulfilled") continue;
+        if (result.reason !== retryOne) throw result.reason;
+        moved.push(ordinary[position]);
+      }
+      // These receipts were discarded before release. Retry only their calls
+      // under the current policy, leaving committed siblings alone.
+      if (moved.length) {
+        const retryDispatch = sessionDispatch(session, () =>
+          effectivePolicy(session.organization_id, {
+            source: "dispatch",
+            attempt: 1,
+          }),
+        );
+        for (const item of moved) {
+          try {
+            decisions[item.index] = await item.decide(() =>
+              retryDispatch(item.event),
+            );
+          } catch (error) {
+            if (!isPolicyMoved(error instanceof ApiError ? error.cause : error))
+              throw error;
+            decisions[item.index] = {
+              kind: "deny",
+              outcome: { kind: "missing_fact", retry: "later" },
+              feedback: options.executed
+                ? "The policy changed while checking this call. Its result is withheld. Do not repeat the call."
+                : "The policy changed while checking this call. The call did not run. Retry it under the current policy.",
+              proxyNotice: true,
+            };
+          }
+        }
+      }
     } else {
       singletons.unshift(...ordinary);
     }

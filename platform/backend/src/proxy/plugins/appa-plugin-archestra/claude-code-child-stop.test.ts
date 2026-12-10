@@ -400,7 +400,11 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
       TestFixtures,
       "makeOrganization" | "makeAdmin" | "makeMember"
     >,
-    options: { observe?: boolean; declare?: Record<string, unknown> } = {},
+    options: {
+      observe?: boolean;
+      declare?: Record<string, unknown>;
+      extraSpawnArgs?: Record<string, unknown>;
+    } = {},
   ) => {
     const root = await startRoot(fixtures, {
       policy: DEFERRAL_POLICY,
@@ -413,6 +417,7 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
       agentId: "a1",
       history: [root.task()],
       declare: options.declare ?? null,
+      extraArgs: options.extraSpawnArgs,
     });
     await root.plugin.onCleanup(root.parent);
     return { ...root, ...child };
@@ -680,6 +685,44 @@ describe("a Claude Code foreground subagent under a deferred return", () => {
         decision: "replace",
         responseText: run.childReturn(reply),
       });
+    },
+  );
+
+  ledgerTest(
+    "an explicit inline return_mode: deferred clears an unspent ahead no_return or as_spoken declaration",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      for (const ahead of [{ no_return: true }, { label: {} }]) {
+        const run = await deferredChild(
+          { makeOrganization, makeAdmin, makeMember },
+          {
+            declare: ahead,
+            extraSpawnArgs: { return_mode: "deferred" },
+          },
+        );
+        expect(await run.defersReturn(run.spawn.id)).toBe(true);
+        expect(run.spawn.arguments).not.toHaveProperty("return_mode");
+
+        await consentAndRead(run);
+        const stopped = await readAndAnswer(run);
+        expect(stopped.reply).toEqual({
+          decision: "replace",
+          responseText: expect.not.stringContaining(answer),
+        });
+
+        const notice = await parentReads(run, answer);
+        expect(notice).toBeDefined();
+        expect(notice).not.toContain(answer);
+        const { accept, discard } = references(notice ?? "");
+        expect(accept).not.toBe(discard);
+
+        const accepted = await run.remedy("toolu-accept-inline-deferred", {
+          offer_id: accept,
+        });
+        expect(accepted.result.isError).toBeFalsy();
+        expect(accepted.result.content).toEqual([
+          { type: "text", text: answer },
+        ]);
+      }
     },
   );
 
@@ -2266,6 +2309,7 @@ async function startRoot(
      */
     declare?: Record<string, unknown> | null;
     declareAhead?: boolean;
+    extraArgs?: Record<string, unknown>;
   }) => {
     const declare =
       params.declareAhead === false
@@ -2295,6 +2339,7 @@ async function startRoot(
             description: "build",
             prompt: "Run the tests and report the failures.",
             subagent_type: "general-purpose",
+            ...params.extraArgs,
           },
         },
       ]),

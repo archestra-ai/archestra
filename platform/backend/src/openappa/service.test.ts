@@ -3574,6 +3574,59 @@ describe("APPA feature boundary", () => {
       },
     ]);
     expect(native.dispatchHook).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(native.dispatchHook.mock.calls[0][0])).not.toHaveProperty(
+      "clears_ahead",
+    );
+  });
+
+  test("dispatches clears_ahead only for explicit inline declarations and preserves wire order across multi-spawn batches", async () => {
+    const dispatchedOrder: string[] = [];
+    native.dispatchHook.mockImplementation(async (raw: string) => {
+      const parsed = JSON.parse(raw) as { operation_id?: string };
+      if (parsed.operation_id === "call:spawn-default") {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      dispatchedOrder.push(parsed.operation_id ?? "");
+      return JSON.stringify({
+        decision: "allow_call",
+        spawn_binding: `sealed-${parsed.operation_id}`,
+      });
+    });
+
+    const calls = [
+      {
+        id: "spawn-default",
+        name: "Agent",
+        arguments: { prompt: "uses unspent ahead declaration" },
+      },
+      {
+        id: "spawn-inline",
+        name: "Agent",
+        arguments: { prompt: "explicit inline deferred" },
+      },
+    ];
+
+    expect(
+      await evaluateToolCalls(session, calls, {
+        canonicalize: (name) => name,
+        isSpawn: (name) => name === "Agent",
+        spawnNaming: () => "named",
+        declareSpawnReturn: () => ({ kind: "deferred" }),
+        clearsAheadDeclaration: (call) => call.id === "spawn-inline",
+      }),
+    ).toEqual([{ kind: "allow" }, { kind: "allow" }]);
+
+    expect(dispatchedOrder).toEqual([
+      "call:spawn-default",
+      "call:spawn-inline",
+    ]);
+    const first = JSON.parse(native.dispatchHook.mock.calls[0][0]);
+    const second = JSON.parse(native.dispatchHook.mock.calls[1][0]);
+    expect(first).not.toHaveProperty("clears_ahead");
+    expect(second).toMatchObject({
+      declares: { deferred: true },
+      clears_ahead: true,
+    });
   });
 
   test.each<{ case: string; returns: unknown[]; guided: boolean }>([

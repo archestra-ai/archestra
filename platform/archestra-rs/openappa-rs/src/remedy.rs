@@ -117,6 +117,7 @@ pub async fn execute_remedy_by_offer(
         withhold_consult_content: input.withhold_consult_content,
         answered_call_ids: None,
         declares: None,
+        clears_ahead: false,
         spawn_naming: SpawnNaming::Unnamed,
     };
     validate(&input)?;

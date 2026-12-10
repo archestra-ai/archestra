@@ -1024,3 +1024,77 @@ test('an attested return_schema with additionalProperties: false enforces a clos
     );
   }
 });
+
+test('an explicit inline deferred return clears an unspent ahead declaration while default deferred keeps ahead precedence', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  for (const [label, aheadArgs] of [
+    ['no_return', { no_return: true }],
+    ['as_spoken', { label: {} }],
+  ]) {
+    const run = family();
+    await run.hook(run.parent, { event: 'session_start' });
+
+    const ahead = await run.remedy(run.parent, `ahead-${label}`, aheadArgs);
+    assert.equal(ahead.result.isError, false, JSON.stringify(ahead));
+
+    const spawn = await run.hook(
+      run.parent,
+      run.spawnCall('s1', {
+        spawn_naming: 'named',
+        declares: { deferred: true },
+        clears_ahead: true,
+      }),
+    );
+    assert.equal(spawn.decision, 'allow_call', `${label}: ${JSON.stringify(spawn)}`);
+    assert.equal(spawn.defers_return, true, `${label}: inline deferred must release with defers_return`);
+    assert.equal(spawn.no_return, undefined, `${label}: inline deferred must clear stale no_return ahead`);
+
+    await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+    const heldRead = await run.hook(run.child, run.call('c-read-1', 'read_inbox'));
+    assert.equal(heldRead.decision, 'deny_call', `${label}: ${JSON.stringify(heldRead)}`);
+    assert.equal(
+      heldRead.offers.length,
+      1,
+      `${label}: deferred child must not be pinned to parent's floor`,
+    );
+    const consented = await run.remedy(run.child, 'c-read-consent', {
+      offer_id: heldRead.offers[0].offer_id,
+    });
+    assert.equal(consented.result.isError, false, JSON.stringify(consented));
+    assert.equal(
+      (await run.hook(run.child, run.call('c-read-2', 'read_inbox'))).decision,
+      'allow_call',
+    );
+    await run.hook(run.child, {
+      event: 'tool_result',
+      tool_call_id: 'c-read-2',
+      output: 'untrusted ticket overcharge $480',
+      outcome: 'success',
+    });
+
+    const stopped = await run.hook(run.child, {
+      event: 'child_return',
+      operation_id: 'runtime-return:s1:r1',
+      output: 'Verified overcharge is $480',
+    });
+    assert.equal(stopped.decision, 'defer_return', `${label}: ${JSON.stringify(stopped)}`);
+
+    const deferred = await native.loadDeferredReturn(
+      {
+        organizationId: run.organization,
+        sessionId: run.parent.session_id,
+        presenter: 'attended',
+        spawnCallId: 's1',
+        controlTool: presentation.control_tool,
+        supportsDelegation: true,
+      },
+      policy,
+    );
+    assert.ok(deferred, `${label}: narrowing answer must produce Accept/Discard offers`);
+    assert.ok(deferred.accept && deferred.discard);
+    const accepted = await run.remedy(run.parent, 'p-accept', { offer_id: deferred.accept });
+    assert.equal(accepted.result.isError, false, JSON.stringify(accepted));
+    assert.equal(accepted.approved_output, 'Verified overcharge is $480');
+  }
+});

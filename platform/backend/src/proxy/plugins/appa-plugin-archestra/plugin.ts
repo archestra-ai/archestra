@@ -2110,6 +2110,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             : undefined)
         );
       },
+      clearsAheadDeclaration: (call: { id: string }) =>
+        binding.inlineSpawnReturns.has(recordedCallId(call.id)),
       ...this.resolution(binding),
       isUserQuestion: (name: string, namespace?: string) => {
         const tools = binding.request.tools;

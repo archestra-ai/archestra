@@ -189,6 +189,11 @@ pub(crate) struct Input {
     /// the runtime within this one hook when the spawn is held for it.
     #[serde(default)]
     pub(crate) declares: Option<DeclaredReturn>,
+    /// On a declaring spawn's tool call: true when the model explicitly specified an inline
+    /// return contract on this spawn call itself, clearing any unspent ahead declaration so
+    /// the inline contract wins over an earlier prospective declaration.
+    #[serde(default)]
+    pub(crate) clears_ahead: bool,
     /// On a spawn's tool call: `named` when the host hands the child a signed marker carrying
     /// this call's id, so the child presents the spawn's binding and the spawn may wait for its
     /// child beside other named spawns. Absent is `unnamed`.
@@ -547,6 +552,13 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
             ));
         }
     }
+    if input.clears_ahead
+        && (input.event != HookEventKind::ToolCall || !input.spawn || input.declares.is_none())
+    {
+        return Err(invalid_input(
+            "only a spawn's tool call that declares a return clears an ahead declaration",
+        ));
+    }
     if input.fan_out_spawn
         && (input.event != HookEventKind::ToolCall
             || !input.spawn
@@ -821,6 +833,25 @@ mod tests {
         assert_eq!(
             crate::errors::rejected_input(validate(&stop).unwrap_err()),
             "only a spawn's tool call declares its subagent's return"
+        );
+
+        let mut clearing = tool_call_input(true, deferred.clone()).unwrap();
+        clearing.clears_ahead = true;
+        assert!(validate(&clearing).is_ok());
+
+        let mut clearing_without_declares = clearing.clone();
+        clearing_without_declares.declares = None;
+        assert_eq!(
+            crate::errors::rejected_input(validate(&clearing_without_declares).unwrap_err()),
+            "only a spawn's tool call that declares a return clears an ahead declaration"
+        );
+
+        let mut clearing_non_spawn = tool_call_input(false, deferred).unwrap();
+        clearing_non_spawn.declares = None;
+        clearing_non_spawn.clears_ahead = true;
+        assert_eq!(
+            crate::errors::rejected_input(validate(&clearing_non_spawn).unwrap_err()),
+            "only a spawn's tool call that declares a return clears an ahead declaration"
         );
     }
 

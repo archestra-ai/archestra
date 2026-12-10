@@ -49,8 +49,8 @@ use crate::{
         CompletedOperation, OperationState, ResultClaim, YellArguments, cancellation_operation,
         cancelled_call, claim_operation, claim_result, expected_actor, finish_operation,
         finish_remedy, operation_semantic, proposed, read_operation_state,
-        recorded_call_presentation, recorded_declaration, remedy_binding, required_arguments,
-        result_untracked, tool_call_context,
+        recorded_call_presentation, recorded_clears_ahead, recorded_declaration, remedy_binding,
+        required_arguments, result_untracked, tool_call_context,
     },
     remedy::{
         OutputSource, RemedyAct, authoritative_unexecuted_response, decision_text,
@@ -1352,6 +1352,9 @@ impl State {
                     return Err(invalid_input("unsupported OpenAPPA event"));
                 }
             };
+            if input.event == HookEventKind::ToolCall && input.clears_ahead {
+                self.clear_ahead_for_call(&actor, &operation)?;
+            }
             let outcome = hooks::handle_embedded_with_options(
                 &self.runtime,
                 event,
@@ -1844,6 +1847,9 @@ impl State {
     ) -> napi::Result<Recovery> {
         let call = recorded_call(context.clone(), recorded.clone())?;
         let declares = recorded_declaration(&recorded)?;
+        if recorded_clears_ahead(&recorded) {
+            self.clear_ahead_for_call(actor, &operation.operation_id)?;
+        }
         let event = HookEvent::ToolCall {
             actor: actor.clone(),
             call: proposed_recorded_call(&call)?,
@@ -1886,6 +1892,30 @@ impl State {
             context,
             decision,
         }))
+    }
+
+    /// Clears any unspent ahead return declaration on `actor` before proposing a
+    /// spawn whose host call carries an explicit inline return contract. If an
+    /// interrupted dispatch already committed `operation_id` to the family log,
+    /// leaves the ahead state untouched so recovery cannot erase a later ahead
+    /// declaration made before the call's receipt completed.
+    fn clear_ahead_for_call(&self, actor: &Actor, operation_id: &str) -> napi::Result<()> {
+        let acting = actor.child.as_ref().unwrap_or(&actor.root);
+        let already_committed = match self.store.log(&actor.root) {
+            Ok(log) => {
+                log.call_bindings()
+                    .any(|binding| binding.trajectory == acting && binding.call_id == operation_id)
+                    || log.denied_call_batch(acting, operation_id).is_some()
+            }
+            Err(appa_eventlog::ReadError::UnknownRoot { .. }) => false,
+            Err(error) => return Err(storage(error)),
+        };
+        if !already_committed {
+            self.runtime
+                .clear_return_ahead(actor)
+                .map_err(deferred_returns::read_failure)?;
+        }
+        Ok(())
     }
 }
 

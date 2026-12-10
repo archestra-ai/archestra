@@ -247,7 +247,15 @@ pub(crate) fn operation_semantic(input: &Input) -> Value {
     if let Some(declares) = &input.declares {
         semantic["declares"] = json!(declares);
     }
+    if input.clears_ahead {
+        semantic["clears_ahead"] = Value::Bool(true);
+    }
     semantic
+}
+
+/// Whether a recorded spawn call carries an explicit inline contract that clears an unspent ahead declaration.
+pub(crate) fn recorded_clears_ahead(semantic: &Value) -> bool {
+    semantic.get("clears_ahead").and_then(Value::as_bool) == Some(true)
 }
 
 /// The return a recorded call declared, read back from its semantic request.
@@ -808,12 +816,27 @@ mod tests {
         let deferred = serde_json::json!({"deferred": true});
         let semantic = crate::operations::operation_semantic(&spawn(Some(deferred.clone())));
         assert_eq!(semantic["declares"], deferred);
+        assert!(semantic.get("clears_ahead").is_none());
+        assert!(!crate::operations::recorded_clears_ahead(&semantic));
         assert_eq!(
             crate::operations::recorded_declaration(&semantic)
                 .unwrap()
                 .map(appa_runtime_api::DeclaredReturn::from),
             Some(appa_runtime_api::DeclaredReturn::Deferred)
         );
+
+        let mut inline_deferred = spawn(Some(deferred));
+        inline_deferred.clears_ahead = true;
+        let inline_semantic = crate::operations::operation_semantic(&inline_deferred);
+        assert_ne!(
+            inline_semantic, semantic,
+            "an inline deferred override is distinct from a default deferred declaration"
+        );
+        assert_eq!(
+            inline_semantic["clears_ahead"],
+            serde_json::Value::Bool(true)
+        );
+        assert!(crate::operations::recorded_clears_ahead(&inline_semantic));
 
         let undeclared = crate::operations::operation_semantic(&spawn(None));
         assert!(undeclared.get("declares").is_none());

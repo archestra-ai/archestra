@@ -1704,6 +1704,17 @@ export async function evaluateToolCalls(
       namespace?: string;
       arguments: string | object;
     }) => SpawnReturnDeclaration | undefined;
+    /**
+     * True when `call` carries an explicit inline return contract on this spawn
+     * call itself, clearing any unspent ahead declaration before evaluation so
+     * the explicit inline contract takes precedence over an older ahead one.
+     */
+    clearsAheadDeclaration?: (call: {
+      id: string;
+      name: string;
+      namespace?: string;
+      arguments: string | object;
+    }) => boolean;
     /** How a spawn's child names it; unnamed when absent. */
     spawnNaming?: (call: {
       id: string;
@@ -1735,236 +1746,279 @@ export async function evaluateToolCalls(
   });
   const admitted: string[] = [];
   const dispatchCall = sessionDispatch(session, policy);
+  // Ahead declarations apply to the next spawn in wire order, so when a single
+  // batch proposes multiple spawns, serialize only their runtime dispatch steps
+  // in call order while keeping non-spawn calls and target previews concurrent.
+  const spawnIndices = calls.flatMap((call, idx) =>
+    !malformedIds.has(call.id) &&
+    (options.spawnCallIds?.has(call.id) === true ||
+      options.isSpawn?.(call.name, call.namespace, call.arguments) === true)
+      ? [idx]
+      : [],
+  );
+  const spawnGates = new Map<
+    number,
+    { wait: Promise<void>; release: () => void }
+  >();
+  if (spawnIndices.length > 1) {
+    let prev = Promise.resolve();
+    for (const idx of spawnIndices) {
+      let release!: () => void;
+      const done = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      spawnGates.set(idx, { wait: prev, release });
+      prev = done;
+    }
+  }
   const results = await Promise.allSettled(
     calls.map(async (call, index) => {
-      // Malformed arguments (often a truncated stream) are denied before any
-      // bypass or dispatch, so nothing runs on them and the batch stands.
-      if (malformedIds.has(call.id)) {
-        return {
-          kind: "deny" as const,
-          feedback:
-            "The tool call arguments are not valid JSON, possibly incomplete. Reissue the call with complete arguments.",
-          outcome: INTEGRITY,
-          proxyNotice: true as const,
-        };
-      }
-      // Direct remedy control calls bypass evaluation and execute via gateway.
-      // Only the declared control tool itself, in its own namespace: a
-      // same-named tool elsewhere is someone else's and is evaluated.
-      if (
-        (
-          options.controlAliases ?? (options.control ? [options.control] : [])
-        ).some(
-          (member) =>
-            call.name === member.name && call.namespace === member.namespace,
-        )
-      ) {
-        return { kind: "control" as const };
-      }
-      if (
-        (
-          options.noticeAliases ?? (options.notice ? [options.notice] : [])
-        ).some(
-          (member) =>
-            call.name === member.name && call.namespace === member.namespace,
-        )
-      ) {
-        return { kind: "allow" as const };
-      }
-      const target = await previewAppToolTarget(normalized[index]);
-      if ("refusal" in target)
-        return {
-          kind: "deny" as const,
-          feedback: target.refusal,
-          outcome: INTEGRITY,
-          proxyNotice: true as const,
-        };
-      const shortName = archestraMcpBranding.getToolShortName(
-        target.toolCallName,
-      );
-      if (
-        options.isUserQuestion?.(call.name, call.namespace) ??
-        (call.namespace === undefined &&
-          isPlatformUserQuestion(call.name, options.canonicalize))
-      ) {
-        return { kind: "allow" as const };
-      }
-      // A built-in lookalike without attestation has no name a policy can
-      // declare, so it is refused like an undeclared tool: this call alone,
-      // before the runtime, which would reject the name and fail the batch.
-      if (target.toolCallName.startsWith(FOREIGN_TOOL_NAME_PREFIX))
-        return {
-          kind: "deny" as const,
-          feedback:
-            "[appa] Blocked: this tool's name matches a platform tool, but nothing in this request shows the platform serves it, so the policy cannot rule on it. The tool did not run. No remedy plan is available. Use only the tools this request declares, or stop and explain the refusal to the user.",
-          outcome: INTEGRITY,
-          proxyNotice: true as const,
-        };
-      const conflict = argumentSpellingConflict(
-        target.toolCallName,
-        JSON.parse(target.toolCallArgs),
-      );
-      // A refusal no remedy can lift: the notice says how to correct the call.
-      if (conflict)
-        return {
-          kind: "deny" as const,
-          feedback: conflict,
-          outcome: INTEGRITY,
-          proxyNotice: true as const,
-        };
-      // The target is already canonical, so it is read, not re-canonicalized.
-      const canonicalTool = shortName === "yell" ? "yell" : target.toolCallName;
-      const spawn =
-        options.spawnCallIds?.has(call.id) === true ||
-        options.isSpawn?.(call.name, call.namespace, call.arguments) === true;
-      // An agent__<slug> spawn starts a subagent like the host's own Agent
-      // tool, so it is ruled as one unless the policy rules it by name. The
-      // model keeps its own spelling.
-      const tool =
-        spawn &&
-        isAgentTool(shortName ?? canonicalTool) &&
-        !declaresTool((await policy()).content, canonicalTool)
-          ? SUBAGENT_TOOL
-          : canonicalTool;
-      const spelling =
-        spawnRetrySpelling({
-          call,
-          tool: canonicalTool,
-          spawn,
-          canonicalize: options.canonicalize,
-        }) ??
-        (tool === canonicalTool
-          ? undefined
-          : target.isRunToolDispatchTarget
-            ? canonicalTool
-            : call.name);
-      const declaration = spawn
-        ? options.declareSpawnReturn?.(call)
-        : undefined;
-      const event = {
-        event: "tool_call",
-        operation_id: `call:${call.id}`,
-        tool,
-        ...(spelling ? { spelling } : {}),
-        ...(target.isRunToolDispatchTarget || target.isNativeDispatchTarget
-          ? { dispatch: call.name }
-          : {}),
-        presentation: nativePresentation(
-          options.control?.name,
-          options.supportsDelegation,
-        ),
-        arguments: policyArguments(tool, JSON.parse(target.toolCallArgs)),
-        spawn,
-        ...(spawn && options.fanOutSpawnCallIds?.has(call.id)
-          ? {
-              fan_out_spawn: true,
-              ...(options.keyedFanOutSpawnCallIds?.has(call.id)
-                ? { fan_out_keyed: true }
-                : {}),
-            }
-          : spawn && options.spawnNaming?.(call) === "named"
-            ? { spawn_naming: "named" }
-            : {}),
-        ...(options.lineage?.spawnCallId
-          ? { spawn_call_id: options.lineage.spawnCallId }
-          : {}),
-        ...(options.lineage?.childNativeId
-          ? { child_native_id: options.lineage.childNativeId }
-          : {}),
-        ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
-      };
-      let decision: Awaited<ReturnType<typeof dispatchCall>>;
+      const spawnGate = spawnGates.get(index);
       try {
-        decision = await dispatchCall(event);
-      } catch (error) {
-        // These unrecorded refusals apply only to this call. Failing the batch
-        // would cancel admitted siblings, including spent approvals.
-        const stage = options.executed ? "executed" : "proposed";
-        const undeclared = undeclaredToolNotice(error, stage);
-        const unanswered = unansweredAnnotationNotice(error, stage);
-        const notice: { feedback: string; outcome: RefusalOutcome } | null =
-          undeclared !== null
-            ? { feedback: undeclared, outcome: INTEGRITY }
-            : unanswered !== null
-              ? {
-                  feedback: unanswered.notice,
-                  outcome: { kind: "missing_fact", retry: unanswered.retry },
-                }
-              : null;
-        if (notice === null) throw error;
-        logger.warn(
-          {
-            err: error,
-            toolCallId: call.id,
-            sessionId: session.session_id,
-            tool,
-          },
-          "OpenAPPA refused a tool call before recording it; the call is returned as a notice",
+        // Malformed arguments (often a truncated stream) are denied before any
+        // bypass or dispatch, so nothing runs on them and the batch stands.
+        if (malformedIds.has(call.id)) {
+          return {
+            kind: "deny" as const,
+            feedback:
+              "The tool call arguments are not valid JSON, possibly incomplete. Reissue the call with complete arguments.",
+            outcome: INTEGRITY,
+            proxyNotice: true as const,
+          };
+        }
+        // Direct remedy control calls bypass evaluation and execute via gateway.
+        // Only the declared control tool itself, in its own namespace: a
+        // same-named tool elsewhere is someone else's and is evaluated.
+        if (
+          (
+            options.controlAliases ?? (options.control ? [options.control] : [])
+          ).some(
+            (member) =>
+              call.name === member.name && call.namespace === member.namespace,
+          )
+        ) {
+          return { kind: "control" as const };
+        }
+        if (
+          (
+            options.noticeAliases ?? (options.notice ? [options.notice] : [])
+          ).some(
+            (member) =>
+              call.name === member.name && call.namespace === member.namespace,
+          )
+        ) {
+          return { kind: "allow" as const };
+        }
+        const target = await previewAppToolTarget(normalized[index]);
+        if ("refusal" in target)
+          return {
+            kind: "deny" as const,
+            feedback: target.refusal,
+            outcome: INTEGRITY,
+            proxyNotice: true as const,
+          };
+        const shortName = archestraMcpBranding.getToolShortName(
+          target.toolCallName,
         );
-        return {
-          kind: "deny" as const,
-          ...notice,
-          proxyNotice: true as const,
-        };
-      }
-      if (
-        spawn &&
-        (decision.decision === "pass_control" ||
-          (decision.decision === "allow_call" && !decision.spawn_binding))
-      ) {
-        if (decision.decision === "allow_call")
-          await dispatchCall({ event: "cancel_call", tool_call_id: call.id });
-        return {
-          kind: "deny" as const,
-          feedback:
-            "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
-          outcome: INTEGRITY,
-        };
-      }
-      if (
-        decision.decision === "allow_call" ||
-        decision.decision === "pass_control"
-      ) {
-        admitted.push(call.id);
-        return { kind: "allow" as const };
-      }
-      // Denied calls return as notices; other calls in the batch stand.
-      const outcome = refusalOutcomeOf(decision);
-      // A denial for a fact the runtime could not obtain decided nothing, and
-      // the runtime kept no record of the call: the proxy answers it, and its
-      // notice says itself whether to retry. A call that already ran is never
-      // asked for again.
-      const unjudged =
-        decision.decision === "deny_call" && outcome?.kind === "missing_fact"
-          ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
-              refusalAction({ outcome, offers: undefined, review: undefined }),
-            )
+        if (
+          options.isUserQuestion?.(call.name, call.namespace) ??
+          (call.namespace === undefined &&
+            isPlatformUserQuestion(call.name, options.canonicalize))
+        ) {
+          return { kind: "allow" as const };
+        }
+        // A built-in lookalike without attestation has no name a policy can
+        // declare, so it is refused like an undeclared tool: this call alone,
+        // before the runtime, which would reject the name and fail the batch.
+        if (target.toolCallName.startsWith(FOREIGN_TOOL_NAME_PREFIX))
+          return {
+            kind: "deny" as const,
+            feedback:
+              "[appa] Blocked: this tool's name matches a platform tool, but nothing in this request shows the platform serves it, so the policy cannot rule on it. The tool did not run. No remedy plan is available. Use only the tools this request declares, or stop and explain the refusal to the user.",
+            outcome: INTEGRITY,
+            proxyNotice: true as const,
+          };
+        const conflict = argumentSpellingConflict(
+          target.toolCallName,
+          JSON.parse(target.toolCallArgs),
+        );
+        // A refusal no remedy can lift: the notice says how to correct the call.
+        if (conflict)
+          return {
+            kind: "deny" as const,
+            feedback: conflict,
+            outcome: INTEGRITY,
+            proxyNotice: true as const,
+          };
+        // The target is already canonical, so it is read, not re-canonicalized.
+        const canonicalTool =
+          shortName === "yell" ? "yell" : target.toolCallName;
+        const spawn =
+          options.spawnCallIds?.has(call.id) === true ||
+          options.isSpawn?.(call.name, call.namespace, call.arguments) === true;
+        // An agent__<slug> spawn starts a subagent like the host's own Agent
+        // tool, so it is ruled as one unless the policy rules it by name. The
+        // model keeps its own spelling.
+        const tool =
+          spawn &&
+          isAgentTool(shortName ?? canonicalTool) &&
+          !declaresTool((await policy()).content, canonicalTool)
+            ? SUBAGENT_TOOL
+            : canonicalTool;
+        const spelling =
+          spawnRetrySpelling({
+            call,
+            tool: canonicalTool,
+            spawn,
+            canonicalize: options.canonicalize,
+          }) ??
+          (tool === canonicalTool
+            ? undefined
+            : target.isRunToolDispatchTarget
+              ? canonicalTool
+              : call.name);
+        const declaration = spawn
+          ? options.declareSpawnReturn?.(call)
           : undefined;
-      return {
-        kind: "deny" as const,
-        ...(outcome ? { outcome } : {}),
-        feedback:
-          (unofferedAttestation(decision, declaration)
-            ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
-            : decisionMessage(decision)) + (unjudged ?? ""),
-        offers:
-          decision.decision === "deny_call"
-            ? decision.offers
-                ?.map((offer) => offer.offer_id)
-                .filter((id) => id.length > 0)
-            : [],
-        review:
-          decision.decision === "deny_call"
-            ? "review" in decision
-              ? decision.review
-              : undefined
-            : undefined,
-        ...(decision.decision === "deny_call"
-          ? unjudged !== undefined
-            ? { proxyNotice: true as const }
-            : { recorded: true as const }
-          : {}),
-      };
+        const event = {
+          event: "tool_call",
+          operation_id: `call:${call.id}`,
+          tool,
+          ...(spelling ? { spelling } : {}),
+          ...(target.isRunToolDispatchTarget || target.isNativeDispatchTarget
+            ? { dispatch: call.name }
+            : {}),
+          presentation: nativePresentation(
+            options.control?.name,
+            options.supportsDelegation,
+          ),
+          arguments: policyArguments(tool, JSON.parse(target.toolCallArgs)),
+          spawn,
+          ...(spawn && options.fanOutSpawnCallIds?.has(call.id)
+            ? {
+                fan_out_spawn: true,
+                ...(options.keyedFanOutSpawnCallIds?.has(call.id)
+                  ? { fan_out_keyed: true }
+                  : {}),
+              }
+            : spawn && options.spawnNaming?.(call) === "named"
+              ? { spawn_naming: "named" }
+              : {}),
+          ...(options.lineage?.spawnCallId
+            ? { spawn_call_id: options.lineage.spawnCallId }
+            : {}),
+          ...(options.lineage?.childNativeId
+            ? { child_native_id: options.lineage.childNativeId }
+            : {}),
+          ...(declaration
+            ? {
+                declares: spawnReturnDeclares(declaration),
+                ...(options.clearsAheadDeclaration?.(call) === true
+                  ? { clears_ahead: true }
+                  : {}),
+              }
+            : {}),
+        };
+        let decision: Awaited<ReturnType<typeof dispatchCall>>;
+        try {
+          if (spawnGate) await spawnGate.wait;
+          decision = await dispatchCall(event);
+        } catch (error) {
+          // These unrecorded refusals apply only to this call. Failing the batch
+          // would cancel admitted siblings, including spent approvals.
+          const stage = options.executed ? "executed" : "proposed";
+          const undeclared = undeclaredToolNotice(error, stage);
+          const unanswered = unansweredAnnotationNotice(error, stage);
+          const notice: { feedback: string; outcome: RefusalOutcome } | null =
+            undeclared !== null
+              ? { feedback: undeclared, outcome: INTEGRITY }
+              : unanswered !== null
+                ? {
+                    feedback: unanswered.notice,
+                    outcome: { kind: "missing_fact", retry: unanswered.retry },
+                  }
+                : null;
+          if (notice === null) throw error;
+          logger.warn(
+            {
+              err: error,
+              toolCallId: call.id,
+              sessionId: session.session_id,
+              tool,
+            },
+            "OpenAPPA refused a tool call before recording it; the call is returned as a notice",
+          );
+          return {
+            kind: "deny" as const,
+            ...notice,
+            proxyNotice: true as const,
+          };
+        }
+        if (
+          spawn &&
+          (decision.decision === "pass_control" ||
+            (decision.decision === "allow_call" && !decision.spawn_binding))
+        ) {
+          if (decision.decision === "allow_call")
+            await dispatchCall({ event: "cancel_call", tool_call_id: call.id });
+          return {
+            kind: "deny" as const,
+            feedback:
+              "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
+            outcome: INTEGRITY,
+          };
+        }
+        if (
+          decision.decision === "allow_call" ||
+          decision.decision === "pass_control"
+        ) {
+          admitted.push(call.id);
+          return { kind: "allow" as const };
+        }
+        // Denied calls return as notices; other calls in the batch stand.
+        const outcome = refusalOutcomeOf(decision);
+        // A denial for a fact the runtime could not obtain decided nothing, and
+        // the runtime kept no record of the call: the proxy answers it, and its
+        // notice says itself whether to retry. A call that already ran is never
+        // asked for again.
+        const unjudged =
+          decision.decision === "deny_call" && outcome?.kind === "missing_fact"
+            ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
+                refusalAction({
+                  outcome,
+                  offers: undefined,
+                  review: undefined,
+                }),
+              )
+            : undefined;
+        return {
+          kind: "deny" as const,
+          ...(outcome ? { outcome } : {}),
+          feedback:
+            (unofferedAttestation(decision, declaration)
+              ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
+              : decisionMessage(decision)) + (unjudged ?? ""),
+          offers:
+            decision.decision === "deny_call"
+              ? decision.offers
+                  ?.map((offer) => offer.offer_id)
+                  .filter((id) => id.length > 0)
+              : [],
+          review:
+            decision.decision === "deny_call"
+              ? "review" in decision
+                ? decision.review
+                : undefined
+              : undefined,
+          ...(decision.decision === "deny_call"
+            ? unjudged !== undefined
+              ? { proxyNotice: true as const }
+              : { recorded: true as const }
+            : {}),
+        };
+      } finally {
+        spawnGate?.release();
+      }
     }),
   );
 

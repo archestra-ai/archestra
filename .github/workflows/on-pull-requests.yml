@@ -126,7 +126,7 @@ jobs:
           python3 .github/scripts/check-supply-chain-policy.py
 
       - name: Check new Cargo dependency release ages
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.0.1
+        uses: archestra-ai/.github/actions/cargo-release-age@b403324d9d7b09992fc82223e3ed616ee7fe6b83
         # The action fetches the base SHA, which needs authentication in private
         # mirrors. Keep checkout credentials unpersisted and scope the read-only
         # job token to this pinned action via Git's runtime configuration.

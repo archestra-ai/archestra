@@ -12,7 +12,7 @@ import config from "@/config";
 import * as database from "@/database";
 import {
   collectAndStripChildReturns,
-  mintChildReturnMarker,
+  childReturnMarker,
 } from "@/openappa/child-return";
 import {
   collectDelegationMarkers,
@@ -280,7 +280,6 @@ context_control = true
                 callerId: parent.caller_id,
                 parentId: sid,
                 spawnerNativeId: sid,
-                prompt: args.prompt,
                 spawnCallId: "spawn-one",
               });
               output = [
@@ -613,15 +612,7 @@ context_control = true
                 output: value,
               });
               expect(end.decision, JSON.stringify(end)).toBe("ack");
-              const marker = mintChildReturnMarker({
-                organizationId: organization,
-                callerId: parent.caller_id,
-                parentId: parent.session_id,
-                childId: childSession.session_id,
-                childNativeId: sid,
-                spawnCallId: "spawn-one",
-                value,
-              });
+              const marker = childReturnMarker();
               output = [message(`${value}\n\n${marker}`)];
             }
           }

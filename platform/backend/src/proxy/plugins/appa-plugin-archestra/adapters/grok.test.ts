@@ -560,7 +560,6 @@ describe("Grok protected child binding", () => {
       callerId: "user:synthetic",
       parentId,
       spawnerNativeId: parentId.split(":").at(-1) as string,
-      prompt,
       spawnCallId: "spawn-one",
     });
     const body = {
@@ -616,12 +615,8 @@ describe("Grok protected child binding", () => {
       });
     }
   });
-  test("rejects substituted prompt, foreign caller, and reuse of the parent's identity", () => {
-    for (const changes of [
-      { caller: "user:other" },
-      { prompt: "Different prompt" },
-      { nativeId: parent },
-    ])
+  test("rejects a foreign caller and reuse of the parent's identity", () => {
+    for (const changes of [{ caller: "user:other" }, { nativeId: parent }])
       expect(() => adapter.bindChildTrajectory(childContext(changes))).toThrow(
         "could not verify",
       );
@@ -658,7 +653,7 @@ describe("Grok protected child binding", () => {
       spawnerNativeId: parent,
       spawnCallId: "spawn-one",
     };
-    const marker = mintDelegationMarker({ ...claims, prompt });
+    const marker = mintDelegationMarker(claims);
     const receipt = mintChildTrajectoryReceipt({
       ...claims,
       childId: `${parent}:${originalId}`,
@@ -725,7 +720,6 @@ describe("Grok protected child binding", () => {
       callerId: "user:synthetic",
       parentId: workload,
       spawnerNativeId: rootSpawner ?? "",
-      prompt,
       spawnCallId: "spawn-runtime-1",
       runtimeSessionId,
     });
@@ -775,7 +769,7 @@ describe("Grok protected child binding", () => {
       spawnCallId: "spawn-runtime-1",
       runtimeSessionId,
     };
-    const resumeMarker = mintDelegationMarker({ ...resumeClaims, prompt });
+    const resumeMarker = mintDelegationMarker(resumeClaims);
     const resumeReceipt = mintChildTrajectoryReceipt({
       ...resumeClaims,
       childId: `${workload}:${child}`,

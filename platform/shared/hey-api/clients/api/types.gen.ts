@@ -27085,6 +27085,10 @@ export type GetMyAgentRunResponses = {
             detail: string | null;
             resourceName: string | null;
         } | null;
+        scheduledRun?: {
+            id: string;
+            triggerId: string;
+        } | null;
     };
 };
 
@@ -95399,6 +95403,7 @@ export type GetMcpRegistryIssueIndexResponses = {
                 reason: string;
                 mutedAt: string;
             }>;
+            adminAccessOnly?: true;
         }>;
         servers: Array<{
             id: string;
@@ -143057,6 +143062,10 @@ export type GetProjectRunsResponses = {
             detail: string | null;
             resourceName: string | null;
         } | null;
+        scheduledRun?: {
+            id: string;
+            triggerId: string;
+        } | null;
     }>;
 };
 
@@ -144709,6 +144718,7 @@ export type GetScheduleTriggersResponses = {
                 id: string;
                 name: string | null;
                 agentType: string | null;
+                usesRuntime: boolean;
             } | null;
         }>;
         pagination: {
@@ -144836,6 +144846,7 @@ export type CreateScheduleTriggerResponses = {
             id: string;
             name: string | null;
             agentType: string | null;
+            usesRuntime: boolean;
         } | null;
     };
 };
@@ -145033,6 +145044,7 @@ export type GetScheduleTriggerResponses = {
             id: string;
             name: string | null;
             agentType: string | null;
+            usesRuntime: boolean;
         } | null;
     };
 };
@@ -145150,6 +145162,7 @@ export type UpdateScheduleTriggerResponses = {
             id: string;
             name: string | null;
             agentType: string | null;
+            usesRuntime: boolean;
         } | null;
     };
 };
@@ -145259,6 +145272,7 @@ export type EnableScheduleTriggerResponses = {
             id: string;
             name: string | null;
             agentType: string | null;
+            usesRuntime: boolean;
         } | null;
     };
 };
@@ -145368,6 +145382,7 @@ export type DisableScheduleTriggerResponses = {
             id: string;
             name: string | null;
             agentType: string | null;
+            usesRuntime: boolean;
         } | null;
     };
 };

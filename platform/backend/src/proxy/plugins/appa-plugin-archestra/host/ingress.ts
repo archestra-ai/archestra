@@ -119,34 +119,6 @@ export function scrubOpenappaIngress(params: {
  * for ingress. `translatedCallId` maps a call id of the client's wire to the
  * id the translated body carries, where the two differ.
  */
-/**
- * The delegation markers in a request's opening messages, with each prompt
- * digest taken as the client's adapter reads the opening text: a client that
- * puts its own preamble in front of a child's prompt still binds the marker
- * to the prompt the spawner handed over.
- */
-export function collectClientDelegationMarkers(params: {
-  family:
-    | Extract<AppaWireFamily, "openai:responses" | "openai:chatCompletions">
-    | AppaWireFamily;
-  body: unknown;
-  headers: Readonly<Record<string, string | string[] | undefined>>;
-}): AppaDelegationMarker[] {
-  const adapter = APPA_CLIENT_ADAPTERS.find((candidate) =>
-    candidate.matches({ headers: params.headers, requestBody: params.body }),
-  );
-  return collectDelegationMarkers({
-    family: params.family,
-    body: params.body,
-    ...(adapter?.childOpeningPrompt
-      ? {
-          openingPrompt: (text: string) =>
-            adapter.childOpeningPrompt?.(text) ?? text,
-        }
-      : {}),
-  });
-}
-
 export function scrubTranslatedClientWire(params: {
   request: FastifyRequest;
   family: Extract<
@@ -252,7 +224,7 @@ function scrubFamilyWire(params: {
   // client's own wire; the translated text may no longer end with them.
   const delegationMarkers =
     collectedDelegationMarkers(request) ??
-    collectClientDelegationMarkers({ family, body, headers });
+    collectDelegationMarkers({ family, body });
   const releasedSpawnCalls = collectReleasedSpawnCalls({ family, body });
   stripDelegationMarkers({ family, body });
   const childReturnOptions = {

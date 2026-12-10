@@ -1,5 +1,6 @@
 import { randomBytes, scrypt } from "node:crypto";
 import { z } from "zod";
+import { getAzureCognitiveServicesBearerTokenProvider } from "@/clients/azure-openai-credentials";
 import config from "@/config";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
@@ -15,6 +16,7 @@ import {
   type DecisionEndpoint,
   decisionRequestBody,
   isDecisionProvider,
+  isKeylessDecisionProvider,
   normalizeDecisionResponse,
 } from "./decision-providers";
 import { JEV_SESSION_SPEC, type JevSessionSpec } from "./spec";
@@ -68,12 +70,27 @@ export async function scorerState(
   organizationId: string,
   apiKeyId?: string | null,
 ): Promise<AutoRoutingScorerState> {
-  const { apiKey } = await resolveProviderApiKey({
+  const provider = await decisionKeyProvider(apiKeyId);
+  const resolved = await resolveProviderApiKey({
     organizationId,
-    provider: await decisionKeyProvider(apiKeyId),
+    provider,
     agentLlmApiKeyId: apiKeyId,
   });
-  return apiKey ? "ready" : "no_jev_key";
+  return resolved.apiKey || asksWithoutKey(provider, resolved)
+    ? "ready"
+    : "no_jev_key";
+}
+
+/** A key without a secret that its provider asks with the workload identity. */
+function asksWithoutKey(
+  provider: DecisionProvider,
+  resolved: { apiKey: string | undefined; chatApiKeyId: string | undefined },
+): boolean {
+  return (
+    !resolved.apiKey &&
+    resolved.chatApiKeyId !== undefined &&
+    isKeylessDecisionProvider(provider)
+  );
 }
 
 /**
@@ -179,13 +196,14 @@ export class JevSessionSource implements PreRunSignalSource<
     ctx: SignalSourceContext,
   ): Promise<JevSessionReading> {
     const provider = await decisionKeyProvider(ctx.apiKeyId);
-    const { apiKey, baseUrl, chatApiKeyId, source } =
-      await resolveProviderApiKey({
-        organizationId: ctx.organizationId,
-        provider,
-        agentLlmApiKeyId: ctx.apiKeyId,
-      });
-    if (!apiKey) {
+    const resolved = await resolveProviderApiKey({
+      organizationId: ctx.organizationId,
+      provider,
+      agentLlmApiKeyId: ctx.apiKeyId,
+    });
+    const { apiKey, baseUrl, chatApiKeyId, source } = resolved;
+    const entraId = asksWithoutKey(provider, resolved);
+    if (!apiKey && !entraId) {
       throw new SignalSourceError(
         "no_credentials",
         `No ${provider} API key is configured for the decision model`,
@@ -197,24 +215,30 @@ export class JevSessionSource implements PreRunSignalSource<
         "The decision-model API key this read must use is no longer usable",
       );
     }
-    const normalizedApiKey = apiKey.replace(/^Bearer\s+/i, "");
-    let endpoint: DecisionEndpoint;
-    try {
-      endpoint = decisionEndpoint({
-        provider,
-        apiKey: normalizedApiKey,
-        baseUrl: baseUrl ?? null,
-        model: this.spec.model,
-      });
-    } catch (error) {
-      throw new SignalSourceError(
-        "http",
-        "Decision model endpoint URL is invalid",
-        {
-          cause: error,
-        },
-      );
-    }
+    const timeoutMs = ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs;
+    // Without a key, the breaker keys on the key's id alone: tokens rotate.
+    const normalizedApiKey = apiKey?.replace(/^Bearer\s+/i, "") ?? "";
+    const endpointFor = (credential: string): DecisionEndpoint => {
+      try {
+        return decisionEndpoint({
+          provider,
+          apiKey: credential,
+          entraId,
+          baseUrl: baseUrl ?? null,
+          model: this.spec.model,
+        });
+      } catch (error) {
+        throw new SignalSourceError(
+          "http",
+          "Decision model endpoint URL is invalid",
+          {
+            cause: error,
+          },
+        );
+      }
+    };
+    // A keyless key's token is fetched once the breaker lets the read through.
+    let endpoint = endpointFor(normalizedApiKey);
     const { url } = endpoint;
     assertHttpUrl(url);
     let permit: CircuitPermit | null = null;
@@ -248,9 +272,14 @@ export class JevSessionSource implements PreRunSignalSource<
       throw error;
     }
     try {
-      const timeout = AbortSignal.timeout(
-        ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs,
-      );
+      if (entraId) {
+        // A process's first token can take most of a read's time, so it gets
+        // its own; the token is then cached until shortly before it expires.
+        endpoint = endpointFor(
+          await entraIdToken(AbortSignal.timeout(timeoutMs)),
+        );
+      }
+      const timeout = AbortSignal.timeout(timeoutMs);
       const body = await postDecisions({
         url,
         headers: endpoint.headers,
@@ -318,6 +347,32 @@ export class JevSessionSource implements PreRunSignalSource<
 const BREAKER_KEY_SALT = randomBytes(32);
 const MAX_RETRY_AFTER_MS = 30_000;
 const jevCircuitBreaker = registerProcessLocalCache(new ScorerCircuitBreaker());
+
+/** A Microsoft Entra ID token for Foundry's decision models, within the read's time. */
+async function entraIdToken(timeout: AbortSignal): Promise<string> {
+  try {
+    return await Promise.race([
+      getAzureCognitiveServicesBearerTokenProvider()(),
+      new Promise<never>((_, reject) =>
+        timeout.addEventListener("abort", () => reject(timeout.reason), {
+          once: true,
+        }),
+      ),
+    ]);
+  } catch (error) {
+    throw timeout.aborted
+      ? new SignalSourceError(
+          "timeout",
+          "Microsoft Entra ID did not issue a token in time",
+          { cause: error },
+        )
+      : new SignalSourceError(
+          "no_credentials",
+          "Could not get a Microsoft Entra ID token for the decision model",
+          { cause: error },
+        );
+  }
+}
 
 function assertHttpUrl(url: string): void {
   let parsed: URL;

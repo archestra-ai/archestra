@@ -1,6 +1,10 @@
 import { withoutChildReturnMarker } from "@/openappa/child-return";
 import { asRecord } from "@/utils/as-record";
-import type { AppaPeerTrailer, AppaRelayArrival } from "../types";
+import type {
+  AppaPeerTrailer,
+  AppaRelayArrival,
+  AppaRelayUnmatched,
+} from "../types";
 
 const PEER_MESSAGE_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -145,7 +149,11 @@ type Envelope = {
   escape: RegExp;
 };
 
-type Admission = { text: string; withheld: boolean };
+type Admission = {
+  text: string;
+  withheld: boolean;
+  unmatched?: AppaRelayUnmatched;
+};
 
 /** Lookups over one list of records, built once for every message it admits. */
 type RecordLookups = {
@@ -410,7 +418,7 @@ function collectEnvelopes(
                 ),
               });
         this.replace(admitted.text);
-        return { withheld: admitted.withheld };
+        return { withheld: admitted.withheld, unmatched: admitted.unmatched };
       },
     });
   }
@@ -459,7 +467,7 @@ function collectCoordinatorMessages(
           ),
         });
         this.replace(admitted.text);
-        return { withheld: admitted.withheld };
+        return { withheld: admitted.withheld, unmatched: admitted.unmatched };
       },
     });
   }
@@ -560,12 +568,22 @@ function admitBody(params: {
   if (report !== undefined && crossed(withoutChildReturnMarker(report))) {
     return { text: body, withheld: false };
   }
-  return (
-    admitTeamProtocol(body, records) ?? {
-      text: WITHHELD_MESSAGE,
-      withheld: true,
-    }
-  );
+  const protocol = admitTeamProtocol(body, records);
+  if (protocol && !protocol.withheld) return protocol;
+  const unmatched: AppaRelayUnmatched = {
+    step: protocol
+      ? "team_protocol"
+      : report !== undefined
+        ? "handback_report"
+        : unmarked !== body
+          ? "unmarked"
+          : "exact",
+    recordCount: records.exact.size,
+  };
+  return {
+    ...(protocol ?? { text: WITHHELD_MESSAGE, withheld: true }),
+    unmatched,
+  };
 }
 
 /**

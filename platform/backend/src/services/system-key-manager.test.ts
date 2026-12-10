@@ -219,6 +219,48 @@ describe("systemKeyManager", () => {
     expect(await linkedModelIds()).toEqual(["gemini-2.5-flash"]);
   });
 
+  test("offers the Entra ID key's Microsoft decision models to auto-routing", async ({
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    const baseUrl = config.llm.azure.baseUrl;
+    config.llm.azure.baseUrl =
+      "https://res.cognitiveservices.azure.com/openai/v1";
+    try {
+      vi.mocked(isAzureOpenAiEntraIdEnabled).mockReturnValue(true);
+      const deployment = {
+        id: "decision",
+        displayName: "decision",
+        provider: "azure" as const,
+        underlyingModelName: "Microsoft-Decision-1.1",
+      };
+      // An earlier build synced the deployment without its classification.
+      vi.mocked(fetchAzureModels).mockResolvedValueOnce([
+        { ...deployment, capabilities: { outputModalities: ["text"] } },
+      ]);
+      await systemKeyManager.syncSystemKeys(organization.id);
+      vi.mocked(fetchAzureModels).mockResolvedValue([
+        {
+          ...deployment,
+          capabilities: {
+            outputModalities: ["decisions"],
+            authoritative: true,
+          },
+        },
+      ]);
+
+      await systemKeyManager.syncSystemKeys(organization.id);
+
+      const azureKey = await LlmProviderApiKeyModel.findSystemKey("azure");
+      if (!azureKey) throw new Error("expected an Azure Entra ID system key");
+      expect(
+        await LlmProviderApiKeyModelLinkModel.findDecisionModelIds(azureKey.id),
+      ).toEqual(["decision"]);
+    } finally {
+      config.llm.azure.baseUrl = baseUrl;
+    }
+  });
+
   test("renames existing Vertex system keys to identify their model provider", async ({
     makeOrganization,
   }) => {

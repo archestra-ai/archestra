@@ -49,6 +49,8 @@ export const ScheduleTriggerAgentSummarySchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
   agentType: z.string().nullable(),
+  /** Runs start in an Agent Runtime, so Run now waits for the session. */
+  usesRuntime: z.boolean(),
 });
 
 export const ScheduleTriggerConfigurationSchemaBase = z.object({

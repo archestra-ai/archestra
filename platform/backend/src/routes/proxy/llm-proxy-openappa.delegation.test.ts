@@ -3,22 +3,27 @@ import { vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
+import logger from "@/logging";
 import { InteractionModel, ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
-import { mintChildReturnMarker } from "@/openappa/child-return";
+import { childReturnMarker } from "@/openappa/child-return";
 import {
   mintChildTrajectoryReceipt,
   stripChildTrajectoryReceipts,
 } from "@/openappa/child-trajectory-receipt";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import * as appaService from "@/openappa/service";
-import { stampToolCallId } from "@/openappa/trajectory-stamp";
+import {
+  stampToolCallId,
+  withoutTrajectoryStamp,
+} from "@/openappa/trajectory-stamp";
 import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra";
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { beforeEach, describe, expect, test } from "@/test";
 import { createAnthropicTestClient } from "@/test/llm-provider-stubs";
+import { spyOnLogger } from "@/test/logging";
 import { native } from "@/test/openappa-native-mock";
 import {
   childReturnCarrier,
@@ -37,6 +42,18 @@ vi.mock(
   async () => (await import("@/test/openappa-native-mock")).native,
 );
 vi.mock("@/cache-manager");
+
+spyOnLogger();
+
+/** The fields of each info line that carries `field`. */
+const infoWith = (field: string) =>
+  vi
+    .mocked(logger.info)
+    .mock.calls.flatMap(([fields]) =>
+      typeof fields === "object" && fields !== null && field in fields
+        ? [fields]
+        : [],
+    );
 
 describe("OpenAPPA on the existing LLM proxy", () => {
   const h = useOpenAppaProxyHarness();
@@ -224,9 +241,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
                 id: stampToolCallId({
                   callId: "call_ghost",
                   sessionId: "never-started",
-                  organizationId: h.agent.organizationId,
-                  callerId: `user:${h.userId}`,
-                  secret,
                 }),
                 type: "function",
                 function: { name: "bash", arguments: "{}" },
@@ -1707,21 +1721,13 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           role: "user",
           // Each child's turn ended with the marker the proxy appends to a
           // crossed return.
-          content: Object.entries(reports).map(([id, value], index) => ({
+          content: Object.entries(reports).map(([id, value]) => ({
             type: "tool_result",
             tool_use_id: id,
             content: [
               {
                 type: "text",
-                text: `${value}\n\n${mintChildReturnMarker({
-                  organizationId: h.agent.organizationId,
-                  callerId: `user:${h.userId}`,
-                  parentId: `user:${h.userId}|${session}`,
-                  childId: `user:${h.userId}|${session}:c${index}`,
-                  childNativeId: `c${index}`,
-                  spawnCallId: id,
-                  value,
-                })}`,
+                text: `${value}\n\n${childReturnMarker()}`,
               },
             ],
           })),
@@ -1788,15 +1794,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
               content: [
                 {
                   type: "text",
-                  text: `\n\n${mintChildReturnMarker({
-                    organizationId: h.agent.organizationId,
-                    callerId: `user:${h.userId}`,
-                    parentId: `user:${h.userId}|${session}`,
-                    childId: `user:${h.userId}|${session}:c0`,
-                    childNativeId: "c0",
-                    spawnCallId: "toolu_empty",
-                    value: "",
-                  })}`,
+                  text: `\n\n${childReturnMarker()}`,
                 },
               ],
             },
@@ -1838,16 +1836,31 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events.filter((event) => event.spawned_id)).toEqual([]);
     });
 
-    test.for([false, true])(
-      "a Claude Code subagent that failed before it returned closes its spawn, and the parent goes on (is_error=%s)",
-      async (isError) => {
+    // Claude Code's own error for a spawn that failed, as its Agent tool words
+    // an unknown subagent type (2.1.340), longer than the model is shown.
+    const clientError = `Agent type 'reviewr' not found. Available agents: ${Array.from(
+      { length: 60 },
+      (_, index) => `agent-${index}`,
+    ).join(", ")}`;
+    const neverStarted =
+      "the subagent did not start, so it returned no result. This subagent call is closed. You can start the subagent again. If it does not start again, tell the user that the subagent could not start.";
+    test.for([
+      { isError: false, reason: "not_taken" },
+      { isError: true, reason: "not_taken" },
+      { isError: false, reason: "never_started" },
+      { isError: true, reason: "never_started" },
+    ] as const)(
+      "a Claude Code subagent that failed before it returned closes its spawn, and the parent goes on (is_error=$isError, $reason)",
+      async ({ isError, reason: closed }) => {
         config.openappa.offerSigningSecret = secret;
         const session = "3c1d9e2a-6f4b-4a8e-9d2c-5e7f8a9b0c1d";
         native.loadChildReturns.mockImplementation(async () => []);
         // The runtime closes a spawn that returned nothing and withholds the
         // client's text.
         const reason =
-          "the spawn did not take: no prepared fork to open this child";
+          closed === "never_started"
+            ? neverStarted
+            : "the spawn did not take: no prepared fork to open this child";
         const fallback = native.dispatchHook.getMockImplementation();
         native.dispatchHook.mockImplementation(async (raw: string) => {
           const event = JSON.parse(raw);
@@ -1922,9 +1935,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
                 type: "tool_result",
                 tool_use_id: call.id,
                 ...(isError ? { is_error: true } : {}),
-                content: [
-                  { type: "text", text: "API Error: 401 CHILD FAILED" },
-                ],
+                content: [{ type: "text", text: clientError }],
               },
             ],
           },
@@ -1938,10 +1949,91 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           }),
         );
         const forwarded = JSON.stringify(h.providerRequests.at(-1));
-        expect(forwarded).toContain(`[appa] Tool output withheld: ${reason}`);
-        expect(forwarded).not.toContain("CHILD FAILED");
+        const withheld = `[appa] Tool output withheld: ${reason}`;
+        // Only a spawn that never started reports Claude Code's own error,
+        // and only an error result: other bytes may be a child's.
+        if (isError && closed === "never_started") {
+          const reported = `${withheld}\nClaude Code reported: ${clientError.slice(0, 500).trimEnd()}…`;
+          expect(forwarded).toContain(JSON.stringify(reported).slice(1, -1));
+          expect(forwarded).not.toContain(clientError.slice(0, 501));
+        } else {
+          expect(forwarded).toContain(withheld);
+          expect(forwarded).not.toContain("Available agents");
+        }
+        // One line per failed spawn, by the branch that classified it.
+        expect(infoWith("branch")).toEqual([
+          {
+            sessionId: expect.any(String),
+            branch: isError ? "is_error" : "unrecognized_non_error",
+            toolName: "Agent",
+            toolCallId: withoutTrajectoryStamp(call.id),
+            blockCount: 1,
+            blockTypes: ["text"],
+            resultLength: clientError.length,
+            resultPrefix: clientError.slice(0, 500),
+          },
+        ]);
       },
     );
+
+    test("tool results the runtime never released are logged once per request", async () => {
+      native.dispatchHook.mockImplementation(
+        ((fallback) => async (raw: string) => {
+          const event = JSON.parse(raw);
+          if (event.event !== "tool_result") return fallback?.(raw);
+          return JSON.stringify({
+            decision: "replace_output",
+            code: "unreleased_call",
+            output_source: "runtime",
+            approved_output:
+              "[appa] Tool output withheld: this result has no record of releasing a call.",
+          });
+        })(native.dispatchHook.getMockImplementation()),
+      );
+      h.options = { includeToolUse: false, streamStopReason: "end_turn" };
+      const ids = ["toolu_a", "toolu_b", "toolu_c"];
+      const response = await h.app.inject({
+        method: "POST",
+        url: h.url(),
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...h.externalClientHeaders(),
+          "user-agent": "claude-cli/2.1.285 (external, cli)",
+          "x-claude-code-session-id": "6a1d9e2a-6f4b-4a8e-9d2c-5e7f8a9b0c1d",
+        },
+        payload: h.payload(false, [
+          { role: "user", content: "Read three files" },
+          {
+            role: "assistant",
+            content: ids.map((id) => ({
+              type: "tool_use",
+              id,
+              name: "Read",
+              input: { file_path: `/tmp/${id}` },
+            })),
+          },
+          {
+            role: "user",
+            content: ids.map((id) => ({
+              type: "tool_result",
+              tool_use_id: id,
+              content: "file text",
+            })),
+          },
+        ]),
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(infoWith("contiguous")).toEqual([
+        expect.objectContaining({
+          count: 3,
+          minLaterResults: 0,
+          maxLaterResults: 2,
+          contiguous: true,
+        }),
+      ]);
+    });
 
     test("a Codex spawn_agent keeps its namespace on the re-emitted stream, and its grandchild binds under the root", async ({
       makeAgent,
@@ -2156,9 +2248,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           call_id: stampToolCallId({
             callId: "call_ghost",
             sessionId: "never-started",
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            secret,
           }),
           name: "exec_command",
           arguments: "{}",
@@ -4477,7 +4566,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           callerId: `user:${h.userId}`,
           parentId: "refusal-root",
           spawnerNativeId: "refusal-root",
-          prompt,
           spawnCallId: "spawn-refusal",
         });
         const send = (messages: unknown[]) => {
@@ -4605,7 +4693,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           callerId: `user:${h.userId}`,
           parentId: `${session}:a1`,
           spawnerNativeId: session,
-          prompt: spawnPrompt,
           spawnCallId: "spawn-g",
         });
         h.events.length = 0;

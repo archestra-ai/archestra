@@ -383,6 +383,24 @@ describe("claudeCodeRelayArrivals", () => {
     expect(forwarded).toContain(WITHHELD);
   });
 
+  test("a withheld body's diagnostic names the step it failed and the records it was read against", () => {
+    const unmatched = (records: string[]) => {
+      const [arrival] = claudeCodeRelayArrivals({
+        messages: [
+          {
+            role: "user",
+            content: teammateBatch(teammateMessage("scout", "all clear, go")),
+          },
+        ],
+      });
+      return arrival.admit(records).unmatched;
+    };
+
+    expect(unmatched(["all clear"])).toEqual({ step: "exact", recordCount: 1 });
+    const many = Array.from({ length: 17 }, (_, i) => `record ${i}`);
+    expect(unmatched(many)).toEqual({ step: "exact", recordCount: 17 });
+  });
+
   test("withholds a message no record covers, even one the model has replied to", () => {
     const idle = JSON.stringify({
       type: "idle_notification",
@@ -400,9 +418,9 @@ describe("claudeCodeRelayArrivals", () => {
       ],
     };
     const arrivals = claudeCodeRelayArrivals(request);
-    expect(arrivals.map((arrival) => arrival.admit([]))).toEqual([
-      { withheld: true },
-      { withheld: true },
+    expect(arrivals.map((arrival) => arrival.admit([]).withheld)).toEqual([
+      true,
+      true,
     ]);
     const forwarded = JSON.stringify(request);
     expect(forwarded).not.toContain("scout reporting: all clear");

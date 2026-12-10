@@ -401,6 +401,14 @@ test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
               : `User has answered your questions: "${ruling === "wrong-question" ? "A different question" : asked}"="${ruling === "unoffered" ? "Yes" : selectedLabel}". You can now continue with the user's answers in mind.`,
         },
       );
+      // An answer the platform cannot read as a ruling on this card is no
+      // ruling: nothing is sealed, so the remedy call goes out again to have
+      // the review staged anew.
+      if (ruling !== "Approve" && ruling !== "Deny") {
+        const [restaged] = await turn([control()]);
+        expect(restaged?.name).toBe("use_tool");
+        continue;
+      }
       const [authorized] = await turn(
         [control()],
         ruling === "Approve" ? "allow" : "refuse",

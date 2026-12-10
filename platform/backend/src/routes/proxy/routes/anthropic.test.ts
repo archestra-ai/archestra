@@ -1293,9 +1293,6 @@ describe("Anthropic count_tokens passthrough", () => {
       stampToolCallId({
         callId,
         sessionId: "count-tokens-session",
-        organizationId: "org-count-tokens",
-        callerId: "user:count-tokens",
-        secret,
       });
     // Leftover offer material from persisted history. Not minted, and not a route.
     const offer = {
@@ -1402,7 +1399,7 @@ describe("Anthropic count_tokens passthrough", () => {
     expect(response.json()).toEqual({ input_tokens: 42 });
     expect(forwardedBodies).toHaveLength(1);
     expect(forwardedBodies[0]).not.toMatch(
-      /appat1|"signature"|"offers"|"execution"/,
+      /appat[12]|"signature"|"offers"|"execution"/,
     );
     expect(JSON.parse(forwardedBodies[0])).toEqual({
       model: "claude-opus-4-20250514",

@@ -325,7 +325,10 @@ export function handleServerError(
     // A throttling error that knows when it clears says so, so clients wait
     // that long instead of guessing with their own escalating backoff.
     // Headers cannot be added once a streaming reply has committed them.
-    const { retryAfterSeconds } = error;
+    const retryAfterSeconds =
+      typeof error.retryAfterSeconds === "function"
+        ? error.retryAfterSeconds(sdkRetryCount(request))
+        : error.retryAfterSeconds;
     if (
       typeof retryAfterSeconds === "number" &&
       Number.isFinite(retryAfterSeconds) &&
@@ -458,4 +461,13 @@ function formatBodyTooLargeMessage(params: {
     return `Request body too large: ${gotMb} MB (limit ${limitMb} MB). Use a smaller attachment, or raise ARCHESTRA_API_BODY_LIMIT.`;
   }
   return `Request body too large (limit ${limitMb} MB). Use a smaller attachment, or raise ARCHESTRA_API_BODY_LIMIT.`;
+}
+
+// Anthropic and OpenAI SDKs send zero on the initial request and increment
+// on retries. A client that omits the count receives the initial delay.
+function sdkRetryCount(request: FastifyRequest): number {
+  const raw = request.headers["x-stainless-retry-count"];
+  return typeof raw === "string" && /^\d+$/.test(raw)
+    ? Math.min(Number(raw), Number.MAX_SAFE_INTEGER)
+    : 0;
 }

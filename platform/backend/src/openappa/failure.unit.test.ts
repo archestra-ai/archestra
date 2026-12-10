@@ -83,9 +83,9 @@ describe("openappaFailure: storage", () => {
     const failure = openappaFailure(
       runtimeFailure("storage", `storage failure: ${message}`),
     );
-    expectRetry(failure);
+    expect(failure).toMatchObject({ statusCode: 503, shouldRetry: true });
     expect(failure.message).toBe(
-      "Guardrails timed out waiting for another request in this session to finish. Retry the request in a few seconds. (code: root_busy)",
+      "Guardrails timed out waiting for another request in this session to finish. Wait before retrying the request. (code: root_busy)",
     );
     expect(logger.error).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -94,6 +94,27 @@ describe("openappaFailure: storage", () => {
       }),
       "OpenAPPA could not safely complete an operation",
     );
+  });
+
+  test("jitters both ends of each root contention window, including at the cap", () => {
+    const { retryAfterSeconds } = openappaFailure(
+      runtimeFailure("storage", "PostgreSQL ERROR (SQLSTATE 55P03)"),
+    );
+    if (typeof retryAfterSeconds !== "function")
+      throw new Error("Expected backoff");
+    const random = vi.spyOn(Math, "random");
+    try {
+      random.mockReturnValue(0);
+      expect([0, 1, 2, 3, 100].map(retryAfterSeconds)).toEqual([
+        5, 10, 20, 40, 40,
+      ]);
+      random.mockReturnValue(0.999999);
+      expect([0, 1, 2, 3, 100].map(retryAfterSeconds)).toEqual([
+        9, 19, 39, 59, 59,
+      ]);
+    } finally {
+      random.mockRestore();
+    }
   });
 
   test.each([

@@ -38,7 +38,10 @@ export function openappaFailure(error: unknown): ApiError {
     : failure.detail;
   const apiError = new OpenappaFailure(failure.statusCode, message);
   apiError.shouldRetry = failure.statusCode === 503;
-  if (failure.statusCode === 503) apiError.retryAfterSeconds = RETRY_AFTER;
+  if (failure.statusCode === 503) {
+    apiError.retryAfterSeconds =
+      failure.code === "root_busy" ? rootBusyRetryAfterSeconds : RETRY_AFTER;
+  }
   apiError.cause = error;
   return apiError;
 }
@@ -175,6 +178,14 @@ export class OpenappaCredentialError extends Error {
 class OpenappaFailure extends ApiError {}
 
 const RETRY_AFTER = 5;
+// Spread contenders across each window, including at the cap. The SDKs
+// honor Retry-After delays under 60 seconds before using their own backoff.
+function rootBusyRetryAfterSeconds(retryCount: number): number {
+  const minimum = RETRY_AFTER * 2 ** Math.min(retryCount, 3);
+  const upperExclusive = Math.min(minimum * 2, 60);
+  return minimum + Math.floor(Math.random() * (upperExclusive - minimum));
+}
+
 const MAX_DETAIL = 240;
 const MAX_NAME = 80;
 const MAX_CAUSE = 2000;
@@ -457,7 +468,7 @@ function classifyStorage(message: string): Failure {
       statusCode: 503,
       code: "root_busy",
       detail:
-        "Guardrails timed out waiting for another request in this session to finish. Retry the request in a few seconds.",
+        "Guardrails timed out waiting for another request in this session to finish. Wait before retrying the request.",
       sqlstate,
     };
   if (sqlstate !== undefined) {

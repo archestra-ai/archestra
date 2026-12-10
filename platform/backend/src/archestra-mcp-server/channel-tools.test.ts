@@ -581,7 +581,8 @@ describe("an agent's own Jira bot on its projects' issues", () => {
           ({ request }) => {
             const query = new URL(request.url).searchParams;
             const startAt = Number(query.get("startAt"));
-            const limit = Number(query.get("maxResults"));
+            // The provider can return fewer rows than its caller requested.
+            const limit = Math.min(1, Number(query.get("maxResults")));
             const comments = [
               {
                 id: "30001",
@@ -744,7 +745,7 @@ describe("an agent's own Jira bot on its projects' issues", () => {
 
     const since = await executeArchestraTool(
       READ,
-      { channel: "Security", thread_id: "SEC-12", after: "30001" },
+      { channel: "Security", thread_id: "SEC-12", after: "30001", limit: 1 },
       context,
     );
     expect(

@@ -593,38 +593,45 @@ export default class JiraProvider implements ChatOpsProvider {
         sentAt: null,
       });
     }
-    const remaining = params.limit - messages.length;
-    const page = await this.request(
-      `/rest/api/3/issue/${issue.id}/comment?startAt=${startAt}&maxResults=${Math.max(1, remaining)}&orderBy=created`,
-      jiraCommentPageSchema,
-    );
-    const comments = page.comments.slice(0, remaining);
     const afterId = after === undefined ? null : BigInt(after);
-    for (const comment of comments) {
-      if (
-        comment.visibility ||
-        (afterId !== null && BigInt(comment.id) <= afterId)
-      )
-        continue;
-      const own = comment.author.accountId === this.bot.accountId;
-      messages.push({
-        messageId: comment.id,
-        threadId: issue.key,
-        authorId: comment.author.accountId,
-        authorName: comment.author.displayName,
-        fromBot: own || comment.author.accountType === "app",
-        fromThisAgent: own,
-        text: jiraMessageText(comment.body),
-        replyCount: 0,
-        sentAt: new Date(comment.created).toISOString(),
-      });
-    }
-    const next = page.startAt + comments.length;
-    return {
-      messages,
-      nextCursor:
-        page.comments.length > 0 && next < page.total ? String(next) : null,
-    };
+    let offset = startAt;
+    let total = Infinity;
+    do {
+      // Jira pages by offset. Read ahead when filtering older comments, and
+      // advance the cursor only over comments consumed by this tool call.
+      const pageSize =
+        afterId === null ? Math.max(1, params.limit - messages.length) : 100;
+      const page = await this.request(
+        `/rest/api/3/issue/${issue.id}/comment?startAt=${offset}&maxResults=${pageSize}&orderBy=created`,
+        jiraCommentPageSchema,
+      );
+      total = Math.min(total, page.total);
+      if (page.comments.length === 0) return { messages, nextCursor: null };
+      if (page.startAt !== offset)
+        throw new Error("Unexpected Jira comment page offset");
+      for (const comment of page.comments) {
+        if (messages.length === params.limit) break;
+        offset++;
+        if (
+          comment.visibility ||
+          (afterId !== null && BigInt(comment.id) <= afterId)
+        )
+          continue;
+        const own = comment.author.accountId === this.bot.accountId;
+        messages.push({
+          messageId: comment.id,
+          threadId: issue.key,
+          authorId: comment.author.accountId,
+          authorName: comment.author.displayName,
+          fromBot: own || comment.author.accountType === "app",
+          fromThisAgent: own,
+          text: jiraMessageText(comment.body),
+          replyCount: 0,
+          sentAt: new Date(comment.created).toISOString(),
+        });
+      }
+    } while (offset < total && messages.length < params.limit);
+    return { messages, nextCursor: offset < total ? String(offset) : null };
   }
 
   /** The issue an agent named as its thread, checked to be in `channel`. */

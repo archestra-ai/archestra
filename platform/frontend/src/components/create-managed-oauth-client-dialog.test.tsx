@@ -222,6 +222,68 @@ describe("CreateManagedOAuthClientDialog", () => {
     },
   );
 
+  it("reports a failed target lookup without submitting and retries with the selected agent", async () => {
+    const user = userEvent.setup();
+    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
+    let rejectLookup = false;
+    server.use(
+      http.get("http://localhost:9000/api/agents/options", () =>
+        HttpResponse.json({
+          data: GATEWAYS,
+          pagination: { hasNext: false, nextCursor: null },
+        }),
+      ),
+      http.get("http://localhost:9000/api/agents/options/ids", () =>
+        rejectLookup
+          ? HttpResponse.json(
+              {
+                error: {
+                  message: "Targets are temporarily unavailable.",
+                  type: "api_internal_server_error",
+                },
+              },
+              { status: 503 },
+            )
+          : HttpResponse.json([]),
+      ),
+    );
+    const { onSubmit } = renderDialog({
+      gateways: undefined,
+      defaultAllowedGatewayIds: ["ag-1"],
+    });
+    await user.type(screen.getByLabelText("Name"), "Synthetic agent client");
+    await user.click(screen.getByRole("checkbox", { name: /MCP Gateway/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: /MCP Gateway/ }),
+      ).not.toBeChecked(),
+    );
+    await continueStep(user);
+    await continueStep(user);
+    rejectLookup = true;
+    await user.click(screen.getByRole("button", { name: "Create client" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Targets are temporarily unavailable.",
+        expect.anything(),
+      ),
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Create client" })).toBeEnabled();
+    expect(screen.getByText("Synthetic agent client")).toBeVisible();
+    rejectLookup = false;
+    await user.click(screen.getByRole("button", { name: "Create client" }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          name: "Synthetic agent client",
+          scopes: ["a2a"],
+          allowedGatewayIds: ["ag-1"],
+        }),
+      ),
+    );
+  });
+
   it("keeps multiple targets and provider-key edits reactive with stable form props", async () => {
     const user = userEvent.setup();
     const save = vi.fn();

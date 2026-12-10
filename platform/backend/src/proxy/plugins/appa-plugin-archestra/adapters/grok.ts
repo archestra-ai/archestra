@@ -406,12 +406,12 @@ export class AppaGrokAdapter implements AppaClientAdapter {
       if (!trusted || !parentNativeId || parentNativeId === childNativeId)
         continue;
       if (
-        !verifyDelegatedPrompt({
+        verifyDelegatedPrompt({
           marker,
           organizationId: trusted.session.organization_id,
           callerId: trusted.session.caller_id,
           spawnerNativeId: parentNativeId,
-        })
+        }) === undefined
       )
         continue;
       const matching = (trusted.request.childTrajectoryReceipts ?? []).filter(

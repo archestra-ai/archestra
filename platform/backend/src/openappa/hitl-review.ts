@@ -55,6 +55,7 @@ export type HitlAnswerNotRecordedReason =
   | "question_not_issued"
   | "stale_card"
   | "review_expired"
+  | "answer_unreadable"
   | "record_failed";
 
 const HITL_ANSWER_NOT_RECORDED_CAUSES = {
@@ -63,6 +64,7 @@ const HITL_ANSWER_NOT_RECORDED_CAUSES = {
   stale_card:
     "The answer came from an approval card that no longer matched the review.",
   review_expired: "The answer arrived after the review expired.",
+  answer_unreadable: "The answer could not be read.",
   record_failed:
     "The review changed or closed before the answer could be recorded.",
 } as const satisfies Record<HitlAnswerNotRecordedReason, string>;

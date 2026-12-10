@@ -3965,7 +3965,11 @@ const config = {
     ),
   },
   autoRouting: {
-    /** Budget (ms) for one session-scoring call before the router falls back. */
+    /**
+     * Budget (ms) for one session-scoring call before the router falls back.
+     * A keyless Azure decision key's Microsoft Entra ID token, fetched only
+     * when none is cached, gets a budget of its own.
+     */
     scorerTimeoutMs: parsePositiveInt(
       process.env.ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS,
       2000,

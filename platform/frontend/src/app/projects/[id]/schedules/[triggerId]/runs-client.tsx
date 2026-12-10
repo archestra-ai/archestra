@@ -21,7 +21,10 @@ export function ProjectScheduleRunsClient() {
   const { data: project } = useProject(projectId);
   const { data: trigger, isLoading: triggerLoading } =
     useScheduleTrigger(triggerId);
-  const runNowMutation = useStartScheduleRun(triggerId);
+  const runNowMutation = useStartScheduleRun(triggerId, {
+    projectId,
+    agent: trigger?.agent,
+  });
 
   const projectName = project?.name ?? "Project";
   const triggerName = trigger?.name ?? "Schedule";

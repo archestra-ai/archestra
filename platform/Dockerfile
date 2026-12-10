@@ -9,7 +9,7 @@ ARG DOCKER_CLI_COMMIT=5927d80c76b3ce5cf782be818922966e8a0d87a3
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.26.11-alpine3.23-dev@sha256:3f94a85e33d5f7a257d0ba103f9f056b3f38228924dbe14c7144158d1e4fd7cc AS go-builder-base
+FROM dhi.io/golang:1.26.11-alpine3.23-dev@sha256:ce43ded8c6a608c5b995f5ee2fd9bbccac114ddd0bd471ab29e64cfe01841910 AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \

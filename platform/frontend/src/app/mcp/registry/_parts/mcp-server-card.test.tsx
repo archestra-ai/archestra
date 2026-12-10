@@ -931,7 +931,7 @@ describe("McpServerCard uninstall permission", () => {
 
     // The server applies the order; it answers in the order it was asked for.
     registryPageMock.mockReturnValue(
-      pageOf([flagged, personal, alpha, zeta], [[flagged.id], []]),
+      pageOf([flagged, personal, alpha, zeta], [[flagged.id]]),
     );
     renderCard(<InternalMCPCatalog />);
 
@@ -986,7 +986,7 @@ describe("McpServerCard uninstall permission", () => {
         mutedReason: null,
       },
     ]);
-    registryPageMock.mockReturnValue(pageOf([flagged], [[], []]));
+    registryPageMock.mockReturnValue(pageOf([flagged], [[]]));
     const noLiveTiers = () =>
       expect(registryPageMock).toHaveBeenLastCalledWith(
         expect.not.objectContaining({ rankTiers: expect.anything() }),
@@ -1035,13 +1035,13 @@ describe("McpServerCard uninstall permission", () => {
       },
     ]);
     // The server's copy of the runtime state had nothing flagged yet.
-    registryPageMock.mockReturnValue(pageOf([flagged], [[], []]));
+    registryPageMock.mockReturnValue(pageOf([flagged], [[]]));
     renderCard(<InternalMCPCatalog />);
 
     expect(registryPageMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
         sortBy: "attention",
-        rankTiers: [[flagged.id], []],
+        rankTiers: [[flagged.id]],
       }),
       expect.anything(),
     );

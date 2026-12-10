@@ -236,7 +236,7 @@ function ScheduleRow({
 }) {
   const disableSchedule = useDisableScheduleTrigger();
   const deleteSchedule = useDeleteScheduleTrigger();
-  const runNow = useStartScheduleRun(schedule.id);
+  const runNow = useStartScheduleRun(schedule.id, schedule);
   const router = useRouter();
   const { resolve, isResolving } = useResolveRunChat();
   const [deleteOpen, setDeleteOpen] = useState(false);

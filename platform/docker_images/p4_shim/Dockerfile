@@ -10,10 +10,10 @@
 # The official `p4` binary needs glibc, so this image uses Debian 13.
 # The published image needs only Node, glibc and tini. Keep apt and the shell
 # in a throwaway stage, then copy the process reaper into the runtime image.
-FROM dhi.io/debian-base:trixie-debian13-dev@sha256:c0157ccf600227f3f7dd2e58136f4b924f32292773284d13496913ca43fd3258 AS tini-build
+FROM dhi.io/debian-base:trixie-debian13-dev@sha256:88e81eebaedfebdb241100cbbdf393aa5841fed895fdbd386720d733d6c66d23 AS tini-build
 RUN apt-get update && apt-get install -y --no-install-recommends tini
 
-FROM dhi.io/node:24.22.3-debian13@sha256:873f89d5345578fe721ce9329924aea5e76028930eb18fa9cd59d036468fc693 AS runtime
+FROM dhi.io/node:24.23.0-debian13@sha256:39abd6f77768d1ff7de438c9eaee1304be3e359ce9f5a8598e4f43023e5546e5 AS runtime
 
 # The runtime has no apt, and its OpenSSL libraries trail DHI's mirror. Unpack
 # the mirror's libssl3t64 and openssl-provider-legacy here and replace their

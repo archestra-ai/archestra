@@ -4,6 +4,7 @@ import { formatDistance } from "date-fns/formatDistance";
 import {
   Activity,
   Bot,
+  CalendarClock,
   Copy,
   History,
   Info,
@@ -30,6 +31,7 @@ import {
   AgentRunLogs,
   type AgentRunLogsHandle,
 } from "@/components/agent-run-logs";
+import { AgentRunSchedulePanel } from "@/components/agent-run-schedule-panel";
 import { AgentRunState } from "@/components/agent-run-state";
 import { AgentRunTerminal } from "@/components/agent-run-terminal";
 import { ShareAgentRunDialog } from "@/components/chat/share-agent-run-dialog";
@@ -66,6 +68,7 @@ import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
 import { useRouter } from "@/lib/navigation";
 import { useProject } from "@/lib/projects/projects.query";
+import { useScheduleTrigger } from "@/lib/schedule-trigger.query";
 
 export function AgentRunChatSession({
   taskId,
@@ -121,8 +124,14 @@ export function AgentRunChatSession({
   );
   const [commandCopied, setCommandCopied] = useState(false);
   const [portCommandCopied, setPortCommandCopied] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(true);
   const run = query.data;
   const now = useRuntimeClock(true);
+  // The full page shows the schedule a session started from, when the viewer
+  // may read it; the embedded view keeps its own details drawer.
+  const scheduledRun = embedded ? null : (run?.scheduledRun ?? null);
+  const schedule = useScheduleTrigger(scheduledRun?.triggerId ?? null);
+  const showSchedule = !!scheduledRun && !!schedule.data;
 
   // The trace link opens the run's LLM session (`llmSessionId`). It is shown
   // to the owner only, and `log:read` lets them open it. `sessionId` stays
@@ -247,6 +256,18 @@ export function AgentRunChatSession({
     >
       {embedded && (
         <div className="mr-2 min-w-0 flex-1 @3xl:hidden">{headerLeading}</div>
+      )}
+      {showSchedule && (
+        <Button
+          variant={scheduleOpen ? "secondary" : "ghost"}
+          size="sm"
+          className="hidden @3xl:inline-flex"
+          aria-expanded={scheduleOpen}
+          onClick={() => setScheduleOpen(!scheduleOpen)}
+        >
+          <CalendarClock />
+          <span>Runs</span>
+        </Button>
       )}
       {actions
         .filter((action) => action.primary || action.prominent)
@@ -546,6 +567,9 @@ export function AgentRunChatSession({
             </>
           ) : null}
         </section>
+        {showSchedule && scheduleOpen && scheduledRun && (
+          <AgentRunSchedulePanel scheduledRun={scheduledRun} />
+        )}
         {run && embedded && detailsOpen && (
           <aside
             aria-label="Run details"

@@ -472,7 +472,7 @@ function delegatedParent(params: {
       ...(marker.runtimeSessionId
         ? { runtimeSessionId: marker.runtimeSessionId }
         : {}),
-      ...verified,
+      ...(verified.promptDigest ? { promptDigest: verified.promptDigest } : {}),
     };
   }
   return undefined;

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { expect, test } from "vitest";
 import { AppaGrokAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/grok";
-import {
-  collectAndStripChildReturns,
-  mintChildReturnMarker,
-} from "./child-return";
+import { collectAndStripChildReturns, childReturnMarker } from "./child-return";
 import { grokChildOutputs } from "./grok-child-return";
 
 const child = "00000000-0000-4000-8000-000000000001";
@@ -102,15 +99,7 @@ test("launch descriptions cannot smuggle output into parent inference", () => {
 
 test("display markers are removed but never substituted for durable return admission", () => {
   const value = "Exact admitted value";
-  const marker = mintChildReturnMarker({
-    organizationId: "synthetic",
-    callerId: "synthetic",
-    parentId: "root",
-    childId: `root:${child}`,
-    childNativeId: child,
-    spawnCallId: "spawn",
-    value,
-  });
+  const marker = childReturnMarker();
   const input = body(`${value}\n\n${marker}${footer()}`);
   const result = collectAndStripChildReturns(input, {
     grokSubagentReturns: true,

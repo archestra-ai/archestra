@@ -101270,6 +101270,27 @@
                         "resourceName"
                       ],
                       "additionalProperties": false
+                    },
+                    "scheduledRun": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "triggerId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "triggerId"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -376927,6 +376948,12 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "adminAccessOnly": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
                           }
                         },
                         "required": [
@@ -556939,6 +556966,27 @@
                           "resourceName"
                         ],
                         "additionalProperties": false
+                      },
+                      "scheduledRun": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "triggerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "triggerId"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -562620,12 +562668,16 @@
                               "agentType": {
                                 "nullable": true,
                                 "type": "string"
+                              },
+                              "usesRuntime": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
                               "id",
                               "name",
-                              "agentType"
+                              "agentType",
+                              "usesRuntime"
                             ],
                             "additionalProperties": false
                           }
@@ -563083,12 +563135,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -563463,12 +563519,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -563882,12 +563942,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -564540,12 +564604,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -564920,12 +564988,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }

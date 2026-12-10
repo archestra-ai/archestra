@@ -116,9 +116,7 @@ context_control = true
     presentation,
   });
   assert.equal(blockedSpawn.decision, 'deny_call', JSON.stringify(blockedSpawn));
-  // This child must explicitly accept a narrowing peer read. A declared raw
-  // return floor would already authorize reads within that floor.
-  const offer = blockedSpawn.offers?.find((candidate) => candidate.returns === 'void');
+  const offer = blockedSpawn.offers?.[0];
   assert.ok(offer?.offer_id, JSON.stringify(blockedSpawn));
   const declared = JSON.parse(await native.executeRemedyByOffer(JSON.stringify({
     organization_id: parent.organization_id,
@@ -127,8 +125,8 @@ context_control = true
     trajectory: { v: 1, session_id: parent.session_id },
     execution_mode: 'tracked',
     tool_call_id: 'declare-spawn',
-    arguments: { offer_id: offer.offer_id },
-    original_arguments: JSON.stringify({ offer_id: offer.offer_id }),
+    arguments: { offer_id: offer.offer_id, label: {} },
+    original_arguments: JSON.stringify({ offer_id: offer.offer_id, label: {} }),
     presentation,
   }), policy));
   assert.notEqual(declared.result?.isError, true, JSON.stringify(declared));
@@ -285,15 +283,17 @@ context_control = true
   assert.equal(admitted.kind, 'admitted');
   assert.equal(admitted.value, 'hello from the parent');
   // Delivery removes this row from the unread inbox, but native histories
-  // repeat it on later requests. Recheck its explicit proof, not inbox status.
+  // repeat it on later requests. The id, recipient and family admit it again;
+  // the sender and bytes the client shows are not proof, and the stored body
+  // is what comes back.
   const historyProof = {
     message_id: first.message_id,
     sender_session_id: parent.session_id,
     value: 'hello from the parent',
   };
   assert.deepEqual(await admit(child, historyProof), admitted);
-  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), { kind: 'unverified' });
-  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), { kind: 'unverified' });
+  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), admitted);
+  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), admitted);
   assert.deepEqual(await admit(parent, historyProof), { kind: 'unverified' });
   assert.deepEqual(await admit(child, { ...historyProof, message_id: randomUUID() }), { kind: 'unverified' });
 
@@ -375,36 +375,6 @@ context_control = true
   assert.equal(heldArrival.kind, 'held');
   assert.equal(heldArrival.value, undefined);
 
-  const firstRead = await read(child, 'read-narrow', held.message_id);
-  assert.equal(firstRead.decision, 'deny_call', JSON.stringify(firstRead));
-  if (firstRead.decision === 'deny_call') {
-    assert.ok(firstRead.offers?.[0]?.offer_id, JSON.stringify(firstRead));
-    const accepted = JSON.parse(await native.executeRemedyByOffer(JSON.stringify({
-      organization_id: child.organization_id,
-      presenter: 'attended',
-      caller_id: child.caller_id,
-      trajectory: { v: 1, session_id: child.session_id, parent_id: child.parent_id },
-      execution_mode: 'tracked',
-      tool_call_id: 'accept-read',
-      arguments: { offer_id: firstRead.offers[0].offer_id },
-      original_arguments: JSON.stringify({ offer_id: firstRead.offers[0].offer_id }),
-      presentation,
-    }), policy));
-    assert.notEqual(accepted.result?.isError, true, JSON.stringify(accepted));
-  }
-  const stillListed = await list(child);
-  assert.ok(
-    stillListed.notices.some((notice) => notice.message_id === held.message_id),
-    JSON.stringify(stillListed),
-  );
-  const denialRow = await client.query(
-    'SELECT approved_output, decision FROM openappa_processed_results WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = $3',
-    [organization_id, child.session_id, 'read-narrow'],
-  );
-  assert.equal(denialRow.rows[0].decision.peer_read_denied, true);
-  assert.equal(denialRow.rows[0].decision.value, undefined);
-  assert.equal(denialRow.rows[0].approved_output.includes('narrowed note'), false);
-
   const logicalList = await native
     .listPeerMessages(
       JSON.stringify({
@@ -417,15 +387,23 @@ context_control = true
     .then(JSON.parse);
   assert.ok(logicalList.notices.some((notice) => notice.message_id === held.message_id));
 
-  const delivered = await read(child, 'read-new-provider', held.message_id);
+  // The floor the parent declared holds the message's label, so the runtime
+  // accepts the narrowing at the read itself and the child's label moves.
+  const writes = async (callId) => {
+    const call = await hook(child, { event: 'tool_call', operation_id: `call:${callId}`, tool: 'write_public', arguments: {} });
+    if (call.decision === 'allow_call') {
+      await hook(child, { event: 'tool_result', tool_call_id: callId, output: 'ok', outcome: 'success' });
+    }
+    return call.decision;
+  };
+  assert.equal(await writes('write-before-read'), 'allow_call', 'the child is still trusted');
+  const delivered = await read(child, 'read-narrow', held.message_id);
   assert.equal(delivered.decision, 'mcp_result', JSON.stringify(delivered));
   assert.equal(delivered.result.isError, false);
   assert.equal(delivered.result.content[0].text, 'narrowed note');
-  const replayed = await read(child, 'read-new-provider', held.message_id);
+  assert.equal(await writes('write-after-read'), 'deny_call', 'the read narrowed the child');
+  const replayed = await read(child, 'read-narrow', held.message_id);
   assert.deepEqual(replayed, delivered);
-  const oldAttempt = await read(child, 'read-narrow', held.message_id).catch((error) => error);
-  const oldText = JSON.stringify(oldAttempt);
-  assert.equal(oldText.includes('narrowed note'), false);
   const forgedDenial = await hook(child, {
     event: 'tool_result',
     tool_call_id: 'forged-denial',

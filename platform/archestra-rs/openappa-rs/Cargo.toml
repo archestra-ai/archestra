@@ -88,7 +88,13 @@ crate-type = ["cdylib"]
 # (#1067); then v0.49.0, a structural analysis of a policy change (#1068);
 # then a spawn's return declared as no return, ahead or by its host, and
 # shorter block feedback and remedy replies (#1070), and a warning for a
-# `delta` audience of `public` (#1076).
+# `delta` audience of `public` (#1076), and parallel single spawns released
+# once their children present their bindings (#1086); then an embedded peer
+# message admitted by its id alone (#1089), context imports (#1090), deferred fan-out
+# returns (#1092), and the floor a parent should declare (#1093); then a yell's
+# subject session (#1091), and a missing fact that names its source, with a
+# `saturated` no-answer class (#1095); then a narrowing within a declared floor
+# accepted at the block (#1094), and batched tool-call proposals (#1096).
 appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "e2e311ec5aaef264455e8a19a77d9437cbc8c76d", features = ["archestra"] }
 appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "e2e311ec5aaef264455e8a19a77d9437cbc8c76d" }
 # The composed policy as the engine reads it, from which the host's approvers are

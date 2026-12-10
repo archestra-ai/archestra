@@ -22,6 +22,7 @@ import type {
   SlackAppMigrationResult,
   SlackDbConfig,
 } from "@/types";
+import { grantAgentChannelTools } from "./agent-channel-tools";
 import { errorMessage } from "./utils";
 
 /**
@@ -112,7 +113,7 @@ class SlackAppFactory {
         slackHandleFor(await OrganizationModel.getAppName(), agent?.name ?? "");
 
     // Saved disabled until installed: there is no bot token yet.
-    await ChatOpsConfigModel.saveSlackAgentBot({
+    const isNewBot = await ChatOpsConfigModel.saveSlackAgentBot({
       agentId: params.agentId,
       enabled: false,
       botToken: "",
@@ -127,6 +128,7 @@ class SlackAppFactory {
       handleFollowsAgent,
       ...(agent && { syncedAgentName: agent.name }),
     });
+    if (isNewBot) await grantAgentChannelTools(params.agentId);
     logger.info(
       { agentId: params.agentId, appId },
       "[SlackAppFactory] Created a Slack app for an agent bot",

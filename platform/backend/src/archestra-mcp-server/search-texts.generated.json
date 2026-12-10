@@ -615,6 +615,10 @@
     "definitionHash": "340bcabeeae5ddecc50d1207d3f4fdda3b43e3fd5c3cc4fea43832385c38f664",
     "searchText": "post progress update message to Slack thread for agent runtime run task, status update, notify user input or approval needed, change of plan, long wait notification, send interim message, report progress"
   },
+  "post_channel_message": {
+    "definitionHash": "1eb72c5c2fbb0d1e65d3d2cc62089d7106c45c84df559202af7d584243a93042",
+    "searchText": "send message to Slack channel, Jira issue comment or Telegram group as agent bot, post report or announcement, reply in thread, scheduled run notification, alert team, publish daily summary, update incident ticket, message permalink"
+  },
   "preview_app_tool": {
     "definitionHash": "9e8fda006407114aec15e581ec70956d831ead9f397e32455df53d44426c49fc",
     "searchText": "preview run app assigned MCP tool server-side, test tool call with arguments, inspect real output response shape schema before writing app code, debug app authoring, check auth required, sample tool result"
@@ -646,6 +650,10 @@
   "read_app": {
     "definitionHash": "5518b5d319213f90edc7dac98a68c4ca548257e15edce84e007319e9e0a9a06e",
     "searchText": "read app HTML source code, get saved app content, view stored page markup before editing, fetch specific or older version, version history, byte size, name, scope, paginate large document by character offset and limit window"
+  },
+  "read_channel_messages": {
+    "definitionHash": "339cedec048559a7942817facd5e8f6d621b3d0f1e1b052a65c8ad5892ae229b",
+    "searchText": "read Slack channel messages or Jira issue comments as agent bot, check channel history since last report, read replies in thread, see what team said, find earlier report, catch up on alerts channel, scheduled run reads feedback, ticket discussion"
   },
   "read_file": {
     "definitionHash": "1535e309dbe3ed33ac75f5b6c9af310511be91c5c2d71f0e631675f944d73383",

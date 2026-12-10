@@ -224,6 +224,40 @@ export class ChatOpsManager {
     return provider.isConfigured() ? provider : null;
   }
 
+  /**
+   * The providers an agent reads and posts through unprompted, each built
+   * outbound-only from the saved configuration: its own Slack bot, its own
+   * Jira bot, and the Telegram bot in groups assigned to it.
+   *
+   * MS Teams is left out on purpose for now: a new channel post needs the
+   * team's regional service URL, which only an incoming message carries.
+   */
+  async getAgentChannelProviders(agentId: string): Promise<ChatOpsProvider[]> {
+    const hidden = await getHiddenMessagingChannels();
+    const providers: ChatOpsProvider[] = [];
+    const slack = await this.getSlackRuntimeNoticeProvider(agentId);
+    if (slack) providers.push(slack);
+    const jiraConfig = hidden.has("jira")
+      ? null
+      : await ChatOpsConfigModel.getJiraConfig();
+    const jiraBot = jiraConfig?.enabled
+      ? jiraConfig.bots.find((bot) => bot.enabled && bot.agentId === agentId)
+      : undefined;
+    if (jiraConfig && jiraBot) {
+      const jira = new JiraProvider(jiraConfig, jiraBot);
+      if (jira.isConfigured()) providers.push(jira);
+    }
+    const telegramConfig =
+      config.chatops.telegramEnabled && !hidden.has("telegram")
+        ? await ChatOpsConfigModel.getTelegramConfig()
+        : null;
+    if (telegramConfig) {
+      const telegram = new TelegramProvider(telegramConfig);
+      if (telegram.isConfigured()) providers.push(telegram);
+    }
+    return providers;
+  }
+
   getTelegramProvider(): TelegramProvider | null {
     return this.telegramProvider;
   }

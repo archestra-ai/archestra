@@ -207,9 +207,13 @@ class ChatOpsConfigModel {
     };
   }
 
-  /** Add or replace the bot pinned to `bot.agentId`. */
-  async saveSlackAgentBot(bot: SlackAgentBotConfig): Promise<void> {
+  /**
+   * Add or replace the bot pinned to `bot.agentId`. Returns true when the
+   * agent had no bot before, so callers can set up what a new bot brings.
+   */
+  async saveSlackAgentBot(bot: SlackAgentBotConfig): Promise<boolean> {
     const bots = await this.getSlackAgentBots();
+    const isNew = !bots.some((existing) => existing.agentId === bot.agentId);
     await this.saveSlackAgentBots([
       ...bots.filter((existing) => existing.agentId !== bot.agentId),
       bot,
@@ -218,6 +222,7 @@ class ChatOpsConfigModel {
       { agentId: bot.agentId },
       "ChatOpsConfigModel: saved Slack agent bot",
     );
+    return isNew;
   }
 
   /**

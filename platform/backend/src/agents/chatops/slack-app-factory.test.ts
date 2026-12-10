@@ -1,7 +1,12 @@
-import { SLACK_REQUIRED_BOT_SCOPES, TimeInMs } from "@archestra/shared";
+import {
+  SLACK_REQUIRED_BOT_SCOPES,
+  TimeInMs,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+  TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
+} from "@archestra/shared";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import config from "@/config";
-import { ChatOpsConfigModel } from "@/models";
+import { ChatOpsConfigModel, ToolModel } from "@/models";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { slackAppFactory } from "./slack-app-factory";
@@ -185,6 +190,9 @@ describe("SlackAppFactory", () => {
 
   test("creates the app from a manifest and saves it, not yet installed", async () => {
     await saveToken();
+    const grant = vi
+      .spyOn(ToolModel, "assignArchestraToolsByShortName")
+      .mockResolvedValue();
 
     const result = await slackAppFactory.createAgentApp({
       agentId: AGENT_ID,
@@ -212,6 +220,11 @@ describe("SlackAppFactory", () => {
         // Slack makes this person the app's collaborator.
         configTokenUserId: USER_ID,
       }),
+    ]);
+    // A new bot brings the tools to read and post as it.
+    expect(grant).toHaveBeenCalledWith(AGENT_ID, [
+      TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+      TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
     ]);
     // Without an HTTPS URL Slack cannot redirect back, so the admin installs
     // from the app's own page.

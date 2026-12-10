@@ -331,6 +331,45 @@ export interface ChatThreadMessage {
 /**
  * Parameters for fetching thread history
  */
+/**
+ * A channel an agent may use unprompted, through one provider: a channel its
+ * own bot was added to, or one assigned to it.
+ */
+export interface AgentChannel {
+  channelId: string;
+  workspaceId: string | null;
+  /** The name people use for it, such as #alerts. */
+  name: string | null;
+}
+
+/** A message an agent posted unprompted. */
+export interface AgentChannelPost {
+  messageId: string;
+  /** The thread the message is in, to pass as threadId to reply under it. */
+  threadId: string | null;
+  permalink: string | null;
+}
+
+/** A message as an agent reads it from one of its channels. */
+export interface AgentChannelMessage {
+  messageId: string;
+  threadId: string | null;
+  authorId: string | null;
+  authorName: string | null;
+  fromBot: boolean;
+  /** Posted by the bot this agent speaks through. */
+  fromThisAgent: boolean;
+  text: string;
+  replyCount: number;
+  sentAt: string | null;
+}
+
+/**
+ * A provider's plain-language reason for not doing what an agent asked in
+ * one of its channels. The tools return the message as is.
+ */
+export class AgentChannelRefusal extends Error {}
+
 export interface ThreadHistoryParams {
   /** The channel ID */
   channelId: string;
@@ -614,6 +653,37 @@ export interface ChatOpsProvider {
    * @returns Array of previous messages, oldest first
    */
   getThreadHistory(params: ThreadHistoryParams): Promise<ChatThreadMessage[]>;
+
+  /**
+   * Agent channels: what an agent reads and posts unprompted through this
+   * provider, such as a scheduled run reporting to its channel. A provider
+   * without these methods is not offered to agents; one without
+   * `readAgentChannelMessages` cannot be read. A method may throw
+   * AgentChannelRefusal with the reason.
+   *
+   * The channels this agent may use through this provider. Never direct
+   * messages.
+   */
+  listAgentChannels?(agentId: string): Promise<AgentChannel[]>;
+
+  /** Post a new message, or with `threadId` a reply in that thread. */
+  postAgentChannelMessage?(params: {
+    channel: AgentChannel;
+    text: string;
+    threadId?: string;
+  }): Promise<AgentChannelPost>;
+
+  /**
+   * The newest messages in a channel, or with `threadId` one thread's
+   * messages, oldest first. `after` is a messageId from an earlier read.
+   */
+  readAgentChannelMessages?(params: {
+    channel: AgentChannel;
+    threadId?: string;
+    after?: string;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ messages: AgentChannelMessage[]; nextCursor: string | null }>;
 
   /**
    * Get a permalink to a specific message in the provider's web UI.

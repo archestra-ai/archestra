@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
@@ -10,17 +10,21 @@ import {
   executeJiraChatOpsOutbound,
   JiraOutboundRejectedError,
 } from "@/services/jira-chatops-outbound";
-import type {
-  AddApprovalRequestFormOptions,
-  ChatOpsProvider,
-  ChatReplyOptions,
-  ChatThreadMessage,
-  ChatThreadMessageFile,
-  DiscoveredChannel,
-  IncomingChatMessage,
-  ThreadFileOutcome,
-  ThreadHistoryParams,
-  UpdateApprovalRequestOptions,
+import {
+  type AddApprovalRequestFormOptions,
+  type AgentChannel,
+  type AgentChannelMessage,
+  type AgentChannelPost,
+  AgentChannelRefusal,
+  type ChatOpsProvider,
+  type ChatReplyOptions,
+  type ChatThreadMessage,
+  type ChatThreadMessageFile,
+  type DiscoveredChannel,
+  type IncomingChatMessage,
+  type ThreadFileOutcome,
+  type ThreadHistoryParams,
+  type UpdateApprovalRequestOptions,
 } from "@/types/chatops";
 import {
   type JiraBotConfig,
@@ -504,6 +508,133 @@ export default class JiraProvider implements ChatOpsProvider {
         reason: "download_failed",
       },
     }));
+  }
+
+  /**
+   * Agent channels (ChatOpsProvider): this bot's projects. In Jira an agent
+   * posts and reads on an issue, so every post and read needs one as its
+   * thread; creating an issue is a different action and not offered here.
+   */
+  async listAgentChannels(): Promise<AgentChannel[]> {
+    const prefix = `${this.bot.id}:`;
+    return (
+      await ChatOpsChannelBindingModel.findByOrganization(
+        this.jiraConfig.organizationId,
+      )
+    )
+      .filter(
+        (binding) =>
+          binding.provider === "jira" &&
+          binding.workspaceId === this.jiraConfig.id &&
+          binding.agentId === this.bot.agentId &&
+          binding.channelId.startsWith(prefix),
+      )
+      .map((binding) => ({
+        channelId: binding.channelId,
+        workspaceId: binding.workspaceId,
+        name: binding.channelName,
+      }));
+  }
+
+  /** Comment on an issue in one of this bot's projects, as this bot. */
+  async postAgentChannelMessage(params: {
+    channel: AgentChannel;
+    text: string;
+    threadId?: string;
+  }): Promise<AgentChannelPost> {
+    const issue = await this.agentChannelIssue(params.channel, params.threadId);
+    const commentId = await this.postComment(
+      issue.id,
+      params.text,
+      `agent-post:${randomUUID()}`,
+    );
+    return {
+      messageId: commentId,
+      threadId: issue.key,
+      permalink: `${this.siteUrl}/browse/${issue.key}?focusedCommentId=${commentId}`,
+    };
+  }
+
+  /**
+   * An issue and its comments, oldest first, as this bot sees them.
+   * Restricted comments are left out. `after` is a comment ID.
+   */
+  async readAgentChannelMessages(params: {
+    channel: AgentChannel;
+    threadId?: string;
+    after?: string;
+    limit: number;
+  }): Promise<{ messages: AgentChannelMessage[]; nextCursor: string | null }> {
+    const issue = await this.agentChannelIssue(params.channel, params.threadId);
+    if (params.after !== undefined && !/^\d+$/.test(params.after))
+      throw new AgentChannelRefusal("In Jira, after is a comment ID.");
+    const history = await this.getThreadHistory({
+      channelId: params.channel.channelId,
+      workspaceId: this.jiraConfig.id,
+      threadId: issue.id,
+      limit: params.limit,
+    });
+    const after = params.after ? BigInt(params.after) : null;
+    return {
+      messages: history
+        .filter(
+          (message) =>
+            after === null ||
+            (/^\d+$/.test(message.messageId) &&
+              BigInt(message.messageId) > after),
+        )
+        .map((message) => ({
+          messageId: message.messageId,
+          threadId: issue.key,
+          authorId: message.senderId,
+          authorName: message.senderName,
+          fromBot: message.isFromBot,
+          fromThisAgent: message.isFromBot,
+          text: message.text,
+          replyCount: 0,
+          sentAt:
+            message.timestamp.getTime() > 0
+              ? message.timestamp.toISOString()
+              : null,
+        })),
+      nextCursor: null,
+    };
+  }
+
+  /** The issue an agent named as its thread, checked to be in `channel`. */
+  private async agentChannelIssue(channel: AgentChannel, reference?: string) {
+    if (!reference)
+      throw new AgentChannelRefusal(
+        "In Jira, pass thread_id: the key (PROJ-123) or ID of an issue in that project.",
+      );
+    if (!/^(\d+|[A-Za-z][A-Za-z0-9_]*-\d+)$/.test(reference))
+      throw new AgentChannelRefusal(
+        `${reference} is not a Jira issue key such as PROJ-123.`,
+      );
+    let issue: z.infer<typeof jiraIssueSchema>;
+    try {
+      issue = await this.request(
+        `/rest/api/3/issue/${encodeURIComponent(reference.toUpperCase())}?fields=summary,description,project,labels,security`,
+        jiraIssueSchema,
+      );
+    } catch (error) {
+      if (error instanceof JiraApiRequestError && error.status === 404)
+        throw new AgentChannelRefusal(
+          `The agent's Jira bot cannot see an issue ${reference}.`,
+        );
+      throw error;
+    }
+    if (
+      jiraChannelId(this.bot.id, issue.fields.project.id) !== channel.channelId
+    )
+      throw new AgentChannelRefusal(
+        `${issue.key} is in another project, not ${channel.name ?? channel.channelId}.`,
+      );
+    if (issue.fields.security)
+      throw new AgentChannelRefusal(
+        `${issue.key} is restricted, and the agent's Jira bot does not use restricted issues.`,
+      );
+    return issue;
   }
 
   async discoverChannels(): Promise<DiscoveredChannel[]> {

@@ -14,6 +14,7 @@ import { ErrorCode, WebClient } from "@slack/web-api";
 import type { FastifyReply } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { grantAgentChannelTools } from "@/agents/chatops/agent-channel-tools";
 import {
   autoProvisionUser,
   buildWelcomeMessage,
@@ -2507,7 +2508,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
-      await ChatOpsConfigModel.saveSlackAgentBot({
+      const isNewBot = await ChatOpsConfigModel.saveSlackAgentBot({
         ...main,
         agentId,
         connectionMode,
@@ -2515,6 +2516,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         managed: canUpdateSlack,
         ...(canUpdateSlack && { configTokenUserId: request.user.id }),
       });
+      if (isNewBot) await grantAgentChannelTools(agentId);
       await ChatOpsConfigModel.saveSlackConfig({
         enabled: false,
         botToken: "",
@@ -2607,7 +2609,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
 
-      await ChatOpsConfigModel.saveSlackAgentBot(merged);
+      if (await ChatOpsConfigModel.saveSlackAgentBot(merged)) {
+        await grantAgentChannelTools(merged.agentId);
+      }
       await chatOpsManager.reinitialize();
       assertSlackStarted(merged, agentId);
       return reply.send({ success: true });

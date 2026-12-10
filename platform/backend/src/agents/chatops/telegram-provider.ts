@@ -3,22 +3,25 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
 import { ChatOpsChannelBindingModel, OrganizationModel } from "@/models";
-import type {
-  AddApprovalRequestFormOptions,
-  ChatOpsApprovalDecision,
-  ChatOpsEventHandler,
-  ChatOpsProvider,
-  ChatOpsProviderType,
-  ChatReplyOptions,
-  ChatThreadMessage,
-  ChatThreadMessageFile,
-  DiscoveredChannel,
-  IncomingChatMessage,
-  SkippedAttachment,
-  TelegramDbConfig,
-  ThreadFileOutcome,
-  ThreadHistoryParams,
-  UpdateApprovalRequestOptions,
+import {
+  type AddApprovalRequestFormOptions,
+  type AgentChannel,
+  type AgentChannelPost,
+  AgentChannelRefusal,
+  type ChatOpsApprovalDecision,
+  type ChatOpsEventHandler,
+  type ChatOpsProvider,
+  type ChatOpsProviderType,
+  type ChatReplyOptions,
+  type ChatThreadMessage,
+  type ChatThreadMessageFile,
+  type DiscoveredChannel,
+  type IncomingChatMessage,
+  type SkippedAttachment,
+  type TelegramDbConfig,
+  type ThreadFileOutcome,
+  type ThreadHistoryParams,
+  type UpdateApprovalRequestOptions,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { trackBackgroundWork } from "@/utils/background-work";
@@ -386,6 +389,53 @@ class TelegramProvider implements ChatOpsProvider {
   }
 
   /** Bots cannot read chat history in Telegram; context rides the message itself. */
+  /**
+   * Agent channels (ChatOpsProvider): the groups assigned to this agent.
+   * Telegram has one bot per deployment, so an agent posts as that bot.
+   * There is no reading: Telegram bots cannot fetch message history, and a
+   * bot's own updates hold only what arrived while it listened.
+   */
+  async listAgentChannels(agentId: string): Promise<AgentChannel[]> {
+    return (await ChatOpsChannelBindingModel.findByAgentId(agentId))
+      .filter(
+        (binding) => binding.provider === this.providerId && !binding.isDm,
+      )
+      .map((binding) => ({
+        channelId: binding.channelId,
+        workspaceId: binding.workspaceId,
+        name: binding.channelName,
+      }));
+  }
+
+  /** Post in a group, or with `threadId` reply to that message. */
+  async postAgentChannelMessage(params: {
+    channel: AgentChannel;
+    text: string;
+    threadId?: string;
+  }): Promise<AgentChannelPost> {
+    if (params.threadId !== undefined && !/^\d+$/.test(params.threadId))
+      throw new AgentChannelRefusal(
+        "In Telegram, thread_id is the ID of the message to reply to.",
+      );
+    let messageId: string;
+    try {
+      messageId = await this.sendMessage({
+        chatId: params.channel.channelId,
+        text: params.text,
+        ...(params.threadId && { replyToMessageId: Number(params.threadId) }),
+      });
+    } catch (error) {
+      throw new AgentChannelRefusal(
+        `Telegram refused the message: ${errorMessage(error)}`,
+      );
+    }
+    return {
+      messageId,
+      threadId: params.threadId ?? messageId,
+      permalink: null,
+    };
+  }
+
   async getThreadHistory(
     _params: ThreadHistoryParams,
   ): Promise<ChatThreadMessage[]> {

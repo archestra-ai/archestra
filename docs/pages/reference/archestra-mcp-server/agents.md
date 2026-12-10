@@ -22,8 +22,12 @@ order: 4
 | [`steer_agent_run`](#steer_agent_run) | Send one message to a run: a course correction to a live run without stopping the work, or, when the run has finished and its workspace is retained, a follow-up that continues the SAME run and save... | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`cancel_agent_run`](#cancel_agent_run) | Stop an active run. | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`post_agent_run_message`](#post_agent_run_message) | Post a brief update to the Slack or MS Teams thread an active Agent Runtime run reports to. | [`agent:read`](/docs/reference/permissions#agent:read) |
+| [`post_channel_message`](#post_channel_message) | Post a message in one of this agent's messaging channels without waiting for someone to mention it: for example, a scheduled run reporting to its channel. | [`agent:read`](/docs/reference/permissions#agent:read) † |
+| [`read_channel_messages`](#read_channel_messages) | Read recent messages in one of this agent's messaging channels, newest first, or with thread_id one thread's messages, oldest first: for example, a scheduled run checking what was said since its la... | [`agent:read`](/docs/reference/permissions#agent:read) † |
 | [`post_agent_run_file`](#post_agent_run_file) | Upload a file into the messaging-channel thread a run reports to — a demo recording, for example — so it renders natively there (Slack plays video uploads inline). | [`agent:read`](/docs/reference/permissions#agent:read) |
 | [`transfer_credential`](#transfer_credential) | Give a Remote Agent a credential, so a handed-over task can use the CLI authentication the local session was using. | [`credential:create`](/docs/reference/permissions#credential:create) |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### delete_workspace
 
@@ -265,6 +269,38 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 |-----------|------|----------|-------------|
 | `task_id` | `string` | Yes |  |
 | `message` | `string` | Yes |  |
+
+
+### post_channel_message
+
+Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
+
+Additional access requirement: The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot (as a comment on an issue), or a Telegram group assigned to the agent; direct messages are never accepted. MS Teams is not supported yet.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `channel` | `string` | Yes | The ID (C0123ABCD) or name (#alerts) of one of this agent's channels. Prefix the platform (slack:, jira:, telegram:) when two share a name. |
+| `text` | `string` | Yes | The message, in Markdown. |
+| `thread_id` | `string` | No | Reply in this thread instead of posting a new message. Required for Jira. |
+
+
+### read_channel_messages
+
+Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
+
+Additional access requirement: The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot. Telegram groups cannot be read, and direct messages are never accepted. MS Teams is not supported yet.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `channel` | `string` | Yes | The ID (C0123ABCD) or name (#alerts) of one of this agent's channels. Prefix the platform (slack:, jira:, telegram:) when two share a name. |
+| `thread_id` | `string` | No | Read this thread instead of the channel. Required for Jira: an issue key. |
+| `after` | `string` | No | Only messages after this message_id, such as this agent's last report. |
+| `limit` | `integer` | No | How many messages to return, at most 100. |
+| `cursor` | `string` | No | next_cursor from an earlier read, to read further. |
 
 
 ### post_agent_run_file

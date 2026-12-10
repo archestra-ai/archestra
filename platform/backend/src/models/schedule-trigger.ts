@@ -202,9 +202,10 @@ class ScheduleTriggerModel {
         // timestamp comes from the app, not the database's now(): recordDueRun
         // claims a tick by matching lastExecutedAt exactly, and a JS Date has
         // no microseconds.
-        ...(data.enabled === true && {
-          lastExecutedAt: sql`case when ${table.enabled} then ${table.lastExecutedAt} else ${new Date()} end`,
-        }),
+        ...(data.enabled === true &&
+          data.lastExecutedAt === undefined && {
+            lastExecutedAt: sql`case when ${table.enabled} then ${table.lastExecutedAt} else ${new Date()} end`,
+          }),
         ...(data.cronExpression !== undefined && {
           cronExpression: normalizeCronExpression(data.cronExpression),
         }),

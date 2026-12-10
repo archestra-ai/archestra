@@ -616,8 +616,8 @@
     "searchText": "post progress update message to Slack thread for agent runtime run task, status update, notify user input or approval needed, change of plan, long wait notification, send interim message, report progress"
   },
   "post_channel_message": {
-    "definitionHash": "24cf6fdd061f68e2c6dd70a45867771f7e6970c8525c073c1621ec9f0f4f045d",
-    "searchText": "send message to Slack channel, Jira issue comment or Telegram group as agent bot, post report or announcement from scheduled or agent runtime run, reply in thread, alert team, publish daily summary, update incident ticket, message permalink"
+    "definitionHash": "1eb72c5c2fbb0d1e65d3d2cc62089d7106c45c84df559202af7d584243a93042",
+    "searchText": "send message to Slack channel, Jira issue comment or Telegram group as agent bot, post report or announcement, reply in thread, scheduled run notification, alert team, publish daily summary, update incident ticket, message permalink"
   },
   "preview_app_tool": {
     "definitionHash": "9e8fda006407114aec15e581ec70956d831ead9f397e32455df53d44426c49fc",
@@ -652,8 +652,8 @@
     "searchText": "read app HTML source code, get saved app content, view stored page markup before editing, fetch specific or older version, version history, byte size, name, scope, paginate large document by character offset and limit window"
   },
   "read_channel_messages": {
-    "definitionHash": "8a2d26b389ca1fd6345bc825fe71f44ed21c7439a4c610ca89eb84f3fc5ac89e",
-    "searchText": "read Slack channel messages or Jira issue comments as agent bot during scheduled or agent runtime run, check channel history since last report, read replies in thread, see what team said, find earlier report, catch up on alerts channel, ticket discussion"
+    "definitionHash": "339cedec048559a7942817facd5e8f6d621b3d0f1e1b052a65c8ad5892ae229b",
+    "searchText": "read Slack channel messages or Jira issue comments as agent bot, check channel history since last report, read replies in thread, see what team said, find earlier report, catch up on alerts channel, scheduled run reads feedback, ticket discussion"
   },
   "read_file": {
     "definitionHash": "1535e309dbe3ed33ac75f5b6c9af310511be91c5c2d71f0e631675f944d73383",

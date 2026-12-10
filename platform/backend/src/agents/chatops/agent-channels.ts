@@ -23,23 +23,20 @@ import { errorMessage } from "./utils";
  */
 
 /**
- * Whether a call comes from a run of this agent, the only place these tools
- * work: a scheduled run, or an Agent Runtime run calling with the credential
- * minted for it. A run's OAuth token only works at its own agent's MCP URL;
- * a service account's per-run token is matched to the run. Chats with the
- * agent and MCP clients holding a person's own token are not runs.
+ * Whether the agent itself is the one using its channels. Calls its own model
+ * makes inside Archestra (a chat with it, a mention, a schedule) qualify. A call
+ * through its MCP gateway qualifies only from one of its Agent Runtime runs:
+ * a run's OAuth token works only at its own agent's MCP URL, and a service
+ * account's per-run token is matched to a run of this agent. Any other MCP
+ * client, such as one using a person's own token, would post through the
+ * agent's bot without the agent deciding to, so it is refused.
  */
-export async function isAgentOwnRun(params: {
+export async function isAgentChannelCaller(params: {
   agentId: string;
-  scheduleTriggerRunId?: string;
-  delegationChain?: string;
+  mcpGatewayCall?: true;
   tokenAuth?: TokenAuthContext;
 }): Promise<boolean> {
-  if (params.scheduleTriggerRunId) {
-    // Delegation carries the schedule ID for attribution. The executor starts
-    // the chain with the agent the schedule actually invoked.
-    return params.delegationChain?.split(":", 1)[0] === params.agentId;
-  }
+  if (!params.mcpGatewayCall) return true;
   const { tokenAuth } = params;
   if (isAgentRunGatewayToken(tokenAuth)) return true;
   if (!tokenAuth?.serviceAccountId || !tokenAuth.tokenId) return false;
@@ -49,9 +46,9 @@ export async function isAgentOwnRun(params: {
   });
 }
 
-/** What the tools say when the call is not from one of the agent's runs. */
-export const NOT_AN_AGENT_RUN =
-  "Only this agent's own runs can use its channels, such as a scheduled run or an Agent Runtime run. To post or read from a chat, start a run of the agent.";
+/** What the tools say to an MCP client that is not one of the agent's runs. */
+export const NOT_THE_AGENT =
+  "Only the agent itself can use its channels: ask it in a chat or a mention, or from a schedule or one of its runs. A direct call through its MCP gateway is refused.";
 
 type Refusal = { ok: false; error: string };
 type Located = { provider: ChatOpsProvider; channel: AgentChannel };

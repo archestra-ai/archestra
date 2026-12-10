@@ -84,6 +84,12 @@ export interface ArchestraContext {
   parentLlm?: import("@archestra/shared").ModelSelection;
   /** Schedule trigger run ID — identifies the scheduled run this execution belongs to */
   scheduleTriggerRunId?: string;
+  /**
+   * Set when the call arrived through the MCP gateway (`/v1/mcp/<agentId>`)
+   * from an outside MCP client or a runtime container, rather than from the
+   * agent's own model inside Archestra (a chat, a mention, a schedule).
+   */
+  mcpGatewayCall?: true;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container. */
   runId?: string;
   /** Explicit runtime tier of the calling instance, when available. */

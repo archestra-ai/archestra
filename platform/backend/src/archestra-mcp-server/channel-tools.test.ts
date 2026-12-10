@@ -153,20 +153,12 @@ describe("an agent's own Slack bot in its channels", () => {
       });
       agentId = agent.id;
       await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
-      // An Agent Runtime run of this agent, calling with its run credential.
+      // A person asking the agent in an Archestra chat.
       context = {
         agent: { id: agent.id, name: agent.name },
         agentId: agent.id,
         userId: user.id,
         organizationId: org.id,
-        tokenAuth: {
-          tokenId: "agent-run:run-1",
-          teamId: null,
-          isOrganizationToken: false,
-          organizationId: org.id,
-          isUserToken: true,
-          userId: user.id,
-        },
       };
 
       await ChatOpsConfigModel.saveSlackConfig({
@@ -321,7 +313,7 @@ describe("an agent's own Slack bot in its channels", () => {
     });
   });
 
-  describe("only from the agent's own runs", () => {
+  describe("through the MCP gateway, only from the agent's own runs", () => {
     const post = (callerContext: ArchestraContext) =>
       executeArchestraTool(
         TOOL,
@@ -330,6 +322,7 @@ describe("an agent's own Slack bot in its channels", () => {
       );
     const asToken = (tokenAuth: Partial<ArchestraContext["tokenAuth"]>) => ({
       ...context,
+      mcpGatewayCall: true as const,
       tokenAuth: {
         teamId: null,
         isOrganizationToken: false,
@@ -338,46 +331,34 @@ describe("an agent's own Slack bot in its channels", () => {
       } as ArchestraContext["tokenAuth"],
     });
 
-    test("a delegated agent cannot use the parent agent's schedule as its own", async () => {
-      const delegated = {
-        ...context,
-        tokenAuth: undefined,
-        scheduleTriggerRunId: randomUUID(),
-        delegationChain: `${randomUUID()}:${agentId}`,
-      };
-      expect((await post(delegated)).isError).toBe(true);
-      expect(
-        (await executeArchestraTool(READ, { channel: "CALERTS" }, delegated))
-          .isError,
-      ).toBe(true);
-      expect(posts).toHaveLength(0);
-      expect(reads).toHaveLength(0);
-    });
-
-    test("refuses a chat with the agent", async () => {
-      const result = await post({ ...context, tokenAuth: undefined });
+    test("refuses an MCP client using a person's own token at the agent's URL", async () => {
+      const asPerson = asToken({
+        tokenId: "oauth:person-token",
+        isUserToken: true,
+      });
+      const result = await post(asPerson);
 
       expect(result.isError).toBe(true);
       expect((result.content[0] as any).text).toContain(
-        "Only this agent's own runs can use its channels",
+        "Only the agent itself can use its channels",
       );
       expect(posts).toHaveLength(0);
       const read = await executeArchestraTool(
         READ,
         { channel: "CALERTS" },
-        { ...context, tokenAuth: undefined },
+        asPerson,
       );
       expect(read.isError).toBe(true);
       expect(reads).toHaveLength(0);
     });
 
-    test("refuses an MCP client using a person's own token at the agent's URL", async () => {
+    test("accepts an Agent Runtime run calling with its run token", async () => {
       const result = await post(
-        asToken({ tokenId: "oauth:person-token", isUserToken: true }),
+        asToken({ tokenId: "agent-run:run-1", isUserToken: true }),
       );
 
-      expect(result.isError).toBe(true);
-      expect(posts).toHaveLength(0);
+      expect(result.isError).toBeFalsy();
+      expect(posts).toHaveLength(1);
     });
 
     test("accepts a service account's token minted for a run of this agent, and no other", async ({
@@ -621,7 +602,6 @@ describe("an agent's own Jira bot on its projects' issues", () => {
         userId: user.id,
         organizationId: org.id,
         scheduleTriggerRunId: "schedule-run-1",
-        delegationChain: agent.id,
       };
       const botId = randomUUID();
       const integrationId = randomUUID();
@@ -783,7 +763,6 @@ describe("the Telegram bot in an agent's assigned groups", () => {
         userId: user.id,
         organizationId: org.id,
         scheduleTriggerRunId: "schedule-run-1",
-        delegationChain: agent.id,
       };
       await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
       await ChatOpsConfigModel.saveTelegramConfig({

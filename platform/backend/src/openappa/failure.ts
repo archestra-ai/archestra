@@ -227,7 +227,7 @@ type Failure = {
   statusCode: 400 | 409 | 500 | 503;
   detail: string;
   /** Named in the message, so a reported failure says which one it was. */
-  code?: RuntimeFailureCode | "unknown";
+  code?: RuntimeFailureCode | "root_busy" | "unknown";
   /** The database's error class, for the operator log. */
   sqlstate?: string;
 };
@@ -241,7 +241,7 @@ type Failure = {
  */
 function logCause(error: unknown, failure: Failure): void {
   const fields = {
-    code: runtimeFailureCode(error),
+    code: failure.code ?? runtimeFailureCode(error),
     status: failure.statusCode,
     ...(failure.sqlstate ? { sqlstate: failure.sqlstate } : {}),
     cause: summarize(
@@ -448,6 +448,18 @@ function classifyCode(code: RuntimeFailureCode, message: string): Failure {
  */
 function classifyStorage(message: string): Failure {
   const sqlstate = SQLSTATE.exec(message)?.[1];
+  if (
+    sqlstate === "55P03" ||
+    (sqlstate === undefined &&
+      /another step of this process held the root\b/.test(message))
+  )
+    return {
+      statusCode: 503,
+      code: "root_busy",
+      detail:
+        "Guardrails timed out waiting for another request in this session to finish. Retry the request in a few seconds.",
+      sqlstate,
+    };
   if (sqlstate !== undefined) {
     if (NUL_SQLSTATES.has(sqlstate))
       return { statusCode: 400, detail: NUL_TEXT, sqlstate };

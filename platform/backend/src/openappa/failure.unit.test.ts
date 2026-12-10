@@ -77,12 +77,31 @@ describe("openappaFailure: storage", () => {
   });
 
   test.each([
+    ["another step of this process held the root for 30s", undefined],
+    ["PostgreSQL ERROR (SQLSTATE 55P03)", "55P03"],
+  ])("reports contention in the same session: %s", (message, sqlstate) => {
+    const failure = openappaFailure(
+      runtimeFailure("storage", `storage failure: ${message}`),
+    );
+    expectRetry(failure);
+    expect(failure.message).toBe(
+      "Guardrails timed out waiting for another request in this session to finish. Retry the request in a few seconds. (code: root_busy)",
+    );
+    expect(logger.error).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        code: "root_busy",
+        ...(sqlstate ? { sqlstate } : {}),
+      }),
+      "OpenAPPA could not safely complete an operation",
+    );
+  });
+
+  test.each([
     "08006",
     "08001",
     "40001",
     "40P01",
     "53300",
-    "55P03",
     "57014",
     "57P01",
     "57P03",

@@ -1639,8 +1639,8 @@ The backend does not start when a window is set without an Enterprise license. E
   - Default: `false`, including after upgrades. Values: `true`, `false`; unset or empty means off, and invalid values stop startup.
   - Encrypted-chat and automatic client-failure reports stay local. Messages are sent verbatim; exclude secrets and conversation content.
 
-- **`ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS`** - PostgreSQL connections each backend process opens for guardrail checks.
-  - Default: `4`
+- **`ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS`** - Maximum PostgreSQL connections each backend process can use for Guardrails checks.
+  - Default: `12`
   - Values: `1`–`64`
   - A step that waits more than 30 seconds for a free connection fails.
 

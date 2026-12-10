@@ -20,7 +20,7 @@ Start from the row closest to your organization, then adjust from what you measu
 
 - **Web Pods** is the horizontal pod autoscaler's range, from `minReplicas` to `maxReplicas`.
 - **PostgreSQL** is vCPU, memory, and storage.
-- **Connection Budget** is the chart's `archestra.database.connectionBudget`. Each budget leaves every pod about 20 query connections at the peak of a rollout.
+- **Connection Budget** is the chart's `archestra.database.connectionBudget`. With the default Guardrails pool, these budgets leave 8 query connections per pod for Small and Medium deployments and 9 for Large at the peak of a rollout.
 - **Max Connections** is PostgreSQL's `max_connections`.
 
 Keep the chart's pod resources: 2 vCPU and 2 GiB requested per web pod, 2 vCPU and 1 GiB per worker pod. At the Small minimum, that is 8 vCPU and 6 GiB before PostgreSQL, MCP servers, and agent runtimes; leave room for rollout overlap and a lost node. [Cloud Recommendations](/docs/admin/deployment/database#cloud-recommendations) turns each PostgreSQL size into an instance class on AWS, Google Cloud, and Azure.

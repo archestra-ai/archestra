@@ -43,6 +43,7 @@ import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { ApiError } from "@/types";
 import { asRecord } from "@/utils/as-record";
 import { drainBackgroundWork } from "@/utils/background-work";
@@ -87,7 +88,7 @@ for (const answer of [
   "unoffered",
   "headless",
 ] as const) {
-  test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+  test.skipIf(!openappaLedgerUrl)(
     `native Responses real ledger: streaming, tool identity, bound review and exact retry (${answer})`,
     async ({
       makeOrganization,
@@ -1180,7 +1181,7 @@ for (const [background, chat] of [
   [false, true],
   [true, true],
 ] as const) {
-  test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+  test.skipIf(!openappaLedgerUrl)(
     `native ${chat ? "Chat Completions" : "Responses"} real ledger: protected ${background ? "background" : "foreground"} child and repeated resume cross the full proxy`,
     async ({ makeOrganization, makeAdmin, makeMember, makeAgent }) => {
       const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;

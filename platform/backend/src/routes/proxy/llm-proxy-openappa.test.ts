@@ -18,9 +18,11 @@ import config from "@/config";
 import db, * as database from "@/database";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import { scopedSessionId } from "@/openappa/actor";
 import {
   childReturnMarker,
+  DEFERRED_CHILD_REPLY,
   WITHHELD_CHILD_RETURN,
 } from "@/openappa/child-return";
 import { mintDelegationMarker } from "@/openappa/delegation";
@@ -3165,6 +3167,265 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Tool output withheld: this subagent returned after its call was closed, so its result does not reach this session. Start the subagent again if you still need it.",
         );
         expect(JSON.stringify(sent.at(-1))).not.toContain(value);
+      }
+    });
+
+    test("surfaces each parallel background subagent's own Accept/Discard offer on read_agent", async () => {
+      const agentIdA = "11111111-2222-3333-4444-555555555555";
+      const agentIdB = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+      const unknownAgentId = "99999999-8888-7777-6666-555555555555";
+      const launchAck = (id: string) =>
+        `Agent started in background with agent_id: ${id}. You'll be notified when it completes.`;
+      const deferredReport = (id: string, description: string) =>
+        `Agent is idle (waiting for messages). agent_id: ${id}, agent_type: task, status: idle, description: ${description}, elapsed: 4s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${DEFERRED_CHILD_REPLY}`;
+      const noticeA =
+        '[appa] Subagent return held for review: call prod_gateway-archestra__execute_remedy_plan with offer_id "ret-copilot-a-accept" to accept or "ret-copilot-a-discard" to discard.';
+      const noticeB =
+        '[appa] Subagent return held for review: call prod_gateway-archestra__execute_remedy_plan with offer_id "ret-copilot-b-accept" to accept or "ret-copilot-b-discard" to discard.';
+
+      open = new Set(["call_spawn_a", "call_spawn_b"]);
+      started = new Set(["call_spawn_a", "call_spawn_b"]);
+      native.loadChildReturns.mockResolvedValue([]);
+      native.loadParentDeferredReturns.mockImplementation(
+        async (lookup: { sessionId: string }) =>
+          lookup.sessionId === parent()
+            ? [
+                {
+                  spawnCallId: "call_spawn_a",
+                  childSessionId: `${parent()}:call_spawn_a`,
+                  notice: noticeA,
+                  accept: "ret-copilot-a-accept",
+                  discard: "ret-copilot-a-discard",
+                },
+                {
+                  spawnCallId: "call_spawn_b",
+                  childSessionId: `${parent()}:call_spawn_b`,
+                  notice: noticeB,
+                  accept: "ret-copilot-b-accept",
+                  discard: "ret-copilot-b-discard",
+                },
+              ]
+            : [],
+      );
+
+      const parallelLaunched = [
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "Start two background task agents to read TICKET-409 and TICKET-410.",
+            },
+          ],
+        },
+        ...[
+          ["call_spawn_a", "Read TICKET-409", agentIdA],
+          ["call_spawn_b", "Read TICKET-410", agentIdB],
+        ].flatMap(([callId, taskPrompt, launchedId]) => [
+          {
+            type: "function_call",
+            id: `fc_${callId}`,
+            call_id: callId,
+            name: "task",
+            status: "completed",
+            arguments: JSON.stringify({
+              prompt: `${taskPrompt}\n\n${mintDelegationMarker({
+                organizationId: h.agent.organizationId,
+                callerId: `user:${h.userId}`,
+                parentId: COPILOT_KEY,
+                spawnerNativeId: COPILOT_KEY,
+                spawnCallId: callId,
+              })}`,
+              model: "archestra/gpt-5.5",
+            }),
+          },
+          {
+            type: "function_call_output",
+            call_id: callId,
+            output: launchAck(launchedId),
+          },
+        ]),
+      ];
+
+      // 1. Both background reports arrive with live launch acknowledgments in history.
+      const uncompactedResponse = await send([
+        ...parallelLaunched,
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "<system_notification>\nBackground agents finished.\n</system_notification>",
+            },
+          ],
+        },
+        {
+          type: "function_call",
+          id: "fc_read_b",
+          call_id: "call_read_b",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({ agent_id: agentIdB, since_turn: 0 }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_b",
+          output: deferredReport(agentIdB, "Read TICKET-410"),
+        },
+        {
+          type: "function_call",
+          id: "fc_read_a",
+          call_id: "call_read_a",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_a",
+          output: deferredReport(agentIdA, "Read TICKET-409"),
+        },
+        {
+          type: "function_call",
+          id: "fc_read_unknown",
+          call_id: "call_read_unknown",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({
+            agent_id: unknownAgentId,
+            since_turn: 0,
+          }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_unknown",
+          output: deferredReport(unknownAgentId, "Unlaunched child"),
+        },
+      ]);
+      expect(uncompactedResponse.statusCode, uncompactedResponse.body).toBe(
+        200,
+      );
+      const uncompactedOutputs = new Map(
+        sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .map((item) => [item.call_id, item.output]),
+      );
+      expect(uncompactedOutputs.get("call_read_a")).toBe(noticeA);
+      expect(uncompactedOutputs.get("call_read_b")).toBe(noticeB);
+      expect(uncompactedOutputs.get("call_read_unknown")).toBe(
+        WITHHELD_CHILD_RETURN,
+      );
+
+      // 2. Post-compaction history without the task calls resolves through durable launchText,
+      // and withholds any replayed body launch acknowledgment that contradicts durable launchText.
+      const aliasesSpy = vi
+        .spyOn(OpenAppaSpawnCorrelationModel, "allowedSpawnAliases")
+        .mockResolvedValue([
+          {
+            spawnCallId: "call_spawn_a",
+            launchText: launchAck(agentIdA),
+          },
+          {
+            spawnCallId: "call_spawn_b",
+            launchText: launchAck(agentIdB),
+          },
+        ]);
+      try {
+        sent = [];
+        const compactedResponse = await send([
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Check both background subagent reports after compaction.",
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            id: "fc_compacted_a",
+            call_id: "call_compacted_a",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_compacted_a",
+            output: deferredReport(agentIdA, "Read TICKET-409"),
+          },
+          {
+            type: "function_call",
+            id: "fc_compacted_b",
+            call_id: "call_compacted_b",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdB, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_compacted_b",
+            output: deferredReport(agentIdB, "Read TICKET-410"),
+          },
+        ]);
+        expect(compactedResponse.statusCode, compactedResponse.body).toBe(200);
+        const compactedOutputs = new Map(
+          sent
+            .at(-1)
+            ?.input.filter((item) => item.type === "function_call_output")
+            .map((item) => [item.call_id, item.output]),
+        );
+        expect(compactedOutputs.get("call_compacted_a")).toBe(noticeA);
+        expect(compactedOutputs.get("call_compacted_b")).toBe(noticeB);
+
+        // Swapping agent_id values in requestBody.input against durable launchText fails closed.
+        sent = [];
+        const swappedBody = parallelLaunched.map((item) => {
+          if (
+            typeof item === "object" &&
+            item !== null &&
+            "type" in item &&
+            item.type === "function_call_output"
+          ) {
+            return {
+              ...item,
+              output:
+                item.call_id === "call_spawn_a"
+                  ? launchAck(agentIdB)
+                  : launchAck(agentIdA),
+            };
+          }
+          return item;
+        });
+        const swappedResponse = await send([
+          ...swappedBody,
+          {
+            type: "function_call",
+            id: "fc_swapped_a",
+            call_id: "call_swapped_a",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_swapped_a",
+            output: deferredReport(agentIdA, "Read TICKET-409"),
+          },
+        ]);
+        expect(swappedResponse.statusCode, swappedResponse.body).toBe(200);
+        const swappedOutput = sent
+          .at(-1)
+          ?.input.find(
+            (item) =>
+              item.type === "function_call_output" &&
+              item.call_id === "call_swapped_a",
+          )?.output;
+        expect(swappedOutput).toBe(WITHHELD_CHILD_RETURN);
+      } finally {
+        aliasesSpy.mockRestore();
       }
     });
   });

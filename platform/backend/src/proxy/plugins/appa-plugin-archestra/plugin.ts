@@ -231,6 +231,7 @@ import {
   claudeSideRequest,
   isClaudePendingResult,
 } from "./adapters/claude-side-request";
+import { copilotBackgroundLaunchAgentId } from "./adapters/copilot-cli";
 import { labeledQuestionRuling } from "./adapters/native-question-ruling";
 import { openCodeReviewQuestion } from "./adapters/opencode-review";
 import {
@@ -5456,13 +5457,146 @@ function aliasMatchesAgentName(
   alias: AllowedSpawnAlias,
   candidate: string,
 ): boolean {
+  const launchedAgentId = copilotBackgroundLaunchAgentId(alias.launchText);
   return (
     alias.name === candidate ||
     alias.description === candidate ||
+    launchedAgentId === candidate ||
     (typeof alias.name === "string" &&
       alias.name.length > 0 &&
       candidate.endsWith(`/${alias.name}`))
   );
+}
+
+type CopilotLaunchCorrelation = {
+  agentToSpawn: Map<string, string | "ambiguous">;
+  spawnToAgent: Map<string, string | "ambiguous">;
+};
+
+function collectCopilotLaunchCorrelation(
+  requestBody: unknown,
+  aliases: readonly AllowedSpawnAlias[],
+): CopilotLaunchCorrelation {
+  const durableAgentToSpawn = new Map<string, string | "ambiguous">();
+  const durableSpawnToAgent = new Map<string, string | "ambiguous">();
+  const recordPair = (
+    agentMap: Map<string, string | "ambiguous">,
+    spawnMap: Map<string, string | "ambiguous">,
+    spawnId: string,
+    agentId: string,
+  ) => {
+    const priorSpawn = agentMap.get(agentId);
+    agentMap.set(
+      agentId,
+      priorSpawn !== undefined && priorSpawn !== spawnId
+        ? "ambiguous"
+        : spawnId,
+    );
+    const priorAgent = spawnMap.get(spawnId);
+    spawnMap.set(
+      spawnId,
+      priorAgent !== undefined && priorAgent !== agentId
+        ? "ambiguous"
+        : agentId,
+    );
+  };
+
+  for (const alias of aliases) {
+    const agentId = copilotBackgroundLaunchAgentId(alias.launchText);
+    if (!agentId) continue;
+    recordPair(
+      durableAgentToSpawn,
+      durableSpawnToAgent,
+      recordedCallId(alias.spawnCallId),
+      agentId,
+    );
+  }
+
+  const bodyAgentToSpawn = new Map<string, string | "ambiguous">();
+  const bodySpawnToAgent = new Map<string, string | "ambiguous">();
+  const input = asRecord(requestBody)?.input;
+  if (Array.isArray(input)) {
+    const nonTaskCallIds = new Set<string>();
+    for (const entry of input) {
+      const item = asRecord(entry);
+      if (item?.type !== "function_call") continue;
+      const callId =
+        typeof item.call_id === "string"
+          ? recordedCallId(item.call_id)
+          : undefined;
+      const name = typeof item.name === "string" ? item.name : undefined;
+      if (callId && name && localToolName(name) !== "task") {
+        nonTaskCallIds.add(callId);
+      }
+    }
+    for (const entry of input) {
+      const item = asRecord(entry);
+      if (item?.type !== "function_call_output") continue;
+      const callId =
+        typeof item.call_id === "string"
+          ? recordedCallId(item.call_id)
+          : undefined;
+      const output = typeof item.output === "string" ? item.output : undefined;
+      if (!callId || nonTaskCallIds.has(callId)) continue;
+      const agentId = copilotBackgroundLaunchAgentId(output);
+      if (!agentId) continue;
+      recordPair(bodyAgentToSpawn, bodySpawnToAgent, callId, agentId);
+    }
+  }
+
+  const agentToSpawn = new Map<string, string | "ambiguous">(
+    durableAgentToSpawn,
+  );
+  const spawnToAgent = new Map<string, string | "ambiguous">(
+    durableSpawnToAgent,
+  );
+  for (const [agentId, bodySpawn] of bodyAgentToSpawn) {
+    const durableSpawn = durableAgentToSpawn.get(agentId);
+    if (durableSpawn !== undefined) {
+      if (durableSpawn !== bodySpawn) {
+        agentToSpawn.set(agentId, "ambiguous");
+      }
+      continue;
+    }
+    if (bodySpawn === "ambiguous") {
+      agentToSpawn.set(agentId, "ambiguous");
+      continue;
+    }
+    const durableAgentForBodySpawn = durableSpawnToAgent.get(bodySpawn);
+    if (
+      durableAgentForBodySpawn !== undefined &&
+      durableAgentForBodySpawn !== agentId
+    ) {
+      agentToSpawn.set(agentId, "ambiguous");
+      spawnToAgent.set(bodySpawn, "ambiguous");
+      continue;
+    }
+    agentToSpawn.set(agentId, bodySpawn);
+  }
+  for (const [spawnId, bodyAgent] of bodySpawnToAgent) {
+    const durableAgent = durableSpawnToAgent.get(spawnId);
+    if (durableAgent !== undefined) {
+      if (durableAgent !== bodyAgent) {
+        spawnToAgent.set(spawnId, "ambiguous");
+        if (durableAgent !== "ambiguous") {
+          agentToSpawn.set(durableAgent, "ambiguous");
+        }
+        if (bodyAgent !== "ambiguous") {
+          agentToSpawn.set(bodyAgent, "ambiguous");
+        }
+      }
+      continue;
+    }
+    spawnToAgent.set(spawnId, bodyAgent);
+    if (bodyAgent === "ambiguous") {
+      for (const [agentId, mappedSpawn] of agentToSpawn) {
+        if (mappedSpawn === spawnId) {
+          agentToSpawn.set(agentId, "ambiguous");
+        }
+      }
+    }
+  }
+  return { agentToSpawn, spawnToAgent };
 }
 
 function collectCodexSpawnTaskNames(requestBody: unknown): Map<string, string> {
@@ -5614,8 +5748,21 @@ function matchDeferredChildCompletion(params: {
   const { requestBody, completion, expectedSpawn, parentDeferred, aliases } =
     params;
   if (parentDeferred.length === 0) return undefined;
+  const copilotAgentId = completion.replayIdentity?.childId;
+  const copilotLaunches =
+    copilotAgentId !== undefined
+      ? collectCopilotLaunchCorrelation(requestBody, aliases)
+      : undefined;
+  const copilotMappedSpawn =
+    copilotAgentId !== undefined
+      ? copilotLaunches?.agentToSpawn.get(copilotAgentId)
+      : undefined;
+  if (copilotMappedSpawn === "ambiguous") {
+    return undefined;
+  }
   const candidateName =
     completion.childNativeId ??
+    copilotAgentId ??
     findCodexMailboxAuthor(requestBody, completion.envelopeId);
   let aliasSpawnId: string | undefined;
   if (candidateName) {
@@ -5624,19 +5771,27 @@ function matchDeferredChildCompletion(params: {
     );
     const uniqueAliasSpawns = [
       ...new Set(
-        matchedAliases.map((alias) =>
-          withoutTrajectoryStamp(alias.spawnCallId),
-        ),
+        matchedAliases.map((alias) => recordedCallId(alias.spawnCallId)),
       ),
     ];
+    if (uniqueAliasSpawns.length > 1) {
+      return undefined;
+    }
     if (uniqueAliasSpawns.length === 1) {
       aliasSpawnId = uniqueAliasSpawns[0];
     }
   }
-  const effectiveSpawn = expectedSpawn ?? aliasSpawnId;
+  if (
+    aliasSpawnId !== undefined &&
+    copilotMappedSpawn !== undefined &&
+    aliasSpawnId !== copilotMappedSpawn
+  ) {
+    return undefined;
+  }
+  const effectiveSpawn = expectedSpawn ?? aliasSpawnId ?? copilotMappedSpawn;
   const candidates = parentDeferred.filter((record) => {
     const recordSpawn = record.spawnCallId
-      ? withoutTrajectoryStamp(record.spawnCallId)
+      ? recordedCallId(record.spawnCallId)
       : undefined;
     if (effectiveSpawn !== undefined) {
       if (recordSpawn !== effectiveSpawn) return false;
@@ -5652,6 +5807,12 @@ function matchDeferredChildCompletion(params: {
     }
     if (completion.childNativeId !== undefined) {
       return record.childNativeId === completion.childNativeId;
+    }
+    if (copilotAgentId !== undefined && recordSpawn !== undefined) {
+      const knownAgent = copilotLaunches?.spawnToAgent.get(recordSpawn);
+      if (knownAgent !== undefined && knownAgent !== copilotAgentId) {
+        return false;
+      }
     }
     return completion.value.trim() === DEFERRED_CHILD_REPLY;
   });

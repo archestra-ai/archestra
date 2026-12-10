@@ -9,7 +9,7 @@ use crate::{
 };
 use appa_eventlog::{OperationKey, ProcessedResultKey, ReceiptBinding, SessionScope};
 use appa_runtime::api::{EmbeddedPresentationOptions, ImportSource};
-use appa_runtime_api::{HookDecision, TrajectoryId, WireDecision};
+use appa_runtime_api::{HookDecision, RefusalClass, TrajectoryId, WireDecision};
 use serde_json::Value;
 
 /// The engine's reason for holding a child return while one of the child's
@@ -44,6 +44,31 @@ pub(crate) fn require_decision(decision: &HookDecision) -> napi::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// A cancellation has no output to admit. Preserve a failed storage step so
+/// the caller can retry it without completing the pending receipt.
+pub(crate) fn require_cancellation_ack(decision: &HookDecision, spawn: bool) -> napi::Result<()> {
+    let answered = match decision {
+        HookDecision::Ack => return Ok(()),
+        HookDecision::Refuse {
+            class: RefusalClass::Storage | RefusalClass::Contended,
+            ..
+        } => {
+            return require_decision(decision);
+        }
+        HookDecision::Refuse { class, detail, .. } => format!("a refusal ({class:?}): {detail}"),
+        HookDecision::Block { reason, .. } => format!("a block: {reason}"),
+        other => wire(other)?
+            .get("decision")
+            .and_then(Value::as_str)
+            .unwrap_or("an unnamed decision")
+            .to_owned(),
+    };
+    let withheld = if spawn { "spawn" } else { "call" };
+    Err(invariant(format!(
+        "OpenAPPA could not settle a withheld tool call: the runtime answered the cancelled {withheld} with {answered}"
+    )))
 }
 
 fn session_scope(input: &Input) -> SessionScope {
@@ -264,6 +289,37 @@ pub(crate) async fn session_status(
 
 #[cfg(test)]
 mod tests {
+    use super::{HookDecision, RefusalClass, require_cancellation_ack};
+    use serde_json::Value;
+
+    #[test]
+    fn cancellation_preserves_storage_detail_and_rejects_unexpected_decisions() {
+        require_cancellation_ack(&HookDecision::Ack, false).unwrap();
+        let detail = "PostgreSQL ERROR (SQLSTATE 55P03)";
+        for (class, code) in [
+            (RefusalClass::Storage, "storage"),
+            (RefusalClass::Contended, "contended"),
+            (RefusalClass::Dispatch, "engine_invariant"),
+        ] {
+            let decision = HookDecision::Refuse {
+                class,
+                detail: detail.into(),
+                retry: None,
+            };
+            let error = require_cancellation_ack(&decision, false).unwrap_err();
+            let body: Value = serde_json::from_str(&error.reason).unwrap();
+            assert_eq!(body["code"], code);
+            assert!(body["message"].as_str().unwrap().contains(detail));
+        }
+        let block = HookDecision::Block {
+            reason: "withheld".into(),
+            outcomes: None,
+        };
+        let error = require_cancellation_ack(&block, true).unwrap_err();
+        let body: Value = serde_json::from_str(&error.reason).unwrap();
+        assert_eq!(body["code"], "engine_invariant");
+    }
+
     #[test]
     fn session_actor_preserves_existing_sha256_identifiers() {
         assert_eq!(

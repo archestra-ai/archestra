@@ -228,6 +228,29 @@ test('a subagent under a deferred return reads what narrows it, and its answer w
   assert.equal(published.decision, 'deny_call', 'the accepted answer narrowed the parent');
 });
 
+// Subagents are untrusted: neither the parent nor a sibling may run a child's offer.
+test("a child's offer is spent only from the child's own trajectory", { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  const sibling = { ...run.child, session_id: `${run.parent.session_id}:agent:s2` };
+  for (const [spawnId, child] of [['s1', run.child], ['s2', sibling]]) {
+    const spawned = await run.hook(run.parent, run.spawnCall(spawnId, { declares: { deferred: true } }));
+    assert.equal(spawned.decision, 'allow_call', JSON.stringify(spawned));
+    await run.hook(child, { event: 'session_start', spawn_call_id: spawnId });
+  }
+  const held = await run.hook(run.child, run.call('c1', 'read_inbox'));
+  assert.equal(held.decision, 'deny_call', JSON.stringify(held));
+  const offer_id = held.offers[0].offer_id;
+  for (const [name, spender] of [['parent', run.parent], ['sibling', sibling]]) {
+    const refused = await run.remedy(spender, `${name}:spend`, { offer_id });
+    assert.equal(refused.result.isError, true, `${name}: ${JSON.stringify(refused)}`);
+    assert.ok(!/Authorized/.test(JSON.stringify(refused)), name);
+  }
+  const consented = await run.remedy(run.child, 'c1:narrow', { offer_id });
+  assert.equal(consented.result.isError, false, 'the refusals left the offer live for its child');
+  assert.equal((await run.hook(run.child, run.call('c2', 'read_inbox'))).decision, 'allow_call');
+});
+
 test('a return declared on a call that starts no subagent is refused before the call is recorded', { skip: !databaseUrl }, async () => {
   await native.initializeOpenappa(databaseUrl, 2);
   const run = family();

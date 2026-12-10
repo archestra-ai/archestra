@@ -20,6 +20,7 @@
 mod agents;
 mod api;
 mod hook;
+mod key_input;
 mod state;
 mod text;
 
@@ -1199,17 +1200,13 @@ fn room_line(room: &Room, notes: &str) -> String {
     line
 }
 
-/// The API key: from the variable, or one line of standard input. Never an
+/// The API key: from the variable, or one line of standard input, which a
+/// terminal does not show. Never an
 /// argument, which would land in transcripts and in the shell history.
 fn api_key() -> Result<String> {
     let key = match std::env::var(API_KEY_VARIABLE) {
         Ok(key) if !key.trim().is_empty() => key,
-        _ => {
-            eprintln!("INPUT ARCHESTRA API KEY");
-            let mut key = String::new();
-            io::stdin().take(4096).read_to_string(&mut key)?;
-            key
-        }
+        _ => key_input::read()?,
     };
     let key = key.trim().to_owned();
     if key.is_empty() || key.chars().any(char::is_control) {

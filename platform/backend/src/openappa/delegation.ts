@@ -76,10 +76,7 @@ export function mintDelegationMarker(params: {
   ) {
     return undefined;
   }
-  if (
-    params.fanOut &&
-    (!params.spawnCallId || params.runtimeSessionId !== undefined)
-  ) {
+  if (params.fanOut && !params.spawnCallId) {
     return undefined;
   }
   const nonce = randomBytes(NONCE_BYTES).toString("hex");
@@ -95,7 +92,9 @@ export function mintDelegationMarker(params: {
     fanOut: params.fanOut,
   });
   const token = params.fanOut
-    ? `appa4-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${nonce}${tag}`
+    ? params.runtimeSessionId
+      ? `appa4-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${Buffer.from(params.runtimeSessionId).toString("base64url")}.${nonce}${tag}`
+      : `appa4-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${nonce}${tag}`
     : params.runtimeSessionId
       ? `appa3-${Buffer.from(params.spawnCallId ?? "").toString("base64url")}.${Buffer.from(params.runtimeSessionId).toString("base64url")}.${nonce}${tag}`
       : params.spawnCallId
@@ -355,7 +354,7 @@ const TEAMMATE_ENVELOPE_CLOSE = "\n</teammate-message>";
 const NONCE_BYTES = 8;
 const TAG_HEX_LENGTH = 24;
 const DELEGATION_KEY_LABEL = "archestra.appa.delegation.v1";
-const MARKER_TOKEN = String.raw`(?:appa-[0-9a-f]{40}|appa2-[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa3-[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa4-[A-Za-z0-9_-]+\.[0-9a-f]{40})`;
+const MARKER_TOKEN = String.raw`(?:appa-[0-9a-f]{40}|appa2-[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa3-[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[0-9a-f]{40}|appa4-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\.[0-9a-f]{40})`;
 // Clients can send lines with CRLF endings.
 // Both regular expressions permit a carriage return at the end of the line.
 const MARKER_LINE = new RegExp(
@@ -481,15 +480,28 @@ function parseMarkerToken(token: string):
       fanOut?: true;
     }
   | undefined {
-  const version4 = /^appa4-([A-Za-z0-9_-]+)\.([0-9a-f]{40})$/.exec(token);
+  const version4 =
+    /^appa4-([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_-]+))?\.([0-9a-f]{40})$/.exec(
+      token,
+    );
   if (version4) {
     const spawnCallId = Buffer.from(version4[1], "base64url").toString("utf8");
-    if (spawnCallId.length === 0) return undefined;
+    const runtimeSessionId =
+      version4[2] !== undefined
+        ? Buffer.from(version4[2], "base64url").toString("utf8")
+        : undefined;
+    if (
+      spawnCallId.length === 0 ||
+      (version4[2] !== undefined && runtimeSessionId?.length === 0)
+    ) {
+      return undefined;
+    }
     return {
       spawnCallId,
+      ...(runtimeSessionId ? { runtimeSessionId } : {}),
       fanOut: true,
-      nonce: version4[2].slice(0, NONCE_BYTES * 2),
-      tag: version4[2].slice(NONCE_BYTES * 2),
+      nonce: version4[3].slice(0, NONCE_BYTES * 2),
+      tag: version4[3].slice(NONCE_BYTES * 2),
     };
   }
   const version3 =

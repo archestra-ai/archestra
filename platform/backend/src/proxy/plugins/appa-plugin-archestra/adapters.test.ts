@@ -3337,6 +3337,106 @@ describe("runtime nest with spawn-minted children", () => {
     expect(() => kimi.bindChildTrajectory(context)).toThrow(ApiError);
   });
 
+  test("binds nested Kimi AgentSwarm fan-out members to distinct descendants under an intermediate runtime child", () => {
+    config.openappa.offerSigningSecret = SECRET;
+    const intermediateParentId = childSessionId(workspace, "a1");
+    const swarmCallId = "tool_swarm_nested";
+    const swarmMarker = mintDelegationMarker({
+      organizationId: "org",
+      callerId,
+      parentId: intermediateParentId,
+      spawnerNativeId: "session_parent",
+      spawnCallId: swarmCallId,
+      runtimeSessionId,
+      fanOut: true,
+    });
+    if (!swarmMarker) throw new Error("expected runtime fan-out marker");
+
+    const swarmMember = (
+      renderedPrompt: string,
+      markerLine = swarmMarker,
+      activeRuntimeSessionId = runtimeSessionId,
+    ): AppaMatchContext => {
+      const context = runtimeRoot({
+        headers: {
+          "user-agent": "kimi-code-cli/2.3.3",
+          "x-appa-session-id": workspace,
+        },
+        interactionType: "kimi-code:chatCompletions",
+        body: {
+          prompt_cache_key: "session_parent",
+          messages: [
+            { role: "user", content: `${renderedPrompt}\n\n${markerLine}` },
+          ],
+        },
+      });
+      const trusted = context.trustedContext;
+      if (!trusted) throw new Error("expected trusted context");
+      trusted.runtimeSessionId = activeRuntimeSessionId;
+      return context;
+    };
+
+    const memberAlpha = kimi.bindChildTrajectory(
+      swarmMember("Audit alpha service"),
+    );
+    const memberBeta = kimi.bindChildTrajectory(
+      swarmMember("Audit beta service"),
+    );
+    expect(memberAlpha).toMatchObject({
+      parentId: intermediateParentId,
+      sessionId: expect.stringMatching(
+        new RegExp(`^${intermediateParentId}:${swarmCallId}-[0-9a-f]{12}$`),
+      ),
+      lineage: {
+        source: "marker",
+        nativeParentId: "session_parent",
+        spawnCallId: swarmCallId,
+        fanOut: true,
+      },
+    });
+    expect(memberBeta).toMatchObject({
+      parentId: intermediateParentId,
+      sessionId: expect.stringMatching(
+        new RegExp(`^${intermediateParentId}:${swarmCallId}-[0-9a-f]{12}$`),
+      ),
+      lineage: {
+        source: "marker",
+        nativeParentId: "session_parent",
+        spawnCallId: swarmCallId,
+        fanOut: true,
+      },
+    });
+    expect(memberAlpha?.sessionId).not.toBe(memberBeta?.sessionId);
+
+    // Rejects a fan-out marker signed for another workspace or missing runtimeSessionId.
+    expect(() =>
+      kimi.bindChildTrajectory(
+        swarmMember(
+          "Audit alpha service",
+          swarmMarker,
+          `${callerId}|other-workspace`,
+        ),
+      ),
+    ).toThrow(ApiError);
+
+    const unanchoredSwarmMarker = mintDelegationMarker({
+      organizationId: "org",
+      callerId,
+      parentId: intermediateParentId,
+      spawnerNativeId: "session_parent",
+      spawnCallId: swarmCallId,
+      fanOut: true,
+    });
+    if (!unanchoredSwarmMarker) throw new Error("expected unanchored marker");
+    expect(() =>
+      kimi.bindChildTrajectory(
+        swarmMember("Audit alpha service", unanchoredSwarmMarker),
+      ),
+    ).toThrow(
+      "OpenAPPA signed child lineage does not match the authenticated session root",
+    );
+  });
+
   test("bounds Claude Code StructuredOutput deferred placeholder synthesis on huge minItems and minProperties schemas", () => {
     const claude = new AppaClaudeCodeAdapter();
     for (const badInputSchema of [

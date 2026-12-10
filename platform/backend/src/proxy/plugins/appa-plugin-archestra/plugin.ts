@@ -3156,7 +3156,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         spawnerNativeId,
         spawnCallId: callId,
         ...(options?.fanOut ? { fanOut: true } : {}),
-        ...(binding.runtimeSessionId && !options?.fanOut
+        ...(binding.runtimeSessionId
           ? { runtimeSessionId: binding.runtimeSessionId }
           : {}),
       });

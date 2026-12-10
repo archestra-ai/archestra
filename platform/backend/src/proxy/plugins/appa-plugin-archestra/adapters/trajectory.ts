@@ -173,7 +173,7 @@ export function bindMintedChildTrajectory(params: {
   const nested = runtimeNest({
     context: params.context,
     claimedSession: claims.sessionId,
-    childNativeId,
+    childIdentity,
     delegated,
     recorded,
     preserveRecordedChildId: params.preserveRecordedChildId,
@@ -503,7 +503,7 @@ function delegatedParent(params: {
 function runtimeNest(params: {
   context: AppaMatchContext;
   claimedSession: string | undefined;
-  childNativeId: string | undefined;
+  childIdentity: string | undefined;
   delegated?: {
     parentId: string;
     spawnCallId?: string;
@@ -524,9 +524,9 @@ function runtimeNest(params: {
   const trusted = params.context.trustedContext;
   const runtimeRoot = trusted?.runtimeSessionId;
   const session = trusted?.session;
-  // A client that mints children from the spawn call names no native child
-  // id; the signed spawn call id identifies the child, as it does outside a nest.
-  const childKey = params.childNativeId ?? params.delegated?.spawnCallId;
+  // Uses the resolved child identity (native child id, signed spawn call id, or
+  // per-member fan-out `<spawnCallId>-<promptDigest12>`), matching outside a nest.
+  const childKey = params.childIdentity;
   if (
     !runtimeRoot ||
     !session ||

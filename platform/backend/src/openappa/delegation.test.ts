@@ -1004,6 +1004,68 @@ describe("stripping delegation markers", () => {
       prompt_template: "Inspect {{item}} module.",
       items: ["auth", "billing"],
     });
+
+    const runtimeMarkerLine = mintDelegationMarker({
+      ...SPAWN,
+      parentId: "workspace:a1",
+      spawnCallId: "AgentSwarm:nested",
+      runtimeSessionId: "user:alice|workspace",
+      fanOut: true,
+    });
+    if (!runtimeMarkerLine) {
+      throw new Error("expected a runtime-anchored appa4 fan-out marker");
+    }
+    const nestedA = readBack(`Inspect auth module.\n\n${runtimeMarkerLine}`);
+    const nestedB = readBack(`Inspect billing module.\n\n${runtimeMarkerLine}`);
+    expect(nestedA.fanOut).toBe(true);
+    expect(nestedA.runtimeSessionId).toBe("user:alice|workspace");
+    expect(nestedA.parentId).toBe("workspace:a1");
+    expect(nestedA.promptDigest).not.toBe(nestedB.promptDigest);
+    expect(verify(nestedA)).toBe(true);
+    expect(verify(nestedB)).toBe(true);
+    expect(
+      verify({ ...nestedA, runtimeSessionId: "user:alice|other-workspace" }),
+    ).toBe(false);
+    expect(verify({ ...nestedA, runtimeSessionId: undefined })).toBe(false);
+
+    const nestedChatBody = {
+      messages: [
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              id: "AgentSwarm:nested",
+              type: "function",
+              function: {
+                name: "AgentSwarm",
+                arguments: JSON.stringify({
+                  description: "nested audit",
+                  prompt_template: `Inspect {{item}} module.\n\n${runtimeMarkerLine}`,
+                  items: ["auth", "billing"],
+                }),
+              },
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      collectReleasedSpawnCalls({
+        family: "openai:chatCompletions",
+        body: nestedChatBody,
+      }),
+    ).toEqual(["AgentSwarm:nested"]);
+    stripDelegationMarkers({
+      family: "openai:chatCompletions",
+      body: nestedChatBody,
+    });
+    expect(
+      JSON.parse(nestedChatBody.messages[0].tool_calls[0].function.arguments),
+    ).toEqual({
+      description: "nested audit",
+      prompt_template: "Inspect {{item}} module.",
+      items: ["auth", "billing"],
+    });
   });
 });
 

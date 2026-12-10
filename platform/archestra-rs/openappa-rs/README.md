@@ -149,6 +149,31 @@ or a lock while it works: each claim, renewal, event write and completion
 checks a connection out for one short transaction. The pool replaces a
 connection the server has ended.
 
+The authenticated metrics endpoint also exposes
+`appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`.
+`checkout` measures the binding's explicit connection leases, including opening
+or checking a connection. `query` starts inside the connection worker and
+measures the binding's host SQL closure, including database execution and lock
+waits. It excludes checkout and worker scheduling. These are host measurements:
+the runtime's own event-store queries and connection leases are not included.
+They do not replace the separate JavaScript pool or event-loop metrics.
+
+For a future slow request, compare checkout and query histogram changes for the
+same `pod` and `instance` over a short incident window. For example:
+
+```promql
+sum by (pod, instance, component, outcome) (
+  increase(appa_host_postgres_duration_seconds_sum[5m])
+)
+```
+
+Long checkout with short host queries points toward time spent admitting work;
+long host queries points toward database execution or lock waits. Neither proves
+the cause without the request trace and other process activity. The four bounded
+label combinations add at most 44 series per process; no SQL or request identity
+is recorded. Scrape/export configuration must admit this family while preserving
+pod identity before it can be queried centrally.
+
 Dispatches run concurrently, including dispatches of one trajectory family.
 The event log takes each family's read-decide-append steps in turn on the
 family's row, and each operation's receipt lets one dispatch work on it at a

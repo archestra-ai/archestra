@@ -133,13 +133,18 @@ impl Sql<'_> {
         operation: impl FnOnce(&mut postgres::Client) -> Result<T, PostgresError> + Send + 'static,
     ) -> Result<T, SqlError> {
         if let Some(pg) = self.0.postgres() {
-            return Ok(pg.with_client(operation)?);
+            return Ok(pg.with_client(move |client| {
+                metrics::measure_postgres(metrics::PostgresComponent::Query, || operation(client))
+            })?);
         }
-        let leased = self.0.lease()?;
+        let leased =
+            metrics::measure_postgres(metrics::PostgresComponent::Checkout, || self.0.lease())?;
         let pg = leased
             .postgres()
             .ok_or_else(|| PostgresError("OpenAPPA requires PostgreSQL storage".into()))?;
-        Ok(pg.with_client(operation)?)
+        Ok(pg.with_client(move |client| {
+            metrics::measure_postgres(metrics::PostgresComponent::Query, || operation(client))
+        })?)
     }
 }
 
@@ -692,7 +697,10 @@ impl State {
     /// This state over one pooled connection, for a short read: the store is a
     /// lease of it and the runtime reads through that lease.
     async fn lease(&self) -> napi::Result<Leased> {
-        let store = Arc::new(self.store.lease().map_err(SqlError::from)?);
+        let store = Arc::new(
+            metrics::measure_postgres(metrics::PostgresComponent::Checkout, || self.store.lease())
+                .map_err(SqlError::from)?,
+        );
         Ok(Leased {
             state: State {
                 runtime: Arc::new(self.runtime.on(store.clone())),

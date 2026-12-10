@@ -2018,18 +2018,143 @@ function synthesizeDistinctElement(
   return undefined;
 }
 
+type ParsedDecimal = {
+  mantissa: bigint;
+  exponent: number;
+};
+
+const FINITE_DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+const MAX_DECIMAL_SCALE_EXPONENT = 700;
+
+function parseFiniteDecimal(value: number): ParsedDecimal | undefined {
+  if (!Number.isFinite(value)) return undefined;
+  if (value === 0) return { mantissa: 0n, exponent: 0 };
+  const match = FINITE_DECIMAL_PATTERN.exec(value.toString());
+  if (!match) return undefined;
+  const [, sign, intPart, fracPart, expPart] = match;
+  let mantissa = BigInt(
+    `${sign === "-" ? "-" : ""}${intPart}${fracPart ?? ""}`,
+  );
+  let exponent =
+    (expPart !== undefined ? Number.parseInt(expPart, 10) : 0) -
+    (fracPart?.length ?? 0);
+  if (!Number.isSafeInteger(exponent)) return undefined;
+  while (mantissa !== 0n && mantissa % 10n === 0n) {
+    mantissa /= 10n;
+    exponent += 1;
+  }
+  return { mantissa, exponent };
+}
+
+function alignDecimals(
+  left: ParsedDecimal,
+  right: ParsedDecimal,
+): { num: bigint; den: bigint } | undefined {
+  const minExp = Math.min(left.exponent, right.exponent);
+  const leftScale = left.exponent - minExp;
+  const rightScale = right.exponent - minExp;
+  if (
+    leftScale > MAX_DECIMAL_SCALE_EXPONENT ||
+    rightScale > MAX_DECIMAL_SCALE_EXPONENT
+  ) {
+    return undefined;
+  }
+  return {
+    num: left.mantissa * 10n ** BigInt(leftScale),
+    den: right.mantissa * 10n ** BigInt(rightScale),
+  };
+}
+
+function bigIntGcd(left: bigint, right: bigint): bigint {
+  let a = left < 0n ? -left : left;
+  let b = right < 0n ? -right : right;
+  while (b !== 0n) {
+    const rem = a % b;
+    a = b;
+    b = rem;
+  }
+  return a;
+}
+
+function multiplyDecimalStep(
+  k: bigint,
+  parsedStep: ParsedDecimal,
+): number | undefined {
+  if (k === 0n) return 0;
+  const product = k * parsedStep.mantissa;
+  const text = `${product.toString()}e${parsedStep.exponent}`;
+  if (text.length > MAX_DECIMAL_SCALE_EXPONENT + 32) return undefined;
+  const candidate = Number(text);
+  return Number.isFinite(candidate) ? candidate : undefined;
+}
+
+function evaluateMultipleOf(value: number, step: number): SchemaMatchResult {
+  if (!Number.isFinite(value) || !Number.isFinite(step) || step <= 0) {
+    return "indeterminate";
+  }
+  if (value === 0) return "match";
+  const parsedValue = parseFiniteDecimal(value);
+  const parsedStep = parseFiniteDecimal(step);
+  if (!parsedValue || !parsedStep || parsedStep.mantissa <= 0n) {
+    return "indeterminate";
+  }
+  const aligned = alignDecimals(parsedValue, parsedStep);
+  if (!aligned || aligned.den <= 0n) return "indeterminate";
+  const ratio = value / step;
+  if (!Number.isFinite(ratio)) return "indeterminate";
+  const floatTolerance = 4 * Number.EPSILON * Math.max(Math.abs(ratio), 1);
+  if (aligned.num % aligned.den === 0n) {
+    const exactQuotient = Number(aligned.num / aligned.den);
+    if (
+      !Number.isFinite(exactQuotient) ||
+      exactQuotient === 0 ||
+      Math.abs(ratio - exactQuotient) > floatTolerance
+    ) {
+      return "indeterminate";
+    }
+    return "match";
+  }
+  const nearestInteger = Math.round(ratio);
+  if (Math.abs(ratio - nearestInteger) <= floatTolerance) {
+    return "indeterminate";
+  }
+  return "mismatch";
+}
+
 function synthesizeNumberValue(
   schema: Record<string, unknown>,
   integer: boolean,
 ): number | undefined {
+  if (
+    schema.multipleOf !== undefined &&
+    (typeof schema.multipleOf !== "number" ||
+      !Number.isFinite(schema.multipleOf) ||
+      schema.multipleOf <= 0)
+  ) {
+    return undefined;
+  }
   const step =
-    typeof schema.multipleOf === "number" && schema.multipleOf > 0
+    typeof schema.multipleOf === "number"
       ? schema.multipleOf
       : integer
         ? 1
         : undefined;
-  if (integer && step !== undefined && !Number.isInteger(step)) {
-    return undefined;
+  let effectiveStep: ParsedDecimal | undefined;
+  if (step !== undefined) {
+    const parsedStep = parseFiniteDecimal(step);
+    if (!parsedStep || parsedStep.mantissa <= 0n) return undefined;
+    if (integer && parsedStep.exponent < 0) {
+      const scalePower = -parsedStep.exponent;
+      if (scalePower > MAX_DECIMAL_SCALE_EXPONENT) return undefined;
+      const scale = 10n ** BigInt(scalePower);
+      const divisor = bigIntGcd(parsedStep.mantissa, scale);
+      effectiveStep = {
+        mantissa: parsedStep.mantissa / divisor,
+        exponent: 0,
+      };
+    } else {
+      effectiveStep = parsedStep;
+    }
   }
   let lower = Number.NEGATIVE_INFINITY;
   let lowerExclusive = false;
@@ -2061,23 +2186,31 @@ function synthesizeNumberValue(
     if (integer && !Number.isInteger(candidate)) return false;
     if (lowerExclusive ? candidate <= lower : candidate < lower) return false;
     if (upperExclusive ? candidate >= upper : candidate > upper) return false;
-    if (step !== undefined) {
-      const ratio = candidate / step;
-      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return false;
+    if (step !== undefined && evaluateMultipleOf(candidate, step) !== "match") {
+      return false;
     }
     return true;
   };
 
   if (satisfiesBounds(0)) return 0;
   if (Number.isFinite(lower)) {
-    if (step !== undefined) {
-      let k = Math.ceil(lower / step);
-      let candidate = k * step;
-      if (lowerExclusive && candidate <= lower) {
-        k += 1;
-        candidate = k * step;
+    if (effectiveStep !== undefined) {
+      const parsedLower = parseFiniteDecimal(lower);
+      const aligned = parsedLower
+        ? alignDecimals(parsedLower, effectiveStep)
+        : undefined;
+      if (!aligned || aligned.den <= 0n) return undefined;
+      const truncQ = aligned.num / aligned.den;
+      const rem = aligned.num % aligned.den;
+      let k = rem > 0n ? truncQ + 1n : truncQ;
+      let candidate = multiplyDecimalStep(k, effectiveStep);
+      if (candidate !== undefined && lowerExclusive && candidate <= lower) {
+        k += 1n;
+        candidate = multiplyDecimalStep(k, effectiveStep);
       }
-      return satisfiesBounds(candidate) ? candidate : undefined;
+      return candidate !== undefined && satisfiesBounds(candidate)
+        ? candidate
+        : undefined;
     }
     const candidate = lowerExclusive
       ? lower === 0
@@ -2092,14 +2225,23 @@ function synthesizeNumberValue(
     return undefined;
   }
   if (Number.isFinite(upper)) {
-    if (step !== undefined) {
-      let k = Math.floor(upper / step);
-      let candidate = k * step;
-      if (upperExclusive && candidate >= upper) {
-        k -= 1;
-        candidate = k * step;
+    if (effectiveStep !== undefined) {
+      const parsedUpper = parseFiniteDecimal(upper);
+      const aligned = parsedUpper
+        ? alignDecimals(parsedUpper, effectiveStep)
+        : undefined;
+      if (!aligned || aligned.den <= 0n) return undefined;
+      const truncQ = aligned.num / aligned.den;
+      const rem = aligned.num % aligned.den;
+      let k = rem < 0n ? truncQ - 1n : truncQ;
+      let candidate = multiplyDecimalStep(k, effectiveStep);
+      if (candidate !== undefined && upperExclusive && candidate >= upper) {
+        k -= 1n;
+        candidate = multiplyDecimalStep(k, effectiveStep);
       }
-      return satisfiesBounds(candidate) ? candidate : undefined;
+      return candidate !== undefined && satisfiesBounds(candidate)
+        ? candidate
+        : undefined;
     }
     const candidate = upperExclusive ? upper - 1 : upper;
     return satisfiesBounds(candidate) ? candidate : undefined;
@@ -2555,13 +2697,9 @@ function evaluateStructuredOutputSchema(
       ) {
         hasIndeterminate = true;
       } else {
-        const ratio = value / schema.multipleOf;
-        const rounded = Math.round(ratio);
-        if (!Number.isSafeInteger(rounded)) {
-          hasIndeterminate = true;
-        } else if (Math.abs(ratio - rounded) > 1e-9) {
-          return "mismatch";
-        }
+        const multipleOutcome = evaluateMultipleOf(value, schema.multipleOf);
+        if (multipleOutcome === "mismatch") return "mismatch";
+        if (multipleOutcome === "indeterminate") hasIndeterminate = true;
       }
     }
   }

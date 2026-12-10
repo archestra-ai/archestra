@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { z } from "zod";
 import config from "@/config";
 import { childSessionId } from "@/openappa/actor";
 import {
@@ -4069,5 +4070,138 @@ describe("runtime nest with spawn-minted children", () => {
         },
       }),
     ).toEqual({ ticket: null });
+  });
+
+  test("rejects non-multiples in StructuredOutput numeric placeholders and validates emitted multiples independently", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: `default: 1` with `multipleOf: 1000000000000` (quotient 1e-12)
+    // is rejected as a non-multiple and replaced with `1000000000000`.
+    const largeDivisorSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["amount"],
+      properties: {
+        amount: {
+          type: "number",
+          multipleOf: 1_000_000_000_000,
+          minimum: 1,
+          maximum: 2_000_000_000_000,
+          default: 1,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const independentLargeValidator = z.fromJSONSchema(largeDivisorSchema);
+    expect(independentLargeValidator.safeParse({ amount: 1 }).success).toBe(
+      false,
+    );
+    const largePlaceholder = synthesize(largeDivisorSchema);
+    expect(largePlaceholder).toEqual({ amount: 1_000_000_000_000 });
+    expect(independentLargeValidator.parse(largePlaceholder)).toEqual({
+      amount: 1_000_000_000_000,
+    });
+
+    // 2. Off-by-one default (`1e12 + 1`, quotient `1 + 1e-12`) is also rejected.
+    const offByOneSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["amount"],
+      properties: {
+        amount: {
+          type: "number",
+          multipleOf: 1_000_000_000_000,
+          minimum: 1_000_000_000_000,
+          maximum: 2_000_000_000_000,
+          default: 1_000_000_000_001,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const independentOffByOneValidator = z.fromJSONSchema(offByOneSchema);
+    expect(
+      independentOffByOneValidator.safeParse({ amount: 1_000_000_000_001 })
+        .success,
+    ).toBe(false);
+    const offByOnePlaceholder = synthesize(offByOneSchema);
+    expect(offByOnePlaceholder).toEqual({ amount: 1_000_000_000_000 });
+    expect(independentOffByOneValidator.parse(offByOnePlaceholder)).toEqual({
+      amount: 1_000_000_000_000,
+    });
+
+    // 3. Sub-epsilon non-zero quotient (`1 / 1e18`) is never accepted as a multiple,
+    // and negated sub-epsilon `not: { multipleOf: 1e18 }` fails closed as indeterminate.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["amount"],
+        properties: {
+          amount: {
+            type: "number",
+            multipleOf: 1e18,
+            minimum: 1,
+            maximum: 100,
+            default: 1,
+          },
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["amount"],
+        properties: {
+          amount: {
+            allOf: [
+              { type: "number", const: 1 },
+              { not: { multipleOf: 1e18 } },
+            ],
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Exact decimal step (`multipleOf: 0.1` in `[0.25, 0.35]`) emits `0.3` (not `0.30000000000000004`),
+    // and fractional `multipleOf` on `type: "integer"` emits the least integer multiple (`2 = 5 * 0.4`).
+    const decimalAndIntegerSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["ratio", "count"],
+      properties: {
+        ratio: {
+          type: "number",
+          multipleOf: 0.1,
+          minimum: 0.25,
+          maximum: 0.35,
+          default: 0.26,
+        },
+        count: {
+          type: "integer",
+          multipleOf: 0.4,
+          minimum: 1,
+          maximum: 5,
+          default: 1,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const decimalPlaceholder = synthesize(decimalAndIntegerSchema);
+    expect(decimalPlaceholder).toEqual({ ratio: 0.3, count: 2 });
+    expect(
+      z.fromJSONSchema(decimalAndIntegerSchema).parse(decimalPlaceholder),
+    ).toEqual({ ratio: 0.3, count: 2 });
   });
 });

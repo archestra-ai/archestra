@@ -33,8 +33,9 @@ mod session;
 use crate::{
     admin_api::{ContentEncryption, DispatchPolicy, ReportingOptions},
     child_returns::{
-        AddressedChild, addressed_before_start, classify_addressed_child, rebind_child,
-        released_fan_out_spawn, released_spawn_binding, spawn_ref_from_receipt,
+        AddressedChild, addressed_before_start, child_terminal_stop_kind, classify_addressed_child,
+        rebind_child, record_child_terminal_stop, released_fan_out_spawn, released_spawn_binding,
+        spawn_ref_from_receipt, strip_internal_session_start_flags,
     },
     errors::{
         BindingFailure, Failure, Fault, failure, fork_refused, import_refused, invalid_input,
@@ -1214,7 +1215,18 @@ impl State {
                             &[&key.organization_id, &key.actor],
                         )?
                         .get(0);
-                    cipher.open_json(&field_context(&["openappa_sessions", &key.organization_id, &key.actor, "start_decision"]), stored).map_err(Into::into)
+                    cipher
+                        .open_json(
+                            &field_context(&[
+                                "openappa_sessions",
+                                &key.organization_id,
+                                &key.actor,
+                                "start_decision",
+                            ]),
+                            stored,
+                        )
+                        .map(strip_internal_session_start_flags)
+                        .map_err(Into::into)
                 })
                 .map_err(sql_failure);
         }
@@ -1516,6 +1528,11 @@ impl State {
         )
         .await?
         {
+            if actor.child.is_some()
+                && let Some(kind) = child_terminal_stop_kind(input.event, &decision)
+            {
+                record_child_terminal_stop(pg, &key.organization_id, &key.actor, kind)?;
+            }
             return Ok(decision);
         }
         let (decision, judged) = if let Some((reporting, args, endpoint)) = report {
@@ -1642,6 +1659,11 @@ impl State {
             &decision,
             session_binding(&input),
         )?;
+        if actor.child.is_some()
+            && let Some(kind) = child_terminal_stop_kind(input.event, &decision)
+        {
+            record_child_terminal_stop(pg, &key.organization_id, &key.actor, kind)?;
+        }
         Ok(decision)
     }
 

@@ -437,6 +437,131 @@ pub(crate) fn released_spawn_binding(
     .map_err(sql_failure)
 }
 
+const NON_TERMINAL_CHILD_OPERATION_PREFIXES: &[&str] = &[
+    "call:%",
+    "remedy:%",
+    "cancel:%",
+    "peer_send:%",
+    "yell:%",
+    "prompt:%",
+    "turn_end:%",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChildTerminalStopKind {
+    Return,
+    TurnEnd,
+}
+
+impl ChildTerminalStopKind {
+    const fn start_decision_flag(self) -> &'static str {
+        match self {
+            Self::Return => "terminal_return",
+            Self::TurnEnd => "terminal_turn_end",
+        }
+    }
+}
+
+pub(crate) fn child_terminal_stop_kind(
+    event: crate::input::HookEventKind,
+    decision: &Value,
+) -> Option<ChildTerminalStopKind> {
+    if decision.get("busy").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let decision_name = decision.get("decision").and_then(Value::as_str);
+    match event {
+        crate::input::HookEventKind::ChildEnd
+            if matches!(decision_name, Some("ack" | "child_return" | "defer_return")) =>
+        {
+            Some(ChildTerminalStopKind::Return)
+        }
+        crate::input::HookEventKind::ChildReturn
+            if matches!(decision_name, Some("ack" | "defer_return")) =>
+        {
+            Some(ChildTerminalStopKind::Return)
+        }
+        crate::input::HookEventKind::ChildTurnEnd if decision_name == Some("ack") => {
+            Some(ChildTerminalStopKind::TurnEnd)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn strip_internal_session_start_flags(mut start_decision: Value) -> Value {
+    if let Some(obj) = start_decision.as_object_mut() {
+        obj.remove("terminal_return");
+        obj.remove("terminal_turn_end");
+    }
+    start_decision
+}
+
+pub(crate) fn record_child_terminal_stop(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    actor: &str,
+    kind: ChildTerminalStopKind,
+) -> napi::Result<()> {
+    let organization_id = organization_id.to_owned();
+    let actor = actor.to_owned();
+    let flag = kind.start_decision_flag();
+    let cipher = pg.0.cipher().clone();
+    pg.with_client(move |client| {
+        let mut tx = client.transaction()?;
+        let Some(row) = tx.query_opt(
+            "SELECT start_decision FROM openappa_sessions \
+             WHERE organization_id = $1 AND actor = $2 \
+             FOR UPDATE",
+            &[&organization_id, &actor],
+        )?
+        else {
+            return Ok(());
+        };
+        let context = field_context(&[
+            "openappa_sessions",
+            &organization_id,
+            &actor,
+            "start_decision",
+        ]);
+        let mut start_decision = cipher
+            .open_json(&context, row.get(0))
+            .map_err(|err| PostgresError(err.to_string()))?;
+        if start_decision.get(flag).and_then(Value::as_bool) == Some(true) {
+            return Ok(());
+        }
+        if let Some(obj) = start_decision.as_object_mut() {
+            obj.insert(flag.to_owned(), Value::Bool(true));
+            let sealed = cipher
+                .seal_json(&context, &start_decision)
+                .map_err(|err| PostgresError(err.to_string()))?;
+            tx.execute(
+                "UPDATE openappa_sessions SET start_decision = $3 \
+                 WHERE organization_id = $1 AND actor = $2",
+                &[&organization_id, &actor, &sealed],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    })
+    .map_err(sql_failure)
+}
+
+fn is_terminal_child_receipt(receipt: &sealed::OpenedReceipt, no_return: bool) -> bool {
+    if receipt.decision.get("busy").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let decision = receipt.decision_text("decision");
+    match receipt.input_text("event").as_deref() {
+        Some("child_end") => matches!(
+            decision.as_deref(),
+            Some("ack" | "child_return" | "defer_return")
+        ),
+        Some("child_return") => matches!(decision.as_deref(), Some("ack" | "defer_return")),
+        Some("child_turn_end") if no_return => decision.as_deref() == Some("ack"),
+        _ => false,
+    }
+}
+
 pub(crate) struct ReleasedFanOutSpawn {
     pub(crate) no_return: bool,
     pub(crate) ready_to_settle: bool,
@@ -484,7 +609,8 @@ pub(crate) fn released_fan_out_spawn(
                 .and_then(Value::as_bool)
                 == Some(true);
 
-        let mut bound_children: Vec<String> = Vec::new();
+        let mut bound_children_count = 0usize;
+        let mut unresolved_children: Vec<String> = Vec::new();
         for row in client.query(
             "SELECT actor, session_id, start_decision \
              FROM openappa_sessions \
@@ -509,44 +635,87 @@ pub(crate) fn released_fan_out_spawn(
                 && start_decision.get("spawn_call_id").and_then(Value::as_str)
                     == Some(target_spawn_id.as_str())
             {
-                bound_children.push(child_session_id);
+                bound_children_count += 1;
+                let stamped_terminal = start_decision
+                    .get("terminal_return")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    || (no_return
+                        && start_decision
+                            .get("terminal_turn_end")
+                            .and_then(Value::as_bool)
+                            == Some(true));
+                if !stamped_terminal {
+                    unresolved_children.push(child_session_id);
+                }
             }
         }
 
-        let ready_to_settle = if bound_children.is_empty() {
+        let ready_to_settle = if bound_children_count == 0 {
             false
+        } else if unresolved_children.is_empty() {
+            true
         } else {
-            let child_receipts = sealed::read(
-                client,
-                &cipher,
-                sealed::Receipts::All,
-                "o.organization_id=$1 AND o.session_id = ANY($2)",
-                &[&organization_id, &bound_children],
-            )?;
             let mut finished_children: HashSet<String> = HashSet::new();
-            for child_receipt in child_receipts {
-                let busy =
-                    child_receipt.decision.get("busy").and_then(Value::as_bool) == Some(true);
-                if busy {
-                    continue;
-                }
-                let decision = child_receipt.decision_text("decision");
-                let terminal = match child_receipt.input_text("event").as_deref() {
-                    Some("child_end") => matches!(
-                        decision.as_deref(),
-                        Some("ack" | "child_return" | "defer_return")
+            if !cipher.is_encrypted() {
+                for row in client.query(
+                    &format!(
+                        "SELECT DISTINCT o.session_id \
+                         FROM openappa_operations o \
+                         WHERE o.organization_id = $1 \
+                           AND o.session_id = ANY($2) \
+                           AND o.status = 'complete' \
+                           AND NOT {ESCAPED} \
+                           AND NOT (o.operation_id LIKE ANY($3)) \
+                           AND COALESCE(o.decision->'busy', 'false'::jsonb) <> 'true'::jsonb \
+                           AND ( \
+                             (COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'child_end' \
+                               AND o.decision->>'decision' IN ('ack', 'child_return', 'defer_return')) \
+                             OR (COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'child_return' \
+                               AND o.decision->>'decision' IN ('ack', 'defer_return')) \
+                             OR ($4::boolean \
+                               AND COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'child_turn_end' \
+                               AND o.decision->>'decision' = 'ack') \
+                           )",
+                        ESCAPED = sealed::ESCAPED,
                     ),
-                    Some("child_return") => {
-                        matches!(decision.as_deref(), Some("ack" | "defer_return"))
-                    }
-                    Some("child_turn_end") if no_return => decision.as_deref() == Some("ack"),
-                    _ => false,
+                    &[
+                        &organization_id,
+                        &unresolved_children,
+                        &NON_TERMINAL_CHILD_OPERATION_PREFIXES,
+                        &no_return,
+                    ],
+                )? {
+                    finished_children.insert(row.get::<_, String>(0));
+                }
+                unresolved_children.retain(|child| !finished_children.contains(child));
+            }
+            if !unresolved_children.is_empty() {
+                let mode = if cipher.is_encrypted() {
+                    sealed::Receipts::All
+                } else {
+                    sealed::Receipts::Escaped
                 };
-                if terminal {
-                    finished_children.insert(child_receipt.session_id);
+                let child_receipts = sealed::read(
+                    client,
+                    &cipher,
+                    mode,
+                    "o.organization_id = $1 \
+                     AND o.session_id = ANY($2) \
+                     AND NOT (o.operation_id LIKE ANY($3))",
+                    &[
+                        &organization_id,
+                        &unresolved_children,
+                        &NON_TERMINAL_CHILD_OPERATION_PREFIXES,
+                    ],
+                )?;
+                for child_receipt in child_receipts {
+                    if is_terminal_child_receipt(&child_receipt, no_return) {
+                        finished_children.insert(child_receipt.session_id);
+                    }
                 }
             }
-            bound_children
+            unresolved_children
                 .iter()
                 .all(|child| finished_children.contains(child))
         };

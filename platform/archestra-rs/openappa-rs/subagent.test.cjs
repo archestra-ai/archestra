@@ -1341,3 +1341,136 @@ test('a spawned child and grandchild inherit pre-spawn parent tool results and r
     }
   }
 });
+
+test('fan-out settlement succeeds after >9 MiB of ordinary child tool history in plaintext and encrypted storage', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  // Each tool call stays under OpenAPPA's 256 KiB per-call argument cap while 40 calls
+  // accumulate >9.3 MiB in `openappa_operations` (exceeding the 8 MiB ReceiptLookupBudget).
+  const perCallBlob = 'x'.repeat(240 * 1024);
+
+  for (const mode of ['plaintext', 'encrypted', 'legacy-unstamped']) {
+    const organization = `subagent-large-wf-${randomUUID()}`;
+    const encryption =
+      mode === 'encrypted'
+        ? { key: Buffer.alloc(32, 7), scope: organization }
+        : undefined;
+    const parent = {
+      organization_id: organization,
+      presenter: 'attended',
+      caller_id: 'user:test',
+      session_id: `user:test|${randomUUID()}`,
+    };
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:a-wf-heavy`,
+      parent_id: parent.session_id,
+    };
+    const hook = async (session, event) =>
+      JSON.parse(
+        await native.dispatchHook(
+          JSON.stringify({ ...session, ...event }),
+          policy,
+          encryption,
+        ),
+      );
+
+    await hook(parent, { event: 'session_start' });
+    const spawn = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:wf-heavy',
+      tool: 'agent__reader',
+      arguments: { message: 'run heavy workflow' },
+      spawn: true,
+      fan_out_spawn: true,
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(spawn.decision, 'allow_call', `${mode}: ${JSON.stringify(spawn)}`);
+    const ack = await hook(parent, {
+      event: 'tool_result',
+      tool_call_id: 'wf-heavy',
+      output: '{"status":"async_launched","taskId":"w-heavy"}',
+      outcome: 'success',
+    });
+    assert.equal(ack.decision, 'ack', `${mode}: ${JSON.stringify(ack)}`);
+
+    const childStart = await hook(child, { event: 'session_start' });
+    assert.deepEqual(childStart, {
+      protocol: 1,
+      decision: 'ack',
+      fan_out: true,
+      spawn_call_id: 'wf-heavy',
+    });
+
+    // Record 40 x 240 KiB (>9.3 MiB) tool calls (including escaped NUL bytes in plaintext modes)
+    // and 40 x 240 KiB (>9.3 MiB) tool results, exceeding the 8 MiB ReceiptLookupBudget.
+    for (let i = 0; i < 40; i += 1) {
+      const payload = i < 38 && mode !== 'encrypted' ? `head\0${perCallBlob}` : perCallBlob;
+      const allowed = await hook(child, {
+        event: 'tool_call',
+        operation_id: `call:heavy-${i}`,
+        tool: 'publish',
+        arguments: { payload },
+        presentation,
+      });
+      assert.equal(allowed.decision, 'allow_call', `${mode} call ${i}: ${JSON.stringify(allowed)}`);
+      const res = await hook(child, {
+        event: 'tool_result',
+        tool_call_id: `heavy-${i}`,
+        output: payload,
+        outcome: 'success',
+      });
+      assert.ok(
+        res.decision === 'ack' || res.decision === 'replace_output',
+        `${mode} result ${i}: ${JSON.stringify(res)}`,
+      );
+    }
+
+    // Premature settle check before terminal stop must report false without hitting the 8 MiB budget.
+    const premature = await hook(parent, {
+      event: 'settle_call',
+      tool_call_id: 'wf-heavy',
+    });
+    assert.deepEqual(
+      premature,
+      { decision: 'ack', fan_out_settled: false },
+      `${mode}: premature settle must not fail on large child history`,
+    );
+
+    const ended = await hook(child, {
+      event: 'child_end',
+      operation_id: 'child_end:wf-heavy-final',
+      output: 'small verified workflow summary',
+    });
+    assert.equal(ended.decision, 'ack', `${mode}: ${JSON.stringify(ended)}`);
+
+    // Replaying session_start must strip internal terminal flags.
+    const replayedStart = await hook(child, { event: 'session_start' });
+    assert.deepEqual(replayedStart, childStart);
+
+    if (mode === 'legacy-unstamped') {
+      const client = new Client({ connectionString: databaseUrl });
+      await client.connect();
+      try {
+        await client.query(
+          `UPDATE openappa_sessions
+              SET start_decision = start_decision - 'terminal_return' - 'terminal_turn_end'
+            WHERE organization_id = $1 AND session_id = $2`,
+          [organization, child.session_id],
+        );
+      } finally {
+        await client.end();
+      }
+    }
+
+    const settled = await hook(parent, {
+      event: 'settle_call',
+      tool_call_id: 'wf-heavy',
+    });
+    assert.deepEqual(
+      settled,
+      { decision: 'ack', fan_out_settled: true, no_return: false },
+      `${mode}: completed fan-out must settle despite >9 MiB child tool history`,
+    );
+  }
+});

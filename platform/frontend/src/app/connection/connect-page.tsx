@@ -117,6 +117,7 @@ import {
   LastConnectedMark,
   useConnectedAgents,
 } from "./connected-agents";
+import { DesktopHistoryNotice } from "./desktop-history-notice";
 import { GatewayLink } from "./gateway-link";
 import { type IncludeChange, IncludeDialog } from "./include-dialog";
 import {
@@ -164,6 +165,7 @@ export function ConnectPage() {
   const updateUrlParams = useUpdateUrlParams();
   const [pickedId, setPickedId] = useState(() => searchParams.get("clientId"));
   const [dialog, setDialog] = useState<DialogKind | null>(null);
+  const includeButtonRef = useRef<HTMLButtonElement>(null);
   const data = useConnectPageData({
     pickedClientId: pickedId,
     pickedGatewayId: picks.gatewayId,
@@ -312,6 +314,7 @@ export function ConnectPage() {
               setFocus(item ?? null);
               setDialog(d);
             }}
+            includeButtonRef={includeButtonRef}
           />
 
           <Connector />
@@ -323,6 +326,7 @@ export function ConnectPage() {
             choices={choices}
             picks={picks}
             prompt={prompt}
+            onChooseWhatToInclude={() => setDialog("include")}
           />
         </div>
       </div>
@@ -347,6 +351,9 @@ export function ConnectPage() {
         choices={choices}
         picks={picks}
         onChange={update}
+        // The setup card's note opens it too, and goes when the LLM proxy is
+        // turned off there; the card's own control then takes the focus back.
+        fallbackFocus={includeButtonRef}
       />
     </div>
   );
@@ -630,6 +637,7 @@ function ConnectArea({
   choices,
   picks,
   prompt,
+  onChooseWhatToInclude,
 }: {
   data: ConnectPageData;
   client: ConnectClient;
@@ -639,6 +647,8 @@ function ConnectArea({
   picks: ConnectPicks;
   /** The generic prompt; null when every part is left out. */
   prompt: string | null;
+  /** Opens Choose what to include, for a note that names it. */
+  onChooseWhatToInclude: () => void;
 }) {
   const { copied, copy: copyText } = useCopy();
   const [origin, setOrigin] = useState("");
@@ -722,6 +732,9 @@ function ConnectArea({
   const startFinishing = () => setPhase("finish");
   // Desktop in third-party mode cannot install extensions: terminal setup.
   const [desktopTerminal, setDesktopTerminal] = useState(false);
+  // Whether Desktop's setup routes its models, as the download panel reports
+  // it. Unknown until the panel knows, when the user's choice decides.
+  const [desktopRouted, setDesktopRouted] = useState<boolean | null>(null);
   // The installer runs on the computer that downloads it, so installer mode
   // uses this computer's OS; only the terminal command can be for another.
   useEffect(() => {
@@ -830,6 +843,7 @@ function ConnectArea({
             skillsEnabled={data.skillsEnabled}
             pluginsEnabled={data.pluginsEnabled}
             onStarted={startFinishing}
+            onRoutingChange={setDesktopRouted}
             terminal={desktopTerminal}
             setupCache={desktopSetups.current}
             // The terminal command follows the page's OS switch; the
@@ -846,7 +860,12 @@ function ConnectArea({
                 onClick={() => setWindows(!windows)}
                 aria-hidden={!desktopTerminal}
                 tabIndex={desktopTerminal ? undefined : -1}
-                className={cn("self-start", !desktopTerminal && "invisible")}
+                // Hidden, it holds its column only where there is one, like
+                // the steps' own placeholder.
+                className={cn(
+                  "self-start",
+                  !desktopTerminal && "invisible hidden @xl:block",
+                )}
               >
                 <OneOf inline shown={windows ? 0 : 1}>
                   <span>Use the macOS / Linux command</span>
@@ -872,6 +891,29 @@ function ConnectArea({
               ))}
             </OneOf>
           </SetupNextSteps>
+          {/* What the LLM proxy costs Desktop, last in the card, in either
+              setup mode. A proxy with no provider to back it routes nothing,
+              and Desktop then keeps syncing. */}
+          {choices.proxy &&
+            data.partsFor(client).proxy &&
+            desktopRouted !== false && (
+              <DesktopHistoryNotice
+                size="xs"
+                className="mx-1 mt-5"
+                keepSync={
+                  <>
+                    To keep sync, turn off the LLM proxy in{" "}
+                    <TextButton
+                      className="font-medium"
+                      onClick={onChooseWhatToInclude}
+                    >
+                      Choose what to include
+                    </TextButton>
+                    .
+                  </>
+                }
+              />
+            )}
         </>
       ) : client.id === "chatgpt" ? (
         <>
@@ -1408,11 +1450,14 @@ function ProfileCard({
   routed,
   choices,
   onOpen,
+  includeButtonRef,
 }: {
   data: ConnectPageData;
   client: ConnectClient;
   /** This agent's model requests go through the LLM proxy. */
   routed: boolean;
+  /** The card's Choose what to include button. */
+  includeButtonRef: RefObject<HTMLButtonElement | null>;
   /** Every skill on offer; dimmed when the user leaves skills out. */
   skills: ConnectPageSkill[];
   skillsOff: boolean;
@@ -1568,6 +1613,7 @@ function ProfileCard({
             pluginsOn ||
             proxyOn) && (
             <Button
+              ref={includeButtonRef}
               variant="ghost"
               size="xs"
               className="-mr-1.5 shrink-0 text-muted-foreground"

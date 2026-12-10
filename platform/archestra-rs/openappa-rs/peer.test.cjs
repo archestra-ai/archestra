@@ -283,15 +283,17 @@ context_control = true
   assert.equal(admitted.kind, 'admitted');
   assert.equal(admitted.value, 'hello from the parent');
   // Delivery removes this row from the unread inbox, but native histories
-  // repeat it on later requests. Recheck its explicit proof, not inbox status.
+  // repeat it on later requests. The id, recipient and family admit it again;
+  // the sender and bytes the client shows are not proof, and the stored body
+  // is what comes back.
   const historyProof = {
     message_id: first.message_id,
     sender_session_id: parent.session_id,
     value: 'hello from the parent',
   };
   assert.deepEqual(await admit(child, historyProof), admitted);
-  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), { kind: 'unverified' });
-  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), { kind: 'unverified' });
+  assert.deepEqual(await admit(child, { ...historyProof, value: 'changed' }), admitted);
+  assert.deepEqual(await admit(child, { ...historyProof, sender_session_id: child.session_id }), admitted);
   assert.deepEqual(await admit(parent, historyProof), { kind: 'unverified' });
   assert.deepEqual(await admit(child, { ...historyProof, message_id: randomUUID() }), { kind: 'unverified' });
 

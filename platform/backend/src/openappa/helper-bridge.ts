@@ -35,12 +35,30 @@ export type HelperConsultOutcome =
   | { kind: "not_found" }
   | {
       kind: "failed";
+      cause: HelperFailureCause;
       reason: string;
       exitStatus?: number;
       diagnostics?: HelperDiagnostics;
     }
   | { kind: "timed_out"; diagnostics?: HelperDiagnostics }
   | { kind: "busy" };
+
+/**
+ * Why a consult failed, which decides whether the same consult can pass on a
+ * retry.
+ */
+export type HelperFailureCause =
+  /** A credential the helper needs is unbound or has no organization value. */
+  | "credential"
+  /** The secret store failed while resolving a credential's value. */
+  | "credential_unresolvable"
+  | "sandbox_unavailable"
+  | "helper_exited"
+  | "helper_unparsable"
+  /** The consult is not one the platform's audience source serves. */
+  | "audience_unsupported"
+  /** The audience selector or member names nothing exactly. */
+  | "audience_refused";
 
 /**
  * Runs a battery's helper script for one consult: the install named in the
@@ -151,6 +169,10 @@ class OpenAppaHelperBridge {
       if ("failure" in entry)
         return {
           kind: "failed",
+          cause:
+            entry.failure === "unresolvable"
+              ? "credential_unresolvable"
+              : "credential",
           reason: `credential ${entry.credential} ${CREDENTIAL_FAILURES[entry.failure]}`,
         };
       secretEnv.push({ name: entry.credential, value: entry.value });
@@ -211,13 +233,18 @@ class OpenAppaHelperBridge {
           { installId: install.id, externalName: external.name, error },
           "OpenAPPA battery helper could not run",
         );
-        return { kind: "failed", reason: "the helper sandbox is unavailable" };
+        return {
+          kind: "failed",
+          cause: "sandbox_unavailable",
+          reason: "the helper sandbox is unavailable",
+        };
       }
       const diagnostics = helperDiagnostics(executed.stderr);
       if (executed.timedOut) return { kind: "timed_out", diagnostics };
       if (executed.exitCode !== 0)
         return {
           kind: "failed",
+          cause: "helper_exited",
           reason: `the helper exited with status ${executed.exitCode}`,
           exitStatus: executed.exitCode,
           diagnostics,
@@ -227,6 +254,7 @@ class OpenAppaHelperBridge {
         ? { kind: "answered", answer, diagnostics }
         : {
             kind: "failed",
+            cause: "helper_unparsable",
             reason: "the helper did not print a JSON object",
             diagnostics,
           };
@@ -296,7 +324,7 @@ class OpenAppaHelperBridge {
         { err: error, installId: install.id, credential },
         "OpenAPPA battery credential could not be resolved",
       );
-      value = null;
+      return { credential, failure: "unresolvable" };
     }
     return value === null
       ? { credential, failure: "no_organization_value" }
@@ -320,11 +348,12 @@ type ResolvedCredential =
   | { credential: string; value: string }
   | { credential: string; failure: CredentialFailure };
 
-type CredentialFailure = "unbound" | "no_organization_value";
+type CredentialFailure = "unbound" | "no_organization_value" | "unresolvable";
 
 const CREDENTIAL_FAILURES: Record<CredentialFailure, string> = {
   unbound: "is unbound",
   no_organization_value: "has no organization value",
+  unresolvable: "could not be resolved",
 };
 
 const CONSUMER_ID = "openappa-helper-bridge";

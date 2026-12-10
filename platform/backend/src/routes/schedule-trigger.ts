@@ -196,12 +196,14 @@ const scheduleTriggerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }),
         );
       }
-      // The schema requires an agent when there is no project.
+      // The schema requires an agent and a name when there is no project.
       if (!agentId) throw new ApiError(400, "agentId is required");
+      const name = rest.name?.trim();
+      if (!name) throw new ApiError(400, "name is required");
       // A private project named after the schedule holds it, as when a
       // schedule is made from a chat.
       const { trigger } = await createScheduleTriggerWithProject({
-        body: { ...rest, agentId },
+        body: { ...rest, agentId, name },
         userId: user.id,
         organizationId,
       });

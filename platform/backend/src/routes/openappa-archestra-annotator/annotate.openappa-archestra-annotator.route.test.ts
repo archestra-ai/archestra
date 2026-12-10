@@ -305,7 +305,7 @@ describe("archestra annotator", () => {
     const first = await annotate(bearer());
     const second = await annotate(bearer());
 
-    expect(first.statusCode).toBe(502);
+    expect(first.statusCode).toBe(409);
     expect(second.json()).toEqual({ rank: "trusted" });
     expect(sent.map(({ body }) => "response_format" in body)).toEqual([
       true,
@@ -678,7 +678,7 @@ describe("archestra annotator", () => {
 
     const response = await annotate(bearer());
 
-    expect(response.statusCode).toBe(502);
+    expect(response.statusCode).toBe(409);
     expect(response.json().error.message).toBe(
       `The model call failed: openai/gpt-4o-mini with key "Revoked OpenAI" (${key.id}) was rejected upstream with 401: API key is invalid.`,
     );
@@ -689,6 +689,8 @@ describe("archestra annotator", () => {
     { upstream: 402, consult: 429 },
     { upstream: 503, consult: 502 },
     { upstream: 504, consult: 502 },
+    { upstream: 408, consult: 504 },
+    { upstream: 425, consult: 502 },
   ])(
     "sends a call the LLM proxy answers with $upstream only once",
     async ({ upstream, consult }) => {
@@ -731,6 +733,15 @@ describe("archestra annotator", () => {
       true,
       false,
     ]);
+  });
+
+  test("answers 502 when the model answers no JSON object, so the runtime retries it", async () => {
+    await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
+    answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
+      completion("<annotation>not json</annotation>"),
+    );
+
+    expect((await annotate(bearer())).statusCode).toBe(502);
   });
 
   test("cancels its LLM proxy call when the runtime hangs up", async () => {

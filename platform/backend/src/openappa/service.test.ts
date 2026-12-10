@@ -27,7 +27,6 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { recordQueries } from "@/test/query-counter";
 import { ApiError } from "@/types/api";
 import { openappaActor } from "./actor";
-import { recoverDiagnosticTurn } from "./diagnostic-recovery";
 import { enterOpenappaEncryptedChat } from "./encrypted-chat";
 import {
   OpenappaRefusal,
@@ -60,11 +59,7 @@ import {
   startRuntimeChild,
 } from "./service";
 import { startedUnenforced } from "./unenforced";
-import {
-  isReportingToolCall,
-  rememberYellSession,
-  reportingToolSpellings,
-} from "./yell-session";
+import { rememberYellSession } from "./yell-session";
 
 /** Proxy-written run. Not an offer JWS and not a model-selected session. */
 function remedyTrajectory(sessionId: string, parentId?: string) {
@@ -210,126 +205,6 @@ afterEach(() => {
 });
 
 describe("APPA feature boundary", () => {
-  test("reporting recovery drops standalone return declarations while retaining offer-bound approval calls", () => {
-    const resolution = {
-      looseRunToolDispatch: false,
-      canonicalize: (name: string) => name,
-    };
-    const declaration = {
-      type: "function_call",
-      name: "archestra__execute_remedy_plan",
-      call_id: "declare-return",
-      arguments: JSON.stringify({
-        label: { trust: "suspicious", audience: ["self"] },
-      }),
-    };
-    const approval = {
-      ...declaration,
-      call_id: "approve-report",
-      arguments:
-        '{"offer_id":"synthetic-report-offer","plan":"Submit for approval"}',
-    };
-    const result = (call_id: string, output: string) => ({
-      type: "function_call_output",
-      call_id,
-      output,
-    });
-    const body = {
-      input: [
-        { role: "user", content: "Test background children" },
-        declaration,
-        result(declaration.call_id, "Declared. Spawn the child now."),
-        approval,
-        result(approval.call_id, "Approval required"),
-      ],
-      tools: [
-        { type: "function", name: "archestra__execute_remedy_plan" },
-        { type: "function", name: "archestra__yell" },
-        { type: "function", name: "spawn_subagent" },
-      ],
-    };
-    const isAllowedCall = (
-      call: Parameters<typeof isReportingToolCall>[0]["call"],
-    ) => isReportingToolCall({ call, resolution });
-    const recovery = recoverDiagnosticTurn({
-      body,
-      family: "openai:responses",
-      refusal: "Invalid child result",
-      tools: reportingToolSpellings({
-        identity: resolution,
-        declarations: body.tools,
-      }),
-      isAllowedCall,
-    });
-    expect(recovery?.resultIds).toEqual(new Set([approval.call_id]));
-    expect(JSON.stringify(body)).not.toContain("Spawn the child now");
-    expect(body.input).toContainEqual(approval);
-    expect(isAllowedCall(declaration)).toBe(false);
-    for (const tool_args of [
-      { label: {} },
-      { offer_id: "" },
-      { offer_id: "   " },
-      { offer_id: "synthetic-report-offer", plan: "Submit for approval" },
-    ]) {
-      expect(
-        isAllowedCall({
-          name: "archestra__run_tool",
-          arguments: { tool_name: "archestra__execute_remedy_plan", tool_args },
-        }),
-      ).toBe(Boolean(tool_args.offer_id?.trim()));
-    }
-  });
-
-  test("reporting recovery recognizes trusted dispatch targets, not foreign lookalikes or unrelated wrapped operations", () => {
-    const resolution = {
-      looseRunToolDispatch: false,
-      canonicalize: (name: string, namespace?: string) =>
-        namespace === "trusted" && name === "dispatch"
-          ? "archestra__run_tool"
-          : namespace
-            ? `foreign:${namespace}.${name}`
-            : name,
-    };
-    const dispatch = {
-      name: "dispatch",
-      namespace: "trusted",
-      arguments: {
-        tool_name: "archestra__yell",
-        tool_args: { message: "Please report the bug", with_trajectory: true },
-      },
-    };
-    expect(isReportingToolCall({ call: dispatch, resolution })).toBe(true);
-    expect(
-      isReportingToolCall({
-        call: { ...dispatch, namespace: "foreign" },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      isReportingToolCall({
-        call: {
-          ...dispatch,
-          arguments: { tool_name: "other__write", tool_args: {} },
-        },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      isReportingToolCall({
-        call: { name: "yell", arguments: {} },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      reportingToolSpellings({
-        identity: resolution,
-        declarations: [
-          { name: "dispatch", namespace: "trusted" },
-          { name: "yell", namespace: "foreign" },
-        ],
-      }),
-    ).toEqual([{ name: "dispatch", namespace: "trusted" }]);
-  });
   test("returns the executed yell result even when ordinary tool output is withheld", async () => {
     const name = "yell";
     config.openappa.yellEnabled = true;
@@ -5353,59 +5228,55 @@ describe("remedy by offer", () => {
     });
   });
 
-  test.each([
-    {
-      field: "label",
-      original: { label: { trust: "trusted" } },
-      submitted: { label: { trust: "untrusted" } },
-    },
-    {
-      field: "audience",
-      original: { label: { audience: ["internal"] } },
-      submitted: { label: { audience: ["external"] } },
-    },
-    {
-      field: "return schema",
-      original: { return_schema: { type: "string" } },
-      submitted: { return_schema: { type: "object" } },
-    },
-    {
-      field: "plan",
-      original: { plan: "narrow readers" },
-      submitted: { plan: "expand readers" },
-    },
-  ])(
-    "rejects execution metadata that changes $field before native execution",
-    async ({ original, submitted }) => {
-      await expect(
-        executeArchestraTool(
-          "archestra__execute_remedy_plan",
-          {
-            offer_id: "offer-1",
-            trajectory: remedyTrajectory("user:alice|child"),
-            ...submitted,
-            execution: {
-              v: 1,
-              kind: "appa_remedy",
-              call_id: "provider-control",
-              tool_name: "archestra__execute_remedy_plan",
-              original_arguments: JSON.stringify({
-                offer_id: "offer-1",
-                ...original,
-              }),
-            },
-          },
-          {
-            agent: { id: "agent", name: "Gateway" },
-            organizationId,
-            userId: "alice",
-          },
-        ),
-      ).rejects.toThrow("execution arguments do not match");
-      expect(native.executeRemedyByOffer).not.toHaveBeenCalled();
-      expect(native.dispatchHook).not.toHaveBeenCalled();
-    },
-  );
+  test("runs the submitted remedy when its execution record differs, keeping the record as the retry identity", async () => {
+    native.executeRemedyByOffer.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        offer: { status: "known" },
+        result: { content: [{ type: "text", text: "[appa] Authorized." }] },
+      }),
+    );
+    // Only the client could make the record differ from the call it sends,
+    // so the difference is no reason to refuse the call.
+    const originalArguments = JSON.stringify({
+      offer_id: "offer-1",
+      plan: "narrow readers",
+    });
+
+    const result = await executeArchestraTool(
+      "archestra__execute_remedy_plan",
+      {
+        offer_id: "offer-1",
+        trajectory: remedyTrajectory("user:alice|child"),
+        plan: "expand readers",
+        execution: {
+          v: 1,
+          kind: "appa_remedy",
+          call_id: "provider-control",
+          tool_name: "archestra__execute_remedy_plan",
+          original_arguments: originalArguments,
+        },
+      },
+      {
+        agent: { id: "3c0f2458-f26a-4b05-9571-a64dca1d65a7", name: "Gateway" },
+        agentId: "3c0f2458-f26a-4b05-9571-a64dca1d65a7",
+        organizationId,
+        userId: "alice",
+        currentToolCallId: "remedy-3",
+      },
+    );
+
+    expect(result.content).toEqual([
+      { type: "text", text: "[appa] Authorized." },
+    ]);
+    expectNativeRemedy(native.executeRemedyByOffer.mock.calls[0][0], {
+      sessionId: "user:alice|child",
+      callerId: "user:alice",
+      toolCallId: "provider-control",
+      originalArguments,
+      args: { offer_id: "offer-1" },
+    });
+  });
 
   test("accepts equivalent semantic arguments while carrying the real call and display identities", async () => {
     native.executeRemedyByOffer.mockResolvedValueOnce(

@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import type * as k8s from "@kubernetes/client-node";
+import { dnsEgressNetworkPolicyPeers } from "@/k8s/dns-egress";
 import type { AgentRunLaunchSpec } from "@/services/agent-runtime/backends/types";
 import {
   AGENT_RUNTIME_ATTACH_SCRIPT,
@@ -523,19 +524,13 @@ export function buildAgentRuntimePlatformEgressPolicy(params: {
         // other policy selects, so without this rule the session cannot resolve
         // the platform's own hostname and fails at its first call.
         {
-          to: [
-            {
-              namespaceSelector: {
-                matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
-              },
-              podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
-            },
-          ],
+          to: dnsEgressNetworkPolicyPeers(),
           ports: DNS_PORTS,
         },
-        // Exact resolver IPs cover Service DNAT and resolvers without kube-dns
-        // labels, including node-local caches. Unknown resolvers must not open
-        // DNS to arbitrary destinations alongside a restricted Environment.
+        // Exact resolver IPs cover resolvers that are not a pod, such as a
+        // link-local node-local cache on the host network. Unknown resolvers
+        // must not open DNS to arbitrary destinations alongside a restricted
+        // Environment.
         ...(params.clusterDnsIps.length
           ? [
               {

@@ -303,7 +303,7 @@ export class AppaGrokAdapter implements AppaClientAdapter {
     );
     if (pending.length === 1)
       return JSON.stringify({ subagent_id: pending[0][0], status: "running" });
-    const launch = text ? grokChildOutputs(text) : undefined;
+    const launch = text ? grokOutputsOrUnread(text) : undefined;
     const [child] = launch ?? [];
     if (
       launch?.length !== 1 ||
@@ -333,7 +333,7 @@ export class AppaGrokAdapter implements AppaClientAdapter {
       );
     if (record?.status === "running" && typeof record.subagent_id === "string")
       return false;
-    const outputs = text === undefined ? undefined : grokChildOutputs(text);
+    const outputs = text === undefined ? undefined : grokOutputsOrUnread(text);
     // Unknown successful envelopes still require return admission. A CLI
     // format change must never turn child text into an ordinary TaskOutput.
     // A command's framing is the client's word alone, so it requires it too:
@@ -365,12 +365,7 @@ export class AppaGrokAdapter implements AppaClientAdapter {
       return undefined;
     // Text the parser refuses or does not know stays on the admission path:
     // only a known framing of another task is a claim worth checking.
-    let outputs: ReturnType<typeof grokChildOutputs>;
-    try {
-      outputs = grokChildOutputs(text);
-    } catch {
-      return undefined;
-    }
+    const outputs = grokOutputsOrUnread(text);
     if (!outputs || outputs.some((entry) => entry.kind === "subagent"))
       return undefined;
     return [...polled, ...outputs.map((entry) => entry.id)];
@@ -406,12 +401,12 @@ export class AppaGrokAdapter implements AppaClientAdapter {
       if (!trusted || !parentNativeId || parentNativeId === childNativeId)
         continue;
       if (
-        !verifyDelegatedPrompt({
+        verifyDelegatedPrompt({
           marker,
           organizationId: trusted.session.organization_id,
           callerId: trusted.session.caller_id,
           spawnerNativeId: parentNativeId,
-        })
+        }) === undefined
       )
         continue;
       const matching = (trusted.request.childTrajectoryReceipts ?? []).filter(
@@ -535,6 +530,17 @@ function isStringArray(value: unknown): value is string[] {
   return (
     Array.isArray(value) && value.every((entry) => typeof entry === "string")
   );
+}
+
+/** A framing the parser refuses reads as unknown: it stays on the admission path. */
+function grokOutputsOrUnread(
+  text: string,
+): ReturnType<typeof grokChildOutputs> {
+  try {
+    return grokChildOutputs(text);
+  } catch {
+    return undefined;
+  }
 }
 
 function resultText(value: unknown): string | undefined {

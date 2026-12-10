@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
   isBuiltInCatalogId,
   MCP_HUMAN_RULING_META_KEY,
@@ -19,6 +18,7 @@ import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaDeploymentModel from "@/models/openappa-deployment";
 import OpenappaExternalConsultModel from "@/models/openappa-external-consult";
 import OpenAppaSessionModel from "@/models/openappa-session";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -33,6 +33,7 @@ import {
   parseCurrentTrajectory,
 } from "@/openappa/current-trajectory";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   type ClosedHitlReviewOutcome,
   clearHitlReview,
   closureFromReviewOutcome,
@@ -1259,29 +1260,9 @@ const registry = defineArchestraTools([
         return unknownOfferResult();
       }
       const submittedSemantic = RemedyPlanCallSchema.parse(submittedArguments);
+      // The retry identity: the call as the proxy released it. Only the
+      // client could make it differ from the arguments it sends here.
       const originalArguments = execution?.original_arguments;
-      let originalSemantic = submittedSemantic;
-      if (originalArguments) {
-        try {
-          originalSemantic = RemedyPlanCallSchema.parse(
-            JSON.parse(originalArguments),
-          );
-        } catch {
-          throw new ApiError(
-            400,
-            "Malformed original arguments in execution record",
-          );
-        }
-      }
-      if (
-        execution &&
-        !isDeepStrictEqual(originalSemantic, submittedSemantic)
-      ) {
-        throw new ApiError(
-          400,
-          "OpenAPPA execution arguments do not match the remedy call",
-        );
-      }
       // `plan` remains in the exact original arguments for receipt matching but
       // is not runtime remedy input.
       const { plan: _plan, ...remedy } = submittedSemantic;
@@ -1345,7 +1326,14 @@ const registry = defineArchestraTools([
           // A human ruling that won the race is still spendable. A stored
           // closure, including one with no closure metadata, is not.
           if (decided?.ruling !== "approve" && decided?.ruling !== "deny") {
-            return unansweredReviewResult(remedy.offer_id, previousOutcome);
+            return unansweredReviewResult(
+              remedy.offer_id,
+              previousOutcome,
+              previousOutcome === "review_unavailable" &&
+                (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
+                  reviewSession,
+                )),
+            );
           }
         }
       }
@@ -1366,6 +1354,7 @@ const registry = defineArchestraTools([
       let ruling: "approve" | "deny" | undefined;
       let reviewOutcome: ClosedHitlReviewOutcome | undefined;
       let precheckRefusal: string | undefined;
+      let backgroundChild = false;
       if (review) {
         // Check that the reviewed call can run before prompting the user.
         // A refusal is recorded as this remedy's result.
@@ -1391,6 +1380,12 @@ const registry = defineArchestraTools([
             // A none entry from before closures were stored has no reason.
             // That is not a denial, and it must not open another question.
             reviewOutcome = reviewOutcomeFromClosure(cached.closure);
+          } else if (
+            await OpenAppaSpawnCorrelationModel.isBackgroundChild(reviewSession)
+          ) {
+            // Nobody can answer a review shown to a background subagent.
+            backgroundChild = true;
+            reviewOutcome = "review_unavailable";
           } else if (context.mrtr || context.elicitation) {
             const toolDescription = await reviewedToolDescription({
               review,
@@ -1537,7 +1532,11 @@ const registry = defineArchestraTools([
                 offerId: remedy.offer_id,
                 outcome: reviewOutcome,
               });
-            return unansweredReviewResult(remedy.offer_id, reviewOutcome);
+            return unansweredReviewResult(
+              remedy.offer_id,
+              reviewOutcome,
+              backgroundChild,
+            );
           }
         } else {
           if (callId)
@@ -1547,7 +1546,11 @@ const registry = defineArchestraTools([
               offerId: remedy.offer_id,
               outcome: reviewOutcome,
             });
-          return unansweredReviewResult(remedy.offer_id, reviewOutcome);
+          return unansweredReviewResult(
+            remedy.offer_id,
+            reviewOutcome,
+            backgroundChild,
+          );
         }
       }
 
@@ -2013,7 +2016,16 @@ async function claimStagedRuling(params: {
 function unansweredReviewResult(
   offerId: string,
   outcome: ClosedHitlReviewOutcome,
+  backgroundChild = false,
 ): CallToolResult {
+  if (backgroundChild) {
+    return result({
+      ok: false,
+      outcome,
+      offer_id: offerId,
+      instruction: BACKGROUND_CHILD_REVIEW_MESSAGE,
+    });
+  }
   const reason = {
     review_declined:
       "The client declined the review form. That is not a human denial.",

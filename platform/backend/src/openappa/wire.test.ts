@@ -8,10 +8,7 @@ import { extractGatewayToolDeclarations } from "@/routes/proxy/utils/gateway-too
 import { resolveGatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import { beforeEach, describe, expect, test } from "@/test";
 import { openappaActor } from "./actor";
-import {
-  collectAndStripChildReturns,
-  mintChildReturnMarker,
-} from "./child-return";
+import { collectAndStripChildReturns, childReturnMarker } from "./child-return";
 import { mintChildTrajectoryReceipt } from "./child-trajectory-receipt";
 import { mintDelegationMarker } from "./delegation";
 import {
@@ -440,7 +437,7 @@ describe("child trajectory receipt text carriers", () => {
       ...scope,
       spawnerNativeId: "s1",
     });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
+    const returned = childReturnMarker();
     if (!trajectory || !returned) throw new Error("expected minted carriers");
     const response = { content: [{ type: "text", text: admitted }] };
     expect(
@@ -502,7 +499,7 @@ describe("child trajectory receipt text carriers", () => {
       ...scope,
       spawnerNativeId: "s1",
     });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
+    const returned = childReturnMarker();
     if (!trajectory || !returned) throw new Error("expected minted carriers");
     const completeResponse = `${trajectory}\n\n${admitted}\n\n${returned}`;
     // The child-return collector recognizes a standalone notification in
@@ -4328,7 +4325,6 @@ describe("APPA request preflight", () => {
       callerId: "user:u",
       parentId: "s1:a1",
       spawnerNativeId: "s1",
-      prompt,
     });
     const history = () => [
       { role: "user", content: `${prompt}\n\n${marker}` },
@@ -5241,9 +5237,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "toolu_spawn",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const notification = (id: string) =>
       `<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
@@ -5306,9 +5299,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "call_1",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const inputTokens = {
       model: "gpt-5.5",
@@ -5378,9 +5368,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "call_1",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const inputTokens = {
       model: "gpt-5.5",

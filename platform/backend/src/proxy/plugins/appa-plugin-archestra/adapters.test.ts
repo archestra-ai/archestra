@@ -2972,7 +2972,6 @@ describe("runtime workspace anchor", () => {
       callerId,
       parentId: child("t1"),
       spawnerNativeId: "t0",
-      prompt: "continue",
       spawnCallId: "spawn-g",
       runtimeSessionId,
     });
@@ -3083,7 +3082,6 @@ function opening(params: {
     callerId: "user:user",
     parentId: params.parentId,
     spawnerNativeId: params.spawner,
-    prompt: PROMPT,
     spawnCallId: params.spawnCallId,
   });
   return `${PROMPT}\n\n${marker}`;
@@ -3100,7 +3098,6 @@ function nestedChild(params: {
     callerId: "user:user",
     parentId: params.parentId,
     spawnerNativeId: "s1",
-    prompt: "continue",
     spawnCallId: "spawn-g",
     ...(params.runtimeSessionId
       ? { runtimeSessionId: params.runtimeSessionId }
@@ -3211,7 +3208,6 @@ describe("runtime nest with spawn-minted children", () => {
       callerId,
       parentId,
       spawnerNativeId: "session_parent",
-      prompt,
       spawnCallId,
       runtimeSessionId,
     });

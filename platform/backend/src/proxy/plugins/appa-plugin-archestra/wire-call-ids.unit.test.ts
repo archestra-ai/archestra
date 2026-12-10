@@ -5,9 +5,6 @@ const longId = `gemsig-${"s".repeat(2000)}.gemini-call-read-1`;
 const policyId = "gemini-call-read-1";
 const proof = {
   name: "read",
-  action: "read",
-  session: { organization_id: "organization", session_id: "session" },
-  spawn: false,
   wrapped: false,
 };
 

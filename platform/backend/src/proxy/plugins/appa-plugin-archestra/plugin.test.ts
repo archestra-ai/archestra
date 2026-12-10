@@ -62,6 +62,7 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { spyOnLogger } from "@/test/logging";
 import { openappaLedgerUrl } from "@/test/openappa-ledger";
+import { mockToolBatch } from "@/test/openappa-native-mock";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
@@ -9605,44 +9606,46 @@ describe("rendering runtime text for this client", () => {
         .spyOn(database, "getDatabaseConnectionString")
         .mockReturnValue("postgresql://unused:unused@127.0.0.1:1/unused");
       const events: Array<Record<string, unknown>> = [];
-      const dispatch = vi
-        .spyOn(native, "dispatchHook")
-        .mockImplementation(async (raw) => {
-          const event = JSON.parse(raw);
-          events.push(event);
-          return JSON.stringify(
-            event.event === "tool_call"
-              ? event.tool === "probe__allowed"
-                ? { decision: "allow_call" }
-                : {
-                    decision: "deny_call",
-                    feedback,
-                    ...(mode === "omitted offers stay unknown"
+      const decide = async (raw: string) => {
+        const event = JSON.parse(raw);
+        events.push(event);
+        return JSON.stringify(
+          event.event === "tool_call"
+            ? event.tool === "probe__allowed"
+              ? { decision: "allow_call" }
+              : {
+                  decision: "deny_call",
+                  feedback,
+                  ...(mode === "omitted offers stay unknown"
+                    ? {}
+                    : { offers: [] }),
+                }
+            : event.event === "tool_result"
+              ? {
+                  decision: "deny_call",
+                  feedback,
+                  approved_output: feedback,
+                  output_source: "runtime",
+                  ...(mode === "current offered remedy clears STOP"
+                    ? { offers: [{ offer_id: "later-offer" }] }
+                    : mode === "current unknown offers clear STOP"
                       ? {}
                       : { offers: [] }),
-                  }
-              : event.event === "tool_result"
-                ? {
-                    decision: "deny_call",
-                    feedback,
-                    approved_output: feedback,
-                    output_source: "runtime",
-                    ...(mode === "current offered remedy clears STOP"
-                      ? { offers: [{ offer_id: "later-offer" }] }
-                      : mode === "current unknown offers clear STOP"
-                        ? {}
-                        : { offers: [] }),
-                    ...(mode === "current pending review clears STOP"
-                      ? {
-                          review: [
-                            { offer_id: "pending", text: "Await review" },
-                          ],
-                        }
-                      : {}),
-                  }
-                : { decision: "ack" },
-          );
-        });
+                  ...(mode === "current pending review clears STOP"
+                    ? {
+                        review: [{ offer_id: "pending", text: "Await review" }],
+                      }
+                    : {}),
+                }
+              : { decision: "ack" },
+        );
+      };
+      const dispatch = vi
+        .spyOn(native, "dispatchHook")
+        .mockImplementation(decide);
+      const batch = vi
+        .spyOn(native, "dispatchToolCalls")
+        .mockImplementation(mockToolBatch(decide));
       const contextFor = (sessionId: string) => {
         const context = requestContext({ sessionId, organizationId });
         trustedOf(context).request = {
@@ -9744,6 +9747,7 @@ describe("rendering runtime text for this client", () => {
         if (!collision) expect(text).not.toContain("STOP this blocked action");
       } finally {
         cacheSet?.mockRestore();
+        batch.mockRestore();
         dispatch.mockRestore();
         connection.mockRestore();
         initialize.mockRestore();

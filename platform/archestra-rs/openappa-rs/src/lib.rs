@@ -37,8 +37,9 @@ use crate::{
         released_spawn_binding, spawn_ref_from_receipt,
     },
     errors::{
-        BindingFailure, Failure, Fault, failure, fork_refused, invalid_input, invariant,
-        is_policy_moved, lease_lost, panicked, policy_moved, receipt_failure, sql_failure, storage,
+        BindingFailure, Failure, Fault, failure, fork_refused, import_refused, invalid_input,
+        invariant, is_policy_moved, lease_lost, panicked, policy_moved, receipt_failure,
+        sql_failure, storage,
     },
     input::{
         ExecutionOutcome, HookEventKind, Input, OfferOwner, RulingInput, open_calls, required,
@@ -59,9 +60,10 @@ use crate::{
         with_approved_output, with_presentation_offers, with_refusal_outcomes,
     },
     session::{
-        SessionKey, check_session_identity, mark_busy_hold, operation_key, presentation_options,
-        processed_result_key, recorded_root, require_decision, result_presentation_options,
-        root_id, session_actor, session_binding, wire,
+        SessionKey, check_session_identity, import_source, mark_busy_hold, operation_key,
+        presentation_options, processed_result_key, recorded_root, require_decision,
+        result_presentation_options, root_id, session_actor, session_binding, started_trajectory,
+        wire,
     },
 };
 use appa_eventlog::{
@@ -270,6 +272,78 @@ async fn run(
     policy: deployments::HostedPolicy,
     encryption: Option<ContentEncryption>,
 ) -> napi::Result<String> {
+    run_inputs(input, None, policy, encryption).await
+}
+
+/// Decide a turn's ordinary proposals under one authenticated session envelope.
+#[napi(js_name = "dispatchToolCalls")]
+pub async fn dispatch_tool_calls(
+    input: String,
+    policy: DispatchPolicy,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Batch {
+        session: serde_json::Map<String, Value>,
+        calls: Vec<serde_json::Map<String, Value>>,
+    }
+    let batch: Batch = serde_json::from_str(&input).map_err(invalid_input)?;
+    let mut calls = Vec::with_capacity(batch.calls.len());
+    let mut ids = std::collections::HashSet::new();
+    for event in batch.calls {
+        if event.keys().any(|field| {
+            !matches!(
+                field.as_str(),
+                "operation_id"
+                    | "event"
+                    | "tool"
+                    | "arguments"
+                    | "spelling"
+                    | "dispatch"
+                    | "spawn"
+                    | "presentation"
+                    | "spawn_call_id"
+                    | "child_native_id"
+            )
+        }) {
+            return Err(invalid_input("unexpected field in tool-call batch"));
+        }
+        let mut fields = batch.session.clone();
+        fields.extend(event);
+        let input: Input = serde_json::from_value(Value::Object(fields)).map_err(invalid_input)?;
+        validate(&input)?;
+        if input.event != HookEventKind::ToolCall
+            || input.spawn
+            || !ids.insert(input.operation_id.clone())
+        {
+            return Err(invalid_input(
+                "a batch requires distinct ordinary tool calls",
+            ));
+        }
+        calls.push(input);
+    }
+    let first = calls
+        .first()
+        .ok_or_else(|| invalid_input("a tool-call batch is empty"))?;
+    if calls.iter().any(|item| {
+        item.spawn_call_id != first.spawn_call_id
+            || item.child_native_id != first.child_native_id
+            || presentation_options(item) != presentation_options(first)
+    }) {
+        return Err(invalid_input(
+            "a batch requires one session and presentation",
+        ));
+    }
+    run_inputs(first.clone(), Some(calls), policy.try_into()?, encryption).await
+}
+
+async fn run_inputs(
+    input: Input,
+    calls: Option<Vec<Input>>,
+    policy: deployments::HostedPolicy,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<String> {
     let result = AssertUnwindSafe(async {
         let state = initialized().await?.encrypted(encryption)?;
         let (root, family) = match state.family(&input, &policy.guardrails).await? {
@@ -289,7 +363,8 @@ async fn run(
         };
         on_deployment(&state, &line, &policy, |pinned| {
             let (input, root, family) = (input.clone(), root.clone(), family.clone());
-            async move { pinned.dispatch(input, root, family).await }
+            let calls = calls.clone();
+            async move { pinned.dispatch(input, root, family, calls).await }
         })
         .await
     })
@@ -317,6 +392,17 @@ fn answered_unrecorded(receipts: &lease::Receipts, response: Value) -> napi::Res
         lease::Guarded::Finished(()) => Ok(response),
         lease::Guarded::Lost => Err(lease_lost()),
     }
+}
+
+enum BatchClaim {
+    Saved(Value),
+    Propose(String, ProposedCall),
+}
+
+fn batch_failure(error: napi::Error, admitted: bool) -> Value {
+    let body = serde_json::from_str::<Value>(&error.reason)
+        .unwrap_or_else(|_| json!({"code":"engine_invariant", "message":error.reason}));
+    json!({"error":body, "admitted":admitted})
 }
 
 fn judged(decision: &HookDecision) -> bool {
@@ -524,25 +610,8 @@ impl State {
                 "an OpenAPPA session cannot both fork a session and be its child",
             ));
         }
-        let parent = SessionKey::new(&input.organization_id, fork_of);
-        let (lookup, caller_id) = (parent.clone(), input.caller_id.clone());
-        let (parent_root, parent_is_child) = pg
-            .with_client(move |client| {
-                Ok(client
-                    .query_opt(
-                        "SELECT root, parent_id IS NOT NULL FROM openappa_sessions WHERE organization_id = $1 AND actor = $2 AND caller_id IS NOT DISTINCT FROM $3",
-                        &[&lookup.organization_id, &lookup.actor, &caller_id],
-                    )?
-                    .map(|row| (row.get::<_, String>(0), row.get::<_, bool>(1))))
-            })
-            ?
+        let (parent_root, parent_trajectory) = started_trajectory(pg, input, fork_of)?
             .ok_or_else(|| invalid_input("the session this one forks has not started"))?;
-        // A top-level session's trajectory is its root, a child's is its actor.
-        let parent_trajectory = if parent_is_child {
-            parent.actor
-        } else {
-            parent_root.clone()
-        };
 
         let fork_root = root.to_owned();
         let already_opened = pg.with_client(move |client| {
@@ -559,8 +628,8 @@ impl State {
             // its immutable origin matches this request, but keep results closed.
             self.runtime
                 .open_root_fork(
-                    &TrajectoryId(parent_root),
-                    &TrajectoryId(parent_trajectory),
+                    &parent_root,
+                    &parent_trajectory,
                     &TrajectoryId(root.to_owned()),
                     settings.clone(),
                 )
@@ -580,8 +649,8 @@ impl State {
         })?;
         self.runtime
             .open_root_fork(
-                &TrajectoryId(parent_root),
-                &TrajectoryId(parent_trajectory),
+                &parent_root,
+                &parent_trajectory,
                 &TrajectoryId(root.to_owned()),
                 settings.clone(),
             )
@@ -636,6 +705,7 @@ impl State {
         input: Input,
         root: String,
         family: lines::Family,
+        calls: Option<Vec<Input>>,
     ) -> napi::Result<Value> {
         let key = SessionKey::of(&input);
         let sql = Sql(&self.store);
@@ -653,14 +723,24 @@ impl State {
             withhold_content: input.withhold_consult_content,
         };
         let child_return = input.event == HookEventKind::ChildReturn;
-        let observation = self.label_observation(&input, &root);
+        let mut observation = self.label_observation(&input, &root);
+        if calls.is_some() {
+            observation.call_id = None;
+            observation.tool = None;
+        }
         // The label is read from the root's log, so it can only have moved if
         // this dispatch appended to it. Reading it means replaying the whole
         // log, which a long session cannot afford on every re-sent result or
         // session start a receipt answers.
         let began = lease::log_end(&sql, &root).ok();
         let result = recording
-            .dispatch_in_family(input, root.clone(), key, &family)
+            .dispatch_in_family(
+                input,
+                root.clone(),
+                key,
+                &family,
+                calls.map(|items| (items, consults.as_ref())),
+            )
             .await
             .map(|response| missing_facts.naming(response, &consults))
             .map_err(|failure| missing_facts.naming_failure(failure, &consults));
@@ -766,6 +846,7 @@ impl State {
         root: String,
         key: SessionKey,
         family: &lines::Family,
+        calls: Option<(Vec<Input>, &consults::ConsultBuffer)>,
     ) -> napi::Result<Value> {
         let sql = Sql(&self.store);
         let pg = &sql;
@@ -901,9 +982,34 @@ impl State {
             check_session_identity(&stored, &root, &input)?;
         }
 
+        // Before the event, so no context of these sessions is forwarded under a label
+        // that does not cover it. A label the trajectory already joined appends nothing.
+        if !input.imports.is_empty() {
+            let sources = input
+                .imports
+                .iter()
+                .map(|session_id| Ok(import_source(started_trajectory(pg, &input, session_id)?)))
+                .collect::<napi::Result<Vec<_>>>()?;
+            self.runtime
+                .import_context(&actor, &sources)
+                .await
+                .map_err(import_refused)?;
+        }
+
         let receipts = lease::Receipts::new(self.store.clone());
         let began = lease::log_end(pg, &root)?;
-        let work = self.handle_event(pg, &receipts, input, root.clone(), key, actor);
+        let work = async {
+            match calls {
+                Some((calls, consults)) => {
+                    self.handle_tool_calls(pg, &receipts, &root, actor, calls, consults)
+                        .await
+                }
+                None => {
+                    self.handle_event(pg, &receipts, input, root.clone(), key, actor)
+                        .await
+                }
+            }
+        };
         let failure = match receipts.hold(work).await {
             lease::Guarded::Finished(Ok(value)) => return Ok(value),
             lease::Guarded::Finished(Err(failure)) => failure,
@@ -912,6 +1018,154 @@ impl State {
         // The host's retry takes these receipts over at once.
         receipts.release(lease::log_end(pg, &root).ok() == Some(began));
         Err(failure)
+    }
+
+    async fn handle_tool_calls(
+        &self,
+        pg: &Sql<'_>,
+        receipts: &lease::Receipts,
+        root: &str,
+        actor: Actor,
+        inputs: Vec<Input>,
+        consults: &consults::ConsultBuffer,
+    ) -> napi::Result<Value> {
+        let mut answers = vec![Value::Null; inputs.len()];
+        let mut pending = Vec::new();
+        let mut order: Vec<_> = inputs.iter().enumerate().collect();
+        // Overlapping retries claim shared operations in the same order.
+        order.sort_by_key(|(_, input)| &input.operation_id);
+        for (index, input) in order {
+            match self.claim_batch_call(pg, receipts, root, input).await {
+                Ok(BatchClaim::Saved(reply)) => answers[index] = reply,
+                Ok(BatchClaim::Propose(operation, call)) => {
+                    pending.push((index, (operation, call)))
+                }
+                Err(error) => {
+                    // Return earlier receipt replays so their releases can be cancelled.
+                    let failure = batch_failure(error, false);
+                    for answer in answers.iter_mut().filter(|reply| reply.is_null()) {
+                        *answer = failure.clone();
+                    }
+                    receipts.release(true);
+                    return Ok(Value::Array(answers));
+                }
+            }
+        }
+        if pending.is_empty() {
+            return Ok(Value::Array(answers));
+        }
+        pending.sort_by_key(|(index, _)| *index);
+        let (indices, calls): (Vec<_>, Vec<_>) = pending.into_iter().unzip();
+        let decisions = hooks::handle_embedded_tool_calls(
+            &self.runtime,
+            &actor,
+            &calls,
+            &presentation_options(&inputs[0]),
+        )
+        .await;
+        if decisions.len() != calls.len() {
+            return Err(invariant("incomplete tool-call batch"));
+        }
+        for ((index, (operation, _)), outcome) in indices.into_iter().zip(calls).zip(decisions) {
+            let decision = &outcome.decision;
+            let input = &inputs[index];
+            // The batch already committed its releases. A failed receipt write
+            // must preserve the other replies and the identity of every release.
+            let mut reply = self
+                .finish_batch_call(receipts, input, &operation, &outcome)
+                .unwrap_or_else(|error| {
+                    batch_failure(
+                        error,
+                        matches!(
+                            decision,
+                            HookDecision::AllowCall { .. } | HookDecision::PassControl
+                        ),
+                    )
+                });
+            if let Some(retry) = missing_fact_retry(decision) {
+                reply["missing_fact"] = json!({"refused": Refused::Call, "tool":input.tool,"retry":retry, "unobtained":consults.unobtained(Some(&operation))});
+            }
+            answers[index] = reply;
+        }
+        if answers.iter().all(|reply| {
+            reply.pointer("/error/code").and_then(Value::as_str) == Some("policy_moved")
+        }) {
+            // No sibling was released. The deployment layer can repin this call in place.
+            return Err(policy_moved());
+        }
+        receipts.release(false);
+        Ok(Value::Array(answers))
+    }
+
+    async fn claim_batch_call(
+        &self,
+        pg: &Sql<'_>,
+        receipts: &lease::Receipts,
+        root: &str,
+        input: &Input,
+    ) -> napi::Result<BatchClaim> {
+        let operation = required(&input.operation_id, "operation_id")?;
+        let id = operation
+            .strip_prefix("call:")
+            .ok_or_else(|| invalid_input("invalid call operation id"))?;
+        if let Some(saved) = cancelled_call(pg, input, id)? {
+            return Ok(BatchClaim::Saved(saved));
+        }
+        let call = proposed(input)?;
+        let mut request = operation_semantic(input);
+        request["call_id"] = json!(operation);
+        let saved = claim_operation(
+            &self.store,
+            receipts,
+            input,
+            root,
+            operation,
+            &request,
+            session_binding(input),
+            Some(tool_call_context(input)),
+        )
+        .await?;
+        Ok(match saved {
+            Some(reply) => BatchClaim::Saved(reply),
+            None => BatchClaim::Propose(operation.to_owned(), call),
+        })
+    }
+
+    fn finish_batch_call(
+        &self,
+        receipts: &lease::Receipts,
+        input: &Input,
+        operation: &str,
+        outcome: &appa_runtime::api::EmbeddedHookOutcome,
+    ) -> napi::Result<Value> {
+        let decision = &outcome.decision;
+        let key = operation_key(input, session_binding(input), operation.to_owned());
+        if matches!(
+            decision,
+            HookDecision::Refuse {
+                class: appa_runtime_api::RefusalClass::UndeclaredTool
+                    | appa_runtime_api::RefusalClass::AnnotationRefused
+                    | appa_runtime_api::RefusalClass::PolicyMoved,
+                ..
+            }
+        ) {
+            receipts.discard_operation(&key)?;
+        }
+        let answer = with_presentation_offers(wire(decision)?, outcome.presentation.as_ref())?;
+        if judged(decision) {
+            finish_operation(
+                &self.store,
+                receipts,
+                input,
+                operation,
+                &answer,
+                session_binding(input),
+            )?;
+            receipts.completed(&key);
+        } else {
+            receipts.discard_operation(&key)?;
+        }
+        Ok(answer)
     }
 
     /// The part of a dispatch that claims and completes receipts.
@@ -1173,7 +1427,25 @@ impl State {
                 Some(receiver) => receiver.endpoint()?,
                 None => reporting.endpoint.clone(),
             };
-            Some((reporting, args, endpoint))
+            let subject = match (args.session_id.clone(), &input.yell_subject) {
+                (None, None) => None,
+                (Some(session_id), Some(session)) => {
+                    let key = SessionKey::new(&input.organization_id, session);
+                    let root = recorded_root(&Sql(&self.store), &key)?.ok_or_else(|| {
+                        invalid_input("the yell's subject session has not started")
+                    })?;
+                    Some(appa_runtime::yell::embedded::Subject {
+                        session_id,
+                        root: TrajectoryId(root),
+                    })
+                }
+                _ => {
+                    return Err(invalid_input(
+                        "a yell's session_id needs the host's resolved subject",
+                    ));
+                }
+            };
+            Some((reporting, args, endpoint, subject))
         } else {
             None
         };
@@ -1191,7 +1463,7 @@ impl State {
         {
             return Ok(decision);
         }
-        let (decision, judged) = if let Some((reporting, args, endpoint)) = report {
+        let (decision, judged) = if let Some((reporting, args, endpoint, subject)) = report {
             let result = appa_runtime::yell::embedded::send(
                 &self.runtime,
                 appa_runtime::yell::embedded::Request {
@@ -1201,7 +1473,7 @@ impl State {
                     hostname: reporting.hostname.clone(),
                     message: args.message,
                     with_trajectory: args.with_trajectory,
-                    subject: None,
+                    subject,
                 },
             )
             .await;

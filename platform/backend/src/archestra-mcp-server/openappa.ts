@@ -134,6 +134,7 @@ import {
   getOpenAppaYell,
   openAppaYellScope,
   resolveOpenAppaYell,
+  yellSubjectSession,
 } from "@/services/openappa-yells";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError, UuidIdSchema } from "@/types";
@@ -601,15 +602,33 @@ const registry = defineArchestraTools([
     shortName: "yell",
     title: "Report OpenAPPA feedback",
     description:
-      "Send feedback about OpenAPPA, with a diagnostic archive for review in the Guardrails log. Call it when a remedy plan makes no sense, you keep getting blocked, the user keeps being asked to approve similar calls, or the user is frustrated. The report does not change how this session's calls are checked. When the deployment explicitly enables external diagnostic forwarding, also forwards the report to the shared OpenAPPA reporting service. with_trajectory includes this session's policy decisions, never raw prompts, tool arguments, or outputs. Your message is sent verbatim: say what about OpenAPPA was confusing or wrong. When a call was blocked, report the block; never put the blocked call's content (such as a task you could not file) in its place, and do not include secrets, personal data, or task content.",
+      "Send feedback about OpenAPPA, with a diagnostic archive for review in the Guardrails log. Call it when a remedy plan makes no sense, you keep getting blocked, the user keeps being asked to approve similar calls, or the user is frustrated. The report does not change how this session's calls are checked. When the deployment explicitly enables external diagnostic forwarding, also forwards the report to the shared OpenAPPA reporting service. with_trajectory includes this session's policy decisions, never raw prompts, tool arguments, or outputs. When you report on another session, such as a failed session or subagent you investigated with get_llm_session_logs, pass its session ID as session_id: the report then also carries that session's policy decisions, so reviewers see the failure and not only your investigation. Your message is sent verbatim: say what about OpenAPPA was confusing or wrong. When a call was blocked, report the block; never put the blocked call's content (such as a task you could not file) in its place, and do not include secrets, personal data, or task content.",
     schema: YellArgumentsSchema,
     async handler({ args, context }) {
+      let subject: string | undefined;
+      if (args.session_id !== undefined) {
+        if (!context.organizationId || !context.userId)
+          return errorResult(
+            "Attaching a session to a report requires a user and organization",
+          );
+        try {
+          subject = await yellSubjectSession({
+            organizationId: context.organizationId,
+            userId: context.userId,
+            sessionId: args.session_id,
+          });
+        } catch (error) {
+          if (error instanceof ApiError) return errorResult(error.message);
+          throw error;
+        }
+      }
       const identity = await yellIdentity({ args, context });
       const report = await executeYell({
         agentId: context.appId ? undefined : context.agent.id,
         session: identity.session,
         toolCallId: identity.callId,
         args,
+        ...(subject ? { subject } : {}),
         ...(identity.needsAdmission ? { needsAdmission: true } : {}),
       });
       const result = report.isError

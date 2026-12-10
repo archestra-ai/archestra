@@ -62,7 +62,7 @@ import {
   unansweredAnnotationNotice,
   undeclaredToolNotice,
 } from "@/openappa/failure";
-import { retryWhilePolicyMoved } from "@/openappa/policy-moved";
+import { isPolicyMoved, retryWhilePolicyMoved } from "@/openappa/policy-moved";
 import { toolEntries } from "@/openappa/policy-text";
 import {
   parseReviewScope,
@@ -70,7 +70,7 @@ import {
 } from "@/openappa/review-scope";
 import { startedUnenforced } from "@/openappa/unenforced";
 import { captureYellReport } from "@/openappa/yell-receiver";
-import { readYellResult } from "@/openappa/yell-session";
+import { readYellResult, type YellArguments } from "@/openappa/yell-session";
 import { normalizeToolCallsForPolicy } from "@/routes/proxy/llm-proxy-helpers";
 import {
   FOREIGN_TOOL_NAME_PREFIX,
@@ -107,11 +107,11 @@ import { toolCallArgumentsText } from "./tool-call-arguments";
 import { isUnenforcedSession } from "./unenforced";
 import type { DeclaredToolSpelling } from "./wire";
 
-export { APPA_PARENT_HEADER, APPA_SESSION_HEADER };
 export type {
   OpenAppaPresenter,
   OpenAppaSession,
 } from "@/types/openappa-session";
+export { APPA_PARENT_HEADER, APPA_SESSION_HEADER };
 export const APPA_CHAT_SOURCES = [
   "chat",
   "chat:tool_call_repair",
@@ -482,7 +482,12 @@ export async function executeYell(params: {
   session: OpenAppaSession;
   agentId?: string;
   toolCallId: string;
-  args: { message: string; with_trajectory: boolean };
+  args: YellArguments;
+  /**
+   * The session `args.session_id` names, as `openappa_sessions` holds it,
+   * after the host checked the caller may read it.
+   */
+  subject?: string;
   /** The authenticated host saw this call without a proxy reporting receipt. */
   needsAdmission?: boolean;
 }): Promise<CallToolResult> {
@@ -571,6 +576,7 @@ export async function executeYell(params: {
             operation_id: `yell:${params.toolCallId}`,
             arguments: params.args,
             yell_receiver: receiver,
+            ...(params.subject ? { yell_subject: params.subject } : {}),
           }),
         ),
     });
@@ -743,19 +749,76 @@ async function dispatchWithPrincipal(params: {
  */
 function sessionDispatch(session: OpenAppaSession, policy: SharedPolicy) {
   let principal: ReturnType<typeof sessionPrincipal> | undefined;
-  return async (event: Record<string, unknown>) => {
+  const context = async () => {
     principal ??= sessionPrincipal(session);
     const [batchPolicy, batchPrincipal] = await Promise.all([
       policy(),
       principal,
     ]);
-    return dispatchWithPrincipal({
-      session,
-      event,
-      policy: batchPolicy,
-      principal: batchPrincipal,
-    });
+    return { session, policy: batchPolicy, principal: batchPrincipal };
   };
+  const one = async (event: Record<string, unknown>) =>
+    dispatchWithPrincipal({ ...(await context()), event });
+  const batch = async (
+    events: Record<string, unknown>[],
+    onAdmission: (position: number) => void,
+  ) => {
+    const ctx = await context();
+    const input = JSON.stringify({
+      session: {
+        ...session,
+        presenter: session.presenter ?? "unknown",
+        ...ctx.principal,
+        withhold_consult_content: withholdConsultContent(),
+      },
+      calls: events,
+    });
+    return withRuntimeResult(
+      session.organization_id,
+      (module, policy) =>
+        withOpenappaContentEncryption(
+          session.organization_id,
+          session.session_id,
+          (encryption) => module.dispatchToolCalls(input, policy, encryption),
+        ),
+      ctx.policy,
+      (raw) => {
+        const replies = z
+          .array(
+            z.union([
+              NativeDecisionSchema,
+              z.object({
+                error: z.object({ code: z.string(), message: z.string() }),
+                admitted: z.boolean().optional(),
+                missing_fact: MissingFactSchema.optional(),
+              }),
+            ]),
+          )
+          .length(events.length)
+          .parse(raw);
+        for (const [index, reply] of replies.entries()) {
+          if (
+            "error" in reply
+              ? reply.admitted
+              : reply.decision === "allow_call" ||
+                reply.decision === "pass_control"
+          )
+            onAdmission(index);
+          logMissingFact(
+            "missing_fact" in reply ? reply.missing_fact : undefined,
+            {
+              organizationId: session.organization_id,
+              sessionId: session.session_id,
+              hook: "tool_call",
+              toolCallId: events[index].operation_id,
+            },
+          );
+        }
+        return replies;
+      },
+    );
+  };
+  return Object.assign(one, { batch });
 }
 // SPDX-SnippetEnd
 
@@ -806,22 +869,35 @@ async function withRuntime(
   ) => Promise<string>,
   batchPolicy?: DispatchPolicy,
 ) {
+  return withRuntimeResult(organizationId, call, batchPolicy, (raw) =>
+    NativeDecisionSchema.parse(raw),
+  );
+}
+
+async function withRuntimeResult<T>(
+  organizationId: string,
+  call: (
+    module: Awaited<ReturnType<typeof binding>>,
+    policy: DispatchPolicy,
+  ) => Promise<string>,
+  batchPolicy: DispatchPolicy | undefined,
+  parse: (raw: unknown) => T,
+) {
   let policy =
     batchPolicy ??
     (await effectivePolicy(organizationId, { source: "dispatch" }));
   try {
     const module = await binding();
-    const rawResult = await retryWhilePolicyMoved({
+    return await retryWhilePolicyMoved({
       run: async (attempt) => {
         if (attempt > 0)
           policy = await effectivePolicy(organizationId, {
             source: "dispatch",
             attempt,
           });
-        return call(module, policy);
+        return parse(JSON.parse(await call(module, policy)));
       },
     });
-    return NativeDecisionSchema.parse(JSON.parse(rawResult));
   } catch (error) {
     throw await dispatchFailure({ organizationId, error });
   }
@@ -1615,9 +1691,9 @@ export async function evaluateToolCalls(
     nativeDispatch: options.nativeDispatch,
     looseRunToolDispatch: options.looseRunToolDispatch === true,
   });
-  const admitted: string[] = [];
+  const admitted = new Set<string>();
   const dispatchCall = sessionDispatch(session, policy);
-  const results = await Promise.allSettled(
+  const prepared = await Promise.all(
     calls.map(async (call, index) => {
       // Malformed arguments (often a truncated stream) are denied before any
       // bypass or dispatch, so nothing runs on them and the batch stands.
@@ -1748,131 +1824,213 @@ export async function evaluateToolCalls(
           ? { spawn_naming: "named" }
           : {}),
       };
-      let decision: Awaited<ReturnType<typeof dispatchCall>>;
-      try {
-        decision = await dispatchCall(event);
-      } catch (error) {
-        // These unrecorded refusals apply only to this call. Failing the batch
-        // would cancel admitted siblings, including spent approvals.
-        const stage = options.executed ? "executed" : "proposed";
-        const undeclared = undeclaredToolNotice(error, stage);
-        const unanswered = unansweredAnnotationNotice(error, stage);
-        const notice: { feedback: string; outcome: RefusalOutcome } | null =
-          undeclared !== null
-            ? { feedback: undeclared, outcome: INTEGRITY }
-            : unanswered !== null
-              ? {
-                  feedback: unanswered.notice,
-                  outcome: { kind: "missing_fact", retry: unanswered.retry },
-                }
-              : null;
-        if (notice === null) throw error;
-        logger.warn(
-          {
-            err: error,
-            toolCallId: call.id,
-            sessionId: session.session_id,
-            tool,
-          },
-          "OpenAPPA refused a tool call before recording it; the call is returned as a notice",
-        );
-        return {
-          kind: "deny" as const,
-          ...notice,
-          proxyNotice: true as const,
-        };
-      }
-      if (
-        spawn &&
-        (decision.decision === "pass_control" ||
-          (decision.decision === "allow_call" && !decision.spawn_binding))
-      ) {
-        if (decision.decision === "allow_call")
-          await dispatchCall({ event: "cancel_call", tool_call_id: call.id });
-        return {
-          kind: "deny" as const,
-          feedback:
-            "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
-          outcome: INTEGRITY,
-        };
-      }
-      if (
-        decision.decision === "allow_call" ||
-        decision.decision === "pass_control"
-      ) {
-        admitted.push(call.id);
-        return { kind: "allow" as const };
-      }
-      // Denied calls return as notices; other calls in the batch stand.
-      const outcome = refusalOutcomeOf(decision);
-      // A denial for a fact the runtime could not obtain decided nothing, and
-      // the runtime kept no record of the call: the proxy answers it, and its
-      // notice says itself whether to retry. A call that already ran is never
-      // asked for again.
-      const unjudged =
-        decision.decision === "deny_call" && outcome?.kind === "missing_fact"
-          ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
-              refusalAction({ outcome, offers: undefined, review: undefined }),
-            )
-          : undefined;
       return {
-        kind: "deny" as const,
-        ...(outcome ? { outcome } : {}),
-        feedback:
-          (unofferedAttestation(decision, declaration)
-            ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
-            : decisionMessage(decision)) + (unjudged ?? ""),
-        offers:
-          decision.decision === "deny_call"
-            ? decision.offers
-                ?.map((offer) => offer.offer_id)
-                .filter((id) => id.length > 0)
-            : [],
-        review:
-          decision.decision === "deny_call"
-            ? "review" in decision
-              ? decision.review
-              : undefined
-            : undefined,
-        ...(decision.decision === "deny_call"
-          ? unjudged !== undefined
-            ? { proxyNotice: true as const }
-            : { recorded: true as const }
-          : {}),
+        kind: "proposal" as const,
+        index,
+        event,
+        singleton:
+          spawn ||
+          shortName === "yell" ||
+          shortName === TOOL_READ_PEER_MESSAGE_SHORT_NAME,
+        async decide(
+          run: () => Promise<NativeDecision>,
+        ): Promise<AppaCallDecision> {
+          let decision: Awaited<ReturnType<typeof dispatchCall>>;
+          try {
+            decision = await run();
+          } catch (error) {
+            // These unrecorded refusals apply only to this call. Failing the batch
+            // would cancel admitted siblings, including spent approvals.
+            const stage = options.executed ? "executed" : "proposed";
+            const undeclared = undeclaredToolNotice(error, stage);
+            const unanswered = unansweredAnnotationNotice(error, stage);
+            const notice: { feedback: string; outcome: RefusalOutcome } | null =
+              undeclared !== null
+                ? { feedback: undeclared, outcome: INTEGRITY }
+                : unanswered !== null
+                  ? {
+                      feedback: unanswered.notice,
+                      outcome: {
+                        kind: "missing_fact",
+                        retry: unanswered.retry,
+                      },
+                    }
+                  : null;
+            if (notice === null) throw error;
+            logger.warn(
+              {
+                err: error,
+                toolCallId: call.id,
+                sessionId: session.session_id,
+                tool,
+              },
+              "OpenAPPA refused a tool call before recording it; the call is returned as a notice",
+            );
+            return {
+              kind: "deny" as const,
+              ...notice,
+              proxyNotice: true as const,
+            };
+          }
+          if (
+            spawn &&
+            (decision.decision === "pass_control" ||
+              (decision.decision === "allow_call" && !decision.spawn_binding))
+          ) {
+            if (decision.decision === "allow_call")
+              await dispatchCall({
+                event: "cancel_call",
+                tool_call_id: call.id,
+              });
+            return {
+              kind: "deny" as const,
+              feedback:
+                "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
+              outcome: INTEGRITY,
+            };
+          }
+          if (
+            decision.decision === "allow_call" ||
+            decision.decision === "pass_control"
+          ) {
+            admitted.add(call.id);
+            return { kind: "allow" as const };
+          }
+          // Denied calls return as notices; other calls in the batch stand.
+          const outcome = refusalOutcomeOf(decision);
+          // A denial for a fact the runtime could not obtain decided nothing, and
+          // the runtime kept no record of the call: the proxy answers it, and its
+          // notice says itself whether to retry. A call that already ran is never
+          // asked for again.
+          const unjudged =
+            decision.decision === "deny_call" &&
+            outcome?.kind === "missing_fact"
+              ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
+                  refusalAction({
+                    outcome,
+                    offers: undefined,
+                    review: undefined,
+                  }),
+                )
+              : undefined;
+          return {
+            kind: "deny" as const,
+            ...(outcome ? { outcome } : {}),
+            feedback:
+              (unofferedAttestation(decision, declaration)
+                ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
+                : decisionMessage(decision)) + (unjudged ?? ""),
+            offers:
+              decision.decision === "deny_call"
+                ? decision.offers
+                    ?.map((offer) => offer.offer_id)
+                    .filter((id) => id.length > 0)
+                : [],
+            review:
+              decision.decision === "deny_call"
+                ? "review" in decision
+                  ? decision.review
+                  : undefined
+                : undefined,
+            ...(decision.decision === "deny_call"
+              ? unjudged !== undefined
+                ? { proxyNotice: true as const }
+                : { recorded: true as const }
+              : {}),
+          };
+        },
       };
     }),
   );
-
-  const firstFailure = results.find(
-    (result): result is PromiseRejectedResult => result.status === "rejected",
-  );
-  if (firstFailure) {
-    if (admitted.length > 0) {
-      // Cancel admitted calls from this batch if evaluation failed mid-batch.
-      const cancelResults = await Promise.allSettled(
-        admitted.map((id) =>
-          dispatchCall({ event: "cancel_call", tool_call_id: id }),
-        ),
+  const decisions: AppaCallDecision[] = [];
+  const proposals = prepared.filter((item) => item.kind === "proposal");
+  for (const [index, item] of prepared.entries()) {
+    if (item.kind !== "proposal") decisions[index] = item;
+  }
+  const ordinary = proposals.filter((item) => !item.singleton);
+  const singletons = proposals.filter((item) => item.singleton);
+  try {
+    if (ordinary.length > 1) {
+      const batch = dispatchCall.batch(
+        ordinary.map((item) => item.event),
+        (position) => admitted.add(calls[ordinary[position].index].id),
       );
-      for (const [index, cancelResult] of cancelResults.entries()) {
-        if (cancelResult.status === "rejected") {
-          logger.warn(
-            {
-              err: cancelResult.reason,
-              toolCallId: admitted[index],
-              sessionId: session.session_id,
-            },
-            "OpenAPPA could not cancel an admitted call during batch failure cleanup",
+      const retryOne = new Error(
+        "Retry this unreleased proposal under the current policy",
+      );
+      const settled = await Promise.allSettled(
+        ordinary.map(async (item, position) => {
+          decisions[item.index] = await item.decide(() =>
+            traceOpenappaDispatch(
+              getActiveSessionId() ?? clientSessionId(session.session_id),
+              "tool_call",
+              () =>
+                observeOpenappaDispatch("tool_call", async () => {
+                  const reply = (await batch)[position];
+                  if (
+                    "error" in reply &&
+                    reply.error.code === "policy_moved" &&
+                    !reply.admitted
+                  )
+                    throw retryOne;
+                  if ("error" in reply)
+                    throw await dispatchFailure({
+                      organizationId: session.organization_id,
+                      error: Object.assign(
+                        new Error(reply.error.message),
+                        reply.error,
+                      ),
+                    });
+                  return reply;
+                }),
+            ),
           );
+        }),
+      );
+      const moved: typeof ordinary = [];
+      for (const [position, result] of settled.entries()) {
+        if (result.status === "fulfilled") continue;
+        if (result.reason !== retryOne) throw result.reason;
+        moved.push(ordinary[position]);
+      }
+      // These receipts were discarded before release. Retry only their calls
+      // under the current policy, leaving committed siblings alone.
+      if (moved.length) {
+        const retryDispatch = sessionDispatch(session, () =>
+          effectivePolicy(session.organization_id, {
+            source: "dispatch",
+            attempt: 1,
+          }),
+        );
+        for (const item of moved) {
+          try {
+            decisions[item.index] = await item.decide(() =>
+              retryDispatch(item.event),
+            );
+          } catch (error) {
+            if (!isPolicyMoved(error instanceof ApiError ? error.cause : error))
+              throw error;
+            decisions[item.index] = {
+              kind: "deny",
+              outcome: { kind: "missing_fact", retry: "later" },
+              feedback: options.executed
+                ? "The policy changed while checking this call. Its result is withheld. Do not repeat the call."
+                : "The policy changed while checking this call. The call did not run. Retry it under the current policy.",
+              proxyNotice: true,
+            };
+          }
         }
       }
+    } else {
+      singletons.unshift(...ordinary);
     }
-    throw firstFailure.reason;
+    for (const item of singletons)
+      decisions[item.index] = await item.decide(() => dispatchCall(item.event));
+    return decisions;
+  } catch (error) {
+    await cancelAdmittedCalls(session, [...admitted], dispatchCall);
+    throw error;
   }
-
-  return results.map(
-    (result) => (result as PromiseFulfilledResult<AppaCallDecision>).value,
-  );
 }
 
 function isJson(text: string): boolean {
@@ -1973,18 +2131,20 @@ export async function cancelCalls(
   ids: readonly string[],
   policy: SharedPolicy = sharedPolicy(session.organization_id),
 ): Promise<void> {
-  const dispatchCall = sessionDispatch(session, policy);
-  const results = await Promise.allSettled(
-    ids.map((id) => dispatchCall({ event: "cancel_call", tool_call_id: id })),
-  );
-  for (const [index, result] of results.entries()) {
-    if (result.status === "rejected") {
+  await cancelAdmittedCalls(session, ids, sessionDispatch(session, policy));
+}
+
+async function cancelAdmittedCalls(
+  session: OpenAppaSession,
+  ids: readonly string[],
+  dispatchCall: ReturnType<typeof sessionDispatch>,
+): Promise<void> {
+  for (const id of ids) {
+    try {
+      await dispatchCall({ event: "cancel_call", tool_call_id: id });
+    } catch (error) {
       logger.warn(
-        {
-          err: result.reason,
-          toolCallId: ids[index],
-          sessionId: session.session_id,
-        },
+        { err: error, toolCallId: id, sessionId: session.session_id },
         "OpenAPPA could not cancel an admitted call",
       );
     }

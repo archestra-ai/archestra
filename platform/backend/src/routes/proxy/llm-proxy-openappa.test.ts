@@ -883,18 +883,18 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toBe(true);
     });
 
-    test("a history that mixes two chats' stamps is refused, not moved to a fresh session", async () => {
+    test("a history that mixes two chats' stamps goes on and imports the chat it does not continue", async () => {
       const one = await send(
         cursorBody([{ role: "user", content: "Fix the login bug" }]),
       );
+      const root1 = lastCallSession();
       const two = await send(
         cursorBody([{ role: "user", content: "Write the release notes" }]),
       );
+      const root2 = lastCallSession();
       const [callOne] = releasedCalls(one);
       const [callTwo] = releasedCalls(two);
-      const startsBefore = h.events.filter(
-        (event) => event.event === "session_start",
-      ).length;
+      h.events.length = 0;
       const mixed = await send(
         cursorBody([
           { role: "user", content: "Fix the login bug" },
@@ -904,13 +904,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           { role: "tool", tool_call_id: callTwo.id, content: "b" },
         ]),
       );
-      expect(mixed.statusCode).toBe(400);
-      expect(mixed.json().error.message).toContain(
-        "mixes context from unrelated sessions",
+      expect(mixed.statusCode, mixed.body).toBe(200);
+      // The newest chat is the fork origin; the other's label joins it.
+      expect(h.events).toContainEqual(
+        expect.objectContaining({
+          event: "session_start",
+          fork_of: root2,
+          imports: [root1],
+        }),
       );
-      expect(
-        h.events.filter((event) => event.event === "session_start"),
-      ).toHaveLength(startsBefore);
     });
 
     test("a foreign stamp is ignored and the opening names the chat", async () => {

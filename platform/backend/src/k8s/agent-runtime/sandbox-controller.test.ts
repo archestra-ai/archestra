@@ -310,6 +310,12 @@ test.each([
         },
         podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
       },
+      {
+        namespaceSelector: {
+          matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+        },
+        podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
+      },
       { ipBlock: { cidr: `${expectedDnsIp}/32` } },
     ]);
   },
@@ -580,6 +586,12 @@ test("continuation replaces the retained pod's platform policy with configured D
             matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
           },
           podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+        },
+        {
+          namespaceSelector: {
+            matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+          },
+          podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
         },
       ],
       ports: [

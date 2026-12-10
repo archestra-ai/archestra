@@ -5218,6 +5218,8 @@ const RELAY_UNGOVERNED =
   "OpenAPPA cannot tell which spawn started this agent, so it cannot check this message. The message was not sent.";
 const WITHHELD_RELAY =
   "[appa] Message withheld: this message has no record of crossing from its sender into this session, so its text is hidden.";
+const undeliveredPeerNotice = (messageId: string) =>
+  `[appa] A message could not be delivered. Message id: ${messageId}.`;
 const WITHHELD_PEER_READ =
   "[appa] Message withheld: this peer-message result has no record of a runtime read, so its text is hidden.";
 const PARENT_ENVELOPE_NAMES = new Set(["team-lead", "main"]);
@@ -5314,14 +5316,10 @@ async function admitPeerArrival(params: {
       );
       return;
     case "unverified":
-      // No record answers for this id. Only this message is held, so a
-      // forged or expired trailer never refuses the request.
-      params.arrival.replace(
-        await heldPeerNotice(
-          [{ messageId: trailer.messageId, expiresAt: "" }],
-          params.tools,
-        ),
-      );
+      // No unread record answers for this id (unknown, already read, or
+      // expired), so there is nothing to read: only this message is replaced,
+      // and the request goes on.
+      params.arrival.replace(undeliveredPeerNotice(trailer.messageId));
       logWithheldArrival({ ...params, path: "peer", step: "peer_unverified" });
       return;
   }

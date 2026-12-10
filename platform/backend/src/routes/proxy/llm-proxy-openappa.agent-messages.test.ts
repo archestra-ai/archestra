@@ -1534,9 +1534,12 @@ describe("OpenAPPA on the existing LLM proxy", () => {
 
       expect(response.statusCode, response.body).toBe(200);
       expect(forwarded()).toContain("Checked text");
-      // No record answers the other id: only that message is held.
-      expect(forwarded()).toContain(`[appa] Message held.`);
-      expect(forwarded()).toContain(`Message id: ${otherId}.`);
+      // No record answers the other id: only that message is undelivered,
+      // and the model is not told to read it.
+      expect(forwarded()).toContain(
+        `[appa] A message could not be delivered. Message id: ${otherId}.`,
+      );
+      expect(forwarded()).not.toContain("Message held");
       expect(forwarded()).not.toContain("appapm1-");
     });
 

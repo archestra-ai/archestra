@@ -19,7 +19,10 @@ import db, * as database from "@/database";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { scopedSessionId } from "@/openappa/actor";
-import { childReturnMarker } from "@/openappa/child-return";
+import {
+  childReturnMarker,
+  WITHHELD_CHILD_RETURN,
+} from "@/openappa/child-return";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import {
   consumeHitlRuling,
@@ -3003,7 +3006,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     });
 
     test.each(["bytes", "child", "turn", "marker"] as const)(
-      "refuses a re-read that changes its %s without exposing it to the provider",
+      "withholds a re-read that changes its %s without exposing it to the provider",
       async (change) => {
         const original = (reported().at(-1) as { output: string }).output;
         const otherChild = "other-child";
@@ -3015,15 +3018,26 @@ describe("OpenAPPA on the existing LLM proxy", () => {
               : change === "turn"
                 ? original.replace("[Turn 0]", "[Turn 1]")
                 : original.slice(0, original.indexOf("\n\n▄"));
-        sent = [];
-        const response = await send(
-          readAgain(reported(), {
-            childId: change === "child" ? otherChild : agentId,
-            output,
-          }),
-        );
-        expect(response.statusCode, response.body).toBe(409);
-        expect(sent).toHaveLength(0);
+        // The session goes on, and the same history reads the same way.
+        for (const _replay of [1, 2]) {
+          sent = [];
+          const response = await send(
+            readAgain(reported(), {
+              childId: change === "child" ? otherChild : agentId,
+              output,
+            }),
+          );
+          expect(response.statusCode, response.body).toBe(200);
+          const outputs = new Map(
+            sent
+              .at(-1)
+              ?.input.filter((item) => item.type === "function_call_output")
+              .map((item) => [item.call_id, item.output]),
+          );
+          expect(outputs.get(readCall)).toBe(value);
+          expect(outputs.get("call_reread")).toBe(WITHHELD_CHILD_RETURN);
+          expect(JSON.stringify(sent)).not.toContain("forged child result");
+        }
       },
     );
 
@@ -3046,8 +3060,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         native.loadChildReturns.mockResolvedValue(records);
         sent = [];
         const response = await send(readAgain(reported()));
-        expect(response.statusCode, response.body).toBe(409);
-        expect(sent).toHaveLength(0);
+        expect(response.statusCode, response.body).toBe(200);
+        const reads = sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .filter((item) => item.call_id !== "call_spawn");
+        expect(reads?.map((item) => item.output)).toEqual([
+          WITHHELD_CHILD_RETURN,
+          WITHHELD_CHILD_RETURN,
+        ]);
       }
     });
 

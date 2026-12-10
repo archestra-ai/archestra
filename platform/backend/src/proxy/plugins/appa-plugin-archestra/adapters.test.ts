@@ -3857,4 +3857,95 @@ describe("runtime nest with spawn-minted children", () => {
       expect([...tag].length).toBeLessThanOrEqual(3);
     }
   });
+
+  test("fails closed on draft-07 dependencies and unimplemented JSON Schema keywords while supporting draft-04 boolean exclusive bounds", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: draft-07 property dependencies (`dependencies: { flag: ["detail"] }`) fails closed instead of releasing `{"flag": false}`.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["flag"],
+        properties: {
+          flag: { type: "boolean" },
+          detail: { type: "boolean" },
+        },
+        dependencies: {
+          flag: ["detail"],
+        },
+      }),
+    ).toBeUndefined();
+
+    // 2. Draft-07 schema dependencies (`dependencies: { flag: { required: ["detail"] } }`) and other unsupported keywords fail closed.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["flag"],
+        properties: {
+          flag: { type: "boolean" },
+          detail: { type: "boolean" },
+        },
+        dependencies: {
+          flag: { required: ["detail"] },
+        },
+      }),
+    ).toBeUndefined();
+
+    for (const [key, val] of [
+      ["contentMediaType", "application/json"],
+      ["$dynamicRef", "#node"],
+      ["then", { const: "x" }],
+      ["else", { const: "y" }],
+    ] as const) {
+      expect(
+        synthesize({
+          type: "object",
+          additionalProperties: false,
+          required: ["payload"],
+          properties: {
+            payload: Object.fromEntries([
+              ["type", "string"],
+              [key, val],
+            ]),
+          },
+        }),
+      ).toBeUndefined();
+    }
+
+    // 3. Draft-04 boolean exclusiveMinimum / exclusiveMaximum synthesize strictly inside bounds.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-04/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["low", "high"],
+        properties: {
+          low: { type: "integer", minimum: 0, exclusiveMinimum: true },
+          high: {
+            type: "integer",
+            maximum: 0,
+            exclusiveMaximum: true,
+          },
+        },
+      }),
+    ).toEqual({ low: 1, high: -1 });
+  });
 });

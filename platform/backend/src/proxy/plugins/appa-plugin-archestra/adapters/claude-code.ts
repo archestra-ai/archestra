@@ -2039,6 +2039,9 @@ function synthesizeNumberValue(
       lower = schema.exclusiveMinimum;
       lowerExclusive = true;
     }
+  } else if (schema.exclusiveMinimum === true) {
+    if (typeof schema.minimum !== "number") return undefined;
+    lowerExclusive = true;
   }
   let upper = Number.POSITIVE_INFINITY;
   let upperExclusive = false;
@@ -2048,6 +2051,9 @@ function synthesizeNumberValue(
       upper = schema.exclusiveMaximum;
       upperExclusive = true;
     }
+  } else if (schema.exclusiveMaximum === true) {
+    if (typeof schema.maximum !== "number") return undefined;
+    upperExclusive = true;
   }
 
   const satisfiesBounds = (candidate: number): boolean => {
@@ -2156,6 +2162,63 @@ function matchesSubschema(
   );
 }
 
+const SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS = new Set([
+  // Annotation and metadata keywords with no runtime instance-validation constraint:
+  "$schema",
+  "$id",
+  "id",
+  "$comment",
+  "$defs",
+  "definitions",
+  "title",
+  "description",
+  "default",
+  "examples",
+  "readOnly",
+  "writeOnly",
+  "deprecated",
+  // Validation keywords enforced by matchesStructuredOutputSchema:
+  "$ref",
+  "not",
+  "const",
+  "enum",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "type",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "contains",
+  "minContains",
+  "maxContains",
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "minProperties",
+  "maxProperties",
+  "required",
+  "properties",
+  "additionalProperties",
+]);
+
+const KNOWN_JSON_SCHEMA_TYPES = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "null",
+  "array",
+  "object",
+]);
+
 function matchesStructuredOutputSchema(
   value: unknown,
   schema: Record<string, unknown>,
@@ -2166,18 +2229,13 @@ function matchesStructuredOutputSchema(
 ): boolean {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return false;
   if (!consumeValidationStep(budget)) return false;
-  if (
-    "if" in schema ||
-    "dependentRequired" in schema ||
-    "dependentSchemas" in schema ||
-    "propertyNames" in schema ||
-    "patternProperties" in schema ||
-    "unevaluatedItems" in schema ||
-    "unevaluatedProperties" in schema
-  ) {
-    return false;
+  for (const key of Object.keys(schema)) {
+    if (!SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS.has(key)) {
+      return false;
+    }
   }
-  if (typeof schema.$ref === "string") {
+  if ("$ref" in schema && schema.$ref !== undefined) {
+    if (typeof schema.$ref !== "string") return false;
     if (seenRefs.has(schema.$ref)) return false;
     const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
     if (!target) return false;
@@ -2217,7 +2275,8 @@ function matchesStructuredOutputSchema(
   if ("const" in schema && !jsonDeepEqual(value, schema.const, budget)) {
     return false;
   }
-  if (Array.isArray(schema.enum)) {
+  if ("enum" in schema && schema.enum !== undefined) {
+    if (!Array.isArray(schema.enum)) return false;
     let matchedEnum = false;
     for (const member of schema.enum) {
       if (jsonDeepEqual(value, member, budget)) {
@@ -2228,7 +2287,8 @@ function matchesStructuredOutputSchema(
     }
     if (!matchedEnum) return false;
   }
-  if (Array.isArray(schema.allOf)) {
+  if ("allOf" in schema && schema.allOf !== undefined) {
+    if (!Array.isArray(schema.allOf)) return false;
     if (schema.allOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
       return false;
     }
@@ -2248,7 +2308,8 @@ function matchesStructuredOutputSchema(
       }
     }
   }
-  if (Array.isArray(schema.anyOf)) {
+  if ("anyOf" in schema && schema.anyOf !== undefined) {
+    if (!Array.isArray(schema.anyOf)) return false;
     if (schema.anyOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
       return false;
     }
@@ -2267,7 +2328,8 @@ function matchesStructuredOutputSchema(
     }
     if (!matched) return false;
   }
-  if (Array.isArray(schema.oneOf)) {
+  if ("oneOf" in schema && schema.oneOf !== undefined) {
+    if (!Array.isArray(schema.oneOf)) return false;
     if (schema.oneOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
       return false;
     }
@@ -2286,12 +2348,19 @@ function matchesStructuredOutputSchema(
   }
   if (schema.type !== undefined) {
     const types = Array.isArray(schema.type)
-      ? schema.type.filter((item): item is string => typeof item === "string")
-      : typeof schema.type === "string"
+      ? schema.type.every(
+          (item): item is string =>
+            typeof item === "string" && KNOWN_JSON_SCHEMA_TYPES.has(item),
+        )
+        ? schema.type
+        : undefined
+      : typeof schema.type === "string" &&
+          KNOWN_JSON_SCHEMA_TYPES.has(schema.type)
         ? [schema.type]
-        : [];
+        : undefined;
     if (
-      types.length > 0 &&
+      !types ||
+      types.length === 0 ||
       !types.some((item) => matchesJsonType(value, item))
     ) {
       return false;
@@ -2300,62 +2369,125 @@ function matchesStructuredOutputSchema(
   if (typeof value === "string") {
     const codePointLength = unicodeCodePointLength(value);
     if (codePointLength === undefined) return false;
-    if (
-      typeof schema.minLength === "number" &&
-      (!Number.isFinite(schema.minLength) || codePointLength < schema.minLength)
-    )
-      return false;
-    if (
-      typeof schema.maxLength === "number" &&
-      (!Number.isFinite(schema.maxLength) || codePointLength > schema.maxLength)
-    )
-      return false;
-    if (typeof schema.format === "string" || typeof schema.pattern === "string")
-      return false;
+    if (schema.minLength !== undefined) {
+      if (
+        typeof schema.minLength !== "number" ||
+        !Number.isFinite(schema.minLength) ||
+        codePointLength < schema.minLength
+      ) {
+        return false;
+      }
+    }
+    if (schema.maxLength !== undefined) {
+      if (
+        typeof schema.maxLength !== "number" ||
+        !Number.isFinite(schema.maxLength) ||
+        codePointLength > schema.maxLength
+      ) {
+        return false;
+      }
+    }
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return false;
-    if (
-      typeof schema.minimum === "number" &&
-      (!Number.isFinite(schema.minimum) || value < schema.minimum)
-    )
-      return false;
-    if (
-      typeof schema.maximum === "number" &&
-      (!Number.isFinite(schema.maximum) || value > schema.maximum)
-    )
-      return false;
-    if (
-      typeof schema.exclusiveMinimum === "number" &&
-      (!Number.isFinite(schema.exclusiveMinimum) ||
-        value <= schema.exclusiveMinimum)
-    )
-      return false;
-    if (
-      typeof schema.exclusiveMaximum === "number" &&
-      (!Number.isFinite(schema.exclusiveMaximum) ||
-        value >= schema.exclusiveMaximum)
-    )
-      return false;
-    if (typeof schema.multipleOf === "number") {
-      if (!Number.isFinite(schema.multipleOf) || schema.multipleOf <= 0) {
+    if (schema.minimum !== undefined) {
+      if (
+        typeof schema.minimum !== "number" ||
+        !Number.isFinite(schema.minimum) ||
+        value < schema.minimum
+      ) {
+        return false;
+      }
+    }
+    if (schema.maximum !== undefined) {
+      if (
+        typeof schema.maximum !== "number" ||
+        !Number.isFinite(schema.maximum) ||
+        value > schema.maximum
+      ) {
+        return false;
+      }
+    }
+    if (schema.exclusiveMinimum !== undefined) {
+      if (typeof schema.exclusiveMinimum === "number") {
+        if (
+          !Number.isFinite(schema.exclusiveMinimum) ||
+          value <= schema.exclusiveMinimum
+        ) {
+          return false;
+        }
+      } else if (schema.exclusiveMinimum === true) {
+        if (
+          typeof schema.minimum !== "number" ||
+          !Number.isFinite(schema.minimum) ||
+          value <= schema.minimum
+        ) {
+          return false;
+        }
+      } else if (schema.exclusiveMinimum !== false) {
+        return false;
+      }
+    }
+    if (schema.exclusiveMaximum !== undefined) {
+      if (typeof schema.exclusiveMaximum === "number") {
+        if (
+          !Number.isFinite(schema.exclusiveMaximum) ||
+          value >= schema.exclusiveMaximum
+        ) {
+          return false;
+        }
+      } else if (schema.exclusiveMaximum === true) {
+        if (
+          typeof schema.maximum !== "number" ||
+          !Number.isFinite(schema.maximum) ||
+          value >= schema.maximum
+        ) {
+          return false;
+        }
+      } else if (schema.exclusiveMaximum !== false) {
+        return false;
+      }
+    }
+    if (schema.multipleOf !== undefined) {
+      if (
+        typeof schema.multipleOf !== "number" ||
+        !Number.isFinite(schema.multipleOf) ||
+        schema.multipleOf <= 0
+      ) {
         return false;
       }
       const ratio = value / schema.multipleOf;
-      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return false;
+      const rounded = Math.round(ratio);
+      if (!Number.isSafeInteger(rounded) || Math.abs(ratio - rounded) > 1e-9) {
+        return false;
+      }
     }
   }
   if (Array.isArray(value)) {
+    if (schema.minItems !== undefined) {
+      if (
+        typeof schema.minItems !== "number" ||
+        !Number.isFinite(schema.minItems) ||
+        value.length < schema.minItems
+      ) {
+        return false;
+      }
+    }
+    if (schema.maxItems !== undefined) {
+      if (
+        typeof schema.maxItems !== "number" ||
+        !Number.isFinite(schema.maxItems) ||
+        value.length > schema.maxItems
+      ) {
+        return false;
+      }
+    }
     if (
-      typeof schema.minItems === "number" &&
-      (!Number.isFinite(schema.minItems) || value.length < schema.minItems)
-    )
+      schema.uniqueItems !== undefined &&
+      typeof schema.uniqueItems !== "boolean"
+    ) {
       return false;
-    if (
-      typeof schema.maxItems === "number" &&
-      (!Number.isFinite(schema.maxItems) || value.length > schema.maxItems)
-    )
-      return false;
+    }
     if (schema.uniqueItems === true) {
       if (value.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
         return false;
@@ -2417,9 +2549,23 @@ function matchesStructuredOutputSchema(
       if (containsCount < minContains || containsCount > maxContains) {
         return false;
       }
+    } else if (
+      schema.minContains !== undefined ||
+      schema.maxContains !== undefined
+    ) {
+      return false;
     }
     const draft7Tuple = Array.isArray(schema.items);
-    if (draft7Tuple && Array.isArray(schema.prefixItems)) {
+    if (draft7Tuple && schema.prefixItems !== undefined) {
+      return false;
+    }
+    if (!draft7Tuple && schema.additionalItems !== undefined) {
+      return false;
+    }
+    if (
+      schema.prefixItems !== undefined &&
+      !Array.isArray(schema.prefixItems)
+    ) {
       return false;
     }
     const tupleItems = Array.isArray(schema.prefixItems)

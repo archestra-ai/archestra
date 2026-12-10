@@ -5764,10 +5764,12 @@ function matchDeferredChildCompletion(params: {
   if (copilotMappedSpawn === "ambiguous") {
     return undefined;
   }
+  const codexMailboxAuthor =
+    completion.childNativeId === undefined && copilotAgentId === undefined
+      ? findCodexMailboxAuthor(requestBody, completion.envelopeId)
+      : undefined;
   const candidateName =
-    completion.childNativeId ??
-    copilotAgentId ??
-    findCodexMailboxAuthor(requestBody, completion.envelopeId);
+    completion.childNativeId ?? copilotAgentId ?? codexMailboxAuthor;
   let aliasSpawnId: string | undefined;
   if (candidateName) {
     const matchedAliases = aliases.filter((alias) =>
@@ -5793,10 +5795,23 @@ function matchDeferredChildCompletion(params: {
     return undefined;
   }
   const effectiveSpawn = expectedSpawn ?? aliasSpawnId ?? copilotMappedSpawn;
+  if (
+    (copilotAgentId !== undefined || codexMailboxAuthor !== undefined) &&
+    effectiveSpawn === undefined &&
+    completion.childNativeId === undefined
+  ) {
+    return undefined;
+  }
   const candidates = parentDeferred.filter((record) => {
     const recordSpawn = record.spawnCallId
       ? recordedCallId(record.spawnCallId)
       : undefined;
+    if (copilotAgentId !== undefined && recordSpawn !== undefined) {
+      const knownAgent = copilotLaunches?.spawnToAgent.get(recordSpawn);
+      if (knownAgent !== undefined && knownAgent !== copilotAgentId) {
+        return false;
+      }
+    }
     if (effectiveSpawn !== undefined) {
       if (recordSpawn !== effectiveSpawn) return false;
       if (
@@ -5811,12 +5826,6 @@ function matchDeferredChildCompletion(params: {
     }
     if (completion.childNativeId !== undefined) {
       return record.childNativeId === completion.childNativeId;
-    }
-    if (copilotAgentId !== undefined && recordSpawn !== undefined) {
-      const knownAgent = copilotLaunches?.spawnToAgent.get(recordSpawn);
-      if (knownAgent !== undefined && knownAgent !== copilotAgentId) {
-        return false;
-      }
     }
     return completion.value.trim() === DEFERRED_CHILD_REPLY;
   });

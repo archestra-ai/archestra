@@ -3488,6 +3488,73 @@ describe("OpenAPPA on the existing LLM proxy", () => {
               item.call_id === "call_swapped_a",
           )?.output;
         expect(swappedOutput).toBe(WITHHELD_CHILD_RETURN);
+
+        // 3. With exactly one deferred child remaining and zero launch mappings (neither live
+        // history nor durable aliases), an unrelated read_agent ID is withheld instead of
+        // guessing the singleton child or exposing its Accept/Discard offers.
+        open = new Set(["call_spawn_a"]);
+        started = new Set(["call_spawn_a"]);
+        aliasesSpy.mockResolvedValueOnce([]);
+        native.loadParentDeferredReturns.mockImplementationOnce(
+          async (lookup: { sessionId: string }) =>
+            lookup.sessionId === parent()
+              ? [
+                  {
+                    spawnCallId: "call_spawn_a",
+                    childSessionId: `${parent()}:call_spawn_a`,
+                    childNativeId: "native-child-a",
+                    notice: noticeA,
+                    accept: "ret-copilot-a-accept",
+                    discard: "ret-copilot-a-discard",
+                  },
+                ]
+              : [],
+        );
+        sent = [];
+        const singletonUnmappedResponse = await send([
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Read an unmapped background report when only one deferred child exists.",
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            id: "fc_singleton_unknown",
+            call_id: "call_singleton_unknown",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({
+              agent_id: unknownAgentId,
+              since_turn: 0,
+            }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_singleton_unknown",
+            output: deferredReport(unknownAgentId, "Unmapped singleton probe"),
+          },
+        ]);
+        expect(
+          singletonUnmappedResponse.statusCode,
+          singletonUnmappedResponse.body,
+        ).toBe(200);
+        const singletonForwarded = sent.at(-1);
+        const singletonOutput = singletonForwarded?.input.find(
+          (item) =>
+            item.type === "function_call_output" &&
+            item.call_id === "call_singleton_unknown",
+        )?.output;
+        expect(singletonOutput).toBe(WITHHELD_CHILD_RETURN);
+        expect(JSON.stringify(singletonForwarded)).not.toContain(
+          "ret-copilot-a-accept",
+        );
+        expect(JSON.stringify(singletonForwarded)).not.toContain(
+          "ret-copilot-a-discard",
+        );
       } finally {
         aliasesSpy.mockRestore();
       }

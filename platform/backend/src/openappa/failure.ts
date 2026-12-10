@@ -26,14 +26,17 @@ import { isPolicyMoved } from "./policy-moved";
 export function openappaFailure(error: unknown): ApiError {
   if (error instanceof OpenappaFailure) return error;
   const failure = classify(error);
-  if (failure.statusCode >= 500) logCause(error);
+  if (failure.statusCode >= 500) logCause(error, failure);
   const reference = trace.getActiveSpan()?.spanContext().traceId;
   const message = `${FAILURE_PREFIX}: ${failure.detail}${
     reference ? ` (ref: ${reference})` : ""
   }`;
   const apiError = new OpenappaFailure(failure.statusCode, message);
   apiError.shouldRetry = failure.statusCode === 503;
-  if (failure.statusCode === 503) apiError.retryAfterSeconds = RETRY_AFTER;
+  if (failure.statusCode === 503) {
+    apiError.retryAfterSeconds =
+      failure.code === "root_busy" ? rootBusyRetryAfterSeconds : RETRY_AFTER;
+  }
   apiError.cause = error;
   return apiError;
 }
@@ -42,10 +45,11 @@ export function openappaFailure(error: unknown): ApiError {
  * Logs the native cause with the trace id the logger adds, its URL
  * credentials removed. The error handler logs only the classified message.
  */
-function logCause(error: unknown): void {
+function logCause(error: unknown, failure: Failure): void {
   logger.error(
     {
-      code: runtimeFailureCode(error),
+      code: failure.code ?? runtimeFailureCode(error),
+      ...(failure.sqlstate && { sqlstate: failure.sqlstate }),
       cause: summarize(
         error instanceof Error ? error.message : String(error),
         MAX_CAUSE,
@@ -133,6 +137,13 @@ export class OpenappaCredentialError extends Error {
 
 const FAILURE_PREFIX = "OpenAPPA could not safely complete this operation";
 const RETRY_AFTER = 5;
+// Spread contenders across each window, including at the cap. The SDKs
+// honor Retry-After delays under 60 seconds before using their own backoff.
+function rootBusyRetryAfterSeconds(retryCount: number): number {
+  const minimum = RETRY_AFTER * 2 ** Math.min(retryCount, 3);
+  const upperExclusive = Math.min(minimum * 2, 60);
+  return minimum + Math.floor(Math.random() * (upperExclusive - minimum));
+}
 const MAX_DETAIL = 240;
 const MAX_NAME = 80;
 const MAX_CAUSE = 2000;
@@ -180,7 +191,12 @@ const RuntimeFailureCode = z.enum([
 ]);
 export type RuntimeFailureCode = z.infer<typeof RuntimeFailureCode>;
 
-type Failure = { statusCode: 409 | 500 | 503; detail: string };
+type Failure = {
+  statusCode: 409 | 500 | 503;
+  detail: string;
+  code?: "root_busy";
+  sqlstate?: string;
+};
 
 function classify(error: unknown): Failure {
   const code = runtimeFailureCode(error);
@@ -278,7 +294,23 @@ function classifyCode(code: RuntimeFailureCode, message: string): Failure {
         detail:
           "another request of this session is still working on this operation. Retry the request.",
       };
-    case "storage":
+    case "storage": {
+      const sqlstate = /\(SQLSTATE ([0-9A-Z]{5})\)/.exec(message)?.[1];
+      if (
+        sqlstate === "55P03" ||
+        (sqlstate === undefined &&
+          /another step of this process held the root\b/.test(message))
+      ) {
+        return {
+          statusCode: 503,
+          code: "root_busy",
+          sqlstate,
+          detail:
+            "Guardrails timed out waiting for another request in this session to finish. Wait before retrying the request. (code: root_busy)",
+        };
+      }
+      return unavailable(code);
+    }
     case "panicked":
     case "replay_busy":
     case "replay_timed_out":

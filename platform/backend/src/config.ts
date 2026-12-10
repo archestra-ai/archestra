@@ -2229,7 +2229,7 @@ function deriveOfferSigningSecret(authSecret: string | undefined): string {
     .digest("base64url");
 }
 
-const DEFAULT_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 4;
+const DEFAULT_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 12;
 const MAX_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 64;
 
 function parseOpenAppaPostgresMaxConnections(envValue?: string): number {

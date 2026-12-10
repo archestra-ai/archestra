@@ -37,7 +37,10 @@ archestra:
   database:
     # null preserves existing pool configuration or the backend default of 50
     # query connections per pod. Set a budget to enable automatic pool sizing.
-    # Each peak pod needs at least 13 connections: 1 query, 10 cache, 2 listeners.
+    # With the default Guardrails limit, each peak pod needs at least 25 connections:
+    # 1 query, 10 cache, 2 listeners, and 12 Guardrails. To budget a different
+    # limit, set archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS.
+    # When the limit can come from a runtime reference, Helm reserves 64.
     # Explicitly undersized budgets fail Helm rendering.
     # Keep the budget below PostgreSQL max_connections, reserving capacity for
     # migrations, monitoring, administration, and other database clients.
@@ -1257,7 +1260,7 @@ postgresql:
         grant-superuser.sql: |
           ALTER USER archestra WITH SUPERUSER;
     # Appended to postgresql.conf. max_connections must cover every backend
-    # pod's query and cache pools, notification listeners, and non-app clients.
+    # pod's query, cache and Guardrails pools, notification listeners, and non-app clients.
     # When set, Helm allocates database.connectionBudget across rollout pods, leaving
     # the remainder for migrations, administration, and monitoring.
     # Raise this ceiling before increasing database.connectionBudget.

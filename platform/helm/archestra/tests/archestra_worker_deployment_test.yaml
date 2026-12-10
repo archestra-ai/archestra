@@ -57,7 +57,7 @@ tests:
   - it: uses automatic sizing when explicitly chosen for unrelated bulk variables
     set:
       archestra.database.poolMaxFromEnvFrom: false
-      archestra.database.connectionBudget: 90
+      archestra.database.connectionBudget: 474
       archestra.envFrom:
         - configMapRef:
             name: application-settings
@@ -117,7 +117,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "13"
+            value: "1"
   - it: excludes workers from runtime API egress destinations
     asserts:
       - isNull:

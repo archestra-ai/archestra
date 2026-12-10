@@ -3842,7 +3842,7 @@ describe("OpenAPPA feature configuration", () => {
       yellEnabled: true,
       yellForwardingEnabled: false,
       offerSigningSecret: "",
-      postgresMaxConnections: 4,
+      postgresMaxConnections: 12,
     });
     expect(
       parseOpenAppaConfig({
@@ -3900,12 +3900,12 @@ describe("OpenAPPA feature configuration", () => {
   });
 
   test.each([
-    [undefined, 4],
-    ["", 4],
+    [undefined, 12],
+    ["", 12],
     ["8", 8],
-    ["0", 4],
-    ["65", 4],
-    ["many", 4],
+    ["0", 12],
+    ["65", 12],
+    ["many", 12],
   ])("reads the ledger pool size (value=%s)", (value, expected) => {
     expect(
       parseOpenAppaConfig({ postgresMaxConnections: value })

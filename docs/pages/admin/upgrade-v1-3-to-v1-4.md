@@ -44,7 +44,7 @@ v1.4 deletes these instead of converting them. Record them before you upgrade, a
 
 1. Record everything under [Deleted in v1.4](#deleted-in-v14).
 2. Pick the latest v1.4 release from [GitHub Releases](https://github.com/archestra-ai/archestra/releases). Use v1.4.33 or later: it fixes access that earlier v1.4 releases got wrong after the conversion.
-3. With Helm, update `values.yaml`. See [Helm Values](#helm-values).
+3. With Helm, update `values.yaml`. If you size query pools with `archestra.database.connectionBudget`, add 12 connections per peak web and worker pod to preserve query capacity with the default Guardrails pool. Check PostgreSQL capacity before raising the budget. See [Helm Values](#helm-values).
 4. Update your environment variables. See [Environment Variables](#environment-variables).
 5. With Argo CD or Flux, pause auto-sync. It would restart the v1.3 pods you stop during the upgrade.
 6. Plan downtime. Nothing serves requests from the moment you stop v1.3 until v1.4 reports ready.

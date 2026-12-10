@@ -50,6 +50,8 @@ export type HelperConsultOutcome =
 export type HelperFailureCause =
   /** A credential the helper needs is unbound or has no organization value. */
   | "credential"
+  /** The secret store failed while resolving a credential's value. */
+  | "credential_unresolvable"
   | "sandbox_unavailable"
   | "helper_exited"
   | "helper_unparsable"
@@ -167,7 +169,10 @@ class OpenAppaHelperBridge {
       if ("failure" in entry)
         return {
           kind: "failed",
-          cause: "credential",
+          cause:
+            entry.failure === "unresolvable"
+              ? "credential_unresolvable"
+              : "credential",
           reason: `credential ${entry.credential} ${CREDENTIAL_FAILURES[entry.failure]}`,
         };
       secretEnv.push({ name: entry.credential, value: entry.value });
@@ -319,7 +324,7 @@ class OpenAppaHelperBridge {
         { err: error, installId: install.id, credential },
         "OpenAPPA battery credential could not be resolved",
       );
-      value = null;
+      return { credential, failure: "unresolvable" };
     }
     return value === null
       ? { credential, failure: "no_organization_value" }
@@ -343,11 +348,12 @@ type ResolvedCredential =
   | { credential: string; value: string }
   | { credential: string; failure: CredentialFailure };
 
-type CredentialFailure = "unbound" | "no_organization_value";
+type CredentialFailure = "unbound" | "no_organization_value" | "unresolvable";
 
 const CREDENTIAL_FAILURES: Record<CredentialFailure, string> = {
   unbound: "is unbound",
   no_organization_value: "has no organization value",
+  unresolvable: "could not be resolved",
 };
 
 const CONSUMER_ID = "openappa-helper-bridge";

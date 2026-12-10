@@ -105,6 +105,7 @@ export default routes;
 function failureStatus(cause: AnnotationFailureCause): 409 | 502 | 504 {
   switch (cause) {
     case "aborted":
+    case "upstream_timed_out":
       return 504;
     case "unparsable_answer":
     case "upstream_failed":

@@ -87,6 +87,8 @@ export type AnnotationFailureCause =
   | "unparsable_answer"
   /** The upstream refused the request itself, as it will until the deployment changes. */
   | "upstream_rejected"
+  /** The upstream did not answer in time. */
+  | "upstream_timed_out"
   /** The upstream failed, or could not be reached. */
   | "upstream_failed";
 
@@ -306,12 +308,7 @@ class OpenAppaArchestraAnnotator {
         },
         "OpenAPPA archestra annotator call failed",
       );
-      // No status means the upstream was never reached.
-      const cause: AnnotationFailureCause =
-        status !== undefined && status < 500
-          ? "upstream_rejected"
-          : "upstream_failed";
-      return { kind: "failed", cause, reason };
+      return { kind: "failed", cause: upstreamCause(status), reason };
     }
   }
 }
@@ -512,6 +509,20 @@ function upstreamMessage(error: APICallError): string {
     }
   }
   return error.message;
+}
+
+function upstreamCause(status: number | undefined): AnnotationFailureCause {
+  // No status means the upstream was never reached.
+  if (status === undefined) return "upstream_failed";
+  switch (status) {
+    case 408:
+      return "upstream_timed_out";
+    // Too Early: the upstream asks for the same request again later.
+    case 425:
+      return "upstream_failed";
+    default:
+      return status >= 500 ? "upstream_failed" : "upstream_rejected";
+  }
 }
 
 function parseObject(text: string): Record<string, unknown> | null {

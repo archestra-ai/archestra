@@ -221,7 +221,7 @@ describe("battery helper bridge", () => {
     ).toBe(404);
   });
 
-  test("a helper whose credential is unbound or unresolvable answers 409, never a denial", async ({
+  test("a helper whose credential is unbound or has no value answers 409, and one the store fails to resolve 502, never a denial", async ({
     makeInternalMcpCatalog,
   }) => {
     const unbound = await installGithub(
@@ -253,6 +253,14 @@ describe("battery helper bridge", () => {
       (await consult({ installId: bound.id, authorization: bridgeBearer() }))
         .statusCode,
     ).toBe(409);
+    // A secret store outage can pass, so the runtime retries it.
+    vi.spyOn(RuntimeCredentialDefinitionModel, "find").mockRejectedValue(
+      new Error("secret store unavailable"),
+    );
+    expect(
+      (await consult({ installId: bound.id, authorization: bridgeBearer() }))
+        .statusCode,
+    ).toBe(502);
   });
 
   test("a failed consult reports why it failed and with which exit status", async ({

@@ -689,6 +689,8 @@ describe("archestra annotator", () => {
     { upstream: 402, consult: 429 },
     { upstream: 503, consult: 502 },
     { upstream: 504, consult: 502 },
+    { upstream: 408, consult: 504 },
+    { upstream: 425, consult: 502 },
   ])(
     "sends a call the LLM proxy answers with $upstream only once",
     async ({ upstream, consult }) => {

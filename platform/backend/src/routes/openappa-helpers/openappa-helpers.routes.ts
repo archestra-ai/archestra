@@ -103,6 +103,7 @@ export default routes;
  */
 function failureStatus(cause: HelperFailureCause): 409 | 502 {
   switch (cause) {
+    case "credential_unresolvable":
     case "sandbox_unavailable":
     case "helper_exited":
     case "helper_unparsable":

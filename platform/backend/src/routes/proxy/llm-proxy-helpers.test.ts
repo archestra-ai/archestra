@@ -1707,21 +1707,21 @@ describe("handleError", () => {
     expect(headers["retry-after"]).toBe("1");
   });
 
-  test.each([7, (retryCount: number) => 5 * (retryCount + 1)])(
-    "keeps the retry guidance an Archestra error carries",
-    (guidance) => {
-      const { reply } = makeReply(false);
-      const error = new ApiError(500, "OpenAPPA refused the policy");
-      error.shouldRetry = false;
-      error.retryAfterSeconds = guidance;
+  test.each([
+    7,
+    (retryCount: number) => 5 * (retryCount + 1),
+  ])("keeps the retry guidance an Archestra error carries", (guidance) => {
+    const { reply } = makeReply(false);
+    const error = new ApiError(500, "OpenAPPA refused the policy");
+    error.shouldRetry = false;
+    error.retryAfterSeconds = guidance;
 
-      const thrown = throwErrorFor(error, reply);
+    const thrown = throwErrorFor(error, reply);
 
-      expect(thrown.statusCode).toBe(500);
-      expect(thrown.shouldRetry).toBe(false);
-      expect(thrown.retryAfterSeconds).toBe(guidance);
-    },
-  );
+    expect(thrown.statusCode).toBe(500);
+    expect(thrown.shouldRetry).toBe(false);
+    expect(thrown.retryAfterSeconds).toBe(guidance);
+  });
 
   test("preserves the internal failure cause without putting it in the client message", () => {
     const { reply } = makeReply(false);

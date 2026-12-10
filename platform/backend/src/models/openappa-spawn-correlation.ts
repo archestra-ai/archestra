@@ -4,6 +4,7 @@ import {
   type RuntimeLaunchOutcome,
   RuntimeLaunchOutcomeSchema,
 } from "@/types/openappa-runtime-launch";
+import type { OpenAppaSession } from "@/types/openappa-session";
 
 const operations = schema.openappaOperationsTable;
 const sessions = schema.openappaSessionsTable;
@@ -297,7 +298,7 @@ class OpenAppaSpawnCorrelationModel {
     const rows = await db
       .select({
         operationId: operations.operationId,
-        arguments: sql<unknown>`COALESCE(${operations.input}->'semantic'->'arguments', ${operations.input}->'context'->'arguments', ${operations.input}->'arguments')`,
+        arguments: allowedArguments,
         launchText: results.approvedOutput,
       })
       .from(operations)
@@ -343,6 +344,33 @@ class OpenAppaSpawnCorrelationModel {
     });
   }
 
+  /**
+   * Whether `session` is a child its parent started with `run_in_background`,
+   * by the signed spawn binding the child's own events store and the
+   * arguments the runtime allowed that spawn with. No client renders a review
+   * for such a child: Claude Code offers it no question tool, and nobody
+   * watches its MCP prompts.
+   */
+  static async isBackgroundChild(session: OpenAppaSession): Promise<boolean> {
+    if (!session.parent_id) return false;
+    const scope = {
+      organizationId: session.organization_id,
+      callerId: session.caller_id,
+      parentSessionId: session.parent_id,
+    };
+    const spawnCallId = await OpenAppaSpawnCorrelationModel.soleOpenSpawn({
+      ...scope,
+      childSessionId: session.session_id,
+    });
+    if (!spawnCallId) return false;
+    const [spawn] = await db
+      .select({ arguments: allowedArguments })
+      .from(operations)
+      .where(allowedSpawnCall({ ...scope, spawnCallId }))
+      .limit(1);
+    return argumentRecord(spawn?.arguments)?.run_in_background === true;
+  }
+
   /** Whether the runtime allowed `spawnCallId` as a spawn in the parent session. */
   static async allowedSpawn(params: {
     organizationId: string;
@@ -353,34 +381,46 @@ class OpenAppaSpawnCorrelationModel {
     const [spawn] = await db
       .select({ operationId: operations.operationId })
       .from(operations)
-      .where(
-        and(
-          eq(operations.organizationId, params.organizationId),
-          eq(operations.sessionId, params.parentSessionId),
-          eq(operations.operationId, `call:${params.spawnCallId}`),
-          eq(operations.status, "complete"),
-          params.callerId
-            ? eq(operations.callerId, params.callerId)
-            : isNull(operations.callerId),
-          sql`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn') = 'true'`,
-          sql`${operations.decision}->>'decision' = 'allow_call'`,
-        ),
-      )
+      .where(allowedSpawnCall(params))
       .limit(1);
     return spawn !== undefined;
   }
+}
+
+const allowedArguments = sql<unknown>`COALESCE(${operations.input}->'semantic'->'arguments', ${operations.input}->'context'->'arguments', ${operations.input}->'arguments')`;
+
+function allowedSpawnCall(params: {
+  organizationId: string;
+  callerId: string | undefined;
+  parentSessionId: string;
+  spawnCallId: string;
+}) {
+  return and(
+    eq(operations.organizationId, params.organizationId),
+    eq(operations.sessionId, params.parentSessionId),
+    eq(operations.operationId, `call:${params.spawnCallId}`),
+    eq(operations.status, "complete"),
+    params.callerId
+      ? eq(operations.callerId, params.callerId)
+      : isNull(operations.callerId),
+    sql`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn') = 'true'`,
+    sql`${operations.decision}->>'decision' = 'allow_call'`,
+  );
+}
+
+function argumentRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "string"
+    ? parseJson(value)
+    : isRecord(value)
+      ? value
+      : undefined;
 }
 
 function aliasFromArguments(value: unknown): {
   name?: string;
   description?: string;
 } {
-  const record =
-    typeof value === "string"
-      ? parseJson(value)
-      : isRecord(value)
-        ? value
-        : undefined;
+  const record = argumentRecord(value);
   if (!record) return {};
   // Codex names the agent it starts `task_name`.
   const name = stringField(record.name) ?? stringField(record.task_name);

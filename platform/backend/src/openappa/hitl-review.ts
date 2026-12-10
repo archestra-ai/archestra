@@ -205,6 +205,10 @@ const HITL_REVIEW_TTL_MS = 10 * TimeInMs.Minute;
  * context for as long as the ruling can be spent.
  */
 export const HITL_QUESTION_TTL_MS = 30 * TimeInMs.Minute;
+
+/** What a background subagent reads when its review closes as unavailable. */
+export const BACKGROUND_CHILD_REVIEW_MESSAGE =
+  "This call needs the user's approval, which this background subagent cannot show. Keep the call blocked: do not retry it or ask again. Finish your task and report the blocked call to your parent.";
 // Replay facts outlive live review claims, but abandoned history is not permanent.
 const HITL_HISTORY_TTL_MS = 30 * TimeInMs.Day;
 const HITL_RULINGS: readonly HitlRuling[] = ["approve", "none", "deny"];

@@ -4572,7 +4572,6 @@ async function admitRelayArrivals(params: {
     if (await sentUnenforced(arrival)) continue;
     if (arrival.peer) {
       await admitPeerArrival({
-        binding: params.binding,
         session,
         arrival,
         tools,
@@ -5219,6 +5218,8 @@ const RELAY_UNGOVERNED =
   "OpenAPPA cannot tell which spawn started this agent, so it cannot check this message. The message was not sent.";
 const WITHHELD_RELAY =
   "[appa] Message withheld: this message has no record of crossing from its sender into this session, so its text is hidden.";
+const undeliveredPeerNotice = (messageId: string) =>
+  `[appa] A message could not be delivered. Message id: ${messageId}.`;
 const WITHHELD_PEER_READ =
   "[appa] Message withheld: this peer-message result has no record of a runtime read, so its text is hidden.";
 const PARENT_ENVELOPE_NAMES = new Set(["team-lead", "main"]);
@@ -5276,49 +5277,52 @@ function uniqueAlias(
 }
 
 async function admitPeerArrival(params: {
-  binding: AppaPluginBinding;
   session: OpenAppaSession;
   arrival: AppaRelayArrival;
   tools: { list?: string; read?: string };
 }): Promise<void> {
   const trailer = params.arrival.peer;
-  const withhold = (step: string) => {
-    params.arrival.replace(WITHHELD_RELAY);
-    logWithheldArrival({ ...params, path: "peer", step });
-  };
   if (!trailer || trailer === "malformed") {
-    withhold("peer_trailer");
+    params.arrival.replace(WITHHELD_RELAY);
+    logWithheldArrival({ ...params, path: "peer", step: "peer_trailer" });
     return;
   }
-  const senderSessionId = await resolveArrivalSender({
-    binding: params.binding,
-    session: params.session,
-    arrival: params.arrival,
-  });
-  if (!senderSessionId) {
-    withhold("peer_sender");
-    return;
-  }
-  // Name resolution is only a hint. The runtime checks the immutable release
-  // and recipient's live label under its family lock; later sender activity
-  // cannot relabel the stored body or authorize a different sender.
+  // The id is the whole key: the runtime answers with the body it stored for
+  // this recipient in this family, under the recipient's live label. The
+  // sender the envelope names and the bytes the client shows prove nothing,
+  // so the stored body is what is forwarded.
   const admitted = await admitPeerMessage({
     session: params.session,
     messageId: trailer.messageId,
-    senderSessionId,
-    value: trailer.value,
   });
-  if (admitted.kind === "admitted") {
-    params.arrival.replace(admitted.value);
-    return;
+  switch (admitted.kind) {
+    case "admitted":
+      if (admitted.value !== trailer.value) {
+        logger.info(
+          {
+            sessionId: params.session.session_id,
+            messageId: trailer.messageId,
+            shownLength: trailer.value.length,
+            storedLength: admitted.value.length,
+          },
+          "OpenAPPA forwarded a stored peer message whose shown text differed",
+        );
+      }
+      params.arrival.replace(admitted.value);
+      return;
+    case "held":
+      params.arrival.replace(
+        await heldPeerNotice(admitted.notices, params.tools),
+      );
+      return;
+    case "unverified":
+      // No unread record answers for this id (unknown, already read, or
+      // expired), so there is nothing to read: only this message is replaced,
+      // and the request goes on.
+      params.arrival.replace(undeliveredPeerNotice(trailer.messageId));
+      logWithheldArrival({ ...params, path: "peer", step: "peer_unverified" });
+      return;
   }
-  if (admitted.kind === "held") {
-    params.arrival.replace(
-      await heldPeerNotice(admitted.notices, params.tools),
-    );
-    return;
-  }
-  withhold(`peer_${admitted.kind}`);
 }
 
 /**

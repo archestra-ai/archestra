@@ -1,4 +1,7 @@
+import type { TokenAuthContext } from "@/clients/mcp-client";
 import logger from "@/logging";
+import { AgentRunModel } from "@/models";
+import { isAgentRunGatewayToken } from "@/services/agent-runtime/runtime-contract";
 import {
   type AgentChannel,
   type AgentChannelMessage,
@@ -18,6 +21,32 @@ import { errorMessage } from "./utils";
  * read leaves `readAgentChannelMessages` out and reading is refused with
  * the reason.
  */
+
+/**
+ * Whether a call comes from a run of this agent, the only place these tools
+ * work: a scheduled run, or an Agent Runtime run calling with the credential
+ * minted for it. A run's OAuth token only works at its own agent's MCP URL;
+ * a service account's per-run token is matched to the run. Chats with the
+ * agent and MCP clients holding a person's own token are not runs.
+ */
+export async function isAgentOwnRun(params: {
+  agentId: string;
+  scheduleTriggerRunId?: string;
+  tokenAuth?: TokenAuthContext;
+}): Promise<boolean> {
+  if (params.scheduleTriggerRunId) return true;
+  const { tokenAuth } = params;
+  if (isAgentRunGatewayToken(tokenAuth)) return true;
+  if (!tokenAuth?.serviceAccountId || !tokenAuth.tokenId) return false;
+  return AgentRunModel.isGatewayTokenOfAgentRun({
+    tokenId: tokenAuth.tokenId,
+    agentId: params.agentId,
+  });
+}
+
+/** What the tools say when the call is not from one of the agent's runs. */
+export const NOT_AN_AGENT_RUN =
+  "Only this agent's own runs can use its channels, such as a scheduled run or an Agent Runtime run. To post or read from a chat, start a run of the agent.";
 
 type Refusal = { ok: false; error: string };
 type Located = { provider: ChatOpsProvider; channel: AgentChannel };

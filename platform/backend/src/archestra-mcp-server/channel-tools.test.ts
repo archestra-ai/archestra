@@ -8,7 +8,13 @@ import {
 import { HttpResponse, http } from "msw";
 import { grantAgentChannelTools } from "@/agents/chatops/agent-channel-tools";
 import { jiraChannelId } from "@/agents/chatops/jira-provider";
-import { AgentToolModel, ToolModel } from "@/models";
+import {
+  A2AContextModel,
+  A2ATaskModel,
+  AgentRunModel,
+  AgentToolModel,
+  ToolModel,
+} from "@/models";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
 import ChatOpsConfigModel from "@/models/chatops-config";
 import { beforeEach, describe, expect, test } from "@/test";
@@ -147,11 +153,20 @@ describe("an agent's own Slack bot in its channels", () => {
       });
       agentId = agent.id;
       await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+      // An Agent Runtime run of this agent, calling with its run credential.
       context = {
         agent: { id: agent.id, name: agent.name },
         agentId: agent.id,
         userId: user.id,
         organizationId: org.id,
+        tokenAuth: {
+          tokenId: "agent-run:run-1",
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId: org.id,
+          isUserToken: true,
+          userId: user.id,
+        },
       };
 
       await ChatOpsConfigModel.saveSlackConfig({
@@ -303,6 +318,90 @@ describe("an agent's own Slack bot in its channels", () => {
 
       expect(result.isError).toBe(true);
       expect(posts).toHaveLength(0);
+    });
+  });
+
+  describe("only from the agent's own runs", () => {
+    const post = (callerContext: ArchestraContext) =>
+      executeArchestraTool(
+        TOOL,
+        { channel: "CALERTS", text: "Perimeter sweep." },
+        callerContext,
+      );
+    const asToken = (tokenAuth: Partial<ArchestraContext["tokenAuth"]>) => ({
+      ...context,
+      tokenAuth: {
+        teamId: null,
+        isOrganizationToken: false,
+        organizationId,
+        ...tokenAuth,
+      } as ArchestraContext["tokenAuth"],
+    });
+
+    test("refuses a chat with the agent", async () => {
+      const result = await post({ ...context, tokenAuth: undefined });
+
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as any).text).toContain(
+        "Only this agent's own runs can use its channels",
+      );
+      expect(posts).toHaveLength(0);
+      const read = await executeArchestraTool(
+        READ,
+        { channel: "CALERTS" },
+        { ...context, tokenAuth: undefined },
+      );
+      expect(read.isError).toBe(true);
+      expect(reads).toHaveLength(0);
+    });
+
+    test("refuses an MCP client using a person's own token at the agent's URL", async () => {
+      const result = await post(
+        asToken({ tokenId: "oauth:person-token", isUserToken: true }),
+      );
+
+      expect(result.isError).toBe(true);
+      expect(posts).toHaveLength(0);
+    });
+
+    test("accepts a service account's token minted for a run of this agent, and no other", async ({
+      makeServiceAccountToken,
+    }) => {
+      const { serviceAccount, tokenId } = await makeServiceAccountToken({
+        organizationId,
+      });
+      const asAccount = asToken({
+        tokenId,
+        serviceAccountId: serviceAccount.id,
+      });
+      expect((await post(asAccount)).isError).toBe(true);
+
+      const a2aContext = await A2AContextModel.create({
+        actorKind: "serviceAccount",
+        actorId: serviceAccount.id,
+      });
+      const task = await A2ATaskModel.create({
+        contextId: a2aContext.id,
+        agentId,
+        state: "TASK_STATE_WORKING",
+      });
+      const run = await AgentRunModel.create({
+        organizationId,
+        taskId: task.id,
+        agentId,
+        actorKind: "serviceAccount",
+        actorId: serviceAccount.id,
+        workloadName: `agent-run-${task.id}`,
+        backend: "kubernetes",
+        runtimeScope: "archestra-dev",
+        virtualApiKeyId: null,
+        gatewayTokenId: tokenId,
+      });
+      expect(run.gatewayTokenId).toBe(tokenId);
+
+      const result = await post(asAccount);
+      expect(result.isError).toBeFalsy();
+      expect(posts).toHaveLength(1);
     });
   });
 
@@ -478,11 +577,13 @@ describe("an agent's own Jira bot on its projects' issues", () => {
       await makeMember(user.id, org.id, { role: "admin" });
       const agent = await makeInternalAgent({ organizationId: org.id });
       await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+      // A scheduled run of this agent.
       context = {
         agent: { id: agent.id, name: agent.name },
         agentId: agent.id,
         userId: user.id,
         organizationId: org.id,
+        scheduleTriggerRunId: "schedule-run-1",
       };
       const botId = randomUUID();
       const integrationId = randomUUID();
@@ -605,11 +706,13 @@ describe("the Telegram bot in an agent's assigned groups", () => {
       const user = await makeUser();
       await makeMember(user.id, org.id, { role: "admin" });
       const agent = await makeInternalAgent({ organizationId: org.id });
+      // A scheduled run of this agent.
       context = {
         agent: { id: agent.id, name: agent.name },
         agentId: agent.id,
         userId: user.id,
         organizationId: org.id,
+        scheduleTriggerRunId: "schedule-run-1",
       };
       await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
       await ChatOpsConfigModel.saveTelegramConfig({

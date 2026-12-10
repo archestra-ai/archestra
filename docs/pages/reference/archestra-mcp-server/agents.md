@@ -275,7 +275,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
-Additional access requirement: The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot (as a comment on an issue), or a Telegram group assigned to the agent; direct messages are never accepted. MS Teams is not supported yet.
+Additional access requirement: Works only in the agent's own runs: a scheduled run, or an Agent Runtime run calling with its own run credential. A chat with the agent, or an MCP client using a person's or the gateway's token, is refused. The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot (as a comment on an issue), or a Telegram group assigned to the agent; direct messages are never accepted. MS Teams is not supported yet.
 
 #### Input
 
@@ -290,7 +290,7 @@ Additional access requirement: The tool must be assigned to the agent; creating 
 
 Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
-Additional access requirement: The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot. Telegram groups cannot be read, and direct messages are never accepted. MS Teams is not supported yet.
+Additional access requirement: Works only in the agent's own runs: a scheduled run, or an Agent Runtime run calling with its own run credential. A chat with the agent, or an MCP client using a person's or the gateway's token, is refused. The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot. Telegram groups cannot be read, and direct messages are never accepted. MS Teams is not supported yet.
 
 #### Input
 

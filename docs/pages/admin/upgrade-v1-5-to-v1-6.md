@@ -58,7 +58,7 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 
 ## Helm Values
 
-- Check `archestra.database.connectionBudget` against your peak pod count. Helm now includes the Guardrails pool, whose default rises from 4 to 12 connections per pod. Allow at least 25 connections per peak pod with the defaults, and more for query traffic. See [Connection Capacity](/docs/admin/deployment/database#connection-capacity).
+- Check `archestra.database.connectionBudget` against your peak pod count. Helm now includes the Guardrails pool, whose default rises from 4 to 12 connections per pod. To keep your current query capacity, add 12 connections per peak pod to the old budget when using the default Guardrails limit. Check that PostgreSQL can accept the larger budget before upgrading. See [Connection Capacity](/docs/admin/deployment/database#connection-capacity).
 
 - `archestra.orchestrator.kubernetes.daggerRuntimeNamespace`: rename it to `codeRuntimeNamespace`.
 - `archestra.codeRuntime.dagger.runnerHost`: delete it.

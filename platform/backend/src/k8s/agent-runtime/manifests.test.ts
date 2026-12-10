@@ -660,6 +660,12 @@ describe("buildAgentRuntimePlatformEgressPolicy", () => {
           },
           podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
         },
+        {
+          namespaceSelector: {
+            matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+          },
+          podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
+        },
         ...cidrs.map((cidr) => ({ ipBlock: { cidr } })),
       ]);
       // An empty `to` means all destinations in Kubernetes, not fail-closed.

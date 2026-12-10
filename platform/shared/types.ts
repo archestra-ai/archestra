@@ -50,12 +50,13 @@ export class ApiError extends Error {
    * Seconds the caller should wait before retrying, surfaced as the
    * `Retry-After` response header by the central error handler.
    *
+   * A callback can vary the delay with the zero-based SDK retry count.
    * Set it on any throttling error whose clear-time is known: without it a
    * client sees a bare 429 and falls back to its own escalating backoff, which
    * for the LLM proxy's native clients means minutes of waiting for a limit
    * that clears in under one window.
    */
-  retryAfterSeconds?: number;
+  retryAfterSeconds?: number | ((retryCount: number) => number);
   /**
    * Whether a retry can succeed, surfaced as the `x-should-retry` response
    * header that the Anthropic and OpenAI SDKs (and so Claude Code) honor ahead

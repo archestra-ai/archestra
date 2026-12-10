@@ -7,7 +7,7 @@ values:
 set:
   postgresql.external_database_url: postgresql://example:example@database.invalid/archestra
 tests:
-  - it: preserves web query capacity within the staging rollout budget
+  - it: budgets web queries within the staging rollout budget
     template: archestra-platform.yaml
     documentIndex: 1
     asserts:
@@ -15,7 +15,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "20"
+            value: "8"
   - it: reduces web query capacity when the web tier scales out
     template: archestra-platform.yaml
     documentIndex: 1
@@ -26,8 +26,8 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "13"
-  - it: preserves worker query capacity within the staging rollout budget
+            value: "1"
+  - it: budgets worker queries within the staging rollout budget
     template: archestra-worker.yaml
     documentIndex: 0
     asserts:
@@ -35,7 +35,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "20"
+            value: "8"
   - it: reduces worker query capacity when the web tier scales out
     template: archestra-worker.yaml
     documentIndex: 0
@@ -46,4 +46,47 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_DATABASE_POOL_MAX
-            value: "13"
+            value: "1"
+  - it: uses the configured Guardrails pool ceiling for the query budget
+    template: archestra-platform.yaml
+    documentIndex: 1
+    set:
+      archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS: "8"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_DATABASE_POOL_MAX
+            value: "12"
+  - it: reserves the Guardrails ceiling when the pool size comes from a secret
+    template: archestra-worker.yaml
+    set:
+      archestra.envFromSecrets:
+        - name: ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS
+          secretName: pools
+          secretKey: guardrails
+    asserts:
+      - failedTemplate:
+          errorMessage: "Configuration error: archestra.database.connectionBudget (550) must provide at least 77 connections (1 query, 10 cache, 2 listeners, 64 Guardrails) for each of the 17 peak backend pods."
+  - it: budgets the backend default when a literal Guardrails limit is out of range
+    template: archestra-platform.yaml
+    documentIndex: 1
+    set:
+      archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS: "65"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_DATABASE_POOL_MAX
+            value: "8"
+  - it: keeps 20 query connections per pod when the budget includes Guardrails
+    template: archestra-platform.yaml
+    documentIndex: 1
+    set:
+      archestra.database.connectionBudget: 754
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_DATABASE_POOL_MAX
+            value: "20"

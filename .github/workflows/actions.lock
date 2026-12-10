@@ -89,7 +89,7 @@ workflows:
         - 'actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f'
         - 'actions/setup-node@v7.0.0'
         - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-        - 'archestra-ai/.github@v1.0.1'
+        - 'archestra-ai/.github@main'
         - 'astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9'
         - 'pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320'
         - 'swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6'
@@ -237,9 +237,9 @@ dependencies:
         uses:
             - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
             - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
-    'archestra-ai/.github@v1.0.1':
-        ref: 'v1.0.1'
-        commit: 'sha1-410c0edb0244ef042e04bfd972ccba90e12db2ed'
+    'archestra-ai/.github@main':
+        ref: 'main'
+        commit: 'sha1-b403324d9d7b09992fc82223e3ed616ee7fe6b83'
         owner_id: 216022683
         repo_id: 1192166927
     'archestra-ai/.github@v1.1.0':

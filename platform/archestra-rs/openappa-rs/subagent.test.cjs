@@ -19,7 +19,8 @@ test('deferred return reads measure native checkout and host query execution sep
     .filter((line) => line.startsWith('appa_host_postgres_duration_seconds_count{') && line.includes(`component="${component}"`))
     .reduce((total, line) => total + Number(line.split(' ').at(-1)), 0);
   const before = { checkout: count('checkout'), query: count('query') };
-  const results = await Promise.all(Array.from({ length: 8 }, (_, index) => native.loadDeferredReturn({
+  const readCount = 8;
+  const results = await Promise.all(Array.from({ length: readCount }, (_, index) => native.loadDeferredReturn({
     organizationId: run.organization,
     sessionId: run.parent.session_id,
     presenter: 'attended',
@@ -27,9 +28,9 @@ test('deferred return reads measure native checkout and host query execution sep
     controlTool: 'execute_remedy_plan',
     supportsDelegation: true,
   }, policy)));
-  assert.deepEqual(results, Array(8).fill(null));
-  assert.ok(count('checkout') - before.checkout >= 8, 'each unleased host read measures admission');
-  assert.ok(count('query') - before.query >= 8, 'each admitted host read measures its real SQL execution');
+  assert.deepEqual(results, Array(readCount).fill(null));
+  assert.equal(count('checkout') - before.checkout, readCount * 2, 'each lookup measures both its preliminary checkout and its explicit lease');
+  assert.equal(count('query') - before.query, readCount * 2, 'each lookup measures both its preliminary query and its leased query');
   assert.ok(!native.collectOpenappaMetrics().includes(run.organization), 'metrics never label session or organization identity');
 });
 

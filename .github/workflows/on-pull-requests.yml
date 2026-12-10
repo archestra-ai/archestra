@@ -152,7 +152,7 @@ jobs:
 
       # The rules each release applies when it attests these statements.
       - name: Validate the VEX document
-        uses: archestra-ai/.github/actions/validate-vex@v1.46.3
+        uses: archestra-ai/.github/actions/validate-vex@v1.47.2
 
   migration-kit-checks:
     name: Migration Kit Checks
@@ -463,7 +463,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.90.12
         with:
           tool: cargo-deny@0.20.2
 
@@ -633,7 +633,7 @@ jobs:
       # credentials unpersisted and scope the read-only job token to this
       # pinned action via Git's runtime configuration.
       - name: Check new Cargo dependency release ages
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.46.3
+        uses: archestra-ai/.github/actions/cargo-release-age@v1.47.2
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
@@ -661,7 +661,7 @@ jobs:
       # persisted triage format. Its golden fixture must remain byte-identical
       # with the Rust analyzer tests below; it has no package dependencies.
       - name: Set up Node.js for triage parity
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0"
 
@@ -738,7 +738,7 @@ jobs:
 
       - name: Check new Cargo dependency release ages
         if: runner.os == 'Linux' && steps.base-lockfile.outputs.present == 'true'
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.46.3
+        uses: archestra-ai/.github/actions/cargo-release-age@v1.47.2
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
@@ -1313,7 +1313,7 @@ jobs:
       # variable (it has actions_variables:write).
       - name: Generate token for the kill switch
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.46.3
+        uses: archestra-ai/.github/actions/github-app-token@v1.47.2
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}

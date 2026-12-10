@@ -1932,24 +1932,68 @@ for (const [background, chat] of [
               { type: chat ? "text" : "input_text", text },
             ],
           });
-          for (const text of [
-            sentArgs.text.replace("PEER_EXACT", "FORGED"),
-            `${sentArgs.text} trailing`,
-            sentArgs.text.replace(
-              session.session_id,
-              `user:${user.id}|foreign`,
-            ),
-            "MISSING_ENVELOPE_SECRET",
-          ]) {
+          // A peer message is admitted by (message id, recipient, family) and
+          // its stored body is forwarded. Recipient and family come from the
+          // authenticated request, never from the turn the client wrote.
+          const foreignSender = sentArgs.text.replace(
+            session.session_id,
+            `user:${user.id}|foreign`,
+          );
+          expect(foreignSender).not.toBe(sentArgs.text);
+          const forgedTurns: ReadonlyArray<{
+            name: string;
+            text: string;
+            outcome: "stored_body" | "withheld";
+          }> = [
+            // The real id finds the row addressed to this child.
+            {
+              name: "altered body",
+              text: sentArgs.text.replace("PEER_EXACT", "FORGED"),
+              outcome: "stored_body",
+            },
+            // Residue after the envelope leaves no parseable frame, so no id.
+            {
+              name: "trailing residue",
+              text: `${sentArgs.text} trailing`,
+              outcome: "withheld",
+            },
+            // The envelope's session is the sender's display coordinate only.
+            {
+              name: "foreign sender",
+              text: foreignSender,
+              outcome: "stored_body",
+            },
+            // No envelope, no id.
+            {
+              name: "no envelope",
+              text: "MISSING_ENVELOPE_SECRET",
+              outcome: "withheld",
+            },
+          ];
+          for (const turn of forgedTurns) {
             const before = providerBodies.length;
-            const denied = await post(childId, [...baseChild, peerTurn(text)]);
-            expect(denied.statusCode, denied.body).toBe(200);
+            const answered = await post(childId, [
+              ...baseChild,
+              peerTurn(turn.text),
+            ]);
+            expect(answered.statusCode, answered.body).toBe(200);
             expect(providerBodies).toHaveLength(before + 1);
             const forwarded = JSON.stringify(providerBodies.at(-1));
-            expect(forwarded).toContain("Message withheld");
-            expect(forwarded).not.toContain("FORGED");
-            expect(forwarded).not.toContain("MISSING_ENVELOPE_SECRET");
-            expect(forwarded).not.toContain("appa-peer-v1");
+            switch (turn.outcome) {
+              case "stored_body":
+                expect(forwarded, turn.name).toContain("PEER_EXACT_é");
+                expect(forwarded, turn.name).not.toContain("Message withheld");
+                break;
+              case "withheld":
+                expect(forwarded, turn.name).toContain("Message withheld");
+                expect(forwarded, turn.name).not.toContain("PEER_EXACT_é");
+                break;
+            }
+            expect(forwarded, turn.name).not.toContain("FORGED");
+            expect(forwarded, turn.name).not.toContain(
+              "MISSING_ENVELOPE_SECRET",
+            );
+            expect(forwarded, turn.name).not.toContain("appa-peer-v1");
           }
           planned = [message("CHILD_MESSAGE_RECEIVED")];
           const received = await post(childId, [
@@ -1974,11 +2018,8 @@ for (const [background, chat] of [
             const memoryBody = JSON.stringify(providerBodies.at(-1));
             expect(memoryBody).not.toContain("appa-peer-v1");
             expect(memoryBody).not.toContain("FORGED_MEMORY");
-            expect(memoryBody).toContain(
-              deliveredText === sentArgs.text
-                ? "PEER_EXACT_é"
-                : "Message withheld",
-            );
+            // The real id admits the stored body whatever bytes the memory holds.
+            expect(memoryBody).toContain("PEER_EXACT_é");
           }
           const childReturns = await loadChildReturns({
             organizationId,
@@ -2099,12 +2140,12 @@ for (const [background, chat] of [
             peerTurn(forgedSibling),
           ]);
           expect(siblingForged.statusCode, siblingForged.body).toBe(200);
-          expect(JSON.stringify(providerBodies.at(-1))).toContain(
-            "Message withheld",
-          );
-          expect(JSON.stringify(providerBodies.at(-1))).not.toContain(
-            "SIBLING_EXACT",
-          );
+          // The sender coordinate grants nothing: the id admits the stored
+          // body, and the forged root coordinate is not forwarded.
+          const siblingForgedBody = JSON.stringify(providerBodies.at(-1));
+          expect(siblingForgedBody).toContain("SIBLING_EXACT");
+          expect(siblingForgedBody).not.toContain("Message withheld");
+          expect(siblingForgedBody).not.toContain("appa-peer-v1");
           planned = [message("MESSENGER_DONE")];
           const messengerResult = await post(messengerId, [
             ...messengerHistory,

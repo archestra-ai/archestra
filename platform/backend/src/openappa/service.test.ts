@@ -771,12 +771,15 @@ describe("APPA feature boundary", () => {
               ]
             : [row(top, `user:${ownerId}`)],
         );
-      native.dispatchHook.mockResolvedValueOnce(
-        JSON.stringify({
-          decision: "mcp_result",
-          result: { content: [{ type: "text", text: "Receipt report-1" }] },
-        }),
-      );
+      // A refused yell never dispatches, and an unconsumed result would leak
+      // into whichever test runs next.
+      if (refusal === null)
+        native.dispatchHook.mockResolvedValueOnce(
+          JSON.stringify({
+            decision: "mcp_result",
+            result: { content: [{ type: "text", text: "Receipt report-1" }] },
+          }),
+        );
       const args = {
         message: "The subagent kept failing",
         with_trajectory: true,

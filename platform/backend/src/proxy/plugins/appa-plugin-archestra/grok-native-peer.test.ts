@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import * as native from "@archestra/openappa-rs";
 import { Client } from "pg";
 import { expect, test } from "vitest";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { AppaGrokAdapter } from "./adapters/grok";
 
 // Exercise the actual persistent peer boundary. No mocked policy decisions,
 // label transitions, held inbox, or remedy authorization.
 for (const withSanitizer of [false, true]) {
-  test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+  test.skipIf(!openappaLedgerUrl)(
     `Grok held delivery uses the native label-narrowing remedy ${withSanitizer ? "with a configured return sanitizer" : "without sanitizers"} and retains a single send`,
     async () => {
       const url = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL as string;
@@ -292,7 +293,7 @@ builtin = "redact-email"
   );
 }
 
-test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+test.skipIf(!openappaLedgerUrl)(
   "a direct message cannot reopen a child's no-return terminal",
   async () => {
     const url = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL as string;

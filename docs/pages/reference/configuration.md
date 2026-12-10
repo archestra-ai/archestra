@@ -1563,7 +1563,7 @@ Retention is an Enterprise feature: the backend does not start when a window is 
   - Encrypted-chat and automatic client-failure reports stay local. Messages are sent verbatim; exclude secrets and conversation content.
 
 - **`ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS`** - PostgreSQL connections each backend process opens for guardrail checks.
-  - Default: `4`
+  - Default: `12`
   - Values: `1`–`64`
   - A step that waits more than 30 seconds for a free connection fails.
 

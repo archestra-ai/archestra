@@ -1760,9 +1760,9 @@ dependencies = [
 
 [[package]]
 name = "nitpicker-agent"
-version = "0.6.3"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9159e3e7b0917aede049f5dbbb874c0159fe1e0718f5834c76b994c558298c81"
+checksum = "f819b31b0d5e72e161e1a0075b7c6edb1dc9341f08352996967393cd3c9b2ca4"
 dependencies = [
  "base64 0.22.1",
  "chrono",

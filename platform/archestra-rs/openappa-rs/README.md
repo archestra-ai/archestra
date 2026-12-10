@@ -158,14 +158,23 @@ waits. It excludes checkout and worker scheduling. These are host measurements:
 the runtime's own event-store queries and connection leases are not included.
 They do not replace the separate JavaScript pool or event-loop metrics.
 
-For a future slow request, compare checkout and query histogram changes for the
-same `pod` and `instance` over a short incident window. For example:
+For a future slow request, compare mean checkout and query durations for the
+same `pod` and `instance` over a short incident window:
 
 ```promql
 sum by (pod, instance, component, outcome) (
   increase(appa_host_postgres_duration_seconds_sum[5m])
 )
+/
+sum by (pod, instance, component, outcome) (
+  increase(appa_host_postgres_duration_seconds_count[5m])
+)
 ```
+
+Read these means alongside operation counts and histogram buckets or quantiles
+for the same window. A lease can execute several host queries, so comparing
+duration sums alone confuses operation volume with latency. A component with no
+observations has no measured duration, not a zero-duration operation.
 
 Long checkout with short host queries points toward time spent admitting work;
 long host queries points toward database execution or lock waits. Neither proves

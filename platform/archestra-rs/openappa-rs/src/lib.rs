@@ -1042,14 +1042,30 @@ impl State {
             let host_args: remedy::HostRemedyArgs =
                 serde_json::from_str(required_arguments(&input)?).map_err(invalid_input)?;
             let defer_return = host_args.defer_return;
-            let args = host_args.runtime;
+            let mut args = host_args.runtime;
+            let mut call_arguments = input
+                .arguments
+                .clone()
+                .ok_or_else(|| invalid_input("missing remedy arguments"))?;
+            if let Some(schema) = args.return_schema.take() {
+                let canonical = input::canonicalize_closed_return_schema(&schema);
+                if canonical != schema {
+                    let mut raw_obj: Value =
+                        serde_json::from_str(call_arguments.get()).map_err(invalid_input)?;
+                    if let Some(map) = raw_obj.as_object_mut() {
+                        map.insert("return_schema".to_owned(), canonical.clone());
+                        call_arguments = serde_json::value::RawValue::from_string(
+                            serde_json::to_string(&raw_obj).map_err(invariant)?,
+                        )
+                        .map_err(invariant)?;
+                    }
+                }
+                args.return_schema = Some(canonical);
+            }
             let offer_id = args.offer_id.clone();
             let call = ProposedCall {
                 tool: appa_runtime_api::CONTROL_TOOL.into(),
-                arguments: input
-                    .arguments
-                    .clone()
-                    .ok_or_else(|| invalid_input("missing remedy arguments"))?,
+                arguments: call_arguments,
                 cwd: None,
             };
             let ruling = input.ruling.as_ref().map(|r| match r {

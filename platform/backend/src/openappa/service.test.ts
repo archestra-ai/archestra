@@ -3500,6 +3500,7 @@ describe("APPA feature boundary", () => {
         label: {},
         return_schema: {
           type: "object",
+          additionalProperties: false,
           properties: { days: { type: "integer" } },
         },
       },

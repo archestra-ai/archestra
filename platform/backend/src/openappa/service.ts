@@ -2406,7 +2406,7 @@ function spawnReturnDeclares(
     case "attested":
       return {
         label: declaration.label ?? {},
-        return_schema: normalizeReturnSchemaNode(declaration.schema),
+        return_schema: declaration.schema,
       };
     case "no_return":
       return { no_return: true };
@@ -2446,53 +2446,6 @@ function unofferedAttestation(
         route.sanitizer === ATTEST_SCHEMA_SANITIZER,
     )
   );
-}
-
-function normalizeReturnSchemaNode(node: unknown): unknown {
-  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
-  const record = node as Record<string, unknown>;
-  let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (
-      key === "additionalProperties" &&
-      record.type === "object" &&
-      value === false
-    ) {
-      changed = true;
-      continue;
-    }
-    if (
-      key === "properties" &&
-      value &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
-      let propsChanged = false;
-      const nextProps: Record<string, unknown> = {};
-      for (const [propKey, propSchema] of Object.entries(
-        value as Record<string, unknown>,
-      )) {
-        const normalizedProp = normalizeReturnSchemaNode(propSchema);
-        if (normalizedProp !== propSchema) propsChanged = true;
-        nextProps[propKey] = normalizedProp;
-      }
-      if (propsChanged) {
-        changed = true;
-        next[key] = nextProps;
-        continue;
-      }
-    } else if (key === "items") {
-      const normalizedItems = normalizeReturnSchemaNode(value);
-      if (normalizedItems !== value) {
-        changed = true;
-        next[key] = normalizedItems;
-        continue;
-      }
-    }
-    next[key] = value;
-  }
-  return changed ? next : node;
 }
 
 /**
@@ -2558,18 +2511,6 @@ export async function executeRemedyByOffer(params: {
     hook: "remedy",
     toolCallId: params.toolCallId,
   };
-  const normalizedArgs =
-    params.args &&
-    typeof params.args === "object" &&
-    !Array.isArray(params.args) &&
-    Object.hasOwn(params.args, "return_schema")
-      ? {
-          ...(params.args as Record<string, unknown>),
-          return_schema: normalizeReturnSchemaNode(
-            (params.args as Record<string, unknown>).return_schema,
-          ),
-        }
-      : params.args;
   const decision = await withRuntime(params.organizationId, (module, policy) =>
     withOpenappaContentEncryption(
       params.organizationId,
@@ -2588,7 +2529,7 @@ export async function executeRemedyByOffer(params: {
               execution_mode: params.toolCallId ? "tracked" : "untracked",
               ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
               original_arguments: params.originalArguments,
-              arguments: normalizedArgs,
+              arguments: params.args,
               presentation: nativePresentation(params.controlToolName),
               ...(params.ruling ? { ruling: params.ruling } : {}),
               ...(params.precheckRefusal

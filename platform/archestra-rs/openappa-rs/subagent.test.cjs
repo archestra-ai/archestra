@@ -384,7 +384,11 @@ test('an undeclared spawn offers every return route, and one declared ahead with
 test('an attested return schema admits only bounded leaves', { skip: !databaseUrl }, async () => {
   await native.initializeOpenappa(databaseUrl, 2);
   const run = family();
-  const unbounded = { ...schema, additionalProperties: false };
+  const unbounded = {
+    type: 'object',
+    properties: { note: { type: 'string' } },
+    required: ['note'],
+  };
   const { call } = await startSpawn(run, unbounded);
   assert.equal(call.decision, 'deny_call', 'a declaration that does not compile is not applied');
   const offer = call.offers.find((candidate) => candidate.returns?.sanitizer === 'attest-schema');
@@ -885,5 +889,138 @@ test('an unmarked child does not fall back to a single in-flight spawn when open
     );
   } finally {
     await client.end();
+  }
+});
+
+test('an attested return_schema with additionalProperties: false enforces a closed object, rejects undeclared properties, and refuses open additionalProperties: true', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const closedSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      days: { type: 'integer', minimum: 0, maximum: 365 },
+      nested: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+      },
+    },
+    required: ['days', 'nested'],
+  };
+  const openSchema = {
+    ...closedSchema,
+    additionalProperties: true,
+  };
+
+  // 1. Open object (`additionalProperties: true`) is refused on both inline `declares` and ahead `remedy`.
+  const openRun = family();
+  assert.equal((await openRun.hook(openRun.parent, openRun.call('c0', 'publish'))).decision, 'allow_call');
+  await openRun.hook(openRun.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+  const openInline = await openRun.hook(
+    openRun.parent,
+    openRun.spawnCall('s-open', declaring(openSchema)),
+  );
+  assert.equal(openInline.decision, 'deny_call', JSON.stringify(openInline));
+  await assert.rejects(
+    () =>
+      openRun.remedy(openRun.parent, 'remedy-open', {
+        label: {},
+        return_schema: openSchema,
+      }),
+    /return_schema.*does not compile.*return shape/,
+  );
+
+  // 2. Closed object (`additionalProperties: false`) dispatched unchanged on inline `declares` and ahead `remedy`
+  // blocks undeclared extra fields (`note`, nested `leak`) after an untrusted read and admits exact fields at parent trust.
+  for (const mode of ['inline', 'ahead']) {
+    const run = family();
+    assert.equal((await run.hook(run.parent, run.call('c0', 'publish'))).decision, 'allow_call');
+    await run.hook(run.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+    if (mode === 'ahead') {
+      const declared = await run.remedy(run.parent, 'remedy-closed', {
+        label: {},
+        return_schema: closedSchema,
+      });
+      assert.equal(declared.result.isError, false, JSON.stringify(declared));
+    }
+    const call = await run.hook(
+      run.parent,
+      run.spawnCall('s-closed', mode === 'inline' ? declaring(closedSchema) : {}),
+    );
+    assert.equal(call.decision, 'allow_call', `${mode}: ${JSON.stringify(call)}`);
+
+    await run.hook(run.child, { event: 'session_start', spawn_call_id: 's-closed' });
+    const heldInbox = await run.hook(run.child, run.call('r-inbox-1', 'read_inbox'));
+    assert.equal(heldInbox.decision, 'deny_call', JSON.stringify(heldInbox));
+    const acceptedInbox = await run.remedy(run.child, 'r-inbox-accept', {
+      offer_id: heldInbox.offers[0].offer_id,
+      label: {},
+    });
+    assert.equal(acceptedInbox.result.isError, false, JSON.stringify(acceptedInbox));
+    const untrustedRead = await run.hook(run.child, run.call('r-inbox-2', 'read_inbox'));
+    assert.equal(untrustedRead.decision, 'allow_call', JSON.stringify(untrustedRead));
+    await run.hook(run.child, {
+      event: 'tool_result',
+      tool_call_id: 'r-inbox-2',
+      output: 'untrusted external payload',
+      outcome: 'success',
+    });
+
+    // Undeclared top-level property `note` is rejected by the closed ReturnShape.
+    const extraTop = await run.hook(run.child, {
+      event: 'child_end',
+      operation_id: 'child_end:extra-top',
+      spawn_call_id: 's-closed',
+      output: JSON.stringify({ days: 3, nested: { ok: true }, note: 'untrusted external payload' }),
+    });
+    assert.equal(extraTop.decision, 'block', `${mode}: ${JSON.stringify(extraTop)}`);
+    assert.match(extraTop.reason, /undeclared field/i);
+
+    // Undeclared nested property `leak` is also rejected.
+    const extraNested = await run.hook(run.child, {
+      event: 'child_end',
+      operation_id: 'child_end:extra-nested',
+      spawn_call_id: 's-closed',
+      output: JSON.stringify({ days: 3, nested: { ok: true, leak: 'untrusted' } }),
+    });
+    assert.equal(extraNested.decision, 'block', `${mode}: ${JSON.stringify(extraNested)}`);
+    assert.match(extraNested.reason, /undeclared field/i);
+
+    // Exact closed object crosses cleanly and leaves the parent trusted (`publish` still allowed).
+    const validPayload = JSON.stringify({ days: 3, nested: { ok: true } });
+    const validEnd = await run.hook(run.child, {
+      event: 'child_end',
+      operation_id: 'child_end:valid',
+      spawn_call_id: 's-closed',
+      output: validPayload,
+    });
+    assert.ok(
+      validEnd.decision === 'ack' || validEnd.decision === 'child_return',
+      `${mode}: ${JSON.stringify(validEnd)}`,
+    );
+    const crossedValue = validEnd.value ?? validPayload;
+    if (validEnd.decision === 'child_return') {
+      const echo = await run.hook(run.child, {
+        event: 'child_end',
+        operation_id: 'child_end:valid:echo',
+        spawn_call_id: 's-closed',
+        output: crossedValue,
+      });
+      assert.equal(echo.decision, 'ack', JSON.stringify(echo));
+    }
+    const parentResult = await run.hook(run.parent, {
+      event: 'tool_result',
+      tool_call_id: 's-closed',
+      spawned_id: run.child.session_id,
+      output: crossedValue,
+      outcome: 'success',
+    });
+    assert.equal(parentResult.decision, 'ack', JSON.stringify(parentResult));
+    assert.equal(
+      (await run.hook(run.parent, run.call('c-after', 'publish'))).decision,
+      'allow_call',
+      `${mode}: attested closed schema preserves parent trust`,
+    );
   }
 });

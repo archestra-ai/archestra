@@ -8607,73 +8607,6 @@ function protectNamedChildren(params: {
   }
 }
 
-/**
- * OpenAPPA's return-shape dialect already treats `type: "object"` nodes as
- * closed by default and rejects the `additionalProperties` keyword. Strip
- * redundant `additionalProperties: false` on object nodes while leaving
- * `additionalProperties: true` or schema objects intact so open-object schemas
- * still fail validation.
- */
-function normalizeReturnSchemaNode(node: unknown): unknown {
-  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
-  const record = node as Record<string, unknown>;
-  let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (
-      key === "additionalProperties" &&
-      record.type === "object" &&
-      value === false
-    ) {
-      changed = true;
-      continue;
-    }
-    if (
-      key === "properties" &&
-      value &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
-      let propsChanged = false;
-      const nextProps: Record<string, unknown> = {};
-      for (const [propKey, propSchema] of Object.entries(
-        value as Record<string, unknown>,
-      )) {
-        const normalizedProp = normalizeReturnSchemaNode(propSchema);
-        if (normalizedProp !== propSchema) propsChanged = true;
-        nextProps[propKey] = normalizedProp;
-      }
-      if (propsChanged) {
-        changed = true;
-        next[key] = nextProps;
-        continue;
-      }
-    } else if (key === "items") {
-      const normalizedItems = normalizeReturnSchemaNode(value);
-      if (normalizedItems !== value) {
-        changed = true;
-        next[key] = normalizedItems;
-        continue;
-      }
-    }
-    next[key] = value;
-  }
-  return changed ? next : node;
-}
-
-function normalizeReturnSchemaValue(value: unknown): unknown {
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      const normalized = normalizeReturnSchemaNode(parsed);
-      return normalized === parsed ? value : JSON.stringify(normalized);
-    } catch {
-      return value;
-    }
-  }
-  return normalizeReturnSchemaNode(value);
-}
-
 /** Attaches execution metadata frame to remedy calls for receipt validation. */
 function stampControlExecution(
   call: LlmProxyToolCallsContext["toolCalls"][number],
@@ -8697,19 +8630,10 @@ function stampControlExecution(
     return call;
   const argumentRecord = argumentsValue as Record<string, unknown>;
   // Replace model-written transport fields, including old signed envelopes.
-  const rawClientArguments = withoutStampedArguments({
+  const clientArguments = withoutStampedArguments({
     tool: TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
     args: argumentRecord,
   });
-  const normalizedReturnSchema =
-    "return_schema" in rawClientArguments
-      ? normalizeReturnSchemaValue(rawClientArguments.return_schema)
-      : undefined;
-  const clientArguments =
-    normalizedReturnSchema !== undefined &&
-    normalizedReturnSchema !== rawClientArguments.return_schema
-      ? { ...rawClientArguments, return_schema: normalizedReturnSchema }
-      : rawClientArguments;
   const execution = {
     v: 1,
     kind: "appa_remedy",
@@ -8717,7 +8641,6 @@ function stampControlExecution(
     tool_name: call.name,
     ...(call.namespace ? { namespace: call.namespace } : {}),
     original_arguments:
-      clientArguments === rawClientArguments &&
       Object.keys(clientArguments).length === Object.keys(argumentRecord).length
         ? originalArguments
         : JSON.stringify(clientArguments),

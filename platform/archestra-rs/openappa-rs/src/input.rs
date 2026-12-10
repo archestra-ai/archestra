@@ -304,6 +304,61 @@ impl From<DeclaredReturn> for DeclaredReturnRecord {
     }
 }
 
+/// Maximum recursion depth when translating JSON Schema closed-object markers
+/// before `appa_engine::shape::ReturnShape::compile` enforces its own depth cap (8).
+const MAX_RETURN_SCHEMA_CANONICALIZE_DEPTH: usize = 16;
+
+/// Translates JSON Schema's explicit closed-object marker (`additionalProperties: false`
+/// on `type: "object"` nodes) into `appa_engine::shape::ReturnShape`'s canonical dialect.
+///
+/// Every object node in `ReturnShape` is unconditionally closed (`validate_object` rejects
+/// any undeclared property), and `ReturnShape::compile` rejects the `additionalProperties`
+/// keyword altogether (`OBJECT_KEYWORDS = ["type", "description", "properties", "required"]`).
+/// Stripping `additionalProperties: false` on object nodes honors closed JSON Schema objects,
+/// while leaving `additionalProperties: true` or schema-valued `additionalProperties` intact
+/// so open-object schemas are refused by `ReturnShape::compile`.
+pub(crate) fn canonicalize_closed_return_schema(value: &Value) -> Value {
+    canonicalize_closed_return_schema_at(value, 0)
+}
+
+fn canonicalize_closed_return_schema_at(value: &Value, depth: usize) -> Value {
+    if depth > MAX_RETURN_SCHEMA_CANONICALIZE_DEPTH {
+        return value.clone();
+    }
+    let Some(record) = value.as_object() else {
+        return value.clone();
+    };
+    let is_object_node = record.get("type").and_then(Value::as_str) == Some("object");
+    let mut out = Map::with_capacity(record.len());
+    for (key, entry) in record {
+        if key == "additionalProperties" && is_object_node && entry == &Value::Bool(false) {
+            continue;
+        }
+        if key == "properties"
+            && let Some(props) = entry.as_object()
+        {
+            let mut next_props = Map::with_capacity(props.len());
+            for (prop_key, prop_schema) in props {
+                next_props.insert(
+                    prop_key.clone(),
+                    canonicalize_closed_return_schema_at(prop_schema, depth + 1),
+                );
+            }
+            out.insert(key.clone(), Value::Object(next_props));
+            continue;
+        }
+        if key == "items" {
+            out.insert(
+                key.clone(),
+                canonicalize_closed_return_schema_at(entry, depth + 1),
+            );
+            continue;
+        }
+        out.insert(key.clone(), entry.clone());
+    }
+    Value::Object(out)
+}
+
 impl From<DeclaredReturn> for appa_runtime_api::DeclaredReturn {
     fn from(declared: DeclaredReturn) -> Self {
         match declared {
@@ -312,7 +367,8 @@ impl From<DeclaredReturn> for appa_runtime_api::DeclaredReturn {
                 return_schema,
             } => Self::Arguments(DeclaredArguments {
                 label: Some(label),
-                return_schema: return_schema.map(Value::Object),
+                return_schema: return_schema
+                    .map(|schema| canonicalize_closed_return_schema(&Value::Object(schema))),
                 no_return: false,
             }),
             DeclaredReturn::NoReturn => Self::Arguments(DeclaredArguments {
@@ -894,5 +950,68 @@ mod tests {
         }))
         .unwrap();
         assert!(validate(&settle).is_ok());
+    }
+
+    #[test]
+    fn canonicalize_closed_return_schema_translates_closed_objects_and_preserves_open_markers() {
+        let closed = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["days", "items"],
+            "properties": {
+                "days": { "type": "integer", "minimum": 0, "maximum": 365 },
+                "items": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["ok"],
+                        "properties": { "ok": { "type": "boolean" } },
+                    },
+                },
+            },
+        });
+        assert_eq!(
+            super::canonicalize_closed_return_schema(&closed),
+            json!({
+                "type": "object",
+                "required": ["days", "items"],
+                "properties": {
+                    "days": { "type": "integer", "minimum": 0, "maximum": 365 },
+                    "items": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "required": ["ok"],
+                            "properties": { "ok": { "type": "boolean" } },
+                        },
+                    },
+                },
+            })
+        );
+
+        let open_bool = json!({
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["days"],
+            "properties": { "days": { "type": "integer", "minimum": 0, "maximum": 10 } },
+        });
+        assert_eq!(
+            super::canonicalize_closed_return_schema(&open_bool),
+            open_bool
+        );
+
+        let open_schema = json!({
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "required": ["days"],
+            "properties": { "days": { "type": "integer", "minimum": 0, "maximum": 10 } },
+        });
+        assert_eq!(
+            super::canonicalize_closed_return_schema(&open_schema),
+            open_schema
+        );
     }
 }

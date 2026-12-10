@@ -35,11 +35,12 @@ test('native typed remedies are durable, scoped, and replayed by logical call id
   await new Promise((resolve) => sanitizer.listen(0, '127.0.0.1', resolve));
   const annotation = '{"version":1,"answer":{"delta":{},"requires":{"history":[],"attention":[]},"emits":[]}}';
   let annotationGate;
+  let annotationStatus = 200;
   const annotator = createServer((request, response) => {
     request.resume();
     request.on('end', async () => {
       if (annotationGate) await annotationGate();
-      response.writeHead(200, { 'content-type': 'application/json', 'x-appa-diagnostics': 'model=m1' });
+      response.writeHead(annotationStatus, { 'content-type': 'application/json', 'x-appa-diagnostics': 'model=m1' });
       response.end(annotation);
     });
   });
@@ -437,6 +438,22 @@ builtin = "hitl"
     }
     assert.deepEqual((await batch).map(d => d.decision), calls.map(() => 'allow_call'));
     assert.equal(await eventCount(session), before + 1);
+  });
+
+  await t.test('each refused proposal reports only its own failed consult', async (st) => {
+    annotationStatus = 502;
+    st.after(() => { annotationStatus = 200; });
+    const calls = ['annotated_read', 'read_plain', 'annotated_read'].map((tool, index) => ({
+      event: 'tool_call', operation_id: `call:consult-${index}`, tool, arguments: { index },
+    }));
+    const replies = JSON.parse(await native.dispatchToolCalls(JSON.stringify({ session: scope(), calls }), policy));
+    assert.deepEqual(replies.map((reply) => reply.decision), ['deny_call', 'allow_call', 'deny_call']);
+    assert.equal(replies[1].missing_fact, undefined);
+    for (const index of [0, 2]) {
+      assert.deepEqual(replies[index].missing_fact.unobtained, [
+        { role: 'annotator', external: 'gatekeeper', class: 'non_success', status: 502 },
+      ]);
+    }
   });
 
   await t.test('one batch commits eight bound calls and replays each result or cancellation', async () => {

@@ -116,7 +116,9 @@ context_control = true
     presentation,
   });
   assert.equal(blockedSpawn.decision, 'deny_call', JSON.stringify(blockedSpawn));
-  const offer = blockedSpawn.offers?.[0];
+  // This child must explicitly accept a narrowing peer read. A declared raw
+  // return floor would already authorize reads within that floor.
+  const offer = blockedSpawn.offers?.find((candidate) => candidate.returns === 'void');
   assert.ok(offer?.offer_id, JSON.stringify(blockedSpawn));
   const declared = JSON.parse(await native.executeRemedyByOffer(JSON.stringify({
     organization_id: parent.organization_id,
@@ -125,8 +127,8 @@ context_control = true
     trajectory: { v: 1, session_id: parent.session_id },
     execution_mode: 'tracked',
     tool_call_id: 'declare-spawn',
-    arguments: { offer_id: offer.offer_id, label: {} },
-    original_arguments: JSON.stringify({ offer_id: offer.offer_id, label: {} }),
+    arguments: { offer_id: offer.offer_id },
+    original_arguments: JSON.stringify({ offer_id: offer.offer_id }),
     presentation,
   }), policy));
   assert.notEqual(declared.result?.isError, true, JSON.stringify(declared));

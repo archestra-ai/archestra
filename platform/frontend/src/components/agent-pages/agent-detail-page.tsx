@@ -809,6 +809,8 @@ function AgentDetails({
             }
             onShowA2a={showConnect ? () => setA2aOpen(true) : undefined}
             runBlock={runBlock}
+            canAssignTools={canEdit}
+            accessAllTools={agent.accessAllTools}
             account={
               hasAgentRuntime &&
               chatAction.visible &&

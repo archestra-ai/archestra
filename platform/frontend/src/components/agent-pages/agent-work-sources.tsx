@@ -34,6 +34,7 @@ import {
 import { useConfig } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
+import { AgentChannelToolsNotice } from "./agent-channel-tools-notice";
 import { agentEditHref } from "./agent-page-config";
 
 /**
@@ -50,6 +51,8 @@ export function AgentWorkSources({
   onShowA2a,
   account,
   runBlock,
+  canAssignTools = false,
+  accessAllTools = false,
 }: {
   agentId: string;
   hasRuntime: boolean;
@@ -62,6 +65,10 @@ export function AgentWorkSources({
   account?: ReactNode;
   /** Why the reader's runs cannot start now: chat says it instead of opening. */
   runBlock?: string | null;
+  /** Whether the reader may change the agent's tools. */
+  canAssignTools?: boolean;
+  /** Auto tools: every tool is reachable without being assigned. */
+  accessAllTools?: boolean;
 }) {
   const appName = useAppName();
   const { data: canReadChannels } = useHasPermissions({
@@ -113,7 +120,12 @@ export function AgentWorkSources({
               : "Answers in seconds. Tool calls, approvals and files show right in the conversation."}
           </WorkSourceCard>
           {canReadChannels && (
-            <AgentChannelsCard agentId={agentId} hasRuntime={hasRuntime} />
+            <AgentChannelsCard
+              agentId={agentId}
+              hasRuntime={hasRuntime}
+              canAssignTools={canAssignTools}
+              accessAllTools={accessAllTools}
+            />
           )}
           {onShowA2a && (
             <WorkSourceCard
@@ -199,9 +211,13 @@ export function AgentWorkSources({
 function AgentChannelsCard({
   agentId,
   hasRuntime,
+  canAssignTools,
+  accessAllTools,
 }: {
   agentId: string;
   hasRuntime: boolean;
+  canAssignTools: boolean;
+  accessAllTools: boolean;
 }) {
   const appName = useAppName();
   const bindings = useAllChatOpsBindings();
@@ -266,6 +282,15 @@ function AgentChannelsCard({
   const manageHref = agentEditHref(agentId, "messaging");
   const addBotHref = `/settings/messaging-channels/slack?addBot=${encodeURIComponent(agentId)}`;
   const reachable = listed.length > 0 || !!slackBot;
+  // Channels the agent can post and read in without being mentioned: its own
+  // Slack bot's, and Jira projects or Telegram groups assigned to it.
+  const hasToolChannels =
+    !!slackBot ||
+    listed.some(
+      (binding) =>
+        (binding.provider === "jira" || binding.provider === "telegram") &&
+        !binding.isDm,
+    );
 
   return (
     <WorkSourceCard
@@ -355,6 +380,12 @@ function AgentChannelsCard({
             <span>People mention it there; it answers in the thread.</span>
           )}
           {slackWithoutBot && <SlackWithoutBotNotice href={addBotHref} />}
+          {hasToolChannels && !accessAllTools && (
+            <AgentChannelToolsNotice
+              agentId={agentId}
+              canAssign={canAssignTools}
+            />
+          )}
         </span>
       ) : (
         <span className="flex flex-col gap-2">

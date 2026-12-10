@@ -119,7 +119,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # cve-2026-17106: go-archive path traversal fixed in >= 0.3.0 (matches dockercompat's floor).
     # sys/user must be >= 0.4.1 here — go-archive 0.3.0 requires it, and asking for 0.4.0 in the
     # same `go get` would make go resolve the conflict by downgrading go-archive below 0.3.0.
-    go get github.com/moby/go-archive@v0.3.3 github.com/moby/profiles/seccomp@v0.3.0 github.com/moby/sys/reexec@v0.1.0 github.com/moby/sys/user@v0.5.0 && \
+    go get github.com/moby/go-archive@v0.3.3 github.com/moby/profiles/seccomp@v0.3.0 github.com/moby/sys/reexec@v0.1.0 github.com/moby/sys/user@v0.5.1 && \
     # cve-2026-46680: containerd type confusion fixed in >= 2.2.4
     # cve-2026-53488/53492/53489: containerd injection/input-validation/symlink-following fixed in >= 2.2.5
     # cve-2026-95837: containerd improper privilege management (HIGH) fixed in >= 2.2.7

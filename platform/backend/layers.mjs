@@ -323,6 +323,7 @@ const layerTable = [
       "src/openappa/call-id.ts",
       "src/openappa/child-trajectory-receipt.ts",
       "src/openappa/child-trajectory-reference-format.ts",
+      "src/openappa/command-normalization.ts",
       "src/openappa/grok-durable-history.ts",
       "src/openappa/compaction-carrier.ts",
       "src/openappa/notice.ts",

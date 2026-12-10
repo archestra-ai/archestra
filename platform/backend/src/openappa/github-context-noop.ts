@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { isCommandExecutionTool } from "./command-normalization";
+
 /**
  * Matches bundled `marketplace/batteries/github/context.py`'s `call_targets`
  * noop path so trivial non-GitHub commands skip Dagger cold starts while any
- * dynamic, quoted-git, or git-config-touching command still runs `context.py`.
+ * dynamic, quoted-git, or git-config-touching command across any supported
+ * shell tool (`Bash`, `bash`, `shell`, `exec_command`, `run_command`, `cmd`)
+ * still runs `context.py`.
  */
 export function bundledGithubContextNoop(request: string): boolean {
   const consult = parseJsonObject(request);
@@ -24,18 +28,26 @@ export function bundledGithubContextNoop(request: string): boolean {
       : null;
   if (typeof tool !== "string" || !args) return false;
   if (tool.startsWith("mcp/github/")) return false;
-  if (tool.split("/").at(-1) !== "Bash") return true;
-  const command = args.command;
-  if (typeof command !== "string") return false;
-  if (DYNAMIC_SHELL_SYNTAX.test(command)) return false;
-  const unquoted = command.replaceAll(GITHUB_SHELL_QUOTING, "");
-  if (
-    GITHUB_MENTIONS_GIT.test(command) ||
-    GITHUB_MENTIONS_GIT.test(unquoted) ||
-    GITHUB_CONFIG_PATH.test(command) ||
-    GITHUB_CONFIG_PATH.test(unquoted)
-  ) {
-    return false;
+  const leafTool = tool.split("/").at(-1) ?? tool;
+  if (!isCommandExecutionTool(tool) && !isCommandExecutionTool(leafTool)) {
+    return true;
+  }
+  const candidates = [args.command, args.cmd].filter(
+    (value) => value !== undefined && value !== null,
+  );
+  if (candidates.length === 0) return false;
+  for (const command of candidates) {
+    if (typeof command !== "string") return false;
+    if (DYNAMIC_SHELL_SYNTAX.test(command)) return false;
+    const unquoted = command.replaceAll(GITHUB_SHELL_QUOTING, "");
+    if (
+      GITHUB_MENTIONS_GIT.test(command) ||
+      GITHUB_MENTIONS_GIT.test(unquoted) ||
+      GITHUB_CONFIG_PATH.test(command) ||
+      GITHUB_CONFIG_PATH.test(unquoted)
+    ) {
+      return false;
+    }
   }
   return true;
 }

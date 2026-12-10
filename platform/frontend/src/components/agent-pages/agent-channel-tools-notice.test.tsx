@@ -69,15 +69,8 @@ describe("AgentChannelToolsNotice", () => {
 
     render(<AgentChannelToolsNotice agentId="a1" canAssign />);
 
-    expect(
-      screen.getByText("It can't post or read in its channels on its own"),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        /Post Channel Message and Read Channel Messages aren't assigned, so it only answers when someone mentions it/,
-      ),
-    ).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Assign tools" }));
+    expect(screen.getByText("Channel tools aren't assigned")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Assign" }));
     expect(mutate).toHaveBeenCalledWith({
       assignments: [
         { agentId: "a1", toolId: "post-id" },
@@ -92,12 +85,9 @@ describe("AgentChannelToolsNotice", () => {
     render(<AgentChannelToolsNotice agentId="a1" canAssign />);
 
     expect(
-      screen.getByText("It can't read in its channels on its own"),
+      screen.getByText("Read Channel Messages isn't assigned"),
     ).toBeVisible();
-    expect(
-      screen.getByText(/Read Channel Messages isn't assigned/),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Assign tool" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Assign" })).toBeVisible();
   });
 
   it("counts Jira projects and Telegram groups, but not direct messages", () => {
@@ -114,7 +104,7 @@ describe("AgentChannelToolsNotice", () => {
       bindings: [{ agentId: "a1", provider: "jira", isDm: false }],
     });
     rerender(<AgentChannelToolsNotice agentId="a1" canAssign />);
-    expect(screen.getByText(/aren't assigned/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Assign" })).toBeVisible();
   });
 
   it("says nothing for an agent without channels", () => {
@@ -146,8 +136,13 @@ describe("AgentChannelToolsNotice", () => {
 
     render(<AgentChannelToolsNotice agentId="a1" canAssign={false} />);
 
-    expect(screen.getByText(/aren't assigned/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Assign/ })).toBeNull();
+    // With nothing to click, the reason reads inline instead of on hover.
+    expect(
+      screen.getByText(
+        /Without Post Channel Message and Read Channel Messages, it only answers when someone mentions it and can't post or read in its channels on its own/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Assign" })).toBeNull();
     expect(useCatalogTools).toHaveBeenCalledWith(null);
   });
 });

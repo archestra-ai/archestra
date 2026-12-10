@@ -2329,11 +2329,13 @@ const OUTCOME_MISMATCH_REASON =
  * a spawn whose child runs in the background included, so a return that
  * arrives after it is refused this way. Nothing crossed into the parent.
  */
-export class SpawnReturnNotReported extends ApiError {
+export class SpawnReturnRefused extends ApiError {
   constructor(message: string) {
     super(409, message);
   }
 }
+
+export class SpawnReturnNotReported extends SpawnReturnRefused {}
 
 /**
  * Verifies that a parent carrier contains bytes admitted through ChildEnd.
@@ -2371,7 +2373,7 @@ export async function approveSpawnReturn(params: {
     if (decision.reason === OUTCOME_MISMATCH_REASON) {
       throw new SpawnReturnNotReported(msg);
     }
-    throw new ApiError(409, msg);
+    throw new SpawnReturnRefused(msg);
   }
   if (decision.decision === "refuse") {
     throw openappaFailure(new Error("OpenAPPA refused the child spawn result"));
@@ -2668,8 +2670,27 @@ export async function loadChildReturns(params: {
       { err: error, parentSessionId: params.parentSessionId },
       "OpenAPPA could not load child returns",
     );
-    throw openappaFailure(error);
+    throw lookupFailure(error);
   }
+}
+
+/**
+ * The parent's retained returns are past the binding's bounded lookup. Not
+ * transient: the same lookup fails the same way.
+ */
+export class ChildReturnLookupExceeded extends ApiError {
+  constructor() {
+    super(500, "OpenAPPA child return history exceeds its bounded lookup");
+    this.shouldRetry = false;
+  }
+}
+
+function lookupFailure(error: unknown): ApiError {
+  // The binding's ReceiptLookupBudget states its overflow in these words.
+  return error instanceof Error &&
+    error.message.includes("exceeds its bounded lookup")
+    ? new ChildReturnLookupExceeded()
+    : openappaFailure(error);
 }
 
 /**
@@ -2800,7 +2821,7 @@ export async function loadChildRejections(params: {
       module.loadChildRejections(params.organizationId, params.parentSessionId),
     );
   } catch (error) {
-    throw openappaFailure(error);
+    throw lookupFailure(error);
   }
 }
 

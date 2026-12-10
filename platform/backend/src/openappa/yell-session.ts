@@ -8,10 +8,7 @@ import logger from "@/logging";
 import { normalizeToolCallsForPolicy } from "@/routes/proxy/llm-proxy-helpers";
 import type { ToolNameResolution } from "@/routes/proxy/utils/gateway-tool-names";
 import { ApiError } from "@/types";
-import { asRecord } from "@/utils/as-record";
 import type { OpenAppaSession } from "./service";
-import { toolCallArgumentsText } from "./tool-call-arguments";
-import type { DeclaredToolSpelling } from "./wire";
 
 export const YellArgumentsSchema = z.strictObject({
   message: z
@@ -25,69 +22,6 @@ export const YellArgumentsSchema = z.strictObject({
 export type YellArguments = z.infer<typeof YellArgumentsSchema>;
 
 type YellSession = { session: OpenAppaSession; callId: string };
-
-export function reportingToolSpellings(params: {
-  identity: ToolNameResolution;
-  declarations: readonly DeclaredToolSpelling[];
-  nativeQuestion?: string;
-}): DeclaredToolSpelling[] {
-  const { identity, declarations, nativeQuestion } = params;
-  const shortName = (tool: DeclaredToolSpelling) =>
-    archestraMcpBranding.getToolShortName(
-      identity.canonicalize(tool.name, tool.namespace),
-    );
-  if (
-    !declarations.some((tool) =>
-      ["yell", "run_tool"].some((name) => name === shortName(tool)),
-    )
-  )
-    return [];
-  const tools = declarations.filter((tool) =>
-    [...REPORTING_TOOLS, "run_tool"].some((name) => name === shortName(tool)),
-  );
-  if (
-    nativeQuestion &&
-    declarations.some(
-      (tool) => tool.name === nativeQuestion && tool.namespace === undefined,
-    )
-  )
-    tools.push({ name: nativeQuestion });
-  return tools;
-}
-
-export function isReportingToolCall(params: {
-  call: { name: string; arguments: string | object; namespace?: string };
-  resolution: ToolNameResolution;
-  nativeQuestion?: string;
-}): boolean {
-  const { call, resolution, nativeQuestion } = params;
-  if (typeof call.arguments === "string") {
-    try {
-      JSON.parse(toolCallArgumentsText(call.arguments));
-    } catch {
-      return false;
-    }
-  } else if (!call.arguments || typeof call.arguments !== "object")
-    return false;
-  if (
-    nativeQuestion &&
-    call.name === nativeQuestion &&
-    call.namespace === undefined
-  )
-    return true;
-  const [target] = normalizeToolCallsForPolicy([call], resolution);
-  const shortName = archestraMcpBranding.getToolShortName(target.toolCallName);
-  if (shortName === "execute_remedy_plan") {
-    // Reporting recovery may finish an offered approval. A standalone child
-    // return declaration belongs to ordinary work; retaining its "spawn now"
-    // result after withholding the spawn history can restart the task in a loop.
-    const args = asRecord(parseJson(target.toolCallArgs));
-    return (
-      typeof args?.offer_id === "string" && args.offer_id.trim().length > 0
-    );
-  }
-  return REPORTING_TOOLS.some((name) => name === shortName);
-}
 
 /** Retain the host's result, not a client's claim about what a reporting tool returned. */
 export async function rememberYellResult(
@@ -173,13 +107,6 @@ export async function recallYellSession(params: {
     );
   }
 }
-
-const REPORTING_TOOLS = [
-  "yell",
-  "ask_user",
-  "get_remedy_plans",
-  "execute_remedy_plan",
-] as const;
 
 function yellResultKey(
   session: OpenAppaSession,

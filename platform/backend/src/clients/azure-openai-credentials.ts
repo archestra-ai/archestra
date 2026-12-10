@@ -25,6 +25,14 @@ export function getAzureOpenAiBearerTokenProvider(
   return getAzureBearerTokenProvider(resolveAzureOpenAiTokenScope(baseUrl));
 }
 
+/**
+ * Tokens for the Cognitive Services audience whatever the base URL: what
+ * Foundry's non-OpenAI routes, such as Microsoft's decision models, accept.
+ */
+export function getAzureCognitiveServicesBearerTokenProvider(): () => Promise<string> {
+  return getAzureBearerTokenProvider(AZURE_OPENAI_TOKEN_SCOPE);
+}
+
 export function getAzureAiFoundryBearerTokenProvider(): () => Promise<string> {
   return getAzureBearerTokenProvider(AZURE_AI_FOUNDRY_TOKEN_SCOPE);
 }

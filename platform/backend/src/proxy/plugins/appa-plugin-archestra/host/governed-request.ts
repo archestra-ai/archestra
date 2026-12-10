@@ -195,6 +195,15 @@ export async function prepareOpenappaRequest(
     identity: appaToolIdentity,
     isInternalChat,
   });
+  const withheld = ingress.childReturns?.withheld ?? [];
+  if (withheld.length > 0)
+    logger.info(
+      {
+        sessionId: admission.session.session_id,
+        reasons: withheld.map(({ reason }) => reason),
+      },
+      "OpenAPPA withheld child returns it could not read",
+    );
   context.resources.set(APPA_PLUGIN_TRUSTED_CONTEXT, {
     session: admission.session,
     profileId: context.profileId,
@@ -203,7 +212,6 @@ export async function prepareOpenappaRequest(
     ...admission.facts,
     compaction: ingress.clientCompaction && !isInternalChat,
     enforcement: "active",
-    childReturnRefusal: ingress.childReturnRefusal,
     ...(params.preflightRunToolArgs
       ? { preflightRunToolArgs: params.preflightRunToolArgs }
       : {}),

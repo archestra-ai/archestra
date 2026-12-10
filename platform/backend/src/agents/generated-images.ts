@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { UIMessage } from "ai";
+import type { UIMessage, UIMessageChunk } from "ai";
 import logger from "@/logging";
 import A2ATaskFileModel from "@/models/a2a/task-file";
 import { fileStore } from "@/skills-sandbox/file-store";
@@ -24,6 +24,55 @@ export class GeneratedImageSink {
   }
 }
 
+/**
+ * Applies `keepGeneratedImages`' rules to a run's live stream, so a live view
+ * (a scheduled run's replay) shows each image the model drew once: drafts drawn
+ * while thinking are held back, and a repeated image is passed on only once.
+ * If the run finishes with no answer image, its last draft is passed on, the
+ * one `keepGeneratedImages` keeps. Use one filter per run.
+ */
+export class LiveImageFilter {
+  private readonly seen = new Set<string>();
+  private answered = false;
+  private lastDraft: (UIMessageChunk & { type: "file" }) | undefined;
+
+  /** The chunks to pass on in place of `chunk`. */
+  filter(chunk: UIMessageChunk): UIMessageChunk[] {
+    if (chunk.type === "file" && chunk.mediaType.startsWith("image/")) {
+      if (isThoughtPart(chunk)) {
+        if (decodeImageDataUrl(chunk)) this.lastDraft = chunk;
+        return [];
+      }
+      this.answered = true;
+      return this.pass(chunk);
+    }
+    // A run that ends without an answer, finished or stopped, still shows the
+    // last draft.
+    if (RUN_END_CHUNKS.has(chunk.type) && !this.answered && this.lastDraft) {
+      const draft = this.lastDraft;
+      this.lastDraft = undefined;
+      return [...this.pass(draft), chunk];
+    }
+    return [chunk];
+  }
+
+  private pass(chunk: UIMessageChunk & { type: "file" }): UIMessageChunk[] {
+    // The same picture again is the same image, passed on once.
+    const decoded = decodeImageDataUrl(chunk);
+    const key = decoded ? sha256(decoded.data) : chunk.url;
+    if (this.seen.has(key)) return [];
+    this.seen.add(key);
+    return [chunk];
+  }
+}
+
+/** The chunks a run's live stream ends with. */
+const RUN_END_CHUNKS = new Set<UIMessageChunk["type"]>([
+  "finish",
+  "abort",
+  "error",
+]);
+
 /** Images larger than this are not kept: no chat platform shows them. */
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
@@ -44,10 +93,34 @@ export async function keepGeneratedImages(params: {
   const { message } = params;
   const kept: GeneratedImage[] = [];
   const parts: UIMessage["parts"] = [];
+  const seen = new Set<string>();
+  const unsaved = new Map<string, Set<UIMessage["parts"][number]>>();
+  let dropped = false;
+  // A draft the model drew while thinking (Gemini's image models) is not the
+  // answer: its last draft is the final image itself, so keeping it would post
+  // the one image twice. Only when the model stopped before the answer is the
+  // last draft that can be kept all there is, and then it is kept.
+  const lastDraft = message.parts.some(
+    (part) => isImagePart(part) && !isThoughtPart(part),
+  )
+    ? undefined
+    : message.parts.findLast(
+        (part) => part.type === "file" && decodeImageDataUrl(part) !== null,
+      );
   for (const part of message.parts) {
+    if (isThoughtPart(part) && part !== lastDraft) {
+      dropped = true;
+      continue;
+    }
     const decoded = part.type === "file" ? decodeImageDataUrl(part) : null;
     if (!decoded) {
       parts.push(part);
+      continue;
+    }
+    // The same picture again is the same image, kept once.
+    const digest = sha256(decoded.data);
+    if (seen.has(digest)) {
+      dropped = true;
       continue;
     }
     const image = await saveImage({
@@ -56,6 +129,15 @@ export async function keepGeneratedImages(params: {
       index: kept.length,
     });
     if (image) {
+      // Only a kept image makes a later copy redundant: if saving failed, the
+      // copy gets its own try, and once it is kept the failed one goes.
+      seen.add(digest);
+      const failed = unsaved.get(digest);
+      if (failed) {
+        const rest = parts.filter((p) => !failed.has(p));
+        parts.splice(0, parts.length, ...rest);
+        unsaved.delete(digest);
+      }
       kept.push(image);
       params.sink?.add(image);
       parts.push({
@@ -63,16 +145,34 @@ export async function keepGeneratedImages(params: {
         text: `[Image ${image.filename} was attached to the reply.]`,
       });
     } else {
+      unsaved.set(digest, (unsaved.get(digest) ?? new Set()).add(part));
       parts.push(part);
     }
   }
-  if (kept.length > 0) message.parts = parts;
+  if (kept.length > 0 || dropped) message.parts = parts;
   return kept;
 }
 
 // =============================================================================
 // Internal helpers
 // =============================================================================
+
+function isImagePart(part: UIMessage["parts"][number]): boolean {
+  return part.type === "file" && part.mediaType.startsWith("image/");
+}
+
+function isThoughtPart(
+  part: UIMessage["parts"][number] | UIMessageChunk,
+): boolean {
+  if (part.type !== "file" || !part.providerMetadata) return false;
+  return Object.values(part.providerMetadata).some(
+    (metadata) => metadata?.thought === true,
+  );
+}
+
+function sha256(data: Buffer): string {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
 
 function decodeImageDataUrl(part: {
   mediaType: string;

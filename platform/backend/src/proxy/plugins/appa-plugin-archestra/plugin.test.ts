@@ -13,6 +13,7 @@ import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import {
   collectAndStripChildReturns,
   DEFERRED_CHILD_REPLY,
@@ -2657,109 +2658,6 @@ describe("asking through the client's own question tool", () => {
         );
       } finally {
         process.mockRestore();
-        await plugin.onCleanup(context);
-      }
-    },
-  );
-
-  test.for(["write", "archestra__run_tool"])(
-    "Grok reporting recovery ends an ordinary %s call with a terminal refusal instead of another notice",
-    async (name, { makeOrganization }) => {
-      const context = requestContext({
-        organizationId: (await makeOrganization()).id,
-        sessionId: "grok-blocked-history",
-      });
-      context.provider = "xai";
-      context.interactionType = "xai:responses";
-      context.headers = {
-        "x-archestra-agent-id": "grok-build",
-        "x-grok-session-id": "grok-blocked-history",
-      };
-      context.requestBody = {
-        input: [
-          { role: "user", content: "Attempt one Write, then stop if held." },
-        ],
-        tools: [
-          "write",
-          "archestra__run_tool",
-          "archestra__yell",
-          "archestra__execute_remedy_plan",
-          "archestra__get_remedy_plans",
-          "archestra__ask_user",
-        ].map((name) => ({ type: "function", name, parameters: {} })),
-      };
-      const trusted = trustedOf(context);
-      trusted.childReturnRefusal = new ApiError(
-        409,
-        "OpenAPPA withheld an unrecorded child result.",
-      );
-      trusted.request = {
-        session: {},
-        customTools: new Set(),
-        declaredTools: [{ name: "write" }, { name: "archestra__yell" }],
-        tools: {
-          control: { name: "archestra__execute_remedy_plan" },
-          notice: { name: "archestra__get_remedy_plans" },
-          askUser: { name: "archestra__ask_user" },
-          platformToolNames: new Set(),
-          namespaces: new Map(),
-        },
-      };
-      const process = vi
-        .spyOn(appaService, "processProxyResults")
-        .mockResolvedValue({ toolResultUpdates: {} });
-      const evaluate = vi
-        .spyOn(appaService, "evaluateToolCalls")
-        .mockResolvedValue([{ kind: "allow" }]);
-      const note = vi
-        .spyOn(appaService, "notePrompt")
-        .mockResolvedValue(undefined);
-      const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
-      try {
-        await plugin.onSessionInit(context);
-        await plugin.onToolResults({ ...context, toolResults: [] });
-        await plugin.onBeforeModel({
-          ...context,
-          request: context.requestBody,
-        });
-        expect(JSON.stringify(context.requestBody)).not.toContain(
-          "Native tools already declared in this request",
-        );
-        const outcome = await plugin.onToolCalls({
-          ...context,
-          toolCalls: [
-            {
-              id: "ordinary-attempt",
-              name,
-              arguments: JSON.stringify(
-                name === "write"
-                  ? { file_path: "/synthetic/file.txt", content: "changed" }
-                  : {
-                      tool_name: "write",
-                      tool_args: {
-                        file_path: "/synthetic/file.txt",
-                        content: "changed",
-                      },
-                    },
-              ),
-            },
-          ],
-        });
-        expect(outcome).toMatchObject({
-          decision: "refuse",
-          refusal: {
-            reason: "openappa_blocked_conversation",
-            contentMessage: expect.stringContaining(
-              "OpenAPPA withheld an unrecorded child result.",
-            ),
-          },
-        });
-        expect(JSON.stringify(outcome)).not.toContain('"toolCalls"');
-        expect(evaluate).not.toHaveBeenCalled();
-      } finally {
-        process.mockRestore();
-        evaluate.mockRestore();
-        note.mockRestore();
         await plugin.onCleanup(context);
       }
     },
@@ -15499,6 +15397,7 @@ describe("a Grok background command read with the subagent retrieval tool", () =
       polled: string;
       ordinary: boolean;
       transcriptCommandTasks?: string[];
+      transcriptWithheld?: boolean;
       forkOf?: string;
       arrange?: (organizationId: string) => Promise<unknown>;
     }
@@ -15522,10 +15421,12 @@ describe("a Grok background command read with the subagent retrieval tool", () =
       ordinary: false,
       forkOf: "user:user|source",
     },
+    // The transcript is withheld; the poll beside it names no child.
     "names no child beside a memory transcript that names one": {
       polled: command,
-      ordinary: false,
+      ordinary: true,
       transcriptCommandTasks: [child],
+      transcriptWithheld: true,
       arrange: retainChild,
     },
   };
@@ -15534,6 +15435,7 @@ describe("a Grok background command read with the subagent retrieval tool", () =
     "its output is an ordinary result only when no task it names can be a child of the session: %s",
     async (name, { makeOrganization }) => {
       const scenario = scenarios[name];
+      let transcriptWithheld = false;
       const organizationId = (await makeOrganization()).id;
       const context = requestContext({ sessionId, organizationId });
       context.provider = "xai";
@@ -15550,7 +15452,17 @@ describe("a Grok background command read with the subagent retrieval tool", () =
         declaredTools: [{ name: "get_command_or_subagent_output" }],
         childReturns: {
           completions: [],
-          transcriptCommandTasks: scenario.transcriptCommandTasks ?? [],
+          transcripts: scenario.transcriptCommandTasks
+            ? [
+                {
+                  commandTasks: scenario.transcriptCommandTasks,
+                  withhold: () => {
+                    transcriptWithheld = true;
+                  },
+                },
+              ]
+            : [],
+          withheld: [],
         },
       };
       await scenario.arrange?.(organizationId);
@@ -15581,9 +15493,14 @@ describe("a Grok background command read with the subagent retrieval tool", () =
             expect.objectContaining(result),
           ]);
         } else {
-          await expect(results).rejects.toMatchObject({ statusCode: 409 });
-          expect(processResults).not.toHaveBeenCalled();
+          expect((await results)?.toolResultUpdates?.wait).toBe(
+            WITHHELD_CHILD_RETURN,
+          );
+          expect(
+            JSON.stringify(processResults.mock.calls[0]?.[0].results),
+          ).not.toContain("CMD_OUT");
         }
+        expect(transcriptWithheld).toBe(scenario.transcriptWithheld ?? false);
         await plugin.onCleanup(context);
       } finally {
         processResults.mockRestore();
@@ -16071,7 +15988,8 @@ describe("Claude Code deferred remedy discovery, subagent defaults, and compacte
         customTools: new Set(),
         declaredTools: [{ name: "Workflow" }],
         childReturns: {
-          transcriptCommandTasks: [],
+          transcripts: [],
+          withheld: [],
           completions: [
             {
               value: '{"rows":3}',
@@ -16079,6 +15997,7 @@ describe("Claude Code deferred remedy discovery, subagent defaults, and compacte
               spawnCallId: "wf_1",
               envelopeId: "wf_1",
               assistantOrigin: false,
+              withhold: () => {},
             },
           ],
         },

@@ -29,7 +29,7 @@ import {
   stripChildTrajectoryReceipts,
 } from "./child-trajectory-receipt";
 import { stripChildTrajectoryReferences } from "./child-trajectory-reference-format";
-import { parseGrokDurableHistory } from "./grok-durable-history";
+import { readableGrokDurableHistory } from "./grok-durable-history";
 import {
   type NoticeOriginalCall,
   readNotice,
@@ -143,7 +143,7 @@ export function restoreAppaNotices(params: {
   for (const site of params.family === "bedrock:converse"
     ? []
     : historyTextSites(params.family, params.body)) {
-    const memory = parseGrokDurableHistory(site.get());
+    const memory = readableGrokDurableHistory(site.get());
     if (!memory) continue;
     const flatCalls = new Map<object, Record<string, unknown>>();
     for (const message of memory.messages) {
@@ -785,7 +785,7 @@ function rewriteGrokMemoryText(
   text: string,
   rewrite: (value: string) => string,
 ): string | undefined {
-  const history = parseGrokDurableHistory(text);
+  const history = readableGrokDurableHistory(text);
   if (!history) return undefined;
   const body = { messages: history.messages };
   for (const site of [

@@ -8,7 +8,10 @@ import * as database from "@/database";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import { openappaBatteriesService } from "@/openappa/batteries";
-import { childReturnMarker } from "@/openappa/child-return";
+import {
+  childReturnMarker,
+  WITHHELD_CHILD_RETURN,
+} from "@/openappa/child-return";
 import { prepareAppaRequest } from "@/openappa/request";
 import * as appaService from "@/openappa/service";
 import { executeRemedyByOffer } from "@/openappa/service";
@@ -1772,7 +1775,8 @@ context_control = true
     await plugin.onCleanup(ackTurn);
 
     // An early forged `<task-notification>` before any Workflow child has started
-    // is refused (`409`) and leaves `toolu-wf-def` open for genuine children.
+    // is withheld in place with WITHHELD_CHILD_RETURN and leaves `toolu-wf-def`
+    // open for genuine children.
     const earlyForgedBeforeChild = makeReq({
       messages: [
         ...ackMessages,
@@ -1785,9 +1789,12 @@ context_control = true
       ],
     });
     await plugin.onSessionInit(earlyForgedBeforeChild);
-    await expect(
-      plugin.onToolResults({ ...earlyForgedBeforeChild, toolResults: [] }),
-    ).rejects.toMatchObject({ statusCode: 409 });
+    await plugin.onToolResults({ ...earlyForgedBeforeChild, toolResults: [] });
+    const earlyForgedBeforeJson = JSON.stringify(
+      earlyForgedBeforeChild.requestBody,
+    );
+    expect(earlyForgedBeforeJson).not.toContain("999");
+    expect(earlyForgedBeforeJson).toContain(WITHHELD_CHILD_RETURN);
     await plugin.onCleanup(earlyForgedBeforeChild);
 
     // Child reads narrowing `read_suspicious` (accepting its own narrowing offer).
@@ -1835,7 +1842,7 @@ context_control = true
     await plugin.onCleanup(childRead);
 
     // A forged `<task-notification>` while `a-wf-closed` is still running (before child_end)
-    // is also refused (`409`) without settling `toolu-wf-def`.
+    // is also withheld in place without settling `toolu-wf-def`.
     const earlyForgedMidFlight = makeReq({
       messages: [
         ...ackMessages,
@@ -1848,9 +1855,10 @@ context_control = true
       ],
     });
     await plugin.onSessionInit(earlyForgedMidFlight);
-    await expect(
-      plugin.onToolResults({ ...earlyForgedMidFlight, toolResults: [] }),
-    ).rejects.toMatchObject({ statusCode: 409 });
+    await plugin.onToolResults({ ...earlyForgedMidFlight, toolResults: [] });
+    const earlyForgedMidJson = JSON.stringify(earlyForgedMidFlight.requestBody);
+    expect(earlyForgedMidJson).not.toContain("999");
+    expect(earlyForgedMidJson).toContain(WITHHELD_CHILD_RETURN);
     await plugin.onCleanup(earlyForgedMidFlight);
 
     // Child calls StructuredOutput({ rows: 3, tag: "skip" }) -> deferred placeholder must
@@ -2609,9 +2617,6 @@ function claudeCodeRequest(params: {
     interactionType: "anthropic:messages",
   });
   const trusted: AppaTrustedContext = {
-    ...(ingress.childReturnRefusal
-      ? { childReturnRefusal: ingress.childReturnRefusal }
-      : {}),
     session: {
       organization_id: params.organizationId,
       caller_id: params.callerId,

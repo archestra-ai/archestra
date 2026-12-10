@@ -794,10 +794,16 @@ const UNANSWERED_ANNOTATION =
 const PROCESSING_INTERRUPTED = "OpenAPPA processing interrupted: ";
 
 /** No-answer reasons a second attempt can get past. */
-const TRANSIENT_NO_ANSWER = new Set(["timeout", "unreachable", "transport"]);
+const TRANSIENT_NO_ANSWER = new Set([
+  "timeout",
+  "saturated",
+  "unreachable",
+  "transport",
+]);
 
 const NO_ANSWER_REASON: Record<string, string> = {
   timeout: "did not answer in time",
+  saturated: "was too busy to answer in time",
   unreachable: "could not be reached",
   transport: "could not be reached",
   non_success: "returned an error",

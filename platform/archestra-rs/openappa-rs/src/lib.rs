@@ -1418,6 +1418,9 @@ impl State {
         else {
             return Ok(json!({ "decision": "ack", "fan_out_settled": false }));
         };
+        if !released.ready_to_settle {
+            return Ok(json!({ "decision": "ack", "fan_out_settled": false }));
+        }
         self.runtime
             .settle_call(actor, format!("call:{call_id}"))
             .map_err(|err| invariant(format!("OpenAPPA could not settle fan-out call: {err}")))?;

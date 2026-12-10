@@ -3336,4 +3336,47 @@ describe("runtime nest with spawn-minted children", () => {
     trusted.runtimeSessionId = `${callerId}|other-workspace`;
     expect(() => kimi.bindChildTrajectory(context)).toThrow(ApiError);
   });
+
+  test("bounds Claude Code StructuredOutput deferred placeholder synthesis on huge minItems and minProperties schemas", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    for (const badInputSchema of [
+      {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1_000_000_000,
+          },
+        },
+        required: ["items"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        minProperties: 1_000_000_000,
+        additionalProperties: { type: "string" },
+      },
+      {
+        type: "object",
+        minProperties: Number.POSITIVE_INFINITY,
+        additionalProperties: { type: "string" },
+      },
+    ]) {
+      const started = performance.now();
+      const value = claude.deferredChildHandbackValue?.({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: badInputSchema,
+            },
+          ],
+        },
+      });
+      expect(value).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(50);
+    }
+  });
 });

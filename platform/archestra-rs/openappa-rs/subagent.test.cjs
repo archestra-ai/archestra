@@ -778,6 +778,39 @@ test('block-declared no_return overrides default deferred declarations for both 
   );
   assert.equal(wfAllowed.decision, 'allow_call', JSON.stringify(wfAllowed));
   assert.equal(wfAllowed.no_return, true, JSON.stringify(wfAllowed));
+  // Premature settlement before any fan-out child starts or while a started child is still running
+  // leaves the fan-out open instead of closing it early.
+  assert.deepEqual(
+    await wf.hook(wf.parent, { event: 'settle_call', tool_call_id: 'wf-1' }),
+    { decision: 'ack', fan_out_settled: false },
+  );
+  const wfChildStart = await wf.hook(wf.child, { event: 'session_start' });
+  assert.equal(wfChildStart.fan_out, true, JSON.stringify(wfChildStart));
+  assert.equal(wfChildStart.spawn_call_id, 'wf-1', JSON.stringify(wfChildStart));
+  assert.deepEqual(
+    await wf.hook(wf.parent, { event: 'settle_call', tool_call_id: 'wf-1' }),
+    { decision: 'ack', fan_out_settled: false },
+  );
+  // A blocked child_end (non-empty output under no_return) keeps the child open, so premature
+  // settlement still refuses to close the fan-out.
+  const wfBlockedEnd = await wf.hook(wf.child, {
+    event: 'child_end',
+    operation_id: 'child_end:wf-child-blocked',
+    spawn_call_id: 'wf-1',
+    output: 'must not cross',
+  });
+  assert.equal(wfBlockedEnd.decision, 'block', JSON.stringify(wfBlockedEnd));
+  assert.deepEqual(
+    await wf.hook(wf.parent, { event: 'settle_call', tool_call_id: 'wf-1' }),
+    { decision: 'ack', fan_out_settled: false },
+  );
+  // An empty child_turn_end permanently closes a no_return fan-out member.
+  const wfChildEnd = await wf.hook(wf.child, {
+    event: 'child_turn_end',
+    operation_id: 'child_turn_end:wf-child-1',
+    spawn_call_id: 'wf-1',
+  });
+  assert.equal(wfChildEnd.decision, 'ack', JSON.stringify(wfChildEnd));
   const settledWf = await wf.hook(wf.parent, {
     event: 'settle_call',
     tool_call_id: 'wf-1',

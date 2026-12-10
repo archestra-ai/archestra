@@ -1162,6 +1162,30 @@ function collectWorkflowAgentIds(value: unknown): string[] {
 }
 
 const MAX_STRUCTURED_PLACEHOLDER_DEPTH = 16;
+const MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES = 32;
+const MAX_STRUCTURED_PLACEHOLDER_NODES = 256;
+
+type PlaceholderSynthesisBudget = {
+  remainingNodes: number;
+};
+
+function readNonNegativeIntBound(
+  raw: unknown,
+  mode: "min" | "max",
+): number | undefined {
+  if (raw === undefined) {
+    return mode === "min" ? 0 : Number.POSITIVE_INFINITY;
+  }
+  if (
+    typeof raw !== "number" ||
+    !Number.isFinite(raw) ||
+    raw < 0 ||
+    raw > Number.MAX_SAFE_INTEGER
+  ) {
+    return undefined;
+  }
+  return mode === "min" ? Math.ceil(raw) : Math.floor(raw);
+}
 
 function declaredStructuredOutputSchema(
   requestBody: unknown,
@@ -1183,11 +1207,15 @@ function declaredStructuredOutputSchema(
 function synthesizeDeferredStructuredOutput(
   rootSchema: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
+  const budget: PlaceholderSynthesisBudget = {
+    remainingNodes: MAX_STRUCTURED_PLACEHOLDER_NODES,
+  };
   const value = synthesizeSchemaValue(
     rootSchema,
     rootSchema,
     0,
     new Set<string>(),
+    budget,
   );
   const record = asRecord(value);
   if (!record) return undefined;
@@ -1222,15 +1250,24 @@ function synthesizeSchemaValue(
   rootSchema: Record<string, unknown>,
   depth: number,
   seenRefs: ReadonlySet<string>,
+  budget: PlaceholderSynthesisBudget,
 ): unknown {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH) return undefined;
+  if (budget.remainingNodes <= 0) return undefined;
+  budget.remainingNodes -= 1;
   if (typeof schema.$ref === "string") {
     if (seenRefs.has(schema.$ref)) return undefined;
     const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
     if (!target) return undefined;
     const nextRefs = new Set(seenRefs);
     nextRefs.add(schema.$ref);
-    return synthesizeSchemaValue(target, rootSchema, depth + 1, nextRefs);
+    return synthesizeSchemaValue(
+      target,
+      rootSchema,
+      depth + 1,
+      nextRefs,
+      budget,
+    );
   }
   if ("not" in schema) return undefined;
   if ("const" in schema) return structuredClone(schema.const);
@@ -1252,11 +1289,23 @@ function synthesizeSchemaValue(
     }
   }
   if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    if (schema.allOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+      return undefined;
+    }
     const merged = mergeAllOfObjectSchemas(schema, rootSchema, seenRefs);
     if (!merged) return undefined;
-    return synthesizeSchemaValue(merged, rootSchema, depth + 1, seenRefs);
+    return synthesizeSchemaValue(
+      merged,
+      rootSchema,
+      depth + 1,
+      seenRefs,
+      budget,
+    );
   }
   if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    if (schema.oneOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+      return undefined;
+    }
     for (const branch of schema.oneOf) {
       const branchRecord = asRecord(branch);
       if (!branchRecord) continue;
@@ -1265,6 +1314,7 @@ function synthesizeSchemaValue(
         rootSchema,
         depth + 1,
         seenRefs,
+        budget,
       );
       if (
         candidate !== undefined &&
@@ -1282,6 +1332,9 @@ function synthesizeSchemaValue(
     return undefined;
   }
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    if (schema.anyOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+      return undefined;
+    }
     for (const branch of schema.anyOf) {
       const branchRecord = asRecord(branch);
       if (!branchRecord) continue;
@@ -1290,6 +1343,7 @@ function synthesizeSchemaValue(
         rootSchema,
         depth + 1,
         seenRefs,
+        budget,
       );
       if (
         candidate !== undefined &&
@@ -1327,9 +1381,9 @@ function synthesizeSchemaValue(
 
   switch (primaryType) {
     case "object":
-      return synthesizeObjectValue(schema, rootSchema, depth, seenRefs);
+      return synthesizeObjectValue(schema, rootSchema, depth, seenRefs, budget);
     case "array":
-      return synthesizeArrayValue(schema, rootSchema, depth, seenRefs);
+      return synthesizeArrayValue(schema, rootSchema, depth, seenRefs, budget);
     case "integer":
       return synthesizeNumberValue(schema, true);
     case "number":
@@ -1404,22 +1458,33 @@ function synthesizeObjectValue(
   rootSchema: Record<string, unknown>,
   depth: number,
   seenRefs: ReadonlySet<string>,
+  budget: PlaceholderSynthesisBudget,
 ): Record<string, unknown> | undefined {
   const properties = asRecord(schema.properties);
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((key): key is string => typeof key === "string")
-    : [];
-  const minProperties =
-    typeof schema.minProperties === "number" && schema.minProperties > 0
-      ? Math.ceil(schema.minProperties)
-      : 0;
-  const maxProperties =
-    typeof schema.maxProperties === "number" && schema.maxProperties >= 0
-      ? Math.floor(schema.maxProperties)
-      : Number.POSITIVE_INFINITY;
-  if (required.length > maxProperties) return undefined;
+  const required = [
+    ...new Set(
+      Array.isArray(schema.required)
+        ? schema.required.filter(
+            (key): key is string => typeof key === "string",
+          )
+        : [],
+    ),
+  ];
+  const minProperties = readNonNegativeIntBound(schema.minProperties, "min");
+  const maxProperties = readNonNegativeIntBound(schema.maxProperties, "max");
+  if (
+    minProperties === undefined ||
+    maxProperties === undefined ||
+    minProperties > maxProperties ||
+    minProperties > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES ||
+    required.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES ||
+    required.length > maxProperties
+  ) {
+    return undefined;
+  }
 
   const result: Record<string, unknown> = {};
+  let propertyCount = 0;
   for (const key of required) {
     const propSchema = asRecord(properties?.[key]);
     if (!propSchema) {
@@ -1431,10 +1496,12 @@ function synthesizeObjectValue(
             rootSchema,
             depth + 1,
             seenRefs,
+            budget,
           )
         : DEFERRED_CHILD_REPLY;
       if (value === undefined) return undefined;
       result[key] = value;
+      propertyCount += 1;
       continue;
     }
     const value = synthesizeSchemaValue(
@@ -1442,14 +1509,16 @@ function synthesizeObjectValue(
       rootSchema,
       depth + 1,
       seenRefs,
+      budget,
     );
     if (value === undefined) return undefined;
     result[key] = value;
+    propertyCount += 1;
   }
 
   if (properties) {
     for (const [key, rawProp] of Object.entries(properties)) {
-      if (Object.keys(result).length >= minProperties) break;
+      if (propertyCount >= minProperties) break;
       if (Object.hasOwn(result, key)) continue;
       const propSchema = asRecord(rawProp);
       if (!propSchema) continue;
@@ -1458,32 +1527,41 @@ function synthesizeObjectValue(
         rootSchema,
         depth + 1,
         seenRefs,
+        budget,
       );
       if (value === undefined) continue;
       result[key] = value;
+      propertyCount += 1;
     }
   }
 
   let extraIndex = 0;
   while (
-    Object.keys(result).length < minProperties &&
+    propertyCount < minProperties &&
     schema.additionalProperties !== false
   ) {
     const key = `deferred_${extraIndex++}`;
     if (Object.hasOwn(result, key)) continue;
     const additionalSchema = asRecord(schema.additionalProperties);
     const value = additionalSchema
-      ? synthesizeSchemaValue(additionalSchema, rootSchema, depth + 1, seenRefs)
+      ? synthesizeSchemaValue(
+          additionalSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        )
       : DEFERRED_CHILD_REPLY;
     if (value === undefined) return undefined;
     result[key] = value;
+    propertyCount += 1;
   }
 
-  if (Object.keys(result).length < minProperties) return undefined;
+  if (propertyCount < minProperties) return undefined;
 
   if (
     depth === 0 &&
-    Object.keys(result).length === 0 &&
+    propertyCount === 0 &&
     (!properties || Object.keys(properties).length === 0) &&
     schema.additionalProperties !== false &&
     maxProperties >= 2
@@ -1509,23 +1587,24 @@ function synthesizeArrayValue(
   rootSchema: Record<string, unknown>,
   depth: number,
   seenRefs: ReadonlySet<string>,
+  budget: PlaceholderSynthesisBudget,
 ): unknown[] | undefined {
-  if (schema.contains !== undefined || schema.uniqueItems === true) {
-    const min =
-      typeof schema.minItems === "number" && schema.minItems > 0
-        ? Math.ceil(schema.minItems)
-        : 0;
-    if (min > 0) return undefined;
+  const minItems = readNonNegativeIntBound(schema.minItems, "min");
+  const maxItems = readNonNegativeIntBound(schema.maxItems, "max");
+  if (
+    minItems === undefined ||
+    maxItems === undefined ||
+    minItems > maxItems ||
+    minItems > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+  ) {
+    return undefined;
   }
-  const minItems =
-    typeof schema.minItems === "number" && schema.minItems > 0
-      ? Math.ceil(schema.minItems)
-      : 0;
-  const maxItems =
-    typeof schema.maxItems === "number" && schema.maxItems >= 0
-      ? Math.floor(schema.maxItems)
-      : Number.POSITIVE_INFINITY;
-  if (minItems > maxItems) return undefined;
+  if (
+    (schema.contains !== undefined || schema.uniqueItems === true) &&
+    minItems > 0
+  ) {
+    return undefined;
+  }
   const prefixItems = Array.isArray(schema.prefixItems)
     ? schema.prefixItems
     : [];
@@ -1543,6 +1622,7 @@ function synthesizeArrayValue(
       rootSchema,
       depth + 1,
       seenRefs,
+      budget,
     );
     if (elem === undefined) return undefined;
     result.push(elem);

@@ -4772,6 +4772,9 @@ async function approveChildReturnCarriers(params: {
     string,
     { settled: boolean; noReturn: boolean }
   >();
+  const launchedWorkflowTaskIds = collectLaunchedWorkflowTaskIds(
+    params.binding.requestBody,
+  );
   let parentDeferred: AppaParentDeferredReturnRecord[] | undefined;
   let spawnAliases: AllowedSpawnAlias[] | undefined;
   const getParentDeferred = async (): Promise<
@@ -4823,7 +4826,15 @@ async function approveChildReturnCarriers(params: {
       settledSpawns.add(expectedSpawn);
       continue;
     }
-    if (expectedSpawn !== undefined) {
+    const expectedWorkflowTaskId =
+      expectedSpawn !== undefined
+        ? launchedWorkflowTaskIds.get(expectedSpawn)
+        : undefined;
+    if (
+      expectedSpawn !== undefined &&
+      (expectedWorkflowTaskId === undefined ||
+        completion.childNativeId === expectedWorkflowTaskId)
+    ) {
       let fanOut = fanOutSettlements.get(expectedSpawn);
       if (!fanOut) {
         fanOut = await settleFanOutCall({
@@ -5370,6 +5381,70 @@ function discardTaskNotificationResult(
     () =>
       "<result>[appa] Workflow completed (no_return declared; result discarded).</result>",
   );
+}
+
+function collectLaunchedWorkflowTaskIds(
+  requestBody: unknown,
+): Map<string, string> {
+  const launched = new Map<string, string>();
+  if (!requestBody || typeof requestBody !== "object") return launched;
+  const extractTaskId = (rawContent: unknown): string | undefined => {
+    const texts: string[] = [];
+    if (typeof rawContent === "string") {
+      texts.push(rawContent);
+    } else if (Array.isArray(rawContent)) {
+      for (const part of rawContent) {
+        if (typeof part === "string") texts.push(part);
+        else if (isRecord(part) && typeof part.text === "string") {
+          texts.push(part.text);
+        }
+      }
+    }
+    for (const text of texts) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      const record = asRecord(parsed);
+      if (
+        record?.status === "async_launched" &&
+        typeof record.taskId === "string" &&
+        record.taskId.length > 0
+      ) {
+        return record.taskId;
+      }
+    }
+    return undefined;
+  };
+  const visit = (items: unknown): void => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!isRecord(item)) continue;
+      const rawId =
+        typeof item.tool_use_id === "string"
+          ? item.tool_use_id
+          : typeof item.tool_call_id === "string"
+            ? item.tool_call_id
+            : typeof item.call_id === "string"
+              ? item.call_id
+              : undefined;
+      if (rawId) {
+        const taskId = extractTaskId(item.content ?? item.output);
+        if (taskId) {
+          launched.set(withoutTrajectoryStamp(rawId), taskId);
+        }
+      }
+      if (Array.isArray(item.content)) {
+        visit(item.content);
+      }
+    }
+  };
+  const body = requestBody as Record<string, unknown>;
+  visit(body.messages);
+  visit(body.input);
+  return launched;
 }
 
 function deliverTaskNotificationDeferrals(

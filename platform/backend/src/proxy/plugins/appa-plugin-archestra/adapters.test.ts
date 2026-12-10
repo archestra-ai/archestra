@@ -3379,4 +3379,87 @@ describe("runtime nest with spawn-minted children", () => {
       expect(performance.now() - started).toBeLessThan(50);
     }
   });
+
+  test("bounds Claude Code StructuredOutput deferred placeholder validation across repeated acyclic $ref and combinator DAGs", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const defs: Record<string, unknown> = {
+      level7: { type: "object" },
+    };
+    for (let level = 0; level < 7; level++) {
+      defs[`level${level}`] = {
+        oneOf: Array.from({ length: 16 }, () => ({
+          $ref: `#/$defs/level${level + 1}`,
+        })),
+      };
+    }
+
+    for (const dagInputSchema of [
+      {
+        type: "object",
+        default: {},
+        anyOf: [{ $ref: "#/$defs/level0" }, { const: { ok: true } }],
+        $defs: defs,
+      },
+      {
+        type: "object",
+        anyOf: [{ $ref: "#/$defs/level0" }, { const: { ok: true } }],
+        $defs: defs,
+      },
+      {
+        type: "object",
+        default: { ok: true },
+        not: { $ref: "#/$defs/level0" },
+        $defs: defs,
+      },
+    ]) {
+      const started = performance.now();
+      const value = claude.deferredChildHandbackValue?.({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: dagInputSchema,
+            },
+          ],
+        },
+      });
+      expect(value).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(50);
+    }
+
+    const validSchema = {
+      type: "object",
+      anyOf: [
+        { $ref: "#/$defs/summary" },
+        {
+          type: "object",
+          required: ["fallback"],
+          properties: { fallback: { type: "boolean" } },
+          additionalProperties: false,
+        },
+      ],
+      $defs: {
+        summary: {
+          type: "object",
+          required: ["status", "count"],
+          properties: {
+            status: { type: "string", enum: ["pending", "done"] },
+            count: { type: "integer", minimum: 1 },
+          },
+          additionalProperties: false,
+        },
+      },
+    };
+    const validRaw = claude.deferredChildHandbackValue?.({
+      toolName: "StructuredOutput",
+      requestBody: {
+        tools: [{ name: "StructuredOutput", input_schema: validSchema }],
+      },
+    });
+    expect(validRaw ? JSON.parse(validRaw) : undefined).toEqual({
+      status: "pending",
+      count: 1,
+    });
+  });
 });

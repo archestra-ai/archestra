@@ -452,6 +452,7 @@ const layerTable = [
       "src/routes/proxy/adapters/image-generation.ts",
       "src/routes/proxy/adapters/index.ts",
       "src/routes/proxy/adapters/jev.ts",
+      "src/routes/proxy/adapters/json-schema-children.ts",
       "src/routes/proxy/adapters/kimi-code.ts",
       "src/routes/proxy/adapters/kimi.ts",
       "src/routes/proxy/adapters/microsoft-365-copilot-graph-translator.ts",

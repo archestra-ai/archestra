@@ -13,7 +13,6 @@ Element.prototype.setPointerCapture = vi.fn();
 Element.prototype.releasePointerCapture = vi.fn();
 
 const DEFAULT_VALUE: ScheduleTriggerPickerValue = {
-  enabled: true,
   cronExpression: "0 9 * * 1-5",
   timezone: "UTC",
 };
@@ -39,7 +38,6 @@ async function chooseFrequency(
 
 describe("ScheduleTriggerPicker", () => {
   it.each([
-    ["Manual", "manual"],
     ["Every hour", "hourly"],
     ["Every 6 hours", "6h"],
     ["Every 12 hours", "12h"],
@@ -53,6 +51,17 @@ describe("ScheduleTriggerPicker", () => {
     await user.click(screen.getByLabelText("Schedule"));
 
     expect(screen.getByRole("option", { name: label })).toBeVisible();
+  });
+
+  it("does not offer a Manual option", async () => {
+    const user = userEvent.setup();
+    renderPicker();
+
+    await user.click(screen.getByLabelText("Schedule"));
+
+    expect(
+      screen.queryByRole("option", { name: "Manual" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows only the controls that apply to the selected frequency", async () => {
@@ -88,7 +97,6 @@ describe("ScheduleTriggerPicker", () => {
     });
 
     expect(onChange).toHaveBeenLastCalledWith({
-      enabled: true,
       cronExpression: "0 14 * * 1-5",
       timezone: "UTC",
     });
@@ -126,45 +134,13 @@ describe("ScheduleTriggerPicker", () => {
     await user.click(screen.getByRole("button", { name: "Weekdays" }));
 
     expect(onChange).toHaveBeenLastCalledWith({
-      enabled: true,
       cronExpression: "0 9 * * 1-5",
-      timezone: "UTC",
-    });
-  });
-
-  it("defaults Daily to every day when enabling a manual trigger", async () => {
-    const user = userEvent.setup();
-    const onChange = renderPicker({
-      enabled: false,
-      cronExpression: "0 9 * * 1-5",
-    });
-
-    await chooseFrequency(user, "Daily");
-
-    for (const day of [
-      "Monday",
-      "Tuesday",
-      "Wednesday",
-      "Thursday",
-      "Friday",
-      "Saturday",
-      "Sunday",
-    ]) {
-      expect(screen.getByRole("button", { name: day })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-    }
-    expect(onChange).toHaveBeenLastCalledWith({
-      enabled: true,
-      cronExpression: "0 0 * * *",
       timezone: "UTC",
     });
   });
 
   it("preserves weekday-only schedules when editing an existing trigger", () => {
     renderPicker({
-      enabled: true,
       cronExpression: "0 9 * * 1-5",
     });
 
@@ -216,7 +192,6 @@ describe("ScheduleTriggerPicker", () => {
       screen.getByText(/This is not a valid cron expression/),
     ).toBeVisible();
     expect(onChange).toHaveBeenLastCalledWith({
-      enabled: true,
       cronExpression: "0 14 * *",
       timezone: "UTC",
     });

@@ -395,6 +395,121 @@ describe("executeA2AMessage real stream boundary", () => {
     expect(chunks.at(-1)).toMatchObject({ type: "finish" });
   });
 
+  test("streams an image drawn while thinking and again as the answer to a live view once", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const draft = Buffer.from("draft").toString("base64");
+    const final = Buffer.from("final").toString("base64");
+    const thought = { google: { thought: true } };
+    // Gemini's image models stream drafts as thought images; the last draft is
+    // the final image, which then comes again as the answer.
+    primeAgent(
+      modelEmitting([
+        { type: "stream-start", warnings: [] },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: draft,
+          providerMetadata: thought,
+        },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: final,
+          providerMetadata: thought,
+        },
+        ...textChunks("Here it is.").slice(1, -1),
+        { type: "file", mediaType: "image/png", data: final },
+        { type: "file", mediaType: "image/png", data: final },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage,
+        },
+      ]),
+    );
+
+    const chunks: UIMessageChunk[] = [];
+    await executeA2AMessage({
+      agentId: agent.id,
+      message: "Draw a banana",
+      organizationId: org.id,
+      userId: user.id,
+      conversationId: "conv-1",
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(chunks.filter((chunk) => chunk.type === "file")).toEqual([
+      {
+        type: "file",
+        mediaType: "image/png",
+        url: `data:image/png;base64,${final}`,
+      },
+    ]);
+  });
+
+  test("streams the last draft to a live view when the model stopped before its answer", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const thought = { google: { thought: true } };
+    const lastDraft = Buffer.from("last draft").toString("base64");
+    primeAgent(
+      modelEmitting([
+        { type: "stream-start", warnings: [] },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: Buffer.from("draft").toString("base64"),
+          providerMetadata: thought,
+        },
+        {
+          type: "file",
+          mediaType: "image/png",
+          data: lastDraft,
+          providerMetadata: thought,
+        },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage,
+        },
+      ]),
+    );
+
+    const chunks: UIMessageChunk[] = [];
+    await executeA2AMessage({
+      agentId: agent.id,
+      message: "Draw a banana",
+      organizationId: org.id,
+      userId: user.id,
+      conversationId: "conv-1",
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(chunks.filter((chunk) => chunk.type === "file")).toMatchObject([
+      { type: "file", url: `data:image/png;base64,${lastDraft}` },
+    ]);
+    expect(chunks.at(-1)).toMatchObject({ type: "finish" });
+  });
+
   test("a throwing onTextDelta callback does not abort the buffered run", async ({
     makeOrganization,
     makeUser,

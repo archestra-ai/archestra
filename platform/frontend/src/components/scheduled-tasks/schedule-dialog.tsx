@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
@@ -21,9 +22,7 @@ import {
   type ScheduleTriggerFormState,
 } from "./schedule-trigger.utils";
 
-export type ScheduleDialogDefaults = Partial<
-  ScheduleTriggerFormState & { enabled: boolean }
->;
+export type ScheduleDialogDefaults = Partial<ScheduleTriggerFormState>;
 
 export function ScheduleDialog({
   projectId,
@@ -32,7 +31,7 @@ export function ScheduleDialog({
   open,
   onOpenChange,
   title,
-  description = "Run an agent manually or on a recurring schedule in this project.",
+  description = "Run an agent on a recurring schedule in this project.",
   submitLabel,
   initialValues,
   fixedAgent,
@@ -66,9 +65,8 @@ export function ScheduleDialog({
   const { data: canReadAgents } = useHasPermissions({ agent: ["read"] });
   const createSchedule = useCreateScheduleTrigger();
   const updateSchedule = useUpdateScheduleTrigger();
-  const [enabled, setEnabled] = useState(
-    schedule?.enabled ?? initialValues?.enabled ?? false,
-  );
+  // New schedules start active; only an edit can pause or resume one.
+  const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
   const [form, setForm] = useState<ScheduleTriggerFormState>(() =>
     schedule
       ? {
@@ -93,8 +91,9 @@ export function ScheduleDialog({
   const update = (patch: Partial<ScheduleTriggerFormState>) =>
     setForm((current) => ({ ...current, ...patch }));
 
+  // A new schedule left unnamed is named by the server.
   const isValid =
-    form.name.trim().length > 0 &&
+    (!isEditing || form.name.trim().length > 0) &&
     form.messageTemplate.trim().length > 0 &&
     isValidCronExpression(form.cronExpression) &&
     (!!fixedAgent || canReadAgents !== true || form.agentId.length > 0);
@@ -113,8 +112,9 @@ export function ScheduleDialog({
         : canReadAgents === true && form.agentId
           ? { agentId: form.agentId }
           : {};
+      const name = form.name.trim();
       const fields = {
-        name: form.name.trim(),
+        ...(name ? { name } : {}),
         enabled,
         messageTemplate: form.messageTemplate.trim(),
         cronExpression: form.cronExpression.trim(),
@@ -166,7 +166,7 @@ export function ScheduleDialog({
       preventCloseOnInteractOutside={isPending}
       size="medium"
       onSubmit={onSubmit}
-      bodyClassName="space-y-3"
+      bodyClassName="space-y-4"
       footer={
         <>
           <Button
@@ -193,24 +193,24 @@ export function ScheduleDialog({
           <InlineNoticeText>{disabledReason ?? error}</InlineNoticeText>
         </InlineNotice>
       )}
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <Label htmlFor="schedule-name">
-          Name <RequiredMark />
+          Name {isEditing && <RequiredMark />}
         </Label>
         <Input
           id="schedule-name"
           autoComplete="off"
           data-1p-ignore="true"
-          aria-required
+          aria-required={isEditing}
           value={form.name}
           onChange={(e) => update({ name: e.target.value })}
-          placeholder="Weekly summary"
+          placeholder={isEditing ? undefined : "Named automatically if empty"}
           maxLength={256}
         />
       </div>
 
       {!fixedAgent && canReadAgents === true && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label>
             Agent <RequiredMark />
           </Label>
@@ -228,7 +228,7 @@ export function ScheduleDialog({
         </div>
       )}
 
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <Label htmlFor="schedule-prompt">
           Task prompt <RequiredMark />
         </Label>
@@ -244,22 +244,40 @@ export function ScheduleDialog({
         />
       </div>
 
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <ScheduleTriggerPicker
           value={{
-            enabled,
             cronExpression: form.cronExpression,
             timezone: form.timezone,
           }}
-          onChange={(next) => {
-            setEnabled(next.enabled);
+          onChange={(next) =>
             update({
               cronExpression: next.cronExpression,
               timezone: next.timezone,
-            });
-          }}
+            })
+          }
+          paused={!enabled}
         />
       </div>
+      {isEditing && (
+        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+          <div className="min-w-0">
+            <Label htmlFor="schedule-active">Active</Label>
+            <p className="text-xs text-muted-foreground">
+              {enabled ? (
+                <span>Runs on this schedule.</span>
+              ) : (
+                <span>Paused. Runs only when you start it.</span>
+              )}
+            </p>
+          </div>
+          <Switch
+            id="schedule-active"
+            checked={enabled}
+            onCheckedChange={setEnabled}
+          />
+        </div>
+      )}
       {projectField}
     </StandardFormDialog>
   );

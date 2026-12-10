@@ -18,10 +18,15 @@ const ScheduleTriggerBodyFieldsSchema = z.object({
   ...ScheduleTriggerConfigurationSchemaBase.shape,
 });
 
+// On create the server names a schedule left unnamed: "Scheduled <agent> run",
+// numbered when the project already holds one.
+const CreateScheduleTriggerNameSchema = z.string().optional();
+
 // A scheduled task is scoped to a project, so create requires projectId — the
 // contract clients see, not just a runtime check.
 export const CreateScheduleTriggerBodySchema =
   ScheduleTriggerBodyFieldsSchema.extend({
+    name: CreateScheduleTriggerNameSchema,
     projectId: UuidIdSchema,
     enabled: z.boolean().optional().default(true),
   }).superRefine(refineScheduleConfiguration);
@@ -33,8 +38,9 @@ export const CreateScheduleTriggerBodySchema =
  */
 export const CreateScheduleTriggerRequestSchema =
   ScheduleTriggerBodyFieldsSchema.extend({
+    name: CreateScheduleTriggerNameSchema,
     projectId: UuidIdSchema.optional().describe(
-      "Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.",
+      "Project that holds the schedule. Omit to create a private project named after the schedule; agentId and name are then required.",
     ),
     enabled: z.boolean().optional().default(true),
   })
@@ -45,6 +51,13 @@ export const CreateScheduleTriggerRequestSchema =
           code: z.ZodIssueCode.custom,
           message: "agentId is required when projectId is omitted",
           path: ["agentId"],
+        });
+      }
+      if (!data.projectId && !data.name?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "name is required when projectId is omitted",
+          path: ["name"],
         });
       }
     });

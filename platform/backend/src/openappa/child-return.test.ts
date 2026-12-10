@@ -4,6 +4,7 @@ import {
   collectAndStripChildReturns,
   childReturnMarker,
   underPolicyCallIds,
+  WITHHELD_CHILD_RETURN,
 } from "./child-return";
 import { mintChildTrajectoryReceipt } from "./child-trajectory-receipt";
 import { stampToolCallId } from "./trajectory-stamp";
@@ -19,6 +20,16 @@ const RETURN = {
   spawnCallId: "spawn-call",
   value: "SUMMARY(24 characters): safe",
 } as const;
+
+/** Why each carrier in `body` the collector could not read was withheld. */
+function withheldReasons(
+  body: unknown,
+  options?: Parameters<typeof collectAndStripChildReturns>[1],
+): string[] {
+  return collectAndStripChildReturns(body, options).withheld.map(
+    ({ reason }) => reason,
+  );
+}
 
 describe("OpenAPPA child-return markers", () => {
   beforeEach(() => {
@@ -126,6 +137,7 @@ describe("OpenAPPA child-return markers", () => {
         spawnCallId: "spawn-call",
         envelopeId: "mail-1",
         assistantOrigin: false,
+        withhold: expect.any(Function),
       },
     ]);
     expect(body.input[4]).toEqual({
@@ -174,18 +186,22 @@ describe("OpenAPPA child-return markers", () => {
         ],
       };
       const sent = structuredClone(body);
-      expect(() =>
-        collectAndStripChildReturns(body, { codexMailboxReturns: true }),
-      ).toThrow(/OpenAPPA withheld/);
-
-      // A caller that does not know yet whether OpenAPPA governs the request
-      // takes the refusal instead, and the message stays as the client sent it.
-      const refusals: string[] = [];
-      collectAndStripChildReturns(body, {
+      const collected = collectAndStripChildReturns(body, {
         codexMailboxReturns: true,
-        onRefusal: (refusal) => refusals.push(refusal.message),
       });
-      expect(refusals).toEqual([expect.stringMatching(/^OpenAPPA withheld/)]);
+      expect(collected.withheld).toEqual([
+        {
+          reason: expect.stringMatching(/^OpenAPPA withheld/),
+          restore: expect.any(Function),
+        },
+      ]);
+      expect(body.input[0].content).toEqual([
+        { type: "input_text", text: WITHHELD_CHILD_RETURN },
+      ]);
+      expect(collected.completions).toEqual([]);
+
+      // A request OpenAPPA does not govern gets the client's message back.
+      for (const { restore } of collected.withheld) restore();
       expect(body).toEqual(sent);
     },
   );
@@ -223,23 +239,28 @@ describe("OpenAPPA child-return markers", () => {
         structuredClone(post),
       ],
     };
-    const refusals: string[] = [];
-
     const collected = collectAndStripChildReturns(body, {
       codexMailboxReturns: true,
-      onRefusal: (refusal) => refusals.push(refusal.message),
     });
 
-    expect(refusals).toEqual([
+    expect(collected.withheld.map(({ reason }) => reason)).toEqual([
       "OpenAPPA withheld an unsupported Codex mailbox message",
     ]);
     expect(collected.completions).toEqual([
-      { value: RETURN.value, envelopeId: "mail-1", assistantOrigin: false },
+      {
+        value: RETURN.value,
+        envelopeId: "mail-1",
+        assistantOrigin: false,
+        withhold: expect.any(Function),
+      },
     ]);
     expect(body.input).toEqual([
       message,
       mail(header + RETURN.value, "mail-1"),
-      post,
+      {
+        ...post,
+        content: [{ type: "input_text", text: WITHHELD_CHILD_RETURN }],
+      },
     ]);
   });
 
@@ -384,8 +405,8 @@ describe("OpenAPPA child-return markers", () => {
       expect.objectContaining({ childNativeId: "child", value: "RAW" }),
     ]);
 
-    expect(() =>
-      collectAndStripChildReturns(
+    expect(
+      withheldReasons(
         {
           messages: [
             {
@@ -396,7 +417,9 @@ describe("OpenAPPA child-return markers", () => {
         },
         { openCodeBackgroundReturns: true },
       ),
-    ).toThrow("OpenAPPA withheld a malformed child completion");
+    ).toEqual([
+      expect.stringContaining("OpenAPPA withheld a malformed child completion"),
+    ]);
   });
 
   test("leaves an OpenCode background launch as the client sent it", () => {
@@ -534,7 +557,11 @@ describe("OpenAPPA child-return markers", () => {
 
     expect(body).toEqual(before);
     expect(body.input[1].output).toBe(output);
-    expect(collected).toEqual({ completions: [], transcriptCommandTasks: [] });
+    expect(collected).toEqual({
+      completions: [],
+      transcripts: [],
+      withheld: [],
+    });
   });
 
   test("keeps flat and native Codex namespaces eligible for completion", () => {
@@ -734,6 +761,7 @@ describe("OpenAPPA child-return markers", () => {
           value: RETURN.value,
           envelopeId: "d2a07213-03ad-49a9-a289-6acec57aba87",
           assistantOrigin: false,
+          withhold: expect.any(Function),
           replayIdentity: {
             childId: "5ef9a71d-f2c6-47f4-abe6-3d0adb3141ef",
             turn: 0,
@@ -743,6 +771,7 @@ describe("OpenAPPA child-return markers", () => {
           value: "second turn",
           envelopeId: "d2a07213-03ad-49a9-a289-6acec57aba87",
           assistantOrigin: false,
+          withhold: expect.any(Function),
           replayIdentity: {
             childId: "5ef9a71d-f2c6-47f4-abe6-3d0adb3141ef",
             turn: 1,
@@ -770,9 +799,9 @@ describe("OpenAPPA child-return markers", () => {
       const body = readAgent(
         `Agent completed. agent_id: a, status: completed\n${carrier(marker)}`,
       );
-      expect(() =>
-        collectAndStripChildReturns(body, { copilotAgentReports: true }),
-      ).toThrow("malformed agent report");
+      expect(withheldReasons(body, { copilotAgentReports: true })).toEqual([
+        expect.stringContaining("malformed agent report"),
+      ]);
     });
 
     test("keeps the replay coordinate stable across incremental reads and stamped call ids", () => {
@@ -803,9 +832,9 @@ describe("OpenAPPA child-return markers", () => {
     test("refuses a report whose child differs from the read's argument", () => {
       const body = readAgent(report([carrier(requiredMarker(COPILOT_RETURN))]));
       body.input[1].arguments = '{"agent_id":"another-child"}';
-      expect(() =>
-        collectAndStripChildReturns(body, { copilotAgentReports: true }),
-      ).toThrow("different child");
+      expect(withheldReasons(body, { copilotAgentReports: true })).toEqual([
+        expect.stringContaining("different child"),
+      ]);
     });
 
     test.each(["[Turn 0]", "[Turn 9007199254740992]"])(
@@ -817,9 +846,9 @@ describe("OpenAPPA child-return markers", () => {
             carrier(requiredMarker(COPILOT_RETURN)),
           ]).replace("[Turn 1]", heading),
         );
-        expect(() =>
-          collectAndStripChildReturns(body, { copilotAgentReports: true }),
-        ).toThrow("malformed agent report");
+        expect(withheldReasons(body, { copilotAgentReports: true })).toEqual([
+          expect.stringContaining("malformed agent report"),
+        ]);
       },
     );
 
@@ -831,9 +860,9 @@ describe("OpenAPPA child-return markers", () => {
         call_id: "d2a07213-03ad-49a9-a289-6acec57aba87",
         arguments: '{"agent_id":"another-child"}',
       });
-      expect(() =>
-        collectAndStripChildReturns(body, { copilotAgentReports: true }),
-      ).toThrow("conflicting Copilot agent reads");
+      expect(withheldReasons(body, { copilotAgentReports: true })).toEqual([
+        expect.stringContaining("conflicting Copilot agent reads"),
+      ]);
     });
 
     test("does not infer replay coordinates from an unbound report header", () => {
@@ -1058,9 +1087,7 @@ describe("OpenAPPA child-return markers", () => {
       collectAndStripChildReturns(subagentNotification).completions,
     ).toMatchObject([{ spawnCallId }]);
     for (const refused of [`${spawnCallId} x`, "c".repeat(16385)])
-      expect(() =>
-        collectAndStripChildReturns(notification(refused)),
-      ).toThrow();
+      expect(withheldReasons(notification(refused))).toHaveLength(1);
   });
 
   test("records the notification's native child identity", () => {
@@ -1112,6 +1139,7 @@ describe("OpenAPPA child-return markers", () => {
       }),
       {
         assistantOrigin: false,
+        withhold: expect.any(Function),
         childNativeId: "unsignedChild",
         envelopeId: "wait-call",
         value: "RAW-UNSIGNED-CHILD-RETURN",
@@ -1158,7 +1186,7 @@ describe("OpenAPPA child-return markers", () => {
     });
   });
 
-  test("reports a return the body walk cannot read and leaves it as the client sent it", () => {
+  test("withholds a return the body walk cannot read, and can restore it", () => {
     // The walk reads the returns of every other client. This one is an
     // OpenCode background completion without its result framing.
     const body = {
@@ -1171,17 +1199,20 @@ describe("OpenAPPA child-return markers", () => {
       ],
     };
     const sent = structuredClone(body);
-    const refusals: string[] = [];
 
     const collected = collectAndStripChildReturns(body, {
       openCodeBackgroundReturns: true,
-      onRefusal: (refusal) => refusals.push(refusal.message),
     });
 
-    expect(refusals).toEqual([
+    expect(collected.withheld.map(({ reason }) => reason)).toEqual([
       "OpenAPPA withheld a malformed child completion",
     ]);
     expect(collected.completions).toEqual([]);
+    expect(body.messages).toEqual([
+      { role: "user", content: WITHHELD_CHILD_RETURN },
+      sent.messages[1],
+    ]);
+    for (const { restore } of collected.withheld) restore();
     expect(body).toEqual(sent);
   });
 

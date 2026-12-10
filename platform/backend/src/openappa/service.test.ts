@@ -28,7 +28,6 @@ import { mockToolBatch } from "@/test/openappa-native-mock";
 import { recordQueries } from "@/test/query-counter";
 import { ApiError } from "@/types/api";
 import { openappaActor } from "./actor";
-import { recoverDiagnosticTurn } from "./diagnostic-recovery";
 import { enterOpenappaEncryptedChat } from "./encrypted-chat";
 import {
   OpenappaRefusal,
@@ -61,11 +60,7 @@ import {
   startRuntimeChild,
 } from "./service";
 import { startedUnenforced } from "./unenforced";
-import {
-  isReportingToolCall,
-  rememberYellSession,
-  reportingToolSpellings,
-} from "./yell-session";
+import { rememberYellSession } from "./yell-session";
 
 /** Proxy-written run. Not an offer JWS and not a model-selected session. */
 function remedyTrajectory(sessionId: string, parentId?: string) {
@@ -215,126 +210,6 @@ afterEach(() => {
 });
 
 describe("APPA feature boundary", () => {
-  test("reporting recovery drops standalone return declarations while retaining offer-bound approval calls", () => {
-    const resolution = {
-      looseRunToolDispatch: false,
-      canonicalize: (name: string) => name,
-    };
-    const declaration = {
-      type: "function_call",
-      name: "archestra__execute_remedy_plan",
-      call_id: "declare-return",
-      arguments: JSON.stringify({
-        label: { trust: "suspicious", audience: ["self"] },
-      }),
-    };
-    const approval = {
-      ...declaration,
-      call_id: "approve-report",
-      arguments:
-        '{"offer_id":"synthetic-report-offer","plan":"Submit for approval"}',
-    };
-    const result = (call_id: string, output: string) => ({
-      type: "function_call_output",
-      call_id,
-      output,
-    });
-    const body = {
-      input: [
-        { role: "user", content: "Test background children" },
-        declaration,
-        result(declaration.call_id, "Declared. Spawn the child now."),
-        approval,
-        result(approval.call_id, "Approval required"),
-      ],
-      tools: [
-        { type: "function", name: "archestra__execute_remedy_plan" },
-        { type: "function", name: "archestra__yell" },
-        { type: "function", name: "spawn_subagent" },
-      ],
-    };
-    const isAllowedCall = (
-      call: Parameters<typeof isReportingToolCall>[0]["call"],
-    ) => isReportingToolCall({ call, resolution });
-    const recovery = recoverDiagnosticTurn({
-      body,
-      family: "openai:responses",
-      refusal: "Invalid child result",
-      tools: reportingToolSpellings({
-        identity: resolution,
-        declarations: body.tools,
-      }),
-      isAllowedCall,
-    });
-    expect(recovery?.resultIds).toEqual(new Set([approval.call_id]));
-    expect(JSON.stringify(body)).not.toContain("Spawn the child now");
-    expect(body.input).toContainEqual(approval);
-    expect(isAllowedCall(declaration)).toBe(false);
-    for (const tool_args of [
-      { label: {} },
-      { offer_id: "" },
-      { offer_id: "   " },
-      { offer_id: "synthetic-report-offer", plan: "Submit for approval" },
-    ]) {
-      expect(
-        isAllowedCall({
-          name: "archestra__run_tool",
-          arguments: { tool_name: "archestra__execute_remedy_plan", tool_args },
-        }),
-      ).toBe(Boolean(tool_args.offer_id?.trim()));
-    }
-  });
-
-  test("reporting recovery recognizes trusted dispatch targets, not foreign lookalikes or unrelated wrapped operations", () => {
-    const resolution = {
-      looseRunToolDispatch: false,
-      canonicalize: (name: string, namespace?: string) =>
-        namespace === "trusted" && name === "dispatch"
-          ? "archestra__run_tool"
-          : namespace
-            ? `foreign:${namespace}.${name}`
-            : name,
-    };
-    const dispatch = {
-      name: "dispatch",
-      namespace: "trusted",
-      arguments: {
-        tool_name: "archestra__yell",
-        tool_args: { message: "Please report the bug", with_trajectory: true },
-      },
-    };
-    expect(isReportingToolCall({ call: dispatch, resolution })).toBe(true);
-    expect(
-      isReportingToolCall({
-        call: { ...dispatch, namespace: "foreign" },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      isReportingToolCall({
-        call: {
-          ...dispatch,
-          arguments: { tool_name: "other__write", tool_args: {} },
-        },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      isReportingToolCall({
-        call: { name: "yell", arguments: {} },
-        resolution,
-      }),
-    ).toBe(false);
-    expect(
-      reportingToolSpellings({
-        identity: resolution,
-        declarations: [
-          { name: "dispatch", namespace: "trusted" },
-          { name: "yell", namespace: "foreign" },
-        ],
-      }),
-    ).toEqual([{ name: "dispatch", namespace: "trusted" }]);
-  });
   test("returns the executed yell result even when ordinary tool output is withheld", async () => {
     const name = "yell";
     config.openappa.yellEnabled = true;

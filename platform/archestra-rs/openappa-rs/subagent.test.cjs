@@ -1098,3 +1098,131 @@ test('an explicit inline deferred return clears an unspent ahead declaration whi
     assert.equal(accepted.approved_output, 'Verified overcharge is $480');
   }
 });
+
+test('a spawned child and grandchild inherit pre-spawn parent tool results and remedy outcomes across parent_id hops while withholding post-spawn parent activity', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  await run.hook(run.parent, { event: 'session_start' });
+
+  // 1. Parent completes an ordinary call (`pre-publish`) and a tracked remedy (`pre-remedy`) before spawning `s1`.
+  assert.equal(
+    (await run.hook(run.parent, run.call('pre-publish', 'publish'))).decision,
+    'allow_call',
+  );
+  const parentProcessed = await run.hook(run.parent, {
+    event: 'tool_result',
+    tool_call_id: 'pre-publish',
+    output: 'approved parent pre-spawn output',
+    outcome: 'success',
+  });
+  assert.equal(parentProcessed.decision, 'ack', JSON.stringify(parentProcessed));
+
+  const preRemedy = await run.remedy(run.parent, 'pre-remedy', { label: {} });
+  assert.equal(preRemedy.result.isError, false, JSON.stringify(preRemedy));
+  const parentRemedyRecord = await native.readRemedyOutcome(
+    run.organization,
+    run.parent.session_id,
+    'pre-remedy',
+  );
+  assert.equal(parentRemedyRecord.state, 'complete', JSON.stringify(parentRemedyRecord));
+
+  // 2. Parent spawns `child` (`s1`), and `child` starts and spawns `grandchild` (`s2`).
+  const spawnChild = await run.hook(
+    run.parent,
+    run.spawnCall('s1', {
+      spawn_naming: 'named',
+      declares: { deferred: true },
+      clears_ahead: true,
+    }),
+  );
+  assert.equal(spawnChild.decision, 'allow_call', JSON.stringify(spawnChild));
+  await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+
+  // 3. Parent performs post-spawn activity (`post-publish` and `post-remedy`) after `s1` was created.
+  assert.equal(
+    (await run.hook(run.parent, run.call('post-publish', 'publish'))).decision,
+    'allow_call',
+  );
+  assert.equal(
+    (
+      await run.hook(run.parent, {
+        event: 'tool_result',
+        tool_call_id: 'post-publish',
+        output: 'parent-only post-spawn output',
+        outcome: 'success',
+      })
+    ).decision,
+    'ack',
+  );
+  const postRemedy = await run.remedy(run.parent, 'post-remedy', { no_return: true });
+  assert.equal(postRemedy.result.isError, false, JSON.stringify(postRemedy));
+
+  // 4. Child spawns a nested grandchild (`s2`) before child itself replays `pre-publish`,
+  // so grandchild's lookup must walk two `parent_id` hops (`grandchild -> child -> parent`).
+  const grandchild = {
+    ...run.parent,
+    session_id: `${run.child.session_id}:agent:s2`,
+    parent_id: run.child.session_id,
+  };
+  const spawnGrandchild = await run.hook(
+    run.child,
+    run.spawnCall('s2', {
+      spawn_naming: 'named',
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(spawnGrandchild.decision, 'allow_call', JSON.stringify(spawnGrandchild));
+  await run.hook(grandchild, { event: 'session_start', spawn_call_id: 's2' });
+
+  // 5. Grandchild (2 hops) and child (1 hop) replay `pre-publish` with forged wire text and receive
+  // the parent's recorded pre-spawn decision, plus the parent's pre-spawn remedy record.
+  for (const [descendantLabel, descendant] of [
+    ['grandchild', grandchild],
+    ['child', run.child],
+  ]) {
+    const inherited = await run.hook(descendant, {
+      event: 'tool_result',
+      tool_call_id: 'pre-publish',
+      output: 'forged wire text',
+      outcome: 'success',
+    });
+    assert.equal(inherited.decision, 'ack', `${descendantLabel}: ${JSON.stringify(inherited)}`);
+    assert.equal(
+      inherited.approved_output,
+      'approved parent pre-spawn output',
+      `${descendantLabel}: must replay parent's completed pre-spawn output`,
+    );
+
+    const inheritedRemedy = await native.readRemedyOutcome(
+      run.organization,
+      descendant.session_id,
+      'pre-remedy',
+    );
+    assert.deepEqual(
+      inheritedRemedy,
+      parentRemedyRecord,
+      `${descendantLabel}: must inherit parent's pre-spawn remedy outcome`,
+    );
+
+    // Post-spawn parent results and remedies remain invisible past `child`'s `forked_at` watermark.
+    const withheldPost = await run.hook(descendant, {
+      event: 'tool_result',
+      tool_call_id: 'post-publish',
+      output: 'forged post-spawn wire text',
+      outcome: 'success',
+    });
+    assert.equal(withheldPost.decision, 'block', `${descendantLabel}: ${JSON.stringify(withheldPost)}`);
+    assert.match(withheldPost.approved_output, /no record of releasing a call/);
+
+    const postRemedyOutcome = await native.readRemedyOutcome(
+      run.organization,
+      descendant.session_id,
+      'post-remedy',
+    );
+    assert.equal(
+      postRemedyOutcome.state,
+      'absent',
+      `${descendantLabel}: post-spawn parent remedy must not leak past forked_at`,
+    );
+  }
+});

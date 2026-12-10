@@ -339,17 +339,18 @@ pub async fn read_remedy_outcome(
     }
 }
 
-/// The session that holds the remedy's receipt: this one, or the nearest session it was
-/// forked from, where the receipt predates the fork. A fork replays its source's history,
-/// so a remedy the source ran answers the fork's copy of its result, as
-/// [`inherited_result`] answers an ordinary call's.
+/// The session that holds the remedy's receipt: this one, or the nearest ancestor session
+/// it forked from (`forked_from`) or was spawned by (`parent_id`), where the receipt predates
+/// `forked_at`. Forks and children that copy pre-spawn parent history (such as Codex
+/// `fork_turns="all"`) replay their source's pre-branch remedy results, just as
+/// [`inherited_result`] answers ordinary calls.
 fn remedy_session(
     pg: &Sql<'_>,
     organization_id: &str,
     session_id: &str,
     operation_id: &str,
 ) -> napi::Result<Option<String>> {
-    let (organization_id, mut session, operation_id) = (
+    let (organization_id, mut current_session_id, operation_id) = (
         organization_id.to_owned(),
         session_id.to_owned(),
         operation_id.to_owned(),
@@ -358,17 +359,20 @@ fn remedy_session(
         if client
             .query_opt(
                 "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
-                &[&organization_id, &session, &operation_id],
+                &[&organization_id, &current_session_id, &operation_id],
             )?
             .is_some()
         {
-            return Ok(Some(session));
+            return Ok(Some(current_session_id));
         }
         for _ in 0..MAX_FORK_DEPTH {
-            let Some((parent, forked_at)) = client
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
+            // `openappa_operations.session_id` store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
-                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                    &[&organization_id, &session_actor(&session)],
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
                 )?
                 .and_then(|row| {
                     row.get::<_, Option<String>>(0)
@@ -380,13 +384,13 @@ fn remedy_session(
             if client
                 .query_opt(
                     "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3 AND created_at < $4",
-                    &[&organization_id, &parent, &operation_id, &forked_at],
+                    &[&organization_id, &ancestor_session_id, &operation_id, &forked_at],
                 )?
                 .is_some()
             {
-                return Ok(Some(parent));
+                return Ok(Some(ancestor_session_id));
             }
-            session = parent;
+            current_session_id = ancestor_session_id;
         }
         Ok(None)
     })
@@ -972,17 +976,20 @@ pub(crate) fn inherited_result(
     input: &Input,
     call_id: &str,
 ) -> napi::Result<Option<Value>> {
-    let (organization_id, mut session, call_id) = (
+    let (organization_id, mut current_session_id, call_id) = (
         input.organization_id.clone(),
         input.session_id.clone(),
         call_id.to_owned(),
     );
     pg.with_client(move |client| {
         for _ in 0..MAX_FORK_DEPTH {
-            let Some((parent, forked_at)) = client
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
+            // `openappa_processed_results.session_id` store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
                     "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                    &[&organization_id, &session_actor(&session)],
+                    &[&organization_id, &session_actor(&current_session_id)],
                 )?
                 .and_then(|row| {
                     row.get::<_, Option<String>>(0)
@@ -993,14 +1000,14 @@ pub(crate) fn inherited_result(
             };
             if let Some(row) = client.query_opt(
                 "SELECT decision FROM openappa_processed_results WHERE session_id = $1 AND tool_call_id = $2 AND organization_id = $3 AND status = 'complete' AND COALESCE(completed_at, created_at) < $4",
-                &[&parent, &call_id, &organization_id, &forked_at],
+                &[&ancestor_session_id, &call_id, &organization_id, &forked_at],
             )? {
                 return row
                     .get::<_, Option<Value>>(0)
                     .map(sealed::unescape)
                     .transpose();
             }
-            session = parent;
+            current_session_id = ancestor_session_id;
         }
         Ok(None)
     })

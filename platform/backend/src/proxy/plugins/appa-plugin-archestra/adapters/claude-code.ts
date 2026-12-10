@@ -1958,6 +1958,8 @@ function synthesizeDistinctElement(
   }
 
   if (typeof base === "string") {
+    const baseCodePoints = unicodeCodePointLength(base);
+    if (baseCodePoints === undefined) return undefined;
     const suffix = `_${index}`;
     const minLen =
       typeof elemSchema.minLength === "number" && elemSchema.minLength > 0
@@ -1968,14 +1970,16 @@ function synthesizeDistinctElement(
         ? Math.floor(elemSchema.maxLength)
         : Number.POSITIVE_INFINITY;
     const rawCandidate =
-      base.length + suffix.length <= maxLen
+      baseCodePoints + suffix.length <= maxLen
         ? `${base}${suffix}`
         : suffix.length <= maxLen
-          ? `${base.slice(0, Math.max(0, maxLen - suffix.length))}${suffix}`
+          ? `${sliceUnicodeCodePoints(base, Math.max(0, maxLen - suffix.length))}${suffix}`
           : String(index);
+    const rawCodePoints = unicodeCodePointLength(rawCandidate);
+    if (rawCodePoints === undefined) return undefined;
     const padded =
-      rawCandidate.length < minLen
-        ? `${"x".repeat(minLen - rawCandidate.length)}${rawCandidate}`
+      rawCodePoints < minLen
+        ? `${"x".repeat(minLen - rawCodePoints)}${rawCandidate}`
         : rawCandidate;
     if (
       padded.length <= 4096 &&
@@ -2294,14 +2298,16 @@ function matchesStructuredOutputSchema(
     }
   }
   if (typeof value === "string") {
+    const codePointLength = unicodeCodePointLength(value);
+    if (codePointLength === undefined) return false;
     if (
       typeof schema.minLength === "number" &&
-      (!Number.isFinite(schema.minLength) || value.length < schema.minLength)
+      (!Number.isFinite(schema.minLength) || codePointLength < schema.minLength)
     )
       return false;
     if (
       typeof schema.maxLength === "number" &&
-      (!Number.isFinite(schema.maxLength) || value.length > schema.maxLength)
+      (!Number.isFinite(schema.maxLength) || codePointLength > schema.maxLength)
     )
       return false;
     if (typeof schema.format === "string" || typeof schema.pattern === "string")
@@ -2584,4 +2590,33 @@ function jsonDeepEqual(
     );
   }
   return false;
+}
+
+function unicodeCodePointLength(text: string): number | undefined {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= text.length) return undefined;
+      const low = text.charCodeAt(i + 1);
+      if (low < 0xdc00 || low > 0xdfff) return undefined;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return undefined;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+function sliceUnicodeCodePoints(text: string, maxCodePoints: number): string {
+  if (maxCodePoints <= 0) return "";
+  let count = 0;
+  let endUnit = 0;
+  while (endUnit < text.length && count < maxCodePoints) {
+    const code = text.charCodeAt(endUnit);
+    endUnit += code >= 0xd800 && code <= 0xdbff ? 2 : 1;
+    count += 1;
+  }
+  return text.slice(0, endUnit);
 }

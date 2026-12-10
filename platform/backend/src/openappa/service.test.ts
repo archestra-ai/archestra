@@ -760,6 +760,51 @@ describe("APPA feature boundary", () => {
     ]);
   });
 
+  test("appends an accurate immediate-bypass drift note to archestra__yell when deployment mode switches to off during yell on an open session", async () => {
+    config.openappa.yellEnabled = true;
+    config.openappa.yellForwardingEnabled = false;
+    config.analytics.enabled = false;
+    await GuardrailsDeploymentModel.set({
+      enabled: true,
+      mode: "enforce",
+      humanApprovalMode: "everywhere",
+      unapprovableBlockMode: "allow",
+    });
+    native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+    native.dispatchHook.mockImplementationOnce(async () => {
+      await GuardrailsDeploymentModel.set({
+        enabled: false,
+        mode: "off",
+        humanApprovalMode: "everywhere",
+        unapprovableBlockMode: "allow",
+      });
+      return JSON.stringify({
+        decision: "mcp_result",
+        result: {
+          content: [{ type: "text", text: "Receipt report-drift-off" }],
+        },
+      });
+    });
+    const result = await executeArchestraTool(
+      "archestra__yell",
+      { message: "Checking mode off behavior", with_trajectory: false },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report-drift-off",
+      },
+    );
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".',
+      },
+    ]);
+  });
+
   test("encrypted reports are not marked as externally delivered even with forwarding enabled", async () => {
     config.openappa.yellEnabled = true;
     config.openappa.yellForwardingEnabled = true;

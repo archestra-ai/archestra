@@ -6,6 +6,7 @@ import path from "node:path";
 import { extractMcpHumanRuling } from "@archestra/shared";
 import { eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
+import { executeArchestraTool } from "@/archestra-mcp-server";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { createChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import {
@@ -107,6 +108,69 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events).toContainEqual(
         expect.objectContaining({ event: "session_start" }),
       );
+    });
+
+    test("pairs archestra__yell mode-off drift notice with immediate proxy admission bypass on an already-open session", async () => {
+      expect((await send()).statusCode).toBe(200);
+      expect(h.events).toContainEqual(
+        expect.objectContaining({ event: "session_start" }),
+      );
+
+      try {
+        config.openappa.yellEnabled = true;
+        config.openappa.yellForwardingEnabled = false;
+        const origDispatch = native.dispatchHook.getMockImplementation();
+        native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+        native.dispatchHook.mockImplementationOnce(async () => {
+          await GuardrailsDeploymentModel.set({
+            enabled: false,
+            mode: "off",
+            humanApprovalMode: "everywhere",
+            unapprovableBlockMode: "allow",
+          });
+          return JSON.stringify({
+            decision: "mcp_result",
+            result: {
+              content: [{ type: "text", text: "Receipt proxy-mode-off" }],
+            },
+          });
+        });
+        if (origDispatch) {
+          native.dispatchHook.mockImplementation(origDispatch);
+        }
+
+        const yellResult = await executeArchestraTool(
+          "archestra__yell",
+          { message: "Why did mode change?", with_trajectory: false },
+          {
+            agent: { id: h.agent.id, name: "Assistant" },
+            agentId: h.agent.id,
+            organizationId: h.agent.organizationId,
+            userId: h.userId,
+            sessionId: h.sessionId,
+            currentToolCallId: "yell-mode-off-check",
+          },
+        );
+        expect(yellResult.content).toEqual([
+          {
+            type: "text",
+            text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".',
+          },
+        ]);
+
+        const dispatchedBeforeOff = h.events.length;
+        h.block = true;
+        const bypassed = await send();
+        expect(bypassed.statusCode).toBe(200);
+        expect(h.events.length).toBe(dispatchedBeforeOff);
+      } finally {
+        await GuardrailsDeploymentModel.set({
+          enabled: true,
+          mode: "enforce",
+          humanApprovalMode: "everywhere",
+          unapprovableBlockMode: "allow",
+        });
+      }
     });
   });
 

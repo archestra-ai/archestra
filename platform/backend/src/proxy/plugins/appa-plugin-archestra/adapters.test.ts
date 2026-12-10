@@ -3735,4 +3735,126 @@ describe("runtime nest with spawn-minted children", () => {
       }),
     ).toBeUndefined();
   });
+
+  test("counts Unicode code points for minLength and maxLength across enum, const, default, composed schemas, and distinct array synthesis", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: 1-code-point non-BMP emoji ("😀", UTF-16 length 2) is rejected under minLength: 2, selecting "ok".
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: {
+          text: { type: "string", minLength: 2, enum: ["😀", "ok"] },
+        },
+      }),
+    ).toEqual({ text: "ok" });
+
+    // 2. Only non-BMP 1-code-point emoji available under minLength: 2 fails closed.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: {
+          text: { type: "string", minLength: 2, enum: ["😀"] },
+        },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: {
+          text: { type: "string", minLength: 2, const: "😀" },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 3. 1-code-point non-BMP emoji is accepted under maxLength: 1 for enum, const, and default.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["fromEnum", "fromConst", "fromDefault"],
+        properties: {
+          fromEnum: { type: "string", maxLength: 1, enum: ["😀"] },
+          fromConst: { type: "string", maxLength: 1, const: "🚀" },
+          fromDefault: { type: "string", maxLength: 1, default: "🎉" },
+        },
+      }),
+    ).toEqual({
+      fromEnum: "😀",
+      fromConst: "🚀",
+      fromDefault: "🎉",
+    });
+
+    // 4. Default emoji rejected under minLength: 2 falls back to a valid >=2 code-point synthesized string,
+    // and outer minLength: 2 on anyOf skips the 1-code-point emoji branch.
+    const fallback = synthesize({
+      type: "object",
+      additionalProperties: false,
+      required: ["fromDefault", "fromAnyOf"],
+      properties: {
+        fromDefault: {
+          type: "string",
+          minLength: 2,
+          maxLength: 3,
+          default: "😀",
+        },
+        fromAnyOf: {
+          minLength: 2,
+          anyOf: [{ const: "😀" }, { const: "😀😀" }],
+        },
+      },
+    }) as { fromDefault: string; fromAnyOf: string } | undefined;
+    expect(fallback).toBeDefined();
+    expect([...(fallback?.fromDefault ?? "")].length).toBeGreaterThanOrEqual(2);
+    expect([...(fallback?.fromDefault ?? "")].length).toBeLessThanOrEqual(3);
+    expect(fallback?.fromAnyOf).toBe("😀😀");
+
+    // 5. Distinct array synthesis over a non-BMP default slices by code points without splitting surrogate pairs.
+    const distinctEmoji = synthesize({
+      type: "object",
+      additionalProperties: false,
+      required: ["tags"],
+      properties: {
+        tags: {
+          type: "array",
+          uniqueItems: true,
+          minItems: 2,
+          items: {
+            type: "string",
+            minLength: 2,
+            maxLength: 3,
+            default: "😀🚀",
+          },
+        },
+      },
+    }) as { tags: string[] } | undefined;
+    expect(distinctEmoji?.tags).toHaveLength(2);
+    expect(new Set(distinctEmoji?.tags).size).toBe(2);
+    for (const tag of distinctEmoji?.tags ?? []) {
+      expect(Buffer.from(tag, "utf8").toString("utf8")).toBe(tag);
+      expect([...tag].length).toBeGreaterThanOrEqual(2);
+      expect([...tag].length).toBeLessThanOrEqual(3);
+    }
+  });
 });

@@ -1791,7 +1791,7 @@ async function yellModeDriftNote(
   ]);
   if (!pinnedVariant || !deployment) return undefined;
   if (!deployment.active || deployment.mode === "off") {
-    return `This session opened under "${pinnedVariant}" mode and stays in that mode until it ends. Guardrails are now turned off for new sessions. Start a new session to run with Guardrails off.`;
+    return `This session opened under "${pinnedVariant}" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".`;
   }
   const unattended = session.presenter === "runtime";
   const expectedVariant =

@@ -259,8 +259,9 @@ const registry = defineArchestraTools([
     shortName: TOOL_CREATE_SCHEDULE_TRIGGER_SHORT_NAME,
     title: "Create Scheduled Task",
     description:
-      "Schedule an agent from chat, Slack, or Teams. Omit project_id to create a private project named after the task, with message_template as its instructions; agent_id defaults to the current agent. Retry with the same name and task arguments to reuse the schedule. For an existing project, pass its id from list_projects; agent_id defaults to that project's agent, then the organization default. Runs as you. Requires project:create.",
+      "Schedule an agent from chat, Slack, or Teams. Omit project_id to create a private project named after the task, with message_template as its instructions; name is then required and agent_id defaults to the current agent. Retry with the same name and task arguments to reuse the schedule. For an existing project, pass its id from list_projects; agent_id defaults to that project's agent, then the organization default, and name may be left out. Runs as you. Requires project:create.",
     schema: ScheduleFieldsSchema.extend({
+      name: z.string().optional().describe("Name of the scheduled task."),
       project_id: ScheduleFieldsSchema.shape.project_id
         .optional()
         .describe(
@@ -280,28 +281,33 @@ const registry = defineArchestraTools([
     async handler({ args, context }) {
       const identity = requireUserContext(context);
       if ("error" in identity) return identity.error;
+      const name = args.name?.trim();
+      if (!args.project_id && !name) {
+        return errorResult("name is required when project_id is omitted.");
+      }
       try {
-        const { trigger, created } = args.project_id
-          ? {
-              trigger: await createScheduleTrigger({
+        const { trigger, created } =
+          !args.project_id && name
+            ? await createScheduleTriggerWithProject({
                 ...identity,
-                body: CreateScheduleTriggerBodySchema.parse(
-                  toScheduleBody(args),
-                ),
-              }),
-              created: true,
-            }
-          : await createScheduleTriggerWithProject({
-              ...identity,
-              body: {
-                name: args.name,
-                agentId: args.agent_id ?? context.agent.id,
-                cronExpression: args.cron_expression,
-                timezone: args.timezone,
-                messageTemplate: args.message_template,
-                enabled: args.enabled ?? true,
-              },
-            });
+                body: {
+                  name,
+                  agentId: args.agent_id ?? context.agent.id,
+                  cronExpression: args.cron_expression,
+                  timezone: args.timezone,
+                  messageTemplate: args.message_template,
+                  enabled: args.enabled ?? true,
+                },
+              })
+            : {
+                trigger: await createScheduleTrigger({
+                  ...identity,
+                  body: CreateScheduleTriggerBodySchema.parse(
+                    toScheduleBody(args),
+                  ),
+                }),
+                created: true,
+              };
         return structuredSuccessResult({
           ...toTriggerSummary(trigger),
           message_template: trigger.messageTemplate,

@@ -12,11 +12,6 @@ import { useState } from "react";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ScheduleDialog } from "@/components/scheduled-tasks/schedule-dialog";
-import {
-  isManualSchedule,
-  MANUAL_SCHEDULE_DESCRIPTION,
-  MANUAL_SCHEDULE_LABEL,
-} from "@/components/scheduled-tasks/schedule-display.utils";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import { useStartScheduleRun } from "@/components/scheduled-tasks/use-start-schedule-run";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +33,7 @@ import {
   type ScheduleTrigger,
   useDeleteScheduleTrigger,
   useDisableScheduleTrigger,
+  useEnableScheduleTrigger,
   useScheduleTrigger,
   useScheduleTriggerRuns,
   useScheduleTriggers,
@@ -235,18 +231,14 @@ function ScheduleRow({
   runBlockedReason: string | null;
 }) {
   const disableSchedule = useDisableScheduleTrigger();
+  const enableSchedule = useEnableScheduleTrigger();
   const deleteSchedule = useDeleteScheduleTrigger();
   const runNow = useStartScheduleRun(schedule.id);
   const router = useRouter();
   const { resolve, isResolving } = useResolveRunChat();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const manual = isManualSchedule(schedule);
-  // A manual schedule's main action is starting it; anyone who may not run it
-  // finds the reason in the actions menu instead.
-  const runFromRow = manual && runBlockedReason === null;
-  const cadence = manual
-    ? MANUAL_SCHEDULE_DESCRIPTION
-    : `${formatCronSchedule(schedule.cronExpression)} · ${schedule.timezone}`;
+  const paused = !schedule.enabled;
+  const cadence = `${formatCronSchedule(schedule.cronExpression)} · ${schedule.timezone}`;
   const { data: runs, isPending: loadingRuns } = useScheduleTriggerRuns(
     schedule.id,
     {
@@ -267,7 +259,7 @@ function ScheduleRow({
         <span
           className={cn(
             "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10",
-            manual && "bg-muted",
+            paused && "bg-muted",
           )}
         >
           <CalendarClock className="size-4 text-muted-foreground" aria-hidden />
@@ -281,7 +273,7 @@ function ScheduleRow({
               {schedule.name}
             </span>
             <Badge variant="outline" className="shrink-0 text-[10px]">
-              {manual ? MANUAL_SCHEDULE_LABEL : "Active"}
+              {paused ? "Paused" : "Active"}
             </Badge>
           </div>
           <p className="truncate text-xs text-muted-foreground">
@@ -315,77 +307,65 @@ function ScheduleRow({
             Edit
           </Button>
         )}
-        {runFromRow ? (
+        {canEdit && (
           <Button
             variant="ghost"
             size="xs"
-            disabled={runNow.isPending}
-            onClick={runNow.start}
-            aria-label={`Run ${schedule.name} now`}
+            disabled={enableSchedule.isPending || disableSchedule.isPending}
+            onClick={() =>
+              (paused ? enableSchedule : disableSchedule).mutate(schedule.id)
+            }
+            aria-label={`${paused ? "Resume" : "Pause"} ${schedule.name}`}
           >
-            <Play className="size-3.5" />
-            <span>Run now</span>
-          </Button>
-        ) : (
-          canEdit &&
-          !manual && (
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={disableSchedule.isPending}
-              onClick={() => disableSchedule.mutate(schedule.id)}
-              aria-label={`Pause ${schedule.name}`}
-            >
+            {paused ? (
+              <Play className="size-3.5" />
+            ) : (
               <Pause className="size-3.5" />
-              <span>Pause</span>
-            </Button>
-          )
+            )}
+            <span>{paused ? "Resume" : "Pause"}</span>
+          </Button>
         )}
         <div className="ml-auto" />
-        {(!runFromRow || canDelete) && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="shrink-0"
-                aria-label={`Actions for ${schedule.name}`}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="shrink-0"
+              aria-label={`Actions for ${schedule.name}`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              disabled={runBlockedReason !== null || runNow.isPending}
+              onSelect={runNow.start}
+            >
+              <Play className="h-4 w-4" />
+              {runBlockedReason ? (
+                <span className="flex flex-col items-start gap-0.5">
+                  <span>Run now</span>
+                  <span className="text-xs text-muted-foreground">
+                    {runBlockedReason}
+                  </span>
+                </span>
+              ) : (
+                <span>Run now</span>
+              )}
+            </DropdownMenuItem>
+            {canDelete && (
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={deleteSchedule.isPending}
+                onSelect={() => setDeleteOpen(true)}
               >
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {!runFromRow && (
-                <DropdownMenuItem
-                  disabled={runBlockedReason !== null || runNow.isPending}
-                  onSelect={runNow.start}
-                >
-                  <Play className="h-4 w-4" />
-                  {runBlockedReason ? (
-                    <span className="flex flex-col items-start gap-0.5">
-                      <span>Run now</span>
-                      <span className="text-xs text-muted-foreground">
-                        {runBlockedReason}
-                      </span>
-                    </span>
-                  ) : (
-                    <span>Run now</span>
-                  )}
-                </DropdownMenuItem>
-              )}
-              {canDelete && (
-                <DropdownMenuItem
-                  variant="destructive"
-                  disabled={deleteSchedule.isPending}
-                  onSelect={() => setDeleteOpen(true)}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete schedule
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+                <Trash2 className="h-4 w-4" />
+                Delete schedule
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {deleteOpen && (
         <DeleteConfirmDialog

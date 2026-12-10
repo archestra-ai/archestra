@@ -47,7 +47,7 @@ it("separates years using the schedule timezone without repeating a year on ever
   ).toBeInTheDocument();
 });
 
-it("describes a manual schedule without its leftover cron or timezone", () => {
+it("describes a paused schedule with the cadence it resumes on", () => {
   const schedule = {
     ...SYNTHETIC_SCHEDULES[0],
     enabled: false,
@@ -69,13 +69,11 @@ it("describes a manual schedule without its leftover cron or timezone", () => {
       moreError={false}
     />,
   );
-  expect(screen.getByText("Runs only when you start it")).toBeInTheDocument();
-  expect(screen.queryByText(/Monday through Friday/)).not.toBeInTheDocument();
-  expect(screen.queryByText("Paused")).not.toBeInTheDocument();
+  expect(screen.getByText(/Monday through Friday/)).toBeInTheDocument();
   expect(
     screen.getByRole("heading", { name: schedule.name }).parentElement,
-  ).toHaveTextContent("Manual");
+  ).toHaveTextContent("Paused");
   const next = screen.getByText("Next").nextElementSibling;
-  expect(next).toHaveTextContent("Manual");
-  expect(next).toHaveAttribute("title", "Manual");
+  expect(next).toHaveTextContent("Paused");
+  expect(next).toHaveAttribute("title", "Paused");
 });

@@ -34,7 +34,6 @@ export const DEFAULT_FORM_STATE = (): ScheduleTriggerFormState => ({
 export type ScheduleMode = "hourly" | "daily" | "custom";
 
 export type ScheduleFrequency =
-  | "manual"
   | "hourly"
   | "6h"
   | "12h"
@@ -51,7 +50,7 @@ const DEFAULT_DAILY_SCHEDULE = {
 /**
  * Maps a cron expression onto the legacy ScheduleMode state used by the
  * structured picker. It recognizes only hourly and daily shapes; callers that
- * need manual, 6-hour, 12-hour, or weekly classification should use
+ * need 6-hour, 12-hour, or weekly classification should use
  * parseScheduleFrequency. Unsupported syntax returns custom state so it
  * round-trips untouched instead of being silently rewritten.
  */
@@ -102,14 +101,7 @@ export function parseCronToMode(cron: string): {
   return { mode: "custom", ...DEFAULT_DAILY_SCHEDULE };
 }
 
-export function parseScheduleFrequency(
-  cron: string,
-  enabled: boolean,
-): ScheduleFrequency {
-  if (!enabled) {
-    return "manual";
-  }
-
+export function parseScheduleFrequency(cron: string): ScheduleFrequency {
   const normalizedCron = normalizeCronExpression(cron);
   if (normalizedCron === "0 */6 * * *") {
     return "6h";
@@ -152,7 +144,6 @@ export function buildScheduleCron(
   days: number[],
 ): string | null {
   switch (frequency) {
-    case "manual":
     case "custom":
       return null;
     case "hourly":

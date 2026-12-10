@@ -18,6 +18,7 @@ const {
   createScheduleTrigger,
   updateScheduleTrigger,
   deleteScheduleTrigger,
+  enableScheduleTrigger,
   disableScheduleTrigger,
   runScheduleTriggerNow,
   getScheduleTriggerRuns,
@@ -81,7 +82,8 @@ type PaginatedResponse<T> = {
 };
 
 type ScheduleTriggerRequestBody = {
-  name: string;
+  // Optional on create: the backend names an unnamed schedule.
+  name?: string;
   // Optional: omitted when the caller can't pick an agent (no `agent:read`),
   // and the backend falls back to the org default agent.
   agentId?: string;
@@ -428,6 +430,26 @@ export function useDeleteScheduleTrigger() {
     onSuccess: (data) => {
       if (!data?.success) return;
       toast.success("Schedule trigger deleted");
+      queryClient.invalidateQueries({ queryKey: scheduleTriggerKeys.all });
+    },
+  });
+}
+
+export function useEnableScheduleTrigger() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const response = await enableScheduleTrigger({ path: { id } });
+      if (response.error) {
+        handleApiError(response.error);
+        return null;
+      }
+      return (response.data as ScheduleTrigger) ?? null;
+    },
+    onSuccess: (data) => {
+      if (!data) return;
+      toast.success("Schedule resumed.");
       queryClient.invalidateQueries({ queryKey: scheduleTriggerKeys.all });
     },
   });

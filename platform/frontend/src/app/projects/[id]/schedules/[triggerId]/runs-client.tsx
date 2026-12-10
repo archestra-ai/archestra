@@ -3,7 +3,7 @@
 import { Loader2, Play } from "lucide-react";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
-import { isManualSchedule } from "@/components/scheduled-tasks/schedule-display.utils";
+import { isPausedSchedule } from "@/components/scheduled-tasks/schedule-display.utils";
 import { ScheduleRunsList } from "@/components/scheduled-tasks/schedule-runs-list";
 import { useStartScheduleRun } from "@/components/scheduled-tasks/use-start-schedule-run";
 import { Button } from "@/components/ui/button";
@@ -41,9 +41,8 @@ export function ProjectScheduleRunsClient() {
         trigger ? (
           <>
             {trigger.agent?.name ?? "Default agent"} ·{" "}
-            {isManualSchedule(trigger)
-              ? "Manual — runs only when you start it"
-              : `${formatCronSchedule(trigger.cronExpression)} · ${trigger.timezone}`}
+            {`${formatCronSchedule(trigger.cronExpression)} · ${trigger.timezone}`}
+            {isPausedSchedule(trigger) ? <span> · Paused</span> : null}
           </>
         ) : undefined
       }

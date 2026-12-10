@@ -1,6 +1,7 @@
 import db, { schema } from "@/database";
 import { openappaActor } from "@/openappa/actor";
 import { expect, test } from "@/test";
+import { seedChildSpawn } from "@/test/openappa-child-spawn";
 import OpenAppaSessionModel from "./openappa-session";
 import OpenAppaSpawnCorrelationModel from "./openappa-spawn-correlation";
 
@@ -121,6 +122,44 @@ test("recovers the child's recorded spawn, not another open sibling spawn", asyn
     .insert(schema.openappaOperationsTable)
     .values(prompt(childSessionId, "second", "prompt:contradictory"));
   expect(await OpenAppaSpawnCorrelationModel.soleOpenSpawn(scope)).toBeNull();
+});
+
+test("a child is in the background only when its own spawn asked for it", async ({
+  makeOrganization,
+}) => {
+  const { id: organizationId } = await makeOrganization();
+  const callerId = "user:test";
+  const parentId = `${callerId}|parent`;
+  const child = (name: string) => ({
+    organization_id: organizationId,
+    caller_id: callerId,
+    session_id: `${parentId}:${name}`,
+    parent_id: parentId,
+  });
+  await seedChildSpawn({
+    child: child("background"),
+    spawnCallId: "spawn-background",
+    spawnArguments: { prompt: "Audit.", run_in_background: true },
+  });
+  await seedChildSpawn({
+    child: child("foreground"),
+    spawnCallId: "spawn-foreground",
+    spawnArguments: { prompt: "Audit." },
+  });
+
+  expect(
+    await OpenAppaSpawnCorrelationModel.isBackgroundChild(child("background")),
+  ).toBe(true);
+  expect(
+    await OpenAppaSpawnCorrelationModel.isBackgroundChild(child("foreground")),
+  ).toBe(false);
+  expect(
+    await OpenAppaSpawnCorrelationModel.isBackgroundChild({
+      organization_id: organizationId,
+      caller_id: callerId,
+      session_id: parentId,
+    }),
+  ).toBe(false);
 });
 
 test("a compacted spawn still names the agent from its allowed arguments", async ({

@@ -388,7 +388,6 @@ class TelegramProvider implements ChatOpsProvider {
     });
   }
 
-  /** Bots cannot read chat history in Telegram; context rides the message itself. */
   /**
    * Agent channels (ChatOpsProvider): the groups assigned to this agent.
    * Telegram has one bot per deployment, so an agent posts as that bot.
@@ -416,7 +415,11 @@ class TelegramProvider implements ChatOpsProvider {
     text: string;
     threadId?: string;
   }): Promise<AgentChannelPost> {
-    if (params.threadId !== undefined && !/^\d+$/.test(params.threadId))
+    if (
+      params.threadId !== undefined &&
+      (!/^[1-9]\d*$/.test(params.threadId) ||
+        !Number.isSafeInteger(Number(params.threadId)))
+    )
       throw new AgentChannelRefusal(
         "In Telegram, thread_id is the ID of the message to reply to.",
       );
@@ -425,12 +428,19 @@ class TelegramProvider implements ChatOpsProvider {
       messageId = await this.sendMessage({
         chatId: params.channel.channelId,
         text: params.text,
-        ...(params.threadId && { replyToMessageId: Number(params.threadId) }),
+        ...(params.threadId && {
+          replyToMessageId: Number(params.threadId),
+          requireReply: true,
+        }),
       });
     } catch (error) {
-      throw new AgentChannelRefusal(
-        `Telegram refused the message: ${errorMessage(error)}`,
-      );
+      if (
+        error instanceof TelegramApiError &&
+        error.code >= 400 &&
+        error.code < 500
+      )
+        throw new AgentChannelRefusal(error.message);
+      throw error;
     }
     return {
       messageId,
@@ -439,6 +449,7 @@ class TelegramProvider implements ChatOpsProvider {
     };
   }
 
+  /** Bots cannot read chat history in Telegram; context rides the message itself. */
   async getThreadHistory(
     _params: ThreadHistoryParams,
   ): Promise<ChatThreadMessage[]> {
@@ -974,6 +985,7 @@ class TelegramProvider implements ChatOpsProvider {
     text: string;
     messageThreadId?: number;
     replyToMessageId?: number;
+    requireReply?: boolean;
   }): Promise<string> {
     const base = {
       chat_id: params.chatId,
@@ -983,7 +995,7 @@ class TelegramProvider implements ChatOpsProvider {
       ...(params.replyToMessageId != null && {
         reply_parameters: {
           message_id: params.replyToMessageId,
-          allow_sending_without_reply: true,
+          allow_sending_without_reply: !params.requireReply,
         },
       }),
       link_preview_options: { is_disabled: true },
@@ -995,7 +1007,18 @@ class TelegramProvider implements ChatOpsProvider {
         parse_mode: "HTML",
       });
       return String(result.message_id);
-    } catch {
+    } catch (error) {
+      // Only a markup rejection establishes that a plain-text retry is safe.
+      if (
+        !(
+          error instanceof TelegramApiError &&
+          error.code === 400 &&
+          /parse entities|parse end tag|unsupported start tag/i.test(
+            error.description,
+          )
+        )
+      )
+        throw error;
       const result = await this.callApi<TelegramMessage>("sendMessage", {
         ...base,
         text: params.text,
@@ -1139,11 +1162,23 @@ class TelegramProvider implements ChatOpsProvider {
       description?: string;
     };
     if (!body.ok) {
-      throw new Error(
-        `Telegram ${method} failed: ${body.error_code ?? response.status} ${body.description ?? ""}`.trim(),
+      throw new TelegramApiError(
+        method,
+        body.error_code ?? response.status,
+        body.description ?? "",
       );
     }
     return body.result as T;
+  }
+}
+
+class TelegramApiError extends Error {
+  constructor(
+    method: string,
+    readonly code: number,
+    readonly description: string,
+  ) {
+    super(`Telegram ${method} failed: ${code} ${description}`.trim());
   }
 }
 

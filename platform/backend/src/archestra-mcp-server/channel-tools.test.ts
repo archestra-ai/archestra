@@ -338,6 +338,22 @@ describe("an agent's own Slack bot in its channels", () => {
       } as ArchestraContext["tokenAuth"],
     });
 
+    test("a delegated agent cannot use the parent agent's schedule as its own", async () => {
+      const delegated = {
+        ...context,
+        tokenAuth: undefined,
+        scheduleTriggerRunId: randomUUID(),
+        delegationChain: `${randomUUID()}:${agentId}`,
+      };
+      expect((await post(delegated)).isError).toBe(true);
+      expect(
+        (await executeArchestraTool(READ, { channel: "CALERTS" }, delegated))
+          .isError,
+      ).toBe(true);
+      expect(posts).toHaveLength(0);
+      expect(reads).toHaveLength(0);
+    });
+
     test("refuses a chat with the agent", async () => {
       const result = await post({ ...context, tokenAuth: undefined });
 
@@ -495,10 +511,16 @@ describe("an agent's own Slack bot in its channels", () => {
       expect(reads).toHaveLength(0);
     });
 
-    test("comes with a new bot, next to posting", async () => {
+    test("assigns only the built-in channel tools when names overlap", async () => {
       const tool = await ToolModel.findByName(READ);
       if (!tool) throw new Error("read_channel_messages row missing");
+      const other = await ToolModel.createToolIfNotExists({
+        name: READ,
+        parameters: {},
+      });
+      await grantAgentChannelTools(agentId);
       expect(await AgentToolModel.exists(agentId, tool.id)).toBe(true);
+      expect(await AgentToolModel.exists(agentId, other.id)).toBe(false);
     });
   });
 });
@@ -530,6 +552,13 @@ describe("an agent's own Jira bot on its projects' issues", () => {
           const ref = String(params.ref);
           if (ref === "SEC-12" || ref === "10012")
             return HttpResponse.json(issue("10012", "SEC-12", "10000"));
+          if (ref === "SEC-13") {
+            const muted = issue("10013", "SEC-13", "10000");
+            return HttpResponse.json({
+              ...muted,
+              fields: { ...muted.fields, labels: ["archestra-mute"] },
+            });
+          }
           if (ref === "OPS-3")
             return HttpResponse.json(issue("20003", "OPS-3", "20000"));
           return new HttpResponse(null, { status: 404 });
@@ -547,19 +576,13 @@ describe("an agent's own Jira bot on its projects' issues", () => {
             });
           },
         ),
-        http.get(`${JIRA_SITE}/rest/api/3/issue/10012/comment`, () =>
-          HttpResponse.json({
-            startAt: 0,
-            total: 2,
-            // Newest first, as the provider asks Jira for them.
-            comments: [
-              {
-                id: "30002",
-                body: "fixed",
-                author: person,
-                created: "2026-12-10T09:00:00.000+0000",
-                updated: "2026-12-10T09:00:00.000+0000",
-              },
+        http.get(
+          `${JIRA_SITE}/rest/api/3/issue/10012/comment`,
+          ({ request }) => {
+            const query = new URL(request.url).searchParams;
+            const startAt = Number(query.get("startAt"));
+            const limit = Number(query.get("maxResults"));
+            const comments = [
               {
                 id: "30001",
                 body: "Port 8443 is open.",
@@ -567,8 +590,21 @@ describe("an agent's own Jira bot on its projects' issues", () => {
                 created: "2026-12-09T09:00:00.000+0000",
                 updated: "2026-12-09T09:00:00.000+0000",
               },
-            ],
-          }),
+              {
+                id: "30002",
+                body: "fixed",
+                author: person,
+                created: "2026-12-10T09:00:00.000+0000",
+                updated: "2026-12-10T09:00:00.000+0000",
+              },
+            ];
+            if (query.get("orderBy") === "-created") comments.reverse();
+            return HttpResponse.json({
+              startAt,
+              total: comments.length,
+              comments: comments.slice(startAt, startAt + limit),
+            });
+          },
         ),
       );
 
@@ -584,6 +620,7 @@ describe("an agent's own Jira bot on its projects' issues", () => {
         userId: user.id,
         organizationId: org.id,
         scheduleTriggerRunId: "schedule-run-1",
+        delegationChain: agent.id,
       };
       const botId = randomUUID();
       const integrationId = randomUUID();
@@ -652,6 +689,38 @@ describe("an agent's own Jira bot on its projects' issues", () => {
     expect(comments).toHaveLength(0);
   });
 
+  test("refuses to read a muted issue in a bound project", async () => {
+    const result = await executeArchestraTool(
+      READ,
+      { channel: "Security", thread_id: "SEC-13" },
+      context,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatchObject([
+      { text: expect.stringContaining("muted") },
+    ]);
+  });
+
+  test("pages from the issue to each comment with a one-message limit", async () => {
+    let cursor: string | undefined;
+    for (const [messageId, nextCursor] of [
+      ["jira:issue:10012", "0"],
+      ["30001", "1"],
+      ["30002", null],
+    ] as const) {
+      const result = await executeArchestraTool(
+        READ,
+        { channel: "Security", thread_id: "SEC-12", limit: 1, cursor },
+        context,
+      );
+      expect(result.structuredContent).toMatchObject({
+        messages: [{ message_id: messageId }],
+        next_cursor: nextCursor,
+      });
+      cursor = nextCursor ?? undefined;
+    }
+  });
+
   test("reads an issue and its comments, oldest first, marking its own", async () => {
     const result = await executeArchestraTool(
       READ,
@@ -713,6 +782,7 @@ describe("the Telegram bot in an agent's assigned groups", () => {
         userId: user.id,
         organizationId: org.id,
         scheduleTriggerRunId: "schedule-run-1",
+        delegationChain: agent.id,
       };
       await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
       await ChatOpsConfigModel.saveTelegramConfig({
@@ -758,8 +828,30 @@ describe("the Telegram bot in an agent's assigned groups", () => {
     });
     expect(sent[0]).toMatchObject({
       chat_id: "-100123",
-      reply_parameters: { message_id: 12 },
+      reply_parameters: { message_id: 12, allow_sending_without_reply: false },
     });
+  });
+
+  test("does not retry a post when Telegram fails to confirm delivery", async () => {
+    server.use(
+      http.post(
+        "https://api.telegram.org/bottg-token/sendMessage",
+        async ({ request }) => {
+          sent.push((await request.json()) as Record<string, unknown>);
+          return HttpResponse.error();
+        },
+      ),
+    );
+    const result = await executeArchestraTool(
+      TOOL,
+      { channel: "Ops", text: "Report" },
+      context,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatchObject([
+      { text: expect.stringContaining("did not confirm delivery") },
+    ]);
+    expect(sent).toHaveLength(1);
   });
 
   test("never posts in a direct message, and lists only its groups", async () => {

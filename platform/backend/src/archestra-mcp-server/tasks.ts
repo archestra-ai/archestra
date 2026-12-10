@@ -347,12 +347,6 @@ export {
   resolveRouterRuntimePoolCandidateIds,
 };
 
-/**
- * Start a durable delegated run through the same lifecycle used by the MCP
- * run tools. Agent delegation uses this when the target has Background run
- * configured, so every delegation surface selects the same runtime.
- */
-
 /** One of the agent's channels, as an agent names it. */
 const AGENT_CHANNEL = z
   .string()
@@ -366,6 +360,11 @@ const AGENT_CHANNEL = z
 /** A thread in one of the agent's channels, in that platform's own terms. */
 const AGENT_THREAD = z.string().trim().min(1).max(256);
 
+/**
+ * Start a durable delegated run through the same lifecycle used by the MCP
+ * run tools. Agent delegation uses this when the target has Background run
+ * configured, so every delegation surface selects the same runtime.
+ */
 export async function startDelegatedTask(params: {
   agentId?: string;
   excludeAgentIds?: string[];
@@ -2553,6 +2552,7 @@ const registry = defineArchestraTools([
           !(await isAgentOwnRun({
             agentId: context.agent.id,
             scheduleTriggerRunId: context.scheduleTriggerRunId,
+            delegationChain: context.delegationChain,
             tokenAuth: context.tokenAuth,
           }))
         ) {
@@ -2640,6 +2640,7 @@ const registry = defineArchestraTools([
           !(await isAgentOwnRun({
             agentId: context.agent.id,
             scheduleTriggerRunId: context.scheduleTriggerRunId,
+            delegationChain: context.delegationChain,
             tokenAuth: context.tokenAuth,
           }))
         ) {

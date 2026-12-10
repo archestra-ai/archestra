@@ -1880,22 +1880,12 @@ class ToolModel {
   ): Promise<void> {
     const organization = await OrganizationModel.getFirst();
     archestraMcpBranding.syncFromOrganization(organization);
-    const tools = await db
-      .select({ id: schema.toolsTable.id })
-      .from(schema.toolsTable)
-      .where(
-        inArray(
-          schema.toolsTable.name,
-          shortNames.map((shortName) =>
-            archestraMcpBranding.getToolName(shortName),
-          ),
-        ),
-      );
-    if (tools.length === 0) return;
-    await AgentToolModel.createManyIfNotExists(
-      agentId,
-      tools.map((tool) => tool.id),
+    const toolIds = await ToolModel.findBuiltInToolIdsByNames(
+      shortNames.map((shortName) =>
+        archestraMcpBranding.getToolName(shortName),
+      ),
     );
+    await AgentToolModel.createManyIfNotExists(agentId, toolIds);
   }
 
   /**

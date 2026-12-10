@@ -32,9 +32,14 @@ import { errorMessage } from "./utils";
 export async function isAgentOwnRun(params: {
   agentId: string;
   scheduleTriggerRunId?: string;
+  delegationChain?: string;
   tokenAuth?: TokenAuthContext;
 }): Promise<boolean> {
-  if (params.scheduleTriggerRunId) return true;
+  if (params.scheduleTriggerRunId) {
+    // Delegation carries the schedule ID for attribution. The executor starts
+    // the chain with the agent the schedule actually invoked.
+    return params.delegationChain?.split(":", 1)[0] === params.agentId;
+  }
   const { tokenAuth } = params;
   if (isAgentRunGatewayToken(tokenAuth)) return true;
   if (!tokenAuth?.serviceAccountId || !tokenAuth.tokenId) return false;
@@ -101,7 +106,7 @@ export async function postAsAgent(params: {
       ...posted,
     };
   } catch (error) {
-    return failed(error, params.agentId, provider, "No message was posted.");
+    return failed(error, params.agentId, provider, "post");
   }
 }
 
@@ -139,7 +144,7 @@ export async function readAsAgent(params: {
       ...read,
     };
   } catch (error) {
-    return failed(error, params.agentId, provider, "Nothing was read.");
+    return failed(error, params.agentId, provider, "read");
   }
 }
 
@@ -230,16 +235,20 @@ function failed(
   error: unknown,
   agentId: string,
   provider: ChatOpsProvider,
-  outcome: string,
+  operation: "post" | "read",
 ): Refusal {
   if (error instanceof AgentChannelRefusal) {
-    return refuse(`${error.message} ${outcome}`);
+    return refuse(
+      `${error.message} ${operation === "post" ? "No message was posted." : "Nothing was read."}`,
+    );
   }
   logger.warn(
     { agentId, provider: provider.providerId, error: errorMessage(error) },
     "[ChatOps] Agent could not use its channel",
   );
   return refuse(
-    `${provider.displayName} could not be reached, or refused the request. ${outcome}`,
+    operation === "post"
+      ? `${provider.displayName} did not confirm delivery. Check the channel before retrying.`
+      : `${provider.displayName} could not be reached, or refused the request. Nothing was read.`,
   );
 }

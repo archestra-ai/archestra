@@ -37,8 +37,9 @@ use crate::{
         released_spawn_binding, spawn_ref_from_receipt,
     },
     errors::{
-        BindingFailure, Failure, Fault, failure, fork_refused, invalid_input, invariant,
-        is_policy_moved, lease_lost, panicked, policy_moved, receipt_failure, sql_failure, storage,
+        BindingFailure, Failure, Fault, failure, fork_refused, import_refused, invalid_input,
+        invariant, is_policy_moved, lease_lost, panicked, policy_moved, receipt_failure,
+        sql_failure, storage,
     },
     input::{
         ExecutionOutcome, HookEventKind, Input, OfferOwner, RulingInput, open_calls, required,
@@ -59,9 +60,10 @@ use crate::{
         with_approved_output, with_presentation_offers, with_refusal_outcomes,
     },
     session::{
-        SessionKey, check_session_identity, mark_busy_hold, operation_key, presentation_options,
-        processed_result_key, recorded_root, require_decision, result_presentation_options,
-        root_id, session_actor, session_binding, wire,
+        SessionKey, check_session_identity, import_source, mark_busy_hold, operation_key,
+        presentation_options, processed_result_key, recorded_root, require_decision,
+        result_presentation_options, root_id, session_actor, session_binding, started_trajectory,
+        wire,
     },
 };
 use appa_eventlog::{
@@ -524,25 +526,8 @@ impl State {
                 "an OpenAPPA session cannot both fork a session and be its child",
             ));
         }
-        let parent = SessionKey::new(&input.organization_id, fork_of);
-        let (lookup, caller_id) = (parent.clone(), input.caller_id.clone());
-        let (parent_root, parent_is_child) = pg
-            .with_client(move |client| {
-                Ok(client
-                    .query_opt(
-                        "SELECT root, parent_id IS NOT NULL FROM openappa_sessions WHERE organization_id = $1 AND actor = $2 AND caller_id IS NOT DISTINCT FROM $3",
-                        &[&lookup.organization_id, &lookup.actor, &caller_id],
-                    )?
-                    .map(|row| (row.get::<_, String>(0), row.get::<_, bool>(1))))
-            })
-            ?
+        let (parent_root, parent_trajectory) = started_trajectory(pg, input, fork_of)?
             .ok_or_else(|| invalid_input("the session this one forks has not started"))?;
-        // A top-level session's trajectory is its root, a child's is its actor.
-        let parent_trajectory = if parent_is_child {
-            parent.actor
-        } else {
-            parent_root.clone()
-        };
 
         let fork_root = root.to_owned();
         let already_opened = pg.with_client(move |client| {
@@ -559,8 +544,8 @@ impl State {
             // its immutable origin matches this request, but keep results closed.
             self.runtime
                 .open_root_fork(
-                    &TrajectoryId(parent_root),
-                    &TrajectoryId(parent_trajectory),
+                    &parent_root,
+                    &parent_trajectory,
                     &TrajectoryId(root.to_owned()),
                     settings.clone(),
                 )
@@ -580,8 +565,8 @@ impl State {
         })?;
         self.runtime
             .open_root_fork(
-                &TrajectoryId(parent_root),
-                &TrajectoryId(parent_trajectory),
+                &parent_root,
+                &parent_trajectory,
                 &TrajectoryId(root.to_owned()),
                 settings.clone(),
             )
@@ -899,6 +884,20 @@ impl State {
                 })
                 ?;
             check_session_identity(&stored, &root, &input)?;
+        }
+
+        // Before the event, so no context of these sessions is forwarded under a label
+        // that does not cover it. A label the trajectory already joined appends nothing.
+        if !input.imports.is_empty() {
+            let sources = input
+                .imports
+                .iter()
+                .map(|session_id| Ok(import_source(started_trajectory(pg, &input, session_id)?)))
+                .collect::<napi::Result<Vec<_>>>()?;
+            self.runtime
+                .import_context(&actor, &sources)
+                .await
+                .map_err(import_refused)?;
         }
 
         let receipts = lease::Receipts::new(self.store.clone());

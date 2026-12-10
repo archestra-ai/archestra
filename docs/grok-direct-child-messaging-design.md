@@ -1,7 +1,5 @@
 # Grok Direct Messaging
 
-Manual preview checks for Grok guardrails live in [`grok-guardrails-manual-verification.md`](./grok-guardrails-manual-verification.md).
-
 ## Native Contract
 
 The managed launcher enables `GROK_ACTIVE_AGENT_MESSAGES` only in its protected child process. Native `send_subagent_message` accepts an exact subagent UUID, text, and `steer`, `queue`, or `interject` delivery. An accepted receipt means delivery was accepted, not that the child has consumed the message or returned a result.
@@ -29,4 +27,4 @@ Outgoing native tool-call history is restored to plain text before model inferen
 
 ## Verification
 
-Automated coverage spans adapter framing/spoofing tests, real-ledger proxy and peer tests (parent/sibling routing, replay, altered proof, held bodies, sanitizers), and official CLI delivery checks. Live manual presentation checks remain in [`grok-guardrails-manual-verification.md`](./grok-guardrails-manual-verification.md).
+Automated coverage spans adapter framing/spoofing tests, real-ledger proxy and peer tests (parent/sibling routing, replay, altered proof, held bodies, sanitizers), and official CLI delivery checks.

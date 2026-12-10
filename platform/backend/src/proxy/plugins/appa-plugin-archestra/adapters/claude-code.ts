@@ -2135,24 +2135,26 @@ function synthesizeStringValue(
   return "x".repeat(minLength);
 }
 
-function matchesSubschema(
+type SchemaMatchResult = "match" | "mismatch" | "indeterminate";
+
+function evaluateSubschema(
   value: unknown,
   rawSubschema: unknown,
   rootSchema: Record<string, unknown>,
   depth: number,
   seenRefs: ReadonlySet<string>,
   budget: PlaceholderSynthesisBudget,
-): boolean {
+): SchemaMatchResult {
   if (typeof rawSubschema === "boolean") {
-    if (!consumeValidationStep(budget)) return false;
-    return rawSubschema;
+    if (!consumeValidationStep(budget)) return "indeterminate";
+    return rawSubschema ? "match" : "mismatch";
   }
   const record = asRecord(rawSubschema);
   if (!record) {
     consumeValidationStep(budget);
-    return false;
+    return "indeterminate";
   }
-  return matchesStructuredOutputSchema(
+  return evaluateStructuredOutputSchema(
     value,
     record,
     rootSchema,
@@ -2177,7 +2179,7 @@ const SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS = new Set([
   "readOnly",
   "writeOnly",
   "deprecated",
-  // Validation keywords enforced by matchesStructuredOutputSchema:
+  // Validation keywords enforced by evaluateStructuredOutputSchema:
   "$ref",
   "not",
   "const",
@@ -2227,124 +2229,219 @@ function matchesStructuredOutputSchema(
   seenRefs: ReadonlySet<string>,
   budget: PlaceholderSynthesisBudget,
 ): boolean {
-  if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return false;
-  if (!consumeValidationStep(budget)) return false;
+  return (
+    evaluateStructuredOutputSchema(
+      value,
+      schema,
+      rootSchema,
+      depth,
+      seenRefs,
+      budget,
+    ) === "match" && !budget.validationExhausted
+  );
+}
+
+function evaluateStructuredOutputSchema(
+  value: unknown,
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+  budget: PlaceholderSynthesisBudget,
+): SchemaMatchResult {
+  if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return "indeterminate";
+  if (!consumeValidationStep(budget)) return "indeterminate";
+  let hasIndeterminate = false;
   for (const key of Object.keys(schema)) {
     if (!SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS.has(key)) {
-      return false;
+      hasIndeterminate = true;
     }
   }
   if ("$ref" in schema && schema.$ref !== undefined) {
-    if (typeof schema.$ref !== "string") return false;
-    if (seenRefs.has(schema.$ref)) return false;
-    const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
-    if (!target) return false;
-    const nextRefs = new Set(seenRefs);
-    nextRefs.add(schema.$ref);
-    if (
-      !matchesStructuredOutputSchema(
-        value,
-        target,
-        rootSchema,
-        depth + 1,
-        nextRefs,
-        budget,
-      )
-    ) {
-      return false;
+    if (typeof schema.$ref !== "string" || seenRefs.has(schema.$ref)) {
+      hasIndeterminate = true;
+    } else {
+      const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
+      if (!target) {
+        hasIndeterminate = true;
+      } else {
+        const nextRefs = new Set(seenRefs);
+        nextRefs.add(schema.$ref);
+        const refOutcome = evaluateStructuredOutputSchema(
+          value,
+          target,
+          rootSchema,
+          depth + 1,
+          nextRefs,
+          budget,
+        );
+        if (refOutcome === "mismatch") return "mismatch";
+        if (refOutcome === "indeterminate") hasIndeterminate = true;
+      }
     }
   }
   if ("not" in schema) {
     if (typeof schema.not !== "boolean" && !asRecord(schema.not)) {
-      return false;
-    }
-    if (
-      matchesSubschema(
+      hasIndeterminate = true;
+    } else {
+      const negated = evaluateSubschema(
         value,
         schema.not,
         rootSchema,
         depth + 1,
         seenRefs,
         budget,
-      ) ||
-      budget.validationExhausted
-    ) {
-      return false;
+      );
+      if (budget.validationExhausted || negated === "indeterminate") {
+        hasIndeterminate = true;
+      } else if (negated === "match") {
+        return "mismatch";
+      }
     }
   }
-  if ("const" in schema && !jsonDeepEqual(value, schema.const, budget)) {
-    return false;
+  if ("const" in schema) {
+    const eq = jsonDeepEqual(value, schema.const, budget);
+    if (eq === false) return "mismatch";
+    if (eq === undefined) hasIndeterminate = true;
   }
   if ("enum" in schema && schema.enum !== undefined) {
-    if (!Array.isArray(schema.enum)) return false;
-    let matchedEnum = false;
-    for (const member of schema.enum) {
-      if (jsonDeepEqual(value, member, budget)) {
-        matchedEnum = true;
-        break;
+    if (
+      !Array.isArray(schema.enum) ||
+      schema.enum.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+    ) {
+      hasIndeterminate = true;
+    } else {
+      let matchedEnum = false;
+      let enumIndeterminate = false;
+      for (const member of schema.enum) {
+        const eq = jsonDeepEqual(value, member, budget);
+        if (eq === true) {
+          matchedEnum = true;
+          break;
+        }
+        if (eq === undefined || budget.validationExhausted) {
+          enumIndeterminate = true;
+          if (budget.validationExhausted) break;
+        }
       }
-      if (budget.validationExhausted) return false;
+      if (!matchedEnum) {
+        if (enumIndeterminate) {
+          hasIndeterminate = true;
+        } else {
+          return "mismatch";
+        }
+      }
     }
-    if (!matchedEnum) return false;
   }
   if ("allOf" in schema && schema.allOf !== undefined) {
-    if (!Array.isArray(schema.allOf)) return false;
-    if (schema.allOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
-      return false;
-    }
-    for (const branch of schema.allOf) {
-      if (
-        (typeof branch !== "boolean" && !asRecord(branch)) ||
-        !matchesSubschema(
+    if (
+      !Array.isArray(schema.allOf) ||
+      schema.allOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+    ) {
+      hasIndeterminate = true;
+    } else {
+      for (const branch of schema.allOf) {
+        if (typeof branch !== "boolean" && !asRecord(branch)) {
+          hasIndeterminate = true;
+          continue;
+        }
+        const branchOutcome = evaluateSubschema(
           value,
           branch,
           rootSchema,
           depth + 1,
           seenRefs,
           budget,
-        )
-      ) {
-        return false;
+        );
+        if (branchOutcome === "mismatch") return "mismatch";
+        if (branchOutcome === "indeterminate" || budget.validationExhausted) {
+          hasIndeterminate = true;
+          if (budget.validationExhausted) break;
+        }
       }
     }
   }
   if ("anyOf" in schema && schema.anyOf !== undefined) {
-    if (!Array.isArray(schema.anyOf)) return false;
-    if (schema.anyOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
-      return false;
-    }
-    let matched = false;
-    for (const branch of schema.anyOf) {
-      if (typeof branch !== "boolean" && !asRecord(branch)) {
-        return false;
+    if (
+      !Array.isArray(schema.anyOf) ||
+      schema.anyOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+    ) {
+      hasIndeterminate = true;
+    } else {
+      let anyMatched = false;
+      let anyIndeterminate = false;
+      for (const branch of schema.anyOf) {
+        if (typeof branch !== "boolean" && !asRecord(branch)) {
+          anyIndeterminate = true;
+          continue;
+        }
+        const branchOutcome = evaluateSubschema(
+          value,
+          branch,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        );
+        if (branchOutcome === "match") {
+          anyMatched = true;
+          break;
+        }
+        if (branchOutcome === "indeterminate" || budget.validationExhausted) {
+          anyIndeterminate = true;
+          if (budget.validationExhausted) break;
+        }
       }
-      if (
-        matchesSubschema(value, branch, rootSchema, depth + 1, seenRefs, budget)
-      ) {
-        matched = true;
-        break;
+      if (!anyMatched) {
+        if (anyIndeterminate) {
+          hasIndeterminate = true;
+        } else {
+          return "mismatch";
+        }
       }
-      if (budget.validationExhausted) return false;
     }
-    if (!matched) return false;
   }
   if ("oneOf" in schema && schema.oneOf !== undefined) {
-    if (!Array.isArray(schema.oneOf)) return false;
-    if (schema.oneOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
-      return false;
-    }
-    let matches = 0;
-    for (const branch of schema.oneOf) {
-      if (typeof branch !== "boolean" && !asRecord(branch)) return false;
-      if (
-        matchesSubschema(value, branch, rootSchema, depth + 1, seenRefs, budget)
-      ) {
-        matches += 1;
-        if (matches > 1) return false;
+    if (
+      !Array.isArray(schema.oneOf) ||
+      schema.oneOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+    ) {
+      hasIndeterminate = true;
+    } else {
+      let definiteMatches = 0;
+      let indeterminateBranches = 0;
+      for (const branch of schema.oneOf) {
+        if (typeof branch !== "boolean" && !asRecord(branch)) {
+          indeterminateBranches += 1;
+          continue;
+        }
+        const branchOutcome = evaluateSubschema(
+          value,
+          branch,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        );
+        if (branchOutcome === "match") {
+          definiteMatches += 1;
+          if (definiteMatches > 1) return "mismatch";
+        } else if (
+          branchOutcome === "indeterminate" ||
+          budget.validationExhausted
+        ) {
+          indeterminateBranches += 1;
+          if (budget.validationExhausted) break;
+        }
       }
-      if (budget.validationExhausted) return false;
+      if (definiteMatches > 1) return "mismatch";
+      if (definiteMatches === 0 && indeterminateBranches === 0) {
+        return "mismatch";
+      }
+      if (definiteMatches !== 1 || indeterminateBranches > 0) {
+        hasIndeterminate = true;
+      }
     }
-    if (matches !== 1) return false;
   }
   if (schema.type !== undefined) {
     const types = Array.isArray(schema.type)
@@ -2358,94 +2455,96 @@ function matchesStructuredOutputSchema(
           KNOWN_JSON_SCHEMA_TYPES.has(schema.type)
         ? [schema.type]
         : undefined;
-    if (
-      !types ||
-      types.length === 0 ||
-      !types.some((item) => matchesJsonType(value, item))
-    ) {
-      return false;
+    if (!types || types.length === 0) {
+      hasIndeterminate = true;
+    } else if (!types.some((item) => matchesJsonType(value, item))) {
+      return "mismatch";
     }
   }
   if (typeof value === "string") {
     const codePointLength = unicodeCodePointLength(value);
-    if (codePointLength === undefined) return false;
+    if (codePointLength === undefined) return "indeterminate";
     if (schema.minLength !== undefined) {
       if (
         typeof schema.minLength !== "number" ||
-        !Number.isFinite(schema.minLength) ||
-        codePointLength < schema.minLength
+        !Number.isFinite(schema.minLength)
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else if (codePointLength < schema.minLength) {
+        return "mismatch";
       }
     }
     if (schema.maxLength !== undefined) {
       if (
         typeof schema.maxLength !== "number" ||
-        !Number.isFinite(schema.maxLength) ||
-        codePointLength > schema.maxLength
+        !Number.isFinite(schema.maxLength)
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else if (codePointLength > schema.maxLength) {
+        return "mismatch";
       }
     }
   }
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) return false;
+    if (!Number.isFinite(value)) return "indeterminate";
     if (schema.minimum !== undefined) {
       if (
         typeof schema.minimum !== "number" ||
-        !Number.isFinite(schema.minimum) ||
-        value < schema.minimum
+        !Number.isFinite(schema.minimum)
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else if (value < schema.minimum) {
+        return "mismatch";
       }
     }
     if (schema.maximum !== undefined) {
       if (
         typeof schema.maximum !== "number" ||
-        !Number.isFinite(schema.maximum) ||
-        value > schema.maximum
+        !Number.isFinite(schema.maximum)
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else if (value > schema.maximum) {
+        return "mismatch";
       }
     }
     if (schema.exclusiveMinimum !== undefined) {
       if (typeof schema.exclusiveMinimum === "number") {
-        if (
-          !Number.isFinite(schema.exclusiveMinimum) ||
-          value <= schema.exclusiveMinimum
-        ) {
-          return false;
+        if (!Number.isFinite(schema.exclusiveMinimum)) {
+          hasIndeterminate = true;
+        } else if (value <= schema.exclusiveMinimum) {
+          return "mismatch";
         }
       } else if (schema.exclusiveMinimum === true) {
         if (
           typeof schema.minimum !== "number" ||
-          !Number.isFinite(schema.minimum) ||
-          value <= schema.minimum
+          !Number.isFinite(schema.minimum)
         ) {
-          return false;
+          hasIndeterminate = true;
+        } else if (value <= schema.minimum) {
+          return "mismatch";
         }
       } else if (schema.exclusiveMinimum !== false) {
-        return false;
+        hasIndeterminate = true;
       }
     }
     if (schema.exclusiveMaximum !== undefined) {
       if (typeof schema.exclusiveMaximum === "number") {
-        if (
-          !Number.isFinite(schema.exclusiveMaximum) ||
-          value >= schema.exclusiveMaximum
-        ) {
-          return false;
+        if (!Number.isFinite(schema.exclusiveMaximum)) {
+          hasIndeterminate = true;
+        } else if (value >= schema.exclusiveMaximum) {
+          return "mismatch";
         }
       } else if (schema.exclusiveMaximum === true) {
         if (
           typeof schema.maximum !== "number" ||
-          !Number.isFinite(schema.maximum) ||
-          value >= schema.maximum
+          !Number.isFinite(schema.maximum)
         ) {
-          return false;
+          hasIndeterminate = true;
+        } else if (value >= schema.maximum) {
+          return "mismatch";
         }
       } else if (schema.exclusiveMaximum !== false) {
-        return false;
+        hasIndeterminate = true;
       }
     }
     if (schema.multipleOf !== undefined) {
@@ -2454,12 +2553,15 @@ function matchesStructuredOutputSchema(
         !Number.isFinite(schema.multipleOf) ||
         schema.multipleOf <= 0
       ) {
-        return false;
-      }
-      const ratio = value / schema.multipleOf;
-      const rounded = Math.round(ratio);
-      if (!Number.isSafeInteger(rounded) || Math.abs(ratio - rounded) > 1e-9) {
-        return false;
+        hasIndeterminate = true;
+      } else {
+        const ratio = value / schema.multipleOf;
+        const rounded = Math.round(ratio);
+        if (!Number.isSafeInteger(rounded)) {
+          hasIndeterminate = true;
+        } else if (Math.abs(ratio - rounded) > 1e-9) {
+          return "mismatch";
+        }
       }
     }
   }
@@ -2467,39 +2569,42 @@ function matchesStructuredOutputSchema(
     if (schema.minItems !== undefined) {
       if (
         typeof schema.minItems !== "number" ||
-        !Number.isFinite(schema.minItems) ||
-        value.length < schema.minItems
+        !Number.isFinite(schema.minItems)
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else if (value.length < schema.minItems) {
+        return "mismatch";
       }
     }
     if (schema.maxItems !== undefined) {
       if (
         typeof schema.maxItems !== "number" ||
-        !Number.isFinite(schema.maxItems) ||
-        value.length > schema.maxItems
+        !Number.isFinite(schema.maxItems)
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else if (value.length > schema.maxItems) {
+        return "mismatch";
       }
     }
     if (
       schema.uniqueItems !== undefined &&
       typeof schema.uniqueItems !== "boolean"
     ) {
-      return false;
-    }
-    if (schema.uniqueItems === true) {
+      hasIndeterminate = true;
+    } else if (schema.uniqueItems === true) {
       if (value.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
-        return false;
-      }
-      for (let i = 0; i < value.length; i++) {
-        for (let j = i + 1; j < value.length; j++) {
-          if (
-            jsonDeepEqual(value[i], value[j], budget) ||
-            budget.validationExhausted
-          ) {
-            return false;
+        hasIndeterminate = true;
+      } else {
+        for (let i = 0; i < value.length; i++) {
+          for (let j = i + 1; j < value.length; j++) {
+            const eq = jsonDeepEqual(value[i], value[j], budget);
+            if (eq === true) return "mismatch";
+            if (eq === undefined || budget.validationExhausted) {
+              hasIndeterminate = true;
+              break;
+            }
           }
+          if (budget.validationExhausted) break;
         }
       }
     }
@@ -2523,159 +2628,205 @@ function matchesStructuredOutputSchema(
       if (
         minContains === undefined ||
         maxContains === undefined ||
-        minContains > maxContains
+        minContains > maxContains ||
+        (typeof schema.contains !== "boolean" && !asRecord(schema.contains))
       ) {
-        return false;
-      }
-      if (typeof schema.contains !== "boolean" && !asRecord(schema.contains)) {
-        return false;
-      }
-      let containsCount = 0;
-      for (const elem of value) {
-        if (
-          matchesSubschema(
+        hasIndeterminate = true;
+      } else {
+        let definiteContains = 0;
+        let indeterminateContains = 0;
+        for (const elem of value) {
+          const elemOutcome = evaluateSubschema(
             elem,
             schema.contains,
             rootSchema,
             depth + 1,
             seenRefs,
             budget,
-          )
-        ) {
-          containsCount += 1;
+          );
+          if (elemOutcome === "match") {
+            definiteContains += 1;
+            if (definiteContains > maxContains) return "mismatch";
+          } else if (
+            elemOutcome === "indeterminate" ||
+            budget.validationExhausted
+          ) {
+            indeterminateContains += 1;
+            if (budget.validationExhausted) break;
+          }
         }
-        if (budget.validationExhausted) return false;
-      }
-      if (containsCount < minContains || containsCount > maxContains) {
-        return false;
+        const possibleContains = definiteContains + indeterminateContains;
+        if (
+          !budget.validationExhausted &&
+          (possibleContains < minContains || definiteContains > maxContains)
+        ) {
+          return "mismatch";
+        }
+        if (
+          budget.validationExhausted ||
+          definiteContains < minContains ||
+          possibleContains > maxContains
+        ) {
+          hasIndeterminate = true;
+        }
       }
     } else if (
       schema.minContains !== undefined ||
       schema.maxContains !== undefined
     ) {
-      return false;
+      hasIndeterminate = true;
     }
     const draft7Tuple = Array.isArray(schema.items);
-    if (draft7Tuple && schema.prefixItems !== undefined) {
-      return false;
-    }
-    if (!draft7Tuple && schema.additionalItems !== undefined) {
-      return false;
-    }
     if (
-      schema.prefixItems !== undefined &&
-      !Array.isArray(schema.prefixItems)
+      (draft7Tuple && schema.prefixItems !== undefined) ||
+      (!draft7Tuple && schema.additionalItems !== undefined) ||
+      (schema.prefixItems !== undefined && !Array.isArray(schema.prefixItems))
     ) {
-      return false;
-    }
-    const tupleItems = Array.isArray(schema.prefixItems)
-      ? schema.prefixItems
-      : draft7Tuple
-        ? (schema.items as unknown[])
-        : [];
-    const tailSchema = draft7Tuple ? schema.additionalItems : schema.items;
-    for (const [index, elem] of value.entries()) {
-      if (index < tupleItems.length) {
-        const tupleItem = tupleItems[index];
-        if (
-          (typeof tupleItem !== "boolean" && !asRecord(tupleItem)) ||
-          !matchesSubschema(
+      hasIndeterminate = true;
+    } else {
+      const tupleItems = Array.isArray(schema.prefixItems)
+        ? schema.prefixItems
+        : draft7Tuple
+          ? (schema.items as unknown[])
+          : [];
+      const tailSchema = draft7Tuple ? schema.additionalItems : schema.items;
+      for (const [index, elem] of value.entries()) {
+        if (index < tupleItems.length) {
+          const tupleItem = tupleItems[index];
+          if (typeof tupleItem !== "boolean" && !asRecord(tupleItem)) {
+            hasIndeterminate = true;
+            continue;
+          }
+          const itemOutcome = evaluateSubschema(
             elem,
             tupleItem,
             rootSchema,
             depth + 1,
             seenRefs,
             budget,
-          )
-        ) {
-          return false;
-        }
-      } else if (tailSchema !== undefined) {
-        if (
-          (typeof tailSchema !== "boolean" && !asRecord(tailSchema)) ||
-          !matchesSubschema(
+          );
+          if (itemOutcome === "mismatch") return "mismatch";
+          if (itemOutcome === "indeterminate" || budget.validationExhausted) {
+            hasIndeterminate = true;
+            if (budget.validationExhausted) break;
+          }
+        } else if (tailSchema !== undefined) {
+          if (typeof tailSchema !== "boolean" && !asRecord(tailSchema)) {
+            hasIndeterminate = true;
+            continue;
+          }
+          const tailOutcome = evaluateSubschema(
             elem,
             tailSchema,
             rootSchema,
             depth + 1,
             seenRefs,
             budget,
-          )
-        ) {
-          return false;
+          );
+          if (tailOutcome === "mismatch") return "mismatch";
+          if (tailOutcome === "indeterminate" || budget.validationExhausted) {
+            hasIndeterminate = true;
+            if (budget.validationExhausted) break;
+          }
+        } else if (!consumeValidationStep(budget)) {
+          return "indeterminate";
         }
-      } else if (!consumeValidationStep(budget)) {
-        return false;
       }
     }
   }
   const record = asRecord(value);
   if (record) {
     const keys = Object.keys(record);
-    if (
-      typeof schema.minProperties === "number" &&
-      (!Number.isFinite(schema.minProperties) ||
-        keys.length < schema.minProperties)
-    ) {
-      return false;
-    }
-    if (
-      typeof schema.maxProperties === "number" &&
-      (!Number.isFinite(schema.maxProperties) ||
-        keys.length > schema.maxProperties)
-    ) {
-      return false;
-    }
-    if (Array.isArray(schema.required)) {
+    if (schema.minProperties !== undefined) {
       if (
+        typeof schema.minProperties !== "number" ||
+        !Number.isFinite(schema.minProperties)
+      ) {
+        hasIndeterminate = true;
+      } else if (keys.length < schema.minProperties) {
+        return "mismatch";
+      }
+    }
+    if (schema.maxProperties !== undefined) {
+      if (
+        typeof schema.maxProperties !== "number" ||
+        !Number.isFinite(schema.maxProperties)
+      ) {
+        hasIndeterminate = true;
+      } else if (keys.length > schema.maxProperties) {
+        return "mismatch";
+      }
+    }
+    if (schema.required !== undefined) {
+      if (
+        !Array.isArray(schema.required) ||
         schema.required.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
       ) {
-        return false;
+        hasIndeterminate = true;
+      } else {
+        for (const req of schema.required) {
+          if (typeof req !== "string") {
+            hasIndeterminate = true;
+          } else if (!Object.hasOwn(record, req)) {
+            return "mismatch";
+          }
+        }
       }
-      for (const req of schema.required) {
-        if (typeof req === "string" && !Object.hasOwn(record, req))
-          return false;
-      }
+    }
+    if (schema.properties !== undefined && !asRecord(schema.properties)) {
+      hasIndeterminate = true;
     }
     const properties = asRecord(schema.properties);
     for (const key of keys) {
       const propVal = record[key];
       if (properties && Object.hasOwn(properties, key)) {
         const propEntry = properties[key];
-        if (
-          (typeof propEntry !== "boolean" && !asRecord(propEntry)) ||
-          !matchesSubschema(
-            propVal,
-            propEntry,
-            rootSchema,
-            depth + 1,
-            seenRefs,
-            budget,
-          )
-        ) {
-          return false;
+        if (typeof propEntry !== "boolean" && !asRecord(propEntry)) {
+          hasIndeterminate = true;
+          continue;
+        }
+        const propOutcome = evaluateSubschema(
+          propVal,
+          propEntry,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        );
+        if (propOutcome === "mismatch") return "mismatch";
+        if (propOutcome === "indeterminate" || budget.validationExhausted) {
+          hasIndeterminate = true;
+          if (budget.validationExhausted) break;
         }
       } else if (schema.additionalProperties !== undefined) {
         if (
-          (typeof schema.additionalProperties !== "boolean" &&
-            !asRecord(schema.additionalProperties)) ||
-          !matchesSubschema(
-            propVal,
-            schema.additionalProperties,
-            rootSchema,
-            depth + 1,
-            seenRefs,
-            budget,
-          )
+          typeof schema.additionalProperties !== "boolean" &&
+          !asRecord(schema.additionalProperties)
         ) {
-          return false;
+          hasIndeterminate = true;
+          continue;
+        }
+        const addlOutcome = evaluateSubschema(
+          propVal,
+          schema.additionalProperties,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        );
+        if (addlOutcome === "mismatch") return "mismatch";
+        if (addlOutcome === "indeterminate" || budget.validationExhausted) {
+          hasIndeterminate = true;
+          if (budget.validationExhausted) break;
         }
       } else if (!consumeValidationStep(budget)) {
-        return false;
+        return "indeterminate";
       }
     }
   }
-  return !budget.validationExhausted;
+  return budget.validationExhausted || hasIndeterminate
+    ? "indeterminate"
+    : "match";
 }
 
 function matchesJsonType(value: unknown, expected: string): boolean {
@@ -2699,41 +2850,69 @@ function matchesJsonType(value: unknown, expected: string): boolean {
   }
 }
 
+function isPlainJsonValueKind(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "string" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    Array.isArray(value) ||
+    asRecord(value) !== undefined
+  );
+}
+
 function jsonDeepEqual(
   left: unknown,
   right: unknown,
   budget: PlaceholderSynthesisBudget,
   depth = 0,
-): boolean {
-  if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return false;
-  if (!consumeValidationStep(budget)) return false;
+): boolean | undefined {
+  if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return undefined;
+  if (!consumeValidationStep(budget)) return undefined;
+  if (!isPlainJsonValueKind(left) || !isPlainJsonValueKind(right)) {
+    return undefined;
+  }
   if (typeof left === "number" && typeof right === "number") {
-    return Number.isFinite(left) && Number.isFinite(right) && left === right;
+    return left === right;
   }
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
-    return (
-      left.length === right.length &&
-      left.every((item, index) =>
-        jsonDeepEqual(item, right[index], budget, depth + 1),
-      ) &&
-      !budget.validationExhausted
-    );
+    if (left.length !== right.length) return false;
+    let sawIndeterminate = false;
+    for (let i = 0; i < left.length; i += 1) {
+      const itemEq = jsonDeepEqual(left[i], right[i], budget, depth + 1);
+      if (itemEq === false) return false;
+      if (itemEq === undefined || budget.validationExhausted) {
+        sawIndeterminate = true;
+        if (budget.validationExhausted) break;
+      }
+    }
+    return sawIndeterminate ? undefined : true;
   }
   const leftRecord = asRecord(left);
   const rightRecord = asRecord(right);
   if (leftRecord && rightRecord) {
     const leftKeys = Object.keys(leftRecord);
     const rightKeys = Object.keys(rightRecord);
-    return (
-      leftKeys.length === rightKeys.length &&
-      leftKeys.every(
-        (key) =>
-          Object.hasOwn(rightRecord, key) &&
-          jsonDeepEqual(leftRecord[key], rightRecord[key], budget, depth + 1),
-      ) &&
-      !budget.validationExhausted
-    );
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (const key of leftKeys) {
+      if (!Object.hasOwn(rightRecord, key)) return false;
+    }
+    let sawIndeterminate = false;
+    for (const key of leftKeys) {
+      const propEq = jsonDeepEqual(
+        leftRecord[key],
+        rightRecord[key],
+        budget,
+        depth + 1,
+      );
+      if (propEq === false) return false;
+      if (propEq === undefined || budget.validationExhausted) {
+        sawIndeterminate = true;
+        if (budget.validationExhausted) break;
+      }
+    }
+    return sawIndeterminate ? undefined : true;
   }
   return false;
 }

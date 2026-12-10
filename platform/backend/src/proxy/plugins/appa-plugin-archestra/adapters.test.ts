@@ -3948,4 +3948,126 @@ describe("runtime nest with spawn-minted children", () => {
       }),
     ).toEqual({ low: 1, high: -1 });
   });
+
+  test("propagates indeterminate unsupported subschemas through oneOf, not, and maxContains without counting them as nonmatches", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: oneOf with const:"x" and pattern:"^x" fails closed instead of releasing {"code":"x"} (which matches both branches).
+    expect(
+      synthesize({
+        type: "object",
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["code"],
+            properties: {
+              code: { type: "string", const: "x" },
+            },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["code"],
+            properties: {
+              code: { type: "string", pattern: "^x" },
+            },
+          },
+        ],
+      }),
+    ).toBeUndefined();
+
+    // 2. oneOf with a supported branch and a draft-07 dependencies branch that could also accept the candidate fails closed.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["ok"],
+            properties: {
+              ok: { type: "boolean", const: true },
+            },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              ok: { type: "boolean" },
+              flag: { type: "boolean" },
+              detail: { type: "boolean" },
+            },
+            dependencies: {
+              flag: ["detail"],
+            },
+          },
+        ],
+      }),
+    ).toBeUndefined();
+
+    // 3. Negating (`not`) an unsupported pattern subschema inside `allOf` fails closed instead of treating indeterminate as nonmatch.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["code"],
+        properties: {
+          code: {
+            allOf: [{ type: "string", const: "x" }, { not: { pattern: "^x" } }],
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Upper-bounded `contains` (`maxContains: 1`) with an indeterminate `pattern` element fails closed.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            default: ["x", "xy"],
+            contains: { type: "string", pattern: "^x" },
+            minContains: 1,
+            maxContains: 1,
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 5. Definite type mismatch on an unsupported branch (`null` vs `type: "string"`) still allows nullable `oneOf` to synthesize `null`.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["ticket"],
+        properties: {
+          ticket: {
+            oneOf: [
+              { type: "string", pattern: "^TICKET-[0-9]+$" },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ ticket: null });
+  });
 });

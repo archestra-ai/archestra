@@ -64,7 +64,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `question` | `string` | Yes | The question shown above the options, as plain text. Put links and commands in your reply text. |
 | `header` | `string` | No | A very short label shown as the question's tab, e.g. 'Visibility'. |
-| `options` | `object[]` | Yes | The options the user can pick. Labels must be unique. |
+| `options` | `object[]` | No | The options the user can pick, each a label string or an object with a label and description. Labels must be unique. Required for an ordinary question. With remedy_offer_ids, the platform shows its own fixed choices and ignores these. |
 | `options[].label` | `string` | Yes | The option shown to the user. |
 | `options[].description` | `string` | No | Optional extra detail shown next to the option. |
 | `allowMultiple` | `boolean` | No | When true, the user may select more than one option. Defaults to false (exactly one). |

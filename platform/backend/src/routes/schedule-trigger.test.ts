@@ -286,6 +286,67 @@ describe("schedule trigger routes", () => {
     expect(response.json().error.message).toContain("agentId");
   });
 
+  test("POST create without a project and without a name is refused", async ({
+    makeInternalAgent,
+  }) => {
+    const agent = await makeInternalAgent({
+      organizationId,
+      authorId: adminUser.id,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/schedule-triggers",
+      payload: {
+        agentId: agent.id,
+        messageTemplate: "go",
+        cronExpression: "* * * * *",
+        timezone: "UTC",
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain("name");
+  });
+
+  test("POST create without a name names it after the agent, numbered from the first free slot", async ({
+    makeInternalAgent,
+  }) => {
+    const agent = await makeInternalAgent({
+      organizationId,
+      authorId: adminUser.id,
+      name: "Nightly Bot",
+    });
+    const project = await projectService.create({
+      organizationId,
+      userId: adminUser.id,
+      name: "unnamed-schedules",
+      description: null,
+    });
+    const create = async (name?: string) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/schedule-triggers",
+        payload: {
+          ...(name === undefined ? {} : { name }),
+          agentId: agent.id,
+          projectId: project.id,
+          messageTemplate: "go",
+          cronExpression: "* * * * *",
+          timezone: "UTC",
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().name as string;
+    };
+
+    expect(await create()).toBe("Scheduled Nightly Bot run");
+    await create("SCHEDULED NIGHTLY BOT RUN (3)");
+    expect(await create("   ")).toBe("Scheduled Nightly Bot run (2)");
+    expect((await Promise.all([create(), create()])).sort()).toEqual([
+      "Scheduled Nightly Bot run (4)",
+      "Scheduled Nightly Bot run (5)",
+    ]);
+  });
+
   test("POST create associates the trigger with its project", async ({
     makeInternalAgent,
   }) => {

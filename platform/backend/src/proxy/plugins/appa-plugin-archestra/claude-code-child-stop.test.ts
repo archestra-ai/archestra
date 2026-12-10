@@ -23,6 +23,7 @@ import type {
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, describe, expect, type TestFixtures, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { asRecord } from "@/utils/as-record";
 import { AppaClaudeCodeAdapter } from "./adapters/claude-code";
 import { scrubOpenappaIngress } from "./host/ingress";
@@ -41,9 +42,7 @@ afterEach(() => {
 
 // The native runtime keeps its ledger in a real PostgreSQL server; the test
 // database is PGlite, which it cannot reach.
-const ledgerTest = test.skipIf(
-  !process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL,
-);
+const ledgerTest = test.skipIf(!openappaLedgerUrl);
 
 const LABEL_EXAMPLES =
   '\nGood: "Reading runAgent.ts"\nGood: "Fixing null check in validate.ts"\nBad (past tense): "Analyzed the branch diff"';

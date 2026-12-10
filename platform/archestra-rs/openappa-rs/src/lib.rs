@@ -1686,6 +1686,9 @@ impl State {
             Some(&call.tool),
             missing_fact_retry(&decision),
         );
+        if cancelled {
+            session::require_cancellation_ack(&decision, call.spawn)?;
+        }
         if call.fan_out_spawn
             && (cancelled
                 || input.settle_fan_out
@@ -1696,24 +1699,6 @@ impl State {
                 .map_err(|err| {
                     invariant(format!("OpenAPPA could not settle fan-out call: {err}"))
                 })?;
-        }
-        if cancelled && !matches!(decision, HookDecision::Ack) {
-            // Only the runtime's own refusal text is named: any other answer carries output.
-            let answered = match &decision {
-                HookDecision::Block { reason, .. } => format!("a block: {reason}"),
-                HookDecision::Refuse { class, detail, .. } => {
-                    format!("a refusal ({class:?}): {detail}")
-                }
-                other => wire(other)?
-                    .get("decision")
-                    .and_then(Value::as_str)
-                    .unwrap_or("an unnamed decision")
-                    .to_owned(),
-            };
-            let withheld = if call.spawn { "spawn" } else { "call" };
-            return Err(invariant(format!(
-                "OpenAPPA could not settle a withheld tool call: the runtime answered the cancelled {withheld} with {answered}"
-            )));
         }
         let discard_fan_out_output =
             !cancelled && call.fan_out_spawn && input.settle_fan_out && is_no_return_spawn;

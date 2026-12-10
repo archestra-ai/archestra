@@ -221,7 +221,7 @@ describe("battery helper bridge", () => {
     ).toBe(404);
   });
 
-  test("a helper whose credential is unbound or unresolvable answers 502, never a denial", async ({
+  test("a helper whose credential is unbound or has no value answers 409, and one the store fails to resolve 502, never a denial", async ({
     makeInternalMcpCatalog,
   }) => {
     const unbound = await installGithub(
@@ -230,7 +230,7 @@ describe("battery helper bridge", () => {
     expect(
       (await consult({ installId: unbound.id, authorization: bridgeBearer() }))
         .statusCode,
-    ).toBe(502);
+    ).toBe(409);
     await RuntimeCredentialDefinitionModel.create({
       organizationId,
       createdBy: userId,
@@ -249,6 +249,14 @@ describe("battery helper bridge", () => {
       { APPA_PROVIDER_GITHUB_TOKEN: "github-token" },
     );
     // Defined but no organization value stored yet.
+    expect(
+      (await consult({ installId: bound.id, authorization: bridgeBearer() }))
+        .statusCode,
+    ).toBe(409);
+    // A secret store outage can pass, so the runtime retries it.
+    vi.spyOn(RuntimeCredentialDefinitionModel, "find").mockRejectedValue(
+      new Error("secret store unavailable"),
+    );
     expect(
       (await consult({ installId: bound.id, authorization: bridgeBearer() }))
         .statusCode,
@@ -497,7 +505,7 @@ describe("battery helper bridge", () => {
       `user/${outsider.id}`,
       "teams/eng",
     ])
-      expect(await members(unanswerable), unanswerable).toBe(502);
+      expect(await members(unanswerable), unanswerable).toBe(409);
     expect(run).not.toHaveBeenCalled();
   });
 

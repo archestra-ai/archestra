@@ -5481,6 +5481,12 @@ describe("K8sDeployment.applyK8sNetworkPolicy", () => {
           },
           podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
         },
+        {
+          namespaceSelector: {
+            matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+          },
+          podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
+        },
       ],
       ports: DNS_PORTS,
     },

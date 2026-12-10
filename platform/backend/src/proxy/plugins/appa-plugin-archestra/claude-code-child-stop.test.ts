@@ -1346,37 +1346,6 @@ context_control = true
       messages: [{ role: "user", content: "Step 2: summarize team notes." }],
       tools: [BASH_TOOL],
     });
-    const childOffer = async (callId: string) => {
-      const ledger = new Client({ connectionString: databaseUrl });
-      await ledger.connect();
-      try {
-        const { rows } = await ledger.query(
-          `SELECT decision FROM openappa_operations WHERE organization_id = $1 AND operation_id = $2`,
-          [organizationId, `call:${callId}`],
-        );
-        const offerId = (
-          rows[0]?.decision as { offers?: Array<{ offer_id: string }> }
-        )?.offers?.[0]?.offer_id;
-        if (!offerId) throw new Error(`missing offer for ${callId}`);
-        return offerId;
-      } finally {
-        await ledger.end();
-      }
-    };
-    const consentChild = async (agentId: string, offerId: string) => {
-      const consented = await executeRemedyByOffer({
-        presenter: "attended",
-        organizationId,
-        callerId,
-        sessionId: `${parentId}:${agentId}`,
-        parentId,
-        toolCallId: `consent-${agentId}`,
-        controlToolName: "archestra__execute_remedy_plan",
-        originalArguments: JSON.stringify({ offer_id: offerId }),
-        args: { offer_id: offerId },
-      });
-      expect(consented.result.isError).toBeFalsy();
-    };
     await Promise.all([
       (async () => {
         await plugin.onSessionInit(child1Read);
@@ -1385,15 +1354,6 @@ context_control = true
           ...child1Read,
           request: child1Read.requestBody,
         });
-        const firstRead = await plugin.onToolCalls(
-          toolCalls(child1Read, [
-            { id: "c1-read-1", name: "read_suspicious", arguments: {} },
-          ]),
-        );
-        expect(firstRead).toMatchObject({
-          blocked: [{ id: "c1-read-1", name: "read_suspicious" }],
-        });
-        await consentChild("a-wf-1", await childOffer("c1-read-1"));
         const readCall = await plugin.onToolCalls(
           toolCalls(child1Read, [
             { id: "c1-read", name: "read_suspicious", arguments: {} },
@@ -1410,15 +1370,6 @@ context_control = true
           ...child2Read,
           request: child2Read.requestBody,
         });
-        const firstRead = await plugin.onToolCalls(
-          toolCalls(child2Read, [
-            { id: "c2-read-1", name: "read_team", arguments: {} },
-          ]),
-        );
-        expect(firstRead).toMatchObject({
-          blocked: [{ id: "c2-read-1", name: "read_team" }],
-        });
-        await consentChild("a-wf-2", await childOffer("c2-read-1"));
         const readCall = await plugin.onToolCalls(
           toolCalls(child2Read, [
             { id: "c2-read", name: "read_team", arguments: {} },

@@ -8,7 +8,7 @@ import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import type { RuntimeIdentitySnapshot } from "@/models/proxy-request-context";
 import { clientSessionId, scopedSessionId } from "@/openappa/actor";
 import { resolveChildTrajectoryReferences } from "@/openappa/child-trajectory-reference";
-import { forkedSession } from "@/openappa/lineage";
+import { newestLast, sessionLineage } from "@/openappa/lineage";
 import {
   APPA_PARENT_HEADER,
   type AppaChatSource,
@@ -603,17 +603,21 @@ export async function admitOpenappaRequest(params: {
             receiptSessions,
           })
         : [];
-    const forkOf =
+    const lineage =
       traced.length > 0 && callerId && identity.sessionId
-        ? await forkedSession({
+        ? await sessionLineage({
             organizationId: agent.organizationId,
             sessionId: identity.sessionId,
             traced,
             scope: (session) => scopedSessionId(callerId, session),
           })
         : undefined;
-    if (forkOf && callerId) {
-      session = { ...session, fork_of: scopedSessionId(callerId, forkOf) };
+    if (lineage?.forkOf || lineage?.imports.length) {
+      session = {
+        ...session,
+        ...(lineage.forkOf && { fork_of: lineage.forkOf }),
+        ...(lineage.imports.length > 0 && { imports: lineage.imports }),
+      };
       trajectory.session = session;
     }
     if (
@@ -1005,7 +1009,8 @@ async function recordedReviewedSession(
 /**
  * The sessions a history traces back to. A stamp is only a lookup hint read
  * under this caller's scope, so one naming no session this caller started is
- * ignored. Receipts name sessions the caller already owns.
+ * ignored. Receipts name sessions the caller already owns. Receipts come last,
+ * each session at its newest occurrence.
  */
 async function tracedSessions(params: {
   organizationId: string;
@@ -1013,7 +1018,7 @@ async function tracedSessions(params: {
   stamped: readonly string[];
   receiptSessions: readonly string[];
 }): Promise<string[]> {
-  const stamped = [...new Set(params.stamped)];
+  const stamped = newestLast(params.stamped);
   const started = await OpenAppaSessionModel.startedSessionIds({
     organizationId: params.organizationId,
     sessionIds: stamped.map((session) =>
@@ -1028,5 +1033,5 @@ async function tracedSessions(params: {
       { ignored: stamped.length - known.length },
       "OpenAPPA ignored trajectory stamps that name no session this caller started",
     );
-  return [...new Set([...known, ...params.receiptSessions])];
+  return newestLast([...known, ...params.receiptSessions]);
 }

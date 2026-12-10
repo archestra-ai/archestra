@@ -1,5 +1,43 @@
 import { vi } from "vitest";
 
+export function mockToolBatch(
+  dispatch: (input: string, policy?: unknown, encryption?: unknown) => unknown,
+) {
+  return async (
+    raw: string,
+    policy?: unknown,
+    encryption?: unknown,
+  ): Promise<string> => {
+    const { session, calls } = JSON.parse(raw);
+    return JSON.stringify(
+      await Promise.all(
+        calls.map(async (call: Record<string, unknown>) => {
+          try {
+            return JSON.parse(
+              String(
+                await dispatch(
+                  JSON.stringify({ ...session, ...call }),
+                  policy,
+                  encryption,
+                ),
+              ),
+            );
+          } catch (error) {
+            return {
+              error: {
+                code: (error as { code?: string }).code ?? "unknown",
+                message: (error as Error).message,
+              },
+            };
+          }
+        }),
+      ),
+    );
+  };
+}
+const dispatchHook =
+  vi.fn<(input: string, policy?: unknown, encryption?: unknown) => unknown>();
+
 /**
  * Stand-in for `@archestra/openappa-rs` in the proxy-level OpenAPPA tests. The
  * real native + PostgreSQL engine is exercised by openappa-rs/smoke.test.cjs.
@@ -14,8 +52,8 @@ export const native = {
   collectOpenappaMetrics: vi.fn(() => ""),
   initializeOpenappa: vi.fn<(...args: unknown[]) => Promise<void>>(),
   /** Takes the hook event as JSON and answers with the decision as JSON. */
-  dispatchHook:
-    vi.fn<(input: string, policy?: unknown, encryption?: unknown) => unknown>(),
+  dispatchHook,
+  dispatchToolCalls: vi.fn(mockToolBatch(dispatchHook)),
   loadChildReturns: vi.fn(
     async (
       _organizationId: string,

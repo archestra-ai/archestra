@@ -658,7 +658,8 @@ export function stripSessionReceiptsFromRequest(params: {
     site.set(restored.text);
     codes.push(...restored.codes);
   }
-  return [...new Set(codes)];
+  // Each code at its last occurrence, so lineage can tell the newest receipt.
+  return [...new Set(codes.reverse())].reverse();
 }
 
 /** Resolves stripped receipt codes to caller-owned lineage evidence. */

@@ -5,6 +5,7 @@ module.exports.initializeOpenappa = wrapAsync(binding, "initializeOpenappa");
 module.exports.getOpenappaStatus = wrapAsync(binding, "getOpenappaStatus");
 module.exports.getOpenappaSessionLineVariant = wrapAsync(binding, "getOpenappaSessionLineVariant");
 module.exports.openappaRootKinds = wrapAsync(binding, "openappaRootKinds");
+module.exports.dispatchToolCalls = wrapAsync(binding, "dispatchToolCalls");
 module.exports.dispatchHook = wrapAsync(binding, "dispatchHook");
 module.exports.executeRemedyByOffer = wrapAsync(binding, "executeRemedyByOffer");
 module.exports.loadOfferReview = wrapAsync(binding, "loadOfferReview");

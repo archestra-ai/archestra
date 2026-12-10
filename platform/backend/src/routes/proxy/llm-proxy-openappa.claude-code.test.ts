@@ -1788,7 +1788,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     },
   );
 
-  test("refuses unrelated signed receipts before a provider sees the request", async () => {
+  test("forks the newest of unrelated signed receipts and imports the other", async () => {
     config.openappa = {
       ...config.openappa,
       offerSigningSecret: "test-context-secret-with-32-characters",
@@ -1810,6 +1810,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       });
     }
     h.providerRequests.length = 0;
+    h.events.length = 0;
+    const replaying = "68c625e3-1b2c-4d3e-8f90-a1b2c3d4e5f6";
     const response = await h.app.inject({
       method: "POST",
       url: h.url(),
@@ -1817,7 +1819,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       headers: {
         ...internalCallHeader(),
         ...h.externalClientHeaders(),
-        "x-claude-code-session-id": "68c625e3-1b2c-4d3e-8f90-a1b2c3d4e5f6",
+        "x-claude-code-session-id": replaying,
       },
       payload: h.payload(false, [
         {
@@ -1826,9 +1828,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
       ]),
     });
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.body).toContain("unrelated sessions");
-    expect(h.providerRequests).toHaveLength(0);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(h.providerRequests).toHaveLength(1);
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        event: "session_start",
+        session_id: `${callerId}|${replaying}`,
+        fork_of: `${callerId}|${second}`,
+        imports: [`${callerId}|${first}`],
+      }),
+    );
   });
 
   test("strips a valid receipt before forwarding and forks its started source", async () => {
@@ -2640,16 +2649,18 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     }
   });
 
-  test("a history mixing two unrelated sessions of the caller is refused before the provider", async () => {
+  test("a history mixing two unrelated sessions of the caller forks the newest and imports the other", async () => {
     config.openappa = {
       ...config.openappa,
       offerSigningSecret: "test-offer-signing-secret-32chars",
     };
-    const ids: string[] = [];
-    for (const session of [
+    const callerId = `user:${h.userId}`;
+    const sessions = [
       "0d3990dc-ace0-4952-8ac5-2d5281e7261b",
       "65337062-8b5e-4bd0-9d8e-6f1c2a3b4c5d",
-    ]) {
+    ];
+    const ids: string[] = [];
+    for (const session of sessions) {
       const response = await h.app.inject({
         method: "POST",
         url: h.url(),
@@ -2695,9 +2706,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ) as Record<string, unknown>,
     });
 
-    expect(merged.statusCode, merged.body).toBe(400);
-    expect(merged.body).toContain("unrelated sessions");
-    expect(h.providerRequests).toHaveLength(0);
+    expect(merged.statusCode, merged.body).toBe(200);
+    expect(h.providerRequests).toHaveLength(1);
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        event: "session_start",
+        session_id: `${callerId}|68c625e3-1b2c-4d3e-8f90-a1b2c3d4e5f6`,
+        fork_of: `${callerId}|${sessions[1]}`,
+        imports: [`${callerId}|${sessions[0]}`],
+      }),
+    );
   });
 
   test("governs Codex direct-mode inline namespaced tools, the old setup prompt included", async ({

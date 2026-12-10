@@ -795,6 +795,7 @@ mod tests {
             hostname: None,
             message: "Agents are unhappy.".into(),
             with_trajectory: false,
+            subject: None,
         };
         let unvouched = embedded::send(&runtime, request()).await.unwrap_err();
 

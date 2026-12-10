@@ -88,15 +88,21 @@ crate-type = ["cdylib"]
 # (#1067); then v0.49.0, a structural analysis of a policy change (#1068);
 # then a spawn's return declared as no return, ahead or by its host, and
 # shorter block feedback and remedy replies (#1070), and a warning for a
-# `delta` audience of `public` (#1076).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
+# `delta` audience of `public` (#1076), and parallel single spawns released
+# once their children present their bindings (#1086); then an embedded peer
+# message admitted by its id alone (#1089), context imports (#1090), deferred fan-out
+# returns (#1092), and the floor a parent should declare (#1093); then a yell's
+# subject session (#1091), and a missing fact that names its source, with a
+# `saturated` no-answer class (#1095); then a narrowing within a declared floor
+# accepted at the block (#1094).
+appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "6a3ab283105bdff34a703a87f26cc067b50b5d52", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "6a3ab283105bdff34a703a87f26cc067b50b5d52" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "2bce36fb373ac5e261f5d8f1b08430e5ba0c829e" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "6a3ab283105bdff34a703a87f26cc067b50b5d52" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "6a3ab283105bdff34a703a87f26cc067b50b5d52" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "6a3ab283105bdff34a703a87f26cc067b50b5d52", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "6a3ab283105bdff34a703a87f26cc067b50b5d52" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

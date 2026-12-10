@@ -376,7 +376,12 @@ type Outcome = ConsultView["consult"]["outcome"];
 
 function toneOf(outcome: Outcome): Tone {
   if (outcome === "answered") return "ok";
-  if (outcome === "timeout" || outcome === "dismissed") return "warn";
+  if (
+    outcome === "timeout" ||
+    outcome === "saturated" ||
+    outcome === "dismissed"
+  )
+    return "warn";
   return "fail";
 }
 
@@ -403,6 +408,7 @@ const WORD_TONE: Record<Tone, string> = {
 // Short words for the Service line; anything missing falls back to the label.
 const OUTCOME_WORD: Partial<Record<Outcome, string>> = {
   timeout: "Timed out",
+  saturated: "Too busy",
   dismissed: "Dismissed",
   unreachable: "Unreachable",
   non_success: "Errored",

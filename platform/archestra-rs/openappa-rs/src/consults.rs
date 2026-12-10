@@ -342,6 +342,7 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",
             NoAnswerClass::Timeout => "timeout",
+            NoAnswerClass::Saturated => "saturated",
             NoAnswerClass::Transport => "transport",
             NoAnswerClass::Malformed => "malformed",
             NoAnswerClass::Oversized => "oversized",

@@ -149,8 +149,10 @@ or a lock while it works: each claim, renewal, event write and completion
 checks a connection out for one short transaction. The pool replaces a
 connection the server has ended.
 
-The authenticated metrics endpoint also exposes
+The existing metrics endpoint also exposes
 `appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`.
+Authentication requires configuring `ARCHESTRA_METRICS_SECRET`; without it, the
+endpoint accepts unauthenticated requests.
 `checkout` measures the binding's explicit connection leases, including opening
 or checking a connection. `query` starts inside the connection worker and
 measures the binding's host SQL closure, including database execution and lock
@@ -175,6 +177,14 @@ Read these means alongside operation counts and histogram buckets or quantiles
 for the same window. A lease can execute several host queries, so comparing
 duration sums alone confuses operation volume with latency. A component with no
 observations has no measured duration, not a zero-duration operation.
+
+Like other cumulative histograms, `increase()` needs at least two scraped
+samples. A label combination appears only after its first real observation, so
+that observation is included in the cumulative `_sum` and `_count` but not in an
+increase starting from its first sample. Before a baseline exists, inspect those
+cumulative values with the process start time and request traces. A range query
+cannot reconstruct operations completed before the first scrape; no synthetic
+zero-duration observations are added to manufacture a baseline.
 
 Long checkout with short host queries points toward time spent admitting work;
 long host queries points toward database execution or lock waits. Neither proves

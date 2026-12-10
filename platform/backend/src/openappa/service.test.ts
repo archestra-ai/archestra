@@ -5935,6 +5935,51 @@ test.for(["mcp_result", "replace_output"])(
   },
 );
 
+test("processProxyResults forwards failure outcome and settle_fan_out for failed no_return AgentSwarm results", async () => {
+  const dispatched: Array<Record<string, unknown>> = [];
+  native.dispatchHook.mockImplementation(async (raw: string) => {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    dispatched.push(parsed);
+    if (parsed.event === "tool_result") {
+      return JSON.stringify({
+        decision: "ack",
+        approved_output:
+          "[appa] Subagent swarm failed (no_return declared; output discarded).",
+        output_source: "runtime",
+      });
+    }
+    return JSON.stringify({ decision: "ack" });
+  });
+
+  const processed = await processProxyResults({
+    session,
+    canonicalize: (name) => name,
+    settleFanOut: (result) => result.name === "AgentSwarm",
+    results: [
+      {
+        id: "swarm-err-1",
+        name: "AgentSwarm",
+        content: "untrusted child failure payload",
+        isError: true,
+      },
+    ],
+  });
+
+  expect(dispatched).toContainEqual(
+    expect.objectContaining({
+      event: "tool_result",
+      tool_call_id: "swarm-err-1",
+      outcome: "failure",
+      settle_fan_out: true,
+    }),
+  );
+  expect(processed.toolResultUpdates["swarm-err-1"]).toEqual({
+    content:
+      "[appa] Subagent swarm failed (no_return declared; output discarded).",
+    outputSource: "runtime",
+  });
+});
+
 /** The fields of the warnings that name a missing fact. */
 function missingFactLogs(warn: { mock: { calls: unknown[][] } }): unknown[] {
   return warn.mock.calls

@@ -1724,6 +1724,12 @@ impl State {
             {
                 "[appa] Tool output withheld: execution outcome is unknown.".into()
             }
+            HookDecision::Ack
+                if discard_fan_out_output
+                    && matches!(input.outcome, Some(ExecutionOutcome::Failure)) =>
+            {
+                "[appa] Subagent swarm failed (no_return declared; output discarded).".into()
+            }
             HookDecision::Ack if discard_fan_out_output => {
                 "[appa] Subagent swarm completed (no_return declared; output discarded).".into()
             }

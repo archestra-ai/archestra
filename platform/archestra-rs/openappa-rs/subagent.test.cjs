@@ -859,7 +859,33 @@ test('block-declared no_return overrides default deferred declarations for both 
   });
   assert.equal(swarmResult.decision, 'ack', JSON.stringify(swarmResult));
   assert.equal(swarmResult.output_source, 'runtime', JSON.stringify(swarmResult));
-  assert.match(swarmResult.approved_output, /no_return declared; output discarded/);
+  assert.match(swarmResult.approved_output, /Subagent swarm completed \(no_return declared; output discarded\)/);
+
+  // A failed `no_return` fan-out swarm (`outcome: 'failure'`) discards untrusted output while
+  // reporting failure instead of a false completion message.
+  const swarmFailAllowed = await swarm.hook(
+    swarm.parent,
+    swarm.spawnCall('swarm-fail', {
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: { no_return: true },
+      clears_ahead: true,
+    }),
+  );
+  assert.equal(swarmFailAllowed.decision, 'allow_call', JSON.stringify(swarmFailAllowed));
+  assert.equal(swarmFailAllowed.no_return, true, JSON.stringify(swarmFailAllowed));
+  const swarmFailResult = await swarm.hook(swarm.parent, {
+    event: 'tool_result',
+    tool_call_id: 'swarm-fail',
+    output: 'sensitive swarm failure output',
+    outcome: 'failure',
+    settle_fan_out: true,
+  });
+  assert.equal(swarmFailResult.decision, 'ack', JSON.stringify(swarmFailResult));
+  assert.equal(swarmFailResult.output_source, 'runtime', JSON.stringify(swarmFailResult));
+  assert.match(swarmFailResult.approved_output, /Subagent swarm failed \(no_return declared; output discarded\)/);
+  assert.doesNotMatch(swarmFailResult.approved_output, /completed/);
+  assert.doesNotMatch(swarmFailResult.approved_output, /sensitive swarm failure output/);
 });
 
 test('an unmarked child does not fall back to a single in-flight spawn when open fan-out lookup fails', { skip: !databaseUrl }, async () => {

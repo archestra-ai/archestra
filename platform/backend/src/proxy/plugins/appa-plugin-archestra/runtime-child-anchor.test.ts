@@ -499,7 +499,7 @@ describe("runtime workspace child anchor", () => {
         parent_id: `${CALLER}|${intermediateChildId}`,
         session_id: expect.stringMatching(
           new RegExp(
-            `^${CALLER.replace("|", "\\|")}\\|${intermediateChildId}:tool_swarm_nested-[0-9a-f]{12}$`,
+            `^user:user\\|${intermediateChildId}:tool_swarm_nested-[0-9a-f]{12}$`,
           ),
         ),
       });
@@ -507,7 +507,7 @@ describe("runtime workspace child anchor", () => {
         parent_id: `${CALLER}|${intermediateChildId}`,
         session_id: expect.stringMatching(
           new RegExp(
-            `^${CALLER.replace("|", "\\|")}\\|${intermediateChildId}:tool_swarm_nested-[0-9a-f]{12}$`,
+            `^user:user\\|${intermediateChildId}:tool_swarm_nested-[0-9a-f]{12}$`,
           ),
         ),
       });

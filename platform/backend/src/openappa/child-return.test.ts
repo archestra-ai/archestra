@@ -1295,6 +1295,18 @@ describe("OpenAPPA child-return markers", () => {
         value: deferredReply,
       }),
     ]);
+
+    // Linear-time scanning on pathological repeated unclosed `<system-reminder>` prefixes.
+    const pathological = `${"<system-reminder><task-notification></task-notification>".repeat(4000)}plain tail`;
+    const pathologicalBody = {
+      messages: [
+        { role: "user", content: [{ type: "text", text: pathological }] },
+      ],
+    };
+    const started = performance.now();
+    const scanned = collectAndStripChildReturns(pathologicalBody);
+    expect(scanned.completions).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 

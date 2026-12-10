@@ -601,14 +601,31 @@ function stripMarker(value: string, context: WalkContext): ParsedMarkerValue {
   };
 }
 
+const SYSTEM_REMINDER = {
+  open: "<system-reminder>",
+  close: "</system-reminder>",
+} as const;
+
 function hasSystemReminderTaskNotification(value: string): boolean {
-  return (
-    value.includes("<system-reminder>") &&
-    value.includes("<task-notification>") &&
-    /<system-reminder>[\s\S]*?<task-notification>[\s\S]*?<\/task-notification>[\s\S]*?<\/system-reminder>/u.test(
-      value,
-    )
-  );
+  let cursor = 0;
+  while (true) {
+    const start = value.indexOf(SYSTEM_REMINDER.open, cursor);
+    if (start === -1) return false;
+    const contentStart = start + SYSTEM_REMINDER.open.length;
+    const end = value.indexOf(SYSTEM_REMINDER.close, contentStart);
+    if (end === -1) return false;
+    const taskOpen = value.indexOf(TASK_NOTIFICATION.open, contentStart);
+    if (taskOpen !== -1 && taskOpen < end) {
+      const taskClose = value.indexOf(
+        TASK_NOTIFICATION.close,
+        taskOpen + TASK_NOTIFICATION.open.length,
+      );
+      if (taskClose !== -1 && taskClose < end) {
+        return true;
+      }
+    }
+    cursor = end + SYSTEM_REMINDER.close.length;
+  }
 }
 
 function replaceSystemReminderTaskNotifications(
@@ -616,21 +633,44 @@ function replaceSystemReminderTaskNotifications(
   context: WalkContext,
   collected: CollectedChildReturns,
 ): string {
-  return value.replace(
-    /<system-reminder>([\s\S]*?)<\/system-reminder>/gu,
-    (block, inside: string) => {
-      if (!inside.includes("<task-notification>")) return block;
-      const rewritten = replaceTaskNotifications(
-        inside,
-        context,
-        collected,
-        true,
+  let cursor = 0;
+  let changed = false;
+  const parts: string[] = [];
+  while (true) {
+    const start = value.indexOf(SYSTEM_REMINDER.open, cursor);
+    if (start === -1) break;
+    const contentStart = start + SYSTEM_REMINDER.open.length;
+    const end = value.indexOf(SYSTEM_REMINDER.close, contentStart);
+    if (end === -1) break;
+    const after = end + SYSTEM_REMINDER.close.length;
+    const inside = value.slice(contentStart, end);
+    if (!inside.includes(TASK_NOTIFICATION.open)) {
+      parts.push(value.slice(cursor, after));
+      cursor = after;
+      continue;
+    }
+    const rewritten = replaceTaskNotifications(
+      inside,
+      context,
+      collected,
+      true,
+    );
+    if (rewritten === inside) {
+      parts.push(value.slice(cursor, after));
+    } else {
+      changed = true;
+      parts.push(
+        value.slice(cursor, start),
+        SYSTEM_REMINDER.open,
+        rewritten,
+        SYSTEM_REMINDER.close,
       );
-      return rewritten === inside
-        ? block
-        : `<system-reminder>${rewritten}</system-reminder>`;
-    },
-  );
+    }
+    cursor = after;
+  }
+  if (!changed) return value;
+  parts.push(value.slice(cursor));
+  return parts.join("");
 }
 
 function replaceTaskNotifications(

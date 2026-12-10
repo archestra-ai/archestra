@@ -300,7 +300,13 @@ pub async fn read_remedy_outcome(
         let leased = state.lease().await?;
         let pg = &Sql(&leased.state.store);
         let operation_id = tracked_remedy_operation(&tool_call_id);
-        let Some(session_id) = remedy_session(pg, &organization_id, &session_id, &operation_id)?
+        let Some(session_id) = remedy_session(
+            pg,
+            &organization_id,
+            &session_id,
+            &tool_call_id,
+            &operation_id,
+        )?
         else {
             return Ok(RecordedRemedy {
                 state: "absent".to_owned(),
@@ -340,19 +346,21 @@ pub async fn read_remedy_outcome(
 }
 
 /// The session that holds the remedy's receipt: this one, or the nearest ancestor session
-/// it forked from (`forked_from`) or was spawned by (`parent_id`), where the receipt predates
-/// `forked_at`. Forks and children that copy pre-spawn parent history (such as Codex
-/// `fork_turns="all"`) replay their source's pre-branch remedy results, just as
+/// it forked from (`forked_from`) or was spawned by (`parent_id`), where the remedy completed
+/// before `forked_at`. Forks and children that copy pre-spawn parent history (such as Codex
+/// `fork_turns="all"`) replay their source's completed pre-branch remedy results, just as
 /// [`inherited_result`] answers ordinary calls.
 fn remedy_session(
     pg: &Sql<'_>,
     organization_id: &str,
     session_id: &str,
+    tool_call_id: &str,
     operation_id: &str,
 ) -> napi::Result<Option<String>> {
-    let (organization_id, mut current_session_id, operation_id) = (
+    let (organization_id, mut current_session_id, tool_call_id, operation_id) = (
         organization_id.to_owned(),
         session_id.to_owned(),
+        tool_call_id.to_owned(),
         operation_id.to_owned(),
     );
     pg.with_client(move |client| {
@@ -367,8 +375,9 @@ fn remedy_session(
         }
         for _ in 0..MAX_FORK_DEPTH {
             // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
-            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
-            // `openappa_operations.session_id` store the plain `session_id` string.
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`,
+            // `openappa_operations.session_id`, and `openappa_processed_results.session_id`
+            // store the plain `session_id` string.
             let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
                     "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
@@ -381,10 +390,32 @@ fn remedy_session(
             else {
                 return Ok(None);
             };
+            // Tracked remedies complete both `openappa_operations` (which has no `completed_at`
+            // column) and `openappa_processed_results` (which records `completed_at` in
+            // `finish_remedy`). Require both rows complete with `COALESCE(r.completed_at,
+            // r.created_at) < forked_at` so a remedy claimed before a fork/spawn that is still
+            // pending or finishes afterward cannot leak into the descendant's history.
             if client
                 .query_opt(
-                    "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3 AND created_at < $4",
-                    &[&organization_id, &ancestor_session_id, &operation_id, &forked_at],
+                    "SELECT 1 \
+                     FROM openappa_operations o \
+                     JOIN openappa_processed_results r \
+                       ON r.organization_id = o.organization_id \
+                      AND r.session_id = o.session_id \
+                      AND r.tool_call_id = $4 \
+                     WHERE o.organization_id = $1 \
+                       AND o.session_id = $2 \
+                       AND o.operation_id = $3 \
+                       AND o.status = 'complete' \
+                       AND r.status = 'complete' \
+                       AND COALESCE(r.completed_at, r.created_at) < $5",
+                    &[
+                        &organization_id,
+                        &ancestor_session_id,
+                        &operation_id,
+                        &tool_call_id,
+                        &forked_at,
+                    ],
                 )?
                 .is_some()
             {

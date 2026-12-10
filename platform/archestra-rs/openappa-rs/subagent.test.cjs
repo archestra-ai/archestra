@@ -1157,6 +1157,66 @@ test('a spawned child and grandchild inherit pre-spawn parent tool results and r
   const postRemedy = await run.remedy(run.parent, 'post-remedy', { no_return: true });
   assert.equal(postRemedy.result.isError, false, JSON.stringify(postRemedy));
 
+  // Simulate two remedies claimed by the parent before `s1`'s `forked_at` watermark:
+  // - `pending-at-spawn`: claimed before `forked_at` and still `pending`
+  // - `straddle-remedy`: claimed before `forked_at` (`created_at < forked_at`) and completed
+  //   after `forked_at` (`completed_at > forked_at`)
+  const straddleRemedy = await run.remedy(run.parent, 'straddle-remedy', { label: {} });
+  assert.equal(straddleRemedy.result.isError, false, JSON.stringify(straddleRemedy));
+
+  const pg = new Client({ connectionString: databaseUrl });
+  await pg.connect();
+  try {
+    const {
+      rows: [{ root: parentRoot }],
+    } = await pg.query(
+      'SELECT root FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
+      [run.organization, run.parent.session_id],
+    );
+    const {
+      rows: [{ forked_at: childForkedAt }],
+    } = await pg.query(
+      'SELECT forked_at FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
+      [run.organization, run.child.session_id],
+    );
+    assert.ok(childForkedAt, 'spawned child must record forked_at watermark');
+
+    await pg.query(
+      `INSERT INTO openappa_operations (organization_id, caller_id, session_id, operation_id, root, status, input, decision, created_at)
+       VALUES ($1, $2, $3, 'remedy:pending-at-spawn', $4, 'pending', '{}'::jsonb, NULL, $5::timestamptz - interval '2 seconds')`,
+      [run.organization, run.parent.caller_id, run.parent.session_id, parentRoot, childForkedAt],
+    );
+    await pg.query(
+      `INSERT INTO openappa_processed_results (organization_id, caller_id, session_id, tool_call_id, root, status, approved_output, decision, created_at, completed_at)
+       VALUES ($1, $2, $3, 'pending-at-spawn', $4, 'pending', NULL, NULL, $5::timestamptz - interval '2 seconds', NULL)`,
+      [run.organization, run.parent.caller_id, run.parent.session_id, parentRoot, childForkedAt],
+    );
+
+    await pg.query(
+      `UPDATE openappa_operations
+       SET created_at = $3::timestamptz - interval '2 seconds'
+       WHERE organization_id = $1 AND session_id = $2 AND operation_id = 'remedy:straddle-remedy'`,
+      [run.organization, run.parent.session_id, childForkedAt],
+    );
+    await pg.query(
+      `UPDATE openappa_processed_results
+       SET created_at = $3::timestamptz - interval '2 seconds',
+           completed_at = $3::timestamptz + interval '2 seconds'
+       WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = 'straddle-remedy'`,
+      [run.organization, run.parent.session_id, childForkedAt],
+    );
+  } finally {
+    await pg.end();
+  }
+  assert.equal(
+    (await native.readRemedyOutcome(run.organization, run.parent.session_id, 'pending-at-spawn')).state,
+    'pending',
+  );
+  assert.equal(
+    (await native.readRemedyOutcome(run.organization, run.parent.session_id, 'straddle-remedy')).state,
+    'complete',
+  );
+
   // 4. Child spawns a nested grandchild (`s2`) before child itself replays `pre-publish`,
   // so grandchild's lookup must walk two `parent_id` hops (`grandchild -> child -> parent`).
   const grandchild = {
@@ -1204,7 +1264,7 @@ test('a spawned child and grandchild inherit pre-spawn parent tool results and r
       `${descendantLabel}: must inherit parent's pre-spawn remedy outcome`,
     );
 
-    // Post-spawn parent results and remedies remain invisible past `child`'s `forked_at` watermark.
+    // Post-spawn, still-pending, and watermark-straddling parent results/remedies remain invisible.
     const withheldPost = await run.hook(descendant, {
       event: 'tool_result',
       tool_call_id: 'post-publish',
@@ -1214,15 +1274,17 @@ test('a spawned child and grandchild inherit pre-spawn parent tool results and r
     assert.equal(withheldPost.decision, 'block', `${descendantLabel}: ${JSON.stringify(withheldPost)}`);
     assert.match(withheldPost.approved_output, /no record of releasing a call/);
 
-    const postRemedyOutcome = await native.readRemedyOutcome(
-      run.organization,
-      descendant.session_id,
-      'post-remedy',
-    );
-    assert.equal(
-      postRemedyOutcome.state,
-      'absent',
-      `${descendantLabel}: post-spawn parent remedy must not leak past forked_at`,
-    );
+    for (const excludedRemedyId of ['post-remedy', 'pending-at-spawn', 'straddle-remedy']) {
+      const outcome = await native.readRemedyOutcome(
+        run.organization,
+        descendant.session_id,
+        excludedRemedyId,
+      );
+      assert.equal(
+        outcome.state,
+        'absent',
+        `${descendantLabel}: ${excludedRemedyId} must not leak past forked_at`,
+      );
+    }
   }
 });

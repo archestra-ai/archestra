@@ -74,7 +74,21 @@ type ArchestraAnnotationOutcome =
   | { kind: "answered"; answer: Record<string, unknown> }
   | { kind: "unconfigured"; reason: string }
   | { kind: "throttled" }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; cause: AnnotationFailureCause; reason: string };
+
+/**
+ * Why a model call failed, which decides whether the same consult can pass
+ * on a retry.
+ */
+export type AnnotationFailureCause =
+  /** The runtime stopped waiting before the model answered. */
+  | "aborted"
+  /** The model answered no JSON object; its next answer may be one. */
+  | "unparsable_answer"
+  /** The upstream refused the request itself, as it will until the deployment changes. */
+  | "upstream_rejected"
+  /** The upstream failed, or could not be reached. */
+  | "upstream_failed";
 
 /**
  * Answers the runtime's `builtin = "archestra"` annotator with the model
@@ -230,6 +244,7 @@ class OpenAppaArchestraAnnotator {
       if (answer === null)
         return {
           kind: "failed",
+          cause: "unparsable_answer",
           reason: "The model did not answer a JSON object.",
         };
       // The same request was answered without the format, so the format is
@@ -262,6 +277,7 @@ class OpenAppaArchestraAnnotator {
         );
         return {
           kind: "failed",
+          cause: "aborted",
           reason: "The runtime stopped waiting for the annotation.",
         };
       }
@@ -290,7 +306,12 @@ class OpenAppaArchestraAnnotator {
         },
         "OpenAPPA archestra annotator call failed",
       );
-      return { kind: "failed", reason };
+      // No status means the upstream was never reached.
+      const cause: AnnotationFailureCause =
+        status !== undefined && status < 500
+          ? "upstream_rejected"
+          : "upstream_failed";
+      return { kind: "failed", cause, reason };
     }
   }
 }

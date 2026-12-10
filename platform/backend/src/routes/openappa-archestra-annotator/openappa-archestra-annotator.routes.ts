@@ -1,7 +1,10 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { openappaArchestraAnnotator } from "@/openappa/archestra-annotator";
+import {
+  type AnnotationFailureCause,
+  openappaArchestraAnnotator,
+} from "@/openappa/archestra-annotator";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
   OPENAPPA_CONTEXT_HEADER,
@@ -85,9 +88,28 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         case "throttled":
           throw new ApiError(429, "The LLM call was rate-limited");
         case "failed":
-          throw new ApiError(502, outcome.reason);
+          throw new ApiError(failureStatus(outcome.cause), outcome.reason);
       }
     },
   );
 };
 export default routes;
+
+// === Internal ===
+
+/**
+ * The runtime retries a 5xx within the consult and tells the agent to retry
+ * later; any other 4xx than 429 it reports as the deployment's to fix, as it
+ * does `unconfigured`'s 409.
+ */
+function failureStatus(cause: AnnotationFailureCause): 409 | 502 | 504 {
+  switch (cause) {
+    case "aborted":
+      return 504;
+    case "unparsable_answer":
+    case "upstream_failed":
+      return 502;
+    case "upstream_rejected":
+      return 409;
+  }
+}

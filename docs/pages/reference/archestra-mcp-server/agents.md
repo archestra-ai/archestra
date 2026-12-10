@@ -275,7 +275,7 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
 Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
-Additional access requirement: The agent's own model must make the call: in a chat, a mention, a schedule or one of its Agent Runtime runs. A direct call through its MCP gateway from any other MCP client, such as one using a person's own token, is refused. The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot (as a comment on an issue), or a Telegram group assigned to the agent; direct messages are never accepted. MS Teams is not supported yet.
+Additional access requirement: Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, or a Telegram group assigned to it, never a direct message.
 
 #### Input
 
@@ -290,7 +290,7 @@ Additional access requirement: The agent's own model must make the call: in a ch
 
 Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 
-Additional access requirement: The agent's own model must make the call: in a chat, a mention, a schedule or one of its Agent Runtime runs. A direct call through its MCP gateway from any other MCP client, such as one using a person's own token, is refused. The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot. Telegram groups cannot be read, and direct messages are never accepted. MS Teams is not supported yet.
+Additional access requirement: Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, never a direct message.
 
 #### Input
 

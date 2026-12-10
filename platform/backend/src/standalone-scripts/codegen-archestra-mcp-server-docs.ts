@@ -92,9 +92,9 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
   read_channel_messages:
-    "The agent's own model must make the call: in a chat, a mention, a schedule or one of its Agent Runtime runs. A direct call through its MCP gateway from any other MCP client, such as one using a person's own token, is refused. The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot. Telegram groups cannot be read, and direct messages are never accepted. MS Teams is not supported yet.",
+    "Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, never a direct message.",
   post_channel_message:
-    "The agent's own model must make the call: in a chat, a mention, a schedule or one of its Agent Runtime runs. A direct call through its MCP gateway from any other MCP client, such as one using a person's own token, is refused. The tool must be assigned to the agent; creating the agent's own Slack or Jira bot assigns it, and it can be removed like any tool. The channel must be one of the agent's: a Slack channel its own Slack bot was added to, a project of its own Jira bot (as a comment on an issue), or a Telegram group assigned to the agent; direct messages are never accepted. MS Teams is not supported yet.",
+    "Refused when called directly through the agent's MCP gateway, except from one of its Agent Runtime runs. The channel must be a Slack channel or Jira project of the agent's own bot, or a Telegram group assigned to it, never a direct message.",
   get_resource_permissions:
     "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
   update_resource_permissions:

@@ -4372,4 +4372,211 @@ describe("runtime nest with spawn-minted children", () => {
       expect(synthesize(unsupported)).toBeUndefined();
     }
   });
+
+  test("honors draft-07 reference-object sibling semantics across oneOf and enforces dialect-specific JSON Schema rules", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [{ name: "StructuredOutput", input_schema: inputSchema }],
+        },
+      });
+      return raw ? (JSON.parse(raw) as unknown) : undefined;
+    };
+
+    // 1. Exact draft-07 reproduction: `$ref` ignores sibling `minimum: 1`, so `0` matches both
+    // `oneOf` branches and is invalid; placeholder synthesis must emit `{"payload": null}` instead.
+    const draft7OneOfSchema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      definitions: {
+        numeric: { type: "number" },
+      },
+      properties: {
+        payload: {
+          oneOf: [
+            { $ref: "#/definitions/numeric", minimum: 1 },
+            { type: ["number", "null"] },
+          ],
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const draft7Validator = z.fromJSONSchema(draft7OneOfSchema);
+    expect(draft7Validator.safeParse({ payload: 0 }).success).toBe(false);
+    expect(draft7Validator.safeParse({ payload: 2 }).success).toBe(false);
+    const draft7Synthesized = synthesize(draft7OneOfSchema);
+    expect(draft7Synthesized).toEqual({ payload: null });
+    expect(draft7Validator.parse(draft7Synthesized)).toEqual({ payload: null });
+
+    // 2. Under draft 2020-12, `$ref` applies alongside sibling `minimum: 1`, so `0` matches only
+    // the second `oneOf` branch and `{"payload": 0}` is valid.
+    const draft2020OneOfSchema = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      $defs: {
+        numeric: { type: "number" },
+      },
+      properties: {
+        payload: {
+          oneOf: [
+            { $ref: "#/$defs/numeric", minimum: 1 },
+            { type: ["number", "null"] },
+          ],
+        },
+      },
+    };
+    expect(synthesize(draft2020OneOfSchema)).toEqual({ payload: 0 });
+
+    // 3. Direct draft-07 `$ref` ignores contradictory sibling numeric bounds, while 2020-12 fails closed.
+    const draft7IgnoredBoundsSchema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      definitions: {
+        numeric: { type: "number" },
+      },
+      properties: {
+        payload: {
+          $ref: "#/definitions/numeric",
+          minimum: 10,
+          maximum: 5,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const draft7IgnoredBoundsSynthesized = synthesize(
+      draft7IgnoredBoundsSchema,
+    );
+    expect(draft7IgnoredBoundsSynthesized).toEqual({ payload: 0 });
+    expect(
+      z
+        .fromJSONSchema(draft7IgnoredBoundsSchema)
+        .parse(draft7IgnoredBoundsSynthesized),
+    ).toEqual({ payload: 0 });
+    expect(
+      synthesize({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        $defs: {
+          numeric: { type: "number" },
+        },
+        properties: {
+          payload: {
+            $ref: "#/$defs/numeric",
+            minimum: 10,
+            maximum: 5,
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Unrecognized `$schema` URIs and cross-dialect keywords (draft-04 `const`/`$id`/numeric
+    // `exclusiveMinimum`, draft-07 boolean `exclusiveMinimum`/`minContains`/`prefixItems`, and
+    // 2020-12 array `items`/`additionalItems`) fail closed rather than mis-evaluating branches.
+    for (const unsupportedDialectSchema of [
+      {
+        $schema: "https://example.invalid/custom-meta-schema",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: { payload: { type: "string" } },
+      },
+      {
+        $schema: "http://json-schema.org/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: { payload: { type: "string" } },
+      },
+      {
+        $schema: "http://json-schema.org/draft-04/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: {
+            oneOf: [
+              { type: "string", const: "a" },
+              { type: "string", const: "b" },
+            ],
+          },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-04/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: { type: "integer", exclusiveMinimum: 0 },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-04/schema#",
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: { payload: { type: "string" } },
+      },
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: { type: "integer", minimum: 0, exclusiveMinimum: true },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            contains: { type: "number" },
+            minContains: 0,
+          },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            prefixItems: [{ type: "number" }],
+          },
+        },
+      },
+      {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            items: [{ type: "number" }],
+            additionalItems: false,
+          },
+        },
+      },
+    ]) {
+      expect(synthesize(unsupportedDialectSchema)).toBeUndefined();
+    }
+  });
 });

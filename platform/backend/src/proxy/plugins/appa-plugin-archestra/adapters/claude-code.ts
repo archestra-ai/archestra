@@ -1266,11 +1266,63 @@ function declaredStructuredOutputSchema(
   return undefined;
 }
 
+type JsonSchemaDialect =
+  | "draft-04"
+  | "draft-06"
+  | "draft-07"
+  | "2019-09"
+  | "2020-12";
+
 type SeenSchemaRefs = ReadonlyMap<Record<string, unknown>, ReadonlySet<string>>;
 
-type SchemaResourceResolution =
-  | { kind: "ok"; resourceRoot: Record<string, unknown> }
-  | { kind: "indeterminate" };
+type SchemaResourceScope = {
+  readonly rootSchema: Record<string, unknown>;
+  readonly dialect: JsonSchemaDialect;
+};
+
+type SchemaScopeResolution =
+  | {
+      readonly kind: "ok";
+      readonly scope: SchemaResourceScope;
+      readonly ignoresRefSiblingsHere: boolean;
+    }
+  | { readonly kind: "indeterminate" };
+
+function parseJsonSchemaDialect(raw: unknown): JsonSchemaDialect | undefined {
+  if (
+    typeof raw !== "string" ||
+    raw.length === 0 ||
+    raw.length > MAX_STRUCTURED_PLACEHOLDER_REF_LENGTH ||
+    /\s/u.test(raw)
+  ) {
+    return undefined;
+  }
+  const withoutFragment = raw.endsWith("#") ? raw.slice(0, -1) : raw;
+  if (withoutFragment.includes("#")) return undefined;
+  const normalized = withoutFragment.startsWith("http://")
+    ? `https://${withoutFragment.slice("http://".length)}`
+    : withoutFragment;
+  switch (normalized) {
+    case "https://json-schema.org/draft/2020-12/schema":
+      return "2020-12";
+    case "https://json-schema.org/draft/2019-09/schema":
+      return "2019-09";
+    case "https://json-schema.org/draft-07/schema":
+      return "draft-07";
+    case "https://json-schema.org/draft-06/schema":
+      return "draft-06";
+    case "https://json-schema.org/draft-04/schema":
+      return "draft-04";
+    default:
+      return undefined;
+  }
+}
+
+function dialectIgnoresRefSiblings(dialect: JsonSchemaDialect): boolean {
+  return (
+    dialect === "draft-04" || dialect === "draft-06" || dialect === "draft-07"
+  );
+}
 
 function hasSeenSchemaRef(
   seenRefs: SeenSchemaRefs,
@@ -1292,12 +1344,62 @@ function addSeenSchemaRef(
   return next;
 }
 
-function resolveSchemaResourceRoot(
-  schema: Record<string, unknown>,
-  currentResourceRoot: Record<string, unknown>,
-): SchemaResourceResolution {
-  if (!("$id" in schema) || schema.$id === undefined) {
-    return { kind: "ok", resourceRoot: currentResourceRoot };
+function resolveSchemaScope(params: {
+  schema: Record<string, unknown>;
+  enclosingScope: SchemaResourceScope;
+  isDocumentRoot: boolean;
+}): SchemaScopeResolution {
+  const { schema, enclosingScope, isDocumentRoot } = params;
+  const hasRef = "$ref" in schema && schema.$ref !== undefined;
+  const hasDollarId = "$id" in schema && schema.$id !== undefined;
+  const hasLegacyId = "id" in schema && schema.id !== undefined;
+  const hasDollarSchema = "$schema" in schema && schema.$schema !== undefined;
+
+  if (
+    !isDocumentRoot &&
+    dialectIgnoresRefSiblings(enclosingScope.dialect) &&
+    hasRef
+  ) {
+    if (hasDollarId || hasLegacyId || hasDollarSchema) {
+      return { kind: "indeterminate" };
+    }
+    return {
+      kind: "ok",
+      scope: enclosingScope,
+      ignoresRefSiblingsHere: true,
+    };
+  }
+
+  let dialect = enclosingScope.dialect;
+  if (hasDollarSchema) {
+    const parsed = parseJsonSchemaDialect(schema.$schema);
+    if (!parsed) return { kind: "indeterminate" };
+    if (!isDocumentRoot && !hasDollarId && parsed !== enclosingScope.dialect) {
+      return { kind: "indeterminate" };
+    }
+    dialect = parsed;
+  }
+
+  if (dialectIgnoresRefSiblings(dialect) && hasRef) {
+    if (hasDollarId || hasLegacyId) {
+      return { kind: "indeterminate" };
+    }
+    return {
+      kind: "ok",
+      scope: { rootSchema: enclosingScope.rootSchema, dialect },
+      ignoresRefSiblingsHere: true,
+    };
+  }
+
+  if (!hasDollarId) {
+    return {
+      kind: "ok",
+      scope: { rootSchema: enclosingScope.rootSchema, dialect },
+      ignoresRefSiblingsHere: false,
+    };
+  }
+  if (dialect === "draft-04" || hasRef) {
+    return { kind: "indeterminate" };
   }
   if (
     typeof schema.$id !== "string" ||
@@ -1308,10 +1410,11 @@ function resolveSchemaResourceRoot(
   ) {
     return { kind: "indeterminate" };
   }
-  if ("$ref" in schema && schema.$ref !== undefined) {
-    return { kind: "indeterminate" };
-  }
-  return { kind: "ok", resourceRoot: schema };
+  return {
+    kind: "ok",
+    scope: { rootSchema: schema, dialect },
+    ignoresRefSiblingsHere: false,
+  };
 }
 
 function synthesizeDeferredStructuredOutput(
@@ -1319,12 +1422,17 @@ function synthesizeDeferredStructuredOutput(
 ): Record<string, unknown> | undefined {
   const budget = createPlaceholderSynthesisBudget();
   const emptyRefs: SeenSchemaRefs = new Map();
+  const initialScope: SchemaResourceScope = {
+    rootSchema,
+    dialect: "2020-12",
+  };
   const value = synthesizeSchemaValue(
     rootSchema,
-    rootSchema,
+    initialScope,
     0,
     emptyRefs,
     budget,
+    true,
   );
   if (budget.validationExhausted) return undefined;
   const record = asRecord(value);
@@ -1332,10 +1440,11 @@ function synthesizeDeferredStructuredOutput(
   return matchesStructuredOutputSchema(
     record,
     rootSchema,
-    rootSchema,
+    initialScope,
     0,
     emptyRefs,
     budget,
+    true,
   ) && !budget.validationExhausted
     ? record
     : undefined;
@@ -1363,8 +1472,8 @@ function resolveLocalSchemaRef(
       const intermediate = asRecord(current);
       if (
         intermediate &&
-        "$id" in intermediate &&
-        intermediate.$id !== undefined
+        (("$id" in intermediate && intermediate.$id !== undefined) ||
+          typeof intermediate.id === "string")
       ) {
         return undefined;
       }
@@ -1373,27 +1482,140 @@ function resolveLocalSchemaRef(
   return asRecord(current);
 }
 
+function expandCombinatorBranchVariants(params: {
+  outerSchema: Record<string, unknown>;
+  branchRecord: Record<string, unknown>;
+  scope: SchemaResourceScope;
+  seenRefs: SeenSchemaRefs;
+}): Array<{
+  readonly variant: Record<string, unknown>;
+  readonly variantSeenRefs: SeenSchemaRefs;
+}> {
+  const { outerSchema, branchRecord, scope, seenRefs } = params;
+  let effectiveBranch = branchRecord;
+  let effectiveSeenRefs = seenRefs;
+  if (
+    dialectIgnoresRefSiblings(scope.dialect) &&
+    "$ref" in branchRecord &&
+    branchRecord.$ref !== undefined
+  ) {
+    if (
+      typeof branchRecord.$ref === "string" &&
+      !("$id" in branchRecord && branchRecord.$id !== undefined) &&
+      !("id" in branchRecord && branchRecord.id !== undefined) &&
+      !("$schema" in branchRecord && branchRecord.$schema !== undefined) &&
+      !hasSeenSchemaRef(seenRefs, scope.rootSchema, branchRecord.$ref)
+    ) {
+      const resolved = resolveLocalSchemaRef(
+        branchRecord.$ref,
+        scope.rootSchema,
+      );
+      if (
+        resolved &&
+        !("$id" in resolved && resolved.$id !== undefined) &&
+        !("id" in resolved && resolved.id !== undefined)
+      ) {
+        effectiveBranch = resolved;
+        effectiveSeenRefs = addSeenSchemaRef(
+          seenRefs,
+          scope.rootSchema,
+          branchRecord.$ref,
+        );
+      }
+    }
+  }
+  const mergedBranch = mergeOuterConstraintsIntoBranch(
+    outerSchema,
+    effectiveBranch,
+    scope.dialect,
+  );
+  const baseVariants: Array<{
+    readonly variant: Record<string, unknown>;
+    readonly variantSeenRefs: SeenSchemaRefs;
+  }> = mergedBranch
+    ? [
+        { variant: mergedBranch, variantSeenRefs: effectiveSeenRefs },
+        { variant: branchRecord, variantSeenRefs: seenRefs },
+      ]
+    : [{ variant: branchRecord, variantSeenRefs: seenRefs }];
+
+  const expanded: Array<{
+    readonly variant: Record<string, unknown>;
+    readonly variantSeenRefs: SeenSchemaRefs;
+  }> = [];
+  for (const entry of baseVariants) {
+    expanded.push(entry);
+    const { variant, variantSeenRefs } = entry;
+    if (
+      !(
+        "$ref" in variant &&
+        variant.$ref !== undefined &&
+        dialectIgnoresRefSiblings(scope.dialect)
+      ) &&
+      Array.isArray(variant.type) &&
+      variant.type.length > 1 &&
+      variant.type.length <= MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+    ) {
+      const validTypes = variant.type.filter(
+        (item): item is string =>
+          typeof item === "string" && KNOWN_JSON_SCHEMA_TYPES.has(item),
+      );
+      if (validTypes.length === variant.type.length) {
+        const orderedTypes = [
+          ...validTypes.filter((item) => item !== "null"),
+          ...validTypes.filter((item) => item === "null"),
+        ];
+        for (const singleType of orderedTypes) {
+          expanded.push({
+            variant: { ...variant, type: singleType },
+            variantSeenRefs,
+          });
+        }
+      }
+    }
+  }
+  return expanded;
+}
+
 function synthesizeSchemaValue(
   schema: Record<string, unknown>,
-  enclosingRootSchema: Record<string, unknown>,
+  enclosingScope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
+  isDocumentRoot = false,
 ): unknown {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH) return undefined;
   if (budget.validationExhausted || budget.remainingNodes <= 0) {
     return undefined;
   }
   budget.remainingNodes -= 1;
-  const resource = resolveSchemaResourceRoot(schema, enclosingRootSchema);
-  if (resource.kind === "indeterminate") return undefined;
-  const rootSchema = resource.resourceRoot;
-  if (typeof schema.$ref === "string") {
-    if (hasSeenSchemaRef(seenRefs, rootSchema, schema.$ref)) return undefined;
-    const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
+  const resolution = resolveSchemaScope({
+    schema,
+    enclosingScope,
+    isDocumentRoot,
+  });
+  if (resolution.kind === "indeterminate") return undefined;
+  const { scope } = resolution;
+  if ("$ref" in schema && schema.$ref !== undefined) {
+    if (typeof schema.$ref !== "string") return undefined;
+    if (hasSeenSchemaRef(seenRefs, scope.rootSchema, schema.$ref)) {
+      return undefined;
+    }
+    const target = resolveLocalSchemaRef(schema.$ref, scope.rootSchema);
     if (!target) return undefined;
-    const nextRefs = addSeenSchemaRef(seenRefs, rootSchema, schema.$ref);
-    const { $ref: _ignoredRef, ...siblings } = schema;
+    const nextRefs = addSeenSchemaRef(seenRefs, scope.rootSchema, schema.$ref);
+    if (resolution.ignoresRefSiblingsHere) {
+      return synthesizeSchemaValue(target, scope, depth + 1, nextRefs, budget);
+    }
+    const {
+      $ref: _ignoredRef,
+      $schema: _ignoredSchema,
+      $id: _ignoredId,
+      $defs: _ignoredDefs,
+      definitions: _ignoredDefinitions,
+      ...siblings
+    } = schema;
     const hasSiblings = Object.keys(siblings).length > 0;
     if (hasSiblings && "$id" in target && target.$id !== undefined) {
       return undefined;
@@ -1401,7 +1623,7 @@ function synthesizeSchemaValue(
     const effectiveTarget = hasSiblings ? { ...target, ...siblings } : target;
     const candidate = synthesizeSchemaValue(
       effectiveTarget,
-      rootSchema,
+      scope,
       depth + 1,
       nextRefs,
       budget,
@@ -1412,7 +1634,7 @@ function synthesizeSchemaValue(
       !matchesStructuredOutputSchema(
         candidate,
         schema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -1424,11 +1646,12 @@ function synthesizeSchemaValue(
   }
   if ("not" in schema) return undefined;
   if ("const" in schema) {
+    if (scope.dialect === "draft-04") return undefined;
     if (
       !matchesStructuredOutputSchema(
         schema.const,
         schema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -1449,7 +1672,7 @@ function synthesizeSchemaValue(
         matchesStructuredOutputSchema(
           member,
           schema,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -1466,7 +1689,7 @@ function synthesizeSchemaValue(
       matchesStructuredOutputSchema(
         schema.default,
         schema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -1481,15 +1704,26 @@ function synthesizeSchemaValue(
     if (schema.allOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
       return undefined;
     }
-    const merged = mergeAllOfObjectSchemas(schema, rootSchema, seenRefs);
+    const merged = mergeAllOfObjectSchemas(schema, scope, seenRefs);
     if (!merged) return undefined;
-    return synthesizeSchemaValue(
+    const candidate = synthesizeSchemaValue(
       merged,
-      rootSchema,
+      scope,
       depth + 1,
       seenRefs,
       budget,
     );
+    if (budget.validationExhausted || candidate === undefined) return undefined;
+    return matchesStructuredOutputSchema(
+      candidate,
+      schema,
+      scope,
+      depth + 1,
+      seenRefs,
+      budget,
+    ) && !budget.validationExhausted
+      ? candidate
+      : undefined;
   }
   for (const combinator of [schema.oneOf, schema.anyOf]) {
     if (!Array.isArray(combinator) || combinator.length === 0) continue;
@@ -1502,22 +1736,21 @@ function synthesizeSchemaValue(
       }
       const branchRecord = asRecord(branch);
       if (!branchRecord) continue;
-      const mergedBranch = mergeOuterConstraintsIntoBranch(
-        schema,
+      const variants = expandCombinatorBranchVariants({
+        outerSchema: schema,
         branchRecord,
-      );
-      const variants = mergedBranch
-        ? [mergedBranch, branchRecord]
-        : [branchRecord];
-      for (const variant of variants) {
+        scope,
+        seenRefs,
+      });
+      for (const { variant, variantSeenRefs } of variants) {
         if (budget.validationExhausted || budget.remainingNodes <= 0) {
           return undefined;
         }
         const candidate = synthesizeSchemaValue(
           variant,
-          rootSchema,
+          scope,
           depth + 1,
-          seenRefs,
+          variantSeenRefs,
           budget,
         );
         if (budget.validationExhausted) return undefined;
@@ -1526,7 +1759,7 @@ function synthesizeSchemaValue(
           matchesStructuredOutputSchema(
             candidate,
             schema,
-            rootSchema,
+            scope,
             depth + 1,
             seenRefs,
             budget,
@@ -1541,46 +1774,92 @@ function synthesizeSchemaValue(
   }
 
   const types = Array.isArray(schema.type)
-    ? schema.type.filter((item): item is string => typeof item === "string")
-    : typeof schema.type === "string"
+    ? schema.type.filter(
+        (item): item is string =>
+          typeof item === "string" && KNOWN_JSON_SCHEMA_TYPES.has(item),
+      )
+    : typeof schema.type === "string" &&
+        KNOWN_JSON_SCHEMA_TYPES.has(schema.type)
       ? [schema.type]
       : [];
-  const primaryType =
-    types.find((item) => (depth === 0 ? item === "object" : item !== "null")) ??
-    types[0] ??
-    (schema.properties !== undefined ||
-    schema.required !== undefined ||
-    schema.additionalProperties !== undefined
-      ? "object"
-      : schema.items !== undefined || schema.prefixItems !== undefined
-        ? "array"
-        : depth === 0
-          ? "object"
-          : "string");
-
-  switch (primaryType) {
-    case "object":
-      return synthesizeObjectValue(schema, rootSchema, depth, seenRefs, budget);
-    case "array":
-      return synthesizeArrayValue(schema, rootSchema, depth, seenRefs, budget);
-    case "integer":
-      return synthesizeNumberValue(schema, true);
-    case "number":
-      return synthesizeNumberValue(schema, false);
-    case "string":
-      return synthesizeStringValue(schema);
-    case "boolean":
-      return false;
-    case "null":
-      return null;
-    default:
-      return undefined;
+  if (
+    schema.type !== undefined &&
+    (types.length === 0 ||
+      (Array.isArray(schema.type) && types.length !== schema.type.length))
+  ) {
+    return undefined;
   }
+  const candidateTypes =
+    types.length > 0
+      ? depth === 0
+        ? types.filter((item) => item === "object")
+        : [
+            ...types.filter((item) => item !== "null"),
+            ...types.filter((item) => item === "null"),
+          ]
+      : [
+          schema.properties !== undefined ||
+          schema.required !== undefined ||
+          schema.additionalProperties !== undefined
+            ? "object"
+            : schema.items !== undefined || schema.prefixItems !== undefined
+              ? "array"
+              : depth === 0
+                ? "object"
+                : "string",
+        ];
+
+  for (const candidateType of candidateTypes) {
+    if (budget.validationExhausted) return undefined;
+    let synthesized: unknown;
+    switch (candidateType) {
+      case "object":
+        synthesized = synthesizeObjectValue(
+          schema,
+          scope,
+          depth,
+          seenRefs,
+          budget,
+        );
+        break;
+      case "array":
+        synthesized = synthesizeArrayValue(
+          schema,
+          scope,
+          depth,
+          seenRefs,
+          budget,
+        );
+        break;
+      case "integer":
+        synthesized = synthesizeNumberValue(schema, true, scope.dialect);
+        break;
+      case "number":
+        synthesized = synthesizeNumberValue(schema, false, scope.dialect);
+        break;
+      case "string":
+        synthesized = synthesizeStringValue(schema);
+        break;
+      case "boolean":
+        synthesized = false;
+        break;
+      case "null":
+        synthesized = null;
+        break;
+      default:
+        synthesized = undefined;
+        break;
+    }
+    if (synthesized !== undefined) {
+      return synthesized;
+    }
+  }
+  return undefined;
 }
 
 function mergeAllOfObjectSchemas(
   schema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  scope: SchemaResourceScope,
   seenRefs: SeenSchemaRefs,
 ): Record<string, unknown> | undefined {
   const properties: Record<string, unknown> = {
@@ -1598,11 +1877,41 @@ function mergeAllOfObjectSchemas(
     let branch = asRecord(item);
     if (!branch) return undefined;
     if ("$id" in branch && branch.$id !== undefined) return undefined;
-    if (typeof branch.$ref === "string") {
-      if (hasSeenSchemaRef(seenRefs, rootSchema, branch.$ref)) return undefined;
-      branch = resolveLocalSchemaRef(branch.$ref, rootSchema);
-      if (!branch) return undefined;
-      if ("$id" in branch && branch.$id !== undefined) return undefined;
+    if ("id" in branch && branch.id !== undefined) return undefined;
+    if ("$schema" in branch && branch.$schema !== undefined) return undefined;
+    if ("$ref" in branch && branch.$ref !== undefined) {
+      if (typeof branch.$ref !== "string") return undefined;
+      if (hasSeenSchemaRef(seenRefs, scope.rootSchema, branch.$ref)) {
+        return undefined;
+      }
+      const resolved = resolveLocalSchemaRef(branch.$ref, scope.rootSchema);
+      if (!resolved) return undefined;
+      if ("$id" in resolved && resolved.$id !== undefined) return undefined;
+      if ("id" in resolved && resolved.id !== undefined) return undefined;
+      if (dialectIgnoresRefSiblings(scope.dialect)) {
+        branch = resolved;
+      } else {
+        const { $ref: _ignoredRef, ...branchSiblings } = branch;
+        branch =
+          Object.keys(branchSiblings).length > 0
+            ? {
+                ...resolved,
+                ...branchSiblings,
+                properties: {
+                  ...(asRecord(resolved.properties) ?? {}),
+                  ...(asRecord(branchSiblings.properties) ?? {}),
+                },
+                required: [
+                  ...(Array.isArray(resolved.required)
+                    ? resolved.required
+                    : []),
+                  ...(Array.isArray(branchSiblings.required)
+                    ? branchSiblings.required
+                    : []),
+                ],
+              }
+            : resolved;
+      }
     }
     if (
       branch.type !== undefined &&
@@ -1624,7 +1933,12 @@ function mergeAllOfObjectSchemas(
       additionalProperties = branch.additionalProperties;
     }
   }
-  const { allOf: _allOf, $id: _ignoredId, ...rest } = schema;
+  const {
+    allOf: _allOf,
+    $id: _ignoredId,
+    $schema: _ignoredSchema,
+    ...rest
+  } = schema;
   return {
     ...rest,
     type: "object",
@@ -1636,11 +1950,18 @@ function mergeAllOfObjectSchemas(
 
 function synthesizeObjectValue(
   schema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  scope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): Record<string, unknown> | undefined {
+  if (
+    scope.dialect === "draft-04" &&
+    Array.isArray(schema.required) &&
+    schema.required.length === 0
+  ) {
+    return undefined;
+  }
   const properties = asRecord(schema.properties);
   const required = [
     ...new Set(
@@ -1674,7 +1995,7 @@ function synthesizeObjectValue(
       const value = additionalSchema
         ? synthesizeSchemaValue(
             additionalSchema,
-            rootSchema,
+            scope,
             depth + 1,
             seenRefs,
             budget,
@@ -1687,7 +2008,7 @@ function synthesizeObjectValue(
     }
     const value = synthesizeSchemaValue(
       propSchema,
-      rootSchema,
+      scope,
       depth + 1,
       seenRefs,
       budget,
@@ -1707,7 +2028,7 @@ function synthesizeObjectValue(
       if (!propSchema) continue;
       const value = synthesizeSchemaValue(
         propSchema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -1730,7 +2051,7 @@ function synthesizeObjectValue(
     const value = additionalSchema
       ? synthesizeSchemaValue(
           additionalSchema,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -1755,7 +2076,7 @@ function synthesizeObjectValue(
       matchesStructuredOutputSchema(
         openDefault,
         schema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -1792,8 +2113,18 @@ const INHERITABLE_BRANCH_CONSTRAINTS = [
 function mergeOuterConstraintsIntoBranch(
   outer: Record<string, unknown>,
   branch: Record<string, unknown>,
+  dialect: JsonSchemaDialect,
 ): Record<string, unknown> | undefined {
   if ("$id" in branch && branch.$id !== undefined) return undefined;
+  if ("id" in branch && branch.id !== undefined) return undefined;
+  if ("$schema" in branch && branch.$schema !== undefined) return undefined;
+  if (
+    dialectIgnoresRefSiblings(dialect) &&
+    "$ref" in branch &&
+    branch.$ref !== undefined
+  ) {
+    return undefined;
+  }
   let added = false;
   const merged: Record<string, unknown> = { ...branch };
   for (const key of INHERITABLE_BRANCH_CONSTRAINTS) {
@@ -1807,11 +2138,31 @@ function mergeOuterConstraintsIntoBranch(
 
 function synthesizeArrayValue(
   schema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  scope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): unknown[] | undefined {
+  if (scope.dialect === "draft-04" && "contains" in schema) {
+    return undefined;
+  }
+  if (
+    (scope.dialect === "draft-04" ||
+      scope.dialect === "draft-06" ||
+      scope.dialect === "draft-07") &&
+    ("minContains" in schema || "maxContains" in schema)
+  ) {
+    return undefined;
+  }
+  if (scope.dialect !== "2020-12" && "prefixItems" in schema) {
+    return undefined;
+  }
+  if (
+    scope.dialect === "2020-12" &&
+    (Array.isArray(schema.items) || "additionalItems" in schema)
+  ) {
+    return undefined;
+  }
   const minItems = readNonNegativeIntBound(schema.minItems, "min");
   const maxItems = readNonNegativeIntBound(schema.maxItems, "max");
   if (
@@ -1862,7 +2213,7 @@ function synthesizeArrayValue(
     for (let index = 0; index < targetLength; index++) {
       const elem = synthesizeSchemaValue(
         containsSchema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -1873,7 +2224,7 @@ function synthesizeArrayValue(
     return matchesStructuredOutputSchema(
       result,
       schema,
-      rootSchema,
+      scope,
       depth + 1,
       seenRefs,
       budget,
@@ -1895,11 +2246,17 @@ function synthesizeArrayValue(
   const requireUnique = schema.uniqueItems === true;
   const result: unknown[] = [];
   for (let index = 0; index < targetLength; index++) {
-    const rawElemSchema =
-      index < prefixItems.length ? prefixItems[index] : rawTail;
+    const isTupleSlot = index < prefixItems.length;
+    const rawElemSchema = isTupleSlot ? prefixItems[index] : rawTail;
     if (rawElemSchema === false) return undefined;
-    const elemSchema =
-      index < prefixItems.length ? asRecord(prefixItems[index]) : itemsSchema;
+    if (
+      typeof rawElemSchema === "boolean" &&
+      scope.dialect === "draft-04" &&
+      !(draft7Tuple && !isTupleSlot)
+    ) {
+      return undefined;
+    }
+    const elemSchema = isTupleSlot ? asRecord(prefixItems[index]) : itemsSchema;
     if (!elemSchema) {
       if (rawElemSchema !== undefined && rawElemSchema !== true) {
         return undefined;
@@ -1914,20 +2271,14 @@ function synthesizeArrayValue(
     const elem = requireUnique
       ? synthesizeDistinctElement(
           elemSchema,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
           result,
           index,
         )
-      : synthesizeSchemaValue(
-          elemSchema,
-          rootSchema,
-          depth + 1,
-          seenRefs,
-          budget,
-        );
+      : synthesizeSchemaValue(elemSchema, scope, depth + 1, seenRefs, budget);
     if (elem === undefined || budget.validationExhausted) return undefined;
     result.push(elem);
   }
@@ -1935,7 +2286,7 @@ function synthesizeArrayValue(
     (matchesStructuredOutputSchema(
       result,
       schema,
-      rootSchema,
+      scope,
       depth + 1,
       seenRefs,
       budget,
@@ -1947,7 +2298,7 @@ function synthesizeArrayValue(
 
 function synthesizeDistinctElement(
   elemSchema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  scope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
@@ -1977,7 +2328,7 @@ function synthesizeDistinctElement(
         matchesStructuredOutputSchema(
           member,
           elemSchema,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -1992,7 +2343,7 @@ function synthesizeDistinctElement(
 
   const base = synthesizeSchemaValue(
     elemSchema,
-    rootSchema,
+    scope,
     depth,
     seenRefs,
     budget,
@@ -2013,7 +2364,7 @@ function synthesizeDistinctElement(
         matchesStructuredOutputSchema(
           candidate,
           elemSchema,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -2056,7 +2407,7 @@ function synthesizeDistinctElement(
       matchesStructuredOutputSchema(
         padded,
         elemSchema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -2074,7 +2425,7 @@ function synthesizeDistinctElement(
       matchesStructuredOutputSchema(
         flipped,
         elemSchema,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -2193,6 +2544,7 @@ function evaluateMultipleOf(value: number, step: number): SchemaMatchResult {
 function synthesizeNumberValue(
   schema: Record<string, unknown>,
   integer: boolean,
+  dialect: JsonSchemaDialect,
 ): number | undefined {
   if (
     schema.multipleOf !== undefined &&
@@ -2228,26 +2580,48 @@ function synthesizeNumberValue(
   let lower = Number.NEGATIVE_INFINITY;
   let lowerExclusive = false;
   if (typeof schema.minimum === "number") lower = schema.minimum;
-  if (typeof schema.exclusiveMinimum === "number") {
-    if (schema.exclusiveMinimum >= lower) {
-      lower = schema.exclusiveMinimum;
-      lowerExclusive = true;
+  if (schema.exclusiveMinimum !== undefined) {
+    if (dialect === "draft-04") {
+      if (typeof schema.exclusiveMinimum !== "boolean") return undefined;
+      if (schema.exclusiveMinimum === true) {
+        if (typeof schema.minimum !== "number") return undefined;
+        lowerExclusive = true;
+      }
+    } else {
+      if (
+        typeof schema.exclusiveMinimum !== "number" ||
+        !Number.isFinite(schema.exclusiveMinimum)
+      ) {
+        return undefined;
+      }
+      if (schema.exclusiveMinimum >= lower) {
+        lower = schema.exclusiveMinimum;
+        lowerExclusive = true;
+      }
     }
-  } else if (schema.exclusiveMinimum === true) {
-    if (typeof schema.minimum !== "number") return undefined;
-    lowerExclusive = true;
   }
   let upper = Number.POSITIVE_INFINITY;
   let upperExclusive = false;
   if (typeof schema.maximum === "number") upper = schema.maximum;
-  if (typeof schema.exclusiveMaximum === "number") {
-    if (schema.exclusiveMaximum <= upper) {
-      upper = schema.exclusiveMaximum;
-      upperExclusive = true;
+  if (schema.exclusiveMaximum !== undefined) {
+    if (dialect === "draft-04") {
+      if (typeof schema.exclusiveMaximum !== "boolean") return undefined;
+      if (schema.exclusiveMaximum === true) {
+        if (typeof schema.maximum !== "number") return undefined;
+        upperExclusive = true;
+      }
+    } else {
+      if (
+        typeof schema.exclusiveMaximum !== "number" ||
+        !Number.isFinite(schema.exclusiveMaximum)
+      ) {
+        return undefined;
+      }
+      if (schema.exclusiveMaximum <= upper) {
+        upper = schema.exclusiveMaximum;
+        upperExclusive = true;
+      }
     }
-  } else if (schema.exclusiveMaximum === true) {
-    if (typeof schema.maximum !== "number") return undefined;
-    upperExclusive = true;
   }
 
   const satisfiesBounds = (candidate: number): boolean => {
@@ -2351,13 +2725,17 @@ type SchemaMatchResult = "match" | "mismatch" | "indeterminate";
 function evaluateSubschema(
   value: unknown,
   rawSubschema: unknown,
-  rootSchema: Record<string, unknown>,
+  scope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
+  allowDraft04Boolean = false,
 ): SchemaMatchResult {
   if (typeof rawSubschema === "boolean") {
     if (!consumeValidationStep(budget)) return "indeterminate";
+    if (scope.dialect === "draft-04" && !allowDraft04Boolean) {
+      return "indeterminate";
+    }
     return rawSubschema ? "match" : "mismatch";
   }
   const record = asRecord(rawSubschema);
@@ -2368,7 +2746,7 @@ function evaluateSubschema(
   return evaluateStructuredOutputSchema(
     value,
     record,
-    rootSchema,
+    scope,
     depth,
     seenRefs,
     budget,
@@ -2377,7 +2755,7 @@ function evaluateSubschema(
 
 const SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS = new Set([
   // Annotation and metadata keywords with no runtime instance-validation constraint
-  // (`$id` resource scoping is resolved explicitly by resolveSchemaResourceRoot):
+  // (`$schema` and `$id` scoping are resolved explicitly by resolveSchemaScope):
   "$schema",
   "$id",
   "$comment",
@@ -2435,19 +2813,21 @@ const KNOWN_JSON_SCHEMA_TYPES = new Set([
 function matchesStructuredOutputSchema(
   value: unknown,
   schema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  scope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
+  isDocumentRoot = false,
 ): boolean {
   return (
     evaluateStructuredOutputSchema(
       value,
       schema,
-      rootSchema,
+      scope,
       depth,
       seenRefs,
       budget,
+      isDocumentRoot,
     ) === "match" && !budget.validationExhausted
   );
 }
@@ -2455,38 +2835,114 @@ function matchesStructuredOutputSchema(
 function evaluateStructuredOutputSchema(
   value: unknown,
   schema: Record<string, unknown>,
-  enclosingRootSchema: Record<string, unknown>,
+  enclosingScope: SchemaResourceScope,
   depth: number,
   seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
+  isDocumentRoot = false,
 ): SchemaMatchResult {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return "indeterminate";
   if (!consumeValidationStep(budget)) return "indeterminate";
-  const resource = resolveSchemaResourceRoot(schema, enclosingRootSchema);
-  if (resource.kind === "indeterminate") return "indeterminate";
-  const rootSchema = resource.resourceRoot;
+  const resolution = resolveSchemaScope({
+    schema,
+    enclosingScope,
+    isDocumentRoot,
+  });
+  if (resolution.kind === "indeterminate") return "indeterminate";
+  const { scope } = resolution;
+  if (resolution.ignoresRefSiblingsHere) {
+    if (
+      typeof schema.$ref !== "string" ||
+      hasSeenSchemaRef(seenRefs, scope.rootSchema, schema.$ref)
+    ) {
+      return "indeterminate";
+    }
+    const target = resolveLocalSchemaRef(schema.$ref, scope.rootSchema);
+    if (!target) return "indeterminate";
+    const nextRefs = addSeenSchemaRef(seenRefs, scope.rootSchema, schema.$ref);
+    return evaluateStructuredOutputSchema(
+      value,
+      target,
+      scope,
+      depth + 1,
+      nextRefs,
+      budget,
+    );
+  }
   let hasIndeterminate = false;
   for (const key of Object.keys(schema)) {
     if (!SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS.has(key)) {
       hasIndeterminate = true;
     }
   }
+  if (
+    scope.dialect === "draft-04" &&
+    ("const" in schema ||
+      "contains" in schema ||
+      "minContains" in schema ||
+      "maxContains" in schema ||
+      "prefixItems" in schema ||
+      (schema.exclusiveMinimum !== undefined &&
+        typeof schema.exclusiveMinimum !== "boolean") ||
+      (schema.exclusiveMaximum !== undefined &&
+        typeof schema.exclusiveMaximum !== "boolean") ||
+      (Array.isArray(schema.required) && schema.required.length === 0))
+  ) {
+    hasIndeterminate = true;
+  }
+  if (
+    (scope.dialect === "draft-06" || scope.dialect === "draft-07") &&
+    ("minContains" in schema ||
+      "maxContains" in schema ||
+      "prefixItems" in schema ||
+      (schema.exclusiveMinimum !== undefined &&
+        typeof schema.exclusiveMinimum !== "number") ||
+      (schema.exclusiveMaximum !== undefined &&
+        typeof schema.exclusiveMaximum !== "number"))
+  ) {
+    hasIndeterminate = true;
+  }
+  if (
+    scope.dialect === "2019-09" &&
+    ("prefixItems" in schema ||
+      (schema.exclusiveMinimum !== undefined &&
+        typeof schema.exclusiveMinimum !== "number") ||
+      (schema.exclusiveMaximum !== undefined &&
+        typeof schema.exclusiveMaximum !== "number"))
+  ) {
+    hasIndeterminate = true;
+  }
+  if (
+    scope.dialect === "2020-12" &&
+    (Array.isArray(schema.items) ||
+      "additionalItems" in schema ||
+      (schema.exclusiveMinimum !== undefined &&
+        typeof schema.exclusiveMinimum !== "number") ||
+      (schema.exclusiveMaximum !== undefined &&
+        typeof schema.exclusiveMaximum !== "number"))
+  ) {
+    hasIndeterminate = true;
+  }
   if ("$ref" in schema && schema.$ref !== undefined) {
     if (
       typeof schema.$ref !== "string" ||
-      hasSeenSchemaRef(seenRefs, rootSchema, schema.$ref)
+      hasSeenSchemaRef(seenRefs, scope.rootSchema, schema.$ref)
     ) {
       hasIndeterminate = true;
     } else {
-      const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
+      const target = resolveLocalSchemaRef(schema.$ref, scope.rootSchema);
       if (!target) {
         hasIndeterminate = true;
       } else {
-        const nextRefs = addSeenSchemaRef(seenRefs, rootSchema, schema.$ref);
+        const nextRefs = addSeenSchemaRef(
+          seenRefs,
+          scope.rootSchema,
+          schema.$ref,
+        );
         const refOutcome = evaluateStructuredOutputSchema(
           value,
           target,
-          rootSchema,
+          scope,
           depth + 1,
           nextRefs,
           budget,
@@ -2503,7 +2959,7 @@ function evaluateStructuredOutputSchema(
       const negated = evaluateSubschema(
         value,
         schema.not,
-        rootSchema,
+        scope,
         depth + 1,
         seenRefs,
         budget,
@@ -2515,7 +2971,7 @@ function evaluateStructuredOutputSchema(
       }
     }
   }
-  if ("const" in schema) {
+  if ("const" in schema && scope.dialect !== "draft-04") {
     const eq = jsonDeepEqual(value, schema.const, budget);
     if (eq === false) return "mismatch";
     if (eq === undefined) hasIndeterminate = true;
@@ -2523,6 +2979,7 @@ function evaluateStructuredOutputSchema(
   if ("enum" in schema && schema.enum !== undefined) {
     if (
       !Array.isArray(schema.enum) ||
+      schema.enum.length === 0 ||
       schema.enum.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
     ) {
       hasIndeterminate = true;
@@ -2552,6 +3009,7 @@ function evaluateStructuredOutputSchema(
   if ("allOf" in schema && schema.allOf !== undefined) {
     if (
       !Array.isArray(schema.allOf) ||
+      schema.allOf.length === 0 ||
       schema.allOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
     ) {
       hasIndeterminate = true;
@@ -2564,7 +3022,7 @@ function evaluateStructuredOutputSchema(
         const branchOutcome = evaluateSubschema(
           value,
           branch,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -2580,6 +3038,7 @@ function evaluateStructuredOutputSchema(
   if ("anyOf" in schema && schema.anyOf !== undefined) {
     if (
       !Array.isArray(schema.anyOf) ||
+      schema.anyOf.length === 0 ||
       schema.anyOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
     ) {
       hasIndeterminate = true;
@@ -2594,7 +3053,7 @@ function evaluateStructuredOutputSchema(
         const branchOutcome = evaluateSubschema(
           value,
           branch,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -2620,6 +3079,7 @@ function evaluateStructuredOutputSchema(
   if ("oneOf" in schema && schema.oneOf !== undefined) {
     if (
       !Array.isArray(schema.oneOf) ||
+      schema.oneOf.length === 0 ||
       schema.oneOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
     ) {
       hasIndeterminate = true;
@@ -2634,7 +3094,7 @@ function evaluateStructuredOutputSchema(
         const branchOutcome = evaluateSubschema(
           value,
           branch,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -2724,42 +3184,50 @@ function evaluateStructuredOutputSchema(
       }
     }
     if (schema.exclusiveMinimum !== undefined) {
-      if (typeof schema.exclusiveMinimum === "number") {
+      if (scope.dialect === "draft-04") {
+        if (schema.exclusiveMinimum === true) {
+          if (
+            typeof schema.minimum !== "number" ||
+            !Number.isFinite(schema.minimum)
+          ) {
+            hasIndeterminate = true;
+          } else if (value <= schema.minimum) {
+            return "mismatch";
+          }
+        } else if (schema.exclusiveMinimum !== false) {
+          hasIndeterminate = true;
+        }
+      } else if (typeof schema.exclusiveMinimum === "number") {
         if (!Number.isFinite(schema.exclusiveMinimum)) {
           hasIndeterminate = true;
         } else if (value <= schema.exclusiveMinimum) {
           return "mismatch";
         }
-      } else if (schema.exclusiveMinimum === true) {
-        if (
-          typeof schema.minimum !== "number" ||
-          !Number.isFinite(schema.minimum)
-        ) {
-          hasIndeterminate = true;
-        } else if (value <= schema.minimum) {
-          return "mismatch";
-        }
-      } else if (schema.exclusiveMinimum !== false) {
+      } else {
         hasIndeterminate = true;
       }
     }
     if (schema.exclusiveMaximum !== undefined) {
-      if (typeof schema.exclusiveMaximum === "number") {
+      if (scope.dialect === "draft-04") {
+        if (schema.exclusiveMaximum === true) {
+          if (
+            typeof schema.maximum !== "number" ||
+            !Number.isFinite(schema.maximum)
+          ) {
+            hasIndeterminate = true;
+          } else if (value >= schema.maximum) {
+            return "mismatch";
+          }
+        } else if (schema.exclusiveMaximum !== false) {
+          hasIndeterminate = true;
+        }
+      } else if (typeof schema.exclusiveMaximum === "number") {
         if (!Number.isFinite(schema.exclusiveMaximum)) {
           hasIndeterminate = true;
         } else if (value >= schema.exclusiveMaximum) {
           return "mismatch";
         }
-      } else if (schema.exclusiveMaximum === true) {
-        if (
-          typeof schema.maximum !== "number" ||
-          !Number.isFinite(schema.maximum)
-        ) {
-          hasIndeterminate = true;
-        } else if (value >= schema.maximum) {
-          return "mismatch";
-        }
-      } else if (schema.exclusiveMaximum !== false) {
+      } else {
         hasIndeterminate = true;
       }
     }
@@ -2820,66 +3288,79 @@ function evaluateStructuredOutputSchema(
         }
       }
     }
-    if ("contains" in schema && schema.contains !== undefined) {
-      const minContains =
-        schema.minContains === undefined
-          ? 1
-          : typeof schema.minContains === "number" &&
-              Number.isInteger(schema.minContains) &&
-              schema.minContains >= 0
-            ? schema.minContains
-            : undefined;
-      const maxContains =
-        schema.maxContains === undefined
-          ? Number.POSITIVE_INFINITY
-          : typeof schema.maxContains === "number" &&
-              Number.isInteger(schema.maxContains) &&
-              schema.maxContains >= 0
-            ? schema.maxContains
-            : undefined;
+    const supportsMinMaxContains =
+      scope.dialect === "2019-09" || scope.dialect === "2020-12";
+    if (
+      scope.dialect !== "draft-04" &&
+      "contains" in schema &&
+      schema.contains !== undefined
+    ) {
       if (
-        minContains === undefined ||
-        maxContains === undefined ||
-        minContains > maxContains ||
-        (typeof schema.contains !== "boolean" && !asRecord(schema.contains))
+        !supportsMinMaxContains &&
+        ("minContains" in schema || "maxContains" in schema)
       ) {
         hasIndeterminate = true;
       } else {
-        let definiteContains = 0;
-        let indeterminateContains = 0;
-        for (const elem of value) {
-          const elemOutcome = evaluateSubschema(
-            elem,
-            schema.contains,
-            rootSchema,
-            depth + 1,
-            seenRefs,
-            budget,
-          );
-          if (elemOutcome === "match") {
-            definiteContains += 1;
-            if (definiteContains > maxContains) return "mismatch";
-          } else if (
-            elemOutcome === "indeterminate" ||
-            budget.validationExhausted
-          ) {
-            indeterminateContains += 1;
-            if (budget.validationExhausted) break;
-          }
-        }
-        const possibleContains = definiteContains + indeterminateContains;
+        const minContains =
+          schema.minContains === undefined
+            ? 1
+            : typeof schema.minContains === "number" &&
+                Number.isInteger(schema.minContains) &&
+                schema.minContains >= 0
+              ? schema.minContains
+              : undefined;
+        const maxContains =
+          schema.maxContains === undefined
+            ? Number.POSITIVE_INFINITY
+            : typeof schema.maxContains === "number" &&
+                Number.isInteger(schema.maxContains) &&
+                schema.maxContains >= 0
+              ? schema.maxContains
+              : undefined;
         if (
-          !budget.validationExhausted &&
-          (possibleContains < minContains || definiteContains > maxContains)
-        ) {
-          return "mismatch";
-        }
-        if (
-          budget.validationExhausted ||
-          definiteContains < minContains ||
-          possibleContains > maxContains
+          minContains === undefined ||
+          maxContains === undefined ||
+          minContains > maxContains ||
+          (typeof schema.contains !== "boolean" && !asRecord(schema.contains))
         ) {
           hasIndeterminate = true;
+        } else {
+          let definiteContains = 0;
+          let indeterminateContains = 0;
+          for (const elem of value) {
+            const elemOutcome = evaluateSubschema(
+              elem,
+              schema.contains,
+              scope,
+              depth + 1,
+              seenRefs,
+              budget,
+            );
+            if (elemOutcome === "match") {
+              definiteContains += 1;
+              if (definiteContains > maxContains) return "mismatch";
+            } else if (
+              elemOutcome === "indeterminate" ||
+              budget.validationExhausted
+            ) {
+              indeterminateContains += 1;
+              if (budget.validationExhausted) break;
+            }
+          }
+          const possibleContains = definiteContains + indeterminateContains;
+          if (
+            !budget.validationExhausted &&
+            (possibleContains < minContains || definiteContains > maxContains)
+          ) {
+            return "mismatch";
+          }
+          if (
+            budget.validationExhausted ||
+            definiteContains < minContains ||
+            possibleContains > maxContains
+          ) {
+            hasIndeterminate = true;
+          }
         }
       }
     } else if (
@@ -2889,7 +3370,12 @@ function evaluateStructuredOutputSchema(
       hasIndeterminate = true;
     }
     const draft7Tuple = Array.isArray(schema.items);
+    const hasDialectIncompatibleArrayKeywords =
+      (scope.dialect === "2020-12" &&
+        (draft7Tuple || "additionalItems" in schema)) ||
+      (scope.dialect !== "2020-12" && "prefixItems" in schema);
     if (
+      hasDialectIncompatibleArrayKeywords ||
       (draft7Tuple && schema.prefixItems !== undefined) ||
       (!draft7Tuple && schema.additionalItems !== undefined) ||
       (schema.prefixItems !== undefined && !Array.isArray(schema.prefixItems))
@@ -2912,7 +3398,7 @@ function evaluateStructuredOutputSchema(
           const itemOutcome = evaluateSubschema(
             elem,
             tupleItem,
-            rootSchema,
+            scope,
             depth + 1,
             seenRefs,
             budget,
@@ -2930,10 +3416,11 @@ function evaluateStructuredOutputSchema(
           const tailOutcome = evaluateSubschema(
             elem,
             tailSchema,
-            rootSchema,
+            scope,
             depth + 1,
             seenRefs,
             budget,
+            draft7Tuple,
           );
           if (tailOutcome === "mismatch") return "mismatch";
           if (tailOutcome === "indeterminate" || budget.validationExhausted) {
@@ -2972,6 +3459,7 @@ function evaluateStructuredOutputSchema(
     if (schema.required !== undefined) {
       if (
         !Array.isArray(schema.required) ||
+        (scope.dialect === "draft-04" && schema.required.length === 0) ||
         schema.required.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
       ) {
         hasIndeterminate = true;
@@ -3000,7 +3488,7 @@ function evaluateStructuredOutputSchema(
         const propOutcome = evaluateSubschema(
           propVal,
           propEntry,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
@@ -3021,10 +3509,11 @@ function evaluateStructuredOutputSchema(
         const addlOutcome = evaluateSubschema(
           propVal,
           schema.additionalProperties,
-          rootSchema,
+          scope,
           depth + 1,
           seenRefs,
           budget,
+          true,
         );
         if (addlOutcome === "mismatch") return "mismatch";
         if (addlOutcome === "indeterminate" || budget.validationExhausted) {

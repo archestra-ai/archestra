@@ -3562,4 +3562,177 @@ describe("runtime nest with spawn-minted children", () => {
       count: 1,
     });
   });
+
+  test("enforces uniqueItems and contains array constraints across anyOf/oneOf combinators, $ref siblings, enum, and default", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue?.({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [{ name: "StructuredOutput", input_schema: inputSchema }],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Outer uniqueItems on nullable anyOf array synthesizes distinct integers instead of [0, 0].
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["ids"],
+        properties: {
+          ids: {
+            uniqueItems: true,
+            anyOf: [
+              {
+                type: "array",
+                minItems: 2,
+                items: { type: "integer", minimum: 0, maximum: 10 },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ ids: [0, 1] });
+
+    // 2. Outer uniqueItems on unsatisfiable boolean array branch falls back to valid null branch.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["flags"],
+        properties: {
+          flags: {
+            uniqueItems: true,
+            oneOf: [
+              {
+                type: "array",
+                minItems: 3,
+                items: { type: "boolean" },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ flags: null });
+
+    // 3. Outer uniqueItems without fallback fails closed rather than emitting duplicate items.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["flags"],
+        properties: {
+          flags: {
+            uniqueItems: true,
+            anyOf: [
+              {
+                type: "array",
+                minItems: 3,
+                items: { type: "boolean" },
+              },
+            ],
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Outer contains across anyOf rejects non-matching array branch and selects matching branch or fallback.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["scores"],
+        properties: {
+          scores: {
+            contains: { type: "integer", minimum: 5 },
+            anyOf: [
+              {
+                type: "array",
+                minItems: 1,
+                items: { type: "integer", maximum: 3 },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ scores: null });
+
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["scores"],
+        properties: {
+          scores: {
+            contains: { type: "integer", minimum: 5, maximum: 10 },
+            anyOf: [
+              {
+                type: "array",
+                minItems: 1,
+                items: { type: "integer", minimum: 0, maximum: 10 },
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ scores: [5] });
+
+    // 5. Enum, default, and $ref sibling constraints reject non-unique / non-containing candidates.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["fromEnum", "fromDefault", "fromRef"],
+        properties: {
+          fromEnum: {
+            uniqueItems: true,
+            enum: [
+              [0, 0],
+              [1, 2],
+            ],
+          },
+          fromDefault: {
+            type: "array",
+            uniqueItems: true,
+            default: [7, 7],
+            items: { type: "integer" },
+          },
+          fromRef: {
+            $ref: "#/$defs/idPair",
+            uniqueItems: true,
+          },
+        },
+        $defs: {
+          idPair: {
+            type: "array",
+            minItems: 2,
+            items: { type: "integer", minimum: 10, maximum: 20 },
+          },
+        },
+      }),
+    ).toEqual({
+      fromEnum: [1, 2],
+      fromDefault: [],
+      fromRef: [10, 11],
+    });
+
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["badEnum"],
+        properties: {
+          badEnum: {
+            contains: { type: "integer", minimum: 10 },
+            enum: [[1, 2]],
+          },
+        },
+      }),
+    ).toBeUndefined();
+  });
 });

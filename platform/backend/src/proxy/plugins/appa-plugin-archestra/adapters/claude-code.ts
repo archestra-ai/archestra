@@ -1330,22 +1330,70 @@ function synthesizeSchemaValue(
     if (!target) return undefined;
     const nextRefs = new Set(seenRefs);
     nextRefs.add(schema.$ref);
-    return synthesizeSchemaValue(
-      target,
+    const { $ref: _ignoredRef, ...siblings } = schema;
+    const hasSiblings = Object.keys(siblings).length > 0;
+    const effectiveTarget = hasSiblings ? { ...target, ...siblings } : target;
+    const candidate = synthesizeSchemaValue(
+      effectiveTarget,
       rootSchema,
       depth + 1,
       nextRefs,
       budget,
     );
+    if (budget.validationExhausted || candidate === undefined) return undefined;
+    if (
+      hasSiblings &&
+      !matchesStructuredOutputSchema(
+        candidate,
+        schema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+        budget,
+      )
+    ) {
+      return undefined;
+    }
+    return budget.validationExhausted ? undefined : candidate;
   }
   if ("not" in schema) return undefined;
   if ("const" in schema) {
+    if (
+      !matchesStructuredOutputSchema(
+        schema.const,
+        schema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+        budget,
+      )
+    ) {
+      return undefined;
+    }
     const cloned = cloneBoundedJsonValue(schema.const, budget);
     return cloned.ok ? cloned.value : undefined;
   }
   if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    const cloned = cloneBoundedJsonValue(schema.enum[0], budget);
-    return cloned.ok ? cloned.value : undefined;
+    if (schema.enum.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+      return undefined;
+    }
+    for (const member of schema.enum) {
+      if (budget.validationExhausted) return undefined;
+      if (
+        matchesStructuredOutputSchema(
+          member,
+          schema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        )
+      ) {
+        const cloned = cloneBoundedJsonValue(member, budget);
+        return cloned.ok ? cloned.value : undefined;
+      }
+    }
+    return undefined;
   }
   if ("default" in schema && schema.default !== undefined) {
     if (
@@ -1377,73 +1425,51 @@ function synthesizeSchemaValue(
       budget,
     );
   }
-  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
-    if (schema.oneOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+  for (const combinator of [schema.oneOf, schema.anyOf]) {
+    if (!Array.isArray(combinator) || combinator.length === 0) continue;
+    if (combinator.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
       return undefined;
     }
-    for (const branch of schema.oneOf) {
+    for (const branch of combinator) {
       if (budget.validationExhausted || budget.remainingNodes <= 0) {
         return undefined;
       }
       const branchRecord = asRecord(branch);
       if (!branchRecord) continue;
-      const candidate = synthesizeSchemaValue(
+      const mergedBranch = mergeOuterConstraintsIntoBranch(
+        schema,
         branchRecord,
-        rootSchema,
-        depth + 1,
-        seenRefs,
-        budget,
       );
-      if (budget.validationExhausted) return undefined;
-      if (
-        candidate !== undefined &&
-        matchesStructuredOutputSchema(
-          candidate,
-          schema,
+      const variants = mergedBranch
+        ? [mergedBranch, branchRecord]
+        : [branchRecord];
+      for (const variant of variants) {
+        if (budget.validationExhausted || budget.remainingNodes <= 0) {
+          return undefined;
+        }
+        const candidate = synthesizeSchemaValue(
+          variant,
           rootSchema,
           depth + 1,
           seenRefs,
           budget,
-        )
-      ) {
-        return candidate;
+        );
+        if (budget.validationExhausted) return undefined;
+        if (
+          candidate !== undefined &&
+          matchesStructuredOutputSchema(
+            candidate,
+            schema,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+            budget,
+          )
+        ) {
+          return candidate;
+        }
+        if (budget.validationExhausted) return undefined;
       }
-      if (budget.validationExhausted) return undefined;
-    }
-    return undefined;
-  }
-  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
-    if (schema.anyOf.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
-      return undefined;
-    }
-    for (const branch of schema.anyOf) {
-      if (budget.validationExhausted || budget.remainingNodes <= 0) {
-        return undefined;
-      }
-      const branchRecord = asRecord(branch);
-      if (!branchRecord) continue;
-      const candidate = synthesizeSchemaValue(
-        branchRecord,
-        rootSchema,
-        depth + 1,
-        seenRefs,
-        budget,
-      );
-      if (budget.validationExhausted) return undefined;
-      if (
-        candidate !== undefined &&
-        matchesStructuredOutputSchema(
-          candidate,
-          schema,
-          rootSchema,
-          depth + 1,
-          seenRefs,
-          budget,
-        )
-      ) {
-        return candidate;
-      }
-      if (budget.validationExhausted) return undefined;
     }
     return undefined;
   }
@@ -1674,6 +1700,42 @@ function synthesizeObjectValue(
   return result;
 }
 
+const INHERITABLE_BRANCH_CONSTRAINTS = [
+  "uniqueItems",
+  "minItems",
+  "maxItems",
+  "contains",
+  "minContains",
+  "maxContains",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "format",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minProperties",
+  "maxProperties",
+  "additionalProperties",
+] as const;
+
+function mergeOuterConstraintsIntoBranch(
+  outer: Record<string, unknown>,
+  branch: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  let added = false;
+  const merged: Record<string, unknown> = { ...branch };
+  for (const key of INHERITABLE_BRANCH_CONSTRAINTS) {
+    if (key in outer && !(key in branch)) {
+      merged[key] = outer[key];
+      added = true;
+    }
+  }
+  return added ? merged : undefined;
+}
+
 function synthesizeArrayValue(
   schema: Record<string, unknown>,
   rootSchema: Record<string, unknown>,
@@ -1691,35 +1753,265 @@ function synthesizeArrayValue(
   ) {
     return undefined;
   }
+  const hasContains = "contains" in schema && schema.contains !== undefined;
+  const minContains = !hasContains
+    ? 0
+    : schema.minContains === undefined
+      ? 1
+      : readNonNegativeIntBound(schema.minContains, "min");
+  const maxContains = !hasContains
+    ? MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+    : schema.maxContains === undefined
+      ? MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+      : readNonNegativeIntBound(schema.maxContains, "max");
   if (
-    (schema.contains !== undefined || schema.uniqueItems === true) &&
-    minItems > 0
+    minContains === undefined ||
+    maxContains === undefined ||
+    minContains > maxContains ||
+    minContains > maxItems ||
+    minContains > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
   ) {
     return undefined;
   }
-  const prefixItems = Array.isArray(schema.prefixItems)
-    ? schema.prefixItems
-    : [];
-  const itemsSchema = asRecord(schema.items);
-  const result: unknown[] = [];
-  for (let index = 0; index < minItems; index++) {
-    const elemSchema = asRecord(prefixItems[index]) ?? itemsSchema;
-    if (!elemSchema) {
-      if (schema.items === false) return undefined;
-      result.push(DEFERRED_CHILD_REPLY);
-      continue;
+  const targetLength = Math.max(minItems, minContains);
+  if (
+    targetLength > maxItems ||
+    targetLength > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES
+  ) {
+    return undefined;
+  }
+  if (targetLength === 0) {
+    return [];
+  }
+  if (hasContains) {
+    if (schema.contains === false) return undefined;
+    if (schema.uniqueItems === true && targetLength > 1) return undefined;
+    const containsSchema =
+      schema.contains === true ? {} : asRecord(schema.contains);
+    if (!containsSchema || minContains !== targetLength) return undefined;
+    const result: unknown[] = [];
+    for (let index = 0; index < targetLength; index++) {
+      const elem = synthesizeSchemaValue(
+        containsSchema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+        budget,
+      );
+      if (elem === undefined || budget.validationExhausted) return undefined;
+      result.push(elem);
     }
-    const elem = synthesizeSchemaValue(
-      elemSchema,
+    return matchesStructuredOutputSchema(
+      result,
+      schema,
       rootSchema,
       depth + 1,
       seenRefs,
       budget,
-    );
-    if (elem === undefined) return undefined;
+    ) && !budget.validationExhausted
+      ? result
+      : undefined;
+  }
+  const draft7Tuple = Array.isArray(schema.items);
+  if (draft7Tuple && Array.isArray(schema.prefixItems)) {
+    return undefined;
+  }
+  const prefixItems = Array.isArray(schema.prefixItems)
+    ? schema.prefixItems
+    : draft7Tuple
+      ? (schema.items as unknown[])
+      : [];
+  const rawTail = draft7Tuple ? schema.additionalItems : schema.items;
+  const itemsSchema = asRecord(rawTail);
+  const requireUnique = schema.uniqueItems === true;
+  const result: unknown[] = [];
+  for (let index = 0; index < targetLength; index++) {
+    const rawElemSchema =
+      index < prefixItems.length ? prefixItems[index] : rawTail;
+    if (rawElemSchema === false) return undefined;
+    const elemSchema =
+      index < prefixItems.length ? asRecord(prefixItems[index]) : itemsSchema;
+    if (!elemSchema) {
+      if (rawElemSchema !== undefined && rawElemSchema !== true) {
+        return undefined;
+      }
+      result.push(
+        requireUnique && index > 0
+          ? `${DEFERRED_CHILD_REPLY} (${index + 1})`
+          : DEFERRED_CHILD_REPLY,
+      );
+      continue;
+    }
+    const elem = requireUnique
+      ? synthesizeDistinctElement(
+          elemSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+          result,
+          index,
+        )
+      : synthesizeSchemaValue(
+          elemSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        );
+    if (elem === undefined || budget.validationExhausted) return undefined;
     result.push(elem);
   }
-  return result;
+  return !requireUnique ||
+    (matchesStructuredOutputSchema(
+      result,
+      schema,
+      rootSchema,
+      depth + 1,
+      seenRefs,
+      budget,
+    ) &&
+      !budget.validationExhausted)
+    ? result
+    : undefined;
+}
+
+function synthesizeDistinctElement(
+  elemSchema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+  budget: PlaceholderSynthesisBudget,
+  existing: readonly unknown[],
+  index: number,
+): unknown {
+  const isUnused = (candidate: unknown): boolean => {
+    for (const prior of existing) {
+      if (
+        jsonDeepEqual(prior, candidate, budget) ||
+        budget.validationExhausted
+      ) {
+        return false;
+      }
+    }
+    return !budget.validationExhausted;
+  };
+
+  if (Array.isArray(elemSchema.enum)) {
+    if (elemSchema.enum.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+      return undefined;
+    }
+    for (const member of elemSchema.enum) {
+      if (budget.validationExhausted) return undefined;
+      if (
+        isUnused(member) &&
+        matchesStructuredOutputSchema(
+          member,
+          elemSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        )
+      ) {
+        const cloned = cloneBoundedJsonValue(member, budget);
+        return cloned.ok ? cloned.value : undefined;
+      }
+    }
+    return undefined;
+  }
+
+  const base = synthesizeSchemaValue(
+    elemSchema,
+    rootSchema,
+    depth,
+    seenRefs,
+    budget,
+  );
+  if (base === undefined || budget.validationExhausted) return undefined;
+  if (isUnused(base)) return base;
+
+  if (typeof base === "number") {
+    const step =
+      typeof elemSchema.multipleOf === "number" && elemSchema.multipleOf > 0
+        ? elemSchema.multipleOf
+        : 1;
+    for (const delta of [index * step, -index * step]) {
+      const candidate = base + delta;
+      if (
+        Number.isFinite(candidate) &&
+        isUnused(candidate) &&
+        matchesStructuredOutputSchema(
+          candidate,
+          elemSchema,
+          rootSchema,
+          depth + 1,
+          seenRefs,
+          budget,
+        )
+      ) {
+        return candidate;
+      }
+      if (budget.validationExhausted) return undefined;
+    }
+    return undefined;
+  }
+
+  if (typeof base === "string") {
+    const suffix = `_${index}`;
+    const minLen =
+      typeof elemSchema.minLength === "number" && elemSchema.minLength > 0
+        ? Math.ceil(elemSchema.minLength)
+        : 0;
+    const maxLen =
+      typeof elemSchema.maxLength === "number" && elemSchema.maxLength >= 0
+        ? Math.floor(elemSchema.maxLength)
+        : Number.POSITIVE_INFINITY;
+    const rawCandidate =
+      base.length + suffix.length <= maxLen
+        ? `${base}${suffix}`
+        : suffix.length <= maxLen
+          ? `${base.slice(0, Math.max(0, maxLen - suffix.length))}${suffix}`
+          : String(index);
+    const padded =
+      rawCandidate.length < minLen
+        ? `${"x".repeat(minLen - rawCandidate.length)}${rawCandidate}`
+        : rawCandidate;
+    if (
+      padded.length <= 4096 &&
+      isUnused(padded) &&
+      matchesStructuredOutputSchema(
+        padded,
+        elemSchema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+        budget,
+      )
+    ) {
+      return padded;
+    }
+    return undefined;
+  }
+
+  if (typeof base === "boolean" && index === 1) {
+    const flipped = !base;
+    if (
+      isUnused(flipped) &&
+      matchesStructuredOutputSchema(
+        flipped,
+        elemSchema,
+        rootSchema,
+        depth + 1,
+        seenRefs,
+        budget,
+      )
+    ) {
+      return flipped;
+    }
+  }
+
+  return undefined;
 }
 
 function synthesizeNumberValue(
@@ -1833,6 +2125,33 @@ function synthesizeStringValue(
   return "x".repeat(minLength);
 }
 
+function matchesSubschema(
+  value: unknown,
+  rawSubschema: unknown,
+  rootSchema: Record<string, unknown>,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+  budget: PlaceholderSynthesisBudget,
+): boolean {
+  if (typeof rawSubschema === "boolean") {
+    if (!consumeValidationStep(budget)) return false;
+    return rawSubschema;
+  }
+  const record = asRecord(rawSubschema);
+  if (!record) {
+    consumeValidationStep(budget);
+    return false;
+  }
+  return matchesStructuredOutputSchema(
+    value,
+    record,
+    rootSchema,
+    depth,
+    seenRefs,
+    budget,
+  );
+}
+
 function matchesStructuredOutputSchema(
   value: unknown,
   schema: Record<string, unknown>,
@@ -1848,7 +2167,9 @@ function matchesStructuredOutputSchema(
     "dependentRequired" in schema ||
     "dependentSchemas" in schema ||
     "propertyNames" in schema ||
-    "patternProperties" in schema
+    "patternProperties" in schema ||
+    "unevaluatedItems" in schema ||
+    "unevaluatedProperties" in schema
   ) {
     return false;
   }
@@ -1858,22 +2179,27 @@ function matchesStructuredOutputSchema(
     if (!target) return false;
     const nextRefs = new Set(seenRefs);
     nextRefs.add(schema.$ref);
-    return matchesStructuredOutputSchema(
-      value,
-      target,
-      rootSchema,
-      depth + 1,
-      nextRefs,
-      budget,
-    );
+    if (
+      !matchesStructuredOutputSchema(
+        value,
+        target,
+        rootSchema,
+        depth + 1,
+        nextRefs,
+        budget,
+      )
+    ) {
+      return false;
+    }
   }
   if ("not" in schema) {
-    const notSchema = asRecord(schema.not);
+    if (typeof schema.not !== "boolean" && !asRecord(schema.not)) {
+      return false;
+    }
     if (
-      !notSchema ||
-      matchesStructuredOutputSchema(
+      matchesSubschema(
         value,
-        notSchema,
+        schema.not,
         rootSchema,
         depth + 1,
         seenRefs,
@@ -1903,12 +2229,11 @@ function matchesStructuredOutputSchema(
       return false;
     }
     for (const branch of schema.allOf) {
-      const branchRecord = asRecord(branch);
       if (
-        !branchRecord ||
-        !matchesStructuredOutputSchema(
+        (typeof branch !== "boolean" && !asRecord(branch)) ||
+        !matchesSubschema(
           value,
-          branchRecord,
+          branch,
           rootSchema,
           depth + 1,
           seenRefs,
@@ -1925,20 +2250,11 @@ function matchesStructuredOutputSchema(
     }
     let matched = false;
     for (const branch of schema.anyOf) {
-      const branchRecord = asRecord(branch);
-      if (!branchRecord) {
-        if (!consumeValidationStep(budget)) return false;
-        continue;
+      if (typeof branch !== "boolean" && !asRecord(branch)) {
+        return false;
       }
       if (
-        matchesStructuredOutputSchema(
-          value,
-          branchRecord,
-          rootSchema,
-          depth + 1,
-          seenRefs,
-          budget,
-        )
+        matchesSubschema(value, branch, rootSchema, depth + 1, seenRefs, budget)
       ) {
         matched = true;
         break;
@@ -1953,17 +2269,9 @@ function matchesStructuredOutputSchema(
     }
     let matches = 0;
     for (const branch of schema.oneOf) {
-      const branchRecord = asRecord(branch);
-      if (!branchRecord) return false;
+      if (typeof branch !== "boolean" && !asRecord(branch)) return false;
       if (
-        matchesStructuredOutputSchema(
-          value,
-          branchRecord,
-          rootSchema,
-          depth + 1,
-          seenRefs,
-          budget,
-        )
+        matchesSubschema(value, branch, rootSchema, depth + 1, seenRefs, budget)
       ) {
         matches += 1;
         if (matches > 1) return false;
@@ -1986,70 +2294,156 @@ function matchesStructuredOutputSchema(
     }
   }
   if (typeof value === "string") {
-    if (typeof schema.minLength === "number" && value.length < schema.minLength)
+    if (
+      typeof schema.minLength === "number" &&
+      (!Number.isFinite(schema.minLength) || value.length < schema.minLength)
+    )
       return false;
-    if (typeof schema.maxLength === "number" && value.length > schema.maxLength)
+    if (
+      typeof schema.maxLength === "number" &&
+      (!Number.isFinite(schema.maxLength) || value.length > schema.maxLength)
+    )
       return false;
     if (typeof schema.format === "string" || typeof schema.pattern === "string")
       return false;
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return false;
-    if (typeof schema.minimum === "number" && value < schema.minimum)
+    if (
+      typeof schema.minimum === "number" &&
+      (!Number.isFinite(schema.minimum) || value < schema.minimum)
+    )
       return false;
-    if (typeof schema.maximum === "number" && value > schema.maximum)
+    if (
+      typeof schema.maximum === "number" &&
+      (!Number.isFinite(schema.maximum) || value > schema.maximum)
+    )
       return false;
     if (
       typeof schema.exclusiveMinimum === "number" &&
-      value <= schema.exclusiveMinimum
+      (!Number.isFinite(schema.exclusiveMinimum) ||
+        value <= schema.exclusiveMinimum)
     )
       return false;
     if (
       typeof schema.exclusiveMaximum === "number" &&
-      value >= schema.exclusiveMaximum
+      (!Number.isFinite(schema.exclusiveMaximum) ||
+        value >= schema.exclusiveMaximum)
     )
       return false;
-    if (typeof schema.multipleOf === "number" && schema.multipleOf > 0) {
+    if (typeof schema.multipleOf === "number") {
+      if (!Number.isFinite(schema.multipleOf) || schema.multipleOf <= 0) {
+        return false;
+      }
       const ratio = value / schema.multipleOf;
       if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return false;
     }
   }
   if (Array.isArray(value)) {
-    if (typeof schema.minItems === "number" && value.length < schema.minItems)
+    if (
+      typeof schema.minItems === "number" &&
+      (!Number.isFinite(schema.minItems) || value.length < schema.minItems)
+    )
       return false;
-    if (typeof schema.maxItems === "number" && value.length > schema.maxItems)
+    if (
+      typeof schema.maxItems === "number" &&
+      (!Number.isFinite(schema.maxItems) || value.length > schema.maxItems)
+    )
       return false;
-    if (schema.contains !== undefined && value.length === 0) return false;
-    const prefixItems = Array.isArray(schema.prefixItems)
-      ? schema.prefixItems
-      : [];
-    const itemsSchema = asRecord(schema.items);
-    for (const [index, elem] of value.entries()) {
-      if (index < prefixItems.length) {
-        const prefixRecord = asRecord(prefixItems[index]);
-        if (prefixRecord) {
+    if (schema.uniqueItems === true) {
+      if (value.length > MAX_STRUCTURED_PLACEHOLDER_CONTAINER_ENTRIES) {
+        return false;
+      }
+      for (let i = 0; i < value.length; i++) {
+        for (let j = i + 1; j < value.length; j++) {
           if (
-            !matchesStructuredOutputSchema(
-              elem,
-              prefixRecord,
-              rootSchema,
-              depth + 1,
-              seenRefs,
-              budget,
-            )
+            jsonDeepEqual(value[i], value[j], budget) ||
+            budget.validationExhausted
           ) {
             return false;
           }
-        } else if (!consumeValidationStep(budget)) {
+        }
+      }
+    }
+    if ("contains" in schema && schema.contains !== undefined) {
+      const minContains =
+        schema.minContains === undefined
+          ? 1
+          : typeof schema.minContains === "number" &&
+              Number.isInteger(schema.minContains) &&
+              schema.minContains >= 0
+            ? schema.minContains
+            : undefined;
+      const maxContains =
+        schema.maxContains === undefined
+          ? Number.POSITIVE_INFINITY
+          : typeof schema.maxContains === "number" &&
+              Number.isInteger(schema.maxContains) &&
+              schema.maxContains >= 0
+            ? schema.maxContains
+            : undefined;
+      if (
+        minContains === undefined ||
+        maxContains === undefined ||
+        minContains > maxContains
+      ) {
+        return false;
+      }
+      if (typeof schema.contains !== "boolean" && !asRecord(schema.contains)) {
+        return false;
+      }
+      let containsCount = 0;
+      for (const elem of value) {
+        if (
+          matchesSubschema(
+            elem,
+            schema.contains,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+            budget,
+          )
+        ) {
+          containsCount += 1;
+        }
+        if (budget.validationExhausted) return false;
+      }
+      if (containsCount < minContains || containsCount > maxContains) {
+        return false;
+      }
+    }
+    const draft7Tuple = Array.isArray(schema.items);
+    if (draft7Tuple && Array.isArray(schema.prefixItems)) {
+      return false;
+    }
+    const tupleItems = Array.isArray(schema.prefixItems)
+      ? schema.prefixItems
+      : draft7Tuple
+        ? (schema.items as unknown[])
+        : [];
+    const tailSchema = draft7Tuple ? schema.additionalItems : schema.items;
+    for (const [index, elem] of value.entries()) {
+      if (index < tupleItems.length) {
+        const tupleItem = tupleItems[index];
+        if (
+          (typeof tupleItem !== "boolean" && !asRecord(tupleItem)) ||
+          !matchesSubschema(
+            elem,
+            tupleItem,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+            budget,
+          )
+        ) {
           return false;
         }
-      } else if (schema.items === false) {
-        return false;
-      } else if (itemsSchema) {
+      } else if (tailSchema !== undefined) {
         if (
-          !matchesStructuredOutputSchema(
+          (typeof tailSchema !== "boolean" && !asRecord(tailSchema)) ||
+          !matchesSubschema(
             elem,
-            itemsSchema,
+            tailSchema,
             rootSchema,
             depth + 1,
             seenRefs,
@@ -2068,13 +2462,15 @@ function matchesStructuredOutputSchema(
     const keys = Object.keys(record);
     if (
       typeof schema.minProperties === "number" &&
-      keys.length < schema.minProperties
+      (!Number.isFinite(schema.minProperties) ||
+        keys.length < schema.minProperties)
     ) {
       return false;
     }
     if (
       typeof schema.maxProperties === "number" &&
-      keys.length > schema.maxProperties
+      (!Number.isFinite(schema.maxProperties) ||
+        keys.length > schema.maxProperties)
     ) {
       return false;
     }
@@ -2090,34 +2486,30 @@ function matchesStructuredOutputSchema(
       }
     }
     const properties = asRecord(schema.properties);
-    const additionalSchema = asRecord(schema.additionalProperties);
     for (const key of keys) {
       const propVal = record[key];
       if (properties && Object.hasOwn(properties, key)) {
-        const propSchema = asRecord(properties[key]);
-        if (propSchema) {
-          if (
-            !matchesStructuredOutputSchema(
-              propVal,
-              propSchema,
-              rootSchema,
-              depth + 1,
-              seenRefs,
-              budget,
-            )
-          ) {
-            return false;
-          }
-        } else if (!consumeValidationStep(budget)) {
+        const propEntry = properties[key];
+        if (
+          (typeof propEntry !== "boolean" && !asRecord(propEntry)) ||
+          !matchesSubschema(
+            propVal,
+            propEntry,
+            rootSchema,
+            depth + 1,
+            seenRefs,
+            budget,
+          )
+        ) {
           return false;
         }
-      } else if (schema.additionalProperties === false) {
-        return false;
-      } else if (additionalSchema) {
+      } else if (schema.additionalProperties !== undefined) {
         if (
-          !matchesStructuredOutputSchema(
+          (typeof schema.additionalProperties !== "boolean" &&
+            !asRecord(schema.additionalProperties)) ||
+          !matchesSubschema(
             propVal,
-            additionalSchema,
+            schema.additionalProperties,
             rootSchema,
             depth + 1,
             seenRefs,
@@ -2163,6 +2555,9 @@ function jsonDeepEqual(
 ): boolean {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return false;
   if (!consumeValidationStep(budget)) return false;
+  if (typeof left === "number" && typeof right === "number") {
+    return Number.isFinite(left) && Number.isFinite(right) && left === right;
+  }
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
     return (

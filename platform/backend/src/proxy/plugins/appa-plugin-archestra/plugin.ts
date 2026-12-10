@@ -2673,15 +2673,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     if (
       binding.sideRequest ||
-      (isClaudeCodeFamilyAdapter(binding.adapter?.id) &&
+      ((context.responseText !== "" ||
+        binding.runtimeSessionId === binding.session.session_id) &&
+        isClaudeCodeFamilyAdapter(binding.adapter?.id) &&
         binding.request.declaredTools?.some(
           (tool) =>
             !tool.namespace &&
             binding.adapter?.isChildHandbackTool?.(tool.name) === true,
         ))
     ) {
-      // With a native handback, intermediate text does not cross to the parent.
-      // A side request's reply does not finish its active child either.
+      // With a native handback, intermediate non-empty text does not cross to
+      // the parent. Empty native completions still run endChildTurn so void
+      // (no_return) members can record their terminal stop receipt.
       return { decision: "release" };
     }
     enterCapturedGuardrailsActivation("active");
@@ -7645,6 +7648,21 @@ async function holdConflictingRemedyCalls(params: {
   }
 }
 
+async function childSpawnTakesNoReturn(
+  binding: AppaPluginBinding,
+  spawnCallId: string,
+): Promise<boolean> {
+  if (!binding.session.parent_id) return false;
+  const normalizedSpawnId = recordedCallId(spawnCallId);
+  const released = await OpenAppaSpawnCorrelationModel.releasedCalls({
+    organizationId: binding.session.organization_id,
+    callerId: binding.session.caller_id,
+    sessionId: binding.session.parent_id,
+    toolCallIds: [normalizedSpawnId],
+  });
+  return released.get(normalizedSpawnId)?.noReturn === true;
+}
+
 async function admitChildHandback(params: {
   binding: AppaPluginBinding;
   call: ToolCall;
@@ -7658,15 +7676,68 @@ async function admitChildHandback(params: {
   const childNativeId = binding.child?.lineage?.childNativeId;
   const spawnCallId = await resolveSpawnCallId(binding);
   if (!binding.session.parent_id || !spawnCallId) throw uncorrelatedChild();
-  if (!binding.request.turnEndOperationId) {
+  const turnEndOperationId = binding.request.turnEndOperationId;
+  if (!turnEndOperationId) {
     throw new ApiError(503, "OpenAPPA could not safely end the child turn");
+  }
+  const isStructuredOutput =
+    adapter?.normalizeLocalToolName(call.name) === "StructuredOutput";
+  const settleVoidStructuredHandback =
+    async (): Promise<ChildHandbackAdmission> => {
+      const placeholderBody = adapter?.deferredChildHandbackValue?.({
+        toolName: call.name,
+        requestBody: binding.requestBody,
+      });
+      const rewritten =
+        placeholderBody !== undefined
+          ? adapter?.rewriteChildHandback?.(
+              call.arguments,
+              placeholderBody,
+              call.name,
+            )
+          : undefined;
+      if (placeholderBody === undefined || rewritten === undefined) {
+        return {
+          kind: "deny",
+          feedback:
+            "[appa] Your parent takes no return from this session, and StructuredOutput has no host-synthesizable schema placeholder. Stop with an empty final message (send no text or explanation).",
+        };
+      }
+      const stop = await endChildTurn({
+        session: binding.session,
+        operationId: turnEndOperationId.replace(
+          /^turn_end:/,
+          "child_turn_end:",
+        ),
+        spawnCallId,
+        ...(childNativeId ? { childNativeId } : {}),
+        ...answeredCallIds(binding),
+      });
+      if (stop.decision === "held") {
+        logHeldStop(binding, "child handback", stop.running);
+        return {
+          kind: "deny",
+          feedback:
+            "OpenAPPA holds the return while a tool call is still running.",
+        };
+      }
+      return {
+        kind: "release",
+        call: {
+          ...call,
+          arguments: rewritten,
+        },
+      };
+    };
+  if (
+    isStructuredOutput &&
+    (await childSpawnTakesNoReturn(binding, spawnCallId))
+  ) {
+    return settleVoidStructuredHandback();
   }
   const outcome = await endChild({
     session: binding.session,
-    operationId: binding.request.turnEndOperationId.replace(
-      /^turn_end:/,
-      "child_end:",
-    ),
+    operationId: turnEndOperationId.replace(/^turn_end:/, "child_end:"),
     output: raw,
     spawnCallId,
     ...(childNativeId ? { childNativeId } : {}),
@@ -7680,8 +7751,6 @@ async function admitChildHandback(params: {
   }
   // The errand is over, so the report is delivered, without the answer.
   if (outcome.decision === "deferred") {
-    const isStructuredOutput =
-      adapter?.normalizeLocalToolName(call.name) === "StructuredOutput";
     const deferredBody = adapter?.deferredChildHandbackValue
       ? adapter.deferredChildHandbackValue({
           toolName: call.name,
@@ -7716,13 +7785,17 @@ async function admitChildHandback(params: {
   const admitted =
     outcome.decision === "release" ? raw : (outcome.content ?? "");
   if (!outcome.crossed) {
+    if (
+      isStructuredOutput &&
+      admitted.includes("your parent takes no return from this session")
+    ) {
+      return settleVoidStructuredHandback();
+    }
     return {
       kind: "deny",
       feedback: admitted || "OpenAPPA withheld the child return",
     };
   }
-  const isStructuredOutput =
-    adapter?.normalizeLocalToolName(call.name) === "StructuredOutput";
   const omitMarker =
     isStructuredOutput ||
     binding.fanOutChild === true ||

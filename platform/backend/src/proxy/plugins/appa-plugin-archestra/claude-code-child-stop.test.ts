@@ -2008,13 +2008,21 @@ context_control = true
     });
     expect(declaredVoid.result.isError).toBeFalsy();
 
+    const voidScript = [
+      "export default async function workflow() {",
+      '  const a = await subagent({ prompt: "Void member calling StructuredOutput" });',
+      '  const b = await subagent({ prompt: "Void member ending with empty final" });',
+      "  return { a, b };",
+      "}",
+    ].join("\n");
+
     // Ahead declarations refuse fan-out calls and offer block-scoped plans (`returns: "void"`).
     const voidWfHeld = await plugin.onToolCalls(
       toolCalls(voidStart, [
         {
           id: "toolu-wf-held-void",
           name: "Workflow",
-          arguments: { script: "export default async () => ({})" },
+          arguments: { script: voidScript },
         },
       ]),
     );
@@ -2039,17 +2047,30 @@ context_control = true
     expect(appliedVoidOffer.result.isError).toBeFalsy();
 
     // Retrying Workflow without inline args still sends default `declares: { deferred: true }`,
-    // which OpenAPPA overrides with `decision.no_return = true`.
+    // which OpenAPPA overrides with `decision.no_return = true`. Both StructuredOutput-calling
+    // and empty-final StructuredOutput-advertising members must record terminal receipts without
+    // leaking child payloads.
     const voidWfAllowed = await plugin.onToolCalls(
       toolCalls(voidStart, [
         {
           id: "toolu-wf-ahead-void",
           name: "Workflow",
-          arguments: { script: "export default async () => ({})" },
+          arguments: { script: voidScript },
         },
       ]),
     );
     expect(voidWfAllowed).toMatchObject({ decision: "allow" });
+    if (voidWfAllowed?.decision !== "allow") {
+      throw new Error("expected allow on void Workflow");
+    }
+    const stampedVoidScript = String(
+      (voidWfAllowed.toolCalls[0]?.arguments as { script?: string })?.script ??
+        "",
+    );
+    const voidMemberPrompts = [
+      ...stampedVoidScript.matchAll(/prompt:\s*"((?:[^"\\]|\\.)*)"/g),
+    ].map((match) => JSON.parse(`"${match[1]}"`) as string);
+    expect(voidMemberPrompts).toHaveLength(2);
     await plugin.onCleanup(voidStart);
 
     const asyncLaunchedVoid = JSON.stringify({
@@ -2067,7 +2088,7 @@ context_control = true
             type: "tool_use",
             id: "toolu-wf-ahead-void",
             name: "Workflow",
-            input: { script: "export default async () => ({})" },
+            input: { script: stampedVoidScript },
           },
         ],
       },
@@ -2098,6 +2119,21 @@ context_control = true
     await plugin.onModelResponse({ ...voidAck, response: {} });
     await plugin.onCleanup(voidAck);
 
+    // Both parallel members start and advertise closed StructuredOutput.
+    const voidStructuredChild = claudeCodeRequest({
+      organizationId,
+      callerId,
+      sessionId: voidParentId,
+      headers: {
+        "user-agent": "claude-cli/2.1.340 (external, cli)",
+        "x-claude-code-session-id": voidNativeId,
+        "x-claude-code-agent-id": "a-wf-void-structured",
+      },
+      body: {
+        messages: [{ role: "user", content: voidMemberPrompts[0] }],
+        tools: [BASH_TOOL, closedStructuredTool],
+      },
+    });
     const voidChild = claudeCodeRequest({
       organizationId,
       callerId,
@@ -2105,15 +2141,58 @@ context_control = true
       headers: {
         "user-agent": "claude-cli/2.1.340 (external, cli)",
         "x-claude-code-session-id": voidNativeId,
-        "x-claude-code-agent-id": "a-wf-void",
+        "x-claude-code-agent-id": "a-wf-void-empty",
       },
       body: {
-        messages: [{ role: "user", content: "Perform void task." }],
-        tools: [BASH_TOOL],
+        messages: [{ role: "user", content: voidMemberPrompts[1] }],
+        tools: [BASH_TOOL, closedStructuredTool],
       },
     });
     await plugin.onSessionInit(voidChild);
     await plugin.onToolResults({ ...voidChild, toolResults: [] });
+
+    // Member 1 invokes StructuredOutput with sensitive data: proxy replaces arguments with
+    // a zero-information schema-conforming placeholder and records terminal child_turn_end.
+    await plugin.onSessionInit(voidStructuredChild);
+    await plugin.onToolResults({ ...voidStructuredChild, toolResults: [] });
+    await plugin.onBeforeModel({
+      ...voidStructuredChild,
+      request: voidStructuredChild.requestBody,
+    });
+    const voidStructuredHandback = await plugin.onToolCalls(
+      toolCalls(voidStructuredChild, [
+        {
+          id: "toolu-void-so",
+          name: "StructuredOutput",
+          arguments: { rows: 99, tag: "skip" },
+        },
+      ]),
+    );
+    expect(voidStructuredHandback).toMatchObject({ decision: "allow" });
+    if (voidStructuredHandback?.decision !== "allow") {
+      throw new Error(
+        "expected void StructuredOutput handback to release placeholder",
+      );
+    }
+    expect(voidStructuredHandback.toolCalls[0]?.arguments).toEqual({
+      rows: 1,
+      tag: "audit",
+    });
+    await plugin.onCleanup(voidStructuredChild);
+
+    // While started Member 2 has not recorded a terminal stop receipt yet, Workflow cannot settle.
+    const prematureSettled = await appaService.settleFanOutCall({
+      session: {
+        organization_id: organizationId,
+        caller_id: callerId,
+        session_id: voidParentId,
+        presenter: "attended",
+      },
+      toolCallId: "toolu-wf-ahead-void",
+    });
+    expect(prematureSettled).toEqual({ settled: false, noReturn: false });
+
+    // Member 2 finishes with the requested empty final message while StructuredOutput is advertised.
     await plugin.onBeforeModel({
       ...voidChild,
       request: voidChild.requestBody,

@@ -1221,10 +1221,14 @@ export async function startRuntimeChild(params: {
 export async function settleFanOutCall(params: {
   session: OpenAppaSession;
   toolCallId: string;
+  verifiedTaskId?: string;
 }): Promise<{ settled: boolean; noReturn: boolean }> {
   const decision = await dispatch(params.session, {
     event: "settle_call",
     tool_call_id: params.toolCallId,
+    ...(params.verifiedTaskId
+      ? { verified_task_id: params.verifiedTaskId }
+      : {}),
   });
   if (decision.decision !== "ack") {
     throw new ApiError(409, decisionMessage(decision));

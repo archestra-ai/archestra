@@ -1727,8 +1727,13 @@ impl State {
         actor: &Actor,
     ) -> napi::Result<Value> {
         let call_id = required(&input.tool_call_id, "tool_call_id")?;
-        let Some(released) =
-            released_fan_out_spawn(pg, &input.organization_id, &input.session_id, call_id)?
+        let Some(released) = released_fan_out_spawn(
+            pg,
+            &input.organization_id,
+            &input.session_id,
+            call_id,
+            input.verified_task_id.as_deref(),
+        )?
         else {
             return Ok(json!({ "decision": "ack", "fan_out_settled": false }));
         };

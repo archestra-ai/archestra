@@ -16072,6 +16072,7 @@ describe("Claude Code deferred remedy discovery, subagent defaults, and compacte
       expect(settleSpy).toHaveBeenCalledWith({
         session: expect.objectContaining({ session_id: "user:user|s1" }),
         toolCallId: "wf_1",
+        verifiedTaskId: "w1",
       });
       expect(notifyBody.messages[0]?.content).toContain(
         "<result>[appa] Workflow completed (no_return declared; result discarded).</result>",

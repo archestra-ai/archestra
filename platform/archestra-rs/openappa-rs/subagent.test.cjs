@@ -1474,3 +1474,117 @@ test('fan-out settlement succeeds after >9 MiB of ordinary child tool history in
     );
   }
 });
+
+test('settle_call closes a zero-subagent Workflow only when verified_task_id matches the durable async_launched receipt across plaintext and encrypted views', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  for (const mode of ['plaintext', 'encrypted']) {
+    const organization = `org-wf-empty-${mode}-${randomUUID()}`;
+    const encryption =
+      mode === 'encrypted'
+        ? { key: Buffer.alloc(32, 9), scope: organization }
+        : undefined;
+    const parent = {
+      presenter: 'attended',
+      organization_id: organization,
+      caller_id: 'user:lead',
+      session_id: `user:lead|${randomUUID()}`,
+    };
+    const nextChild = {
+      ...parent,
+      session_id: `${parent.session_id}:a-wf-second`,
+      parent_id: parent.session_id,
+    };
+    const hook = async (actor, event) =>
+      JSON.parse(
+        await native.dispatchHook(
+          JSON.stringify({ ...actor, ...event }),
+          policy,
+          encryption,
+        ),
+      );
+
+    assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
+
+    const wfZero = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:wf-zero',
+      tool: 'agent__reader',
+      arguments: { message: 'export default async () => ({})' },
+      spawn: true,
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(wfZero.decision, 'allow_call', `${mode}: ${JSON.stringify(wfZero)}`);
+
+    // Before the async_launched tool_result is durably recorded, neither a bare probe
+    // nor a guessed verified_task_id can settle an empty fan-out.
+    assert.deepEqual(
+      await hook(parent, { event: 'settle_call', tool_call_id: 'wf-zero' }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+    assert.deepEqual(
+      await hook(parent, {
+        event: 'settle_call',
+        tool_call_id: 'wf-zero',
+        verified_task_id: 'w-zero-task',
+      }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+
+    const launchAck = await hook(parent, {
+      event: 'tool_result',
+      tool_call_id: 'wf-zero',
+      output: JSON.stringify({ status: 'async_launched', taskId: 'w-zero-task', runId: 'run_zero' }),
+      outcome: 'success',
+    });
+    assert.equal(launchAck.decision, 'ack', `${mode}: ${JSON.stringify(launchAck)}`);
+
+    // Bare probes and mismatched task IDs still keep the empty fan-out open.
+    assert.deepEqual(
+      await hook(parent, { event: 'settle_call', tool_call_id: 'wf-zero' }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+    assert.deepEqual(
+      await hook(parent, {
+        event: 'settle_call',
+        tool_call_id: 'wf-zero',
+        verified_task_id: 'w-forged-task',
+      }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+
+    // Verified terminal host completion closes the empty fan-out.
+    assert.deepEqual(
+      await hook(parent, {
+        event: 'settle_call',
+        tool_call_id: 'wf-zero',
+        verified_task_id: 'w-zero-task',
+      }),
+      { decision: 'ack', fan_out_settled: true, no_return: false },
+    );
+
+    // A subsequent unkeyed Workflow in the same session binds its unmarked child to wf-second.
+    const wfSecond = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:wf-second',
+      tool: 'agent__reader',
+      arguments: { message: 'run second workflow' },
+      spawn: true,
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(wfSecond.decision, 'allow_call', `${mode}: ${JSON.stringify(wfSecond)}`);
+    const secondChildStart = await hook(nextChild, { event: 'session_start' });
+    assert.equal(secondChildStart.fan_out, true, `${mode}: ${JSON.stringify(secondChildStart)}`);
+    assert.equal(
+      secondChildStart.spawn_call_id,
+      'wf-second',
+      `${mode}: second Workflow child must bind to wf-second after wf-zero settled`,
+    );
+  }
+});

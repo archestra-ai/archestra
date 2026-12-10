@@ -109,6 +109,7 @@ pub async fn execute_remedy_by_offer(
         spawned_id: None,
         spawn_call_id: None,
         child_native_id: None,
+        verified_task_id: None,
         outcome: None,
         owner_root: Some(owner.root),
         spelling: None,

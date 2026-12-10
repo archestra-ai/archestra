@@ -1266,15 +1266,64 @@ function declaredStructuredOutputSchema(
   return undefined;
 }
 
+type SeenSchemaRefs = ReadonlyMap<Record<string, unknown>, ReadonlySet<string>>;
+
+type SchemaResourceResolution =
+  | { kind: "ok"; resourceRoot: Record<string, unknown> }
+  | { kind: "indeterminate" };
+
+function hasSeenSchemaRef(
+  seenRefs: SeenSchemaRefs,
+  resourceRoot: Record<string, unknown>,
+  ref: string,
+): boolean {
+  return seenRefs.get(resourceRoot)?.has(ref) === true;
+}
+
+function addSeenSchemaRef(
+  seenRefs: SeenSchemaRefs,
+  resourceRoot: Record<string, unknown>,
+  ref: string,
+): SeenSchemaRefs {
+  const next = new Map(seenRefs);
+  const forResource = new Set(seenRefs.get(resourceRoot));
+  forResource.add(ref);
+  next.set(resourceRoot, forResource);
+  return next;
+}
+
+function resolveSchemaResourceRoot(
+  schema: Record<string, unknown>,
+  currentResourceRoot: Record<string, unknown>,
+): SchemaResourceResolution {
+  if (!("$id" in schema) || schema.$id === undefined) {
+    return { kind: "ok", resourceRoot: currentResourceRoot };
+  }
+  if (
+    typeof schema.$id !== "string" ||
+    schema.$id.length === 0 ||
+    schema.$id.length > MAX_STRUCTURED_PLACEHOLDER_REF_LENGTH ||
+    schema.$id.includes("#") ||
+    /\s/u.test(schema.$id)
+  ) {
+    return { kind: "indeterminate" };
+  }
+  if ("$ref" in schema && schema.$ref !== undefined) {
+    return { kind: "indeterminate" };
+  }
+  return { kind: "ok", resourceRoot: schema };
+}
+
 function synthesizeDeferredStructuredOutput(
   rootSchema: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
   const budget = createPlaceholderSynthesisBudget();
+  const emptyRefs: SeenSchemaRefs = new Map();
   const value = synthesizeSchemaValue(
     rootSchema,
     rootSchema,
     0,
-    new Set<string>(),
+    emptyRefs,
     budget,
   );
   if (budget.validationExhausted) return undefined;
@@ -1285,7 +1334,7 @@ function synthesizeDeferredStructuredOutput(
     rootSchema,
     rootSchema,
     0,
-    new Set<string>(),
+    emptyRefs,
     budget,
   ) && !budget.validationExhausted
     ? record
@@ -1304,19 +1353,31 @@ function resolveLocalSchemaRef(
     return undefined;
   }
   let current: unknown = rootSchema;
-  for (const rawPart of rawParts) {
+  for (let index = 0; index < rawParts.length; index++) {
+    const rawPart = rawParts[index];
+    if (rawPart === undefined) return undefined;
     const part = rawPart.replaceAll("~1", "/").replaceAll("~0", "~");
     current = asRecord(current)?.[part];
     if (current === undefined) return undefined;
+    if (index < rawParts.length - 1) {
+      const intermediate = asRecord(current);
+      if (
+        intermediate &&
+        "$id" in intermediate &&
+        intermediate.$id !== undefined
+      ) {
+        return undefined;
+      }
+    }
   }
   return asRecord(current);
 }
 
 function synthesizeSchemaValue(
   schema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  enclosingRootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): unknown {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH) return undefined;
@@ -1324,14 +1385,19 @@ function synthesizeSchemaValue(
     return undefined;
   }
   budget.remainingNodes -= 1;
+  const resource = resolveSchemaResourceRoot(schema, enclosingRootSchema);
+  if (resource.kind === "indeterminate") return undefined;
+  const rootSchema = resource.resourceRoot;
   if (typeof schema.$ref === "string") {
-    if (seenRefs.has(schema.$ref)) return undefined;
+    if (hasSeenSchemaRef(seenRefs, rootSchema, schema.$ref)) return undefined;
     const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
     if (!target) return undefined;
-    const nextRefs = new Set(seenRefs);
-    nextRefs.add(schema.$ref);
+    const nextRefs = addSeenSchemaRef(seenRefs, rootSchema, schema.$ref);
     const { $ref: _ignoredRef, ...siblings } = schema;
     const hasSiblings = Object.keys(siblings).length > 0;
+    if (hasSiblings && "$id" in target && target.$id !== undefined) {
+      return undefined;
+    }
     const effectiveTarget = hasSiblings ? { ...target, ...siblings } : target;
     const candidate = synthesizeSchemaValue(
       effectiveTarget,
@@ -1515,7 +1581,7 @@ function synthesizeSchemaValue(
 function mergeAllOfObjectSchemas(
   schema: Record<string, unknown>,
   rootSchema: Record<string, unknown>,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
 ): Record<string, unknown> | undefined {
   const properties: Record<string, unknown> = {
     ...(asRecord(schema.properties) ?? {}),
@@ -1531,10 +1597,12 @@ function mergeAllOfObjectSchemas(
   for (const item of Array.isArray(schema.allOf) ? schema.allOf : []) {
     let branch = asRecord(item);
     if (!branch) return undefined;
+    if ("$id" in branch && branch.$id !== undefined) return undefined;
     if (typeof branch.$ref === "string") {
-      if (seenRefs.has(branch.$ref)) return undefined;
+      if (hasSeenSchemaRef(seenRefs, rootSchema, branch.$ref)) return undefined;
       branch = resolveLocalSchemaRef(branch.$ref, rootSchema);
       if (!branch) return undefined;
+      if ("$id" in branch && branch.$id !== undefined) return undefined;
     }
     if (
       branch.type !== undefined &&
@@ -1556,7 +1624,7 @@ function mergeAllOfObjectSchemas(
       additionalProperties = branch.additionalProperties;
     }
   }
-  const { allOf: _allOf, ...rest } = schema;
+  const { allOf: _allOf, $id: _ignoredId, ...rest } = schema;
   return {
     ...rest,
     type: "object",
@@ -1570,7 +1638,7 @@ function synthesizeObjectValue(
   schema: Record<string, unknown>,
   rootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): Record<string, unknown> | undefined {
   const properties = asRecord(schema.properties);
@@ -1725,6 +1793,7 @@ function mergeOuterConstraintsIntoBranch(
   outer: Record<string, unknown>,
   branch: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
+  if ("$id" in branch && branch.$id !== undefined) return undefined;
   let added = false;
   const merged: Record<string, unknown> = { ...branch };
   for (const key of INHERITABLE_BRANCH_CONSTRAINTS) {
@@ -1740,7 +1809,7 @@ function synthesizeArrayValue(
   schema: Record<string, unknown>,
   rootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): unknown[] | undefined {
   const minItems = readNonNegativeIntBound(schema.minItems, "min");
@@ -1880,7 +1949,7 @@ function synthesizeDistinctElement(
   elemSchema: Record<string, unknown>,
   rootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
   existing: readonly unknown[],
   index: number,
@@ -2284,7 +2353,7 @@ function evaluateSubschema(
   rawSubschema: unknown,
   rootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): SchemaMatchResult {
   if (typeof rawSubschema === "boolean") {
@@ -2307,10 +2376,10 @@ function evaluateSubschema(
 }
 
 const SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS = new Set([
-  // Annotation and metadata keywords with no runtime instance-validation constraint:
+  // Annotation and metadata keywords with no runtime instance-validation constraint
+  // (`$id` resource scoping is resolved explicitly by resolveSchemaResourceRoot):
   "$schema",
   "$id",
-  "id",
   "$comment",
   "$defs",
   "definitions",
@@ -2368,7 +2437,7 @@ function matchesStructuredOutputSchema(
   schema: Record<string, unknown>,
   rootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): boolean {
   return (
@@ -2386,13 +2455,16 @@ function matchesStructuredOutputSchema(
 function evaluateStructuredOutputSchema(
   value: unknown,
   schema: Record<string, unknown>,
-  rootSchema: Record<string, unknown>,
+  enclosingRootSchema: Record<string, unknown>,
   depth: number,
-  seenRefs: ReadonlySet<string>,
+  seenRefs: SeenSchemaRefs,
   budget: PlaceholderSynthesisBudget,
 ): SchemaMatchResult {
   if (depth > MAX_STRUCTURED_PLACEHOLDER_DEPTH + 4) return "indeterminate";
   if (!consumeValidationStep(budget)) return "indeterminate";
+  const resource = resolveSchemaResourceRoot(schema, enclosingRootSchema);
+  if (resource.kind === "indeterminate") return "indeterminate";
+  const rootSchema = resource.resourceRoot;
   let hasIndeterminate = false;
   for (const key of Object.keys(schema)) {
     if (!SUPPORTED_STRUCTURED_OUTPUT_SCHEMA_KEYS.has(key)) {
@@ -2400,15 +2472,17 @@ function evaluateStructuredOutputSchema(
     }
   }
   if ("$ref" in schema && schema.$ref !== undefined) {
-    if (typeof schema.$ref !== "string" || seenRefs.has(schema.$ref)) {
+    if (
+      typeof schema.$ref !== "string" ||
+      hasSeenSchemaRef(seenRefs, rootSchema, schema.$ref)
+    ) {
       hasIndeterminate = true;
     } else {
       const target = resolveLocalSchemaRef(schema.$ref, rootSchema);
       if (!target) {
         hasIndeterminate = true;
       } else {
-        const nextRefs = new Set(seenRefs);
-        nextRefs.add(schema.$ref);
+        const nextRefs = addSeenSchemaRef(seenRefs, rootSchema, schema.$ref);
         const refOutcome = evaluateStructuredOutputSchema(
           value,
           target,

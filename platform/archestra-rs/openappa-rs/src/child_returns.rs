@@ -569,17 +569,20 @@ pub(crate) struct ReleasedFanOutSpawn {
 
 /// Checks whether `spawn_call_id` on `parent_session_id` is a completed `allow_call`
 /// receipt for a `fan_out_spawn`, returning its `no_return` declaration status and
-/// whether at least one bound fan-out child started and every started member reached
-/// a terminal stop receipt.
+/// whether every started fan-out member reached a terminal stop receipt (or, when
+/// zero members started, whether `verified_task_id` matches the parent's durable
+/// `async_launched` processed-result receipt for `spawn_call_id`).
 pub(crate) fn released_fan_out_spawn(
     pg: &Sql<'_>,
     organization_id: &str,
     parent_session_id: &str,
     spawn_call_id: &str,
+    verified_task_id: Option<&str>,
 ) -> napi::Result<Option<ReleasedFanOutSpawn>> {
     let organization_id = organization_id.to_owned();
     let parent_session_id = parent_session_id.to_owned();
     let target_spawn_id = spawn_call_id.to_owned();
+    let verified_task_id = verified_task_id.map(str::to_owned);
     let operation_id = spawn_operation_id(spawn_call_id);
     let cipher = pg.0.cipher().clone();
     pg.with_client(move |client| {
@@ -651,8 +654,22 @@ pub(crate) fn released_fan_out_spawn(
             }
         }
 
-        let ready_to_settle = if bound_children_count == 0 {
+        let durable_task_id = durable_async_launch_task_id(
+            client,
+            &cipher,
+            &organization_id,
+            &parent_session_id,
+            &target_spawn_id,
+        )?;
+        let task_id_mismatch = durable_task_id
+            .as_deref()
+            .zip(verified_task_id.as_deref())
+            .is_some_and(|(durable, provided)| durable != provided);
+
+        let ready_to_settle = if task_id_mismatch {
             false
+        } else if bound_children_count == 0 {
+            durable_task_id.is_some() && durable_task_id.as_deref() == verified_task_id.as_deref()
         } else if unresolved_children.is_empty() {
             true
         } else {
@@ -726,6 +743,54 @@ pub(crate) fn released_fan_out_spawn(
         }))
     })
     .map_err(sql_failure)
+}
+
+fn durable_async_launch_task_id(
+    client: &mut postgres::Client,
+    cipher: &StorageCipher,
+    organization_id: &str,
+    session_id: &str,
+    tool_call_id: &str,
+) -> Result<Option<String>, PostgresError> {
+    let Some(row) = client.query_opt(
+        "SELECT approved_output \
+         FROM openappa_processed_results \
+         WHERE organization_id = $1 \
+           AND session_id = $2 \
+           AND tool_call_id = $3 \
+           AND status = 'complete'",
+        &[&organization_id, &session_id, &tool_call_id],
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(stored_output) = row.get::<_, Option<String>>(0) else {
+        return Ok(None);
+    };
+    let opened = cipher
+        .open_text(
+            &field_context(&[
+                "openappa_processed_results",
+                organization_id,
+                session_id,
+                tool_call_id,
+                "approved_output",
+            ]),
+            stored_output,
+        )
+        .map_err(|err| PostgresError(err.to_string()))?;
+    let Ok(parsed) = serde_json::from_str::<Value>(&opened) else {
+        return Ok(None);
+    };
+    if parsed.get("status").and_then(Value::as_str) != Some("async_launched") {
+        return Ok(None);
+    }
+    Ok(parsed
+        .get("taskId")
+        .or_else(|| parsed.get("task_id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned))
 }
 
 pub(crate) enum AddressedChild {

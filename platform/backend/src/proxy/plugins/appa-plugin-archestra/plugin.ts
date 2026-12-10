@@ -4727,18 +4727,6 @@ async function approveChildReturnCarriers(params: {
   for (const completion of completions) {
     // Display-only echoes never consume a child's crossing.
     if (completion.assistantOrigin) continue;
-    // A child turn that ended with no text returned nothing. No bytes of it
-    // reach the parent, so there is no crossing to find.
-    if (completion.value === "") {
-      if (completion.envelopeId) {
-        const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
-        emptyByEnvelope.set(envelopeId, [
-          ...(emptyByEnvelope.get(envelopeId) ?? []),
-          completion,
-        ]);
-      }
-      continue;
-    }
     const expectedSpawn = completion.spawnCallId
       ? withoutTrajectoryStamp(completion.spawnCallId)
       : completion.envelopeId &&
@@ -4750,6 +4738,13 @@ async function approveChildReturnCarriers(params: {
       params.deferredSpawns?.has(expectedSpawn)
     ) {
       settledSpawns.add(expectedSpawn);
+      if (completion.value === "" && completion.envelopeId) {
+        const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
+        emptyByEnvelope.set(envelopeId, [
+          ...(emptyByEnvelope.get(envelopeId) ?? []),
+          completion,
+        ]);
+      }
       continue;
     }
     const expectedWorkflowTaskId =
@@ -4757,17 +4752,24 @@ async function approveChildReturnCarriers(params: {
         ? launchedWorkflowTaskIds.get(expectedSpawn)
         : undefined;
     if (
+      adapter?.isFanOutSpawnTool !== undefined &&
       expectedSpawn !== undefined &&
       (expectedWorkflowTaskId === undefined ||
         completion.childNativeId === expectedWorkflowTaskId)
     ) {
-      let fanOut = fanOutSettlements.get(expectedSpawn);
+      const verifiedTaskId =
+        completion.childNativeId && completion.childNativeId.length > 0
+          ? completion.childNativeId
+          : undefined;
+      const settlementKey = `${expectedSpawn}\0${verifiedTaskId ?? ""}`;
+      let fanOut = fanOutSettlements.get(settlementKey);
       if (!fanOut) {
         fanOut = await settleFanOutCall({
           session: params.binding.session,
           toolCallId: expectedSpawn,
+          ...(verifiedTaskId !== undefined ? { verifiedTaskId } : {}),
         });
-        fanOutSettlements.set(expectedSpawn, fanOut);
+        fanOutSettlements.set(settlementKey, fanOut);
       }
       if (fanOut.settled) {
         settledSpawns.add(expectedSpawn);
@@ -4798,10 +4800,28 @@ async function approveChildReturnCarriers(params: {
               expectedSpawn,
               notices,
             });
+          } else if (completion.value === "" && completion.envelopeId) {
+            const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
+            emptyByEnvelope.set(envelopeId, [
+              ...(emptyByEnvelope.get(envelopeId) ?? []),
+              completion,
+            ]);
           }
         }
         continue;
       }
+    }
+    // A child turn that ended with no text returned nothing. No bytes of it
+    // reach the parent, so there is no crossing to find.
+    if (completion.value === "") {
+      if (completion.envelopeId) {
+        const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
+        emptyByEnvelope.set(envelopeId, [
+          ...(emptyByEnvelope.get(envelopeId) ?? []),
+          completion,
+        ]);
+      }
+      continue;
     }
     const replayKey = completion.replayIdentity
       ? JSON.stringify([
@@ -5331,12 +5351,14 @@ function collectLaunchedWorkflowTaskIds(
         continue;
       }
       const record = asRecord(parsed);
-      if (
-        record?.status === "async_launched" &&
-        typeof record.taskId === "string" &&
-        record.taskId.length > 0
-      ) {
-        return record.taskId;
+      const taskId =
+        typeof record?.taskId === "string" && record.taskId.length > 0
+          ? record.taskId
+          : typeof record?.task_id === "string" && record.task_id.length > 0
+            ? record.task_id
+            : undefined;
+      if (record?.status === "async_launched" && taskId) {
+        return taskId;
       }
     }
     return undefined;

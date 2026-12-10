@@ -4204,4 +4204,172 @@ describe("runtime nest with spawn-minted children", () => {
       z.fromJSONSchema(decimalAndIntegerSchema).parse(decimalPlaceholder),
     ).toEqual({ ratio: 0.3, count: 2 });
   });
+
+  test("resolves local fragment $ref definitions within nested $id schema resources instead of leaking outer root definitions", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [{ name: "StructuredOutput", input_schema: inputSchema }],
+        },
+      });
+      return raw ? (JSON.parse(raw) as unknown) : undefined;
+    };
+
+    // 1. Exact conflicting root (`$defs.value` = number >= 1) vs nested `$id: "child"`
+    // (`$defs.value` = string enum ["ok"]) reproduction: must emit `{"payload":{"value":"ok"}}`.
+    const nestedChildResourceSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["value"],
+      $defs: {
+        value: { type: "string", enum: ["ok"] },
+      },
+      properties: {
+        value: { $ref: "#/$defs/value" },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const conflictingResourceSchema = {
+      $id: "https://example.invalid/root",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      $defs: {
+        value: { type: "number", minimum: 1 },
+      },
+      properties: {
+        payload: {
+          $id: "child",
+          ...nestedChildResourceSchema,
+        },
+      },
+    };
+    const synthesized = synthesize(conflictingResourceSchema);
+    expect(synthesized).toEqual({ payload: { value: "ok" } });
+    const independentPayloadValidator = z.fromJSONSchema(
+      nestedChildResourceSchema,
+    );
+    expect(independentPayloadValidator.safeParse({ value: 1 }).success).toBe(
+      false,
+    );
+    expect(
+      independentPayloadValidator.parse(
+        (synthesized as { payload: unknown }).payload,
+      ),
+    ).toEqual({ value: "ok" });
+
+    // 2. Sibling property on the outer root still resolves `#/$defs/value` against the outer root
+    // while the nested `$id: "child"` property resolves `#/$defs/value` against its own resource.
+    const rootOnlyPortion = {
+      type: "object",
+      additionalProperties: false,
+      required: ["rootValue"],
+      $defs: {
+        value: { type: "number", minimum: 5 },
+      },
+      properties: {
+        rootValue: { $ref: "#/$defs/value" },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const bothResourcesSchema = {
+      $id: "https://example.invalid/root",
+      type: "object",
+      additionalProperties: false,
+      required: ["rootValue", "payload"],
+      $defs: {
+        value: { type: "number", minimum: 5 },
+      },
+      properties: {
+        rootValue: { $ref: "#/$defs/value" },
+        payload: {
+          $id: "child",
+          ...nestedChildResourceSchema,
+        },
+      },
+    };
+    const bothSynthesized = synthesize(bothResourcesSchema) as
+      | { rootValue: unknown; payload: unknown }
+      | undefined;
+    expect(bothSynthesized).toEqual({
+      rootValue: 5,
+      payload: { value: "ok" },
+    });
+    expect(
+      z
+        .fromJSONSchema(rootOnlyPortion)
+        .parse({ rootValue: bothSynthesized?.rootValue }),
+    ).toEqual({ rootValue: 5 });
+    expect(independentPayloadValidator.parse(bothSynthesized?.payload)).toEqual(
+      { value: "ok" },
+    );
+
+    // 3. Ambiguous or unsupported resource constructs (fragment `$id: "#anchor"`, `$id` beside `$ref`
+    // on the same schema object, Draft-04 `id: "child"`, and cross-resource URI `$ref`) fail closed.
+    for (const unsupported of [
+      {
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: {
+            $id: "#anchor",
+            type: "object",
+            additionalProperties: false,
+            required: ["v"],
+            properties: { v: { const: "ok" } },
+          },
+        },
+      },
+      {
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["v"],
+        $defs: { value: { const: "outer" } },
+        properties: {
+          v: {
+            $id: "child",
+            $defs: { value: { const: "inner" } },
+            $ref: "#/$defs/value",
+          },
+        },
+      },
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        $defs: { value: { type: "number", minimum: 1 } },
+        properties: {
+          payload: {
+            id: "child",
+            type: "object",
+            additionalProperties: false,
+            required: ["value"],
+            $defs: { value: { type: "string", enum: ["ok"] } },
+            properties: { value: { $ref: "#/$defs/value" } },
+          },
+        },
+      },
+      {
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: {
+            $id: "child",
+            type: "object",
+            additionalProperties: false,
+            required: ["value"],
+            $defs: { value: { const: "ok" } },
+            properties: { value: { $ref: "child#/$defs/value" } },
+          },
+        },
+      },
+    ]) {
+      expect(synthesize(unsupported)).toBeUndefined();
+    }
+  });
 });

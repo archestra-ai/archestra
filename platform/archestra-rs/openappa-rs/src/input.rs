@@ -170,6 +170,11 @@ pub(crate) struct Input {
     /// Client-native child identity a ChildEnd answers, retained likewise.
     #[serde(default)]
     pub(crate) child_native_id: Option<String>,
+    /// Verified background task identity on `settle_call`, matched against the
+    /// parent's durable `async_launched` processed-result receipt when a
+    /// completed Workflow started zero subagent sessions.
+    #[serde(default)]
+    pub(crate) verified_task_id: Option<String>,
     #[serde(default)]
     pub(crate) outcome: Option<ExecutionOutcome>,
     #[serde(skip_deserializing, default)]
@@ -509,6 +514,7 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
         ("operation", &input.operation_id),
         ("tool call", &input.tool_call_id),
         ("spawn call", &input.spawn_call_id),
+        ("verified task", &input.verified_task_id),
     ]
     .into_iter()
     .filter_map(|(name, value)| value.as_deref().map(|value| (name, value)))
@@ -588,6 +594,11 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
     }
     if input.settle_fan_out && input.event != HookEventKind::ToolResult {
         return Err(invalid_input("settle_fan_out is only valid on tool_result"));
+    }
+    if input.verified_task_id.is_some() && input.event != HookEventKind::SettleCall {
+        return Err(invalid_input(
+            "verified_task_id is only valid on settle_call",
+        ));
     }
     for (name, value) in [
         ("tool spelling", &input.spelling),
@@ -1054,5 +1065,48 @@ mod tests {
             super::canonicalize_closed_return_schema(&open_schema),
             open_schema
         );
+    }
+
+    #[test]
+    fn verified_task_id_is_accepted_only_on_settle_call_and_validated() {
+        let valid: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "organization",
+            "session_id": "session",
+            "event": "settle_call",
+            "tool_call_id": "wf-1",
+            "verified_task_id": "w-task-1",
+        }))
+        .unwrap();
+        assert!(validate(&valid).is_ok());
+
+        let wrong_event: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "organization",
+            "session_id": "session",
+            "event": "session_start",
+            "verified_task_id": "w-task-1",
+        }))
+        .unwrap();
+        assert_eq!(
+            crate::errors::rejected_input(validate(&wrong_event).unwrap_err()),
+            "verified_task_id is only valid on settle_call"
+        );
+
+        for invalid in [String::new(), "task\nid".to_owned(), "t".repeat(1025)] {
+            let bad: Input = serde_json::from_value(json!({
+                "presenter": "attended",
+                "organization_id": "organization",
+                "session_id": "session",
+                "event": "settle_call",
+                "tool_call_id": "wf-1",
+                "verified_task_id": invalid,
+            }))
+            .unwrap();
+            assert_eq!(
+                crate::errors::rejected_input(validate(&bad).unwrap_err()),
+                "invalid verified task identity"
+            );
+        }
     }
 }

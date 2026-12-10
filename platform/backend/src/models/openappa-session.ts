@@ -7,6 +7,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import {
@@ -758,6 +759,55 @@ class OpenAppaSessionModel {
       )
       .limit(1);
     return row ? clientSessionId(row.sessionId) : null;
+  }
+
+  /**
+   * The session a client session ID names, in a family `callerId` started, or
+   * any caller's when it is omitted. The family's top-level session must be
+   * the caller's too, since its export carries the whole family. Refuses an ID
+   * that names more than one family, since a guess could attach another
+   * caller's session.
+   */
+  static async findByClientSessionId(params: {
+    organizationId: string;
+    clientSessionId: string;
+    callerId?: string;
+  }): Promise<string | null> {
+    const topLevel = alias(table, "top_level");
+    const rows = await db
+      .selectDistinctOn([table.root], { sessionId: table.sessionId })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(clientId(table.sessionId), params.clientSessionId),
+          params.callerId
+            ? and(
+                eq(table.callerId, params.callerId),
+                inArray(
+                  table.root,
+                  db
+                    .select({ root: topLevel.root })
+                    .from(topLevel)
+                    .where(
+                      and(
+                        eq(topLevel.organizationId, params.organizationId),
+                        isNull(topLevel.parentId),
+                        eq(topLevel.callerId, params.callerId),
+                      ),
+                    ),
+                ),
+              )
+            : undefined,
+        ),
+      )
+      .limit(2);
+    if (rows.length > 1)
+      throw new ApiError(
+        409,
+        `Session ID "${params.clientSessionId}" names more than one session`,
+      );
+    return rows[0]?.sessionId ?? null;
   }
 
   /**

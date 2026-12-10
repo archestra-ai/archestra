@@ -1427,7 +1427,25 @@ impl State {
                 Some(receiver) => receiver.endpoint()?,
                 None => reporting.endpoint.clone(),
             };
-            Some((reporting, args, endpoint))
+            let subject = match (args.session_id.clone(), &input.yell_subject) {
+                (None, None) => None,
+                (Some(session_id), Some(session)) => {
+                    let key = SessionKey::new(&input.organization_id, session);
+                    let root = recorded_root(&Sql(&self.store), &key)?.ok_or_else(|| {
+                        invalid_input("the yell's subject session has not started")
+                    })?;
+                    Some(appa_runtime::yell::embedded::Subject {
+                        session_id,
+                        root: TrajectoryId(root),
+                    })
+                }
+                _ => {
+                    return Err(invalid_input(
+                        "a yell's session_id needs the host's resolved subject",
+                    ));
+                }
+            };
+            Some((reporting, args, endpoint, subject))
         } else {
             None
         };
@@ -1445,7 +1463,7 @@ impl State {
         {
             return Ok(decision);
         }
-        let (decision, judged) = if let Some((reporting, args, endpoint)) = report {
+        let (decision, judged) = if let Some((reporting, args, endpoint, subject)) = report {
             let result = appa_runtime::yell::embedded::send(
                 &self.runtime,
                 appa_runtime::yell::embedded::Request {
@@ -1455,7 +1473,7 @@ impl State {
                     hostname: reporting.hostname.clone(),
                     message: args.message,
                     with_trajectory: args.with_trajectory,
-                    subject: None,
+                    subject,
                 },
             )
             .await;

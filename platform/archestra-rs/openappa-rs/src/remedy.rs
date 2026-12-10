@@ -76,6 +76,7 @@ pub async fn execute_remedy_by_offer(
     };
     let input = Input {
         yell_receiver: None,
+        yell_subject: None,
         organization_id: owner.organization_id,
         // Scopes a caller-bound receipt to the authenticated spender. Absent
         // for an anonymous organization token.

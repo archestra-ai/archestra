@@ -17,6 +17,18 @@ export const YellArgumentsSchema = z.strictObject({
     .max(65536)
     .refine((value) => value.trim().length > 0, "A message is required"),
   with_trajectory: z.boolean(),
+  session_id: z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine(
+      (value) => !/\p{Cc}/u.test(value),
+      "A session ID has no control characters",
+    )
+    .optional()
+    .describe(
+      "When the report is about another session you investigated, its session ID from list_llm_sessions. For a subagent, pass its parent session's ID: the report carries the whole session family. Attaches that session's policy decisions beside this session's. You must be able to read its logs.",
+    ),
 });
 
 export type YellArguments = z.infer<typeof YellArgumentsSchema>;
@@ -128,7 +140,13 @@ function yellSessionKey(
   organizationId: string,
   args: YellArguments,
 ): AllowedCacheKey {
-  const parts = [organizationId, args.message, args.with_trajectory];
+  // A yell naming no session keeps the key it had before `session_id` existed.
+  const parts = [
+    organizationId,
+    args.message,
+    args.with_trajectory,
+    ...(args.session_id === undefined ? [] : [args.session_id]),
+  ];
   const digest = createHash("sha256")
     .update(JSON.stringify(parts))
     .digest("base64url");

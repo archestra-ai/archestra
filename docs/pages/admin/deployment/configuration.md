@@ -1639,10 +1639,6 @@ The backend does not start when a window is set without an Enterprise license. E
   - Default: `false`, including after upgrades. Values: `true`, `false`; unset or empty means off, and invalid values stop startup.
   - Encrypted-chat and automatic client-failure reports stay local. Messages are sent verbatim; exclude secrets and conversation content.
 
-- **`ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES`** - Byte budget for cached trajectory logs and folded views in each backend process.
-  - Default: `268435456` (256 MiB)
-  - Values: `0`–`4294967295` bytes. Set `0` to disable retention. An invalid value logs a warning and uses the default.
-
 - **`ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS`** - PostgreSQL connections each backend process opens for guardrail checks.
   - Default: `4`
   - Values: `1`–`64`

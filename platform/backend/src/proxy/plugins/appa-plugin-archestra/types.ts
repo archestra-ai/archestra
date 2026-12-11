@@ -584,11 +584,16 @@ export type AppaRelayArrival = {
   structured: boolean;
   /** Harness fields only, with no agent text. The proxy leaves this body unchanged. */
   harnessOnly?: boolean;
-  /** Exact retained receipt. A field that merely equals an older string does not count. */
-  recorded?(records: readonly string[]): boolean;
   /**
-   * Keeps the text the records show its sender sent here, and withholds the
-   * rest in the request the model reads. Records are the retained values.
+   * The retained value this body carries, however the client re-rendered it;
+   * undefined when it carries none. A field that merely equals an older
+   * string does not count.
+   */
+  recorded?(records: readonly string[]): string | undefined;
+  /**
+   * Puts the record the body carries in its place, in the proxy's own
+   * framing, and withholds the rest in the request the model reads. Records
+   * are the retained crossings into this session.
    */
   admit(records: readonly string[]): {
     withheld: boolean;

@@ -2976,7 +2976,7 @@ export async function loadChildAddresses(params: {
       { err: error, childSessionId: params.childSessionId },
       "OpenAPPA could not load child addresses",
     );
-    throw openappaFailure(error);
+    throw lookupFailure(error);
   }
 }
 

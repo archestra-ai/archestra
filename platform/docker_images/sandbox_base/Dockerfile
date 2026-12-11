@@ -12,7 +12,7 @@ FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4
 
 # Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
 # 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
-FROM dhi.io/python:3.14.10-9-debian13-dev@sha256:7bf1aa8dfe7e482756010c0eb3c343b51fb0d88492c73019d08ee314ed316f0e
+FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:9acd777fa1284741006f7dabed2150c2938861ce3b4e675d6d9ef581269a4ba8
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.

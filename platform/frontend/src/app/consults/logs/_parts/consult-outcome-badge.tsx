@@ -8,6 +8,7 @@ export const OUTCOME_LABEL: Record<ExternalConsultOutcome, string> = {
   dismissed: "Dismissed",
   non_success: "Non-success",
   timeout: "Timeout",
+  saturated: "Saturated",
   transport: "Transport error",
   malformed: "Malformed",
   oversized: "Oversized",

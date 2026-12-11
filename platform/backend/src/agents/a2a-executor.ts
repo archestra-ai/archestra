@@ -32,6 +32,7 @@ import { DelegationLoopError } from "@/agents/errors";
 import {
   type GeneratedImageSink,
   keepGeneratedImages,
+  LiveImageFilter,
 } from "@/agents/generated-images";
 import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import {
@@ -840,6 +841,7 @@ export async function executeA2AMessage(
               parentToolCallId: delegationToolCallId,
             })
           : undefined;
+      const liveImages = new LiveImageFilter();
 
       const uiMessageStreamConsumption = consumeReadableStream({
         stream: stream
@@ -873,7 +875,10 @@ export async function executeA2AMessage(
             new TransformStream<UIMessageChunk, UIMessageChunk>({
               async transform(chunk, controller) {
                 emitLiveSubagentToolCall?.(chunk);
-                await params.onUiMessageChunk?.(chunk);
+                // A live view gets each drawn image once, like the reply.
+                for (const live of liveImages.filter(chunk)) {
+                  await params.onUiMessageChunk?.(live);
+                }
                 controller.enqueue(chunk);
               },
             }),

@@ -24,7 +24,7 @@
     "searchText": "set write save store value by key in app data store, key-value storage, persist JSON object or array, per-user private or app-wide shared scope, optimistic concurrency revision check, create only if absent, claim key ownership, update app state"
   },
   "ask_user": {
-    "definitionHash": "ed5f30e91a4a1f405399d6ecd03c23fd29c6bf4f119ff2c09e7051995cecf0ac",
+    "definitionHash": "5c82ca9f36ef8e13ae275390c7c7fa41e357133369e95f8d52e7b8519adb8698",
     "searchText": "ask user multiple-choice question, pick from options, yes or no confirmation, single or multiple selection, interactive form elicitation, clarify user preference, guardrail review approval, remedy offer decision, blocked ruling, user input prompt, free-text answer"
   },
   "assign_knowledge_base_to_agent": {
@@ -124,8 +124,8 @@
     "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants"
   },
   "create_schedule_trigger": {
-    "definitionHash": "bc13a85a8f81502410ff405de6f23bb7b15b34c3a0cc4674caab103580498be1",
-    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer"
+    "definitionHash": "30abc1bcefb1f14a0420fce8f1fd7a2a87c1b225ca16132bd19bd72305d96831",
+    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule"
   },
   "create_service_account": {
     "definitionHash": "da8e9a426054135a0638da75dfe4b604e0a717cf65eff4027f50758fc5e9908a",
@@ -284,8 +284,8 @@
     "searchText": "enable scheduled task trigger by id, resume reactivate turn on paused disabled schedule, cron job recurring automation, restart scheduled runs when due, unpause schedule"
   },
   "execute_remedy_plan": {
-    "definitionHash": "fd43eb1f9beeb7c88cd0f0088e39d17fad4d436cd5f77167bd50c6ee8499ea3a",
-    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return label trust audience, declare return schema, security policy override"
+    "definitionHash": "cb457be01ca486f87a4f3139023feff64e96d80ae3d5d10de3722c79f49082ff",
+    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return mode deferred as spoken no return, subagent return label trust audience, declare return schema, accept discard subagent answer"
   },
   "get_agent": {
     "definitionHash": "e6cbadb7426f51864c0ce63bb09f894718660a417d26782bcd1bad41018446ae",
@@ -936,7 +936,7 @@
     "searchText": "write create file agent runtime workspace run id, save note or config text, upload base64 binary content, overwrite existing file, relative path, compose new file in sandbox filesystem"
   },
   "yell": {
-    "definitionHash": "6ef3be1d8a6c824c14e3ce233922a7b169a98af1e124da4ab9414a2f5f05fbce",
-    "searchText": "send feedback complaint report about OpenAPPA guardrails, blocked tool calls, repeated approval prompts, confusing remedy plan, user frustration, diagnostic archive, policy decisions trajectory, escalate issue to guardrails log"
+    "definitionHash": "d0d8e31ad78329f62cc382f59e72b3fe2b826b1ac1c6f26731f4eb8edac5a73f",
+    "searchText": "send feedback complaint report about OpenAPPA guardrails, blocked tool calls, repeated approval prompts, confusing remedy plan, user frustration, diagnostic archive, policy decisions trajectory, report on another investigated session or failed subagent by session id, escalate issue to guardrails log"
   }
 }

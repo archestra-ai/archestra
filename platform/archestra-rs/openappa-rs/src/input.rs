@@ -108,6 +108,10 @@ pub(crate) struct Input {
     /// Host-only loopback capture endpoint; never part of model tool arguments.
     #[serde(default)]
     pub(crate) yell_receiver: Option<YellReceiver>,
+    /// Host-only: the session, as `openappa_sessions` names it, that a yell's `session_id`
+    /// resolved to after the host checked the caller may read it.
+    #[serde(default)]
+    pub(crate) yell_subject: Option<String>,
     pub(crate) organization_id: String,
     #[serde(default)]
     pub(crate) caller_id: Option<String>,
@@ -124,6 +128,10 @@ pub(crate) struct Input {
     /// initialized from that session's state. Mutually exclusive with `parent_id`.
     #[serde(default)]
     pub(crate) fork_of: Option<String>,
+    /// Sessions of the same caller whose context the history carries outside this
+    /// session's own fork line. Their current labels join this session before any event.
+    #[serde(default)]
+    pub(crate) imports: Vec<String>,
     /// Who presents the event, as the host authenticated the request.
     pub(crate) presenter: Presenter,
     pub(crate) event: HookEventKind,
@@ -142,6 +150,14 @@ pub(crate) struct Input {
     #[serde(default)]
     pub(crate) spawn: bool,
     #[serde(default)]
+    pub(crate) fan_out_spawn: bool,
+    #[serde(default)]
+    pub(crate) fan_out_keyed: bool,
+    #[serde(default)]
+    pub(crate) fan_out_child: bool,
+    #[serde(default)]
+    pub(crate) settle_fan_out: bool,
+    #[serde(default)]
     pub(crate) output: Option<String>,
     /// Fully scoped child trajectory on a parent-side SpawnResult.
     #[serde(default)]
@@ -154,6 +170,11 @@ pub(crate) struct Input {
     /// Client-native child identity a ChildEnd answers, retained likewise.
     #[serde(default)]
     pub(crate) child_native_id: Option<String>,
+    /// Verified background task identity on `settle_call`, matched against the
+    /// parent's durable `async_launched` processed-result receipt when a
+    /// completed Workflow started zero subagent sessions.
+    #[serde(default)]
+    pub(crate) verified_task_id: Option<String>,
     #[serde(default)]
     pub(crate) outcome: Option<ExecutionOutcome>,
     #[serde(skip_deserializing, default)]
@@ -181,6 +202,11 @@ pub(crate) struct Input {
     /// the runtime within this one hook when the spawn is held for it.
     #[serde(default)]
     pub(crate) declares: Option<DeclaredReturn>,
+    /// On a declaring spawn's tool call: true when the model explicitly specified an inline
+    /// return contract on this spawn call itself, clearing any unspent ahead declaration so
+    /// the inline contract wins over an earlier prospective declaration.
+    #[serde(default)]
+    pub(crate) clears_ahead: bool,
     /// On a spawn's tool call: `named` when the host hands the child a signed marker carrying
     /// this call's id, so the child presents the spawn's binding and the spawn may wait for its
     /// child beside other named spawns. Absent is `unnamed`.
@@ -188,10 +214,18 @@ pub(crate) struct Input {
     pub(crate) spawn_naming: SpawnNaming,
 }
 
-/// The children a call starts, as the runtime reads them: one subagent, named as the host
-/// says its child names it, or none.
-pub(crate) fn spawn_kind(spawn: bool, naming: SpawnNaming) -> Option<SpawnKind> {
-    spawn.then_some(SpawnKind::Single(naming))
+/// The children a call starts, as the runtime reads them: a fan-out group, one subagent
+/// named as the host says its child names it, or none.
+pub(crate) fn spawn_kind(
+    spawn: bool,
+    naming: SpawnNaming,
+    fan_out_spawn: bool,
+) -> Option<SpawnKind> {
+    match (spawn, fan_out_spawn) {
+        (false, _) => None,
+        (true, true) => Some(SpawnKind::FanOut),
+        (true, false) => Some(SpawnKind::Single(naming)),
+    }
 }
 
 /// The return a spawn declares for its subagent: the lowest label the parent accepts from
@@ -288,6 +322,61 @@ impl From<DeclaredReturn> for DeclaredReturnRecord {
     }
 }
 
+/// Maximum recursion depth when translating JSON Schema closed-object markers
+/// before `appa_engine::shape::ReturnShape::compile` enforces its own depth cap (8).
+const MAX_RETURN_SCHEMA_CANONICALIZE_DEPTH: usize = 16;
+
+/// Translates JSON Schema's explicit closed-object marker (`additionalProperties: false`
+/// on `type: "object"` nodes) into `appa_engine::shape::ReturnShape`'s canonical dialect.
+///
+/// Every object node in `ReturnShape` is unconditionally closed (`validate_object` rejects
+/// any undeclared property), and `ReturnShape::compile` rejects the `additionalProperties`
+/// keyword altogether (`OBJECT_KEYWORDS = ["type", "description", "properties", "required"]`).
+/// Stripping `additionalProperties: false` on object nodes honors closed JSON Schema objects,
+/// while leaving `additionalProperties: true` or schema-valued `additionalProperties` intact
+/// so open-object schemas are refused by `ReturnShape::compile`.
+pub(crate) fn canonicalize_closed_return_schema(value: &Value) -> Value {
+    canonicalize_closed_return_schema_at(value, 0)
+}
+
+fn canonicalize_closed_return_schema_at(value: &Value, depth: usize) -> Value {
+    if depth > MAX_RETURN_SCHEMA_CANONICALIZE_DEPTH {
+        return value.clone();
+    }
+    let Some(record) = value.as_object() else {
+        return value.clone();
+    };
+    let is_object_node = record.get("type").and_then(Value::as_str) == Some("object");
+    let mut out = Map::with_capacity(record.len());
+    for (key, entry) in record {
+        if key == "additionalProperties" && is_object_node && entry == &Value::Bool(false) {
+            continue;
+        }
+        if key == "properties"
+            && let Some(props) = entry.as_object()
+        {
+            let mut next_props = Map::with_capacity(props.len());
+            for (prop_key, prop_schema) in props {
+                next_props.insert(
+                    prop_key.clone(),
+                    canonicalize_closed_return_schema_at(prop_schema, depth + 1),
+                );
+            }
+            out.insert(key.clone(), Value::Object(next_props));
+            continue;
+        }
+        if key == "items" {
+            out.insert(
+                key.clone(),
+                canonicalize_closed_return_schema_at(entry, depth + 1),
+            );
+            continue;
+        }
+        out.insert(key.clone(), entry.clone());
+    }
+    Value::Object(out)
+}
+
 impl From<DeclaredReturn> for appa_runtime_api::DeclaredReturn {
     fn from(declared: DeclaredReturn) -> Self {
         match declared {
@@ -296,7 +385,8 @@ impl From<DeclaredReturn> for appa_runtime_api::DeclaredReturn {
                 return_schema,
             } => Self::Arguments(DeclaredArguments {
                 label: Some(label),
-                return_schema: return_schema.map(Value::Object),
+                return_schema: return_schema
+                    .map(|schema| canonicalize_closed_return_schema(&Value::Object(schema))),
                 no_return: false,
             }),
             DeclaredReturn::NoReturn => Self::Arguments(DeclaredArguments {
@@ -349,6 +439,8 @@ pub(crate) enum HookEventKind {
     /// child. `spawned_id` names the child session and `output` the message,
     /// which the operation retains so the child's side can verify it.
     ChildAddress,
+    /// Settle an open fan-out spawn call once its host completion notification arrives.
+    SettleCall,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -381,6 +473,10 @@ pub(crate) struct RecordedCall {
     #[serde(default)]
     pub(crate) spawn_naming: SpawnNaming,
     #[serde(default)]
+    pub(crate) fan_out_spawn: bool,
+    #[serde(default)]
+    pub(crate) fan_out_keyed: bool,
+    #[serde(default)]
     pub(crate) presentation: Option<PresentationInput>,
     /// Host retry text. Absent on rows written before it was stored. Not part
     /// of the call the runtime judges, so a result does not read them; they
@@ -411,17 +507,20 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
             return Err(invalid_input(format!("invalid {name} identity")));
         }
     }
-    for (name, value) in [
+    let identities = [
         ("caller", &input.caller_id),
         ("parent", &input.parent_id),
         ("fork", &input.fork_of),
         ("operation", &input.operation_id),
         ("tool call", &input.tool_call_id),
         ("spawn call", &input.spawn_call_id),
-    ] {
-        if let Some(value) = value
-            && (value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control))
-        {
+        ("verified task", &input.verified_task_id),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| value.as_deref().map(|value| (name, value)))
+    .chain(input.imports.iter().map(|value| ("import", value.as_str())));
+    for (name, value) in identities {
+        if value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
             return Err(invalid_input(format!("invalid {name} identity")));
         }
     }
@@ -468,6 +567,38 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
                 "only a spawn's tool call declares its subagent's return",
             ));
         }
+    }
+    if input.clears_ahead
+        && (input.event != HookEventKind::ToolCall || !input.spawn || input.declares.is_none())
+    {
+        return Err(invalid_input(
+            "only a spawn's tool call that declares a return clears an ahead declaration",
+        ));
+    }
+    if input.fan_out_spawn
+        && (input.event != HookEventKind::ToolCall
+            || !input.spawn
+            || !input.spawn_naming.is_unnamed())
+    {
+        return Err(invalid_input(
+            "fan_out_spawn requires an unnamed spawn tool call",
+        ));
+    }
+    if input.fan_out_keyed && !input.fan_out_spawn {
+        return Err(invalid_input("fan_out_keyed requires fan_out_spawn"));
+    }
+    if input.fan_out_child && (input.parent_id.is_none() || input.spawn_call_id.is_none()) {
+        return Err(invalid_input(
+            "fan_out_child requires parent_id and spawn_call_id",
+        ));
+    }
+    if input.settle_fan_out && input.event != HookEventKind::ToolResult {
+        return Err(invalid_input("settle_fan_out is only valid on tool_result"));
+    }
+    if input.verified_task_id.is_some() && input.event != HookEventKind::SettleCall {
+        return Err(invalid_input(
+            "verified_task_id is only valid on settle_call",
+        ));
     }
     for (name, value) in [
         ("tool spelling", &input.spelling),
@@ -548,6 +679,9 @@ pub(crate) fn validate(input: &Input) -> napi::Result<()> {
             if input.output.is_none() {
                 return Err(invalid_input("missing output"));
             }
+        }
+        HookEventKind::SettleCall => {
+            required(&input.tool_call_id, "tool_call_id")?;
         }
     }
     Ok(())
@@ -721,6 +855,25 @@ mod tests {
             crate::errors::rejected_input(validate(&stop).unwrap_err()),
             "only a spawn's tool call declares its subagent's return"
         );
+
+        let mut clearing = tool_call_input(true, deferred.clone()).unwrap();
+        clearing.clears_ahead = true;
+        assert!(validate(&clearing).is_ok());
+
+        let mut clearing_without_declares = clearing.clone();
+        clearing_without_declares.declares = None;
+        assert_eq!(
+            crate::errors::rejected_input(validate(&clearing_without_declares).unwrap_err()),
+            "only a spawn's tool call that declares a return clears an ahead declaration"
+        );
+
+        let mut clearing_non_spawn = tool_call_input(false, deferred).unwrap();
+        clearing_non_spawn.declares = None;
+        clearing_non_spawn.clears_ahead = true;
+        assert_eq!(
+            crate::errors::rejected_input(validate(&clearing_non_spawn).unwrap_err()),
+            "only a spawn's tool call that declares a return clears an ahead declaration"
+        );
     }
 
     #[test]
@@ -787,5 +940,173 @@ mod tests {
         assert!(validate(&remedy_input(json!({ "caller_id": null }))).is_ok());
         assert!(validate(&remedy_input(json!({}))).is_ok());
         assert!(validate(&remedy_input(json!({ "caller_id": "" }))).is_err());
+    }
+
+    #[test]
+    fn fan_out_spawn_child_and_settle_call_inputs_validate_strictly() {
+        let base_spawn = json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1",
+            "event": "tool_call",
+            "operation_id": "call:wf-1",
+            "tool": "Workflow",
+            "arguments": { "script": "run" },
+            "spawn": true,
+            "fan_out_spawn": true,
+            "fan_out_keyed": true,
+        });
+        let valid_spawn: Input = serde_json::from_value(base_spawn.clone()).unwrap();
+        assert!(validate(&valid_spawn).is_ok());
+        let semantic = crate::operations::operation_semantic(&valid_spawn);
+        assert_eq!(semantic["fan_out_spawn"], Value::Bool(true));
+        assert_eq!(semantic["fan_out_keyed"], Value::Bool(true));
+        let ctx = crate::operations::tool_call_context(&valid_spawn);
+        let recovered = crate::remedy::recorded_call(Some(ctx), json!({})).unwrap();
+        assert!(recovered.fan_out_spawn);
+        assert!(recovered.fan_out_keyed);
+
+        let mut conflicting = base_spawn;
+        conflicting["spawn_naming"] = json!("named");
+        let conflicting: Input = serde_json::from_value(conflicting).unwrap();
+        assert!(validate(&conflicting).is_err());
+
+        let fan_out_child: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1:c1",
+            "parent_id": "s1",
+            "spawn_call_id": "swarm-1",
+            "fan_out_child": true,
+            "event": "session_start",
+        }))
+        .unwrap();
+        assert!(validate(&fan_out_child).is_ok());
+
+        let missing_parent_child: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1:c1",
+            "fan_out_child": true,
+            "event": "session_start",
+        }))
+        .unwrap();
+        assert!(validate(&missing_parent_child).is_err());
+
+        let settle: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "org",
+            "session_id": "s1",
+            "event": "settle_call",
+            "tool_call_id": "wf-1",
+        }))
+        .unwrap();
+        assert!(validate(&settle).is_ok());
+    }
+
+    #[test]
+    fn canonicalize_closed_return_schema_translates_closed_objects_and_preserves_open_markers() {
+        let closed = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["days", "items"],
+            "properties": {
+                "days": { "type": "integer", "minimum": 0, "maximum": 365 },
+                "items": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["ok"],
+                        "properties": { "ok": { "type": "boolean" } },
+                    },
+                },
+            },
+        });
+        assert_eq!(
+            super::canonicalize_closed_return_schema(&closed),
+            json!({
+                "type": "object",
+                "required": ["days", "items"],
+                "properties": {
+                    "days": { "type": "integer", "minimum": 0, "maximum": 365 },
+                    "items": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "required": ["ok"],
+                            "properties": { "ok": { "type": "boolean" } },
+                        },
+                    },
+                },
+            })
+        );
+
+        let open_bool = json!({
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["days"],
+            "properties": { "days": { "type": "integer", "minimum": 0, "maximum": 10 } },
+        });
+        assert_eq!(
+            super::canonicalize_closed_return_schema(&open_bool),
+            open_bool
+        );
+
+        let open_schema = json!({
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "required": ["days"],
+            "properties": { "days": { "type": "integer", "minimum": 0, "maximum": 10 } },
+        });
+        assert_eq!(
+            super::canonicalize_closed_return_schema(&open_schema),
+            open_schema
+        );
+    }
+
+    #[test]
+    fn verified_task_id_is_accepted_only_on_settle_call_and_validated() {
+        let valid: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "organization",
+            "session_id": "session",
+            "event": "settle_call",
+            "tool_call_id": "wf-1",
+            "verified_task_id": "w-task-1",
+        }))
+        .unwrap();
+        assert!(validate(&valid).is_ok());
+
+        let wrong_event: Input = serde_json::from_value(json!({
+            "presenter": "attended",
+            "organization_id": "organization",
+            "session_id": "session",
+            "event": "session_start",
+            "verified_task_id": "w-task-1",
+        }))
+        .unwrap();
+        assert_eq!(
+            crate::errors::rejected_input(validate(&wrong_event).unwrap_err()),
+            "verified_task_id is only valid on settle_call"
+        );
+
+        for invalid in [String::new(), "task\nid".to_owned(), "t".repeat(1025)] {
+            let bad: Input = serde_json::from_value(json!({
+                "presenter": "attended",
+                "organization_id": "organization",
+                "session_id": "session",
+                "event": "settle_call",
+                "tool_call_id": "wf-1",
+                "verified_task_id": invalid,
+            }))
+            .unwrap();
+            assert_eq!(
+                crate::errors::rejected_input(validate(&bad).unwrap_err()),
+                "invalid verified task identity"
+            );
+        }
     }
 }

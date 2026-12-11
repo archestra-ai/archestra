@@ -136,6 +136,81 @@ describe("Claude Code approval questions", () => {
     expect(question.question).toBe(asked.question);
     expect(question.options.some((option) => "preview" in option)).toBe(false);
   });
+
+  test("omits option.preview and matches answers against the full question when Claude Code v2.1.340 AskUserQuestion forbids previews", () => {
+    const asked = review("approve $480 credit");
+    const v21340RequestBody = {
+      tools: [
+        {
+          name: "AskUserQuestion",
+          input_schema: {
+            type: "object",
+            properties: {
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    question: { type: "string" },
+                    header: { type: "string" },
+                    multiSelect: { type: "boolean" },
+                    options: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["label", "description"],
+                        properties: {
+                          label: { type: "string" },
+                          description: { type: "string" },
+                        },
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const [question] = native.fromAskUser(asked, {
+      headers: { "user-agent": "claude-cli/2.1.340 (external, cli)" },
+      requestBody: v21340RequestBody,
+    }).questions as Array<{
+      question: string;
+      options: Array<Record<string, unknown>>;
+    }>;
+    expect(question.question).toBe(asked.question);
+    expect(question.options).toEqual([
+      { label: "Approve", description: "Approve" },
+      { label: "Deny", description: "Deny" },
+    ]);
+    expect(
+      native.rulingFromResult(
+        {
+          content: claudeCodeAnswer({
+            question: question.question,
+            label: "Approve",
+          }),
+        },
+        asked,
+      ),
+    ).toBe("approve");
+    expect(
+      native.rulingFromResult(
+        {
+          content: claudeCodeAnswer({
+            question: question.question,
+            label: "Deny",
+          }),
+        },
+        asked,
+      ),
+    ).toBe("deny");
+  });
 });
 
 describe("Claude Code approval answers", () => {

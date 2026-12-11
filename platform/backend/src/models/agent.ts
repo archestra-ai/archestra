@@ -4460,10 +4460,11 @@ class AgentModel {
   static async findDefaultByType(params: {
     organizationId: string;
     agentType: AgentType;
-  }): Promise<{ id: string; agentType: AgentType } | null> {
+  }): Promise<{ id: string; name: string; agentType: AgentType } | null> {
     const [row] = await db
       .select({
         id: schema.agentsTable.id,
+        name: schema.agentsTable.name,
         agentType: schema.agentsTable.agentType,
       })
       .from(schema.agentsTable)

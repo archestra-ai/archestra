@@ -587,6 +587,12 @@ jobs:
           ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm test:model-cleanup:postgres
 
+      - name: Real PostgreSQL deadlock retry tests
+        working-directory: ./platform/backend
+        env:
+          ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
+        run: pnpm exec tsx --test scripts/database-retry-postgres.test.ts
+
       - name: Build the native addon
         run: pnpm exec turbo build --filter=@archestra/openappa-rs
 
@@ -977,6 +983,22 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+    services:
+      # The OpenAPPA ledger suites need the real PostgreSQL ledger the native
+      # runtime writes to; the rest of the suite stays on PGlite.
+      postgres:
+        image: pgvector/pgvector:pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+        env:
+          POSTGRES_USER: archestra
+          POSTGRES_PASSWORD: archestra_ci_password
+          POSTGRES_DB: archestra_openappa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U archestra -d archestra_openappa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Checkout project
         uses: actions/checkout@v7.0.1
@@ -1015,6 +1037,11 @@ jobs:
           tar -xzf /tmp/backend-test-napi.tar.gz
           node ../.github/scripts/verify-backend-napi.cjs
 
+      - name: Migrate the OpenAPPA ledger test database
+        env:
+          ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
+        run: pnpm --dir backend db:migrate
+
       # Vitest uses its results cache to schedule historically slow files
       # first. Persist one cache per shard so fresh runners keep that balancing
       # data without mixing partial result sets across the matrix.
@@ -1044,6 +1071,8 @@ jobs:
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           SHARD: ${{ matrix.shard }}
+          # No query string: the native runtime's driver rejects `?schema=`.
+          ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm exec vitest run --shard="${SHARD}/4"
 
   # Stable-named gate over the shard matrix so branch protection / merge queue

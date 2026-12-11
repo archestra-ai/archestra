@@ -20,6 +20,8 @@ export interface ArchestraContext {
     observed?: true;
     /** The spawn was released under a deferred return: its parent decides on the answer. */
     defersReturn?: true;
+    /** The spawn was released under a void (`no_return`) contract: nothing crosses to the parent. */
+    noReturn?: true;
   };
   /**
    * The child trajectory an OpenAPPA spawn bound this delegated run to, minted

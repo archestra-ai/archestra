@@ -34,10 +34,13 @@ test('native typed remedies are durable, scoped, and replayed by logical call id
   });
   await new Promise((resolve) => sanitizer.listen(0, '127.0.0.1', resolve));
   const annotation = '{"version":1,"answer":{"delta":{},"requires":{"history":[],"attention":[]},"emits":[]}}';
+  let annotationGate;
+  let annotationStatus = 200;
   const annotator = createServer((request, response) => {
     request.resume();
-    request.on('end', () => {
-      response.writeHead(200, { 'content-type': 'application/json', 'x-appa-diagnostics': 'model=m1' });
+    request.on('end', async () => {
+      if (annotationGate) await annotationGate();
+      response.writeHead(annotationStatus, { 'content-type': 'application/json', 'x-appa-diagnostics': 'model=m1' });
       response.end(annotation);
     });
   });
@@ -410,6 +413,69 @@ builtin = "hitl"
     });
     assert.notEqual(response.decision, 'allow_call');
     assert.ok(!/Authorized/.test(JSON.stringify(response)));
+  });
+
+  await t.test('three pending annotation requests leave the root row unlocked', async () => {
+    const session = scope();
+    await hook(session, { event: 'session_start' });
+    const before = await eventCount(session);
+    const calls = [1, 2, 3].map(i => ({ event: 'tool_call', operation_id: `call:annotation-${i}`, tool: 'annotated_read', arguments: {} }));
+    const arrived = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let waiting = 0;
+    annotationGate = () => {
+      if (++waiting === calls.length) arrived.resolve();
+      return release.promise;
+    };
+    const batch = native.dispatchToolCalls(JSON.stringify({session, calls}), policy).then(JSON.parse);
+    try {
+      await Promise.race([arrived.promise, batch.then(() => { throw new Error('batch ended before every annotator arrived'); })]);
+      const locked = await client.query('SELECT root FROM openappa_roots WHERE root=(SELECT root FROM openappa_sessions WHERE session_id=$1) FOR UPDATE NOWAIT', [session.session_id]);
+      assert.equal(locked.rowCount, 1);
+    } finally {
+      annotationGate = undefined;
+      release.resolve();
+    }
+    assert.deepEqual((await batch).map(d => d.decision), calls.map(() => 'allow_call'));
+    assert.equal(await eventCount(session), before + 1);
+  });
+
+  await t.test('each refused proposal reports only its own failed consult', async (st) => {
+    annotationStatus = 502;
+    st.after(() => { annotationStatus = 200; });
+    const calls = ['annotated_read', 'read_plain', 'annotated_read'].map((tool, index) => ({
+      event: 'tool_call', operation_id: `call:consult-${index}`, tool, arguments: { index },
+    }));
+    const replies = JSON.parse(await native.dispatchToolCalls(JSON.stringify({ session: scope(), calls }), policy));
+    assert.deepEqual(replies.map((reply) => reply.decision), ['deny_call', 'allow_call', 'deny_call']);
+    assert.equal(replies[1].missing_fact, undefined);
+    for (const index of [0, 2]) {
+      assert.deepEqual(replies[index].missing_fact.unobtained, [
+        { role: 'annotator', external: 'gatekeeper', class: 'non_success', status: 502 },
+      ]);
+    }
+  });
+
+  await t.test('one batch commits eight bound calls and replays each result or cancellation', async () => {
+    const session = scope();
+    await hook(session, { event: 'session_start' });
+    const before = await eventCount(session);
+    const calls = Array.from({ length: 8 }, (_, index) => ({ event: 'tool_call', operation_id: `call:read-${index}`, tool: 'read_plain', arguments: {} }));
+    const batch = () => native.dispatchToolCalls(JSON.stringify({session, calls}), policy).then(JSON.parse);
+    const decisions = await batch();
+    assert.deepEqual(decisions.map(d => d.decision), calls.map(() => 'allow_call'));
+    assert.deepEqual(await batch(), decisions);
+    assert.equal(await eventCount(session), before + 1);
+    for (const [index, proposal] of calls.entries()) {
+      const id = `read-${index}`;
+      if (index % 2 === 0) {
+        const cancelled = await hook(session, { event: 'cancel_call', tool_call_id: id });
+        assert.match(cancelled.approved_output, /not executed/);
+        assert.equal((await hook(session, proposal)).decision, 'deny_call');
+      } else {
+        assert.equal((await result(session, id, id)).approved_output, id);
+      }
+    }
   });
 
   await t.test('parallel results retain their own provider call identities across processes', async () => {
@@ -1541,6 +1607,28 @@ builtin = "hitl"
     assert.equal(next.decision, 'allow_call');
   });
 
+  await t.test('one failed completion reports all committed releases for cancellation', async () => {
+    const session = scope();
+    const ids = ['first', randomUUID(), 'last'];
+    const calls = ids.map(id => ({event: 'tool_call', operation_id: `call:${id}`, tool: 'read_plain', arguments: {}}));
+    await client.query("CREATE FUNCTION openappa_smoke_fail_batch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$");
+    await client.query(`CREATE TRIGGER openappa_smoke_batch BEFORE UPDATE ON openappa_operations FOR EACH ROW WHEN (NEW.operation_id = 'call:${ids[1]}' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_smoke_fail_batch()`);
+    try {
+      const replies = JSON.parse(await native.dispatchToolCalls(JSON.stringify({session, calls}),policy));
+      assert.equal(replies[0].decision,'allow_call');
+      assert.equal(replies[1].admitted,true);
+      assert.equal(replies[1].error.code,'storage');
+      assert.equal(replies[2].decision,'allow_call');
+    } finally {
+      await client.query('DROP TRIGGER openappa_smoke_batch ON openappa_operations');
+      await client.query('DROP FUNCTION openappa_smoke_fail_batch()');
+    }
+    for (const id of ids) {
+      const cancelled = await hook(session,{event:'cancel_call',tool_call_id:id});
+      assert.match(cancelled.approved_output,/not executed/);
+    }
+  });
+
   await t.test('a failed receipt completion is recovered by the retry, not fenced', async () => {
     const session = scope();
     const callId = `fault-${randomUUID()}`;
@@ -1566,5 +1654,57 @@ builtin = "hitl"
       'the completed receipt replays its committed answer',
     );
     assert.equal((await call(session, 'after-recovery', 'read_plain')).decision, 'allow_call');
+  });
+
+  await t.test('a bound child copying parent history inherits pre-spawn tool and remedy results but not post-spawn ones', async () => {
+    const parent = scope();
+    const presentation = {
+      control_tool: 'archestra__execute_remedy_plan',
+      supports_delegation: true,
+    };
+    assert.equal((await call(parent, 'pre-read', 'read_plain')).decision, 'allow_call');
+    const preRead = await result(parent, 'pre-read', 'pre-spawn public context');
+    assert.equal(preRead.approved_output, 'pre-spawn public context');
+
+    const ahead = await hook(parent, {
+      event: 'remedy',
+      tool_call_id: 'ahead-as-spoken',
+      arguments: { label: {} },
+      presentation,
+    });
+    assert.equal(ahead.decision, 'mcp_result', JSON.stringify(ahead));
+    assert.match(ahead.approved_output, /Declared/);
+
+    const spawn = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:spawn-forked-child',
+      tool: 'spawn_worker',
+      arguments: { prompt: 'Run with forked history' },
+      spawn: true,
+      spawn_naming: 'named',
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(spawn.decision, 'allow_call', JSON.stringify(spawn));
+    assert.equal(spawn.defers_return, undefined, 'ahead as_spoken overrode deferred default');
+
+    await call(parent, 'post-read', 'read_plain');
+    await result(parent, 'post-read', 'post-spawn parent-only context');
+
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:forked-child`,
+      parent_id: parent.session_id,
+      spawn_call_id: 'spawn-forked-child',
+    };
+    const inheritedRead = await result(child, 'pre-read', 'client replay');
+    assert.equal(inheritedRead.approved_output, 'pre-spawn public context', JSON.stringify(inheritedRead));
+
+    const inheritedRemedy = await result(child, 'ahead-as-spoken', 'client replay');
+    assert.equal(inheritedRemedy.approved_output, ahead.approved_output, JSON.stringify(inheritedRemedy));
+
+    const postSpawn = await result(child, 'post-read', 'forged post-spawn replay');
+    assert.equal(postSpawn.decision, 'block', JSON.stringify(postSpawn));
+    assert.match(postSpawn.approved_output, /no record of releasing a call/);
   });
 });

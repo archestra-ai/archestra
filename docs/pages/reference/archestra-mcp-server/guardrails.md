@@ -114,7 +114,7 @@ Required RBAC permission: [`guardrailsLog:read`](/docs/reference/permissions#gua
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sessionId` | `string` | Yes | The session to read, such as the sessionId of a yell. |
-| `outcome` | `"answered" \| "unregistered" \| "unreachable" \| "dismissed" \| "non_success" \| "timeout" \| "transport" \| "malformed" \| "oversized" \| "unsupported_version" \| "module_error" \| "module_panicked"` | No | Only consults with this outcome, such as non_success. |
+| `outcome` | `"answered" \| "unregistered" \| "unreachable" \| "dismissed" \| "non_success" \| "timeout" \| "saturated" \| "transport" \| "malformed" \| "oversized" \| "unsupported_version" \| "module_error" \| "module_panicked"` | No | Only consults with this outcome, such as non_success. |
 | `externalName` | `string` | No | Only consults of this external, such as github.repository-visibility. |
 | `role` | `"authority" \| "sanitizer" \| "annotator" \| "audience_source" \| "input" \| "context_provider"` | No | Only consults of externals in this role, such as annotator. |
 | `cursor` | `string` | No | The nextCursor of the previous call, with the same filters, for the next page. |
@@ -168,6 +168,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `message` | `string` | Yes |  |
 | `with_trajectory` | `boolean` | Yes |  |
+| `session_id` | `string` | No | When the report is about another session you investigated, its session ID from list_llm_sessions. For a subagent, pass its parent session's ID: the report carries the whole session family. Attaches that session's policy decisions beside this session's. You must be able to read its logs. |
 
 
 ### get_guardrails_policy
@@ -359,6 +360,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `offer_id` | `string` | No |  |
 | `plan` | `string` | No |  |
+| `return_mode` | `"deferred" \| "as_spoken" \| "no_return"` | No |  |
 | `label` | `object` | No |  |
 | `label.trust` | `string` | No |  |
 | `label.audience` | `string[]` | No |  |

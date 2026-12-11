@@ -47,6 +47,7 @@ import { afterEach, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { createOpenAiTestClient } from "@/test/llm-provider-stubs";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { ApiError, type OpenAi } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
 import { registerLlmProxyPlugin } from "../registry";
@@ -69,7 +70,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+test.skipIf(!openappaLedgerUrl)(
   "real native ledger and MCP controls preserve Grok denial, bound native review, and exact approval retry",
   async ({
     makeOrganization,

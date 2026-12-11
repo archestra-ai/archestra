@@ -127870,7 +127870,7 @@ export type GetOpenappaGuardrailEventsData = {
         /**
          * Only consults with this outcome; leaves yells out
          */
-        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
          * Only consults of this external; leaves yells out
          */
@@ -127972,7 +127972,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 externalName: string;
                 backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
                 request: unknown;
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 answer: unknown;
                 rawResponse: string | null;
                 httpStatus: number | null;
@@ -128133,7 +128133,7 @@ export type GetOpenappaExternalConsultsData = {
     query?: {
         externalName?: string;
         role?: 'authority' | 'sanitizer' | 'annotator' | 'audience_source' | 'input' | 'context_provider';
-        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
          * Recorded on or after this time (ISO 8601)
          */
@@ -128247,7 +128247,7 @@ export type GetOpenappaExternalConsultsResponses = {
             externalName: string;
             backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
             request: unknown;
-            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
             answer: unknown;
             rawResponse: string | null;
             httpStatus: number | null;
@@ -128363,7 +128363,7 @@ export type GetOpenappaExternalConsultResponses = {
             externalName: string;
             backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
             request: unknown;
-            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
             answer: unknown;
             rawResponse: string | null;
             httpStatus: number | null;
@@ -131309,7 +131309,7 @@ export type GetOpenappaRemediesResponses = {
             } | null;
             tags: Array<string>;
             lastConsult: {
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 at: string;
             } | null;
             kind: 'authority';
@@ -131333,7 +131333,7 @@ export type GetOpenappaRemediesResponses = {
             } | null;
             tags: Array<string>;
             lastConsult: {
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 at: string;
             } | null;
             kind: 'sanitizer';
@@ -131552,7 +131552,7 @@ export type GetOpenappaTrustAudienceResponses = {
                     battery: string;
                     runBy: 'archestra' | 'helper';
                     lastConsult: {
-                        outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                        outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                         at: string;
                     } | null;
                 } | null;
@@ -144736,10 +144736,10 @@ export type GetScheduleTriggersResponse = GetScheduleTriggersResponses[keyof Get
 
 export type CreateScheduleTriggerData = {
     body: {
-        name: string;
+        name?: string;
         agentId?: string;
         /**
-         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.
+         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId and name are then required.
          */
         projectId?: string;
         enabled?: boolean;

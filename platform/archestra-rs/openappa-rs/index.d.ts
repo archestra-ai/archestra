@@ -207,6 +207,9 @@ export interface DispatchPolicy {
   guardrails?: GuardrailsSettings
 }
 
+/** Decide a turn's ordinary proposals under one authenticated session envelope. */
+export declare function dispatchToolCalls(input: string, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<string>
+
 export interface EditedPolicy {
   /** The edited document, absent when an edit was refused. */
   content?: string
@@ -229,6 +232,14 @@ export declare function executeRemedyByOffer(input: string, policy: DispatchPoli
 
 /** The upstream pin and host replay boundary version stored with each run. */
 export declare function getOpenappaReplayEngineVersion(): string
+
+/**
+ * Read the immutable deployment line variant (`"enforce"`, `"observe"`, or
+ * `"enforce-approved"`) that a started session opened on, without mutating or
+ * publishing any deployment. Returns `None` before the session starts or for
+ * a legacy family opened before deployment lines.
+ */
+export declare function getOpenappaSessionLineVariant(organizationId: string, sessionId: string, encryption?: ContentEncryption | undefined | null): Promise<'enforce' | 'observe' | 'enforce-approved' | null>
 
 /**
  * Read the current label of a started session without mutating its trajectory.
@@ -333,6 +344,12 @@ export declare function loadDeferredReturn(lookup: DeferredReturnLookup, policy:
  */
 export declare function loadOfferReview(organizationId: string, sessionId: string, offerId: string, presenter: 'runtime' | 'attended' | 'delegated' | 'unknown' | 'reviewer', encryption?: ContentEncryption | undefined | null): Promise<OfferReviewOutput | null>
 
+/**
+ * All deferred returns owned by a parent session, paired with each child's scoped session id,
+ * native child id, and bound spawn call id.
+ */
+export declare function loadParentDeferredReturns(lookup: ParentDeferredReturnsLookup, policy: DispatchPolicy, encryption?: ContentEncryption | undefined | null): Promise<Array<ParentDeferredReturn>>
+
 export interface OfferReviewOutput {
   offerId: string
   text: string
@@ -373,6 +390,32 @@ export interface OpenappaStatus {
   audience: string
   /** The organization's policy revision the session's next event is decided under. */
   policyRevision: number
+}
+
+export interface ParentDeferredReturn {
+  /** The parent's spawn tool call id, when bound. */
+  spawnCallId?: string
+  /** Fully scoped child session id. */
+  childSessionId: string
+  /** Client-native child id, when present. */
+  childNativeId?: string
+  /** The text presented to the parent in place of the subagent's answer. */
+  notice: string
+  /** What the session's control call quotes to take the answer, and to drop it. */
+  accept: string
+  discard: string
+}
+
+export interface ParentDeferredReturnsLookup {
+  organizationId: string
+  /** The parent session that owns the deferred returns. */
+  sessionId: string
+  /** The control tool and reporting tool, spelled the way this session's model calls them. */
+  controlTool: string
+  supportsDelegation: boolean
+  yellTool?: string
+  /** Who presents the lookup, as the host authenticated the request. */
+  presenter: 'runtime' | 'attended' | 'delegated' | 'unknown'
 }
 
 /**

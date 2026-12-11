@@ -31,4 +31,8 @@ export async function drainBackgroundWork(): Promise<void> {
   }
 }
 
+export function hasBackgroundWork(): boolean {
+  return pending.size > 0;
+}
+
 const pending = new Set<Promise<unknown>>();

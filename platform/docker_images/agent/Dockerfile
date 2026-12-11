@@ -22,7 +22,7 @@ RUN apt-get update -qq \
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
+FROM dhi.io/golang:1.27.5-debian13-dev@sha256:4f8f4c151b5db4a1500c6bdce24baba3b83a1893876d2388b29834592abd0dea AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -42,7 +42,7 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.23.0-debian13-dev@sha256:a89b0c42962dcb7359bfd76dfeb3bbcd101b1652661ba20b602fe538925b746e AS agent-base
+FROM dhi.io/node:24.23.0-debian13-dev@sha256:c39ce62bfa031e2af95b2d14f8b45ad3dad5f7e18b3f19445fc989fdb35c8cf3 AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the

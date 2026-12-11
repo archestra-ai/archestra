@@ -9,7 +9,7 @@ ARG DOCKER_CLI_COMMIT=5927d80c76b3ce5cf782be818922966e8a0d87a3
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.26.11-alpine3.23-dev@sha256:ce43ded8c6a608c5b995f5ee2fd9bbccac114ddd0bd471ab29e64cfe01841910 AS go-builder-base
+FROM dhi.io/golang:1.26.12-alpine3.23-dev@sha256:081002a4947cb5816d4a506c327a554ba30ab3ebd88926b3839dd297153b3ade AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
@@ -117,7 +117,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:4ca0fa2d4cd987aba00176818b576586ffc52348744bf03765c6a8cca901d5dc AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:9a08415cb0087d974160b725569e3991aad1754d265b015f91c683873e55a506 AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned

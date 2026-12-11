@@ -1588,3 +1588,80 @@ test('settle_call closes a zero-subagent Workflow only when verified_task_id mat
     );
   }
 });
+
+test('a block-executed void spawn offer takes precedence over the host default deferred fallback on retry unless inline deferred is explicit', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const { parent, hook, remedy, spawnCall } = family();
+
+  assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
+
+  const blocked = await hook(
+    parent,
+    spawnCall('void-block', {
+      arguments: { message: 'work without returning' },
+      spawn_naming: 'named',
+      clears_ahead: true,
+      declares: { label: { trust: 'nonexistent_rank' } },
+    }),
+  );
+  assert.equal(blocked.decision, 'deny_call', JSON.stringify(blocked));
+  const voidOffer = (blocked.offers ?? []).find((offer) => offer.returns === 'void');
+  assert.ok(voidOffer?.offer_id, `expected a void return offer on ${JSON.stringify(blocked)}`);
+
+  const executed = await remedy(parent, 'remedy-void-1', { offer_id: voidOffer.offer_id });
+  assert.equal(executed.result.isError, false, JSON.stringify(executed));
+
+  // Unmarked retry carrying only the host default deferred fallback spends the standing void block approval.
+  const retried = await hook(
+    parent,
+    spawnCall('void-retry', {
+      arguments: { message: 'work without returning' },
+      spawn_naming: 'named',
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(retried.decision, 'allow_call', JSON.stringify(retried));
+  assert.equal(retried.no_return, true, JSON.stringify(retried));
+  assert.equal(retried.defers_return, undefined, JSON.stringify(retried));
+
+  // Subsequent identical unmarked spawn after the standing approval was consumed reverts to default deferred.
+  const nextSpawn = await hook(
+    parent,
+    spawnCall('after-consumed', {
+      arguments: { message: 'work without returning' },
+      spawn_naming: 'named',
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(nextSpawn.decision, 'allow_call', JSON.stringify(nextSpawn));
+  assert.equal(nextSpawn.defers_return, true, JSON.stringify(nextSpawn));
+  assert.equal(nextSpawn.no_return, undefined, JSON.stringify(nextSpawn));
+
+  // Explicit inline deferred (`clears_ahead: true`) still runs as deferred even when a void block approval stands.
+  const blockedAgain = await hook(
+    parent,
+    spawnCall('void-block-2', {
+      arguments: { message: 'explicit deferred wins' },
+      spawn_naming: 'named',
+      clears_ahead: true,
+      declares: { label: { trust: 'nonexistent_rank' } },
+    }),
+  );
+  const secondVoidOffer = (blockedAgain.offers ?? []).find((offer) => offer.returns === 'void');
+  assert.ok(secondVoidOffer?.offer_id, JSON.stringify(blockedAgain));
+  const executedAgain = await remedy(parent, 'remedy-void-2', { offer_id: secondVoidOffer.offer_id });
+  assert.equal(executedAgain.result.isError, false, JSON.stringify(executedAgain));
+
+  const explicitDeferred = await hook(
+    parent,
+    spawnCall('explicit-deferred', {
+      arguments: { message: 'explicit deferred wins' },
+      spawn_naming: 'named',
+      clears_ahead: true,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(explicitDeferred.decision, 'allow_call', JSON.stringify(explicitDeferred));
+  assert.equal(explicitDeferred.defers_return, true, JSON.stringify(explicitDeferred));
+  assert.equal(explicitDeferred.no_return, undefined, JSON.stringify(explicitDeferred));
+});

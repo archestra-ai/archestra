@@ -1578,21 +1578,34 @@ impl State {
         } else if input.event == HookEventKind::ChildAddress {
             (self.address_child(pg, &input, &actor).await?, true)
         } else {
+            let mut effective_call_declares = input.declares.clone();
             let event = match input.event {
-                HookEventKind::ToolCall => HookEvent::ToolCall {
-                    actor: actor.clone(),
-                    call: proposed(&input)?,
-                    call_id: Some(operation.clone()),
-                    spawn: spawn_kind(input.spawn, input.spawn_naming, input.fan_out_spawn),
-                    prompt: fan_out_prompt(
-                        &input.session_id,
-                        &operation,
-                        input.fan_out_spawn,
-                        input.fan_out_keyed,
-                    ),
-                    ruling: None,
-                    declares: input.declares.clone().map(DeclaredReturn::from),
-                },
+                HookEventKind::ToolCall => {
+                    let call = proposed(&input)?;
+                    effective_call_declares =
+                        self.effective_spawn_declaration(SpawnProposalDeclaration {
+                            actor: &actor,
+                            operation_id: &operation,
+                            spawn: input.spawn,
+                            clears_ahead: input.clears_ahead,
+                            declares: effective_call_declares,
+                            call: &call,
+                        })?;
+                    HookEvent::ToolCall {
+                        actor: actor.clone(),
+                        call,
+                        call_id: Some(operation.clone()),
+                        spawn: spawn_kind(input.spawn, input.spawn_naming, input.fan_out_spawn),
+                        prompt: fan_out_prompt(
+                            &input.session_id,
+                            &operation,
+                            input.fan_out_spawn,
+                            input.fan_out_keyed,
+                        ),
+                        ruling: None,
+                        declares: effective_call_declares.clone().map(DeclaredReturn::from),
+                    }
+                }
                 HookEventKind::Prompt => HookEvent::Prompt {
                     actor: actor.clone(),
                     text: String::new(),
@@ -1660,7 +1673,7 @@ impl State {
                 self.decided(
                     &actor,
                     &operation,
-                    input.declares.as_ref(),
+                    effective_call_declares.as_ref(),
                     &outcome.decision,
                 )?,
                 judged(&outcome.decision),
@@ -2138,12 +2151,22 @@ impl State {
     ) -> napi::Result<Recovery> {
         let call = recorded_call(context.clone(), recorded.clone())?;
         let declares = recorded_declaration(&recorded)?;
-        if recorded_clears_ahead(&recorded) {
+        let clears_ahead = recorded_clears_ahead(&recorded);
+        if clears_ahead {
             self.clear_ahead_for_call(actor, &operation.operation_id)?;
         }
+        let proposed_call = proposed_recorded_call(&call)?;
+        let effective_declares = self.effective_spawn_declaration(SpawnProposalDeclaration {
+            actor,
+            operation_id: &operation.operation_id,
+            spawn: call.spawn,
+            clears_ahead,
+            declares,
+            call: &proposed_call,
+        })?;
         let event = HookEvent::ToolCall {
             actor: actor.clone(),
-            call: proposed_recorded_call(&call)?,
+            call: proposed_call,
             call_id: Some(operation.operation_id.clone()),
             spawn: spawn_kind(call.spawn, call.spawn_naming, call.fan_out_spawn),
             prompt: fan_out_prompt(
@@ -2153,7 +2176,7 @@ impl State {
                 call.fan_out_keyed,
             ),
             ruling: None,
-            declares: declares.clone().map(DeclaredReturn::from),
+            declares: effective_declares.clone().map(DeclaredReturn::from),
         };
         let outcome = hooks::handle_embedded_with_options(
             &self.runtime,
@@ -2169,7 +2192,7 @@ impl State {
         let decision = self.decided(
             actor,
             &operation.operation_id,
-            declares.as_ref(),
+            effective_declares.as_ref(),
             &outcome.decision,
         )?;
         if !judged(&outcome.decision) {
@@ -2208,6 +2231,200 @@ impl State {
         }
         Ok(())
     }
+
+    /// Drops the host's implicit `DeclaredReturn::Deferred` fallback when the
+    /// acting trajectory holds a current, unspent, unbound non-deferred spawn
+    /// approval for the same call (for example after executing a block remedy
+    /// offer on an earlier non-deferred spawn proposal), or when replaying an
+    /// already-committed non-deferred decision for `operation_id`.
+    fn effective_spawn_declaration(
+        &self,
+        proposal: SpawnProposalDeclaration<'_>,
+    ) -> napi::Result<Option<crate::input::DeclaredReturn>> {
+        if !proposal.spawn
+            || proposal.clears_ahead
+            || !matches!(
+                proposal.declares,
+                Some(crate::input::DeclaredReturn::Deferred)
+            )
+        {
+            return Ok(proposal.declares);
+        }
+        let Ok(canonical_args) = appa_engine::params::CanonicalArguments::parse(
+            proposal.call.arguments.get().as_bytes(),
+        ) else {
+            return Ok(proposal.declares);
+        };
+        let log = match self.store.log(&proposal.actor.root) {
+            Ok(log) => log,
+            Err(appa_eventlog::ReadError::UnknownRoot { .. }) => return Ok(proposal.declares),
+            Err(error) => return Err(storage(error)),
+        };
+        let acting = proposal
+            .actor
+            .child
+            .as_ref()
+            .unwrap_or(&proposal.actor.root);
+        let acting_id = appa_engine::value::TrajectoryId::new(&acting.0);
+        let batches = log.stamped_batches();
+        if standing_non_deferred_spawn_approval(
+            &batches,
+            self.served,
+            &acting_id,
+            proposal.operation_id,
+            &proposal.call.tool,
+            &canonical_args,
+        ) {
+            return Ok(None);
+        }
+        Ok(proposal.declares)
+    }
+}
+
+struct SpawnProposalDeclaration<'a> {
+    actor: &'a Actor,
+    operation_id: &'a str,
+    spawn: bool,
+    clears_ahead: bool,
+    declares: Option<crate::input::DeclaredReturn>,
+    call: &'a ProposedCall,
+}
+
+fn standing_non_deferred_spawn_approval(
+    batches: &[appa_engine::engine::StampedBatch<'_>],
+    served_revision: Option<u64>,
+    acting: &appa_engine::value::TrajectoryId,
+    operation_id: &str,
+    tool: &str,
+    canonical_args: &appa_engine::params::CanonicalArguments,
+) -> bool {
+    use appa_engine::{
+        basis::{PolicyBasis, SubjectKey},
+        fact::Fact,
+        transition::ProposalBatchId,
+        value::{CallOccurrence, OfferId, ResolvedCall, TrajectoryId},
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let target_occurrence = CallOccurrence::new(operation_id);
+    for batch in batches.iter().rev() {
+        for fact in batch.facts.iter().rev() {
+            if let Fact::ProposalBatchDecided {
+                trajectory,
+                spawn,
+                occurrence: Some(occurrence),
+                ..
+            } = fact
+                && trajectory == acting
+                && occurrence == &target_occurrence
+            {
+                return !spawn.is_some_and(|mark| mark.deferral());
+            }
+        }
+    }
+
+    let mut view_stamp: Option<u64> = None;
+    let mut family_version: u64 = 0;
+    let mut flow_versions: BTreeMap<TrajectoryId, u64> = BTreeMap::new();
+    let mut subject_generations: BTreeMap<SubjectKey, u64> = BTreeMap::new();
+    let mut batch_deferral: BTreeMap<(ProposalBatchId, u32), bool> = BTreeMap::new();
+    let mut offer_deferral: BTreeMap<OfferId, bool> = BTreeMap::new();
+    let mut unspent: BTreeSet<OfferId> = BTreeSet::new();
+    let mut approvals: BTreeMap<OfferId, (ResolvedCall, PolicyBasis)> = BTreeMap::new();
+
+    for batch in batches {
+        let batch_revision = batch.revision.map(|revision| revision.value());
+        if let (Some(revision), Some(stamp)) = (batch_revision, view_stamp)
+            && revision > stamp
+        {
+            family_version += 1;
+        }
+        if batch.facts.is_empty() {
+            view_stamp = batch_revision.or(view_stamp);
+            continue;
+        }
+        for fact in batch.facts {
+            match fact {
+                Fact::BasisAdvanced { advance, .. } => {
+                    if advance.family {
+                        family_version += 1;
+                    }
+                    for trajectory in &advance.flows {
+                        *flow_versions.entry(trajectory.clone()).or_default() += 1;
+                    }
+                    for subject in &advance.subjects {
+                        *subject_generations.entry(subject.clone()).or_default() += 1;
+                    }
+                }
+                Fact::ProposalBatchDecided { batch, spawn, .. } => {
+                    if let Some(mark) = spawn
+                        && let Ok(position) = u32::try_from(mark.index())
+                    {
+                        batch_deferral.insert((batch.clone(), position), mark.deferral());
+                    }
+                }
+                Fact::OfferOpened { offer, subject, .. } => {
+                    let deferral = match subject {
+                        SubjectKey::Call {
+                            batch, position, ..
+                        } => batch_deferral
+                            .get(&(batch.clone(), *position))
+                            .copied()
+                            .unwrap_or(false),
+                        SubjectKey::Approval(_)
+                        | SubjectKey::ConfinedResult(_)
+                        | SubjectKey::Return(_) => false,
+                    };
+                    offer_deferral.insert(*offer, deferral);
+                }
+                Fact::CallApproved {
+                    trajectory,
+                    offer,
+                    call,
+                    return_policy,
+                    basis,
+                    occurrence,
+                    ..
+                } => {
+                    if trajectory == acting
+                        && occurrence.is_none()
+                        && return_policy.is_some()
+                        && !offer_deferral.get(offer).copied().unwrap_or(false)
+                    {
+                        unspent.insert(*offer);
+                        approvals.insert(*offer, (call.clone(), *basis));
+                    }
+                }
+                Fact::CallApprovalConsumed { offer, .. } => {
+                    unspent.remove(offer);
+                }
+                _ => {}
+            }
+        }
+        view_stamp = batch_revision.or(view_stamp);
+    }
+
+    if let (Some(served), Some(stamp)) = (served_revision, view_stamp)
+        && served > stamp
+    {
+        family_version += 1;
+    }
+
+    let current_flow = flow_versions.get(acting).copied().unwrap_or(0);
+    unspent.iter().any(|offer| {
+        let Some((approved_call, basis)) = approvals.get(offer) else {
+            return false;
+        };
+        let current_subject = subject_generations
+            .get(&SubjectKey::Approval(*offer))
+            .copied()
+            .unwrap_or(0);
+        approved_call.tool().as_str() == tool
+            && approved_call.canonical_arguments() == canonical_args
+            && basis.family.value() == family_version
+            && basis.flow.value() == current_flow
+            && basis.subject.value() == current_subject
+    })
 }
 
 fn fan_out_prompt(
@@ -2338,6 +2555,210 @@ mod fan_out_lookup_tests {
             serde_json::from_str::<Value>(&refused_err.reason).unwrap()["code"],
             "trajectory",
         );
+    }
+
+    #[test]
+    fn standing_non_deferred_spawn_approval_tracks_currency_revision_consumption_and_replay() {
+        use appa_engine::{
+            audience::AudienceEvidence,
+            basis::{BasisAdvance, DecidedAct, SubjectKey},
+            engine::StampedBatch,
+            fact::{Fact, ReturnPolicy},
+            params::CanonicalArguments,
+            plan::{ExecutableRemedyPlan, PlanId},
+            profile::PolicyRevision,
+            transition::{ProposalBatchId, SpawnMark},
+            value::{BlockId, CallOccurrence, DispatchId, OfferId, ResolvedCall, TrajectoryId},
+        };
+        use std::collections::BTreeSet;
+
+        let acting = TrajectoryId::new("parent");
+        let args = CanonicalArguments::parse(br#"{"prompt":"investigate"}"#).unwrap();
+        let other_args = CanonicalArguments::parse(br#"{"prompt":"other"}"#).unwrap();
+        let call: ResolvedCall = serde_json::from_value(json!({
+            "tool": "spawn_subagent",
+            "arguments": "{\"prompt\":\"investigate\"}",
+            "annotation": null,
+        }))
+        .unwrap();
+        let offer_id: OfferId = serde_json::from_value(json!(
+            "1111111111111111111111111111111111111111111111111111111111111111"
+        ))
+        .unwrap();
+        let block_id: BlockId = serde_json::from_value(json!(
+            "2222222222222222222222222222222222222222222222222222222222222222"
+        ))
+        .unwrap();
+        let plan_id: PlanId = serde_json::from_value(json!(0)).unwrap();
+        let batch_id = ProposalBatchId::new("batch-1");
+        let basis_zero = serde_json::from_value(json!({
+            "family": 0,
+            "flow": 0,
+            "subject": 0,
+        }))
+        .unwrap();
+        let opened = Fact::OfferOpened {
+            trajectory: acting.clone(),
+            offer: offer_id,
+            block: block_id,
+            act: DecidedAct::Proposals(batch_id.clone()),
+            call: call.digest(),
+            subject: SubjectKey::Call {
+                trajectory: acting.clone(),
+                batch: batch_id.clone(),
+                position: 0,
+            },
+            plan: ExecutableRemedyPlan {
+                id: plan_id,
+                steps: Vec::new(),
+                required: Vec::new(),
+            },
+            basis: basis_zero,
+            evidence: AudienceEvidence::default(),
+        };
+
+        let base_facts = vec![
+            Fact::ProposalBatchDecided {
+                trajectory: acting.clone(),
+                batch: batch_id.clone(),
+                proposals: vec![call.clone()],
+                spawn: Some(SpawnMark::at(0)),
+                released: Vec::new(),
+                evidence: AudienceEvidence::default(),
+                occurrence: Some(CallOccurrence::new("call:blocked")),
+            },
+            opened,
+            Fact::CallApproved {
+                trajectory: acting.clone(),
+                offer: offer_id,
+                call: call.clone(),
+                plan: plan_id,
+                acceptance: None,
+                rulings: Vec::new(),
+                output: None,
+                return_policy: Some(ReturnPolicy::Void),
+                basis: basis_zero,
+                evidence: AudienceEvidence::default(),
+                occurrence: None,
+                carries: None,
+            },
+        ];
+
+        let batches = [StampedBatch {
+            revision: Some(PolicyRevision::FIRST),
+            facts: &base_facts,
+        }];
+        assert!(standing_non_deferred_spawn_approval(
+            &batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+        assert!(!standing_non_deferred_spawn_approval(
+            &batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &other_args,
+        ));
+        // Crossing to policy revision 2 invalidates revision 1 approvals.
+        assert!(!standing_non_deferred_spawn_approval(
+            &batches,
+            Some(2),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+
+        // Moving the trajectory's flow basis makes the standing approval stale.
+        let flow_moved = [Fact::BasisAdvanced {
+            trajectory: acting.clone(),
+            act: DecidedAct::Proposals(ProposalBatchId::new("batch-2")),
+            advance: BasisAdvance {
+                family: false,
+                flows: BTreeSet::from([acting.clone()]),
+                subjects: Vec::new(),
+            },
+            revision: Some(PolicyRevision::FIRST),
+        }];
+        let stale_batches = [
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &base_facts,
+            },
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &flow_moved,
+            },
+        ];
+        assert!(!standing_non_deferred_spawn_approval(
+            &stale_batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+
+        // Consuming the approval retires it for later calls, while replaying the
+        // consuming operation_id keeps its committed non-deferred class.
+        let dispatch = DispatchId::new(acting.clone(), call.digest(), 0);
+        let consumed = [
+            Fact::BasisAdvanced {
+                trajectory: acting.clone(),
+                act: DecidedAct::Proposals(ProposalBatchId::new("batch-retry")),
+                advance: BasisAdvance {
+                    family: false,
+                    flows: BTreeSet::new(),
+                    subjects: vec![SubjectKey::Approval(offer_id)],
+                },
+                revision: Some(PolicyRevision::FIRST),
+            },
+            Fact::CallApprovalConsumed {
+                trajectory: acting.clone(),
+                offer: offer_id,
+                dispatch: dispatch.clone(),
+            },
+            Fact::ProposalBatchDecided {
+                trajectory: acting.clone(),
+                batch: ProposalBatchId::new("batch-retry"),
+                proposals: vec![call],
+                spawn: Some(SpawnMark::at(0)),
+                released: vec![dispatch],
+                evidence: AudienceEvidence::default(),
+                occurrence: Some(CallOccurrence::new("call:retry")),
+            },
+        ];
+        let consumed_batches = [
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &base_facts,
+            },
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &consumed,
+            },
+        ];
+        assert!(standing_non_deferred_spawn_approval(
+            &consumed_batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+        assert!(!standing_non_deferred_spawn_approval(
+            &consumed_batches,
+            Some(1),
+            &acting,
+            "call:next",
+            "spawn_subagent",
+            &args,
+        ));
     }
 }
 

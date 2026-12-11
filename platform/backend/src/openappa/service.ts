@@ -707,6 +707,7 @@ async function binding() {
             hostname: new URL(config.frontendBaseUrl).hostname,
           }
         : undefined,
+      config.openappa.cacheMaxBytes,
     );
     setOpenappaEngineMetricsCollector(module.collectOpenappaMetrics);
     return module;

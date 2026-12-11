@@ -273,7 +273,7 @@ export interface IncludeDeclaration {
   line: number
 }
 
-export declare function initializeOpenappa(databaseUrl: string, postgresMaxConnections: number, reporting?: ReportingOptions | undefined | null): Promise<void>
+export declare function initializeOpenappa(databaseUrl: string, postgresMaxConnections: number, reporting?: ReportingOptions | undefined | null, cacheMaxBytes?: number | undefined | null): Promise<void>
 
 /**
  * Validates an uploaded battery package with the marketplace's own checks and reads

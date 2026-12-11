@@ -127,6 +127,20 @@ class MemberModel {
     return member && { ...member };
   }
 
+  static async hasMembership(userId: string, organizationId: string) {
+    const [row] = await db
+      .select({ id: schema.membersTable.id })
+      .from(schema.membersTable)
+      .where(
+        and(
+          eq(schema.membersTable.userId, userId),
+          eq(schema.membersTable.organizationId, organizationId),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
+  }
+
   /**
    * Hand {@link getByUserId} a member row this read request already read, the
    * one it would return for the row's user and organization.

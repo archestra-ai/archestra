@@ -53,7 +53,7 @@ export function claudeCodeNativeChildIds(context: AppaMatchContext): {
  * `options.items.properties` (`additionalProperties: false`) and rejects cards
  * that include it with `InputValidationError`.
  */
-export function claudeAskUserQuestionSupportsOptionPreview(context?: {
+function claudeAskUserQuestionSupportsOptionPreview(context?: {
   headers?: IncomingHttpHeaders;
   requestBody?: unknown;
 }): boolean {

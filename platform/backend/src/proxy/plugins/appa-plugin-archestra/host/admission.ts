@@ -6,7 +6,7 @@ import { ConversationModel } from "@/models";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import type { RuntimeIdentitySnapshot } from "@/models/proxy-request-context";
-import { scopedSessionId } from "@/openappa/actor";
+import { clientSessionId, scopedSessionId } from "@/openappa/actor";
 import { resolveChildTrajectoryReferences } from "@/openappa/child-trajectory-reference";
 import { newestLast, sessionLineage } from "@/openappa/lineage";
 import {
@@ -620,6 +620,16 @@ export async function admitOpenappaRequest(params: {
       };
       trajectory.session = session;
     }
+    if (
+      !runtimeSession &&
+      !subagentBinding &&
+      trajectory.adapter?.isEphemeralSideRequest?.({
+        headers,
+        requestBody: params.originalRequest,
+      })
+    ) {
+      return { kind: "ungoverned" };
+    }
     if (await unenforcedSessionReason(trajectory.session)) {
       // The session started while enforcement was off. OpenAPPA never
       // governs it: the request goes on as if enforcement were off.
@@ -656,6 +666,7 @@ export async function admitOpenappaRequest(params: {
     // user whose conversation it is: without one there is nothing to
     // check the binding against, so the request is refused rather than
     // bound unchecked.
+    let verifiedConversationId: string | undefined;
     if (isInternalChat && !appaUserId)
       throw new ApiError(
         403,
@@ -676,6 +687,22 @@ export async function admitOpenappaRequest(params: {
           "OpenAPPA Chat session does not match the authenticated conversation",
         );
       }
+      verifiedConversationId = session.session_id;
+    } else if (subagentBinding && appaUserId) {
+      const rootCandidate = clientSessionId(
+        subagentBinding.session.session_id,
+      ).split(":")[0];
+      if (
+        rootCandidate &&
+        UUID_CONVERSATION_ID_PATTERN.test(rootCandidate) &&
+        (await ConversationModel.getAgentIdForUser(
+          rootCandidate,
+          appaUserId,
+          agent.organizationId,
+        ))
+      ) {
+        verifiedConversationId = rootCandidate;
+      }
     }
     return {
       kind: "governed",
@@ -684,7 +711,9 @@ export async function admitOpenappaRequest(params: {
       callerId,
       family,
       hasNativeClientSession,
-      facts,
+      facts: verifiedConversationId
+        ? { ...facts, conversationId: verifiedConversationId }
+        : facts,
     };
   }
   if (
@@ -771,8 +800,12 @@ type AdmissionFacts = Pick<
   | "runtimeTaskId"
   | "agentRuntimeRun"
   | "chatSource"
+  | "conversationId"
   | "summaryRequest"
 >;
+
+const UUID_CONVERSATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type OpenappaPrincipal = {
   /** The user a platform credential proves, not one a header names. */

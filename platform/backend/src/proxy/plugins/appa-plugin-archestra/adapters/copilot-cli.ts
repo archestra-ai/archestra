@@ -191,13 +191,18 @@ export class AppaCopilotCliAdapter implements AppaClientAdapter {
     if (text === undefined) return undefined;
     const launch = BACKGROUND_LAUNCH.exec(text);
     if (!launch) return undefined;
-    if (text.length > 4096 || /<[a-z_]+>/i.test(text)) {
+    if (text.length > 4096 || hasAsciiXmlTag(text)) {
       throw new ApiError(
         409,
         "OpenAPPA withheld an invalid Copilot CLI child launch acknowledgment",
       );
     }
     return text;
+  }
+
+  launchIdentity(text: string): { childNativeId: string } | undefined {
+    const childNativeId = copilotBackgroundLaunchAgentId(text);
+    return childNativeId ? { childNativeId } : undefined;
   }
 
   /** A sync `task` result, or a `read_agent` report of a finished child. */
@@ -340,4 +345,40 @@ function readCopilotAnswer(
   if (value === "Approve") return "approve";
   if (value === "Deny") return "deny";
   return "none";
+}
+
+function hasAsciiXmlTag(text: string): boolean {
+  for (
+    let index = text.indexOf("<");
+    index !== -1;
+    index = text.indexOf("<", index + 1)
+  ) {
+    let cursor = index + 1;
+    while (cursor < text.length) {
+      const code = text.charCodeAt(cursor);
+      const isAsciiWord =
+        (code >= 0x41 && code <= 0x5a) ||
+        (code >= 0x61 && code <= 0x7a) ||
+        code === 0x5f;
+      if (!isAsciiWord) break;
+      cursor += 1;
+    }
+    if (cursor > index + 1 && text.charCodeAt(cursor) === 0x3e) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extracts the Copilot background `agent_id` UUID from a valid background
+ * launch acknowledgment (`Agent started in background with agent_id: <uuid>.`).
+ */
+export function copilotBackgroundLaunchAgentId(
+  text: string | undefined,
+): string | undefined {
+  if (!text || text.length > 4096) return undefined;
+  const launch = BACKGROUND_LAUNCH.exec(text);
+  if (!launch || hasAsciiXmlTag(text)) return undefined;
+  return launch[1];
 }

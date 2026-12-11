@@ -131,6 +131,10 @@ const native = vi.hoisted(() => ({
     errors: [],
   })),
   validateHostedOpenappaPolicy: vi.fn(async () => []),
+  getOpenappaSessionLineVariant: vi.fn(
+    async (): Promise<"enforce" | "observe" | "enforce-approved" | null> =>
+      null,
+  ),
   composeOpenappaPolicy: vi.fn(
     async (input: {
       root: string;
@@ -723,6 +727,88 @@ describe("APPA feature boundary", () => {
       ]);
     },
   );
+
+  test("appends a pinned-session mode drift note to archestra__yell when the deployment switched to observe after session open", async () => {
+    config.openappa.yellEnabled = true;
+    config.openappa.yellForwardingEnabled = false;
+    config.analytics.enabled = false;
+    await GuardrailsDeploymentModel.set({
+      enabled: true,
+      mode: "observe",
+      humanApprovalMode: "everywhere",
+      unapprovableBlockMode: "allow",
+    });
+    native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "mcp_result",
+        result: { content: [{ type: "text", text: "Receipt report-drift" }] },
+      }),
+    );
+    const result = await executeArchestraTool(
+      "archestra__yell",
+      { message: "Still enforcing in old session", with_trajectory: false },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report-drift",
+      },
+    );
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode and stays in that mode until it ends. New sessions now open under "observe" mode. Start a new session for that mode to take effect.',
+      },
+    ]);
+  });
+
+  test("appends an accurate immediate-bypass drift note to archestra__yell when deployment mode switches to off during yell on an open session", async () => {
+    config.openappa.yellEnabled = true;
+    config.openappa.yellForwardingEnabled = false;
+    config.analytics.enabled = false;
+    await GuardrailsDeploymentModel.set({
+      enabled: true,
+      mode: "enforce",
+      humanApprovalMode: "everywhere",
+      unapprovableBlockMode: "allow",
+    });
+    native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+    native.dispatchHook.mockImplementationOnce(async () => {
+      await GuardrailsDeploymentModel.set({
+        enabled: false,
+        mode: "off",
+        humanApprovalMode: "everywhere",
+        unapprovableBlockMode: "allow",
+      });
+      return JSON.stringify({
+        decision: "mcp_result",
+        result: {
+          content: [{ type: "text", text: "Receipt report-drift-off" }],
+        },
+      });
+    });
+    const result = await executeArchestraTool(
+      "archestra__yell",
+      { message: "Checking mode off behavior", with_trajectory: false },
+      {
+        agent: { id: yellAgentId, name: "Assistant" },
+        agentId: "agent",
+        organizationId,
+        userId: "alice",
+        sessionId: "conversation",
+        currentToolCallId: "report-drift-off",
+      },
+    );
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".',
+      },
+    ]);
+  });
 
   test.for([
     { caller: "editor", owner: "caller", refusal: null },
@@ -3587,8 +3673,30 @@ describe("APPA feature boundary", () => {
     ).toMatchObject({ tool: "agent__remote", spawn: false });
   });
 
-  test.each<{ declaration: SpawnReturnDeclaration; declares: unknown }>([
+  test.each<{
+    declaration: SpawnReturnDeclaration;
+    declares: unknown;
+    named?: boolean;
+  }>([
     { declaration: { kind: "deferred" }, declares: { deferred: true } },
+    {
+      declaration: { kind: "as_spoken" },
+      declares: { label: {} },
+      named: true,
+    },
+    {
+      declaration: {
+        kind: "floor",
+        label: { trust: "untrusted", audience: ["team-a"] },
+      },
+      declares: { label: { trust: "untrusted", audience: ["team-a"] } },
+      named: true,
+    },
+    {
+      declaration: { kind: "no_return" },
+      declares: { no_return: true },
+      named: true,
+    },
     {
       declaration: {
         kind: "attested",
@@ -3602,13 +3710,14 @@ describe("APPA feature boundary", () => {
         label: {},
         return_schema: {
           type: "object",
+          additionalProperties: false,
           properties: { days: { type: "integer" } },
         },
       },
     },
   ])(
     "dispatches a spawn that declares its return once, carrying the declaration ($declaration.kind)",
-    async ({ declaration, declares }) => {
+    async ({ declaration, declares, named }) => {
       native.dispatchHook.mockResolvedValue(
         JSON.stringify({ decision: "allow_call", spawn_binding: "fork-1" }),
       );
@@ -3622,6 +3731,7 @@ describe("APPA feature boundary", () => {
         await evaluateToolCalls(session, [call], {
           canonicalize: (name) => name,
           spawnCallIds: new Set([call.id]),
+          ...(named ? { spawnNaming: () => "named" } : {}),
           declareSpawnReturn: () => declaration,
         }),
       ).toEqual([{ kind: "allow" }]);
@@ -3632,9 +3742,15 @@ describe("APPA feature boundary", () => {
           event: "tool_call",
           operation_id: "call:spawn",
           spawn: true,
+          ...(named ? { spawn_naming: "named" } : {}),
           declares,
         }),
       ]);
+      if (!named) {
+        expect(
+          JSON.parse(native.dispatchHook.mock.calls[0]?.[0] ?? "{}"),
+        ).not.toHaveProperty("spawn_naming");
+      }
     },
   );
 
@@ -3668,6 +3784,59 @@ describe("APPA feature boundary", () => {
       },
     ]);
     expect(native.dispatchHook).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(native.dispatchHook.mock.calls[0][0])).not.toHaveProperty(
+      "clears_ahead",
+    );
+  });
+
+  test("dispatches clears_ahead only for explicit inline declarations and preserves wire order across multi-spawn batches", async () => {
+    const dispatchedOrder: string[] = [];
+    native.dispatchHook.mockImplementation(async (raw: string) => {
+      const parsed = JSON.parse(raw) as { operation_id?: string };
+      if (parsed.operation_id === "call:spawn-default") {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      dispatchedOrder.push(parsed.operation_id ?? "");
+      return JSON.stringify({
+        decision: "allow_call",
+        spawn_binding: `sealed-${parsed.operation_id}`,
+      });
+    });
+
+    const calls = [
+      {
+        id: "spawn-default",
+        name: "Agent",
+        arguments: { prompt: "uses unspent ahead declaration" },
+      },
+      {
+        id: "spawn-inline",
+        name: "Agent",
+        arguments: { prompt: "explicit inline deferred" },
+      },
+    ];
+
+    expect(
+      await evaluateToolCalls(session, calls, {
+        canonicalize: (name) => name,
+        isSpawn: (name) => name === "Agent",
+        spawnNaming: () => "named",
+        declareSpawnReturn: () => ({ kind: "deferred" }),
+        clearsAheadDeclaration: (call) => call.id === "spawn-inline",
+      }),
+    ).toEqual([{ kind: "allow" }, { kind: "allow" }]);
+
+    expect(dispatchedOrder).toEqual([
+      "call:spawn-default",
+      "call:spawn-inline",
+    ]);
+    const first = JSON.parse(native.dispatchHook.mock.calls[0][0]);
+    const second = JSON.parse(native.dispatchHook.mock.calls[1][0]);
+    expect(first).not.toHaveProperty("clears_ahead");
+    expect(second).toMatchObject({
+      declares: { deferred: true },
+      clears_ahead: true,
+    });
   });
 
   test.each<{ case: string; returns: unknown[]; guided: boolean }>([
@@ -6126,6 +6295,51 @@ test.for(["mcp_result", "replace_output"])(
     expect(await startedUnenforced(session)).toBe(false);
   },
 );
+
+test("processProxyResults forwards failure outcome and settle_fan_out for failed no_return AgentSwarm results", async () => {
+  const dispatched: Array<Record<string, unknown>> = [];
+  native.dispatchHook.mockImplementation(async (raw: string) => {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    dispatched.push(parsed);
+    if (parsed.event === "tool_result") {
+      return JSON.stringify({
+        decision: "ack",
+        approved_output:
+          "[appa] Subagent swarm failed (no_return declared; output discarded).",
+        output_source: "runtime",
+      });
+    }
+    return JSON.stringify({ decision: "ack" });
+  });
+
+  const processed = await processProxyResults({
+    session,
+    canonicalize: (name) => name,
+    settleFanOut: (result) => result.name === "AgentSwarm",
+    results: [
+      {
+        id: "swarm-err-1",
+        name: "AgentSwarm",
+        content: "untrusted child failure payload",
+        isError: true,
+      },
+    ],
+  });
+
+  expect(dispatched).toContainEqual(
+    expect.objectContaining({
+      event: "tool_result",
+      tool_call_id: "swarm-err-1",
+      outcome: "failure",
+      settle_fan_out: true,
+    }),
+  );
+  expect(processed.toolResultUpdates["swarm-err-1"]).toEqual({
+    content:
+      "[appa] Subagent swarm failed (no_return declared; output discarded).",
+    outputSource: "runtime",
+  });
+});
 
 /** The fields of the warnings that name a missing fact. */
 function missingFactLogs(warn: { mock: { calls: unknown[][] } }): unknown[] {

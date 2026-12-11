@@ -284,8 +284,8 @@
     "searchText": "enable scheduled task trigger by id, resume reactivate turn on paused disabled schedule, cron job recurring automation, restart scheduled runs when due, unpause schedule"
   },
   "execute_remedy_plan": {
-    "definitionHash": "fd43eb1f9beeb7c88cd0f0088e39d17fad4d436cd5f77167bd50c6ee8499ea3a",
-    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return label trust audience, declare return schema, security policy override"
+    "definitionHash": "cb457be01ca486f87a4f3139023feff64e96d80ae3d5d10de3722c79f49082ff",
+    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return mode deferred as spoken no return, subagent return label trust audience, declare return schema, accept discard subagent answer"
   },
   "get_agent": {
     "definitionHash": "e6cbadb7426f51864c0ce63bb09f894718660a417d26782bcd1bad41018446ae",

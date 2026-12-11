@@ -238,10 +238,24 @@ pub(crate) fn operation_semantic(input: &Input) -> Value {
         "spawn_call_id": input.spawn_call_id,
         "child_native_id": input.child_native_id,
     });
+    if input.fan_out_spawn {
+        semantic["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        semantic["fan_out_keyed"] = Value::Bool(true);
+    }
     if let Some(declares) = &input.declares {
         semantic["declares"] = json!(declares);
     }
+    if input.clears_ahead {
+        semantic["clears_ahead"] = Value::Bool(true);
+    }
     semantic
+}
+
+/// Whether a recorded spawn call carries an explicit inline contract that clears an unspent ahead declaration.
+pub(crate) fn recorded_clears_ahead(semantic: &Value) -> bool {
+    semantic.get("clears_ahead").and_then(Value::as_bool) == Some(true)
 }
 
 /// The return a recorded call declared, read back from its semantic request.
@@ -266,6 +280,12 @@ pub(crate) fn tool_call_context(input: &Input) -> Value {
     // Recovery reads it back, so a re-driven spawn is released under the same naming.
     if !input.spawn_naming.is_unnamed() {
         context["spawn_naming"] = json!(input.spawn_naming);
+    }
+    if input.fan_out_spawn {
+        context["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        context["fan_out_keyed"] = Value::Bool(true);
     }
     if let Some(spelling) = &input.spelling {
         context["spelling"] = Value::String(spelling.clone());
@@ -728,7 +748,11 @@ mod tests {
         let context = crate::operations::tool_call_context(&named);
         let recovered = crate::remedy::recorded_call(Some(context), serde_json::json!({})).unwrap();
         assert_eq!(
-            crate::input::spawn_kind(recovered.spawn, recovered.spawn_naming),
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
             Some(appa_runtime_api::SpawnKind::Single(
                 appa_runtime_api::SpawnNaming::Named
             ))
@@ -741,7 +765,11 @@ mod tests {
         );
         let recovered = crate::remedy::recorded_call(Some(unnamed), serde_json::json!({})).unwrap();
         assert_eq!(
-            crate::input::spawn_kind(recovered.spawn, recovered.spawn_naming),
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
             Some(appa_runtime_api::SpawnKind::Single(
                 appa_runtime_api::SpawnNaming::Unnamed
             ))
@@ -791,12 +819,27 @@ mod tests {
         let deferred = serde_json::json!({"deferred": true});
         let semantic = crate::operations::operation_semantic(&spawn(Some(deferred.clone())));
         assert_eq!(semantic["declares"], deferred);
+        assert!(semantic.get("clears_ahead").is_none());
+        assert!(!crate::operations::recorded_clears_ahead(&semantic));
         assert_eq!(
             crate::operations::recorded_declaration(&semantic)
                 .unwrap()
                 .map(appa_runtime_api::DeclaredReturn::from),
             Some(appa_runtime_api::DeclaredReturn::Deferred)
         );
+
+        let mut inline_deferred = spawn(Some(deferred));
+        inline_deferred.clears_ahead = true;
+        let inline_semantic = crate::operations::operation_semantic(&inline_deferred);
+        assert_ne!(
+            inline_semantic, semantic,
+            "an inline deferred override is distinct from a default deferred declaration"
+        );
+        assert_eq!(
+            inline_semantic["clears_ahead"],
+            serde_json::Value::Bool(true)
+        );
+        assert!(crate::operations::recorded_clears_ahead(&inline_semantic));
 
         let undeclared = crate::operations::operation_semantic(&spawn(None));
         assert!(undeclared.get("declares").is_none());

@@ -811,3 +811,53 @@ pub async fn get_openappa_status(
         Err(_) => Err(panicked("OpenAPPA panicked while reading status")),
     }
 }
+
+/// Read the immutable deployment line variant (`"enforce"`, `"observe"`, or
+/// `"enforce-approved"`) that a started session opened on, without mutating or
+/// publishing any deployment. Returns `None` before the session starts or for
+/// a legacy family opened before deployment lines.
+#[napi(
+    js_name = "getOpenappaSessionLineVariant",
+    ts_return_type = "Promise<'enforce' | 'observe' | 'enforce-approved' | null>"
+)]
+pub async fn get_openappa_session_line_variant(
+    organization_id: String,
+    session_id: String,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<Option<String>> {
+    if organization_id.is_empty()
+        || organization_id.len() > 512
+        || organization_id.chars().any(char::is_control)
+    {
+        return Err(invalid_input("invalid organization identity"));
+    }
+    if session_id.is_empty() || session_id.len() > 1024 || session_id.chars().any(char::is_control)
+    {
+        return Err(invalid_input("invalid session identity"));
+    }
+    let result = AssertUnwindSafe(async move {
+        let state = initialized().await?.encrypted(encryption)?;
+        let session = SessionKey::new(&organization_id, &session_id);
+        let lookup = state.clone();
+        let root =
+            tokio::task::spawn_blocking(move || recorded_root(&Sql(&lookup.store), &session))
+                .await
+                .map_err(panicked)??;
+        let Some(root) = root else {
+            return Ok(None);
+        };
+        match state.followed(&organization_id, &root).await {
+            Err(error) if crate::errors::is_legacy_family(&error) => Ok(None),
+            Ok(family) => Ok(family.map(|family| family.variant.token().to_owned())),
+            Err(error) => Err(error),
+        }
+    })
+    .catch_unwind()
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(panicked(
+            "OpenAPPA panicked while reading session line variant",
+        )),
+    }
+}

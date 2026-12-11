@@ -360,6 +360,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `offer_id` | `string` | No |  |
 | `plan` | `string` | No |  |
+| `return_mode` | `"deferred" \| "as_spoken" \| "no_return"` | No |  |
 | `label` | `object` | No |  |
 | `label.trust` | `string` | No |  |
 | `label.audience` | `string[]` | No |  |

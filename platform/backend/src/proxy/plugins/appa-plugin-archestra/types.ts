@@ -37,6 +37,15 @@ export type AppaChildTrajectoryReceiptOutput = {
   inHistory: boolean;
 };
 
+export type AppaPreflightRunToolArgs = (params: {
+  requestedName: string;
+  toolArgs: Record<string, unknown>;
+  agentId: string;
+  organizationId?: string;
+  userId?: string;
+  conversationId?: string;
+}) => Promise<string | null>;
+
 export type AppaTrustedContext = {
   /** Established by the proxy after authentication and session-root validation. */
   session: OpenAppaSession;
@@ -48,6 +57,8 @@ export type AppaTrustedContext = {
   >;
   /** What the proxy prepared for this request before any adapter saw it. */
   request: AppaPreparedRequest;
+  /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
+  preflightRunToolArgs?: AppaPreflightRunToolArgs;
   /** Server-recognized client maintenance, not a child completion. */
   compaction?: boolean;
   /** Stable teammate identity from this caller's allowed native spawn. */
@@ -71,6 +82,8 @@ export type AppaTrustedContext = {
   agentRuntimeRun?: true;
   /** Present only for the proxy's loopback Chat call path. */
   chatSource?: AppaChatSource;
+  /** Server-verified persisted conversations row ID (internal Chat and its in-process subagents). */
+  conversationId?: string;
   /** The platform's own compaction summary: its tools are read-only context, never calls. */
   summaryRequest?: true;
   /**
@@ -120,6 +133,8 @@ export type AppaChildTrajectory = {
     spawnCallId?: string;
     /** Digest of the opening prompt the verified delegation marker closes. */
     spawnPromptDigest?: string;
+    /** True when bound to a fan-out spawn (`appa4-`, e.g. Kimi `AgentSwarm`). */
+    fanOut?: boolean;
   };
 };
 
@@ -141,6 +156,8 @@ export type AppaReviewedSession = {
 export type AppaSpawnPromptField = {
   field: string;
   kind: "text" | "items";
+  /** True when `field` is a fan-out template expanded into multiple child prompts. */
+  fanOut?: boolean;
 };
 
 export type AppaSpawnResultDisposition = "pending" | "failed";
@@ -195,7 +212,10 @@ export type AppaClientAdapter = {
     maxOptions?: number;
     /** Total gateway choices a converter can show across bounded native cards. */
     maxConvertedOptions?: number;
-    fromAskUser?(args: AskUserArguments): Record<string, unknown>;
+    fromAskUser?(
+      args: AskUserArguments,
+      context?: { headers?: IncomingHttpHeaders; requestBody?: unknown },
+    ): Record<string, unknown>;
     /** Repairs an oversized ordinary native question before host validation. */
     fromNativeQuestion?(args: unknown): AskUserArguments | undefined;
     /** Reads an ordinary converted question, never an approval review. */
@@ -290,6 +310,12 @@ export type AppaClientAdapter = {
     sessionId: string,
   ): string | undefined;
   /**
+   * True for client-generated ephemeral side requests (such as a zero-tool tab
+   * title prompt) that carry no tools or tool history and should not open a
+   * persisted OpenAPPA trajectory.
+   */
+  isEphemeralSideRequest?(context: AppaMatchContext): boolean;
+  /**
    * For a side review, the session it assesses. A side review is a model call
    * that the client makes by itself to assess another session's action, such
    * as an approval review. It runs in a thread of its own and copies that
@@ -307,6 +333,16 @@ export type AppaClientAdapter = {
    * such child.
    */
   isForegroundSpawn?(call: { name: string; arguments: unknown }): boolean;
+  /**
+   * True when this local tool starts a fan-out spawn (`SpawnKind::FanOut`)
+   * whose children bind concurrently under a shared return floor.
+   */
+  isFanOutSpawnTool?(name: string, namespace?: string): boolean;
+  /**
+   * True when a synchronous fan-out spawn settles its fan-out window as soon
+   * as its own `tool_result` arrives on the parent (e.g. Kimi `AgentSwarm`).
+   */
+  settlesFanOutOnResult?(name: string, namespace?: string): boolean;
   /**
    * Classifies a native spawn launch result. A successful launch stays
    * pending until the child binds the prepared fork. A failed launch closes
@@ -411,12 +447,24 @@ export type AppaClientAdapter = {
   /** True when this local tool is the child's return to its parent. */
   isChildHandbackTool?(name: string): boolean;
   /** Payload carried by a native child handback call. */
-  childHandbackValue?(args: unknown): string | undefined;
+  childHandbackValue?(args: unknown, toolName?: string): string | undefined;
+  /**
+   * Zero-information placeholder payload for a deferred native child handback,
+   * conforming to any schema declared on `requestBody` for `toolName`. Returns
+   * `undefined` when the tool's declared schema cannot be satisfied without
+   * child data, so the proxy can withhold the call instead of releasing
+   * schema-invalid arguments.
+   */
+  deferredChildHandbackValue?(params: {
+    toolName: string;
+    requestBody: unknown;
+  }): string | undefined;
   /** Rewrites a native handback so the parent receives admitted bytes and a marker. */
   rewriteChildHandback?(
     args: unknown,
     admitted: string,
-  ): string | Record<string, unknown>;
+    toolName?: string,
+  ): string | Record<string, unknown> | undefined;
   /**
    * Identifies the prompt argument in a spawn tool call.
    * Returns undefined if the tool executes within the parent trajectory.

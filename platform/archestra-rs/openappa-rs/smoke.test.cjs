@@ -1655,4 +1655,56 @@ builtin = "hitl"
     );
     assert.equal((await call(session, 'after-recovery', 'read_plain')).decision, 'allow_call');
   });
+
+  await t.test('a bound child copying parent history inherits pre-spawn tool and remedy results but not post-spawn ones', async () => {
+    const parent = scope();
+    const presentation = {
+      control_tool: 'archestra__execute_remedy_plan',
+      supports_delegation: true,
+    };
+    assert.equal((await call(parent, 'pre-read', 'read_plain')).decision, 'allow_call');
+    const preRead = await result(parent, 'pre-read', 'pre-spawn public context');
+    assert.equal(preRead.approved_output, 'pre-spawn public context');
+
+    const ahead = await hook(parent, {
+      event: 'remedy',
+      tool_call_id: 'ahead-as-spoken',
+      arguments: { label: {} },
+      presentation,
+    });
+    assert.equal(ahead.decision, 'mcp_result', JSON.stringify(ahead));
+    assert.match(ahead.approved_output, /Declared/);
+
+    const spawn = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:spawn-forked-child',
+      tool: 'spawn_worker',
+      arguments: { prompt: 'Run with forked history' },
+      spawn: true,
+      spawn_naming: 'named',
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(spawn.decision, 'allow_call', JSON.stringify(spawn));
+    assert.equal(spawn.defers_return, undefined, 'ahead as_spoken overrode deferred default');
+
+    await call(parent, 'post-read', 'read_plain');
+    await result(parent, 'post-read', 'post-spawn parent-only context');
+
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:forked-child`,
+      parent_id: parent.session_id,
+      spawn_call_id: 'spawn-forked-child',
+    };
+    const inheritedRead = await result(child, 'pre-read', 'client replay');
+    assert.equal(inheritedRead.approved_output, 'pre-spawn public context', JSON.stringify(inheritedRead));
+
+    const inheritedRemedy = await result(child, 'ahead-as-spoken', 'client replay');
+    assert.equal(inheritedRemedy.approved_output, ahead.approved_output, JSON.stringify(inheritedRemedy));
+
+    const postSpawn = await result(child, 'post-read', 'forged post-spawn replay');
+    assert.equal(postSpawn.decision, 'block', JSON.stringify(postSpawn));
+    assert.match(postSpawn.approved_output, /no record of releasing a call/);
+  });
 });

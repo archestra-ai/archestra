@@ -33,8 +33,9 @@ mod session;
 use crate::{
     admin_api::{ContentEncryption, DispatchPolicy, ReportingOptions},
     child_returns::{
-        AddressedChild, addressed_before_start, classify_addressed_child, rebind_child,
-        released_spawn_binding, spawn_ref_from_receipt,
+        AddressedChild, addressed_before_start, child_terminal_stop_kind, classify_addressed_child,
+        rebind_child, record_child_terminal_stop, released_fan_out_spawn, released_spawn_binding,
+        spawn_ref_from_receipt, strip_internal_session_start_flags,
     },
     errors::{
         BindingFailure, Failure, Fault, failure, fork_refused, import_refused, invalid_input,
@@ -50,8 +51,8 @@ use crate::{
         CompletedOperation, OperationState, ResultClaim, YellArguments, cancellation_operation,
         cancelled_call, claim_operation, claim_result, expected_actor, finish_operation,
         finish_remedy, operation_semantic, proposed, read_operation_state,
-        recorded_call_presentation, recorded_declaration, remedy_binding, required_arguments,
-        result_untracked, tool_call_context,
+        recorded_call_presentation, recorded_clears_ahead, recorded_declaration, remedy_binding,
+        required_arguments, result_untracked, tool_call_context,
     },
     remedy::{
         OutputSource, RemedyAct, authoritative_unexecuted_response, decision_text,
@@ -73,14 +74,14 @@ use appa_eventlog::{
 };
 use appa_runtime::{
     api::{
-        ExecuteRemedyPlanArgs, PublishedDeployment, RemedyAttempt, RemedyOutcome, RemedyRefusal,
+        EmbeddedPeerError, PublishedDeployment, RemedyAttempt, RemedyOutcome, RemedyRefusal,
         Runtime,
     },
     hooks,
 };
 use appa_runtime_api::{
-    Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, ProposedCall, RetryHint,
-    Ruling, SessionSettings, SpawnRef, ToolOutcome, TrajectoryId,
+    Actor, DeclaredReturn, HookDecision, HookEvent, OutcomeBody, Outcomes, PromptKey, ProposedCall,
+    RetryHint, Ruling, SessionSettings, SpawnRef, ToolOutcome, TrajectoryId,
 };
 use futures_util::FutureExt;
 use napi_derive::napi;
@@ -432,7 +433,8 @@ fn refused_by(event: HookEventKind) -> Refused {
         | HookEventKind::Yell
         | HookEventKind::Prompt
         | HookEventKind::TurnEnd
-        | HookEventKind::ChildAddress => Refused::Other,
+        | HookEventKind::ChildAddress
+        | HookEventKind::SettleCall => Refused::Other,
     }
 }
 
@@ -566,7 +568,7 @@ impl State {
     }
 
     /// The family `root` follows, read from its log, or `None` before it opened.
-    async fn followed(
+    pub(crate) async fn followed(
         &self,
         organization_id: &str,
         root: &str,
@@ -770,7 +772,8 @@ impl State {
             HookEventKind::Yell
             | HookEventKind::Prompt
             | HookEventKind::TurnEnd
-            | HookEventKind::ChildAddress => labels::ChangeEvent::Other,
+            | HookEventKind::ChildAddress
+            | HookEventKind::SettleCall => labels::ChangeEvent::Other,
         };
         let call_id = match (&input.operation_id, &input.tool_call_id) {
             (Some(operation), _) if operation.starts_with("call:") => Some(operation.clone()),
@@ -884,29 +887,37 @@ impl State {
                 _ => {}
             }
         } else {
-            let forked_at = input
+            let root_forked_at = input
                 .fork_of
                 .as_deref()
                 .map(|fork_of| self.open_fork(pg, &input, fork_of, &root, settings))
                 .transpose()?
                 .flatten();
-            let start = if let Some(child) = &actor.child {
-                HookEvent::ChildStart {
-                    root: actor.root.clone(),
-                    child: child.clone(),
-                    spawn: self.child_spawn_ref(pg, &input)?,
-                }
+            let (start, fan_out_call_id) = if let Some(child) = &actor.child {
+                let (spawn, fan_out_call_id) = self.child_spawn_ref(pg, &root, &input)?;
+                (
+                    HookEvent::ChildStart {
+                        root: actor.root.clone(),
+                        child: child.clone(),
+                        spawn,
+                    },
+                    fan_out_call_id,
+                )
             } else {
-                HookEvent::SessionStart {
-                    root: actor.root.clone(),
-                    principal: input.principal.clone(),
-                    address: None,
-                    title: None,
-                    start: None,
-                    launch: None,
-                    settings: settings.clone(),
-                }
+                (
+                    HookEvent::SessionStart {
+                        root: actor.root.clone(),
+                        principal: input.principal.clone(),
+                        address: None,
+                        title: None,
+                        start: None,
+                        launch: None,
+                        settings: settings.clone(),
+                    },
+                    None,
+                )
             };
+            let addressed_before = actor.child.is_some() && addressed_before_start(pg, &input)?;
             let decision = hooks::handle(&self.runtime, start).await;
             if !matches!(decision, HookDecision::Ack | HookDecision::Context { .. }) {
                 // A concurrent opener's family refuses this start's token: answer as
@@ -932,9 +943,18 @@ impl State {
             // the child. A parent that addressed the child before this first event may
             // have read more since, so the child takes the parent's current label now,
             // as a later address would give it.
+            let mut addressed_watermark = None;
             if let Some(child) = &actor.child
-                && addressed_before_start(pg, &input)?
+                && addressed_before
             {
+                addressed_watermark = Some(
+                    pg.with_client(|client| {
+                        Ok(client
+                            .query_one("SELECT clock_timestamp()", &[])?
+                            .get::<_, SystemTime>(0))
+                    })
+                    .map_err(sql_failure)?,
+                );
                 let readdress = hooks::handle(
                     &self.runtime,
                     HookEvent::ChildStart {
@@ -948,8 +968,29 @@ impl State {
                     return Err(invariant(wire(&readdress)?));
                 }
             }
+            let child_forked_at = if let Some(child) = &actor.child {
+                match addressed_watermark {
+                    Some(watermark) => Some(watermark),
+                    None => child_fork_watermark(
+                        &self.store,
+                        pg,
+                        &actor.root,
+                        child,
+                        &input,
+                        fan_out_call_id.as_deref(),
+                    )?,
+                }
+            } else {
+                None
+            };
+            let forked_at = root_forked_at.or(child_forked_at);
             // A return contract must be delivered before the child starts work.
             // Keep it in the start receipt so repeat SessionStart can deliver it.
+            let mut decision_wire = wire(&decision)?;
+            if let Some(call_id) = fan_out_call_id {
+                decision_wire["fan_out"] = Value::Bool(true);
+                decision_wire["spawn_call_id"] = Value::String(call_id);
+            }
             let start_decision = self
                 .store
                 .cipher()
@@ -960,7 +1001,7 @@ impl State {
                         &key.actor,
                         "start_decision",
                     ]),
-                    &wire(&decision)?,
+                    &decision_wire,
                 )
                 .map_err(storage)?;
             let (id, saved_root, row) = (key.actor.clone(), root.clone(), input.clone());
@@ -1188,9 +1229,23 @@ impl State {
                             &[&key.organization_id, &key.actor],
                         )?
                         .get(0);
-                    cipher.open_json(&field_context(&["openappa_sessions", &key.organization_id, &key.actor, "start_decision"]), stored).map_err(Into::into)
+                    cipher
+                        .open_json(
+                            &field_context(&[
+                                "openappa_sessions",
+                                &key.organization_id,
+                                &key.actor,
+                                "start_decision",
+                            ]),
+                            stored,
+                        )
+                        .map(strip_internal_session_start_flags)
+                        .map_err(Into::into)
                 })
                 .map_err(sql_failure);
+        }
+        if input.event == HookEventKind::SettleCall {
+            return self.settle_fan_out_call(pg, &input, &actor);
         }
         if matches!(
             input.event,
@@ -1264,15 +1319,33 @@ impl State {
                     response,
                 );
             }
-            let args: ExecuteRemedyPlanArgs =
+            let host_args: remedy::HostRemedyArgs =
                 serde_json::from_str(required_arguments(&input)?).map_err(invalid_input)?;
+            let defer_return = host_args.defer_return;
+            let mut args = host_args.runtime;
+            let mut call_arguments = input
+                .arguments
+                .clone()
+                .ok_or_else(|| invalid_input("missing remedy arguments"))?;
+            if let Some(schema) = args.return_schema.take() {
+                let canonical = input::canonicalize_closed_return_schema(&schema);
+                if canonical != schema {
+                    let mut raw_obj: Value =
+                        serde_json::from_str(call_arguments.get()).map_err(invalid_input)?;
+                    if let Some(map) = raw_obj.as_object_mut() {
+                        map.insert("return_schema".to_owned(), canonical.clone());
+                        call_arguments = serde_json::value::RawValue::from_string(
+                            serde_json::to_string(&raw_obj).map_err(invariant)?,
+                        )
+                        .map_err(invariant)?;
+                    }
+                }
+                args.return_schema = Some(canonical);
+            }
             let offer_id = args.offer_id.clone();
             let call = ProposedCall {
                 tool: appa_runtime_api::CONTROL_TOOL.into(),
-                arguments: input
-                    .arguments
-                    .clone()
-                    .ok_or_else(|| invalid_input("missing remedy arguments"))?,
+                arguments: call_arguments,
                 cwd: None,
             };
             let ruling = input.ruling.as_ref().map(|r| match r {
@@ -1336,10 +1409,36 @@ impl State {
                 .map(|tool_call_id| RemedyAttempt(format!("remedy:{tool_call_id}")));
             let presented = presentation_options(&input);
             let control_tool = presented.control_tool.clone();
-            let outcome = self
-                .runtime
-                .execute_embedded_remedy_with_options(&actor, args, presented, attempt)
-                .await;
+            let outcome = if defer_return {
+                if offer_id.is_some()
+                    || args.label.is_some()
+                    || args.return_schema.is_some()
+                    || args.no_return
+                {
+                    let response = runtime_refusal(
+                        "[appa] `return_mode: \"deferred\"` is only for declaring ahead without `offer_id`, `label`, `return_schema`, or `no_return`.".to_string(),
+                    )?;
+                    return finish_remedy(
+                        &self.store,
+                        receipts,
+                        &input,
+                        &operation,
+                        binding,
+                        result_key,
+                        response,
+                    );
+                }
+                self.runtime
+                    .clear_return_ahead(&actor)
+                    .map_err(deferred_returns::read_failure)?;
+                RemedyOutcome::Returned {
+                    value: "[appa] Declared deferred return (the default). Call the subagent tool now: it runs under its own limits, and any answer that would narrow this session's label will be held for Accept or Discard.".to_string(),
+                }
+            } else {
+                self.runtime
+                    .execute_embedded_remedy_with_options(&actor, args, presented, attempt)
+                    .await
+            };
             let owner = OfferOwner {
                 organization_id: input.organization_id.clone(),
                 session_id: input.session_id.clone(),
@@ -1461,6 +1560,11 @@ impl State {
         )
         .await?
         {
+            if actor.child.is_some()
+                && let Some(kind) = child_terminal_stop_kind(input.event, &decision)
+            {
+                record_child_terminal_stop(pg, &key.organization_id, &key.actor, kind)?;
+            }
             return Ok(decision);
         }
         let (decision, judged) = if let Some((reporting, args, endpoint, subject)) = report {
@@ -1488,16 +1592,34 @@ impl State {
         } else if input.event == HookEventKind::ChildAddress {
             (self.address_child(pg, &input, &actor).await?, true)
         } else {
+            let mut effective_call_declares = input.declares.clone();
             let event = match input.event {
-                HookEventKind::ToolCall => HookEvent::ToolCall {
-                    actor: actor.clone(),
-                    call: proposed(&input)?,
-                    call_id: Some(operation.clone()),
-                    spawn: spawn_kind(input.spawn, input.spawn_naming),
-                    prompt: None,
-                    ruling: None,
-                    declares: input.declares.clone().map(DeclaredReturn::from),
-                },
+                HookEventKind::ToolCall => {
+                    let call = proposed(&input)?;
+                    effective_call_declares =
+                        self.effective_spawn_declaration(SpawnProposalDeclaration {
+                            actor: &actor,
+                            operation_id: &operation,
+                            spawn: input.spawn,
+                            clears_ahead: input.clears_ahead,
+                            declares: effective_call_declares,
+                            call: &call,
+                        })?;
+                    HookEvent::ToolCall {
+                        actor: actor.clone(),
+                        call,
+                        call_id: Some(operation.clone()),
+                        spawn: spawn_kind(input.spawn, input.spawn_naming, input.fan_out_spawn),
+                        prompt: fan_out_prompt(
+                            &input.session_id,
+                            &operation,
+                            input.fan_out_spawn,
+                            input.fan_out_keyed,
+                        ),
+                        ruling: None,
+                        declares: effective_call_declares.clone().map(DeclaredReturn::from),
+                    }
+                }
                 HookEventKind::Prompt => HookEvent::Prompt {
                     actor: actor.clone(),
                     text: String::new(),
@@ -1542,10 +1664,14 @@ impl State {
                 | HookEventKind::CancelCall
                 | HookEventKind::Remedy
                 | HookEventKind::Yell
-                | HookEventKind::ChildAddress => {
+                | HookEventKind::ChildAddress
+                | HookEventKind::SettleCall => {
                     return Err(invalid_input("unsupported OpenAPPA event"));
                 }
             };
+            if input.event == HookEventKind::ToolCall && input.clears_ahead {
+                self.clear_ahead_for_call(&actor, &operation)?;
+            }
             let outcome = hooks::handle_embedded_with_options(
                 &self.runtime,
                 event,
@@ -1561,7 +1687,7 @@ impl State {
                 self.decided(
                     &actor,
                     &operation,
-                    input.declares.as_ref(),
+                    effective_call_declares.as_ref(),
                     &outcome.decision,
                 )?,
                 judged(&outcome.decision),
@@ -1578,22 +1704,77 @@ impl State {
             &decision,
             session_binding(&input),
         )?;
+        if actor.child.is_some()
+            && let Some(kind) = child_terminal_stop_kind(input.event, &decision)
+        {
+            record_child_terminal_stop(pg, &key.organization_id, &key.actor, kind)?;
+        }
         Ok(decision)
     }
 
-    /// The sealed spawn binding on the parent's completed allow-call receipt, or the
-    /// family's in-flight fork when the host named no spawn call. A supplied call id
-    /// never falls back to in-flight: the engine has no call-id spawn reference, and
-    /// the receipt's `spawn_binding` is the reference it minted.
-    fn child_spawn_ref(&self, pg: &Sql<'_>, input: &Input) -> napi::Result<SpawnRef> {
-        let binding = match input.spawn_call_id.as_deref() {
+    /// The sealed spawn binding on the parent's completed allow-call receipt, a fan-out
+    /// spawn's prompt key, or the family's in-flight fork when the host named no spawn call.
+    fn child_spawn_ref(
+        &self,
+        pg: &Sql<'_>,
+        root: &str,
+        input: &Input,
+    ) -> napi::Result<(SpawnRef, Option<String>)> {
+        if input.fan_out_child {
+            let parent = required(&input.parent_id, "parent_id")?;
+            let spawn_call_id = required(&input.spawn_call_id, "spawn_call_id")?;
+            let prompt = PromptKey(format!("{}:call:{spawn_call_id}", session_actor(parent)));
+            return Ok((SpawnRef::FanOut(prompt), Some(spawn_call_id.to_owned())));
+        }
+        match input.spawn_call_id.as_deref() {
             Some(spawn_call_id) => {
                 let parent = required(&input.parent_id, "parent_id")?;
-                released_spawn_binding(pg, &input.organization_id, parent, spawn_call_id)?
+                let binding =
+                    released_spawn_binding(pg, &input.organization_id, parent, spawn_call_id)?;
+                let spawn_ref =
+                    spawn_ref_from_receipt(Some(spawn_call_id), binding).map_err(invariant)?;
+                Ok((spawn_ref, None))
             }
-            None => None,
+            None => {
+                let parent = required(&input.parent_id, "parent_id")?;
+                let parent_actor = parent_session_actor(pg, root, &input.organization_id, parent)?;
+                let prompt = PromptKey(session_actor(parent));
+                unmarked_fan_out_or_in_flight(
+                    prompt.clone(),
+                    self.runtime.open_fan_out_call_id(&parent_actor, &prompt),
+                )
+            }
+        }
+    }
+
+    fn settle_fan_out_call(
+        &self,
+        pg: &Sql<'_>,
+        input: &Input,
+        actor: &Actor,
+    ) -> napi::Result<Value> {
+        let call_id = required(&input.tool_call_id, "tool_call_id")?;
+        let Some(released) = released_fan_out_spawn(
+            pg,
+            &input.organization_id,
+            &input.session_id,
+            call_id,
+            input.verified_task_id.as_deref(),
+        )?
+        else {
+            return Ok(json!({ "decision": "ack", "fan_out_settled": false }));
         };
-        spawn_ref_from_receipt(input.spawn_call_id.as_deref(), binding).map_err(invariant)
+        if !released.ready_to_settle {
+            return Ok(json!({ "decision": "ack", "fan_out_settled": false }));
+        }
+        self.runtime
+            .settle_call(actor, format!("call:{call_id}"))
+            .map_err(|err| invariant(format!("OpenAPPA could not settle fan-out call: {err}")))?;
+        Ok(json!({
+            "decision": "ack",
+            "fan_out_settled": true,
+            "no_return": released.no_return,
+        }))
     }
 
     /// The parent addresses a child it started, so the parent's current label flows into
@@ -1669,7 +1850,7 @@ impl State {
         // A replayed result of a call nobody recorded answers the same each time, so it is
         // answered without claiming a receipt for it.
         let inherited = match result_untracked(pg, &key, &operation)? {
-            true => match inherited_result(pg, input, &call_id)? {
+            true => match inherited_result(pg, self.store.cipher(), input, &call_id)? {
                 None => return Ok(unknown_result_response()),
                 found => found,
             },
@@ -1730,7 +1911,7 @@ impl State {
                 // fork comes back as that session processed it, never as an unknown call.
                 let inherited = match inherited {
                     Some(found) => Some(found),
-                    None => inherited_result(pg, input, &call_id)?,
+                    None => inherited_result(pg, self.store.cipher(), input, &call_id)?,
                 };
                 let Some(response) = inherited else {
                     // No call holds this id yet, and one judged under it later must not find
@@ -1756,6 +1937,7 @@ impl State {
                 .map_err(receipt_failure)?;
             return Ok(response);
         }
+        let declared = recorded_declaration(&released.input)?;
         let call = recorded_call(released.context, released.input)?;
         let cancelled = input.event == HookEventKind::CancelCall;
         let output = if cancelled {
@@ -1766,6 +1948,21 @@ impl State {
                 .clone()
                 .ok_or_else(|| invalid_input("missing tool output"))?
         };
+        let recorded_no_return =
+            released.decision.get("no_return").and_then(Value::as_bool) == Some(true);
+        let is_no_return_spawn = !cancelled
+            && call.spawn
+            && (recorded_no_return
+                || matches!(declared, Some(crate::input::DeclaredReturn::NoReturn))
+                || self
+                    .runtime
+                    .takes_no_return(actor, &format!("call:{call_id}"))
+                    .unwrap_or(false));
+        let spawn_value = input
+            .spawned_id
+            .as_ref()
+            .and_then(|_| input.output.clone())
+            .filter(|value| !(is_no_return_spawn && value.is_empty()));
         let outcome = match (cancelled, input.outcome) {
             (true, _) => ToolOutcome::Failure {
                 message: output.clone(),
@@ -1778,7 +1975,7 @@ impl State {
             },
             (false, Some(ExecutionOutcome::Unknown) | None) => ToolOutcome::Indeterminate,
         };
-        let event = if call.spawn {
+        let event = if call.spawn && !call.fan_out_spawn {
             // No child return is guessed from an opaque tool result. The child
             // must have reported ChildEnd through its adapter first.
             HookEvent::SpawnResult {
@@ -1791,7 +1988,7 @@ impl State {
                     .as_deref()
                     .map(session_actor)
                     .map(TrajectoryId),
-                value: input.spawned_id.as_ref().and_then(|_| input.output.clone()),
+                value: spawn_value,
             }
         } else {
             HookEvent::ToolResult {
@@ -1819,12 +2016,34 @@ impl State {
         if cancelled {
             session::require_cancellation_ack(&decision, call.spawn)?;
         }
+        if call.fan_out_spawn
+            && (cancelled
+                || input.settle_fan_out
+                || matches!(input.outcome, Some(ExecutionOutcome::Failure)))
+        {
+            self.runtime
+                .settle_call(actor, format!("call:{call_id}"))
+                .map_err(|err| {
+                    invariant(format!("OpenAPPA could not settle fan-out call: {err}"))
+                })?;
+        }
+        let discard_fan_out_output =
+            !cancelled && call.fan_out_spawn && input.settle_fan_out && is_no_return_spawn;
         let approved = match &decision {
             HookDecision::Ack
                 if !cancelled
                     && matches!(input.outcome, Some(ExecutionOutcome::Unknown) | None) =>
             {
                 "[appa] Tool output withheld: execution outcome is unknown.".into()
+            }
+            HookDecision::Ack
+                if discard_fan_out_output
+                    && matches!(input.outcome, Some(ExecutionOutcome::Failure)) =>
+            {
+                "[appa] Subagent swarm failed (no_return declared; output discarded).".into()
+            }
+            HookDecision::Ack if discard_fan_out_output => {
+                "[appa] Subagent swarm completed (no_return declared; output discarded).".into()
             }
             HookDecision::Ack => output,
             HookDecision::DeliverValue { value } | HookDecision::ChildReturn { value } => {
@@ -1850,7 +2069,7 @@ impl State {
         } else {
             with_presentation_offers(wire(&decision)?, outcome.presentation.as_ref())?
         };
-        let output_source = if cancelled {
+        let output_source = if cancelled || discard_fan_out_output {
             OutputSource::Runtime
         } else {
             match decision {
@@ -1919,6 +2138,14 @@ impl State {
         {
             response["defers_return"] = json!(true);
         }
+        if matches!(decision, HookDecision::AllowCall { .. })
+            && self
+                .runtime
+                .takes_no_return(actor, call_id)
+                .map_err(deferred_returns::read_failure)?
+        {
+            response["no_return"] = json!(true);
+        }
         Ok(response)
     }
 
@@ -1938,14 +2165,32 @@ impl State {
     ) -> napi::Result<Recovery> {
         let call = recorded_call(context.clone(), recorded.clone())?;
         let declares = recorded_declaration(&recorded)?;
+        let clears_ahead = recorded_clears_ahead(&recorded);
+        if clears_ahead {
+            self.clear_ahead_for_call(actor, &operation.operation_id)?;
+        }
+        let proposed_call = proposed_recorded_call(&call)?;
+        let effective_declares = self.effective_spawn_declaration(SpawnProposalDeclaration {
+            actor,
+            operation_id: &operation.operation_id,
+            spawn: call.spawn,
+            clears_ahead,
+            declares,
+            call: &proposed_call,
+        })?;
         let event = HookEvent::ToolCall {
             actor: actor.clone(),
-            call: proposed_recorded_call(&call)?,
+            call: proposed_call,
             call_id: Some(operation.operation_id.clone()),
-            spawn: spawn_kind(call.spawn, call.spawn_naming),
-            prompt: None,
+            spawn: spawn_kind(call.spawn, call.spawn_naming, call.fan_out_spawn),
+            prompt: fan_out_prompt(
+                &input.session_id,
+                &operation.operation_id,
+                call.fan_out_spawn,
+                call.fan_out_keyed,
+            ),
             ruling: None,
-            declares: declares.clone().map(DeclaredReturn::from),
+            declares: effective_declares.clone().map(DeclaredReturn::from),
         };
         let outcome = hooks::handle_embedded_with_options(
             &self.runtime,
@@ -1961,7 +2206,7 @@ impl State {
         let decision = self.decided(
             actor,
             &operation.operation_id,
-            declares.as_ref(),
+            effective_declares.as_ref(),
             &outcome.decision,
         )?;
         if !judged(&outcome.decision) {
@@ -1975,6 +2220,640 @@ impl State {
             context,
             decision,
         }))
+    }
+
+    /// Clears any unspent ahead return declaration on `actor` before proposing a
+    /// spawn whose host call carries an explicit inline return contract. If an
+    /// interrupted dispatch already committed `operation_id` to the family log,
+    /// leaves the ahead state untouched so recovery cannot erase a later ahead
+    /// declaration made before the call's receipt completed.
+    fn clear_ahead_for_call(&self, actor: &Actor, operation_id: &str) -> napi::Result<()> {
+        let acting = actor.child.as_ref().unwrap_or(&actor.root);
+        let already_committed = match self.store.log(&actor.root) {
+            Ok(log) => {
+                log.call_bindings()
+                    .any(|binding| binding.trajectory == acting && binding.call_id == operation_id)
+                    || log.denied_call_batch(acting, operation_id).is_some()
+            }
+            Err(appa_eventlog::ReadError::UnknownRoot { .. }) => false,
+            Err(error) => return Err(storage(error)),
+        };
+        if !already_committed {
+            self.runtime
+                .clear_return_ahead(actor)
+                .map_err(deferred_returns::read_failure)?;
+        }
+        Ok(())
+    }
+
+    /// Drops the host's implicit `DeclaredReturn::Deferred` fallback when the
+    /// acting trajectory holds a current, unspent, unbound non-deferred spawn
+    /// approval for the same call (for example after executing a block remedy
+    /// offer on an earlier non-deferred spawn proposal), or when replaying an
+    /// already-committed non-deferred decision for `operation_id`.
+    fn effective_spawn_declaration(
+        &self,
+        proposal: SpawnProposalDeclaration<'_>,
+    ) -> napi::Result<Option<crate::input::DeclaredReturn>> {
+        if !proposal.spawn
+            || proposal.clears_ahead
+            || !matches!(
+                proposal.declares,
+                Some(crate::input::DeclaredReturn::Deferred)
+            )
+        {
+            return Ok(proposal.declares);
+        }
+        let Ok(canonical_args) = appa_engine::params::CanonicalArguments::parse(
+            proposal.call.arguments.get().as_bytes(),
+        ) else {
+            return Ok(proposal.declares);
+        };
+        let log = match self.store.log(&proposal.actor.root) {
+            Ok(log) => log,
+            Err(appa_eventlog::ReadError::UnknownRoot { .. }) => return Ok(proposal.declares),
+            Err(error) => return Err(storage(error)),
+        };
+        let acting = proposal
+            .actor
+            .child
+            .as_ref()
+            .unwrap_or(&proposal.actor.root);
+        let acting_id = appa_engine::value::TrajectoryId::new(&acting.0);
+        let batches = log.stamped_batches();
+        if standing_non_deferred_spawn_approval(
+            &batches,
+            self.served,
+            &acting_id,
+            proposal.operation_id,
+            &proposal.call.tool,
+            &canonical_args,
+        ) {
+            return Ok(None);
+        }
+        Ok(proposal.declares)
+    }
+}
+
+struct SpawnProposalDeclaration<'a> {
+    actor: &'a Actor,
+    operation_id: &'a str,
+    spawn: bool,
+    clears_ahead: bool,
+    declares: Option<crate::input::DeclaredReturn>,
+    call: &'a ProposedCall,
+}
+
+fn standing_non_deferred_spawn_approval(
+    batches: &[appa_engine::engine::StampedBatch<'_>],
+    served_revision: Option<u64>,
+    acting: &appa_engine::value::TrajectoryId,
+    operation_id: &str,
+    tool: &str,
+    canonical_args: &appa_engine::params::CanonicalArguments,
+) -> bool {
+    use appa_engine::{
+        basis::{PolicyBasis, SubjectKey},
+        fact::Fact,
+        transition::ProposalBatchId,
+        value::{CallOccurrence, OfferId, ResolvedCall, TrajectoryId},
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let target_occurrence = CallOccurrence::new(operation_id);
+    for batch in batches.iter().rev() {
+        for fact in batch.facts.iter().rev() {
+            if let Fact::ProposalBatchDecided {
+                trajectory,
+                spawn,
+                occurrence: Some(occurrence),
+                ..
+            } = fact
+                && trajectory == acting
+                && occurrence == &target_occurrence
+            {
+                return !spawn.is_some_and(|mark| mark.deferral());
+            }
+        }
+    }
+
+    let mut view_stamp: Option<u64> = None;
+    let mut family_version: u64 = 0;
+    let mut flow_versions: BTreeMap<TrajectoryId, u64> = BTreeMap::new();
+    let mut subject_generations: BTreeMap<SubjectKey, u64> = BTreeMap::new();
+    let mut batch_deferral: BTreeMap<(ProposalBatchId, u32), bool> = BTreeMap::new();
+    let mut offer_deferral: BTreeMap<OfferId, bool> = BTreeMap::new();
+    let mut unspent: BTreeSet<OfferId> = BTreeSet::new();
+    let mut approvals: BTreeMap<OfferId, (ResolvedCall, PolicyBasis)> = BTreeMap::new();
+
+    for batch in batches {
+        let batch_revision = batch.revision.map(|revision| revision.value());
+        if let (Some(revision), Some(stamp)) = (batch_revision, view_stamp)
+            && revision > stamp
+        {
+            family_version += 1;
+        }
+        if batch.facts.is_empty() {
+            view_stamp = batch_revision.or(view_stamp);
+            continue;
+        }
+        for fact in batch.facts {
+            match fact {
+                Fact::BasisAdvanced { advance, .. } => {
+                    if advance.family {
+                        family_version += 1;
+                    }
+                    for trajectory in &advance.flows {
+                        *flow_versions.entry(trajectory.clone()).or_default() += 1;
+                    }
+                    for subject in &advance.subjects {
+                        *subject_generations.entry(subject.clone()).or_default() += 1;
+                    }
+                }
+                Fact::ProposalBatchDecided { batch, spawn, .. } => {
+                    if let Some(mark) = spawn
+                        && let Ok(position) = u32::try_from(mark.index())
+                    {
+                        batch_deferral.insert((batch.clone(), position), mark.deferral());
+                    }
+                }
+                Fact::OfferOpened { offer, subject, .. } => {
+                    let deferral = match subject {
+                        SubjectKey::Call {
+                            batch, position, ..
+                        } => batch_deferral
+                            .get(&(batch.clone(), *position))
+                            .copied()
+                            .unwrap_or(false),
+                        SubjectKey::Approval(_)
+                        | SubjectKey::ConfinedResult(_)
+                        | SubjectKey::Return(_) => false,
+                    };
+                    offer_deferral.insert(*offer, deferral);
+                }
+                Fact::CallApproved {
+                    trajectory,
+                    offer,
+                    call,
+                    return_policy,
+                    basis,
+                    occurrence,
+                    ..
+                } => {
+                    if trajectory == acting
+                        && occurrence.is_none()
+                        && return_policy.is_some()
+                        && !offer_deferral.get(offer).copied().unwrap_or(false)
+                    {
+                        unspent.insert(*offer);
+                        approvals.insert(*offer, (call.clone(), *basis));
+                    }
+                }
+                Fact::CallApprovalConsumed { offer, .. } => {
+                    unspent.remove(offer);
+                }
+                _ => {}
+            }
+        }
+        view_stamp = batch_revision.or(view_stamp);
+    }
+
+    if let (Some(served), Some(stamp)) = (served_revision, view_stamp)
+        && served > stamp
+    {
+        family_version += 1;
+    }
+
+    let current_flow = flow_versions.get(acting).copied().unwrap_or(0);
+    unspent.iter().any(|offer| {
+        let Some((approved_call, basis)) = approvals.get(offer) else {
+            return false;
+        };
+        let current_subject = subject_generations
+            .get(&SubjectKey::Approval(*offer))
+            .copied()
+            .unwrap_or(0);
+        approved_call.tool().as_str() == tool
+            && approved_call.canonical_arguments() == canonical_args
+            && basis.family.value() == family_version
+            && basis.flow.value() == current_flow
+            && basis.subject.value() == current_subject
+    })
+}
+
+fn fan_out_prompt(
+    session_id: &str,
+    operation_id: &str,
+    fan_out_spawn: bool,
+    fan_out_keyed: bool,
+) -> Option<PromptKey> {
+    if !fan_out_spawn {
+        return None;
+    }
+    let actor = session_actor(session_id);
+    if fan_out_keyed {
+        Some(PromptKey(format!("{actor}:{operation_id}")))
+    } else {
+        Some(PromptKey(actor))
+    }
+}
+
+/// The parent watermark bounding tool results a child session can inherit when a client (such as
+/// Codex `fork_turns="all"`) copies pre-spawn parent history into the child's requests. Resolved
+/// from the bound `ForkOpened` dispatch in the family log (which covers both `SpawnRef::Binding`
+/// and unnamed `SpawnRef::InFlight` single spawns as well as `ForkId::Member` fan-out children),
+/// falling back to the explicit spawn call id. If no trustworthy parent spawn receipt timestamp
+/// exists, returns `None` so inherited parent results are withheld fail-closed rather than
+/// substituting the current database time.
+fn child_fork_watermark(
+    store: &LogStore,
+    pg: &Sql<'_>,
+    root: &TrajectoryId,
+    child: &TrajectoryId,
+    input: &Input,
+    fan_out_call_id: Option<&str>,
+) -> napi::Result<Option<SystemTime>> {
+    let Some(parent_id) = input.parent_id.as_deref() else {
+        return Ok(None);
+    };
+    let bound_operation = match store.log(root) {
+        Ok(log) => bound_child_spawn_operation_in(
+            log.facts(),
+            log.call_bindings()
+                .map(|binding| (binding.dispatch, binding.call_id)),
+            &child.0,
+        ),
+        Err(appa_eventlog::ReadError::UnknownRoot { .. }) => None,
+        Err(error) => return Err(storage(error)),
+    };
+    let fallback_operation = fan_out_call_id
+        .or(input.spawn_call_id.as_deref())
+        .map(|spawn_id| format!("call:{spawn_id}"));
+    let Some(operation) = bound_operation.or(fallback_operation) else {
+        return Ok(None);
+    };
+    let org = input.organization_id.clone();
+    let parent = parent_id.to_owned();
+    pg.with_client(move |client| {
+        Ok(client
+            .query_opt(
+                "SELECT created_at FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                &[&org, &parent, &operation],
+            )?
+            .map(|row| row.get::<_, SystemTime>(0)))
+    })
+    .map_err(sql_failure)
+}
+
+fn bound_child_spawn_operation_in<'a>(
+    facts: &[appa_engine::fact::Fact],
+    mut call_bindings: impl Iterator<Item = (&'a appa_engine::value::DispatchId, &'a str)>,
+    child_actor: &str,
+) -> Option<String> {
+    let child_id = appa_engine::value::TrajectoryId::new(child_actor);
+    let spawn_dispatch = facts.iter().rev().find_map(|fact| match fact {
+        appa_engine::fact::Fact::ForkOpened { trajectory, fork } if trajectory == &child_id => {
+            Some(fork.dispatch())
+        }
+        _ => None,
+    })?;
+    call_bindings
+        .find(|(dispatch, _)| *dispatch == spawn_dispatch)
+        .map(|(_, call_id)| {
+            if call_id.starts_with("call:") {
+                call_id.to_owned()
+            } else {
+                format!("call:{call_id}")
+            }
+        })
+}
+
+fn parent_session_actor(
+    pg: &Sql<'_>,
+    root: &str,
+    organization_id: &str,
+    parent_session_id: &str,
+) -> napi::Result<Actor> {
+    let key = SessionKey::new(organization_id, parent_session_id);
+    let grand_parent = pg.with_client(move |client| {
+        Ok(client
+            .query_opt(
+                "SELECT parent_id FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                &[&key.organization_id, &key.actor],
+            )?
+            .and_then(|row| row.get::<_, Option<String>>(0)))
+    })?;
+    Ok(expected_actor(
+        root,
+        parent_session_id,
+        grand_parent.as_deref(),
+    ))
+}
+
+fn unmarked_fan_out_or_in_flight(
+    prompt: PromptKey,
+    lookup: Result<Option<String>, EmbeddedPeerError>,
+) -> napi::Result<(SpawnRef, Option<String>)> {
+    match lookup.map_err(deferred_returns::read_failure)? {
+        Some(bound_call_id) => {
+            let raw_id = bound_call_id
+                .strip_prefix("call:")
+                .unwrap_or(&bound_call_id)
+                .to_owned();
+            Ok((SpawnRef::FanOut(prompt), Some(raw_id)))
+        }
+        None => Ok((SpawnRef::InFlight, None)),
+    }
+}
+
+#[cfg(test)]
+mod fan_out_lookup_tests {
+    use super::*;
+
+    #[test]
+    fn unmarked_fan_out_lookup_propagates_errors_instead_of_falling_back_to_in_flight() {
+        let prompt = PromptKey("parent-actor".into());
+        assert_eq!(
+            unmarked_fan_out_or_in_flight(prompt.clone(), Ok(Some("call:wf-1".into()))).unwrap(),
+            (SpawnRef::FanOut(prompt.clone()), Some("wf-1".into())),
+        );
+        assert_eq!(
+            unmarked_fan_out_or_in_flight(prompt.clone(), Ok(None)).unwrap(),
+            (SpawnRef::InFlight, None),
+        );
+
+        let storage_err = unmarked_fan_out_or_in_flight(
+            prompt.clone(),
+            Err(EmbeddedPeerError::Storage("corrupt event payload".into())),
+        )
+        .unwrap_err();
+        assert_eq!(
+            serde_json::from_str::<Value>(&storage_err.reason).unwrap()["code"],
+            "storage",
+        );
+
+        let refused_err = unmarked_fan_out_or_in_flight(
+            prompt,
+            Err(EmbeddedPeerError::Refused(
+                "trajectory root mismatch".into(),
+            )),
+        )
+        .unwrap_err();
+        assert_eq!(
+            serde_json::from_str::<Value>(&refused_err.reason).unwrap()["code"],
+            "trajectory",
+        );
+    }
+
+    #[test]
+    fn standing_non_deferred_spawn_approval_tracks_currency_revision_consumption_and_replay() {
+        use appa_engine::{
+            audience::AudienceEvidence,
+            basis::{BasisAdvance, DecidedAct, SubjectKey},
+            engine::StampedBatch,
+            fact::{Fact, ReturnPolicy},
+            params::CanonicalArguments,
+            plan::{ExecutableRemedyPlan, PlanId},
+            profile::PolicyRevision,
+            transition::{ProposalBatchId, SpawnMark},
+            value::{BlockId, CallOccurrence, DispatchId, OfferId, ResolvedCall, TrajectoryId},
+        };
+        use std::collections::BTreeSet;
+
+        let acting = TrajectoryId::new("parent");
+        let args = CanonicalArguments::parse(br#"{"prompt":"investigate"}"#).unwrap();
+        let other_args = CanonicalArguments::parse(br#"{"prompt":"other"}"#).unwrap();
+        let call: ResolvedCall = serde_json::from_value(json!({
+            "tool": "spawn_subagent",
+            "arguments": "{\"prompt\":\"investigate\"}",
+            "annotation": null,
+        }))
+        .unwrap();
+        let offer_id: OfferId = serde_json::from_value(json!(
+            "1111111111111111111111111111111111111111111111111111111111111111"
+        ))
+        .unwrap();
+        let block_id: BlockId = serde_json::from_value(json!(
+            "2222222222222222222222222222222222222222222222222222222222222222"
+        ))
+        .unwrap();
+        let plan_id: PlanId = serde_json::from_value(json!(0)).unwrap();
+        let batch_id = ProposalBatchId::new("batch-1");
+        let basis_zero = serde_json::from_value(json!({
+            "family": 0,
+            "flow": 0,
+            "subject": 0,
+        }))
+        .unwrap();
+        let opened = Fact::OfferOpened {
+            trajectory: acting.clone(),
+            offer: offer_id,
+            block: block_id,
+            act: DecidedAct::Proposals(batch_id.clone()),
+            call: call.digest(),
+            subject: SubjectKey::Call {
+                trajectory: acting.clone(),
+                batch: batch_id.clone(),
+                position: 0,
+            },
+            plan: ExecutableRemedyPlan {
+                id: plan_id,
+                steps: Vec::new(),
+                required: Vec::new(),
+            },
+            basis: basis_zero,
+            evidence: AudienceEvidence::default(),
+        };
+
+        let base_facts = vec![
+            Fact::ProposalBatchDecided {
+                trajectory: acting.clone(),
+                batch: batch_id.clone(),
+                proposals: vec![call.clone()],
+                spawn: Some(SpawnMark::at(0)),
+                released: Vec::new(),
+                evidence: AudienceEvidence::default(),
+                occurrence: Some(CallOccurrence::new("call:blocked")),
+            },
+            opened,
+            Fact::CallApproved {
+                trajectory: acting.clone(),
+                offer: offer_id,
+                call: call.clone(),
+                plan: plan_id,
+                acceptance: None,
+                rulings: Vec::new(),
+                output: None,
+                return_policy: Some(ReturnPolicy::Void),
+                basis: basis_zero,
+                evidence: AudienceEvidence::default(),
+                occurrence: None,
+                carries: None,
+            },
+        ];
+
+        let batches = [StampedBatch {
+            revision: Some(PolicyRevision::FIRST),
+            facts: &base_facts,
+        }];
+        assert!(standing_non_deferred_spawn_approval(
+            &batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+        assert!(!standing_non_deferred_spawn_approval(
+            &batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &other_args,
+        ));
+        // Crossing to policy revision 2 invalidates revision 1 approvals.
+        assert!(!standing_non_deferred_spawn_approval(
+            &batches,
+            Some(2),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+
+        // Moving the trajectory's flow basis makes the standing approval stale.
+        let flow_moved = [Fact::BasisAdvanced {
+            trajectory: acting.clone(),
+            act: DecidedAct::Proposals(ProposalBatchId::new("batch-2")),
+            advance: BasisAdvance {
+                family: false,
+                flows: BTreeSet::from([acting.clone()]),
+                subjects: Vec::new(),
+            },
+            revision: Some(PolicyRevision::FIRST),
+        }];
+        let stale_batches = [
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &base_facts,
+            },
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &flow_moved,
+            },
+        ];
+        assert!(!standing_non_deferred_spawn_approval(
+            &stale_batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+
+        // Consuming the approval retires it for later calls, while replaying the
+        // consuming operation_id keeps its committed non-deferred class.
+        let dispatch = DispatchId::new(acting.clone(), call.digest(), 0);
+        let consumed = [
+            Fact::BasisAdvanced {
+                trajectory: acting.clone(),
+                act: DecidedAct::Proposals(ProposalBatchId::new("batch-retry")),
+                advance: BasisAdvance {
+                    family: false,
+                    flows: BTreeSet::new(),
+                    subjects: vec![SubjectKey::Approval(offer_id)],
+                },
+                revision: Some(PolicyRevision::FIRST),
+            },
+            Fact::CallApprovalConsumed {
+                trajectory: acting.clone(),
+                offer: offer_id,
+                dispatch: dispatch.clone(),
+            },
+            Fact::ProposalBatchDecided {
+                trajectory: acting.clone(),
+                batch: ProposalBatchId::new("batch-retry"),
+                proposals: vec![call],
+                spawn: Some(SpawnMark::at(0)),
+                released: vec![dispatch],
+                evidence: AudienceEvidence::default(),
+                occurrence: Some(CallOccurrence::new("call:retry")),
+            },
+        ];
+        let consumed_batches = [
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &base_facts,
+            },
+            StampedBatch {
+                revision: Some(PolicyRevision::FIRST),
+                facts: &consumed,
+            },
+        ];
+        assert!(standing_non_deferred_spawn_approval(
+            &consumed_batches,
+            Some(1),
+            &acting,
+            "call:retry",
+            "spawn_subagent",
+            &args,
+        ));
+        assert!(!standing_non_deferred_spawn_approval(
+            &consumed_batches,
+            Some(1),
+            &acting,
+            "call:next",
+            "spawn_subagent",
+            &args,
+        ));
+    }
+
+    #[test]
+    fn bound_child_spawn_operation_resolves_single_and_member_forks() {
+        use appa_engine::{
+            fact::Fact,
+            value::{DispatchId, ForkId, ResolvedCall, TrajectoryId},
+        };
+
+        let parent = TrajectoryId::new("parent");
+        let single_child = TrajectoryId::new("child-single");
+        let member_child = TrajectoryId::new("child-member");
+        let call: ResolvedCall = serde_json::from_value(json!({
+            "tool": "spawn_subagent",
+            "arguments": "{}",
+            "annotation": null,
+        }))
+        .unwrap();
+        let single_dispatch = DispatchId::new(parent.clone(), call.digest(), 0);
+        let fan_out_dispatch = DispatchId::new(parent, call.digest(), 1);
+        let facts = vec![
+            Fact::ForkOpened {
+                trajectory: single_child.clone(),
+                fork: ForkId::of(&single_dispatch),
+            },
+            Fact::ForkOpened {
+                trajectory: member_child.clone(),
+                fork: ForkId::member(&fan_out_dispatch, &member_child),
+            },
+        ];
+        let bindings = [
+            (&single_dispatch, "call:s-single"),
+            (&fan_out_dispatch, "wf-1"),
+        ];
+
+        assert_eq!(
+            bound_child_spawn_operation_in(&facts, bindings.iter().copied(), "child-single"),
+            Some("call:s-single".to_owned()),
+        );
+        assert_eq!(
+            bound_child_spawn_operation_in(&facts, bindings.iter().copied(), "child-member"),
+            Some("call:wf-1".to_owned()),
+        );
+        assert_eq!(
+            bound_child_spawn_operation_in(&facts, bindings.iter().copied(), "unknown-child"),
+            None,
+        );
     }
 }
 

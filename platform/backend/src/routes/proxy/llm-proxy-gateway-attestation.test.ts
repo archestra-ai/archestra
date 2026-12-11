@@ -1119,13 +1119,27 @@ describe("Gateway tool attestation on the LLM proxy", () => {
       block = true;
       claudeCode.modelCalls({ name: UNLOADED, input: {} });
 
-      const response = await claudeCode.send(
+      const first = await claudeCode.send(
         [...deferredTools(false), loaded],
         searchedHistory,
       );
 
-      expect(response.statusCode, response.body).toBe(200);
-      expect(carriedNotice(response.body).result).toContain(
+      expect(first.statusCode, first.body).toBe(200);
+      expect(claudeCode.released(first.body)).toEqual([
+        {
+          name: "ToolSearch",
+          input: { query: "+archestra remedy" },
+        },
+      ]);
+
+      claudeCode.modelCalls({ name: UNLOADED, input: {} });
+      const second = await claudeCode.send(
+        [...deferredTools(false), loaded],
+        searchedHistory,
+      );
+
+      expect(second.statusCode, second.body).toBe(200);
+      expect(carriedNotice(second.body).result).toContain(
         "Search for get_remedy_plans and execute_remedy_plan with your tool search",
       );
     });

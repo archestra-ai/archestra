@@ -1242,6 +1242,72 @@ describe("OpenAPPA child-return markers", () => {
       expect.objectContaining({ value: RETURN.value }),
     ]);
   });
+
+  test("canonicalizes system-reminder-wrapped task-notifications for both crossed and deferred background subagents", () => {
+    const marker = requiredMarker(RETURN);
+    const crossedBody = {
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\nAutomated background-task event.\n\n<task-notification>\n<task-id>child</task-id>\n<tool-use-id>spawn-call</tool-use-id>\n<output-file>/tmp/claude/tasks/child.output</output-file>\n<status>completed</status>\n<summary>UNTRUSTED SUMMARY</summary>\n<result>${carrier(marker)}</result>\n<usage><subagent_tokens>42</subagent_tokens></usage>\n</task-notification>\n</system-reminder>`,
+            },
+          ],
+        },
+      ],
+    };
+    const crossed = collectAndStripChildReturns(crossedBody);
+    expect(crossed.completions).toEqual([
+      expect.objectContaining({
+        childNativeId: "child",
+        spawnCallId: "spawn-call",
+        value: RETURN.value,
+      }),
+    ]);
+    const crossedText = crossedBody.messages[0]?.content[0]?.text ?? "";
+    expect(crossedText).toContain("[SYSTEM NOTIFICATION - NOT USER INPUT]");
+    expect(crossedText).toContain(`<result>${RETURN.value}</result>`);
+    expect(crossedText).not.toContain("UNTRUSTED SUMMARY");
+    expect(crossedText).not.toContain("<output-file>");
+
+    const deferredReply =
+      "The subagent finished. Its answer reaches the main conversation once it is accepted.";
+    const deferredBody = {
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n\n<task-notification>\n<task-id>a208408ec0bc47321</task-id>\n<tool-use-id>toolu_01SpawnDeferred</tool-use-id>\n<status>completed</status>\n<summary>Read ticket</summary>\n<result>${deferredReply}</result>\n</task-notification>\n</system-reminder>`,
+            },
+          ],
+        },
+      ],
+    };
+    const deferred = collectAndStripChildReturns(deferredBody);
+    expect(deferred.completions).toEqual([
+      expect.objectContaining({
+        childNativeId: "a208408ec0bc47321",
+        spawnCallId: "toolu_01SpawnDeferred",
+        value: deferredReply,
+      }),
+    ]);
+
+    // Linear-time scanning on pathological repeated unclosed `<system-reminder>` prefixes.
+    const pathological = `${"<system-reminder><task-notification></task-notification>".repeat(4000)}plain tail`;
+    const pathologicalBody = {
+      messages: [
+        { role: "user", content: [{ type: "text", text: pathological }] },
+      ],
+    };
+    const started = performance.now();
+    const scanned = collectAndStripChildReturns(pathologicalBody);
+    expect(scanned.completions).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
 });
 
 type ReturnFixture = {

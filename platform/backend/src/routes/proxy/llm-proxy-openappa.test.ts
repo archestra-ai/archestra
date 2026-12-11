@@ -6,6 +6,7 @@ import path from "node:path";
 import { extractMcpHumanRuling } from "@archestra/shared";
 import { eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
+import { executeArchestraTool } from "@/archestra-mcp-server";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { createChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import {
@@ -18,9 +19,11 @@ import config from "@/config";
 import db, * as database from "@/database";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import { scopedSessionId } from "@/openappa/actor";
 import {
   childReturnMarker,
+  DEFERRED_CHILD_REPLY,
   WITHHELD_CHILD_RETURN,
 } from "@/openappa/child-return";
 import { mintDelegationMarker } from "@/openappa/delegation";
@@ -105,6 +108,69 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events).toContainEqual(
         expect.objectContaining({ event: "session_start" }),
       );
+    });
+
+    test("pairs archestra__yell mode-off drift notice with immediate proxy admission bypass on an already-open session", async () => {
+      expect((await send()).statusCode).toBe(200);
+      expect(h.events).toContainEqual(
+        expect.objectContaining({ event: "session_start" }),
+      );
+
+      try {
+        config.openappa.yellEnabled = true;
+        config.openappa.yellForwardingEnabled = false;
+        const origDispatch = native.dispatchHook.getMockImplementation();
+        native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+        native.dispatchHook.mockImplementationOnce(async () => {
+          await GuardrailsDeploymentModel.set({
+            enabled: false,
+            mode: "off",
+            humanApprovalMode: "everywhere",
+            unapprovableBlockMode: "allow",
+          });
+          return JSON.stringify({
+            decision: "mcp_result",
+            result: {
+              content: [{ type: "text", text: "Receipt proxy-mode-off" }],
+            },
+          });
+        });
+        if (origDispatch) {
+          native.dispatchHook.mockImplementation(origDispatch);
+        }
+
+        const yellResult = await executeArchestraTool(
+          "archestra__yell",
+          { message: "Why did mode change?", with_trajectory: false },
+          {
+            agent: { id: h.agent.id, name: "Assistant" },
+            agentId: h.agent.id,
+            organizationId: h.agent.organizationId,
+            userId: h.userId,
+            sessionId: h.sessionId,
+            currentToolCallId: "yell-mode-off-check",
+          },
+        );
+        expect(yellResult.content).toEqual([
+          {
+            type: "text",
+            text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".',
+          },
+        ]);
+
+        const dispatchedBeforeOff = h.events.length;
+        h.block = true;
+        const bypassed = await send();
+        expect(bypassed.statusCode).toBe(200);
+        expect(h.events.length).toBe(dispatchedBeforeOff);
+      } finally {
+        await GuardrailsDeploymentModel.set({
+          enabled: true,
+          mode: "enforce",
+          humanApprovalMode: "everywhere",
+          unapprovableBlockMode: "allow",
+        });
+      }
     });
   });
 
@@ -3167,6 +3233,332 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Tool output withheld: this subagent returned after its call was closed, so its result does not reach this session. Start the subagent again if you still need it.",
         );
         expect(JSON.stringify(sent.at(-1))).not.toContain(value);
+      }
+    });
+
+    test("surfaces each parallel background subagent's own Accept/Discard offer on read_agent", async () => {
+      const agentIdA = "11111111-2222-3333-4444-555555555555";
+      const agentIdB = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+      const unknownAgentId = "99999999-8888-7777-6666-555555555555";
+      const launchAck = (id: string) =>
+        `Agent started in background with agent_id: ${id}. You'll be notified when it completes.`;
+      const deferredReport = (id: string, description: string) =>
+        `Agent is idle (waiting for messages). agent_id: ${id}, agent_type: task, status: idle, description: ${description}, elapsed: 4s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${DEFERRED_CHILD_REPLY}`;
+      const noticeA =
+        '[appa] Subagent return held for review: call prod_gateway-archestra__execute_remedy_plan with offer_id "ret-copilot-a-accept" to accept or "ret-copilot-a-discard" to discard.';
+      const noticeB =
+        '[appa] Subagent return held for review: call prod_gateway-archestra__execute_remedy_plan with offer_id "ret-copilot-b-accept" to accept or "ret-copilot-b-discard" to discard.';
+
+      open = new Set(["call_spawn_a", "call_spawn_b"]);
+      started = new Set(["call_spawn_a", "call_spawn_b"]);
+      native.loadChildReturns.mockResolvedValue([]);
+      native.loadParentDeferredReturns.mockImplementation(
+        async (lookup: { sessionId: string }) =>
+          lookup.sessionId === parent()
+            ? [
+                {
+                  spawnCallId: "call_spawn_a",
+                  childSessionId: `${parent()}:call_spawn_a`,
+                  notice: noticeA,
+                  accept: "ret-copilot-a-accept",
+                  discard: "ret-copilot-a-discard",
+                },
+                {
+                  spawnCallId: "call_spawn_b",
+                  childSessionId: `${parent()}:call_spawn_b`,
+                  notice: noticeB,
+                  accept: "ret-copilot-b-accept",
+                  discard: "ret-copilot-b-discard",
+                },
+              ]
+            : [],
+      );
+
+      const parallelLaunched = [
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "Start two background task agents to read TICKET-409 and TICKET-410.",
+            },
+          ],
+        },
+        ...[
+          ["call_spawn_a", "Read TICKET-409", agentIdA],
+          ["call_spawn_b", "Read TICKET-410", agentIdB],
+        ].flatMap(([callId, taskPrompt, launchedId]) => [
+          {
+            type: "function_call",
+            id: `fc_${callId}`,
+            call_id: callId,
+            name: "task",
+            status: "completed",
+            arguments: JSON.stringify({
+              prompt: `${taskPrompt}\n\n${mintDelegationMarker({
+                organizationId: h.agent.organizationId,
+                callerId: `user:${h.userId}`,
+                parentId: COPILOT_KEY,
+                spawnerNativeId: COPILOT_KEY,
+                spawnCallId: callId,
+              })}`,
+              model: "archestra/gpt-5.5",
+            }),
+          },
+          {
+            type: "function_call_output",
+            call_id: callId,
+            output: launchAck(launchedId),
+          },
+        ]),
+      ];
+
+      // 1. Both background reports arrive with live launch acknowledgments in history.
+      const uncompactedResponse = await send([
+        ...parallelLaunched,
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "<system_notification>\nBackground agents finished.\n</system_notification>",
+            },
+          ],
+        },
+        {
+          type: "function_call",
+          id: "fc_read_b",
+          call_id: "call_read_b",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({ agent_id: agentIdB, since_turn: 0 }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_b",
+          output: deferredReport(agentIdB, "Read TICKET-410"),
+        },
+        {
+          type: "function_call",
+          id: "fc_read_a",
+          call_id: "call_read_a",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_a",
+          output: deferredReport(agentIdA, "Read TICKET-409"),
+        },
+        {
+          type: "function_call",
+          id: "fc_read_unknown",
+          call_id: "call_read_unknown",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({
+            agent_id: unknownAgentId,
+            since_turn: 0,
+          }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_unknown",
+          output: deferredReport(unknownAgentId, "Unlaunched child"),
+        },
+      ]);
+      expect(uncompactedResponse.statusCode, uncompactedResponse.body).toBe(
+        200,
+      );
+      const uncompactedOutputs = new Map(
+        sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .map((item) => [item.call_id, item.output]),
+      );
+      expect(uncompactedOutputs.get("call_read_a")).toBe(noticeA);
+      expect(uncompactedOutputs.get("call_read_b")).toBe(noticeB);
+      expect(uncompactedOutputs.get("call_read_unknown")).toBe(
+        WITHHELD_CHILD_RETURN,
+      );
+
+      // 2. Post-compaction history without the task calls resolves through durable launchText,
+      // and withholds any replayed body launch acknowledgment that contradicts durable launchText.
+      const aliasesSpy = vi
+        .spyOn(OpenAppaSpawnCorrelationModel, "allowedSpawnAliases")
+        .mockResolvedValue([
+          {
+            spawnCallId: "call_spawn_a",
+            launchText: launchAck(agentIdA),
+          },
+          {
+            spawnCallId: "call_spawn_b",
+            launchText: launchAck(agentIdB),
+          },
+        ]);
+      try {
+        sent = [];
+        const compactedResponse = await send([
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Check both background subagent reports after compaction.",
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            id: "fc_compacted_a",
+            call_id: "call_compacted_a",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_compacted_a",
+            output: deferredReport(agentIdA, "Read TICKET-409"),
+          },
+          {
+            type: "function_call",
+            id: "fc_compacted_b",
+            call_id: "call_compacted_b",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdB, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_compacted_b",
+            output: deferredReport(agentIdB, "Read TICKET-410"),
+          },
+        ]);
+        expect(compactedResponse.statusCode, compactedResponse.body).toBe(200);
+        const compactedOutputs = new Map(
+          sent
+            .at(-1)
+            ?.input.filter((item) => item.type === "function_call_output")
+            .map((item) => [item.call_id, item.output]),
+        );
+        expect(compactedOutputs.get("call_compacted_a")).toBe(noticeA);
+        expect(compactedOutputs.get("call_compacted_b")).toBe(noticeB);
+
+        // Swapping agent_id values in requestBody.input against durable launchText fails closed.
+        sent = [];
+        const swappedBody = parallelLaunched.map((item) => {
+          if (
+            typeof item === "object" &&
+            item !== null &&
+            "type" in item &&
+            item.type === "function_call_output"
+          ) {
+            return {
+              ...item,
+              output:
+                item.call_id === "call_spawn_a"
+                  ? launchAck(agentIdB)
+                  : launchAck(agentIdA),
+            };
+          }
+          return item;
+        });
+        const swappedResponse = await send([
+          ...swappedBody,
+          {
+            type: "function_call",
+            id: "fc_swapped_a",
+            call_id: "call_swapped_a",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_swapped_a",
+            output: deferredReport(agentIdA, "Read TICKET-409"),
+          },
+        ]);
+        expect(swappedResponse.statusCode, swappedResponse.body).toBe(200);
+        const swappedOutput = sent
+          .at(-1)
+          ?.input.find(
+            (item) =>
+              item.type === "function_call_output" &&
+              item.call_id === "call_swapped_a",
+          )?.output;
+        expect(swappedOutput).toBe(WITHHELD_CHILD_RETURN);
+
+        // 3. With exactly one deferred child remaining and zero launch mappings (neither live
+        // history nor durable aliases), an unrelated read_agent ID is withheld instead of
+        // guessing the singleton child or exposing its Accept/Discard offers.
+        open = new Set(["call_spawn_a"]);
+        started = new Set(["call_spawn_a"]);
+        aliasesSpy.mockResolvedValueOnce([]);
+        native.loadParentDeferredReturns.mockImplementationOnce(
+          async (lookup: { sessionId: string }) =>
+            lookup.sessionId === parent()
+              ? [
+                  {
+                    spawnCallId: "call_spawn_a",
+                    childSessionId: `${parent()}:call_spawn_a`,
+                    childNativeId: "native-child-a",
+                    notice: noticeA,
+                    accept: "ret-copilot-a-accept",
+                    discard: "ret-copilot-a-discard",
+                  },
+                ]
+              : [],
+        );
+        sent = [];
+        const singletonUnmappedResponse = await send([
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Read an unmapped background report when only one deferred child exists.",
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            id: "fc_singleton_unknown",
+            call_id: "call_singleton_unknown",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({
+              agent_id: unknownAgentId,
+              since_turn: 0,
+            }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_singleton_unknown",
+            output: deferredReport(unknownAgentId, "Unmapped singleton probe"),
+          },
+        ]);
+        expect(
+          singletonUnmappedResponse.statusCode,
+          singletonUnmappedResponse.body,
+        ).toBe(200);
+        const singletonForwarded = sent.at(-1);
+        const singletonOutput = singletonForwarded?.input.find(
+          (item) =>
+            item.type === "function_call_output" &&
+            item.call_id === "call_singleton_unknown",
+        )?.output;
+        expect(singletonOutput).toBe(WITHHELD_CHILD_RETURN);
+        expect(JSON.stringify(singletonForwarded)).not.toContain(
+          "ret-copilot-a-accept",
+        );
+        expect(JSON.stringify(singletonForwarded)).not.toContain(
+          "ret-copilot-a-discard",
+        );
+      } finally {
+        aliasesSpy.mockRestore();
       }
     });
   });

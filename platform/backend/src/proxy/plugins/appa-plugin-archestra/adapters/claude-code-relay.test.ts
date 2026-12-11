@@ -820,10 +820,11 @@ describe("claudeCodeRelayArrivals", () => {
       ],
     };
     expect(claudeCodeRelayArrivals(request)).toEqual([]);
-    expect(request.messages[0]?.content[0]?.content).toBe(
-      escapeRelayMarkup(file),
-    );
-    expect(unescapeRelayText(escapeRelayMarkup(file))).toBe(file);
+    const forwarded = request.messages[0]?.content[0]?.content;
+    expect(forwarded).toBe(escapeRelayMarkup(file));
+    expect(forwarded).not.toBe(file);
+    // The escape only puts a backslash after the `<` of an envelope tag.
+    expect(forwarded?.replaceAll("<\\", "<")).toBe(file);
   });
 
   test("withholds only the malformed reminder, and keeps its sibling and the tool's output", () => {

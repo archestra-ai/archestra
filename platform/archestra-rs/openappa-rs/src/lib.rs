@@ -2246,7 +2246,7 @@ impl State {
             Ok(log) => {
                 log.call_bindings()
                     .any(|binding| binding.trajectory == acting && binding.call_id == operation_id)
-                    || log.denied_call_batch(acting, operation_id).is_some()
+                    || log.denied_call_position(acting, operation_id).is_some()
             }
             Err(appa_eventlog::ReadError::UnknownRoot { .. }) => false,
             Err(error) => return Err(storage(error)),

@@ -130,6 +130,102 @@ export function repairEnvelopedToolArgs(params: {
     : { toolArgs: repaired, repairedParams };
 }
 
+/**
+ * Validates `tool_args` against a third-party gateway tool's stored input
+ * schema without executing the tool. Resolves short names and checks the
+ * caller's assigned and dynamically discoverable tool set first so an
+ * inaccessible tool's schema is never disclosed. Returns the formatted refusal
+ * text when the target's stored schema is uniquely known and rejects
+ * `tool_args` (or when a bare short name is ambiguous), or `null` when valid
+ * or when no unique target schema is known here.
+ */
+export async function preflightThirdPartyRunToolArgs(params: {
+  requestedName: string;
+  toolArgs: Record<string, unknown>;
+  agentId: string;
+  organizationId?: string;
+  userId?: string;
+  conversationId?: string;
+  oauthClientId?: string;
+}): Promise<string | null> {
+  if (!params.agentId) return null;
+  if (await controlToolShortName(params.requestedName)) return null;
+  const lookupContext: ShortNameLookupContext = {
+    agentId: params.agentId,
+    organizationId: params.organizationId,
+    userId: params.userId,
+    conversationId: params.conversationId,
+    ...(params.oauthClientId
+      ? { tokenAuth: { oauthClientId: params.oauthClientId } }
+      : {}),
+  };
+  const recovery = await resolveShortName({
+    requestedName: params.requestedName,
+    context: lookupContext,
+  });
+  if (recovery.kind === "ambiguous") {
+    return ambiguousShortNameMessage(params.requestedName, recovery.candidates);
+  }
+  if (recovery.kind === "builtin") return null;
+  const effectiveName =
+    recovery.kind === "thirdparty" ? recovery.fullName : params.requestedName;
+  if (
+    archestraMcpBranding.isToolName(effectiveName) ||
+    isAgentTool(effectiveName) ||
+    ARCHESTRA_SHORT_NAME_SET.has(effectiveName)
+  ) {
+    return null;
+  }
+  const resolvedName = resolveRunToolTargetName(effectiveName);
+  if (params.conversationId) {
+    const enabledNames =
+      await ConversationEnabledToolModel.getEnabledToolNameSet(
+        params.conversationId,
+      );
+    if (!isToolEnabledForConversation(resolvedName, enabledNames)) {
+      return null;
+    }
+  }
+  const { tools: agentTools, exclusionSets } =
+    await agentToolExclusionsService.getFilteredMcpToolsByAgent(params.agentId);
+  const assignedTools = await filterToolsByCallerCatalogAccess(agentTools, {
+    userId: params.userId,
+    organizationId: params.organizationId,
+  });
+  const assignedMatches = assignedTools.filter(
+    (tool) => tool.name === resolvedName,
+  );
+  let targetSchema: unknown;
+  if (assignedMatches.length > 0) {
+    targetSchema =
+      assignedMatches.length === 1 ? assignedMatches[0].parameters : undefined;
+  } else {
+    const availableTool = await resolveDynamicTool({
+      toolName: resolvedName,
+      agentId: params.agentId,
+      userId: params.userId,
+      organizationId: params.organizationId,
+      exclusionSets,
+    });
+    targetSchema = availableTool?.parameters;
+  }
+  if (!targetSchema) return null;
+  const { repairedParams, toolArgs: repairedArgs } = repairEnvelopedToolArgs({
+    toolArgs: params.toolArgs,
+    schema: targetSchema,
+  });
+  const schemaError = checkThirdPartyToolArgs({
+    toolName: resolvedName,
+    toolArgs: repairedArgs,
+    schema: targetSchema,
+  });
+  if (!schemaError) return null;
+  const annotated = appendEnvelopeRepairNote(schemaError, repairedParams);
+  return annotated.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n");
+}
+
 // ===== Internal helpers =====
 
 /**
@@ -213,12 +309,20 @@ type ShortNameResolution =
  * the same space search_tools shows (see `visibleCandidates`): exactly one match
  * recovers it (`thirdparty`), several is `ambiguous`, none is `none`.
  */
+type ShortNameLookupContext = {
+  agentId?: string;
+  userId?: string;
+  organizationId?: string;
+  conversationId?: string;
+  tokenAuth?: { oauthClientId?: string };
+};
+
 async function resolveShortName({
   requestedName,
   context,
 }: {
   requestedName: string;
-  context: ArchestraContext;
+  context: ShortNameLookupContext;
 }): Promise<ShortNameResolution> {
   if (requestedName.includes("__") || isAgentTool(requestedName)) {
     return { kind: "none" };
@@ -260,7 +364,7 @@ async function resolveShortName({
 async function visibleCandidates(params: {
   suffix: string;
   agentId: string;
-  context: ArchestraContext;
+  context: ShortNameLookupContext;
 }): Promise<string[]> {
   const { agentId, context, suffix } = params;
   const accessParams = {

@@ -167,6 +167,31 @@ describe("blocked-history reporting recovery", () => {
     expect(JSON.stringify(body)).not.toContain("UNVERIFIED");
   });
 
+  test("drops mid-conversation system notifications on anthropic:messages instead of hoisting them to messages[0]", () => {
+    const body = {
+      messages: [
+        { role: "user", content: "Spawn a background agent" },
+        {
+          role: "system",
+          content: "[appa] Message withheld: background notification",
+        },
+        {
+          role: "user",
+          content: "<task-notification>UNVERIFIED</task-notification>",
+        },
+      ],
+    };
+    recoverDiagnosticTurn({
+      body,
+      family: "anthropic:messages",
+      refusal: "Blocked",
+      ...reporting,
+    });
+    expect(body.messages[0]?.role).toBe("user");
+    expect(JSON.stringify(body)).not.toContain("background notification");
+    expect(JSON.stringify(body)).toContain("Spawn a background agent");
+  });
+
   test("does not recover without a genuine available reporting tool", () => {
     const body = { messages: [{ role: "user", content: "Report this" }] };
     const before = structuredClone(body);

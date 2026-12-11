@@ -2979,6 +2979,104 @@ describe("runtime workspace anchor", () => {
     });
     expect(trajectory.child?.lineage?.nativeParentId).toBe("s1");
   });
+
+  test("omits option.preview on Claude Code v2.1.340 AskUserQuestion schemas and still resolves full-question answers", () => {
+    const claudeCode = new AppaClaudeCodeAdapter();
+    const ask = {
+      question: 'Approve outbound_ops__publish_status_update({"title":"ok"})?',
+      shortQuestion: "Approve outbound_ops__publish_status_update?",
+      header: "Guardrails",
+      callPreview: 'outbound_ops__publish_status_update({"title":"ok"})',
+      options: [
+        { label: "Approve", description: "Run this tool call" },
+        { label: "Deny", description: "Block this tool call" },
+      ],
+    };
+    const v21340Body = {
+      tools: [
+        {
+          name: "AskUserQuestion",
+          input_schema: {
+            type: "object",
+            properties: {
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    options: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                          label: { type: "string" },
+                          description: { type: "string" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+    const converted = claudeCode.nativeQuestion.fromAskUser(ask, {
+      headers: { "user-agent": "claude-cli/2.1.340 (external, cli)" },
+      requestBody: v21340Body,
+    }) as {
+      questions: Array<{
+        question: string;
+        options: Array<Record<string, unknown>>;
+      }>;
+    };
+    expect(converted.questions[0]?.question).toBe(ask.question);
+    expect(converted.questions[0]?.options[0]).not.toHaveProperty("preview");
+    expect(
+      claudeCode.nativeQuestion.rulingFromResult(
+        {
+          content: JSON.stringify({
+            answers: { [ask.question]: "Approve" },
+          }),
+          isError: false,
+        },
+        ask,
+      ),
+    ).toBe("approve");
+  });
+
+  test("recognizes zero-tool Codex thread_title side requests and rejects tool-bearing or child requests", () => {
+    const codex = new AppaCodexAdapter();
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: {
+          "x-codex-turn-metadata": JSON.stringify({
+            session_id: "s1",
+            thread_source: "thread_title",
+          }),
+        },
+        requestBody: {
+          input: [{ role: "user", content: "Generate a concise title" }],
+        },
+      }),
+    ).toBe(true);
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: {
+          "x-codex-turn-metadata": JSON.stringify({
+            session_id: "s1",
+            thread_source: "thread_title",
+          }),
+        },
+        requestBody: {
+          tools: [{ type: "function", name: "shell" }],
+          input: [{ role: "user", content: "Generate a concise title" }],
+        },
+      }),
+    ).toBe(false);
+  });
 });
 
 const SECRET = "adapter-test-secret-0123456789abcdef";

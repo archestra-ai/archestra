@@ -275,12 +275,21 @@ context_control = true
   const unboundProtocol = await admit(child, { structured: true });
   assert.deepEqual(unboundProtocol, { kind: 'unverified' });
 
+  // A replay-only arrival never takes an unread message: it is held, and stays
+  // unread for the recipient's own read.
+  const unread = await admit(child, { message_id: first.message_id, replay: true });
+  assert.equal(unread.kind, 'held', JSON.stringify(unread));
+  assert.deepEqual(unread.notices.map((notice) => notice.message_id), [first.message_id]);
+  assert.ok((await list(child)).notices.some((notice) => notice.message_id === first.message_id));
+
   const admitted = await admit(child, {
     message_id: first.message_id,
     sender_session_id: parent.session_id,
     digest: hello.digest,
   });
   assert.equal(admitted.kind, 'admitted');
+  // A delivery already made replays to a replay-only arrival.
+  assert.deepEqual(await admit(child, { message_id: first.message_id, replay: true }), admitted);
   assert.equal(admitted.value, 'hello from the parent');
   // Delivery removes this row from the unread inbox, but native histories
   // repeat it on later requests. The id, recipient and family admit it again;

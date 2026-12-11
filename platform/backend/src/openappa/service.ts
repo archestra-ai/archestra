@@ -3043,6 +3043,8 @@ export async function admitPeerMessage(params: {
   value?: string;
   digest?: string;
   structured?: boolean;
+  /** Only replay a delivery already made; an unread message answers held. */
+  replay?: boolean;
 }): Promise<
   | { kind: "admitted"; messageId: string; value: string }
   | { kind: "held"; notices: PeerNotice[] }
@@ -3063,6 +3065,7 @@ export async function admitPeerMessage(params: {
           ...(params.structured !== undefined
             ? { structured: params.structured }
             : {}),
+          ...(params.replay ? { replay: true } : {}),
         }),
         policy,
       ),

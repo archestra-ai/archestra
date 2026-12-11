@@ -1566,6 +1566,75 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(forwarded()).not.toContain("appapm1-");
     });
 
+    test("a peer message in a reminder appended to a tool result only replays, and never takes the unread message", async () => {
+      const otherId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+      vi.mocked(appaService.admitPeerMessage).mockImplementation(
+        async (params) =>
+          params.replay
+            ? {
+                kind: "held",
+                notices: [
+                  {
+                    messageId: params.messageId ?? "",
+                    senderSessionId: scoped(`${lead}:${auditor}`),
+                    recipientSessionId: scoped(lead),
+                    digest: "d",
+                    expiresAt: "",
+                  },
+                ],
+              }
+            : {
+                kind: "admitted",
+                messageId: params.messageId ?? "",
+                value: "Checked text",
+              },
+      );
+      answerText();
+      const marked = (id: string) =>
+        `Checked text\n\n[appa] peer message appapm1-${id}.`;
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_send",
+              name: "SendMessage",
+              input: { to: "auditor", message: "Status?" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_send",
+              content: `Message queued for the main conversation's next turn.\n\n<system-reminder>\n${teammateMessage("auditor", marked(peerMessageId))}\n</system-reminder>`,
+            },
+            {
+              type: "text",
+              text: toLead(teammateMessage("auditor", marked(otherId))),
+            },
+          ],
+        },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
+      const calls = vi
+        .mocked(appaService.admitPeerMessage)
+        .mock.calls.map(([params]) => [params.messageId, params.replay]);
+      expect(calls).toEqual([
+        [peerMessageId, true],
+        [otherId, undefined],
+      ]);
+      expect(forwarded()).toContain(
+        `[appa] Message held. Its text is not shown here. Message id: ${peerMessageId}.`,
+      );
+      expect(forwarded()).toContain("Checked text");
+    });
+
     test("an altered trailer does not fall through to a checked return", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {

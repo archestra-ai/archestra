@@ -6347,6 +6347,7 @@ async function admitRelayArrivals(params: {
     if (
       arrival.kind === "agent" &&
       record !== undefined &&
+      !arrival.replayOnly &&
       !(await settleRelayChildReturns({
         binding: params.binding,
         session,
@@ -7077,6 +7078,7 @@ async function admitPeerArrival(params: {
   const admitted = await admitPeerMessage({
     session: params.session,
     messageId: trailer.messageId,
+    replay: params.arrival.replayOnly,
   });
   switch (admitted.kind) {
     case "admitted":
@@ -7342,6 +7344,7 @@ async function admitStructuredRelay(params: {
       session: params.session,
       senderSessionId,
       value: arrival.body,
+      replay: arrival.replayOnly,
     });
     if (correlated.kind === "admitted") {
       arrival.replace(correlated.value);

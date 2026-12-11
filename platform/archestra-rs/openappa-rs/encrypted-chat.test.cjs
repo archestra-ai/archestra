@@ -214,10 +214,20 @@ delta = {}
   const plainCkpt = await pg.query('SELECT basis_seq, engine_version, payload FROM openappa_view_checkpoints WHERE root=$1', [plainRoot]);
   assert.equal(plainCkpt.rows.length, 1);
   assert.equal(Number(plainCkpt.rows[0].basis_seq), 64);
+  const liveEngineVersion = plainCkpt.rows[0].engine_version;
   assert.ok(!plainCkpt.rows[0].payload.subarray(0, 17).includes(Buffer.from('appa-storage-v1')), 'unencrypted session checkpoint stays unencrypted');
   const decompressed = inflateSync(plainCkpt.rows[0].payload).toString('utf8');
   assert.ok(!decompressed.includes(plainSmallOut), 'small (< 4 KiB) tool outputs are detached from checkpoint');
   assert.ok(!decompressed.includes('plain-large-output-'), 'large (>= 4 KiB) tool outputs are detached from checkpoint');
+
+  // Poison pre-checkpoint batch `seq = 1` in `openappa_events`: a cold process that hydrates from
+  // `openappa_view_checkpoints` (basis_seq = 64, tail read from seq >= 63) never reads `seq = 1`'s
+  // payload and succeeds, whereas a regression to full `seq = 0` replay would fail decoding `seq = 1`.
+  const origSeq1 = (await pg.query('SELECT payload FROM openappa_events WHERE root=$1 AND seq=1', [plainRoot])).rows[0].payload;
+  await pg.query('UPDATE openappa_events SET payload=$2 WHERE root=$1 AND seq=1', [
+    plainRoot,
+    Buffer.from('poisoned-pre-checkpoint-batch'),
+  ]);
 
   // Cold zero-cache process hydrates from `openappa_view_checkpoints` + tail and continues dispatching.
   const plainCold = runWriterChild({
@@ -229,6 +239,54 @@ delta = {}
     turns: [{ id: 't33', arg: 'after-cold', out: 'ok' }],
   });
   assert.equal(plainCold.status, 0, plainCold.stderr);
+
+  // Mismatched `engine_version` forces fallback to full `openappa_events` replay (which hits poisoned `seq = 1`).
+  await pg.query("UPDATE openappa_view_checkpoints SET engine_version='stale-engine-version' WHERE root=$1", [plainRoot]);
+  const plainStalePoisoned = runWriterChild({
+    url: databaseUrl,
+    cacheMaxBytes: 0,
+    session: plainSession,
+    policy: checkpointPolicy,
+    start: false,
+    turns: [],
+  });
+  assert.notEqual(plainStalePoisoned.status, 0, 'stale engine_version must bypass checkpoint and hit poisoned seq=1 on full replay');
+
+  // Restore `seq = 1`: full-replay fallback succeeds, immediately replaces the stale checkpoint (`64` -> `68`),
+  // and advances monotonically again after 64 more committed batches (`68` -> `132`).
+  await pg.query('UPDATE openappa_events SET payload=$2 WHERE root=$1 AND seq=1', [plainRoot, origSeq1]);
+  const plainStaleFallback = runWriterChild({
+    url: databaseUrl,
+    cacheMaxBytes: 0,
+    session: plainSession,
+    policy: checkpointPolicy,
+    start: false,
+    turns: [{ id: 't34', arg: 'a34', out: plainSmallOut }],
+  });
+  assert.equal(plainStaleFallback.status, 0, plainStaleFallback.stderr);
+
+  const plainRefreshedCkpt = await pg.query('SELECT basis_seq, engine_version FROM openappa_view_checkpoints WHERE root=$1', [plainRoot]);
+  assert.equal(Number(plainRefreshedCkpt.rows[0].basis_seq), 68);
+  assert.equal(plainRefreshedCkpt.rows[0].engine_version, liveEngineVersion);
+
+  const plainAdvanceTurns = Array.from({ length: 32 }, (_, idx) => ({
+    id: `t${35 + idx}`,
+    arg: `a${35 + idx}`,
+    out: plainSmallOut,
+  }));
+  const plainAdvance = runWriterChild({
+    url: databaseUrl,
+    cacheMaxBytes: 0,
+    session: plainSession,
+    policy: checkpointPolicy,
+    start: false,
+    turns: plainAdvanceTurns,
+  });
+  assert.equal(plainAdvance.status, 0, plainAdvance.stderr);
+
+  const plainAdvancedCkpt = await pg.query('SELECT basis_seq, engine_version FROM openappa_view_checkpoints WHERE root=$1', [plainRoot]);
+  assert.equal(Number(plainAdvancedCkpt.rows[0].basis_seq), 132);
+  assert.equal(plainAdvancedCkpt.rows[0].engine_version, liveEngineVersion);
 
   // 2. Encrypted trajectory: checkpoint payload is sealed under conversation key and fails closed on mismatch or tamper.
   const encSession = scope();

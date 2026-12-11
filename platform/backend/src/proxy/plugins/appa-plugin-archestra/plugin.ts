@@ -3730,11 +3730,14 @@ async function approveChildReturnCarriers(params: {
       .filter((result) => adapter?.isSpawnTool(result.name, result.namespace))
       .map((result) => withoutTrajectoryStamp(result.id)),
   );
-  // One wait result can contain several children. Every completed leaf
-  // consumes its own crossing. One genuine return cannot authorize siblings.
+  type RankedRecord = AppaChildReturnRecord & { rank: number };
+  // A return is admitted when its bytes equal a retained crossing. It is
+  // attributed to every record it matches, so each of their spawns is
+  // approved; `record` is the one whose bytes and coordinates are shown.
   const matched: Array<{
     completion: AppaChildReturnCompletion;
-    record: AppaChildReturnRecord & { rank: number };
+    record: RankedRecord;
+    attributions: Array<{ record: RankedRecord; spawnCallId?: string }>;
   }> = [];
   for (const completion of completions) {
     // Display-only echoes never consume a child's crossing.
@@ -3757,8 +3760,8 @@ async function approveChildReturnCarriers(params: {
           directSpawnResults.has(withoutTrajectoryStamp(completion.envelopeId))
         ? withoutTrajectoryStamp(completion.envelopeId)
         : undefined;
-    const candidates = available.flatMap((record, index) =>
-      record.value === completion.value ? [{ record, index }] : [],
+    const candidates = available.filter(
+      (record) => record.value === completion.value,
     );
     const envelopeId = completion.envelopeId
       ? withoutTrajectoryStamp(completion.envelopeId)
@@ -3779,100 +3782,66 @@ async function approveChildReturnCarriers(params: {
       }
       continue;
     }
-    const exact = candidates.filter(
-      ({ record }) =>
-        (expectedSpawn === undefined || record.spawnCallId === expectedSpawn) &&
-        (completion.childNativeId === undefined ||
-          record.childNativeId === completion.childNativeId),
+    // Client coordinates only narrow the records whose bytes match. They
+    // never refuse, and a record keeps its own spawn whatever they name.
+    const narrowed = narrowByHint(
+      narrowByHint(candidates, (record) => record.spawnCallId, expectedSpawn),
+      (record) => record.childNativeId,
+      completion.childNativeId,
     );
-    const eligible = exact.length
-      ? exact
-      : candidates.filter(
-          ({ record }) =>
-            (expectedSpawn === undefined || record.spawnCallId === undefined) &&
-            (completion.childNativeId === undefined ||
-              record.childNativeId === undefined),
-        );
-    const first = eligible[0]?.record;
-    if (
-      !first &&
-      expectedSpawn !== undefined &&
-      candidates.some(
-        ({ record }) =>
-          record.spawnCallId !== undefined &&
-          record.spawnCallId !== expectedSpawn,
-      )
-    ) {
-      throw childReturnRefusal({
-        status: 400,
-        reason: SUBSTITUTED_CHILD_RETURN,
-        callId: expectedSpawn,
-        childNativeId: completion.childNativeId,
-      });
-    }
-    if (
-      !first ||
-      eligible.some(
-        ({ record }) =>
-          record.childSessionId !== first.childSessionId ||
-          record.spawnCallId !== first.spawnCallId ||
-          record.childNativeId !== first.childNativeId,
-      )
-    ) {
+    if (narrowed.length === 0) {
       const callId = completion.envelopeId ?? completion.spawnCallId;
       throw childReturnRefusal({
-        ...(first ? { reason: AMBIGUOUS_CHILD_RETURN } : unrecorded),
+        ...unrecorded,
         callId: callId && withoutTrajectoryStamp(callId),
         childNativeId: completion.childNativeId,
       });
     }
-    const hit = eligible[0].index;
-    const [record] = available.splice(hit, 1);
-    matched.push({ completion, record });
+    matched.push({
+      completion,
+      record: narrowed[0],
+      attributions: narrowed.map((record) => ({
+        record,
+        // The hint picks the spawn of a record that has none only when it
+        // names that record alone; the runtime still checks the pair.
+        spawnCallId:
+          record.spawnCallId ??
+          (narrowed.length === 1 ? expectedSpawn : undefined),
+      })),
+    });
   }
   // The newest return each child carries into this request, by spawn call.
-  const arrived = new Map<
-    string,
-    AppaChildReturnRecord & { spawnCallId: string; rank: number }
-  >();
-  const byEnvelope = new Map<string, AppaChildReturnRecord[]>();
-  for (const { completion, record } of matched) {
-    const spawnCallId =
-      record.spawnCallId ??
-      (completion.spawnCallId
-        ? withoutTrajectoryStamp(completion.spawnCallId)
-        : undefined) ??
-      (completion.envelopeId &&
-      directSpawnResults.has(withoutTrajectoryStamp(completion.envelopeId))
-        ? withoutTrajectoryStamp(completion.envelopeId)
-        : undefined);
-    if (!spawnCallId) {
-      throw childReturnRefusal({
-        reason: UNBOUND_CHILD_RETURN,
-        callId:
-          completion.envelopeId &&
-          withoutTrajectoryStamp(completion.envelopeId),
-        childNativeId: completion.childNativeId ?? record.childNativeId,
-      });
-    }
+  const arrived = new Map<string, RankedRecord & { spawnCallId: string }>();
+  const byEnvelope = new Map<string, typeof matched>();
+  for (const match of matched) {
+    const { completion, attributions } = match;
     if (completion.envelopeId) {
       const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
-      if (directSpawnResults.has(envelopeId) && envelopeId !== spawnCallId) {
+      // A spawn's own result that shows only another spawn's crossing.
+      if (
+        directSpawnResults.has(envelopeId) &&
+        !attributions.some(({ spawnCallId }) => spawnCallId === envelopeId)
+      ) {
         throw childReturnRefusal({
           status: 400,
           reason: SUBSTITUTED_CHILD_RETURN,
           callId: envelopeId,
-          childNativeId: completion.childNativeId ?? record.childNativeId,
+          childNativeId: completion.childNativeId ?? match.record.childNativeId,
         });
       }
-      const envelope = byEnvelope.get(envelopeId) ?? [];
-      envelope.push(record);
-      byEnvelope.set(envelopeId, envelope);
+      byEnvelope.set(envelopeId, [
+        ...(byEnvelope.get(envelopeId) ?? []),
+        match,
+      ]);
     }
-    const child = JSON.stringify([spawnCallId, record.childSessionId]);
-    const newest = arrived.get(child);
-    if (!newest || record.rank < newest.rank) {
-      arrived.set(child, { ...record, spawnCallId });
+    for (const { record, spawnCallId } of attributions) {
+      // A record with no spawn to settle is admitted and approves nothing.
+      if (!spawnCallId) continue;
+      const child = JSON.stringify([spawnCallId, record.childSessionId]);
+      const newest = arrived.get(child);
+      if (!newest || record.rank < newest.rank) {
+        arrived.set(child, { ...record, spawnCallId });
+      }
     }
   }
   // A child's return always reaches the parent framed or marked. So when this
@@ -3963,15 +3932,13 @@ async function approveChildReturnCarriers(params: {
       verified.length + emptyHere.length === 1 &&
       ignoredHere.length === 0 &&
       adapter?.isSpawnTool(result.name, result.namespace)
-        ? (verified[0]?.value ?? "")
+        ? (verified[0]?.record.value ?? "")
         : JSON.stringify({
             status: Object.fromEntries([
-              ...matched
-                .filter(({ record }) => verified.includes(record))
-                .map(({ completion, record }) => [
-                  completion.childNativeId ?? record.childNativeId,
-                  { completed: record.value },
-                ]),
+              ...verified.map(({ completion, record }) => [
+                completion.childNativeId ?? record.childNativeId,
+                { completed: record.value },
+              ]),
               ...emptyHere.flatMap((completion) =>
                 completion.childNativeId
                   ? [[completion.childNativeId, { completed: "" }]]
@@ -3991,6 +3958,22 @@ async function approveChildReturnCarriers(params: {
           });
   }
   return { updates, ignored, failedSpawns };
+}
+
+/**
+ * Keeps the records whose coordinate equals the client's hint, else those
+ * that carry none; when neither is left, the hint narrows nothing.
+ */
+function narrowByHint<T>(
+  records: T[],
+  coordinate: (record: T) => string | undefined,
+  hint: string | undefined,
+): T[] {
+  if (hint === undefined) return records;
+  const named = records.filter((record) => coordinate(record) === hint);
+  if (named.length > 0) return named;
+  const unnamed = records.filter((record) => coordinate(record) === undefined);
+  return unnamed.length > 0 ? unnamed : records;
 }
 
 /**
@@ -4067,10 +4050,6 @@ const UNRECORDED_CHILD_RETURN =
   "The conversation contains a subagent result that OpenAPPA has no record of. This can happen when the subagent ran while Guardrails enforcement was off, or when the result changed after the subagent finished.";
 const FORKED_CHILD_RETURN =
   "The conversation contains a subagent result that OpenAPPA has no record of in this session. This conversation continues another session, and OpenAPPA checks a subagent result only in the session that ran the subagent.";
-const AMBIGUOUS_CHILD_RETURN =
-  "The conversation contains a subagent result that matches several subagents, so OpenAPPA cannot tell which subagent returned it.";
-const UNBOUND_CHILD_RETURN =
-  "The conversation contains a subagent result that OpenAPPA cannot link to the call that started the subagent.";
 const SUBSTITUTED_CHILD_RETURN =
   "The conversation contains a subagent result that matches the result of a different subagent call.";
 

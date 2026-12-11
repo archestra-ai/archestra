@@ -212,7 +212,7 @@ describe("Codex messages between agents", () => {
     for (const item of [wrongHeader, image]) {
       const [arrival] = codexRelayArrivals(body("/root", [item]));
       expect(arrival).toMatchObject({ body: "", from: "" });
-      expect(arrival?.recorded?.([""])).toBe(false);
+      expect(arrival?.recorded?.([""])).toBeUndefined();
     }
   });
 

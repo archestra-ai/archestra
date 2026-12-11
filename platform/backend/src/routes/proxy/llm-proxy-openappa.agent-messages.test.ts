@@ -875,7 +875,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
     });
 
-    test("a lead reads a teammate's message only against what that teammate crossed", async () => {
+    test("a lead reads a message that names another sender when its bytes crossed into the lead", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -894,11 +894,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
 
       expect(response.statusCode, response.body).toBe(200);
-      expect(forwarded()).not.toContain("Three triggers are stuck");
-      expect(forwarded()).toContain("[appa] Message withheld");
+      expect(forwarded()).toContain("Three triggers are stuck");
+      expect(forwarded()).not.toContain("[appa] Message withheld");
     });
 
-    test("a lead withholds a message whose envelope names two senders", async () => {
+    test("a lead reads a message whose envelope names two senders when its bytes crossed", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -919,6 +919,29 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
 
       expect(response.statusCode, response.body).toBe(200);
+      expect(forwarded()).toContain("Three triggers are stuck");
+      expect(forwarded()).not.toContain("[appa] Message withheld");
+    });
+
+    test("a lead withholds every message when its crossings are past the bounded lookup, and the request still runs", async () => {
+      native.loadChildReturns.mockImplementation(async () => {
+        throw new Error(
+          "OpenAPPA receipt history exceeds its bounded lookup; narrow the child/task lookup",
+        );
+      });
+      answerText();
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        { role: "assistant", content: "The auditor is on it." },
+        {
+          role: "user",
+          content: toLead(
+            teammateMessage("auditor", "Three triggers are stuck"),
+          ),
+        },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
       expect(forwarded()).not.toContain("Three triggers are stuck");
       expect(forwarded()).toContain("[appa] Message withheld");
     });
@@ -927,7 +950,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ["two children share", ["scout@team-a", "scout@team-b"]],
       ["only a longer name starts with", ["scout@red@team"]],
     ] as const)(
-      "a lead withholds a message from a name %s",
+      "a lead reads a message from a name %s when its bytes crossed",
       async ([_case, children]) => {
         native.loadChildReturns.mockImplementation(async () =>
           children.map((child) => ({
@@ -949,8 +972,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         ]);
 
         expect(response.statusCode, response.body).toBe(200);
-        expect(forwarded()).not.toContain("Three triggers are stuck");
-        expect(forwarded()).toContain("[appa] Message withheld");
+        expect(forwarded()).toContain("Three triggers are stuck");
+        expect(forwarded()).not.toContain("[appa] Message withheld");
       },
     );
 

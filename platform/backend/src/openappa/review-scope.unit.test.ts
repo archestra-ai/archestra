@@ -10,12 +10,29 @@ describe("parseReviewScope", () => {
         text: "attention: email-review",
       },
       {
+        kind: "requirement",
+        requirement: { type: "public_audience" },
+        text: "the result may be shared publicly",
+      },
+    ];
+    expect(parseReviewScope(JSON.stringify(scope))).toEqual(scope);
+  });
+
+  test("drops a narrowing item a review staged before the upgrade still holds", () => {
+    const attention = {
+      kind: "attention",
+      mark: "email-review",
+      text: "attention: email-review",
+    };
+    const stored = [
+      attention,
+      {
         kind: "narrowing",
         narrowing: { type: "sign_off", tools: ["send_email"] },
         text: "later send_email calls need sign-off",
       },
     ];
-    expect(parseReviewScope(JSON.stringify(scope))).toEqual(scope);
+    expect(parseReviewScope(JSON.stringify(stored))).toEqual([attention]);
   });
 
   test("keeps an empty scope distinct from an unknown one", () => {

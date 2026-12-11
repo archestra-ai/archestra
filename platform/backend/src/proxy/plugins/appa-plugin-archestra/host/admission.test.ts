@@ -201,3 +201,89 @@ test("a Chat request for a conversation its user does not own is never waived", 
     ),
   ).toBe(false);
 });
+
+test("exempts zero-tool root Codex thread_title requests and keeps input-declared local tools governed", async ({
+  makeAgent,
+  makeUser,
+}) => {
+  const agent = await makeAgent();
+  const user = await makeUser();
+  const sessionId = randomUUID();
+  const headers = {
+    "user-agent": "codex_cli_rs/0.174.0",
+    "x-codex-turn-metadata": JSON.stringify({
+      session_id: sessionId,
+      thread_id: sessionId,
+      thread_source: "thread_title",
+    }),
+  };
+  const titleSchemaText = {
+    format: {
+      type: "json_schema",
+      name: "codex_output_schema",
+      strict: true,
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title"],
+        properties: { title: { type: "string" } },
+      },
+    },
+  };
+  const buildResponsesAdmission = async (body: Record<string, unknown>) => {
+    const request = {
+      headers: { ...headers },
+      url: "/v1/openai/responses",
+      raw: { headers: {} },
+    } as unknown as FastifyRequest;
+    const interactionType = "openai:responses";
+    return admission({
+      agent,
+      principal: { authenticatedUserId: user.id },
+      headers,
+      overrides: {
+        request,
+        body,
+        originalRequest: body,
+        interactionType,
+        ingress: scrubOpenappaIngress({ request, body, interactionType }),
+      },
+    });
+  };
+
+  expect(
+    await admitOpenappaRequest(
+      await buildResponsesAdmission({
+        model: "gpt-test",
+        text: titleSchemaText,
+        input: [{ role: "user", content: "Generate a concise title" }],
+      }),
+    ),
+  ).toEqual({ kind: "ungoverned" });
+
+  for (const containerType of [
+    "additional_tools",
+    "tool_search_output",
+  ] as const) {
+    const governedOutcome = await admitOpenappaRequest(
+      await buildResponsesAdmission({
+        model: "gpt-test",
+        text: titleSchemaText,
+        input: [
+          {
+            type: containerType,
+            tools: [
+              {
+                type: "namespace",
+                name: "functions",
+                tools: [{ type: "function", name: "exec_command" }],
+              },
+            ],
+          },
+          { role: "user", content: "Generate a concise title" },
+        ],
+      }),
+    );
+    expect(governedOutcome.kind).toBe("governed");
+  }
+});

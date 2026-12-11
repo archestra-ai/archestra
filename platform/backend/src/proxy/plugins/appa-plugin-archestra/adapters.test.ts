@@ -3091,6 +3091,50 @@ describe("runtime workspace anchor", () => {
         },
       }),
     ).toBe(false);
+    const titleSchemaText = {
+      format: {
+        type: "json_schema",
+        name: "codex_output_schema",
+        strict: true,
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["title"],
+          properties: { title: { type: "string" } },
+        },
+      },
+    };
+    for (const containerType of [
+      "additional_tools",
+      "tool_search_output",
+    ] as const) {
+      expect(
+        codex.isEphemeralSideRequest({
+          headers: {
+            "x-codex-turn-metadata": JSON.stringify({
+              session_id: "s1",
+              thread_source: "thread_title",
+            }),
+          },
+          requestBody: {
+            text: titleSchemaText,
+            input: [
+              {
+                type: containerType,
+                tools: [
+                  {
+                    type: "namespace",
+                    name: "functions",
+                    tools: [{ type: "function", name: "exec_command" }],
+                  },
+                ],
+              },
+              { role: "user", content: "Generate a concise title" },
+            ],
+          },
+        }),
+      ).toBe(false);
+    }
   });
 });
 

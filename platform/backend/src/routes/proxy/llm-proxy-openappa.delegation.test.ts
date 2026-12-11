@@ -3451,6 +3451,22 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         // The retained crossing the parent side verifies completions against;
         // the same record authenticates the child's own echoed return.
         let crossingScenario: "normal" | "exact" | "ambiguous" = "normal";
+        // What the proxy submitted for a result, before the runtime's answer.
+        const submitted = (callId: string) =>
+          native.dispatchHook.mock.calls
+            .map(([raw]) => JSON.parse(String(raw)))
+            .find(
+              (event) =>
+                event.event === "tool_result" && event.tool_call_id === callId,
+            )?.output;
+        const spawnApprovals = () =>
+          native.dispatchHook.mock.calls
+            .map(([raw]) => JSON.parse(String(raw)))
+            .filter(
+              (event) => event.event === "tool_result" && event.spawned_id,
+            )
+            .map((event) => String(event.tool_call_id))
+            .sort();
         native.loadChildReturns.mockImplementation(
           async (_orgId: string, parentSessionId: string) =>
             parentSessionId === `user:${h.userId}|return-root`
@@ -3728,18 +3744,26 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           expect(forged.statusCode, forged.body).toBe(409);
           expect(h.providerRequests).toHaveLength(0);
           crossingScenario = "ambiguous";
+          native.dispatchHook.mockClear();
           const uncorrelated = await send({
             thread: "return-root",
             input: [mailboxReturn(carrier)],
           });
-          expect(uncorrelated.statusCode, uncorrelated.body).toBe(409);
-          expect(h.providerRequests).toHaveLength(0);
+          expect(uncorrelated.statusCode, uncorrelated.body).toBe(200);
+          expect(JSON.stringify(h.providerRequests)).toContain(admitted);
+          expect(JSON.stringify(h.providerRequests)).not.toContain(rawMarker);
+          expect(spawnApprovals()).toEqual([
+            "call_other_sibling",
+            "call_sibling",
+          ]);
         }
 
-        // Two historical crossings with identical bytes but no native child ID
-        // cannot be assigned to this completion by guessing from array order.
+        // Two crossings with identical bytes and no native child ID: the
+        // completion is admitted once and attributed to both, so each spawn
+        // is approved once and the parent's label covers both.
         crossingScenario = "ambiguous";
         h.providerRequests.length = 0;
+        native.dispatchHook.mockClear();
         const ambiguous = await send({
           thread: "return-root",
           input: [
@@ -3757,11 +3781,14 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             },
           ],
         });
-        expect(ambiguous.statusCode, ambiguous.body).toBe(409);
-        expect(ambiguous.json().error.message).toContain(
-          "matches several subagents",
-        );
-        expect(h.providerRequests).toHaveLength(0);
+        expect(ambiguous.statusCode, ambiguous.body).toBe(200);
+        expect(JSON.parse(submitted("call_wait_ambiguous"))).toEqual({
+          status: { "return-child": { completed: admitted } },
+        });
+        expect(spawnApprovals()).toEqual([
+          "call_other_sibling",
+          "call_sibling",
+        ]);
         for (const _command of ["yell"]) {
           const recovery = await send({
             thread: "return-root",
@@ -3801,9 +3828,9 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         }
         crossingScenario = "normal";
 
-        // A crossed return for one child cannot authorize an unsigned sibling
-        // or be replayed under a different child id in the same wait envelope.
-        for (const siblingOutput of [rawMarker, carrier]) {
+        // A crossed return cannot authorize an unsigned sibling's bytes.
+        {
+          const siblingOutput = rawMarker;
           h.providerRequests.length = 0;
           const mixed = await send({
             thread: "return-root",
@@ -3830,6 +3857,37 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           expect([400, 409], mixed.body).toContain(mixed.statusCode);
           expect(h.providerRequests).toHaveLength(0);
         }
+        // The same crossed bytes under a sibling's id are the child's own
+        // return: admitted, and approved only for the spawn its record names.
+        h.providerRequests.length = 0;
+        native.dispatchHook.mockClear();
+        const renamed = await send({
+          thread: "return-root",
+          input: [
+            {
+              type: "function_call",
+              call_id: "call_wait_renamed",
+              name: "wait_agent",
+              namespace: "multi_agent_v1",
+              arguments: JSON.stringify({ ids: ["sibling"] }),
+            },
+            {
+              type: "function_call_output",
+              call_id: "call_wait_renamed",
+              output: JSON.stringify({
+                status: { sibling: { completed: carrier } },
+              }),
+            },
+          ],
+        });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+        expect(JSON.parse(submitted("call_wait_renamed"))).toEqual({
+          status: { sibling: { completed: admitted } },
+        });
+        expect(JSON.stringify(h.providerRequests)).not.toContain(
+          "finished subagent",
+        );
+        expect(spawnApprovals()).toEqual(["call_spawn_return"]);
 
         h.providerRequests.length = 0;
         const tamperedEcho = await send({

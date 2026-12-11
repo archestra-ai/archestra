@@ -172,6 +172,8 @@ export class AppaCodexAdapter implements AppaClientAdapter {
       return false;
     }
     if (turn?.thread_source !== "thread_title") return false;
+    if (readHeader(context.headers, "x-appa-parent-id") !== undefined)
+      return false;
     if (parentThreadId(context) !== undefined) return false;
     if (Array.isArray(body?.tools) && body.tools.length > 0) return false;
     if (

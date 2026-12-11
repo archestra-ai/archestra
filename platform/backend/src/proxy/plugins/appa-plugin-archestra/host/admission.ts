@@ -631,6 +631,8 @@ async function governedAdmission(params: {
     if (
       !runtimeSession &&
       !subagentBinding &&
+      !trajectory.session.parent_id &&
+      !trajectory.child &&
       trajectory.adapter?.isEphemeralSideRequest?.({
         headers,
         requestBody: params.originalRequest,

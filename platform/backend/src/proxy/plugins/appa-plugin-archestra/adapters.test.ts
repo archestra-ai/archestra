@@ -3063,6 +3063,34 @@ describe("runtime workspace anchor", () => {
         },
       }),
     ).toBe(false);
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: {
+          "x-appa-parent-id": "parent-session",
+          "x-codex-turn-metadata": JSON.stringify({
+            session_id: "s1",
+            thread_source: "thread_title",
+          }),
+        },
+        requestBody: {
+          input: [{ role: "user", content: "Generate a concise title" }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: {
+          "x-codex-turn-metadata": JSON.stringify({
+            session_id: "s1",
+            parent_thread_id: "parent-thread",
+            thread_source: "thread_title",
+          }),
+        },
+        requestBody: {
+          input: [{ role: "user", content: "Generate a concise title" }],
+        },
+      }),
+    ).toBe(false);
   });
 });
 

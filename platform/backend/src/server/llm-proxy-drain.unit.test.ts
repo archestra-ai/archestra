@@ -307,13 +307,35 @@ test("admits the runtime's guardrail loopback consults while draining background
     consulted: true,
   }));
   const url = await app.listen({ host: "127.0.0.1", port: 0 });
+  const backgroundOnly = gate();
+  const backgroundWork = (async () => {
+    await backgroundOnly.promise;
+  })();
+  trackBackgroundWork(backgroundWork);
+  drain.beginShutdown();
+  expect(
+    (
+      await fetch(`${url}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`, {
+        method: "POST",
+      })
+    ).status,
+  ).toBe(200);
+  backgroundOnly.resolve();
+  await backgroundWork;
+  await setImmediate();
+  expect(
+    (
+      await fetch(`${url}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`, {
+        method: "POST",
+      })
+    ).status,
+  ).toBe(503);
+
   const background = withDrainScope(async () => {
     started.resolve();
     await finish.promise;
   });
-  trackBackgroundWork(background);
   await started.promise;
-  drain.beginShutdown();
   expect(
     (
       await fetch(`${url}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`, {
@@ -338,6 +360,7 @@ test("admits the runtime's guardrail loopback consults while draining background
       })
     ).status,
   ).toBe(503);
+  await app.close();
 });
 
 test("refuses the runtime's consults past the drain deadline even while work runs", async () => {

@@ -282,6 +282,8 @@ type AppaPluginBinding = {
   unenforcedCalls: UnenforcedCalls;
   /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
   preflightRunToolArgs?: AppaPreflightRunToolArgs;
+  /** Non-waivable `archestra__run_tool` schema-error call IDs from the latest tool-call batch. */
+  lastInvalidRunToolCallIds: Set<string>;
 };
 
 /** A request of a governed session, seen while enforcement is off. */
@@ -408,6 +410,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         : undefined,
       unenforcedCalls: { reasons: new Map(), children: new Set() },
       preflightRunToolArgs: trustedContext.preflightRunToolArgs,
+      lastInvalidRunToolCallIds: new Set(),
     };
     if (trajectory.child) {
       if (teammateId && trajectory.child.lineage) {
@@ -1461,6 +1464,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     const binding = this.bindings.get(context.resources);
     if (!binding) return;
+    binding.lastInvalidRunToolCallIds = new Set();
     enterCapturedGuardrailsActivation("active");
     if (binding.compaction && context.toolCalls.length > 0) {
       throw new ApiError(
@@ -1637,12 +1641,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       ),
       resolution: this.resolution(binding),
     });
-    for (const [id, feedback] of invalidRunToolCalls) {
-      notLoaded.set(id, feedback);
-    }
+    binding.lastInvalidRunToolCallIds = new Set(invalidRunToolCalls.keys());
     const relayCandidates = calls.filter(
       (call) =>
         !notLoaded.has(call.id) &&
+        !invalidRunToolCalls.has(call.id) &&
         !handbackIds.has(call.id) &&
         !blockedTranscriptCalls.has(call.id) &&
         !reusedNames.has(call.id) &&
@@ -1679,6 +1682,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     for (const call of calls) {
       if (
         notLoaded.has(call.id) ||
+        invalidRunToolCalls.has(call.id) ||
         handbackIds.has(call.id) ||
         blockedTranscriptCalls.has(call.id) ||
         reusedNames.has(call.id) ||
@@ -1692,6 +1696,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const rest = calls.filter(
       (call) =>
         !notLoaded.has(call.id) &&
+        !invalidRunToolCalls.has(call.id) &&
         !handbackIds.has(call.id) &&
         !blockedTranscriptCalls.has(call.id) &&
         !reusedNames.has(call.id) &&
@@ -1732,6 +1737,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         TimeInMs.Day,
       );
     }
+    for (const [id, feedback] of invalidRunToolCalls) {
+      decisionById.set(id, { kind: "deny", feedback });
+      // Argument preflight rejects malformed wrapper calls before runtime
+      // admission; cache the validation notice so replayed notice results
+      // resolve cleanly on subsequent turns without treating the error as a
+      // waivable policy refusal.
+      await cacheManager.set(
+        notLoadedRulingKey({ session, callId: id }),
+        feedback,
+        TimeInMs.Day,
+      );
+    }
     for (const id of blockedTranscriptCalls) {
       decisionById.set(id, {
         kind: "deny",
@@ -1752,8 +1769,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       }
     }
 
-    const refusals = [...decisionById.values()].flatMap((decision) =>
-      decision.kind === "deny"
+    const refusals = [...decisionById.entries()].flatMap(([id, decision]) =>
+      !invalidRunToolCalls.has(id) && decision.kind === "deny"
         ? [decision.diagnostic ?? decision.feedback]
         : [],
     );
@@ -1762,7 +1779,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       refuseSoftBlock(
         refusals.join("\n"),
         context.toolCalls
-          .filter((call) => decisionById.get(call.id)?.kind === "deny")
+          .filter(
+            (call) =>
+              !invalidRunToolCalls.has(call.id) &&
+              decisionById.get(call.id)?.kind === "deny",
+          )
           .map((call) => call.name),
       );
     const notice = binding.request.tools?.notice;
@@ -2022,16 +2043,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         const admitted = rest.flatMap((each) =>
           decisionById.get(each.id)?.kind === "allow" ? [each.id] : [],
         );
+        const isInvalidRunTool = invalidRunToolCalls.has(call.id);
         let transient: boolean;
         try {
           transient =
+            !isInvalidRunTool &&
             !unanswered &&
             !binding.request.defersTools &&
             binding.request.declaredTools.length > 0 &&
             !(await this.remedyToolsMissingBefore(session));
           // A client that defers tools has not failed to receive remedies: it
           // has not loaded the tools yet.
-          if (!unanswered && !transient && !binding.request.defersTools) {
+          if (
+            !isInvalidRunTool &&
+            !unanswered &&
+            !transient &&
+            !binding.request.defersTools
+          ) {
             await recordOpenAppaClientFailure({
               session,
               toolCallId: call.id,
@@ -2050,17 +2078,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         // on to the person as options.
         // A ruling with no plan can still advise a subagent route, which the
         // runtime renders whether or not it offers a plan; here it is cut too.
-        const contentMessage = notLoaded.has(call.id)
-          ? decision.feedback
-          : unanswered
-            ? ruling
-            : binding.request.defersTools
-              ? noPlan
-                ? ruling
-                : `${ruling}\n\n[appa] This client defers tools it has not loaded, and the ${archestraMcpBranding.serverName} MCP gateway remedy tools are not loaded in this session, so the ruling could not be offered as a remedy and the call is refused. Search for ${TOOL_GET_REMEDY_PLANS_SHORT_NAME} and ${TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME} with your tool search, then call the denied tool again to receive the remedy.`
-              : noPlan
-                ? `${withoutRemedySections(decision.feedback)}${clarification}${NO_REMEDY_PLAN_HINT}`
-                : `${withoutRemedySections(decision.feedback)}${clarification}\n\n${remedylessRefusalNote({ binding, transient })}`;
+        const contentMessage =
+          notLoaded.has(call.id) || isInvalidRunTool
+            ? decision.feedback
+            : unanswered
+              ? ruling
+              : binding.request.defersTools
+                ? noPlan
+                  ? ruling
+                  : `${ruling}\n\n[appa] This client defers tools it has not loaded, and the ${archestraMcpBranding.serverName} MCP gateway remedy tools are not loaded in this session, so the ruling could not be offered as a remedy and the call is refused. Search for ${TOOL_GET_REMEDY_PLANS_SHORT_NAME} and ${TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME} with your tool search, then call the denied tool again to receive the remedy.`
+                : noPlan
+                  ? `${withoutRemedySections(decision.feedback)}${clarification}${NO_REMEDY_PLAN_HINT}`
+                  : `${withoutRemedySections(decision.feedback)}${clarification}\n\n${remedylessRefusalNote({ binding, transient })}`;
         // The ruling reaches the model as the result of an undeclared notice
         // call. The client answers it with an error, and the next request
         // restores the denied call and the ruling from the call's arguments.
@@ -2412,19 +2441,30 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       "onToolCalls",
       async () => {
         const result = await this.guardedToolCalls(context);
-        if (this.bindings.get(context.resources)?.hardBlockSeen) return result;
-        if (result?.decision === "refuse")
+        const binding = this.bindings.get(context.resources);
+        if (binding?.hardBlockSeen) return result;
+        const invalidIds = binding?.lastInvalidRunToolCallIds;
+        if (
+          result?.decision === "refuse" &&
+          !(
+            result.refusal.blockedToolId &&
+            invalidIds?.has(result.refusal.blockedToolId)
+          )
+        )
           refuseSoftBlock(result.refusal.refusalMessage, [
             result.refusal.blockedToolName,
           ]);
+        const policyBlocked =
+          result?.decision === "allow"
+            ? result.blocked?.filter((block) => !invalidIds?.has(block.id))
+            : undefined;
         if (
-          result?.decision === "allow" &&
-          result.blocked?.length &&
-          !result.blocked.some((block) => isHardBlock(block.reason))
+          policyBlocked?.length &&
+          !policyBlocked.some((block) => isHardBlock(block.reason))
         )
           refuseSoftBlock(
-            result.blocked.map((block) => block.reason).join("\n"),
-            result.blocked.map((block) => block.name),
+            policyBlocked.map((block) => block.reason).join("\n"),
+            policyBlocked.map((block) => block.name),
           );
         return result;
       },

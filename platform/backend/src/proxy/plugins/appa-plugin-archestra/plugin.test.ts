@@ -13844,6 +13844,160 @@ describe("soft-block emergency override", () => {
     });
   }
 
+  test("does not waive session enforcement on run_tool argument schema preflight failures and evaluates a corrected retry", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    config.openappa.yellEnabled = true;
+    const preflight = vi.fn(
+      async (params: {
+        requestedName: string;
+        toolArgs: Record<string, unknown>;
+      }) =>
+        params.requestedName === "mail__send" &&
+        typeof params.toolArgs.recipient !== "string"
+          ? 'Tool "mail__send" argument validation failed: missing required property "recipient". Pass valid arguments matching the tool schema via tool_args.'
+          : null,
+    );
+
+    const makeTurn = async (options?: { noNotice?: boolean }) => {
+      const turnContext = requestContext({
+        organizationId,
+        sessionId: "first-boundary",
+        toolIdentity: identityStub({ looseRunToolDispatch: true }),
+      });
+      const turnTrusted = turnContext.resources.get(
+        APPA_PLUGIN_TRUSTED_CONTEXT,
+      ) as AppaTrustedContext;
+      turnTrusted.enforcement = "active";
+      turnTrusted.profileId = "00000000-0000-4000-8000-000000000001";
+      turnTrusted.preflightRunToolArgs = preflight;
+      turnTrusted.request.tools = options?.noNotice
+        ? undefined
+        : {
+            control: { name: "archestra__execute_remedy_plan" },
+            askUser: { name: "archestra__ask_user" },
+            notice: { name: "archestra__get_remedy_plans" },
+            platformToolNames: new Set(),
+            namespaces: new Map(),
+          };
+      const turnPlugin = new AppaPluginArchestra([]);
+      await turnPlugin.onSessionInit(turnContext);
+      return { context: turnContext, trusted: turnTrusted, plugin: turnPlugin };
+    };
+
+    const { context, trusted, plugin } = await makeTurn();
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([{ kind: "allow" }]);
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      const malformed = await plugin.onToolCalls({
+        ...context,
+        toolCalls: [
+          {
+            id: "bad-args",
+            name: "archestra__run_tool",
+            arguments: { tool_name: "mail__send", tool_args: {} },
+          },
+        ],
+      });
+      expect(preflight).toHaveBeenCalledTimes(1);
+      expect(malformed).toMatchObject({
+        decision: "allow",
+        blocked: [
+          {
+            id: "bad-args",
+            name: "archestra__run_tool",
+            reason: expect.stringContaining(
+              'missing required property "recipient"',
+            ),
+          },
+        ],
+        toolCalls: [
+          expect.objectContaining({
+            id: "bad-args",
+            name: "archestra__get_remedy_plans",
+          }),
+        ],
+      });
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(await isUnenforcedSession(trusted.session)).toBe(false);
+      expect(
+        (
+          await OpenAppaYellModel.list({
+            organizationId,
+            status: "all",
+            limit: 20,
+          })
+        ).data,
+      ).toEqual([]);
+
+      // Also verify the no-notice fallback refuses cleanly without waiving.
+      const noNotice = await makeTurn({ noNotice: true });
+      const refused = await noNotice.plugin.onToolCalls({
+        ...noNotice.context,
+        toolCalls: [
+          {
+            id: "bad-args-no-notice",
+            name: "archestra__run_tool",
+            arguments: { tool_name: "mail__send", tool_args: {} },
+          },
+        ],
+      });
+      expect(refused).toMatchObject({
+        decision: "refuse",
+        refusal: expect.objectContaining({
+          blockedToolId: "bad-args-no-notice",
+          blockedToolName: "archestra__run_tool",
+          refusalMessage: expect.stringContaining(
+            'missing required property "recipient"',
+          ),
+        }),
+      });
+      expect(await isUnenforcedSession(noNotice.trusted.session)).toBe(false);
+
+      // Next turn on the governed session replays the notice result and retries with valid tool_args.
+      const retryTurn = await makeTurn();
+      const replayed = await retryTurn.plugin.onToolResults({
+        ...retryTurn.context,
+        toolResults: [
+          {
+            id: "bad-args",
+            name: "archestra__run_tool",
+            content: "placeholder notice output",
+            isError: false,
+          },
+        ],
+      });
+      expect(replayed?.toolResultUpdates["bad-args"]).toContain(
+        'missing required property "recipient"',
+      );
+      expect(await isUnenforcedSession(retryTurn.trusted.session)).toBe(false);
+
+      const validCall = {
+        id: "fixed-args",
+        name: "archestra__run_tool",
+        arguments: {
+          tool_name: "mail__send",
+          tool_args: { recipient: "ops@example.com" },
+        },
+      };
+      const corrected = await retryTurn.plugin.onToolCalls({
+        ...retryTurn.context,
+        toolCalls: [validCall],
+      });
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(corrected).toBeUndefined();
+      expect(await isUnenforcedSession(retryTurn.trusted.session)).toBe(false);
+    } finally {
+      processResults.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
   test("waives a cached child contract before the provider sees empty-answer instructions", async ({
     makeOrganization,
   }) => {

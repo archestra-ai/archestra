@@ -76,7 +76,7 @@ For the release `archestra-platform` in the namespace `archestra` with the bundl
 3. Upgrade the chart. It migrates the database first. Do not add `--atomic`, `--rollback-on-failure`, or `--reuse-values`.
 
    ```bash
-   export ARCHESTRA_VERSION="1.5.0" # x-release-please-version
+   export ARCHESTRA_VERSION="1.5.1" # x-release-please-version
    helm upgrade archestra-platform \
      oci://ghcr.io/archestra-ai/helm-charts/archestra-platform \
      --version "$ARCHESTRA_VERSION" --namespace archestra \
@@ -115,7 +115,7 @@ To keep the migration logs if it fails, follow them from a second terminal: `kub
      -v /var/run/docker.sock:/var/run/docker.sock \
      -v archestra-postgres-data:/var/lib/postgresql/data \
      -v archestra-app-data:/app/data \
-     archestra/platform:1.5.0 # x-release-please-version
+     archestra/platform:1.5.1 # x-release-please-version
    ```
 
 ## After You Upgrade

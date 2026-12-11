@@ -598,7 +598,7 @@ function isStructuredRelayBody(body: string): boolean {
  * also without the note Claude Code puts before a report it neutralized.
  * Each is a lookup key only: what the proxy forwards is the record it finds.
  */
-export function relayCandidates(body: string): string[] {
+function relayCandidates(body: string): string[] {
   return [
     body,
     unescapeRelayText(body),
@@ -606,16 +606,14 @@ export function relayCandidates(body: string): string[] {
   ];
 }
 
-/** Undoes Claude Code's neutralization of control tags, and the proxy's own. */
-export function unescapeRelayText(text: string): string {
+/**
+ * Undoes Claude Code's neutralization of control tags, and the proxy's own
+ * (`escapeFraming`), so a forwarded record is found again as itself.
+ */
+function unescapeRelayText(text: string): string {
   return text
     .replace(NEUTRALIZED_TAG, "<")
     .replaceAll(ESCAPED_REMINDER_CLOSE, REMINDER_CLOSE);
-}
-
-/** The proxy's fixed escapes for a record it forwards inside a delivery. */
-export function neutralizeRelayText(text: string): string {
-  return escapeFraming(text);
 }
 
 /** A body without the `[harness: …]` note at the start of its report. */

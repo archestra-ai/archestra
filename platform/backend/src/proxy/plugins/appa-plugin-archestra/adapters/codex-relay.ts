@@ -290,7 +290,9 @@ function arrival(
     });
   };
   const recorded = (records: readonly string[]) =>
-    message.body !== "" && records.includes(message.body);
+    message.body !== "" && records.includes(message.body)
+      ? message.body
+      : undefined;
   return {
     kind:
       relation?.kind === "lead"
@@ -313,7 +315,7 @@ function arrival(
     structured: true,
     recorded,
     admit(records) {
-      if (recorded(records)) {
+      if (recorded(records) !== undefined) {
         replace(message.body);
         return { withheld: false };
       }

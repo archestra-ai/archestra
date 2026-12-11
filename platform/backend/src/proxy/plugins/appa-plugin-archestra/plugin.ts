@@ -4682,18 +4682,15 @@ async function approveChildReturnCarriers(params: {
   const emptyByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   const rejectedByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   let rejections: Awaited<ReturnType<typeof loadChildRejections>> | undefined;
-  // One wait result can contain several children. Each distinct child needs
-  // its own crossing. One genuine return cannot authorize siblings.
+  type RankedRecord = AppaChildReturnRecord & { rank: number };
+  // A return is admitted when its bytes equal a retained crossing. It is
+  // attributed to every record it matches, so each of their spawns is
+  // approved; `record` is the one whose bytes and coordinates are shown.
   const matched: Array<{
     completion: AppaChildReturnCompletion;
-    record: AppaChildReturnRecord & { rank: number };
+    record: RankedRecord;
+    attributions: Array<{ record: RankedRecord; spawnCallId?: string }>;
   }> = [];
-  // Copilot re-reads the same finished turns with a new read_agent call.
-  // Reuse a match only for that same child/turn in a different envelope,
-  // with identical bytes and lineage. No client coordinate authorizes a
-  // crossing: its first occurrence must still match the retained records
-  // uniquely, and distinct children/turns still consume distinct records.
-  const replays = new Map<string, (typeof matched)[number]>();
   const fanOutSettlements = new Map<
     string,
     { settled: boolean; noReturn: boolean }
@@ -4823,31 +4820,8 @@ async function approveChildReturnCarriers(params: {
       }
       continue;
     }
-    const replayKey = completion.replayIdentity
-      ? JSON.stringify([
-          completion.replayIdentity.childId,
-          completion.replayIdentity.turn,
-        ])
-      : undefined;
-    const replay = replayKey ? replays.get(replayKey) : undefined;
-    if (replay) {
-      if (
-        completion.value !== replay.completion.value ||
-        completion.childNativeId !== replay.completion.childNativeId ||
-        completion.spawnCallId !== replay.completion.spawnCallId ||
-        (completion.envelopeId !== undefined &&
-          replay.completion.envelopeId !== undefined &&
-          withoutTrajectoryStamp(completion.envelopeId) ===
-            withoutTrajectoryStamp(replay.completion.envelopeId))
-      ) {
-        withholdCompletion(completion, "a re-read differs from its first read");
-        continue;
-      }
-      matched.push({ completion, record: replay.record });
-      continue;
-    }
-    const candidates = available.flatMap((record, index) =>
-      record.value === completion.value ? [{ record, index }] : [],
+    const candidates = available.filter(
+      (record) => record.value === completion.value,
     );
     const envelopeId = completion.envelopeId
       ? withoutTrajectoryStamp(completion.envelopeId)
@@ -4932,7 +4906,7 @@ async function approveChildReturnCarriers(params: {
                 : [],
             )
           : [];
-        const record: AppaChildReturnRecord & { rank: number } = {
+        const record: RankedRecord = {
           childSessionId: deferredMatch.childSessionId,
           ...(spawnCallId ? { spawnCallId } : {}),
           ...(completion.childNativeId || deferredMatch.childNativeId
@@ -4944,9 +4918,11 @@ async function approveChildReturnCarriers(params: {
           value: deferredMatch.notice,
           rank: -1,
         };
-        const match = { completion, record };
-        matched.push(match);
-        if (replayKey) replays.set(replayKey, match);
+        matched.push({
+          completion,
+          record,
+          attributions: [{ record, spawnCallId }],
+        });
         if (spawnCallId) settledSpawns.add(spawnCallId);
         rewriteDeferredBodyCompletion({
           requestBody: params.binding.requestBody,
@@ -4964,112 +4940,65 @@ async function approveChildReturnCarriers(params: {
         continue;
       }
     }
-    const exact = candidates.filter(
-      ({ record }) =>
-        (expectedSpawn === undefined || record.spawnCallId === expectedSpawn) &&
-        (completion.childNativeId === undefined ||
-          record.childNativeId === completion.childNativeId),
+    // Client coordinates only narrow the records whose bytes match. They
+    // never refuse, and a record keeps its own spawn whatever they name.
+    const narrowed = narrowByHint(
+      narrowByHint(candidates, (record) => record.spawnCallId, expectedSpawn),
+      (record) => record.childNativeId,
+      completion.childNativeId,
     );
-    const eligible = exact.length
-      ? exact
-      : candidates.filter(
-          ({ record }) =>
-            (expectedSpawn === undefined || record.spawnCallId === undefined) &&
-            (completion.childNativeId === undefined ||
-              record.childNativeId === undefined),
-        );
-    const first = eligible[0]?.record;
-    if (
-      !first &&
-      expectedSpawn !== undefined &&
-      candidates.some(
-        ({ record }) =>
-          record.spawnCallId !== undefined &&
-          record.spawnCallId !== expectedSpawn,
-      )
-    ) {
-      withholdCompletion(completion, "matches another spawn's return");
+    if (narrowed.length === 0) {
+      withholdCompletion(completion, "no record of crossing");
       continue;
     }
-    if (
-      !first ||
-      eligible.some(
-        ({ record }) =>
-          record.childSessionId !== first.childSessionId ||
-          record.spawnCallId !== first.spawnCallId ||
-          record.childNativeId !== first.childNativeId,
-      )
-    ) {
-      withholdCompletion(
-        completion,
-        first ? "matches several children" : "no record of crossing",
-      );
-      continue;
-    }
-    const hit = eligible[0].index;
-    const record = available[hit];
-    // Grok can notify a completion and later poll it in the same history.
-    // Each occurrence still matches the durable value and lineage above.
-    // A record without the exact native child ID remains single-use, so one
-    // genuine crossing cannot authorize an unnamed or substituted sibling.
-    if (
-      !adapter?.repeatsChildReturns ||
-      completion.childNativeId === undefined ||
-      record.childNativeId !== completion.childNativeId
-    )
-      available.splice(hit, 1);
-    const match = { completion, record };
-    matched.push(match);
-    if (replayKey) replays.set(replayKey, match);
+    matched.push({
+      completion,
+      record: narrowed[0],
+      attributions: narrowed.map((record) => ({
+        record,
+        // The hint picks the spawn of a record that has none only when it
+        // names that record alone; the runtime still checks the pair.
+        spawnCallId:
+          record.spawnCallId ??
+          (narrowed.length === 1 ? expectedSpawn : undefined),
+      })),
+    });
   }
   // The newest return each child carries into this request, by spawn call.
-  const arrived = new Map<
-    string,
-    AppaChildReturnRecord & { spawnCallId: string; rank: number }
-  >();
-  const byEnvelope = new Map<string, AppaChildReturnRecord[]>();
-  const attributed = matched.flatMap(({ completion, record }) => {
-    const spawnCallId =
-      record.spawnCallId ??
-      (completion.spawnCallId
-        ? withoutTrajectoryStamp(completion.spawnCallId)
-        : undefined) ??
-      (completion.envelopeId &&
-      directSpawnResults.has(withoutTrajectoryStamp(completion.envelopeId))
-        ? withoutTrajectoryStamp(completion.envelopeId)
-        : undefined);
-    if (!spawnCallId) {
-      withholdCompletion(completion, "no spawn call to link it to");
-      return [];
-    }
-    const envelopeId =
-      completion.envelopeId && withoutTrajectoryStamp(completion.envelopeId);
-    if (
-      envelopeId &&
-      directSpawnResults.has(envelopeId) &&
-      envelopeId !== spawnCallId
-    ) {
-      withholdCompletion(completion, "matches another spawn's return");
-      return [];
-    }
-    return [{ completion, record, spawnCallId }];
-  });
+  const arrived = new Map<string, RankedRecord & { spawnCallId: string }>();
+  const byEnvelope = new Map<string, typeof matched>();
   // A return beside a withheld one is withheld with it: it is neither
   // forwarded nor approved.
-  for (const { completion, record, spawnCallId } of attributed) {
+  for (const match of matched) {
+    const { completion, attributions } = match;
     if (!completion.envelopeId && withheldSlots.has(completion.withhold))
       continue;
     if (completion.envelopeId) {
       const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
       if (withheldEnvelopes.has(envelopeId)) continue;
-      const envelope = byEnvelope.get(envelopeId) ?? [];
-      envelope.push(record);
-      byEnvelope.set(envelopeId, envelope);
+      byEnvelope.set(envelopeId, [
+        ...(byEnvelope.get(envelopeId) ?? []),
+        match,
+      ]);
+      // A spawn's own result showing only another spawn's crossing: the
+      // bytes count for that record, and this spawn closes failed. The
+      // runtime writes a failed spawn's text, so the slot reads the notice.
+      if (
+        directSpawnResults.has(envelopeId) &&
+        !attributions.some(({ spawnCallId }) => spawnCallId === envelopeId)
+      )
+        for (const result of params.results)
+          if (withoutTrajectoryStamp(result.id) === envelopeId)
+            withholdResult(result, "shows another spawn's return");
     }
-    const child = JSON.stringify([spawnCallId, record.childSessionId]);
-    const newest = arrived.get(child);
-    if (!newest || record.rank < newest.rank) {
-      arrived.set(child, { ...record, spawnCallId });
+    for (const { record, spawnCallId } of attributions) {
+      // A record with no spawn to settle is admitted and approves nothing.
+      if (!spawnCallId) continue;
+      const child = JSON.stringify([spawnCallId, record.childSessionId]);
+      const newest = arrived.get(child);
+      if (!newest || record.rank < newest.rank) {
+        arrived.set(child, { ...record, spawnCallId });
+      }
     }
   }
   // A child's return always reaches the parent framed or marked. So when this
@@ -5170,8 +5099,12 @@ async function approveChildReturnCarriers(params: {
     }
     settledSpawns.add(record.spawnCallId);
   }
-  for (const { completion, record } of attributed)
-    if (refusedChildren.has(record.childSessionId))
+  for (const { completion, attributions } of matched)
+    if (
+      attributions.some(({ record }) =>
+        refusedChildren.has(record.childSessionId),
+      )
+    )
       withholdCompletion(completion, "the runtime refused the return");
   // Strips unverified text and metadata beside valid returns.
   // Reconstructs result content solely from crossed values.
@@ -5218,7 +5151,11 @@ async function approveChildReturnCarriers(params: {
       continue;
     }
     if (
-      verified.some((record) => withheldChildren.has(record.childSessionId))
+      verified.some(({ attributions }) =>
+        attributions.some(({ record }) =>
+          withheldChildren.has(record.childSessionId),
+        ),
+      )
     ) {
       updates[result.id] = LATE_BACKGROUND_RETURN;
       continue;
@@ -5228,16 +5165,10 @@ async function approveChildReturnCarriers(params: {
     // would overwrite earlier turns. Rebuild the report from verified bytes
     // and bounded turn coordinates, without the client's unsigned header.
     const reportTurns = [
-      ...matched
-        .filter(
-          ({ completion }) =>
-            completion.envelopeId !== undefined &&
-            withoutTrajectoryStamp(completion.envelopeId) === envelopeId,
-        )
-        .map(({ completion, record }) => ({
-          identity: completion.replayIdentity,
-          value: record.value,
-        })),
+      ...verified.map(({ completion, record }) => ({
+        identity: completion.replayIdentity,
+        value: record.value,
+      })),
       ...emptyHere.map((completion) => ({
         identity: completion.replayIdentity,
         value: "",
@@ -5266,9 +5197,8 @@ async function approveChildReturnCarriers(params: {
       ignoredHere.length === 0 &&
       rejectedHere.length === 0;
     const loneChildId = lone
-      ? (matched.find(({ record }) => verified.includes(record))?.completion
-          .childNativeId ??
-        verified[0]?.childNativeId ??
+      ? (verified[0]?.completion.childNativeId ??
+        verified[0]?.record.childNativeId ??
         emptyHere[0]?.childNativeId)
       : undefined;
     updates[result.id] =
@@ -5277,18 +5207,16 @@ async function approveChildReturnCarriers(params: {
         loneChildId === undefined)
         ? (adapter?.formatChildReturn?.({
             childNativeId: loneChildId,
-            value: verified[0]?.value ?? "",
+            value: verified[0]?.record.value ?? "",
           }) ??
-          verified[0]?.value ??
+          verified[0]?.record.value ??
           "")
         : JSON.stringify({
             status: Object.fromEntries([
-              ...matched
-                .filter(({ record }) => verified.includes(record))
-                .map(({ completion, record }) => [
-                  completion.childNativeId ?? record.childNativeId,
-                  { completed: record.value },
-                ]),
+              ...verified.map(({ completion, record }) => [
+                completion.childNativeId ?? record.childNativeId,
+                { completed: record.value },
+              ]),
               ...emptyHere.flatMap((completion) =>
                 completion.childNativeId
                   ? [[completion.childNativeId, { completed: "" }]]
@@ -5312,6 +5240,22 @@ async function approveChildReturnCarriers(params: {
           });
   }
   return returned();
+}
+
+/**
+ * Keeps the records whose coordinate equals the client's hint, else those
+ * that carry none; when neither is left, the hint narrows nothing.
+ */
+function narrowByHint<T>(
+  records: T[],
+  coordinate: (record: T) => string | undefined,
+  hint: string | undefined,
+): T[] {
+  if (hint === undefined) return records;
+  const named = records.filter((record) => coordinate(record) === hint);
+  if (named.length > 0) return named;
+  const unnamed = records.filter((record) => coordinate(record) === undefined);
+  return unnamed.length > 0 ? unnamed : records;
 }
 
 function discardTaskNotificationResult(
@@ -6216,23 +6160,41 @@ async function admitRelayArrivals(params: {
   if (!arrivals?.length) return;
   const { session } = params;
   const openingPrompt = params.binding.child?.lineage?.spawnPromptDigest;
-  let crossed: Promise<AppaChildReturnRecord[]> | undefined;
-  let addressed: Promise<string[]> | undefined;
+  // Undefined when the history is past the runtime's bounded lookup: then no
+  // arrival can be checked, so each one is withheld.
+  let crossed: Promise<AppaChildReturnRecord[] | undefined> | undefined;
+  let addressed: Promise<string[] | undefined> | undefined;
+  let relayed: Promise<RelayRecords | undefined> | undefined;
   const crossings = () => {
-    crossed ??= loadChildReturns({
-      organizationId: session.organization_id,
-      parentSessionId: session.session_id,
-    });
+    crossed ??= withinLookup(
+      loadChildReturns({
+        organizationId: session.organization_id,
+        parentSessionId: session.session_id,
+      }),
+    );
     return crossed;
   };
   const addresses = () => {
     addressed ??= session.parent_id
-      ? loadChildAddresses({
-          organizationId: session.organization_id,
-          childSessionId: session.session_id,
-        }).then((records) => records.map((record) => record.value))
+      ? withinLookup(
+          loadChildAddresses({
+            organizationId: session.organization_id,
+            childSessionId: session.session_id,
+          }).then((records) => records.map((record) => record.value)),
+        )
       : Promise.resolve([]);
     return addressed;
+  };
+  // Every crossing into this session, whoever the envelope names: matching
+  // another sender's record forwards bytes this session already holds.
+  const relayRecords = () => {
+    relayed ??= Promise.all([crossings(), addresses()]).then(
+      ([returns, values]) =>
+        returns && values
+          ? { returns, values: [...returns.map((r) => r.value), ...values] }
+          : undefined,
+    );
+    return relayed;
   };
   const tools = advertisedPeerTools(params.binding);
   const launches = params.binding.adapter?.teammateLaunches?.(
@@ -6254,13 +6216,15 @@ async function admitRelayArrivals(params: {
         withoutTrajectoryStamp(launch.spawnCallId),
       )
     ) {
-      return !(await crossings()).some(
-        (record) => record.childNativeId === launch.childNativeId,
+      const returns = await crossings();
+      return (
+        returns !== undefined &&
+        !returns.some((record) => record.childNativeId === launch.childNativeId)
       );
     }
     if (arrival.kind === "agent") return false;
     ranUnenforced ??= spawnRanUnenforced(params.binding);
-    return (await ranUnenforced) && (await addresses()).length === 0;
+    return (await ranUnenforced) && (await addresses())?.length === 0;
   };
   for (const arrival of arrivals) {
     if (
@@ -6297,39 +6261,68 @@ async function admitRelayArrivals(params: {
         session,
         arrival,
         tools,
-        crossings,
-        addresses,
+        relayRecords,
       });
       continue;
     }
-    const { records, childReturns, deferredNotice } =
-      await historicRelayRecords({
+    const records = await relayRecords();
+    if (!records) {
+      arrival.replace(WITHHELD_RELAY);
+      logWithheldArrival({
+        session,
+        arrival,
+        path: "relay",
+        step: "lookup_exceeded",
+      });
+      continue;
+    }
+    const record = arrival.recorded?.(records.values);
+    if (record === undefined) {
+      const deferred = await deferredRelayNotice({
         binding: params.binding,
         session,
         arrival,
-        crossings,
-        addresses,
       });
-    if (deferredNotice !== undefined) {
-      arrival.replace(deferredNotice);
-      continue;
+      if (deferred !== undefined) {
+        arrival.replace(deferred);
+        continue;
+      }
     }
     if (
       arrival.kind === "agent" &&
-      (arrival.recorded ? arrival.recorded(records) : true) &&
-      !(await settleRelayChildReturn({
+      record !== undefined &&
+      !arrival.replayOnly &&
+      !(await settleRelayChildReturns({
         binding: params.binding,
         session,
-        childReturns,
+        returns: records.returns,
+        record,
         settledSpawns: settledRelaySpawns,
       }))
     ) {
       arrival.replace(WITHHELD_RELAY);
       continue;
     }
-    const { withheld, unmatched } = arrival.admit(records);
+    const { withheld, unmatched } = arrival.admit(records.values);
     if (withheld)
       logWithheldArrival({ session, arrival, path: "relay", unmatched });
+  }
+}
+
+/** The crossings into a session, for matching what arrives in it. */
+type RelayRecords = {
+  returns: AppaChildReturnRecord[];
+  /** Child returns, then addresses from the parent. */
+  values: string[];
+};
+
+/** A lookup past the runtime's bound reads as no records, never a failure. */
+async function withinLookup<T>(lookup: Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof ChildReturnLookupExceeded) return undefined;
+    throw error;
   }
 }
 
@@ -7029,6 +7022,7 @@ async function admitPeerArrival(params: {
   const admitted = await admitPeerMessage({
     session: params.session,
     messageId: trailer.messageId,
+    replay: params.arrival.replayOnly,
   });
   switch (admitted.kind) {
     case "admitted":
@@ -7128,124 +7122,58 @@ async function settleRelayChildReturn(params: {
   }
 }
 
-async function historicRelayRecords(params: {
+/**
+ * Settles the spawn of every child on record for returning `record`: the
+ * record, not the envelope's sender, says whose return arrived.
+ */
+async function settleRelayChildReturns(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  returns: readonly AppaChildReturnRecord[];
+  record: string;
+  settledSpawns: Set<string>;
+}): Promise<boolean> {
+  const children = new Set(
+    params.returns
+      .filter((entry) => entry.value === params.record)
+      .map((entry) => entry.childSessionId),
+  );
+  let settled = true;
+  for (const child of children) {
+    settled =
+      (await settleRelayChildReturn({
+        ...params,
+        childReturns: params.returns.filter(
+          (entry) => entry.childSessionId === child,
+        ),
+      })) && settled;
+  }
+  return settled;
+}
+
+/**
+ * The notice for a message no record covers from a child whose return was
+ * deferred. The sender the envelope names only picks the notice: a wrong name
+ * shows another fixed notice, never bytes.
+ */
+async function deferredRelayNotice(params: {
   binding: AppaPluginBinding;
   session: OpenAppaSession;
   arrival: AppaRelayArrival;
-  crossings: () => Promise<AppaChildReturnRecord[]>;
-  addresses: () => Promise<string[]>;
-}): Promise<{
-  records: string[];
-  childReturns: AppaChildReturnRecord[];
-  deferredNotice?: string;
-}> {
-  if (params.arrival.kind === "session" || params.arrival.from === "") {
-    return { records: [], childReturns: [] };
-  }
-  if (namesParent(params.arrival)) {
-    return { records: await params.addresses(), childReturns: [] };
-  }
-  // A sibling's message is none of this session's children's returns.
-  const returns =
-    params.arrival.sender === "sibling" ? [] : await params.crossings();
-  const matched = returns.filter((record) =>
-    returnNamesSender(params.arrival.from, record, params.session.session_id),
-  );
-  const senders = new Set(
-    matched.map(
-      (record) =>
-        record.childNativeId ??
-        record.childSessionId.slice(params.session.session_id.length + 1),
-    ),
-  );
-  if (senders.size === 1) {
-    return {
-      records: matched.map((record) => record.value),
-      childReturns: matched,
-    };
-  }
-  if (senders.size > 1) return { records: [], childReturns: [] };
-  const aliases =
-    params.arrival.sender === "sibling"
-      ? []
-      : await OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
-          organizationId: params.session.organization_id,
-          callerId: params.session.caller_id,
-          parentSessionId: params.session.session_id,
-        });
-  const named = aliases.filter((alias) =>
-    aliasMatchesAgentName(alias, params.arrival.from),
-  );
-  if (named.length === 1) {
-    const aliasMatched = returns.filter(
-      (record) => record.spawnCallId === named[0]?.spawnCallId,
-    );
-    if (aliasMatched.length > 0) {
-      return {
-        records: aliasMatched.map((record) => record.value),
-        childReturns: aliasMatched,
-      };
-    }
-  }
-  if (named.length > 1) return { records: [], childReturns: [] };
-  if (params.arrival.sender !== "sibling") {
-    const deferred = await loadParentDeferredReturns({
-      session: params.session,
-      controlToolName:
-        params.binding.request.tools?.control.name ??
-        params.binding.request.historicalControlToolName,
-    });
-    const deferredMatched = deferred.filter(
-      (record) =>
-        returnNamesSender(
-          params.arrival.from,
-          {
-            childSessionId: record.childSessionId,
-            childNativeId: record.childNativeId,
-            spawnCallId: record.spawnCallId,
-            value: record.notice,
-          },
-          params.session.session_id,
-        ) ||
-        (named.length === 1 &&
-          record.spawnCallId !== undefined &&
-          withoutTrajectoryStamp(record.spawnCallId) ===
-            withoutTrajectoryStamp(named[0]?.spawnCallId ?? "")),
-    );
-    const deferredSenders = new Set(
-      deferredMatched.map((record) => record.childSessionId),
-    );
-    if (deferredSenders.size === 1 && deferredMatched[0]) {
-      return {
-        records: [DEFERRED_CHILD_REPLY, deferredMatched[0].notice],
-        childReturns: [],
-        deferredNotice: deferredMatched[0].notice,
-      };
-    }
+}): Promise<string | undefined> {
+  if (params.arrival.sender === "sibling" || namesParent(params.arrival)) {
+    return undefined;
   }
   const senderSessionId = await resolveArrivalSender(params);
-  if (
-    senderSessionId &&
-    params.session.parent_id &&
-    senderSessionId !== params.session.session_id
-  ) {
-    return { records: await params.addresses(), childReturns: [] };
-  }
-  return { records: [], childReturns: [] };
-}
-
-function returnNamesSender(
-  from: string,
-  record: AppaChildReturnRecord,
-  parentSessionId: string,
-): boolean {
-  const nativeId =
-    record.childNativeId ??
-    (record.childSessionId.startsWith(`${parentSessionId}:`)
-      ? record.childSessionId.slice(parentSessionId.length + 1)
-      : undefined);
-  if (!nativeId) return false;
-  return nativeId === from || namesTeammate(from, nativeId);
+  if (!senderSessionId) return undefined;
+  const deferred = await loadParentDeferredReturns({
+    session: params.session,
+    controlToolName:
+      params.binding.request.tools?.control.name ??
+      params.binding.request.historicalControlToolName,
+  });
+  return deferred.find((record) => record.childSessionId === senderSessionId)
+    ?.notice;
 }
 
 /**
@@ -7346,8 +7274,7 @@ async function admitStructuredRelay(params: {
   session: OpenAppaSession;
   arrival: AppaRelayArrival;
   tools: { list?: string; read?: string };
-  crossings: () => Promise<AppaChildReturnRecord[]>;
-  addresses: () => Promise<string[]>;
+  relayRecords: () => Promise<RelayRecords | undefined>;
 }): Promise<void> {
   const { arrival } = params;
   if (arrival.harnessOnly) return;
@@ -7361,6 +7288,7 @@ async function admitStructuredRelay(params: {
       session: params.session,
       senderSessionId,
       value: arrival.body,
+      replay: arrival.replayOnly,
     });
     if (correlated.kind === "admitted") {
       arrival.replace(correlated.value);
@@ -7377,20 +7305,19 @@ async function admitStructuredRelay(params: {
       return;
     }
   }
-  const { records, deferredNotice } = await historicRelayRecords({
+  const records = await params.relayRecords();
+  // A recorded body is forwarded as the record it carries.
+  if (records && arrival.recorded?.(records.values) !== undefined) {
+    arrival.admit(records.values);
+    return;
+  }
+  const deferred = await deferredRelayNotice({
     binding: params.binding,
     session: params.session,
     arrival,
-    crossings: params.crossings,
-    addresses: params.addresses,
   });
-  if (deferredNotice !== undefined) {
-    arrival.replace(deferredNotice);
-    return;
-  }
-  // A recorded body is admitted whole: every record `recorded` matches, `admit` keeps.
-  if (arrival.recorded?.(records)) {
-    arrival.admit(records);
+  if (deferred !== undefined) {
+    arrival.replace(deferred);
     return;
   }
   arrival.replace(

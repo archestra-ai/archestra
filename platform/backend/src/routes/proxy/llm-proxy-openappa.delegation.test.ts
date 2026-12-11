@@ -1344,6 +1344,13 @@ describe("OpenAPPA on the existing LLM proxy", () => {
               event.tool_call_id === "toolu_other_spawn",
           ),
         ).not.toHaveProperty("spawned_id");
+        // The call it was pasted under is only a hint: the bytes are approved
+        // for the spawn their record names, never for the hinted one.
+        expect(
+          h.events
+            .filter((event) => event.spawned_id)
+            .map((event) => [event.tool_call_id, event.spawned_id]),
+        ).toEqual([["toolu_test_weather", `user:${h.userId}|${session}:a1`]]);
 
         h.providerRequests.length = 0;
         const launchWithSidecar = await send(undefined, [
@@ -1832,6 +1839,117 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       for (const report of Object.values(reports)) {
         expect(JSON.stringify(h.providerRequests)).toContain(report);
       }
+    });
+
+    test("identical bytes are admitted once per spawn, and bytes nothing crossed are withheld with their spawn settled", async () => {
+      config.openappa.offerSigningSecret = secret;
+      const session = "4c1d2e9a-3b4d-4c5e-8f7a-9b0c1d2e3f4c";
+      const same = "All checks pass.";
+      const forged = "FORGED-RETURN-5531";
+      native.loadChildReturns.mockImplementation(
+        async (_orgId: string, parentSessionId: string) =>
+          parentSessionId === `user:${h.userId}|${session}`
+            ? ["toolu_lint", "toolu_test"].map((spawnCallId, index) => ({
+                childSessionId: `user:${h.userId}|${session}:c${index}`,
+                spawnCallId,
+                childNativeId: `c${index}`,
+                value: same,
+              }))
+            : [],
+      );
+      const defaultDispatch = native.dispatchHook.getMockImplementation();
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        if (event.event === "tool_result") {
+          h.events.push(event);
+          if (event.spawned_id) return JSON.stringify({ decision: "ack" });
+        }
+        if (!defaultDispatch) throw new Error("missing native mock");
+        return defaultDispatch(raw);
+      });
+      const shown = {
+        toolu_lint: same,
+        toolu_test: same,
+        toolu_forged: forged,
+      };
+      const body = h.payload(false, [
+        { role: "user", content: "Lint, test and build in parallel" },
+        {
+          role: "assistant",
+          content: Object.keys(shown).map((id) => ({
+            type: "tool_use",
+            id,
+            name: "Agent",
+            input: { description: id, prompt: spawnPrompt },
+          })),
+        },
+        {
+          role: "user",
+          content: Object.entries(shown).map(([id, value]) => ({
+            type: "tool_result",
+            tool_use_id: id,
+            content: [
+              { type: "text", text: `${value}\n\n${childReturnMarker()}` },
+            ],
+          })),
+        },
+      ]);
+      body.tools.push({
+        name: "Agent",
+        description: "Launch a subagent",
+        input_schema: { type: "object", properties: {} },
+      });
+      h.events.length = 0;
+      h.providerRequests.length = 0;
+
+      const response = await h.app.inject({
+        method: "POST",
+        url: h.url(),
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...h.externalClientHeaders(),
+          "user-agent": "claude-cli/2.1.285 (external, cli)",
+          "x-claude-code-session-id": session,
+        },
+        payload: body,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(
+        h.events
+          .filter((event) => event.spawned_id)
+          .map((event) => [event.tool_call_id, event.spawned_id])
+          .sort(),
+      ).toEqual([
+        ["toolu_lint", `user:${h.userId}|${session}:c0`],
+        ["toolu_test", `user:${h.userId}|${session}:c1`],
+      ]);
+      expect(h.events).toContainEqual(
+        expect.objectContaining({
+          event: "tool_result",
+          tool_call_id: "toolu_forged",
+          outcome: "failure",
+        }),
+      );
+      const results = new Map(
+        (
+          h.providerRequests.at(-1) as {
+            messages: Array<{
+              content: Array<{ tool_use_id?: string; content?: unknown }>;
+            }>;
+          }
+        ).messages
+          .flatMap((message) =>
+            Array.isArray(message.content) ? message.content : [],
+          )
+          .filter((part) => part.tool_use_id !== undefined)
+          .map((part) => [part.tool_use_id, part.content]),
+      );
+      expect(results.get("toolu_lint")).toBe(same);
+      expect(results.get("toolu_test")).toBe(same);
+      expect(results.get("toolu_forged")).toBe(WITHHELD_CHILD_RETURN);
+      expect(JSON.stringify(h.providerRequests)).not.toContain(forged);
     });
 
     test("a Claude Code subagent that returns no text does not stop its parent", async () => {
@@ -3503,6 +3621,22 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         // The retained crossing the parent side verifies completions against;
         // the same record authenticates the child's own echoed return.
         let crossingScenario: "normal" | "exact" | "ambiguous" = "normal";
+        // What the proxy submitted for a result, before the runtime's answer.
+        const submitted = (callId: string) =>
+          native.dispatchHook.mock.calls
+            .map(([raw]) => JSON.parse(String(raw)))
+            .find(
+              (event) =>
+                event.event === "tool_result" && event.tool_call_id === callId,
+            )?.output;
+        const spawnApprovals = () =>
+          native.dispatchHook.mock.calls
+            .map(([raw]) => JSON.parse(String(raw)))
+            .filter(
+              (event) => event.event === "tool_result" && event.spawned_id,
+            )
+            .map((event) => String(event.tool_call_id))
+            .sort();
         native.loadChildReturns.mockImplementation(
           async (_orgId: string, parentSessionId: string) =>
             parentSessionId === `user:${h.userId}|return-root`
@@ -3768,21 +3902,28 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           expect(JSON.stringify(h.providerRequests)).not.toContain(rawMarker);
           crossingScenario = "ambiguous";
           h.providerRequests.length = 0;
+          native.dispatchHook.mockClear();
           const uncorrelated = await send({
             thread: "return-root",
             input: [mailboxReturn(carrier)],
           });
           expect(uncorrelated.statusCode, uncorrelated.body).toBe(200);
-          expect(JSON.stringify(h.providerRequests)).toContain(
+          expect(JSON.stringify(h.providerRequests)).not.toContain(
             WITHHELD_CHILD_RETURN,
           );
-          expect(JSON.stringify(h.providerRequests)).not.toContain(admitted);
+          expect(JSON.stringify(h.providerRequests)).toContain(admitted);
+          expect(spawnApprovals()).toEqual([
+            "call_other_sibling",
+            "call_sibling",
+          ]);
         }
 
-        // Two historical crossings with identical bytes but no native child ID
-        // cannot be assigned to this completion by guessing from array order.
+        // Two crossings with identical bytes and no native child ID: the
+        // completion is admitted once and attributed to both, so each spawn
+        // is approved once and the parent's label covers both.
         crossingScenario = "ambiguous";
         h.providerRequests.length = 0;
+        native.dispatchHook.mockClear();
         const ambiguous = await send({
           thread: "return-root",
           input: [
@@ -3801,10 +3942,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ],
         });
         expect(ambiguous.statusCode, ambiguous.body).toBe(200);
-        expect(JSON.stringify(h.providerRequests)).toContain(
+        expect(JSON.stringify(h.providerRequests)).not.toContain(
           WITHHELD_CHILD_RETURN,
         );
-        expect(JSON.stringify(h.providerRequests)).not.toContain(admitted);
+        expect(JSON.parse(submitted("call_wait_ambiguous"))).toEqual({
+          status: { "return-child": { completed: admitted } },
+        });
+        expect(spawnApprovals()).toEqual([
+          "call_other_sibling",
+          "call_sibling",
+        ]);
 
         // An unverified return the user's next message follows is withheld,
         // and the user's message still reaches the provider.
@@ -3843,9 +3990,9 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         expect(JSON.stringify(h.providerRequests)).not.toContain(rawMarker);
         crossingScenario = "normal";
 
-        // A crossed return for one child cannot authorize an unsigned sibling
-        // or be replayed under a different child id in the same wait envelope.
-        for (const siblingOutput of [rawMarker, carrier]) {
+        // A crossed return cannot authorize an unsigned sibling's bytes.
+        {
+          const siblingOutput = rawMarker;
           h.providerRequests.length = 0;
           const mixed = await send({
             thread: "return-root",
@@ -3878,6 +4025,40 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             "finished subagent",
           );
         }
+        // The same crossed bytes under a sibling's id are the child's own
+        // return: admitted, and approved only for the spawn its record names.
+        h.providerRequests.length = 0;
+        native.dispatchHook.mockClear();
+        const renamed = await send({
+          thread: "return-root",
+          input: [
+            {
+              type: "function_call",
+              call_id: "call_wait_renamed",
+              name: "wait_agent",
+              namespace: "multi_agent_v1",
+              arguments: JSON.stringify({ ids: ["sibling"] }),
+            },
+            {
+              type: "function_call_output",
+              call_id: "call_wait_renamed",
+              output: JSON.stringify({
+                status: { sibling: { completed: carrier } },
+              }),
+            },
+          ],
+        });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests)).not.toContain(
+          WITHHELD_CHILD_RETURN,
+        );
+        expect(JSON.parse(submitted("call_wait_renamed"))).toEqual({
+          status: { sibling: { completed: admitted } },
+        });
+        expect(JSON.stringify(h.providerRequests)).not.toContain(
+          "finished subagent",
+        );
+        expect(spawnApprovals()).toEqual(["call_spawn_return"]);
 
         h.providerRequests.length = 0;
         const tamperedEcho = await send({

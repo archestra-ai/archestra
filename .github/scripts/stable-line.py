@@ -747,7 +747,9 @@ def stable_notes(gh, tag):
         # Publishing matters more than the header: GitHub would refuse the edit.
         print(f"::warning::{tag}'s changelog leaves no room for its upgrade notes; publishing it without them")
         return
-    gh.api(f"releases/{draft['id']}", {"body": body}, method="PATCH")
+    # An edit to a draft that leaves out tag_name detaches the draft from its tag
+    # (it becomes untagged-...), and Release Finalize can then no longer find it.
+    gh.api(f"releases/{draft['id']}", {"body": body, "tag_name": tag}, method="PATCH")
     print(f"Added upgrade notes to {tag}")
 
 

@@ -172,6 +172,7 @@ describe("OpenAPPA tool execution", () => {
         yellEnabled: false,
         yellForwardingEnabled: false,
         offerSigningSecret: TEST_SIGNING_SECRET,
+        cacheMaxBytes: 256 * 1024 * 1024,
         postgresMaxConnections: 10,
       };
       vi.spyOn(guardrailsDeployment, "isGuardrailsV2Active").mockResolvedValue(

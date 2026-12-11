@@ -170,6 +170,7 @@ beforeEach(async ({ makeOrganization, makeAgent }) => {
     yellEnabled: false,
     yellForwardingEnabled: false,
     offerSigningSecret: "test-offer-signing-secret-32chars",
+    cacheMaxBytes: 256 * 1024 * 1024,
     postgresMaxConnections: 10,
   };
   await GuardrailsDeploymentModel.setEnabled(true);

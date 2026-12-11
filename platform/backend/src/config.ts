@@ -2227,6 +2227,7 @@ export function parseOpenAppaConfig({
   yellForwardingEnabled,
   offerSigningSecret,
   postgresMaxConnections,
+  cacheMaxBytes,
   reviewSummaryProvider,
   reviewSummaryModel,
   authSecret,
@@ -2243,6 +2244,7 @@ export function parseOpenAppaConfig({
   yellForwardingEnabled?: string;
   offerSigningSecret?: string;
   postgresMaxConnections?: string;
+  cacheMaxBytes?: string;
   reviewSummaryProvider?: string;
   reviewSummaryModel?: string;
   authSecret?: string;
@@ -2311,6 +2313,7 @@ export function parseOpenAppaConfig({
     // External diagnostic delivery requires its own opt-in in every environment.
     yellForwardingEnabled: forwarding === "true",
     offerSigningSecret: secret,
+    cacheMaxBytes: parseOpenAppaCacheMaxBytes(cacheMaxBytes),
     postgresMaxConnections: parseOpenAppaPostgresMaxConnections(
       postgresMaxConnections,
     ),
@@ -2358,6 +2361,20 @@ function deriveOfferSigningSecret(authSecret: string | undefined): string {
 
 const DEFAULT_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 12;
 const MAX_OPENAPPA_POSTGRES_MAX_CONNECTIONS = 64;
+
+function parseOpenAppaCacheMaxBytes(value?: string): number {
+  const defaultBytes = 256 * 1024 * 1024;
+  const trimmed = value?.trim();
+  if (!trimmed) return defaultBytes;
+
+  const bytes = Number(trimmed);
+  if (/^\d+$/.test(trimmed) && bytes <= 0xffff_ffff) return bytes;
+
+  logger.warn(
+    `Invalid ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES, using default ${defaultBytes}`,
+  );
+  return defaultBytes;
+}
 
 function parseOpenAppaPostgresMaxConnections(envValue?: string): number {
   return parsePoolSize({
@@ -2475,6 +2492,7 @@ const openappa = parseOpenAppaConfig({
   offerSigningSecret: process.env.ARCHESTRA_OPENAPPA_OFFER_SIGNING_SECRET,
   postgresMaxConnections:
     process.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS,
+  cacheMaxBytes: process.env.ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES,
   reviewSummaryProvider: process.env.ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_PROVIDER,
   reviewSummaryModel: process.env.ARCHESTRA_OPENAPPA_REVIEW_SUMMARY_MODEL,
   authSecret: authSessionSecret,

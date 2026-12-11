@@ -1629,10 +1629,14 @@ builtin = "hitl"
     }
   });
 
-  await t.test('a failed receipt completion is recovered by the retry, not fenced', async () => {
-    const session = scope();
+  await t.test('a failed receipt completion records the committed label and recovers on retry', async (st) => {
+    const session = { ...scope(), organization_id: `smoke-org-${randomUUID()}` };
+    await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1, $1, $1, now())', [session.organization_id]);
+    st.after(() => client.query('DELETE FROM organization WHERE id = $1', [session.organization_id]));
     const callId = `fault-${randomUUID()}`;
-    await call(session, callId, 'read_plain');
+    const denied = await call(session, 'narrow', 'read_untrusted');
+    await hook(session, { event: 'remedy', operation_id: 'accept', arguments: { offer_id: denied.offers[0].offer_id } });
+    assert.equal((await call(session, callId, 'read_untrusted')).decision, 'allow_call');
     await client.query('CREATE OR REPLACE FUNCTION openappa_smoke_fail_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION \'injected receipt failure\'; END $$');
     await client.query(`CREATE TRIGGER openappa_smoke_failure BEFORE UPDATE ON openappa_processed_results FOR EACH ROW WHEN (NEW.tool_call_id = '${callId}' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_smoke_fail_receipt()`);
     try {
@@ -1641,6 +1645,11 @@ builtin = "hitl"
       await client.query('DROP TRIGGER openappa_smoke_failure ON openappa_processed_results');
       await client.query('DROP FUNCTION openappa_smoke_fail_receipt()');
     }
+    const history = await client.query(
+      'SELECT trust_before, trust_after FROM openappa_label_changes WHERE organization_id = $1 AND call_id = $2',
+      [session.organization_id, `call:${callId}`],
+    );
+    assert.deepEqual(history.rows, [{ trust_before: 'trusted', trust_after: 'suspicious' }]);
     // The runtime recorded the result; the receipt did not finish. The same
     // result on another process completes from the committed record.
     const recovered = await restarted(session, { event: 'tool_result', tool_call_id: callId, output: 'uncommitted', outcome: 'success' });

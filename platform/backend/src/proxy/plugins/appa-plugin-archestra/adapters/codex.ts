@@ -159,6 +159,46 @@ export class AppaCodexAdapter implements AppaClientAdapter {
     return { rootId: root ?? requester, requesterId: requester };
   }
 
+  isEphemeralSideRequest(context: AppaMatchContext): boolean {
+    const body = asRecord(context.requestBody);
+    const metadata =
+      asRecord(body?.client_metadata) ?? asRecord(body?.metadata);
+    let turn: Record<string, unknown> | undefined;
+    try {
+      turn =
+        parseJsonHeader(context.headers, "x-codex-turn-metadata") ??
+        turnMetadataRecord(metadata?.["x-codex-turn-metadata"]);
+    } catch {
+      return false;
+    }
+    if (turn?.thread_source !== "thread_title") return false;
+    if (parentThreadId(context) !== undefined) return false;
+    if (Array.isArray(body?.tools) && body.tools.length > 0) return false;
+    if (
+      Array.isArray(body?.additional_tools) &&
+      body.additional_tools.length > 0
+    )
+      return false;
+    const input = Array.isArray(body?.input) ? body.input : [];
+    const hasToolActivity = input.some((item) => {
+      const type = asRecord(item)?.type;
+      return (
+        type === "function_call" ||
+        type === "function_call_output" ||
+        type === "custom_tool_call" ||
+        type === "custom_tool_call_output" ||
+        type === "mcp_call"
+      );
+    });
+    if (hasToolActivity) return false;
+    const containers = declaredContainers(context.requestBody);
+    if (containers.length === 0) return true;
+    return (
+      hasCodexTitleOutputSchema(body) &&
+      !containers.some((entry) => this.isGatewayDeclaration(entry))
+    );
+  }
+
   relayMessage(
     call: { name: string; arguments: unknown; namespace?: string },
     requestBody?: unknown,
@@ -346,6 +386,28 @@ export class AppaCodexAdapter implements AppaClientAdapter {
       stripTurnMetadataCarriers(metadata);
     }
   }
+
+  private isGatewayDeclaration(entry: unknown): boolean {
+    const record = asRecord(entry);
+    if (!record) return false;
+    if (record.type === "namespace" && Array.isArray(record.tools)) {
+      const namespace =
+        typeof record.name === "string" ? record.name : undefined;
+      if (namespace && this.classifyToolName("", namespace) === "gateway") {
+        return true;
+      }
+      return record.tools.some((member) => {
+        const name = stringField(asRecord(member)?.name) ?? "";
+        return this.classifyToolName(name, namespace) === "gateway";
+      });
+    }
+    const name =
+      stringField(record.name) ??
+      stringField(asRecord(record.function)?.name) ??
+      "";
+    const namespace = stringField(record.namespace);
+    return this.classifyToolName(name, namespace) === "gateway";
+  }
 }
 
 /**
@@ -526,6 +588,31 @@ function closedSpawnProperties(
   }
   if (matches.length !== 1) return undefined;
   return matches[0];
+}
+
+function hasCodexTitleOutputSchema(
+  body: Record<string, unknown> | undefined,
+): boolean {
+  const format = asRecord(asRecord(body?.text)?.format);
+  if (
+    format?.type !== "json_schema" ||
+    format.name !== "codex_output_schema" ||
+    format.strict !== true
+  ) {
+    return false;
+  }
+  const schema = asRecord(format.schema);
+  if (schema?.type !== "object" || schema.additionalProperties !== false) {
+    return false;
+  }
+  const properties = asRecord(schema.properties);
+  if (!properties) return false;
+  const keys = Object.keys(properties);
+  return (
+    keys.length === 1 &&
+    keys[0] === "title" &&
+    asRecord(properties.title)?.type === "string"
+  );
 }
 
 function declaredContainers(body: unknown): unknown[] {

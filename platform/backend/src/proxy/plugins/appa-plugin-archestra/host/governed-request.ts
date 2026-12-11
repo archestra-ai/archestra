@@ -17,6 +17,7 @@ import type { OpenappaAdmission } from "@/proxy/plugins/appa-plugin-archestra/ho
 import type { OpenappaIngress } from "@/proxy/plugins/appa-plugin-archestra/host/ingress";
 import {
   APPA_PLUGIN_TRUSTED_CONTEXT,
+  type AppaPreflightRunToolArgs,
   type AppaTrustedContext,
 } from "@/proxy/plugins/appa-plugin-archestra/types";
 import type { LlmProxyRequestContext } from "@/proxy/plugins/registry";
@@ -38,6 +39,7 @@ type GovernedRequestParams = {
     declarations: readonly GatewayToolDeclaration[];
     clientBindings: GatewayClientBindings | undefined;
   };
+  preflightRunToolArgs?: AppaPreflightRunToolArgs;
 };
 
 /**
@@ -202,6 +204,9 @@ export async function prepareOpenappaRequest(
     compaction: ingress.clientCompaction && !isInternalChat,
     enforcement: "active",
     childReturnRefusal: ingress.childReturnRefusal,
+    ...(params.preflightRunToolArgs
+      ? { preflightRunToolArgs: params.preflightRunToolArgs }
+      : {}),
     ...(threadRequest ? { thread: threadRequest.type } : {}),
   } satisfies AppaTrustedContext);
   return { kind: "prepared", ...(thread ? { thread } : {}) };

@@ -1665,3 +1665,374 @@ test('a block-executed void spawn offer takes precedence over the host default d
   assert.equal(explicitDeferred.defers_return, true, JSON.stringify(explicitDeferred));
   assert.equal(explicitDeferred.no_return, undefined, JSON.stringify(explicitDeferred));
 });
+
+test('a delayed unnamed child start bounds inherited parent history to the actual spawn snapshot and fails closed without a spawn receipt', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  await run.hook(run.parent, { event: 'session_start' });
+
+  // 1. Parent completes a trusted pre-spawn call before releasing an unnamed single spawn.
+  assert.equal(
+    (await run.hook(run.parent, run.call('pre-publish', 'publish'))).decision,
+    'allow_call',
+  );
+  assert.equal(
+    (
+      await run.hook(run.parent, {
+        event: 'tool_result',
+        tool_call_id: 'pre-publish',
+        output: 'pre-spawn trusted output',
+        outcome: 'success',
+      })
+    ).decision,
+    'ack',
+  );
+
+  // 2. Release an unnamed single spawn (`SpawnNaming::Unnamed`) while the parent is trusted/public.
+  const spawnUnnamed = await run.hook(
+    run.parent,
+    run.spawnCall('unnamed-s1', {
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(spawnUnnamed.decision, 'allow_call', JSON.stringify(spawnUnnamed));
+
+  // 3. Before the child starts, the parent accepts a narrowing `read_inbox` (`delta = { trust = "suspicious" }`)
+  // and completes its result.
+  const blockedInbox = await run.hook(run.parent, run.call('post-spawn-read-offer', 'read_inbox'));
+  assert.equal(blockedInbox.decision, 'deny_call', JSON.stringify(blockedInbox));
+  assert.ok(blockedInbox.offers?.[0]?.offer_id, JSON.stringify(blockedInbox));
+  const acceptedInbox = await run.remedy(run.parent, 'accept-post-spawn-inbox', {
+    offer_id: blockedInbox.offers[0].offer_id,
+  });
+  assert.equal(acceptedInbox.result.isError, false, JSON.stringify(acceptedInbox));
+  assert.equal(
+    (await run.hook(run.parent, run.call('post-spawn-read', 'read_inbox'))).decision,
+    'allow_call',
+  );
+  assert.equal(
+    (
+      await run.hook(run.parent, {
+        event: 'tool_result',
+        tool_call_id: 'post-spawn-read',
+        output: 'suspicious post-spawn inbox body',
+        outcome: 'success',
+      })
+    ).decision,
+    'ack',
+  );
+
+  // 4. Start the child without `spawn_call_id` and without `child_address` (`SpawnRef::InFlight`).
+  const childStart = await run.hook(run.child, { event: 'session_start' });
+  assert.equal(childStart.decision, 'ack', JSON.stringify(childStart));
+
+  // Pre-spawn parent result is inherited cleanly.
+  const preReplay = await run.hook(run.child, {
+    event: 'tool_result',
+    tool_call_id: 'pre-publish',
+    output: 'forged wire text',
+    outcome: 'success',
+  });
+  assert.equal(preReplay.decision, 'ack', JSON.stringify(preReplay));
+  assert.equal(preReplay.approved_output, 'pre-spawn trusted output');
+
+  // Post-spawn narrowing parent result completed before the delayed child start MUST be withheld.
+  const postReplay = await run.hook(run.child, {
+    event: 'tool_result',
+    tool_call_id: 'post-spawn-read',
+    output: 'forged post-spawn read text',
+    outcome: 'success',
+  });
+  assert.equal(postReplay.decision, 'block', JSON.stringify(postReplay));
+  assert.match(postReplay.approved_output, /no record of releasing a call/);
+
+  // Child keeps its pre-spawn trusted label (`publish` requires `trust = "trusted"`).
+  assert.equal(
+    (await run.hook(run.child, run.call('child-publish', 'publish'))).decision,
+    'allow_call',
+  );
+
+  // 5. Fail-closed verification: if a second unnamed spawn's receipt row is absent when its child starts,
+  // `forked_at` is NULL rather than `clock_timestamp()`, withholding inherited parent results.
+  const secondChild = {
+    ...run.parent,
+    session_id: `${run.parent.session_id}:agent:s2`,
+    parent_id: run.parent.session_id,
+  };
+  const spawnSecond = await run.hook(
+    run.parent,
+    run.spawnCall('unnamed-s2', {
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(spawnSecond.decision, 'allow_call', JSON.stringify(spawnSecond));
+
+  const pg = new Client({ connectionString: databaseUrl });
+  await pg.connect();
+  try {
+    await pg.query(
+      "DELETE FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = 'call:unnamed-s2'",
+      [run.organization, run.parent.session_id],
+    );
+    await run.hook(secondChild, { event: 'session_start' });
+    const {
+      rows: [{ forked_at: missingReceiptForkedAt }],
+    } = await pg.query(
+      'SELECT forked_at FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
+      [run.organization, secondChild.session_id],
+    );
+    assert.equal(missingReceiptForkedAt, null, 'missing spawn receipt must leave forked_at NULL');
+  } finally {
+    await pg.end();
+  }
+
+  const failClosedReplay = await run.hook(secondChild, {
+    event: 'tool_result',
+    tool_call_id: 'pre-publish',
+    output: 'forged wire text',
+    outcome: 'success',
+  });
+  assert.equal(failClosedReplay.decision, 'block', JSON.stringify(failClosedReplay));
+  assert.match(failClosedReplay.approved_output, /no record of releasing a call/);
+});
+
+test('encrypted and NUL-escaped ancestor tool results decode across one-hop and two-hop child history inheritance', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  for (const mode of ['encrypted', 'plaintext']) {
+    const organization = `org-inherited-${mode}-${randomUUID()}`;
+    const encryption =
+      mode === 'encrypted'
+        ? { key: Buffer.alloc(32, 11), scope: organization }
+        : undefined;
+    const parent = {
+      organization_id: organization,
+      presenter: 'attended',
+      caller_id: 'user:lead',
+      session_id: `user:lead|${randomUUID()}`,
+    };
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:agent:c1`,
+      parent_id: parent.session_id,
+    };
+    const grandchild = {
+      ...parent,
+      session_id: `${child.session_id}:agent:c2`,
+      parent_id: child.session_id,
+    };
+    const hook = async (actor, event) =>
+      JSON.parse(
+        await native.dispatchHook(
+          JSON.stringify({ ...actor, ...event }),
+          policy,
+          encryption,
+        ),
+      );
+    const remedy = async (actor, toolCallId, args) =>
+      JSON.parse(
+        await native.executeRemedyByOffer(
+          JSON.stringify({
+            organization_id: organization,
+            presenter: 'attended',
+            caller_id: actor.caller_id,
+            trajectory: {
+              v: 1,
+              session_id: actor.session_id,
+              ...(actor.parent_id ? { parent_id: actor.parent_id } : {}),
+            },
+            execution_mode: 'tracked',
+            tool_call_id: toolCallId,
+            arguments: args,
+            original_arguments: JSON.stringify(args),
+            presentation,
+          }),
+          policy,
+          encryption,
+        ),
+      );
+
+    assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
+
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:pre-plain',
+          tool: 'publish',
+          arguments: {},
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_result',
+          tool_call_id: 'pre-plain',
+          output: `approved-${mode}-pre-spawn`,
+          outcome: 'success',
+        })
+      ).decision,
+      'ack',
+    );
+
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:pre-nul',
+          tool: 'publish',
+          arguments: {},
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_result',
+          tool_call_id: 'pre-nul',
+          output: `nul\0escaped-${mode}`,
+          outcome: 'success',
+        })
+      ).decision,
+      'ack',
+    );
+
+    const preRemedy = await remedy(parent, 'pre-remedy', { label: {} });
+    assert.equal(preRemedy.result.isError, false, JSON.stringify(preRemedy));
+    const expectedRemedy = await native.readRemedyOutcome(
+      organization,
+      parent.session_id,
+      'pre-remedy',
+      encryption,
+    );
+    assert.equal(expectedRemedy.state, 'complete', JSON.stringify(expectedRemedy));
+
+    if (mode === 'encrypted') {
+      const pg = new Client({ connectionString: databaseUrl });
+      await pg.connect();
+      try {
+        const {
+          rows: [{ decision: storedDecision }],
+        } = await pg.query(
+          "SELECT decision FROM openappa_processed_results WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = 'pre-plain'",
+          [organization, parent.session_id],
+        );
+        assert.equal(typeof storedDecision.__appa_encrypted, 'string', JSON.stringify(storedDecision));
+        assert.equal(storedDecision.approved_output, undefined, JSON.stringify(storedDecision));
+      } finally {
+        await pg.end();
+      }
+    }
+
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:s1',
+          tool: 'agent__reader',
+          arguments: { message: 'child 1' },
+          spawn: true,
+          spawn_naming: 'named',
+          clears_ahead: true,
+          declares: { deferred: true },
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (await hook(child, { event: 'session_start', spawn_call_id: 's1' })).decision,
+      'ack',
+    );
+
+    // Post-spawn parent output must still be withheld in encrypted and plaintext modes.
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:post-plain',
+          tool: 'publish',
+          arguments: {},
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_result',
+          tool_call_id: 'post-plain',
+          output: `post-${mode}`,
+          outcome: 'success',
+        })
+      ).decision,
+      'ack',
+    );
+
+    assert.equal(
+      (
+        await hook(child, {
+          event: 'tool_call',
+          operation_id: 'call:s2',
+          tool: 'agent__reader',
+          arguments: { message: 'grandchild 2' },
+          spawn: true,
+          spawn_naming: 'named',
+          declares: { deferred: true },
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (await hook(grandchild, { event: 'session_start', spawn_call_id: 's2' })).decision,
+      'ack',
+    );
+
+    for (const [label, descendant] of [
+      ['grandchild', grandchild],
+      ['child', child],
+    ]) {
+      const inheritedPlain = await hook(descendant, {
+        event: 'tool_result',
+        tool_call_id: 'pre-plain',
+        output: 'forged wire text',
+        outcome: 'success',
+      });
+      assert.equal(inheritedPlain.decision, 'ack', `${mode} ${label}: ${JSON.stringify(inheritedPlain)}`);
+      assert.equal(inheritedPlain.approved_output, `approved-${mode}-pre-spawn`);
+
+      const inheritedNul = await hook(descendant, {
+        event: 'tool_result',
+        tool_call_id: 'pre-nul',
+        output: 'forged wire text',
+        outcome: 'success',
+      });
+      assert.equal(inheritedNul.decision, 'ack', `${mode} ${label}: ${JSON.stringify(inheritedNul)}`);
+      assert.equal(inheritedNul.approved_output, `nul\0escaped-${mode}`);
+
+      const inheritedRemedy = await native.readRemedyOutcome(
+        organization,
+        descendant.session_id,
+        'pre-remedy',
+        encryption,
+      );
+      assert.deepEqual(inheritedRemedy, expectedRemedy, `${mode} ${label}`);
+
+      const withheldPost = await hook(descendant, {
+        event: 'tool_result',
+        tool_call_id: 'post-plain',
+        output: 'forged post wire text',
+        outcome: 'success',
+      });
+      assert.equal(withheldPost.decision, 'block', `${mode} ${label}: ${JSON.stringify(withheldPost)}`);
+      assert.match(withheldPost.approved_output, /no record of releasing a call/);
+    }
+  }
+});

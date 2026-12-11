@@ -17,7 +17,10 @@ use crate::{
     retained_refusal, run, sealed,
     session::session_actor,
 };
-use appa_eventlog::{OperationKey, ReceiptBinding, SessionScope, encryption::StorageCipher};
+use appa_eventlog::{
+    OperationKey, ReceiptBinding, SessionScope,
+    encryption::{StorageCipher, field_context},
+};
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
@@ -376,6 +379,7 @@ fn remedy_session(
         {
             return Ok(Some(current_session_id));
         }
+        let mut effective_cutoff: Option<SystemTime> = None;
         for _ in 0..MAX_FORK_DEPTH {
             // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
             // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`,
@@ -393,10 +397,12 @@ fn remedy_session(
             else {
                 return Ok(None);
             };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
             // Tracked remedies complete both `openappa_operations` (which has no `completed_at`
             // column) and `openappa_processed_results` (which records `completed_at` in
             // `finish_remedy`). Require both rows complete with `COALESCE(r.completed_at,
-            // r.created_at) < forked_at` so a remedy claimed before a fork/spawn that is still
+            // r.created_at) < cutoff` so a remedy claimed before a fork/spawn that is still
             // pending or finishes afterward cannot leak into the descendant's history.
             if client
                 .query_opt(
@@ -417,7 +423,7 @@ fn remedy_session(
                         &ancestor_session_id,
                         &operation_id,
                         &tool_call_id,
-                        &forked_at,
+                        &cutoff,
                     ],
                 )?
                 .is_some()
@@ -1007,15 +1013,18 @@ const MAX_FORK_DEPTH: usize = 32;
 /// falls back to its claim time.
 pub(crate) fn inherited_result(
     pg: &Sql<'_>,
+    cipher: &StorageCipher,
     input: &Input,
     call_id: &str,
 ) -> napi::Result<Option<Value>> {
-    let (organization_id, mut current_session_id, call_id) = (
+    let (organization_id, mut current_session_id, call_id, cipher) = (
         input.organization_id.clone(),
         input.session_id.clone(),
         call_id.to_owned(),
+        cipher.clone(),
     );
     pg.with_client(move |client| {
+        let mut effective_cutoff: Option<SystemTime> = None;
         for _ in 0..MAX_FORK_DEPTH {
             // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
             // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
@@ -1032,14 +1041,23 @@ pub(crate) fn inherited_result(
             else {
                 return Ok(None);
             };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
             if let Some(row) = client.query_opt(
                 "SELECT decision FROM openappa_processed_results WHERE session_id = $1 AND tool_call_id = $2 AND organization_id = $3 AND status = 'complete' AND COALESCE(completed_at, created_at) < $4",
-                &[&ancestor_session_id, &call_id, &organization_id, &forked_at],
+                &[&ancestor_session_id, &call_id, &organization_id, &cutoff],
             )? {
-                return row
-                    .get::<_, Option<Value>>(0)
-                    .map(sealed::unescape)
-                    .transpose();
+                let Some(stored) = row.get::<_, Option<Value>>(0) else {
+                    return Ok(None);
+                };
+                let context = field_context(&[
+                    "openappa_processed_results",
+                    &organization_id,
+                    &ancestor_session_id,
+                    &call_id,
+                    "decision",
+                ]);
+                return Ok(Some(cipher.open_json(&context, stored)?));
             }
             current_session_id = ancestor_session_id;
         }

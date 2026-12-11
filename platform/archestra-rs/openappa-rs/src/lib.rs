@@ -918,17 +918,6 @@ impl State {
                 )
             };
             let addressed_before = actor.child.is_some() && addressed_before_start(pg, &input)?;
-            let child_forked_at = if actor.child.is_some() {
-                Some(child_fork_watermark(
-                    pg,
-                    &input,
-                    fan_out_call_id.as_deref(),
-                    addressed_before,
-                )?)
-            } else {
-                None
-            };
-            let forked_at = root_forked_at.or(child_forked_at);
             let decision = hooks::handle(&self.runtime, start).await;
             if !matches!(decision, HookDecision::Ack | HookDecision::Context { .. }) {
                 // A concurrent opener's family refuses this start's token: answer as
@@ -954,9 +943,18 @@ impl State {
             // the child. A parent that addressed the child before this first event may
             // have read more since, so the child takes the parent's current label now,
             // as a later address would give it.
+            let mut addressed_watermark = None;
             if let Some(child) = &actor.child
                 && addressed_before
             {
+                addressed_watermark = Some(
+                    pg.with_client(|client| {
+                        Ok(client
+                            .query_one("SELECT clock_timestamp()", &[])?
+                            .get::<_, SystemTime>(0))
+                    })
+                    .map_err(sql_failure)?,
+                );
                 let readdress = hooks::handle(
                     &self.runtime,
                     HookEvent::ChildStart {
@@ -970,6 +968,22 @@ impl State {
                     return Err(invariant(wire(&readdress)?));
                 }
             }
+            let child_forked_at = if let Some(child) = &actor.child {
+                match addressed_watermark {
+                    Some(watermark) => Some(watermark),
+                    None => child_fork_watermark(
+                        &self.store,
+                        pg,
+                        &actor.root,
+                        child,
+                        &input,
+                        fan_out_call_id.as_deref(),
+                    )?,
+                }
+            } else {
+                None
+            };
+            let forked_at = root_forked_at.or(child_forked_at);
             // A return contract must be delivered before the child starts work.
             // Keep it in the start receipt so repeat SessionStart can deliver it.
             let mut decision_wire = wire(&decision)?;
@@ -1836,7 +1850,7 @@ impl State {
         // A replayed result of a call nobody recorded answers the same each time, so it is
         // answered without claiming a receipt for it.
         let inherited = match result_untracked(pg, &key, &operation)? {
-            true => match inherited_result(pg, input, &call_id)? {
+            true => match inherited_result(pg, self.store.cipher(), input, &call_id)? {
                 None => return Ok(unknown_result_response()),
                 found => found,
             },
@@ -1897,7 +1911,7 @@ impl State {
                 // fork comes back as that session processed it, never as an unknown call.
                 let inherited = match inherited {
                     Some(found) => Some(found),
-                    None => inherited_result(pg, input, &call_id)?,
+                    None => inherited_result(pg, self.store.cipher(), input, &call_id)?,
                 };
                 let Some(response) = inherited else {
                     // No call holds this id yet, and one judged under it later must not find
@@ -2445,39 +2459,73 @@ fn fan_out_prompt(
 }
 
 /// The parent watermark bounding tool results a child session can inherit when a client (such as
-/// Codex `fork_turns="all"`) copies pre-spawn parent history into the child's requests. Bounded to
-/// the parent's spawn operation timestamp when a bound spawn call id is present and no parent
-/// address arrived before start; otherwise taken from the database clock before `ChildStart`.
+/// Codex `fork_turns="all"`) copies pre-spawn parent history into the child's requests. Resolved
+/// from the bound `ForkOpened` dispatch in the family log (which covers both `SpawnRef::Binding`
+/// and unnamed `SpawnRef::InFlight` single spawns as well as `ForkId::Member` fan-out children),
+/// falling back to the explicit spawn call id. If no trustworthy parent spawn receipt timestamp
+/// exists, returns `None` so inherited parent results are withheld fail-closed rather than
+/// substituting the current database time.
 fn child_fork_watermark(
+    store: &LogStore,
     pg: &Sql<'_>,
+    root: &TrajectoryId,
+    child: &TrajectoryId,
     input: &Input,
     fan_out_call_id: Option<&str>,
-    addressed_before: bool,
-) -> napi::Result<SystemTime> {
-    if !addressed_before
-        && let Some(parent_id) = input.parent_id.as_deref()
-        && let Some(spawn_id) = fan_out_call_id.or(input.spawn_call_id.as_deref())
-    {
-        let org = input.organization_id.clone();
-        let parent = parent_id.to_owned();
-        let operation = format!("call:{spawn_id}");
-        if let Some(created_at) = pg.with_client(move |client| {
-            Ok(client
-                .query_opt(
-                    "SELECT created_at FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
-                    &[&org, &parent, &operation],
-                )?
-                .map(|row| row.get::<_, SystemTime>(0)))
-        })? {
-            return Ok(created_at);
-        }
-    }
-    pg.with_client(|client| {
+) -> napi::Result<Option<SystemTime>> {
+    let Some(parent_id) = input.parent_id.as_deref() else {
+        return Ok(None);
+    };
+    let bound_operation = match store.log(root) {
+        Ok(log) => bound_child_spawn_operation_in(
+            log.facts(),
+            log.call_bindings()
+                .map(|binding| (binding.dispatch, binding.call_id)),
+            &child.0,
+        ),
+        Err(appa_eventlog::ReadError::UnknownRoot { .. }) => None,
+        Err(error) => return Err(storage(error)),
+    };
+    let fallback_operation = fan_out_call_id
+        .or(input.spawn_call_id.as_deref())
+        .map(|spawn_id| format!("call:{spawn_id}"));
+    let Some(operation) = bound_operation.or(fallback_operation) else {
+        return Ok(None);
+    };
+    let org = input.organization_id.clone();
+    let parent = parent_id.to_owned();
+    pg.with_client(move |client| {
         Ok(client
-            .query_one("SELECT clock_timestamp()", &[])?
-            .get::<_, SystemTime>(0))
+            .query_opt(
+                "SELECT created_at FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                &[&org, &parent, &operation],
+            )?
+            .map(|row| row.get::<_, SystemTime>(0)))
     })
     .map_err(sql_failure)
+}
+
+fn bound_child_spawn_operation_in<'a>(
+    facts: &[appa_engine::fact::Fact],
+    mut call_bindings: impl Iterator<Item = (&'a appa_engine::value::DispatchId, &'a str)>,
+    child_actor: &str,
+) -> Option<String> {
+    let child_id = appa_engine::value::TrajectoryId::new(child_actor);
+    let spawn_dispatch = facts.iter().rev().find_map(|fact| match fact {
+        appa_engine::fact::Fact::ForkOpened { trajectory, fork } if trajectory == &child_id => {
+            Some(fork.dispatch())
+        }
+        _ => None,
+    })?;
+    call_bindings
+        .find(|(dispatch, _)| *dispatch == spawn_dispatch)
+        .map(|(_, call_id)| {
+            if call_id.starts_with("call:") {
+                call_id.to_owned()
+            } else {
+                format!("call:{call_id}")
+            }
+        })
 }
 
 fn parent_session_actor(
@@ -2759,6 +2807,53 @@ mod fan_out_lookup_tests {
             "spawn_subagent",
             &args,
         ));
+    }
+
+    #[test]
+    fn bound_child_spawn_operation_resolves_single_and_member_forks() {
+        use appa_engine::{
+            fact::Fact,
+            value::{DispatchId, ForkId, ResolvedCall, TrajectoryId},
+        };
+
+        let parent = TrajectoryId::new("parent");
+        let single_child = TrajectoryId::new("child-single");
+        let member_child = TrajectoryId::new("child-member");
+        let call: ResolvedCall = serde_json::from_value(json!({
+            "tool": "spawn_subagent",
+            "arguments": "{}",
+            "annotation": null,
+        }))
+        .unwrap();
+        let single_dispatch = DispatchId::new(parent.clone(), call.digest(), 0);
+        let fan_out_dispatch = DispatchId::new(parent, call.digest(), 1);
+        let facts = vec![
+            Fact::ForkOpened {
+                trajectory: single_child.clone(),
+                fork: ForkId::of(&single_dispatch),
+            },
+            Fact::ForkOpened {
+                trajectory: member_child.clone(),
+                fork: ForkId::member(&fan_out_dispatch, &member_child),
+            },
+        ];
+        let bindings = [
+            (&single_dispatch, "call:s-single"),
+            (&fan_out_dispatch, "wf-1"),
+        ];
+
+        assert_eq!(
+            bound_child_spawn_operation_in(&facts, bindings.iter().copied(), "child-single"),
+            Some("call:s-single".to_owned()),
+        );
+        assert_eq!(
+            bound_child_spawn_operation_in(&facts, bindings.iter().copied(), "child-member"),
+            Some("call:wf-1".to_owned()),
+        );
+        assert_eq!(
+            bound_child_spawn_operation_in(&facts, bindings.iter().copied(), "unknown-child"),
+            None,
+        );
     }
 }
 

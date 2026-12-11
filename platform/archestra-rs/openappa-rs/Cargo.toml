@@ -94,8 +94,10 @@ crate-type = ["cdylib"]
 # returns (#1092), and the floor a parent should declare (#1093); then a yell's
 # subject session (#1091), and a missing fact that names its source, with a
 # `saturated` no-answer class (#1095); then a narrowing within a declared floor
-# accepted at the block (#1094), batched tool-call proposals (#1096), and
-# committed-step labels and a byte budget for cached logs and folded views (#1097).
+# accepted at the block (#1094), batched tool-call proposals (#1096),
+# committed-step labels and a byte budget for cached logs and folded views (#1097),
+# unanswerable audience recipient checks reported as gaps (#1099), and
+# body-detached PostgreSQL view checkpoints (#1101).
 appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "14ebba49b62ac670dc66afc026eb5bba6c801741", features = ["archestra"] }
 appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "14ebba49b62ac670dc66afc026eb5bba6c801741" }
 # The composed policy as the engine reads it, from which the host's approvers are

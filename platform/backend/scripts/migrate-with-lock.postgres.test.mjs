@@ -390,7 +390,7 @@ test("upgrades out-of-order post-epoch backports on real Postgres with concurren
   const freshDb = await connect(freshUrl);
 
   root = await mkdtemp(path.join(os.tmpdir(), "archestra-pg-backport-e2e-"));
-  const epoch = 1796691590891;
+  const epoch = 1796570404422;
 
   const makeTrack = async (trackName) => {
     const directory = path.join(root, trackName, "platform/backend");

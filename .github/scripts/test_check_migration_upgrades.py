@@ -125,6 +125,14 @@ class UpgradeTest(unittest.TestCase):
         errors = checker.upgrade_errors([self.common], [self.common, dup_a, dup_b], {}, epoch_when=100)
         self.assertTrue(any("duplicates the SQL hash of 0681_a" in error for error in errors))
 
+    def test_epoch_constant_matches_stage_pending_migrations_mjs(self):
+        repo_root = SCRIPT.resolve().parents[2]
+        stage_source = (repo_root / checker.STAGE_SCRIPT).read_text()
+        self.assertIn(
+            f"export const SET_BASED_MIGRATION_EPOCH_WHEN = {checker.SET_BASED_MIGRATION_EPOCH_WHEN};",
+            stage_source,
+        )
+
 
 class CliTest(unittest.TestCase):
     def test_release_track_checks_fail_before_repair_and_pass_after(self):

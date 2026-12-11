@@ -9,8 +9,9 @@ import path from "node:path";
 // ===
 
 /**
- * Journal `when` boundary (`0680_aromatic_warhawk`) separating pre-1.5
- * watermark-ordered migration history from post-1.5 hash-set migration tracking.
+ * Journal `when` boundary (`0678_index-secret-foreign-keys`, the `release/1.5`
+ * branch fork point) separating pre-1.5 watermark-ordered migration history
+ * from post-1.5 hash-set migration tracking.
  *
  * Pre-epoch migrations retain Drizzle's watermark check so long-lived 1.2/1.3/1.4
  * databases that historically skipped out-of-order entries repaired later (0254
@@ -20,7 +21,7 @@ import path from "node:path";
  *
  * @public — consumed by migration upgrade tests and checks
  */
-export const SET_BASED_MIGRATION_EPOCH_WHEN = 1796691590891;
+export const SET_BASED_MIGRATION_EPOCH_WHEN = 1796570404422;
 
 /**
  * Inspect `drizzle.__drizzle_migrations` on an existing Postgres client and

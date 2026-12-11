@@ -18,8 +18,8 @@ from pathlib import Path
 
 MIGRATIONS = "platform/backend/src/database/migrations"
 STAGE_SCRIPT = "platform/backend/scripts/stage-pending-migrations.mjs"
-# Matches SET_BASED_MIGRATION_EPOCH_WHEN in stage-pending-migrations.mjs (0680_aromatic_warhawk).
-SET_BASED_MIGRATION_EPOCH_WHEN = 1796691590891
+# Matches SET_BASED_MIGRATION_EPOCH_WHEN in stage-pending-migrations.mjs (0678_index-secret-foreign-keys).
+SET_BASED_MIGRATION_EPOCH_WHEN = 1796570404422
 
 
 def git(*args):

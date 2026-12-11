@@ -10,11 +10,11 @@ backports starting with `release/1.5` while keeping `drizzle-kit migrate` as
 the sole SQL execution engine, `scripts/migrate-with-lock.mjs` pre-inspects
 `drizzle.__drizzle_migrations` via `scripts/stage-pending-migrations.mjs`:
 
-- **Pre-epoch migrations (`when <= 1796691590891`, `0680_aromatic_warhawk`):**
+- **Pre-epoch migrations (`when <= 1796570404422`, `0678_index-secret-foreign-keys`):**
   obey Drizzle's timestamp watermark rule so legacy `1.2` / `1.3` / `1.4`
   databases never replay historical skipped-and-repaired entries (`0254` via
   `0260`, `0459`–`0460` via `0464`).
-- **Post-epoch migrations (`when > 1796691590891`, `release/1.5+`):** execute
+- **Post-epoch migrations (`when > 1796570404422`, `release/1.5+`):** execute
   if and only if their exact SQL SHA-256 `hash` is not yet satisfied in
   `drizzle.__drizzle_migrations` (or covered in `upgrade-repairs.json`).
 - **Fast path vs. staged journal:** whenever Drizzle's native `when > dbMaxWhen`

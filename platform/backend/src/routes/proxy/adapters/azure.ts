@@ -77,58 +77,6 @@ type AzureClient = {
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class AzureRequestAdapter implements LLMRequestAdapter<
-  AzureRequest,
-  AzureMessages
-> {
-  readonly provider = "azure" as const;
-  private delegate: OpenAIRequestAdapter;
-
-  constructor(request: AzureRequest) {
-    this.delegate = new OpenAIRequestAdapter(request);
-  }
-
-  getModel() {
-    return this.delegate.getModel();
-  }
-  isStreaming() {
-    return this.delegate.isStreaming();
-  }
-  getMessages() {
-    return this.delegate.getMessages();
-  }
-  getToolResults() {
-    return this.delegate.getToolResults();
-  }
-  getTools() {
-    return this.delegate.getTools();
-  }
-  hasTools() {
-    return this.delegate.hasTools();
-  }
-  getProviderMessages() {
-    return this.delegate.getProviderMessages();
-  }
-  getOriginalRequest() {
-    return this.delegate.getOriginalRequest();
-  }
-  setModel(model: string) {
-    return this.delegate.setModel(model);
-  }
-  updateToolResult(toolCallId: string, newContent: string) {
-    return this.delegate.updateToolResult(toolCallId, newContent);
-  }
-  applyToolResultUpdates(updates: Record<string, string>) {
-    return this.delegate.applyToolResultUpdates(updates);
-  }
-  convertToolResultContent(messages: AzureMessages) {
-    return this.delegate.convertToolResultContent(messages);
-  }
-  toProviderRequest(options?: { preserveToolCallIds?: boolean }) {
-    return this.delegate.toProviderRequest(options);
-  }
-}
-
 class AzureResponseAdapter implements LLMResponseAdapter<AzureResponse> {
   readonly provider = "azure" as const;
   private delegate: OpenAIResponseAdapter;
@@ -302,7 +250,7 @@ export const azureAdapterFactory: LLMProvider<
   createRequestAdapter(
     request: AzureRequest,
   ): LLMRequestAdapter<AzureRequest, AzureMessages> {
-    return new AzureRequestAdapter(request);
+    return new OpenAIRequestAdapter(request, "azure");
   },
 
   createResponseAdapter(

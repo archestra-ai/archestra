@@ -8997,15 +8997,7 @@ function appendNativeDelegationGuidance(
       )
     : undefined;
   // Replacing an unchanged block would move it behind the guidance after it.
-  if (
-    current &&
-    requestCarriesInstruction({
-      request: context.request,
-      interactionType: context.interactionType,
-      text: current,
-    })
-  )
-    return;
+  if (current && responsesCarryGuidance(context.request.input, current)) return;
   if (Array.isArray(context.request.input)) {
     // Replace our marked guidance, including stale variants for removed tools.
     context.request.input = context.request.input.flatMap((item) => {
@@ -10531,21 +10523,44 @@ function requestCarriesContract(params: {
   contract: string;
 }): boolean {
   const { request, family, contract } = params;
+  if (!isRecord(request)) return false;
   switch (family) {
     case "openai:chatCompletions":
       return (
-        isRecord(request) &&
         Array.isArray(request.messages) &&
         leadingSystemCarries(request.messages, contract)
       );
     case "openai:responses":
+      return responsesCarryGuidance(request.input, contract);
     case "anthropic:messages":
-      return requestCarriesInstruction({
-        request,
-        interactionType: family,
-        text: contract,
-      });
+      return Array.isArray(request.system)
+        ? request.system.some(
+            (block) =>
+              isRecord(block) &&
+              block.type === "text" &&
+              block.text === contract,
+          )
+        : typeof request.system === "string" &&
+            request.system.includes(contract);
   }
+}
+
+function responsesCarryGuidance(input: unknown, text: string): boolean {
+  return (
+    Array.isArray(input) &&
+    input.some(
+      (item) =>
+        isRecord(item) &&
+        item.role === "developer" &&
+        Array.isArray(item.content) &&
+        item.content.some(
+          (block) =>
+            isRecord(block) &&
+            block.type === "input_text" &&
+            block.text === text,
+        ),
+    )
+  );
 }
 
 type NativeAppaGuidanceWire =
@@ -10573,49 +10588,6 @@ function nativeAppaGuidanceWire(
     return "chatCompletions:noDeveloper";
   }
   return appaWireFamily(interactionType);
-}
-
-function requestCarriesInstruction(params: {
-  request: unknown;
-  interactionType: string;
-  text: string;
-}): boolean {
-  const { request, text } = params;
-  const wire = nativeAppaGuidanceWire(params.interactionType);
-  if (!wire || !isRecord(request)) return false;
-  if (wire === "openai:responses") {
-    return (
-      Array.isArray(request.input) &&
-      request.input.some(
-        (item) =>
-          isRecord(item) &&
-          item.role === "developer" &&
-          Array.isArray(item.content) &&
-          item.content.some(
-            (block) =>
-              isRecord(block) &&
-              block.type === "input_text" &&
-              block.text === text,
-          ),
-      )
-    );
-  }
-  if (wire === "anthropic:messages") {
-    if (Array.isArray(request.system)) {
-      return request.system.some(
-        (block) =>
-          isRecord(block) && block.type === "text" && block.text === text,
-      );
-    }
-    return typeof request.system === "string" && request.system.includes(text);
-  }
-  if (wire === "chatCompletions:noDeveloper") {
-    return (
-      Array.isArray(request.messages) &&
-      leadingSystemCarries(request.messages, text)
-    );
-  }
-  return false;
 }
 
 /**
@@ -10657,16 +10629,8 @@ function insertRequestGuidance(params: {
     appendQuestionContinuation({ ...params, scope: "request" });
     return;
   }
-  if (
-    requestCarriesInstruction({
-      request,
-      interactionType: params.interactionType,
-      text: guidance,
-    })
-  ) {
-    return;
-  }
   const input = request.input;
+  if (responsesCarryGuidance(input, guidance)) return;
   const conversationStart = input.findIndex(
     (item) =>
       !(
@@ -10723,20 +10687,7 @@ function appendQuestionContinuation(params: {
       input = [];
       params.request.input = input;
     }
-    if (
-      !input.some(
-        (item) =>
-          isRecord(item) &&
-          item.role === "developer" &&
-          Array.isArray(item.content) &&
-          item.content.some(
-            (block) =>
-              isRecord(block) &&
-              block.type === "input_text" &&
-              block.text === guidance,
-          ),
-      )
-    ) {
+    if (!responsesCarryGuidance(input, guidance)) {
       input.push({
         type: "message",
         role: "developer",
@@ -10782,21 +10733,23 @@ function appendQuestionContinuation(params: {
       appendTurnGuidance(params.request, guidance);
       return;
     }
-    if (Array.isArray(params.request.system)) {
-      if (
-        !params.request.system.some(
-          (block) =>
-            isRecord(block) && block.type === "text" && block.text === guidance,
-        )
-      ) {
-        params.request.system.push({
-          type: "text",
-          text: guidance,
-        });
-      }
+    if (
+      requestCarriesContract({
+        request: params.request,
+        family: wire,
+        contract: guidance,
+      })
+    )
       return;
+    const { system } = params.request;
+    if (Array.isArray(system)) {
+      system.push({ type: "text", text: guidance });
+    } else {
+      params.request.system =
+        typeof system === "string" && system.length > 0
+          ? `${system}\n\n${guidance}`
+          : guidance;
     }
-    appendInstruction(params.request, "system", guidance);
   }
 }
 
@@ -10894,21 +10847,6 @@ function requireCodexToolCall(params: {
   // select the exact OpenAPPA workflow tool.
   params.context.request.tool_choice = "required";
   params.context.request.parallel_tool_calls = false;
-}
-
-function appendInstruction(
-  request: Record<string, unknown>,
-  key: "instructions" | "system",
-  guidance: string,
-): void {
-  const instructions = request[key];
-  if (typeof instructions === "string" && instructions.includes(guidance)) {
-    return;
-  }
-  request[key] =
-    typeof instructions === "string" && instructions.length > 0
-      ? `${instructions}\n\n${guidance}`
-      : guidance;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

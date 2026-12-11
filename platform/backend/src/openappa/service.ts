@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { DispatchPolicy } from "@archestra/openappa-rs";
+import type {
+  ContentEncryption,
+  DispatchPolicy,
+  ParentDeferredReturn,
+  ParentDeferredReturnsLookup,
+} from "@archestra/openappa-rs";
 import {
   APPA_PARENT_HEADER,
   APPA_SESSION_HEADER,
@@ -2837,38 +2842,15 @@ export async function loadDeferredReturn(params: {
 }): Promise<string | null> {
   const { session } = params;
   try {
-    const module = await binding();
-    const presentation = nativePresentation(params.controlToolName, true);
-    const deferred = await retryWhilePolicyMoved({
-      run: async (attempt) => {
-        const policy = await effectivePolicy(session.organization_id, {
-          source: "deferred_return",
-          attempt,
-        });
-        return withNativeStorageRetry(() =>
-          withOpenappaContentEncryption(
-            session.organization_id,
-            session.session_id,
-            (encryption) =>
-              module.loadDeferredReturn(
-                {
-                  organizationId: session.organization_id,
-                  sessionId: session.session_id,
-                  spawnCallId: params.spawnCallId,
-                  presenter: session.presenter ?? "unknown",
-                  controlTool: presentation.control_tool,
-                  supportsDelegation: presentation.supports_delegation,
-                  ...(presentation.yell_tool
-                    ? { yellTool: presentation.yell_tool }
-                    : {}),
-                },
-                policy,
-                encryption,
-              ),
-          ),
-        );
-      },
-    });
+    const deferred = await readDeferredReturns(
+      params,
+      (module, lookup, policy, encryption) =>
+        module.loadDeferredReturn(
+          { ...lookup, spawnCallId: params.spawnCallId },
+          policy,
+          encryption,
+        ),
+    );
     return deferred?.notice ?? null;
   } catch (error) {
     logger.warn(
@@ -2879,14 +2861,7 @@ export async function loadDeferredReturn(params: {
   }
 }
 
-export type AppaParentDeferredReturnRecord = {
-  spawnCallId?: string;
-  childSessionId: string;
-  childNativeId?: string;
-  notice: string;
-  accept: string;
-  discard: string;
-};
+export type AppaParentDeferredReturnRecord = ParentDeferredReturn;
 
 /**
  * All deferred returns owned by `session` (across single and fan-out spawns,
@@ -2899,37 +2874,11 @@ export async function loadParentDeferredReturns(params: {
 }): Promise<AppaParentDeferredReturnRecord[]> {
   const { session } = params;
   try {
-    const module = await binding();
-    const presentation = nativePresentation(params.controlToolName, true);
-    return await retryWhilePolicyMoved({
-      run: async (attempt) => {
-        const policy = await effectivePolicy(session.organization_id, {
-          source: "deferred_return",
-          attempt,
-        });
-        return withNativeStorageRetry(() =>
-          withOpenappaContentEncryption(
-            session.organization_id,
-            session.session_id,
-            (encryption) =>
-              module.loadParentDeferredReturns(
-                {
-                  organizationId: session.organization_id,
-                  sessionId: session.session_id,
-                  presenter: session.presenter ?? "unknown",
-                  controlTool: presentation.control_tool,
-                  supportsDelegation: presentation.supports_delegation,
-                  ...(presentation.yell_tool
-                    ? { yellTool: presentation.yell_tool }
-                    : {}),
-                },
-                policy,
-                encryption,
-              ),
-          ),
-        );
-      },
-    });
+    return await readDeferredReturns(
+      params,
+      (module, lookup, policy, encryption) =>
+        module.loadParentDeferredReturns(lookup, policy, encryption),
+    );
   } catch (error) {
     logger.warn(
       { err: error, sessionId: session.session_id },
@@ -2937,6 +2886,45 @@ export async function loadParentDeferredReturns(params: {
     );
     throw openappaFailure(error);
   }
+}
+
+async function readDeferredReturns<T>(
+  {
+    session,
+    controlToolName,
+  }: { session: OpenAppaSession; controlToolName?: string },
+  read: (
+    module: typeof import("@archestra/openappa-rs"),
+    lookup: ParentDeferredReturnsLookup,
+    policy: DispatchPolicy,
+    encryption?: ContentEncryption,
+  ) => Promise<T>,
+): Promise<T> {
+  const module = await binding();
+  const presentation = nativePresentation(controlToolName, true);
+  const lookup: ParentDeferredReturnsLookup = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    presenter: session.presenter ?? "unknown",
+    controlTool: presentation.control_tool,
+    supportsDelegation: presentation.supports_delegation,
+    ...(presentation.yell_tool ? { yellTool: presentation.yell_tool } : {}),
+  };
+  return retryWhilePolicyMoved({
+    run: async (attempt) => {
+      const policy = await effectivePolicy(lookup.organizationId, {
+        source: "deferred_return",
+        attempt,
+      });
+      return withNativeStorageRetry(() =>
+        withOpenappaContentEncryption(
+          lookup.organizationId,
+          lookup.sessionId,
+          (encryption) => read(module, lookup, policy, encryption),
+        ),
+      );
+    },
+  });
 }
 
 /** Rejections are host status, not child crossings; never pass them to approveSpawnReturn. */
@@ -3254,15 +3242,7 @@ function validateReturnContract(text: string): void {
   }
 }
 
-async function crossChildValue(
-  params: Parameters<typeof governedCrossChildValue>[0],
-): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
-  if (await isUnenforcedSession(params.session))
-    return { decision: "release", crossed: true };
-  return governedCrossChildValue(params);
-}
-
-async function governedCrossChildValue(params: {
+async function crossChildValue(params: {
   session: OpenAppaSession;
   operationId: string;
   output: string;
@@ -3271,6 +3251,8 @@ async function governedCrossChildValue(params: {
   childNativeId?: string;
   answeredCallIds?: readonly string[];
 }): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
+  if (await isUnenforcedSession(params.session))
+    return { decision: "release", crossed: true };
   if (!params.session.parent_id) {
     throw new ApiError(409, "OpenAPPA cannot end a non-child trajectory");
   }

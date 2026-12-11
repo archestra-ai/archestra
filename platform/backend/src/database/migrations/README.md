@@ -6,25 +6,28 @@ any later RC, and to the next stable line.
 Raw `drizzle-kit migrate` runs only migrations whose journal `when` is greater
 than the database's latest recorded timestamp (`MAX(created_at)` in
 `drizzle.__drizzle_migrations`). To allow occasional out-of-order migration
-backports starting with `release/1.5` while keeping `drizzle-kit migrate` as
-the sole SQL execution engine, `scripts/migrate-with-lock.mjs` pre-inspects
+backports across multiple maintained stable lines (`release/1.3+`, e.g.
+`release/1.3`, `release/1.4`, `release/1.5`) while keeping `drizzle-kit migrate`
+as the sole SQL execution engine, `scripts/migrate-with-lock.mjs` pre-inspects
 `drizzle.__drizzle_migrations` via `scripts/stage-pending-migrations.mjs`:
 
-- **Pre-epoch migrations (`when <= 1796570404422`, `0678_index-secret-foreign-keys`):**
-  obey Drizzle's timestamp watermark rule so legacy `1.2` / `1.3` / `1.4`
-  databases never replay historical skipped-and-repaired entries (`0254` via
-  `0260`, `0459`–`0460` via `0464`).
-- **Post-epoch migrations (`when > 1796570404422`, `release/1.5+`):** execute
-  if and only if their exact SQL SHA-256 `hash` is not yet satisfied in
+- **Pre-epoch migrations (`when <= 1788918138111`, `0459_worthless_christian_walker` on `release/1.3`):**
+  obey Drizzle's timestamp watermark rule so legacy `1.0`–`1.3` databases never
+  replay historical skipped-and-repaired entries (`0046`, `0050`, `0116`, `0254`
+  via `0260`, `0459`–`0460` via `0464`).
+- **Post-epoch migrations (`when > 1788918138111`, `release/1.3+` after `platform-v1.3.81`):**
+  execute if and only if their exact SQL SHA-256 `hash` is not yet satisfied in
   `drizzle.__drizzle_migrations` (or covered in `upgrade-repairs.json`).
 - **Fast path vs. staged journal:** whenever Drizzle's native `when > dbMaxWhen`
   filter matches the pending list (fresh installs, no-op startups, sequential
-  `main` upgrades, and sequential `release/1.5` patches), `drizzle-kit migrate`
-  runs directly against `src/database/migrations` unchanged. On a cross-track
-  upgrade after an out-of-order backport (e.g. `1.5.Z` → `1.6.0`),
-  `stage-pending-migrations.mjs` stages a temporary directory containing byte-identical
-  copies of only the unapplied `.sql` files with monotonic `when` values above
-  `dbMaxWhen` and passes `--config` to `drizzle-kit migrate`.
+  `main` upgrades, and sequential stable patches), `drizzle-kit migrate` runs
+  directly against `src/database/migrations` unchanged. On a cross-track upgrade
+  after out-of-order or per-branch backports (e.g. `1.3.Z` → `1.4.W` → `1.5.V` →
+  `1.6.0`), `stage-pending-migrations.mjs` stages a temporary directory
+  containing byte-identical copies of only the unapplied `.sql` files with
+  monotonic `when` values above `dbMaxWhen` (aligning the final watermark with
+  the target journal so subsequent restarts return immediately to the fast path)
+  and passes `--config` to `drizzle-kit migrate`.
 
 ## Static cross-track check
 
@@ -32,12 +35,18 @@ PR validation and release creation run `.github/scripts/check-migration-upgrades
 It checks upgrades within a line and from every older stable line (`release/X.Y`)
 to `main`:
 
-- Every migration in a source release track must exist by exact SHA-256 SQL hash
-  in the target track (or be covered in `upgrade-repairs.json`). Migrations must
-  always land on `main` first.
+- Every migration in a release track must exist by exact SHA-256 SQL hash on
+  `main` (or be covered in `upgrade-repairs.json`). Migrations must always land
+  on `main` first.
+- Across multiple active stable tracks (`release/1.3`, `release/1.4`,
+  `release/1.5`), tracks may carry different subsets of expand-only post-epoch
+  backports from `main`: an older line's expand-only backport (no
+  `allow-breaking` marker) safely carries forward across intermediate stable
+  lines and is deduplicated by SHA-256 hash when upgrading to newer lines or
+  `main`.
 - Every journal must have unique SQL SHA-256 hashes across all entries.
-- Legacy tracks (`release/1.3`, `release/1.4`) and pre-epoch migrations remain
-  bound by the strict prefix/watermark rule.
+- Pre-1.3 lines (`release/1.2` and older) and pre-epoch migrations remain bound
+  by the strict prefix/watermark rule.
 
 ## Released-tag and branch-tip upgrade replay
 
@@ -57,28 +66,34 @@ python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/1.5
 pnpm --dir backend test:migration-upgrades
 ```
 
-## Backporting a migration (`release/1.5+` only)
+## Backporting a migration (`release/1.3+` with injected tooling)
 
 Only backport expand-only, rollout-safe migrations (`CREATE TABLE`, nullable
 `ADD COLUMN`, `ADD COLUMN ... DEFAULT <const> NOT NULL`, `CREATE INDEX`,
-idempotent backfills) that do not depend on un-backported `main` schema objects
-and commute with skipped `main` migrations:
+idempotent backfills — never `allow-breaking` contract migrations) that do not
+depend on un-backported `main` schema objects and commute with skipped `main`
+migrations:
 
-1. Land the PR on `main` first.
+1. Ensure the target `release/X.Y` branch (`release/1.3+`) already has the
+   migration-backport tooling (`scripts/stage-pending-migrations.mjs` and
+   `scripts/backport-migration.mjs`) backported onto it, and land the migration
+   PR on `main` first.
 2. For automated handling via the Backport Fixer agent, add both
-   `backport release/1.5` and `backport-migrations` to the merged `main` PR.
-3. For a manual backport on `backport/release-1.5/pr-<N>`:
+   `backport release/X.Y` and `backport-migrations` to the merged `main` PR.
+3. For a manual backport on `backport/release-X.Y/pr-<N>`:
    ```sh
    git cherry-pick -x <main-commit-sha>
    # Resolve any non-migration code/schema TypeScript conflicts first, then:
    pnpm --dir platform/backend db:backport-migration
    ```
-   `db:backport-migration` restores `release/1.5`'s `migrations/` tip, runs
-   `drizzle-kit generate` to build a valid branch-local `meta/*_snapshot.json`
-   chain and monotonic `_journal.json` entry on `release/1.5`, copies `main`'s
-   exact `.sql` bytes so SHA-256 hashes match `main`, and verifies
+   `db:backport-migration` rejects `allow-breaking` SQL, restores `release/X.Y`'s
+   `migrations/` tip, runs `drizzle-kit generate` to build a valid branch-local
+   `meta/*_snapshot.json` chain and compact fork-gap `_journal.json` timestamp
+   (`maxPriorWhen + 1`, staying below the next release line's first divergent
+   migration so even pre-injection images of newer lines never skip DDL), copies
+   `main`'s exact `.sql` bytes so SHA-256 hashes match `main`, and verifies
    `drizzle-kit check` plus zero remaining schema drift.
-4. Run `python3 .github/scripts/check-migration-upgrades.py --base-branch release/1.5`,
+4. Run `python3 .github/scripts/check-migration-upgrades.py --base-branch release/X.Y`,
    `pnpm --dir platform/backend check:migrations`, and
    `pnpm --dir platform/backend test:migration-upgrades` before queueing.
 

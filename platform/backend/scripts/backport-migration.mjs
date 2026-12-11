@@ -18,15 +18,21 @@ import { SET_BASED_MIGRATION_EPOCH_WHEN } from "./stage-pending-migrations.mjs";
 
 /**
  * Backport Drizzle SQL migration(s) from a `main` commit onto a post-epoch
- * `release/X.Y` branch (`release/1.5+`):
+ * `release/X.Y` branch (`release/1.3+`):
  *
- * 1. Restores `src/database/migrations/` to the target release branch's tip.
- * 2. Runs `drizzle-kit generate` against the release branch's TypeScript schemas
+ * 1. Verifies every source `.sql` migration is expand-only (no `allow-breaking`
+ *    override) so intermediate stable branches remain compatible when multiple
+ *    release lines carry different sets of backports.
+ * 2. Restores `src/database/migrations/` to the target release branch's tip.
+ * 3. Runs `drizzle-kit generate` against the release branch's TypeScript schemas
  *    and snapshot chain so `meta/*_snapshot.json` and `meta/_journal.json` stay
  *    valid and monotonic on the release branch.
- * 3. Copies the source commit's exact `.sql` bytes into the newly generated
+ * 4. Assigns compact fork-gap timestamps (`maxPriorWhen + 1`) so upgrades from
+ *    a patched older release line into already-published pre-injection images of
+ *    a newer line never skip newer-line migrations.
+ * 5. Copies the source commit's exact `.sql` bytes into the newly generated
  *    migration file(s) so SHA-256 hashes match `main` byte-for-byte.
- * 4. Verifies `drizzle-kit check` and zero remaining `drizzle-kit generate` drift.
+ * 6. Verifies `drizzle-kit check` and zero remaining `drizzle-kit generate` drift.
  */
 export function backportMigrations(params) {
   const {
@@ -59,6 +65,15 @@ export function backportMigrations(params) {
       `Source commit ${resolvedFrom} does not add any Drizzle SQL migrations under ${migrationsRelToRoot}.`,
     );
   }
+  for (const source of sourceMigrations) {
+    if (ALLOW_BREAKING_MARKER.test(source.sqlBytes.toString("utf8"))) {
+      throw new Error(
+        `Source migration ${source.tag} carries '-- drizzle-migration-linter: allow-breaking' and cannot be backported ` +
+          `to a stable release branch. Backported migrations must be strictly expand-only so intermediate release lines ` +
+          `remain compatible during multi-release upgrades.`,
+      );
+    }
+  }
 
   const baseJournal = readJsonAtRef(
     repoRoot,
@@ -72,7 +87,7 @@ export function backportMigrations(params) {
   if (baseMaxWhen < epochWhen) {
     throw new Error(
       `Target base ${resolvedBase} ends at journal timestamp ${baseMaxWhen}, which predates ` +
-        `the set-based migration epoch (${epochWhen}). Schema/migration backports are only supported on release/1.5+ after the epoch.`,
+        `the set-based migration epoch (${epochWhen}). Schema/migration backports are only supported on release/1.3+ after the epoch.`,
     );
   }
 
@@ -113,12 +128,18 @@ export function backportMigrations(params) {
       );
     }
 
-    const previousWhen =
-      beforeCount > 0 ? beforeJournal.entries[beforeCount - 1].when : -1;
-    const minRequiredWhen = Math.max(previousWhen, epochWhen) + 1;
+    // Compact fork-gap timestamping (`maxPriorWhen + 1`): keeps the stable
+    // branch's journal strictly monotonic and post-epoch while staying inside
+    // the multi-hour timestamp gap below the next release line's first divergent
+    // migration, so even pre-injection images of a newer line never skip DDL.
+    const maxPriorWhen = beforeJournal.entries.reduce(
+      (max, entry) => (entry.when > max ? entry.when : max),
+      epochWhen,
+    );
+    const compactWhen = maxPriorWhen + 1;
     const newEntry = afterJournal.entries[afterJournal.entries.length - 1];
-    if (newEntry.when < minRequiredWhen) {
-      newEntry.when = minRequiredWhen;
+    if (newEntry.when !== compactWhen) {
+      newEntry.when = compactWhen;
       writeLocalJournal(migrationsDir, afterJournal);
     }
 
@@ -172,6 +193,9 @@ export function backportMigrations(params) {
 // ===
 // Internal helpers
 // ===
+
+const ALLOW_BREAKING_MARKER =
+  /--[ \t]*drizzle-migration-linter:[ \t]*allow-breaking\b/i;
 
 const defaultBackendDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

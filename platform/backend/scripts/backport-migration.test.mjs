@@ -178,6 +178,7 @@ export const widgetsTable = pgTable("widgets", {
   assert.equal(res1.created.length, 1);
   assert.equal(res1.created[0].sourceTag, "0003_widget_timeout_fix");
   assert.equal(res1.created[0].targetTag, "0001_widget_timeout_fix");
+  assert.equal(res1.created[0].when, fx.epochWhen + 1);
   assert.equal(res1.created[0].hash, expectedHash);
   assert.equal(
     existsSync(path.join(fx.migrationsDir, "0003_widget_timeout_fix.sql")),
@@ -217,6 +218,7 @@ export const widgetsTable = pgTable("widgets", {
   });
   assert.equal(res2.created.length, 1);
   assert.equal(res2.created[0].targetTag, "0002_cleanup_stale_widgets");
+  assert.equal(res2.created[0].when, fx.epochWhen + 2);
   assert.equal(res2.created[0].hash, expectedCustomHash);
   assert.equal(
     existsSync(path.join(fx.migrationsDir, "0004_cleanup_stale_widgets.sql")),
@@ -228,7 +230,7 @@ export const widgetsTable = pgTable("widgets", {
     fx.git("commit", "-qm", "chore: regenerate branch-local migration metadata");
   }
 
-  // Verify pre-epoch branch (e.g. release/1.4) is refused automatically.
+  // Verify pre-epoch branch is refused automatically.
   fx.git("checkout", "-b", "backport/release-1.4/pr-101", "release/1.4");
   assert.throws(() => fx.git("cherry-pick", "-x", schemaFixCommit));
   assert.throws(
@@ -238,5 +240,32 @@ export const widgetsTable = pgTable("widgets", {
         epochWhen: fx.epochWhen + 10_000,
       }),
     /predates the set-based migration epoch/,
+  );
+  fx.git("cherry-pick", "--abort");
+
+  // Verify `allow-breaking` migrations on main are refused for stable backports.
+  fx.git("checkout", "main");
+  fx.drizzleKit("generate", "--custom", "--name=contract_drop");
+  writeFileSync(
+    path.join(fx.migrationsDir, "0005_contract_drop.sql"),
+    "-- drizzle-migration-linter: allow-breaking\n-- drizzle-migration-linter: reason=contract\nDROP TABLE IF EXISTS old_unused;\n",
+  );
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "chore: contract drop");
+  const breakingCommit = fx.git("rev-parse", "HEAD");
+
+  fx.git("checkout", "-b", "backport/release-1.5/pr-102", "release/1.5");
+  try {
+    fx.git("cherry-pick", "-x", breakingCommit);
+  } catch {
+    // expected conflict
+  }
+  assert.throws(
+    () =>
+      backportMigrations({
+        backendDir: fx.backendDir,
+        epochWhen: fx.epochWhen,
+      }),
+    /allow-breaking/,
   );
 });

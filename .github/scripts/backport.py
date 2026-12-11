@@ -23,10 +23,13 @@ AGENT_MARKER = "<!-- archestra-backport-agent -->"
 # At most this many agent runs are requested by one scan.
 MAX_AGENT_REQUESTS = 10
 
-# Explicit opt-in label required alongside `backport release/X.Y` (`X.Y >= 1.5`)
-# to backport a PR that touches Drizzle schemas or SQL migrations.
+# Explicit opt-in label required alongside `backport release/X.Y` (`X.Y >= 1.3`)
+# to backport a PR that touches Drizzle schemas or SQL migrations onto a release
+# branch that includes the migration-backport tooling.
 MIGRATION_BACKPORT_LABEL = "backport-migrations"
-MIN_MIGRATION_BACKPORT_LINE = (1, 5)
+MIN_MIGRATION_BACKPORT_LINE = (1, 3)
+MIGRATION_BACKPORT_SCRIPT = "platform/backend/scripts/backport-migration.mjs"
+STAGE_PENDING_SCRIPT = "platform/backend/scripts/stage-pending-migrations.mjs"
 
 # Status line for a conflict (or opted-in migration backport) that this run hands
 # to the agent. backport.yml starts the agent right after the scan, and
@@ -162,7 +165,14 @@ class Backporter:
                     if line_version(target) < MIN_MIGRATION_BACKPORT_LINE:
                         raise ManualBackportRequired(
                             "This PR changes database schemas or migrations. Stable fixes on lines before "
-                            "`release/1.5` exclude schema migrations; prepare a separately reviewed fix without those changes."
+                            "`release/1.3` exclude schema migrations; prepare a separately reviewed fix without those changes."
+                        )
+                    if not self.target_supports_migration_backports(target):
+                        raise ManualBackportRequired(
+                            f"This PR changes database schemas or migrations, and `{target}` does not yet include "
+                            f"the migration-backport tooling (`{MIGRATION_BACKPORT_SCRIPT}`). Backport the "
+                            f"migration-backport infrastructure PR onto `{target}` first, or prepare a separately "
+                            "reviewed fix without schema migrations."
                         )
                     if not allow_migrations:
                         raise ManualBackportRequired(
@@ -300,6 +310,13 @@ class Backporter:
                                 text=True, capture_output=True, check=True)
         data = json.loads(result.stdout)
         return [item for page in data for item in page] if paginate else data
+
+    def target_supports_migration_backports(self, target):
+        self.fetch(target)
+        return all(
+            self.git("cat-file", "-e", f"origin/{target}:{script}", check=False).returncode == 0
+            for script in (MIGRATION_BACKPORT_SCRIPT, STAGE_PENDING_SCRIPT)
+        )
 
     def fetch(self, branch):
         self.git("fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")

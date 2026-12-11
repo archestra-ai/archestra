@@ -255,3 +255,98 @@ test("pre-epoch watermark neither replays legacy skipped migrations nor lets pos
     ["0003_pre_epoch_unapplied", "0004_post_epoch_unapplied"],
   );
 });
+
+test("multi-hop 1.3 -> 1.4 -> 1.5 -> main upgrade with different backports per stable branch converges without double-apply", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "archestra-stage-multihop-"));
+  const pg = new PGlite();
+  t.after(async () => {
+    await pg.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const base13Sql = "CREATE TABLE ledger_events (name text PRIMARY KEY, hits int NOT NULL);";
+  const feat14Sql = "INSERT INTO ledger_events VALUES ('feat_14', 1);";
+  const feat15Sql = "INSERT INTO ledger_events VALUES ('feat_15', 1);";
+  const featMainSql = "INSERT INTO ledger_events VALUES ('feat_main', 1);";
+
+  // Four backportable fixes on main, distributed differently across 1.3, 1.4, and 1.5:
+  // - bpOnly13: backported ONLY to 1.3 (carried forward across 1.4 and 1.5!)
+  // - bpOnly14: backported ONLY to 1.4 (carried forward across 1.5!)
+  // - bpOnly15: backported ONLY to 1.5
+  // - bpShared: backported to 1.3, 1.4, and 1.5 (with ascending fork-gap timestamps 102, 202, 302, 440)
+  const bpOnly13Sql =
+    "INSERT INTO ledger_events VALUES ('bp_13', 0);--> statement-breakpoint\nUPDATE ledger_events SET hits = hits + 1 WHERE name = 'bp_13';";
+  const bpOnly14Sql =
+    "INSERT INTO ledger_events VALUES ('bp_14', 0);--> statement-breakpoint\nUPDATE ledger_events SET hits = hits + 1 WHERE name = 'bp_14';";
+  const bpOnly15Sql =
+    "INSERT INTO ledger_events VALUES ('bp_15', 0);--> statement-breakpoint\nUPDATE ledger_events SET hits = hits + 1 WHERE name = 'bp_15';";
+  const bpSharedSql =
+    "INSERT INTO ledger_events VALUES ('bp_shared', 0) ON CONFLICT (name) DO NOTHING;--> statement-breakpoint\nUPDATE ledger_events SET hits = hits + 1 WHERE name = 'bp_shared';";
+
+  const rel13 = await writeHistory(root, "rel-1.3", [
+    { tag: "0000_base_13", when: 100, sql: base13Sql },
+    { tag: "0001_bp_13", when: 101, sql: bpOnly13Sql },
+    { tag: "0002_bp_shared", when: 102, sql: bpSharedSql },
+  ]);
+  const rel14 = await writeHistory(root, "rel-1.4", [
+    { tag: "0000_base_13", when: 100, sql: base13Sql },
+    { tag: "0001_feat_14", when: 200, sql: feat14Sql },
+    { tag: "0002_bp_14", when: 201, sql: bpOnly14Sql },
+    { tag: "0003_bp_shared", when: 202, sql: bpSharedSql },
+  ]);
+  const rel15 = await writeHistory(root, "rel-1.5", [
+    { tag: "0000_base_13", when: 100, sql: base13Sql },
+    { tag: "0001_feat_14", when: 200, sql: feat14Sql },
+    { tag: "0002_feat_15", when: 300, sql: feat15Sql },
+    { tag: "0003_bp_15", when: 301, sql: bpOnly15Sql },
+    { tag: "0004_bp_shared", when: 302, sql: bpSharedSql },
+  ]);
+  const mainTrack = await writeHistory(root, "main", [
+    { tag: "0000_base_13", when: 100, sql: base13Sql },
+    { tag: "0001_feat_14", when: 200, sql: feat14Sql },
+    { tag: "0002_feat_15", when: 300, sql: feat15Sql },
+    { tag: "0003_feat_main", when: 400, sql: featMainSql },
+    { tag: "0004_bp_13", when: 410, sql: bpOnly13Sql },
+    { tag: "0005_bp_14", when: 420, sql: bpOnly14Sql },
+    { tag: "0006_bp_15", when: 430, sql: bpOnly15Sql },
+    { tag: "0007_bp_shared", when: 440, sql: bpSharedSql },
+  ]);
+
+  // 1.3 install
+  const r13 = await migrateWithStaging(pg, rel13, { epochWhen: 100 });
+  assert.equal(r13.staged, false);
+
+  // 1.3 -> 1.4 (skips bpShared @ 202, applies feat_14 + bpOnly14, aligns watermark to >= 202!)
+  const r14 = await migrateWithStaging(pg, rel14, { epochWhen: 100 });
+  assert.equal(r14.staged, true);
+  assert.deepEqual(r14.pendingTags, ["0001_feat_14", "0002_bp_14"]);
+  const r14Restart = await migrateWithStaging(pg, rel14, { epochWhen: 100 });
+  assert.equal(r14Restart.staged, false, "post-upgrade restart on 1.4 returns to fast path");
+
+  // 1.4 -> 1.5 (skips bpShared @ 302, applies feat_15 + bpOnly15, aligns watermark to >= 302!)
+  const r15 = await migrateWithStaging(pg, rel15, { epochWhen: 100 });
+  assert.equal(r15.staged, true);
+  assert.deepEqual(r15.pendingTags, ["0002_feat_15", "0003_bp_15"]);
+  const r15Restart = await migrateWithStaging(pg, rel15, { epochWhen: 100 });
+  assert.equal(r15Restart.staged, false, "post-upgrade restart on 1.5 returns to fast path");
+
+  // 1.5 -> main (skips bpOnly13, bpOnly14, bpOnly15, and bpShared; applies only feat_main!)
+  const rMain = await migrateWithStaging(pg, mainTrack, { epochWhen: 100 });
+  assert.equal(rMain.staged, true);
+  assert.deepEqual(rMain.pendingTags, ["0003_feat_main"]);
+  const rMainRestart = await migrateWithStaging(pg, mainTrack, { epochWhen: 100 });
+  assert.equal(rMainRestart.staged, false, "post-upgrade restart on main returns to fast path");
+
+  const finalRows = (
+    await pg.query("SELECT name, hits FROM ledger_events ORDER BY name")
+  ).rows;
+  assert.deepEqual(finalRows, [
+    { name: "bp_13", hits: 1 },
+    { name: "bp_14", hits: 1 },
+    { name: "bp_15", hits: 1 },
+    { name: "bp_shared", hits: 1 },
+    { name: "feat_14", hits: 1 },
+    { name: "feat_15", hits: 1 },
+    { name: "feat_main", hits: 1 },
+  ]);
+});

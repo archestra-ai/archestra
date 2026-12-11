@@ -15,6 +15,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import {
   readAppliedMigrations,
   selectPendingMigrations,
+  SET_BASED_MIGRATION_EPOCH_WHEN,
   stagePendingMigrationsForFolder,
 } from "./stage-pending-migrations.mjs";
 
@@ -167,6 +168,21 @@ async function loadFolderMetadata(folder) {
   return { journal, entries, repairs, maxWhen, fingerprint };
 }
 
+function satisfiedMetaHashes(meta) {
+  const hashes = new Set(meta.entries.map((entry) => entry.hash));
+  const byTag = new Map(meta.entries.map((entry) => [entry.tag, entry]));
+  for (const [repairTag, coveredMap] of Object.entries(meta.repairs ?? {})) {
+    if (!byTag.has(repairTag)) continue;
+    for (const [coveredTag, expectedHash] of Object.entries(coveredMap)) {
+      const original = byTag.get(coveredTag);
+      if (original && original.hash === expectedHash) {
+        hashes.add(expectedHash);
+      }
+    }
+  }
+  return hashes;
+}
+
 async function assertUpgradeConverges({
   t,
   sourceFolder,
@@ -174,6 +190,7 @@ async function assertUpgradeConverges({
   targetFolder,
   targetMeta,
   freshTargetCatalog,
+  mainContinuation = null,
 }) {
   const upgraded = new MigrationPGlite("memory://", {
     extensions: { vector },
@@ -197,11 +214,34 @@ async function assertUpgradeConverges({
 
   const upgradeRun = await migrateWithStaging(upgraded, targetFolder);
 
-  assert.deepEqual(
-    await catalogDump(upgraded),
-    freshTargetCatalog,
-    "upgraded schema diverged from a fresh install",
+  const targetSatisfied = satisfiedMetaHashes(targetMeta);
+  const carryForwardEntries = sourceMeta.entries.filter(
+    (entry) => !targetSatisfied.has(entry.hash),
   );
+
+  if (carryForwardEntries.length === 0) {
+    assert.deepEqual(
+      await catalogDump(upgraded),
+      freshTargetCatalog,
+      "upgraded schema diverged from a fresh install",
+    );
+  } else {
+    assert.ok(
+      mainContinuation !== null,
+      `source has ${carryForwardEntries.length} migration(s) absent from target (${carryForwardEntries.map((e) => e.tag).join(", ")}) without an origin/main continuation target`,
+    );
+    for (const entry of carryForwardEntries) {
+      assert.ok(
+        entry.when > SET_BASED_MIGRATION_EPOCH_WHEN,
+        `pre-epoch source migration ${entry.tag} cannot carry forward past target without a repair`,
+      );
+      assert.ok(
+        mainContinuation.mainSatisfied.has(entry.hash),
+        `carry-forward source migration ${entry.tag} is missing from origin/main`,
+      );
+    }
+  }
+
   assert.deepEqual(
     (await upgraded.query(`SELECT id FROM ${probeTable}`)).rows,
     [{ id: "keep-me" }],
@@ -237,15 +277,36 @@ async function assertUpgradeConverges({
       )
     ).rows[0].watermark,
   );
-  if (upgradeRun.staged) {
+  if (upgradeRun.staged && expectedSelection.pending.length > 0) {
     assert.ok(
       watermark >= Math.max(sourceMeta.maxWhen, targetMeta.maxWhen),
       `staged watermark ${watermark} fell below expected floor`,
     );
-  } else {
+  } else if (!upgradeRun.staged) {
     assert.equal(
       watermark,
       Math.max(sourceMeta.maxWhen, targetMeta.maxWhen),
+    );
+  }
+
+  // When an older stable branch carries a post-epoch backport not backported to
+  // an intermediate stable target, continue upgrading the same DB to origin/main
+  // to prove multi-hop catalog convergence and zero double-application.
+  if (carryForwardEntries.length > 0 && mainContinuation) {
+    await migrateWithStaging(upgraded, mainContinuation.mainFolder);
+    assert.deepEqual(
+      await catalogDump(upgraded),
+      mainContinuation.freshMainCatalog,
+      "multi-hop carry-forward upgrade diverged from a fresh origin/main install",
+    );
+    assert.deepEqual(
+      (
+        await upgraded.query(
+          "SELECT hash FROM drizzle.__drizzle_migrations GROUP BY hash HAVING count(*) > 1",
+        )
+      ).rows,
+      [],
+      "a migration was applied twice during carry-forward upgrade to origin/main",
     );
   }
 }
@@ -290,6 +351,37 @@ test("from-scratch install and every released/active stable upgrade converge", a
     }
   }
 
+  let mainContext = null;
+  const ensureMainContext = async () => {
+    if (mainContext || !hasGitRef("origin/main")) return mainContext;
+    const mainFolder = await extractMigrations(
+      "origin/main",
+      path.join(directory, "origin__main"),
+    );
+    const mainMeta = await loadFolderMetadata(mainFolder);
+    const freshMain = new MigrationPGlite("memory://", {
+      extensions: { vector },
+    });
+    t.after(() => freshMain.close());
+    await migrateWithStaging(freshMain, mainFolder);
+    const freshMainCatalog = await catalogDump(freshMain);
+    mainContext = {
+      mainFolder,
+      mainMeta,
+      mainSatisfied: satisfiedMetaHashes(mainMeta),
+      freshMainCatalog,
+    };
+    return mainContext;
+  };
+
+  const targetSatisfied = satisfiedMetaHashes(targetMeta);
+  const anySourceCarriesForward = [...extractedGroups.values()].some((group) =>
+    group.meta.entries.some((entry) => !targetSatisfied.has(entry.hash)),
+  );
+  const continuation = anySourceCarriesForward
+    ? await ensureMainContext()
+    : null;
+
   for (const group of extractedGroups.values()) {
     const label = group.refs.join(" / ");
     await t.test(`upgrade from ${label}`, async (t) => {
@@ -300,40 +392,106 @@ test("from-scratch install and every released/active stable upgrade converge", a
         targetFolder: migrations,
         targetMeta,
         freshTargetCatalog: freshCatalog,
+        mainContinuation: continuation,
       });
     });
   }
 
   // When WORKTREE is a stable/backport branch lacking main-only migrations,
-  // also verify that upgrading WORKTREE -> origin/main converges cleanly.
+  // verify both direct WORKTREE -> origin/main convergence and multi-hop
+  // upgrades through every newer active stable branch (e.g. 1.3 -> 1.4 -> 1.5 -> main).
   if (hasGitRef("origin/main")) {
-    const mainFolder = await extractMigrations(
-      "origin/main",
-      path.join(directory, "origin__main"),
-    );
-    const mainMeta = await loadFolderMetadata(mainFolder);
+    const mainPreviewFolder = mainContext
+      ? mainContext.mainFolder
+      : await extractMigrations(
+          "origin/main",
+          path.join(directory, "origin__main"),
+        );
+    const mainPreviewMeta = mainContext
+      ? mainContext.mainMeta
+      : await loadFolderMetadata(mainPreviewFolder);
     const worktreeHashes = new Set(targetMeta.entries.map((e) => e.hash));
-    const mainHasExtraMigrations = mainMeta.entries.some(
+    const mainHasExtraMigrations = mainPreviewMeta.entries.some(
       (entry) => !worktreeHashes.has(entry.hash),
     );
+    const newerBranches = newerStableBranches();
+
     if (mainHasExtraMigrations) {
-      await t.test("upgrade from WORKTREE -> origin/main", async (t) => {
+      if (!mainContext) {
         const freshMain = new MigrationPGlite("memory://", {
           extensions: { vector },
         });
         t.after(() => freshMain.close());
-        await migrateWithStaging(freshMain, mainFolder);
-        const freshMainCatalog = await catalogDump(freshMain);
+        await migrateWithStaging(freshMain, mainPreviewFolder);
+        mainContext = {
+          mainFolder: mainPreviewFolder,
+          mainMeta: mainPreviewMeta,
+          mainSatisfied: satisfiedMetaHashes(mainPreviewMeta),
+          freshMainCatalog: await catalogDump(freshMain),
+        };
+      }
 
+      await t.test("upgrade from WORKTREE -> origin/main", async (t) => {
         await assertUpgradeConverges({
           t,
           sourceFolder: migrations,
           sourceMeta: targetMeta,
-          targetFolder: mainFolder,
-          targetMeta: mainMeta,
-          freshTargetCatalog: freshMainCatalog,
+          targetFolder: mainContext.mainFolder,
+          targetMeta: mainContext.mainMeta,
+          freshTargetCatalog: mainContext.freshMainCatalog,
         });
       });
+
+      if (newerBranches.length > 0) {
+        const hopFolders = [];
+        for (const ref of newerBranches) {
+          hopFolders.push({
+            ref,
+            folder: await extractMigrations(
+              ref,
+              path.join(directory, `newer__${ref.replaceAll("/", "__")}`),
+            ),
+          });
+        }
+        const chainLabel = [
+          "WORKTREE",
+          ...newerBranches,
+          "origin/main",
+        ].join(" -> ");
+        await t.test(`multi-hop upgrade ${chainLabel}`, async (t) => {
+          const chained = new MigrationPGlite("memory://", {
+            extensions: { vector },
+          });
+          t.after(() => chained.close());
+
+          await migrateWithStaging(chained, migrations);
+          await chained.exec(
+            `CREATE TABLE ${probeTable} (id text PRIMARY KEY); INSERT INTO ${probeTable} VALUES ('keep-me');`,
+          );
+          for (const hop of hopFolders) {
+            await migrateWithStaging(chained, hop.folder);
+          }
+          await migrateWithStaging(chained, mainContext.mainFolder);
+
+          assert.deepEqual(
+            await catalogDump(chained),
+            mainContext.freshMainCatalog,
+            `multi-hop chain (${chainLabel}) diverged from fresh origin/main`,
+          );
+          assert.deepEqual(
+            (await chained.query(`SELECT id FROM ${probeTable}`)).rows,
+            [{ id: "keep-me" }],
+          );
+          assert.deepEqual(
+            (
+              await chained.query(
+                "SELECT hash FROM drizzle.__drizzle_migrations GROUP BY hash HAVING count(*) > 1",
+              )
+            ).rows,
+            [],
+          );
+        });
+      }
     }
   }
 });
@@ -373,6 +531,25 @@ function latestStableTags() {
 
 function activeStableBranches() {
   return eligibleStableLines().map((line) => `origin/release/${line}`);
+}
+
+function newerStableBranches() {
+  const ownLine = /^(\d+\.\d+)\./.exec(
+    JSON.parse(
+      readFileSync(path.join(repoRoot, "platform/package.json"), "utf8"),
+    ).version,
+  )[1];
+  return git([
+    "for-each-ref",
+    "--format=%(refname:short)",
+    "refs/remotes/origin/release/",
+  ])
+    .split("\n")
+    .map((ref) => /^origin\/release\/(\d+\.\d+)$/.exec(ref)?.[1])
+    .filter(Boolean)
+    .filter((line) => compareVersions(line, ownLine) > 0)
+    .sort(compareVersions)
+    .map((line) => `origin/release/${line}`);
 }
 
 function hasGitRef(ref) {

@@ -9,19 +9,22 @@ import path from "node:path";
 // ===
 
 /**
- * Journal `when` boundary (`0678_index-secret-foreign-keys`, the `release/1.5`
- * branch fork point) separating pre-1.5 watermark-ordered migration history
- * from post-1.5 hash-set migration tracking.
+ * Journal `when` boundary (`0459_worthless_christian_walker` on `release/1.3` /
+ * `platform-v1.3.81`, strictly above `main`'s `0461_worthless_christian_walker`
+ * and every historically skipped migration across all published tags) separating
+ * pre-epoch watermark-ordered migration history from post-epoch hash-set
+ * migration tracking across `release/1.3+` (`1.3`, `1.4`, `1.5`, and newer).
  *
- * Pre-epoch migrations retain Drizzle's watermark check so long-lived 1.2/1.3/1.4
- * databases that historically skipped out-of-order entries repaired later (0254
- * via 0260; 0459-0460 via 0464) never replay those skipped entries retroactively.
- * Post-epoch migrations (`when > SET_BASED_MIGRATION_EPOCH_WHEN`) execute iff
- * their SQL SHA-256 hash is not yet satisfied in `drizzle.__drizzle_migrations`.
+ * Pre-epoch migrations retain Drizzle's watermark check so long-lived `1.0`–`1.3`
+ * databases that historically skipped out-of-order entries repaired later (`0046`,
+ * `0050`, `0116`, `0254` via `0260`, `0459`–`0460` via `0464`) never replay those
+ * skipped entries retroactively. Post-epoch migrations
+ * (`when > SET_BASED_MIGRATION_EPOCH_WHEN`) execute iff their SQL SHA-256 hash is
+ * not yet satisfied in `drizzle.__drizzle_migrations`.
  *
  * @public — consumed by migration upgrade tests and checks
  */
-export const SET_BASED_MIGRATION_EPOCH_WHEN = 1796570404422;
+export const SET_BASED_MIGRATION_EPOCH_WHEN = 1788918138111;
 
 /**
  * Inspect `drizzle.__drizzle_migrations` on an existing Postgres client and
@@ -114,10 +117,18 @@ export async function stagePendingMigrationsForFolder(params) {
     const stagedMigrationsDir = path.join(tempRoot, "migrations");
     await mkdir(path.join(stagedMigrationsDir, "meta"), { recursive: true });
 
+    const journalMaxWhen = entries.reduce(
+      (max, entry) => (entry.when > max ? entry.when : max),
+      -1,
+    );
     let cursor = selection.dbMaxWhen;
     const stagedEntries = [];
     for (const [idx, entry] of selection.pending.entries()) {
-      const stagedWhen = Math.max(entry.when, cursor + 1);
+      const isLast = idx === selection.pending.length - 1;
+      const minNextWhen = isLast
+        ? Math.max(cursor + 1, journalMaxWhen)
+        : cursor + 1;
+      const stagedWhen = Math.max(entry.when, minNextWhen);
       cursor = stagedWhen;
       await copyFile(
         path.join(migrationsDir, `${entry.tag}.sql`),

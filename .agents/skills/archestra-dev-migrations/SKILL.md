@@ -24,19 +24,19 @@ When git reports merge/rebase conflicts in Drizzle migration metadata or generat
 
 That subpage overrides the default working directory rule and runs its procedure from the repo root where needed.
 
-## Backporting migrations to `release/1.5+`
+## Backporting migrations to `release/1.3+`
 
-Schema migrations are never backported to `release/1.4` or older lines. Starting with `release/1.5`, occasional expand-only, commutative migrations that already merged to `main` can be backported without breaking upgrades to `main`:
+Schema migrations are never backported to `release/1.2` or older lines, nor to a `release/X.Y` branch that does not yet carry `scripts/backport-migration.mjs` and `scripts/stage-pending-migrations.mjs`. On maintained `release/1.3+` branches (`release/1.3`, `release/1.4`, `release/1.5`, and newer) with the tooling present, occasional strictly expand-only (never `allow-breaking`), commutative migrations that already merged to `main` can be backported — including different subsets of backports across `1.3`, `1.4`, and `1.5`:
 
 1. Cherry-pick the `main` commit onto `backport/release-X.Y/pr-<N>` (`git cherry-pick -x <sha>`), and resolve any non-migration TypeScript conflicts first.
 2. Never keep `main`'s `meta/NNNN_snapshot.json` or `_journal.json` entry on the release branch. Instead, from `platform/`, run:
    ```bash
    pnpm --dir backend db:backport-migration
    ```
-   This resets `migrations/` to the release branch's tip, runs `drizzle-kit generate` to create a valid branch-local snapshot chain and monotonic journal timestamp, copies `main`'s exact `.sql` bytes so the SHA-256 SQL hash matches `main`, and checks for zero schema drift.
+   This rejects `allow-breaking` migrations, resets `migrations/` to the release branch's tip, runs `drizzle-kit generate` to create a valid branch-local snapshot chain and compact fork-gap journal timestamp (`maxPriorWhen + 1`), copies `main`'s exact `.sql` bytes so the SHA-256 SQL hash matches `main`, and checks for zero schema drift.
 3. Verify cross-track upgrade convergence from `platform/`:
    ```bash
-   python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/1.5
+   python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/X.Y
    pnpm --dir backend check:migrations
    pnpm --dir backend test:migration-upgrades
    ```

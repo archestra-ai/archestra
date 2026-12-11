@@ -105,24 +105,28 @@ try {
     });
     try {
       if (heartbeatError) throw heartbeatError;
-      if (prepared.staged) {
-        console.log(
-          `Staging ${prepared.pendingTags.length} out-of-order pending migration(s) for drizzle-kit migrate`,
-        );
+      if (prepared.staged && prepared.pendingTags.length === 0) {
+        console.log("[✓] migrations already applied (no pending SQL hashes)");
+      } else {
+        if (prepared.staged) {
+          console.log(
+            `Staging ${prepared.pendingTags.length} out-of-order pending migration(s) for drizzle-kit migrate`,
+          );
+        }
+        // Node runs drizzle-kit's entry point itself: node_modules/.bin holds
+        // `#!/bin/sh` shims, and the Kubernetes image has no shell.
+        child = spawn(process.execPath, [DRIZZLE_KIT, ...prepared.drizzleArgs], {
+          cwd: process.cwd(),
+          env: process.env,
+          // drizzle-kit draws a spinner. A log keeps every frame of it, so only a
+          // terminal gets the output as it is.
+          stdio: process.stdout.isTTY
+            ? "inherit"
+            : ["inherit", "pipe", "inherit"],
+        });
+        if (child.stdout) forwardWithoutSpinner(child.stdout, process.stdout);
+        await waitForChild(child);
       }
-      // Node runs drizzle-kit's entry point itself: node_modules/.bin holds
-      // `#!/bin/sh` shims, and the Kubernetes image has no shell.
-      child = spawn(process.execPath, [DRIZZLE_KIT, ...prepared.drizzleArgs], {
-        cwd: process.cwd(),
-        env: process.env,
-        // drizzle-kit draws a spinner. A log keeps every frame of it, so only a
-        // terminal gets the output as it is.
-        stdio: process.stdout.isTTY
-          ? "inherit"
-          : ["inherit", "pipe", "inherit"],
-      });
-      if (child.stdout) forwardWithoutSpinner(child.stdout, process.stdout);
-      await waitForChild(child);
     } finally {
       await prepared.cleanup();
     }

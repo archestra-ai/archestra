@@ -125,6 +125,97 @@ class UpgradeTest(unittest.TestCase):
         errors = checker.upgrade_errors([self.common], [self.common, dup_a, dup_b], {}, epoch_when=100)
         self.assertTrue(any("duplicates the SQL hash of 0681_a" in error for error in errors))
 
+    def test_different_backports_across_multiple_stable_lines_carry_forward_to_main(self):
+        epoch = 1000
+        base_13 = migration("0459_cut_13", epoch)
+        feat_14 = migration("0500_feat_14", 2000)
+        feat_15 = migration("0600_feat_15", 3000)
+        feat_main = migration("0700_feat_main", 4000)
+
+        # Three distinct expand-only fixes on main, backported to different stable lines:
+        # - fix_13 only on 1.3 (fork-gap timestamp 1001 < 2000)
+        # - fix_14 only on 1.4 (fork-gap timestamp 2001 < 3000)
+        # - fix_15 only on 1.5 (fork-gap timestamp 3001 < 4000)
+        # - fix_shared on 1.3, 1.4, and 1.5
+        main_history = [
+            base_13,
+            feat_14,
+            feat_15,
+            feat_main,
+            migration("0701_fix_13", 4100, "EXPAND_ONLY_13"),
+            migration("0702_fix_14", 4200, "EXPAND_ONLY_14"),
+            migration("0703_fix_15", 4300, "EXPAND_ONLY_15"),
+            migration("0704_fix_shared", 4400, "EXPAND_ONLY_SHARED"),
+        ]
+        main_hashes = checker.satisfied_target_hashes(main_history, {})
+
+        rel_13 = [
+            base_13,
+            migration("0460_fix_13", 1001, "EXPAND_ONLY_13"),
+            migration("0461_fix_shared", 1002, "EXPAND_ONLY_SHARED"),
+        ]
+        rel_14 = [
+            base_13,
+            feat_14,
+            migration("0501_fix_14", 2001, "EXPAND_ONLY_14"),
+            migration("0502_fix_shared", 2002, "EXPAND_ONLY_SHARED"),
+        ]
+        rel_15 = [
+            base_13,
+            feat_14,
+            feat_15,
+            migration("0601_fix_15", 3001, "EXPAND_ONLY_15"),
+            migration("0602_fix_shared", 3002, "EXPAND_ONLY_SHARED"),
+        ]
+
+        # Every cross-stable hop (1.3->1.4, 1.3->1.5, 1.4->1.5) and every -> main hop passes!
+        for src, dst in [(rel_13, rel_14), (rel_13, rel_15), (rel_14, rel_15)]:
+            self.assertEqual(
+                checker.upgrade_errors(
+                    src,
+                    dst,
+                    {},
+                    epoch_when=epoch,
+                    carry_forward_superset_hashes=main_hashes,
+                ),
+                [],
+            )
+        for src in (rel_13, rel_14, rel_15):
+            self.assertEqual(
+                checker.upgrade_errors(src, main_history, {}, epoch_when=epoch),
+                [],
+            )
+
+        # Thanks to fork-gap timestamps (1002 < 2000), upgrading 1.3 -> an un-injected 1.4
+        # baseline ([base_13, feat_14] without stage-pending-migrations.mjs) ALSO passes!
+        self.assertEqual(
+            checker.upgrade_errors(
+                rel_13,
+                [base_13, feat_14],
+                {},
+                epoch_when=epoch,
+                target_supports_set_migrations=False,
+                carry_forward_superset_hashes=main_hashes,
+            ),
+            [],
+        )
+
+        # An allow-breaking backport on 1.3 CANNOT carry forward past a 1.4 branch lacking it.
+        breaking_sql = "-- drizzle-migration-linter: allow-breaking\nDROP TABLE old_t;"
+        breaking_13 = [
+            base_13,
+            dict(migration("0460_break", 1001, breaking_sql), allow_breaking=True),
+        ]
+        main_with_breaking = [*main_history, dict(migration("0705_break", 4500, breaking_sql), allow_breaking=True)]
+        errors = checker.upgrade_errors(
+            breaking_13,
+            rel_14,
+            {},
+            epoch_when=epoch,
+            carry_forward_superset_hashes=checker.satisfied_target_hashes(main_with_breaking, {}),
+        )
+        self.assertTrue(any("allow-breaking" in error for error in errors))
+
     def test_epoch_constant_matches_stage_pending_migrations_mjs(self):
         repo_root = SCRIPT.resolve().parents[2]
         stage_source = (repo_root / checker.STAGE_SCRIPT).read_text()
@@ -230,12 +321,13 @@ class CliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("Migration upgrade: origin/release/1.3 -> WORKTREE", result.stdout)
             self.assertIn("Source migration backport", result.stdout)
-            self.assertNotIn("origin/release/1.5", result.stdout)
+            self.assertIn("Migration upgrade: WORKTREE -> origin/release/1.5", result.stdout)
 
-            commit([common, backport, {"tag": "feature", "when": 500}], "release/1.4", "main")
+            commit([common, backport, {"tag": "feature", "when": 500}], "release/1.4", "release/1.5", "main")
             result = run()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Migration upgrade: origin/release/1.3 -> WORKTREE", result.stdout)
+            self.assertIn("Migration upgrade: WORKTREE -> origin/release/1.5", result.stdout)
 
 
 if __name__ == "__main__":

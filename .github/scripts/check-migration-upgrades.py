@@ -2,10 +2,12 @@
 """Check Drizzle upgrade paths across release tracks without connecting to a DB.
 
 Pre-epoch migrations (<= SET_BASED_MIGRATION_EPOCH_WHEN) obey Drizzle's timestamp
-high-water-mark rule so legacy 1.2/1.3/1.4 databases never replay historical
+high-water-mark rule so legacy 1.0-1.3 databases never replay historical
 skipped-and-repaired entries. Post-epoch migrations (> SET_BASED_MIGRATION_EPOCH_WHEN,
-starting with release/1.5) are tracked by unique SHA-256 SQL hash via
-platform/backend/scripts/stage-pending-migrations.mjs before invoking drizzle-kit migrate.
+starting with release/1.3 after platform-v1.3.81) are tracked by unique SHA-256 SQL
+hash via platform/backend/scripts/stage-pending-migrations.mjs before invoking
+drizzle-kit migrate, allowing multiple active stable branches (e.g. release/1.3,
+release/1.4, release/1.5) to receive different expand-only backports from main.
 """
 
 import argparse
@@ -18,8 +20,13 @@ from pathlib import Path
 
 MIGRATIONS = "platform/backend/src/database/migrations"
 STAGE_SCRIPT = "platform/backend/scripts/stage-pending-migrations.mjs"
-# Matches SET_BASED_MIGRATION_EPOCH_WHEN in stage-pending-migrations.mjs (0678_index-secret-foreign-keys).
-SET_BASED_MIGRATION_EPOCH_WHEN = 1796570404422
+# Matches SET_BASED_MIGRATION_EPOCH_WHEN in stage-pending-migrations.mjs
+# (0459_worthless_christian_walker on release/1.3 / platform-v1.3.81).
+SET_BASED_MIGRATION_EPOCH_WHEN = 1788918138111
+ALLOW_BREAKING_PATTERN = re.compile(
+    r"--[ \t]*drizzle-migration-linter:[ \t]*allow-breaking\b",
+    re.IGNORECASE,
+)
 
 
 def git(*args):
@@ -60,8 +67,16 @@ def load_history(ref):
             contents.append(stream.read(int(header[2])))
             if stream.read(1) != b"\n":
                 raise ValueError("Invalid git cat-file response")
-    return [dict(entry, hash=hashlib.sha256(content).hexdigest())
-            for entry, content in zip(entries, contents)]
+    return [
+        dict(
+            entry,
+            hash=hashlib.sha256(content).hexdigest(),
+            allow_breaking=bool(
+                ALLOW_BREAKING_PATTERN.search(content.decode("utf-8", errors="replace"))
+            ),
+        )
+        for entry, content in zip(entries, contents)
+    ]
 
 
 def load_repairs(ref):
@@ -87,6 +102,19 @@ def duplicate_hash_errors(label, history):
     return errors
 
 
+def satisfied_target_hashes(target, repairs):
+    hashes = {entry["hash"] for entry in target}
+    by_tag = {entry["tag"]: entry for entry in target}
+    for repair_tag, replacements in repairs.items():
+        if repair_tag not in by_tag:
+            continue
+        for tag, expected_hash in replacements.items():
+            original = by_tag.get(tag)
+            if original and original["hash"] == expected_hash:
+                hashes.add(expected_hash)
+    return hashes
+
+
 def upgrade_errors(
     source,
     target,
@@ -94,6 +122,7 @@ def upgrade_errors(
     *,
     epoch_when=SET_BASED_MIGRATION_EPOCH_WHEN,
     target_supports_set_migrations=True,
+    carry_forward_superset_hashes=None,
 ):
     high_water = max((entry["when"] for entry in source), default=-1)
     source_hashes = {entry["hash"] for entry in source}
@@ -121,8 +150,20 @@ def upgrade_errors(
                 covered.add(expected_hash)
 
     for entry in source:
-        if entry["hash"] not in target_hashes and entry["hash"] not in covered:
-            errors.append(f"Source migration {entry['tag']} has no SQL-equivalent migration in target")
+        if entry["hash"] in target_hashes or entry["hash"] in covered:
+            continue
+        if (
+            carry_forward_superset_hashes is not None
+            and entry["when"] > epoch_when
+            and entry["hash"] in carry_forward_superset_hashes
+        ):
+            if entry.get("allow_breaking"):
+                errors.append(
+                    f"Source backport {entry['tag']} uses allow-breaking and cannot carry forward "
+                    "into a newer stable branch that lacks it"
+                )
+            continue
+        errors.append(f"Source migration {entry['tag']} has no SQL-equivalent migration in target")
 
     for entry in target:
         applied = entry["hash"] in source_hashes
@@ -142,13 +183,14 @@ def upgrade_errors(
     return errors
 
 
-def check_upgrade(source_ref, target_ref):
+def check_upgrade(source_ref, target_ref, *, allow_carry_forward=False, main_hashes=None):
     target_supports_set = ref_has_path(target_ref, STAGE_SCRIPT)
     errors = upgrade_errors(
         load_history(source_ref),
         load_history(target_ref),
         load_repairs(target_ref),
         target_supports_set_migrations=target_supports_set,
+        carry_forward_superset_hashes=main_hashes if allow_carry_forward else None,
     )
     print(f"Migration upgrade: {source_ref} -> {target_ref}")
     for error in errors:
@@ -174,20 +216,25 @@ def stable_line_refs():
 def release_paths(base_branch):
     stable = re.fullmatch(r"release/(\d+)\.(\d+)", base_branch)
     if stable:
-        # A backport must support both upgrades within stable and a subsequent
-        # move to main. Land any required forward repair on main first. Every
-        # older line must also upgrade to this one: a new line's X.Y.0 is the
-        # first release its previous line's installations move to.
+        # A backport must support upgrades within its own stable line, upgrades
+        # from every older stable line, carry-forward upgrades into every newer
+        # stable line, and final convergence onto main.
         line = (int(stable[1]), int(stable[2]))
-        older = [ref for version, ref in sorted(stable_line_refs().items()) if version < line]
+        sorted_lines = sorted(stable_line_refs().items())
+        older = [ref for version, ref in sorted_lines if version < line]
+        newer = [ref for version, ref in sorted_lines if version > line]
         return [
-            *[(ref, "WORKTREE") for ref in older],
-            (f"origin/{base_branch}", "WORKTREE"),
-            ("WORKTREE", "origin/main"),
+            *[(ref, "WORKTREE", True) for ref in older],
+            (f"origin/{base_branch}", "WORKTREE", False),
+            *[("WORKTREE", ref, True) for ref in newer],
+            ("WORKTREE", "origin/main", False),
         ]
     if base_branch != "main":
         raise ValueError(f"Unsupported release base branch: {base_branch}")
-    return [("origin/main", "WORKTREE"), *[(ref, "WORKTREE") for ref in stable_line_refs().values()]]
+    return [
+        ("origin/main", "WORKTREE", False),
+        *[(ref, "WORKTREE", False) for _, ref in sorted(stable_line_refs().items())],
+    ]
 
 
 def main():
@@ -198,8 +245,14 @@ def main():
     args = parser.parse_args()
     if bool(args.base_branch) == bool(args.source_ref):
         parser.error("provide exactly one of --base-branch or --source-ref")
-    paths = release_paths(args.base_branch) if args.base_branch else [(args.source_ref, args.target_ref)]
-    results = [check_upgrade(source, target) for source, target in paths]
+    paths = release_paths(args.base_branch) if args.base_branch else [(args.source_ref, args.target_ref, False)]
+    main_hashes = None
+    if any(allow_cf for _, _, allow_cf in paths):
+        main_hashes = satisfied_target_hashes(load_history("origin/main"), load_repairs("origin/main"))
+    results = [
+        check_upgrade(source, target, allow_carry_forward=allow_cf, main_hashes=main_hashes)
+        for source, target, allow_cf in paths
+    ]
     return 0 if all(results) else 1
 
 

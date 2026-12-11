@@ -303,7 +303,7 @@ export const UNAUDITED_MUTATING_TOOLS: Partial<
 > = {
   run_openappa_policy_tests: "Runs the policy's tests; it changes nothing.",
   post_channel_message:
-    "Sends a channel message and changes no Archestra setting; the tool-call log records it.",
+    "Sends a channel message and changes no deployment setting; the tool-call log records it.",
   run_tool: "Dispatches to another tool, which writes its own row.",
   run_command: "Sandbox activity is not in the audit log on either surface.",
   upload_file: "Sandbox activity is not in the audit log on either surface.",

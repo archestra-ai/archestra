@@ -73,6 +73,8 @@ import { hashOauthClientSecret } from "./oauth-client-secret";
 import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
 // biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
+import { withSsoTierAdmission } from "./sso-tier-admission.ee";
 
 // SPDX-SnippetEnd
 
@@ -639,11 +641,22 @@ export const auth = betterAuth({
         },
       });
       const emailReconciliation = withSsoEmailReconciliation(ctx);
-      const internalAdapter =
+      const subjectBinding =
         withSsoSubjectBinding(
           ctx,
           emailReconciliation ?? ctx.context.internalAdapter,
         ) ?? emailReconciliation;
+      const tierAdmission =
+        withSsoTierAdmission(
+          ctx,
+          (subjectBinding ??
+            ctx.context.internalAdapter) as typeof ctx.context.internalAdapter,
+          getSsoCallbackProviderId({
+            path: ctx.path,
+            requestUrl: ctx.request?.url,
+          }),
+        ) ?? subjectBinding;
+      const internalAdapter = tierAdmission;
       if (adapter || internalAdapter)
         return {
           context: {
@@ -2579,8 +2592,7 @@ async function assertSsoEmailDomainAllowed(params: {
   if (!provider) return;
   if (
     provider.organizationId &&
-    (!enterpriseTier.isCoreActive() ||
-      !provider.domain ||
+    (!provider.domain ||
       emailMatchesAllowedIdentityProviderDomains(
         params.userEmail,
         provider.domain,

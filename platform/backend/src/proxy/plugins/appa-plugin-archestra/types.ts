@@ -585,6 +585,12 @@ export type AppaRelayArrival = {
   /** Harness fields only, with no agent text. The proxy leaves this body unchanged. */
   harnessOnly?: boolean;
   /**
+   * Found where a tool's output could have written it. Its admission only
+   * replays what already crossed: it never takes an unread peer message and
+   * never settles a spawn.
+   */
+  replayOnly?: boolean;
+  /**
    * The retained value this body carries, however the client re-rendered it;
    * undefined when it carries none. A field that merely equals an older
    * string does not count.

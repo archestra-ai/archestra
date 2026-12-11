@@ -73,7 +73,7 @@ import { hashOauthClientSecret } from "./oauth-client-secret";
 import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
 // biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
-// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
+// biome-ignore lint/style/noRestrictedImports: runtime-gated EE callback adapter
 import { withSsoTierAdmission } from "./sso-tier-admission.ee";
 
 // SPDX-SnippetEnd

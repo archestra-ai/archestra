@@ -4586,8 +4586,13 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           minimum: 0,
           maximum: 10000,
         },
+        verdict_tag: {
+          type: "string",
+          description: "Bounded tag\u0000note",
+          enum: ["a\u0000b", "verified"],
+        },
       },
-      required: ["verified_overcharge_usd"],
+      required: ["verified_overcharge_usd", "verdict_tag"],
       additionalProperties: false,
     };
     let turn = 0;

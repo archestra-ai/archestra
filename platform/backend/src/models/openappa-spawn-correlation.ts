@@ -1,6 +1,11 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
+  openPlainJson,
+  openPlainText,
+  sealPlainJson,
+} from "@/openappa/plaintext-envelope";
+import {
   type InlineSpawnReturnFields,
   InlineSpawnReturnFieldsSchema,
 } from "@/types/openappa-inline-spawn-return";
@@ -107,10 +112,8 @@ class OpenAppaSpawnCorrelationModel {
     const rows = await db
       .select({
         operationId: operations.operationId,
-        tool: sql<string>`COALESCE(${operations.input}->'semantic'->>'tool', ${operations.input}->'context'->>'tool', ${operations.input}->>'tool', '')`,
-        spawn: sql<string>`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn', 'false')`,
-        defersReturn: sql<string>`COALESCE(${operations.decision}->>'defers_return', 'false')`,
-        noReturn: sql<string>`COALESCE(${operations.decision}->>'no_return', ${operations.input}->'semantic'->'declares'->>'no_return', 'false')`,
+        input: operations.input,
+        decision: operations.decision,
       })
       .from(operations)
       .where(
@@ -125,20 +128,45 @@ class OpenAppaSpawnCorrelationModel {
             params.toolCallIds.map((id) => `call:${id}`),
           ),
           eq(operations.status, "complete"),
-          sql`${operations.decision}->>'decision' = 'allow_call'`,
         ),
       );
-    return new Map(
-      rows.map((row) => [
-        row.operationId.slice(5),
-        {
-          spawn: row.spawn === "true",
-          tool: row.tool,
-          defersReturn: row.defersReturn === "true",
-          noReturn: row.noReturn === "true",
-        },
-      ]),
-    );
+    const released = new Map<
+      string,
+      {
+        spawn: boolean;
+        tool: string;
+        defersReturn: boolean;
+        noReturn: boolean;
+      }
+    >();
+    for (const row of rows) {
+      const decision = openPlainJson(row.decision);
+      if (!isRecord(decision) || decision.decision !== "allow_call") continue;
+      const input = openPlainJson(row.input);
+      const semantic =
+        isRecord(input) && isRecord(input.semantic)
+          ? input.semantic
+          : undefined;
+      const context =
+        isRecord(input) && isRecord(input.context) ? input.context : undefined;
+      const declares =
+        semantic && isRecord(semantic.declares) ? semantic.declares : undefined;
+      const tool =
+        rawString(semantic?.tool) ??
+        rawString(context?.tool) ??
+        (isRecord(input) ? rawString(input.tool) : undefined) ??
+        "";
+      released.set(row.operationId.slice(5), {
+        spawn: isSpawnInput(input),
+        tool,
+        defersReturn: booleanFlag(decision.defers_return),
+        noReturn:
+          decision.no_return !== undefined && decision.no_return !== null
+            ? booleanFlag(decision.no_return)
+            : booleanFlag(declares?.no_return),
+      });
+    }
+    return released;
   }
 
   /**
@@ -225,9 +253,56 @@ class OpenAppaSpawnCorrelationModel {
       fields: InlineSpawnReturnFields;
     }>;
   }): Promise<void> {
-    for (const entry of params.entries) {
+    const normalized = params.entries.flatMap((entry) => {
       const fields = definedInlineFields(entry.fields);
-      if (!fields) continue;
+      return fields ? [{ toolCallId: entry.toolCallId, fields }] : [];
+    });
+    if (normalized.length === 0) return;
+
+    const existingCalls = await db
+      .select({
+        operationId: operations.operationId,
+        status: operations.status,
+        decision: operations.decision,
+      })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.sessionId),
+          params.callerId
+            ? eq(operations.callerId, params.callerId)
+            : isNull(operations.callerId),
+          inArray(
+            operations.operationId,
+            normalized.map((entry) => `call:${entry.toolCallId}`),
+          ),
+        ),
+      );
+    const verifiedAllowed = new Set<string>();
+    const nonAllowed = new Set<string>();
+    for (const row of existingCalls) {
+      const toolCallId = row.operationId.slice("call:".length);
+      const decision = openPlainJson(row.decision);
+      if (
+        row.status === "complete" &&
+        isRecord(decision) &&
+        decision.decision === "allow_call"
+      ) {
+        verifiedAllowed.add(toolCallId);
+      } else {
+        nonAllowed.add(toolCallId);
+      }
+    }
+
+    for (const entry of normalized) {
+      if (nonAllowed.has(entry.toolCallId)) continue;
+      const sealedInput = sealPlainJson({
+        event: "inline_spawn_return",
+        tool_call_id: entry.toolCallId,
+        fields: entry.fields,
+      });
+      const alreadyVerified = verifiedAllowed.has(entry.toolCallId);
       await db.execute(sql`
         WITH target AS (
           SELECT released.organization_id, released.session_id, released.caller_id, released.root
@@ -237,7 +312,7 @@ class OpenAppaSpawnCorrelationModel {
             AND released.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
             AND released.operation_id = ${`call:${entry.toolCallId}`}
             AND released.status = 'complete'
-            AND released.decision->>'decision' = 'allow_call'
+            AND (${alreadyVerified} OR released.decision->>'decision' = 'allow_call')
           UNION ALL
           SELECT source.organization_id, source.session_id, source.caller_id, source.root
           FROM ${sessions} AS source
@@ -256,7 +331,7 @@ class OpenAppaSpawnCorrelationModel {
         INSERT INTO ${operations} (organization_id, session_id, caller_id, root, operation_id, status, input, decision)
         SELECT organization_id, session_id, caller_id, root,
           ${`${INLINE_SPAWN_RETURN_PREFIX}${entry.toolCallId}`}, 'complete',
-          ${JSON.stringify({ event: "inline_spawn_return", tool_call_id: entry.toolCallId, fields })}::jsonb,
+          ${JSON.stringify(sealedInput)}::jsonb,
           '{"decision":"ack"}'::jsonb
         FROM target
         ON CONFLICT DO NOTHING
@@ -280,10 +355,8 @@ class OpenAppaSpawnCorrelationModel {
     const rows = await db
       .select({
         operationId: operations.operationId,
-        fields: sql<unknown>`${operations.input}->'fields'`,
-        declares: sql<unknown>`COALESCE(${operations.input}->'semantic'->'declares', ${operations.input}->'declares')`,
-        decision: sql<string | null>`${operations.decision}->>'decision'`,
-        spawn: sql<string>`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn', 'false')`,
+        input: operations.input,
+        decision: operations.decision,
       })
       .from(operations)
       .where(
@@ -306,10 +379,12 @@ class OpenAppaSpawnCorrelationModel {
     const verbatim = new Map<string, InlineSpawnReturnFields>();
     const fallback = new Map<string, InlineSpawnReturnFields>();
     for (const row of rows) {
+      const input = openPlainJson(row.input);
       if (row.operationId.startsWith(INLINE_SPAWN_RETURN_PREFIX)) {
-        const raw =
-          typeof row.fields === "string" ? parseJson(row.fields) : row.fields;
-        const parsed = InlineSpawnReturnFieldsSchema.safeParse(raw);
+        const rawFields = isRecord(input) ? input.fields : undefined;
+        const normalized =
+          typeof rawFields === "string" ? parseJson(rawFields) : rawFields;
+        const parsed = InlineSpawnReturnFieldsSchema.safeParse(normalized);
         const fields = parsed.success
           ? definedInlineFields(parsed.data)
           : undefined;
@@ -321,12 +396,24 @@ class OpenAppaSpawnCorrelationModel {
         }
         continue;
       }
+      const decision = openPlainJson(row.decision);
       if (
         row.operationId.startsWith("call:") &&
-        row.decision === "allow_call" &&
-        row.spawn === "true"
+        isRecord(decision) &&
+        decision.decision === "allow_call" &&
+        isSpawnInput(input)
       ) {
-        const fields = inlineFieldsFromDeclares(row.declares);
+        const semantic =
+          isRecord(input) && isRecord(input.semantic)
+            ? input.semantic
+            : undefined;
+        const rawDeclares =
+          semantic && "declares" in semantic
+            ? semantic.declares
+            : isRecord(input)
+              ? input.declares
+              : undefined;
+        const fields = inlineFieldsFromDeclares(rawDeclares);
         if (fields) {
           fallback.set(row.operationId.slice("call:".length), fields);
         }
@@ -441,7 +528,8 @@ class OpenAppaSpawnCorrelationModel {
     const rows = await db
       .select({
         operationId: operations.operationId,
-        arguments: allowedArguments,
+        input: operations.input,
+        decision: operations.decision,
         launchText: results.approvedOutput,
       })
       .from(operations)
@@ -468,20 +556,23 @@ class OpenAppaSpawnCorrelationModel {
           params.callerId
             ? eq(operations.callerId, params.callerId)
             : isNull(operations.callerId),
-          sql`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn') = 'true'`,
-          sql`${operations.decision}->>'decision' = 'allow_call'`,
           sql`${operations.operationId} LIKE 'call:%'`,
         ),
       );
     return rows.flatMap((row) => {
-      const alias = aliasFromArguments(row.arguments);
-      if (!alias.name && !alias.description && !row.launchText) return [];
+      const decision = openPlainJson(row.decision);
+      if (!isRecord(decision) || decision.decision !== "allow_call") return [];
+      const input = openPlainJson(row.input);
+      if (!isSpawnInput(input)) return [];
+      const alias = aliasFromArguments(extractAllowedArguments(input));
+      const launchText = openPlainText(row.launchText);
+      if (!alias.name && !alias.description && !launchText) return [];
       return [
         {
           spawnCallId: row.operationId.slice("call:".length),
           ...(alias.name ? { name: alias.name } : {}),
           ...(alias.description ? { description: alias.description } : {}),
-          ...(row.launchText ? { launchText: row.launchText } : {}),
+          ...(launchText ? { launchText } : {}),
         },
       ];
     });
@@ -585,6 +676,32 @@ function parseJson(value: string): Record<string, unknown> | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function rawString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function booleanFlag(value: unknown): boolean {
+  return value === true || value === "true";
+}
+
+function isSpawnInput(input: unknown): boolean {
+  if (!isRecord(input)) return false;
+  const semantic = isRecord(input.semantic) ? input.semantic : undefined;
+  const raw = semantic && "spawn" in semantic ? semantic.spawn : input.spawn;
+  return booleanFlag(raw);
+}
+
+function extractAllowedArguments(input: unknown): unknown {
+  if (!isRecord(input)) return undefined;
+  if (isRecord(input.semantic) && "arguments" in input.semantic) {
+    return input.semantic.arguments;
+  }
+  if (isRecord(input.context) && "arguments" in input.context) {
+    return input.context.arguments;
+  }
+  return input.arguments;
 }
 
 function stringField(value: unknown): string | undefined {

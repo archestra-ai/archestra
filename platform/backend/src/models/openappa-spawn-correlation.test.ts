@@ -1,5 +1,6 @@
 import db, { schema } from "@/database";
 import { openappaActor } from "@/openappa/actor";
+import { sealPlainJson } from "@/openappa/plaintext-envelope";
 import { expect, test } from "@/test";
 import { seedChildSpawn } from "@/test/openappa-child-spawn";
 import OpenAppaSessionModel from "./openappa-session";
@@ -430,4 +431,211 @@ test("records verbatim inline spawn return fields on allowed spawns and falls ba
     toolCallIds: ["spawn-verbatim", "spawn-fallback-floor"],
   });
   expect(wrongCaller.size).toBe(0);
+});
+
+test("persists and restores NUL-containing inline spawn return schemas and decodes plaintext-escaped operation rows", async ({
+  makeOrganization,
+}) => {
+  const { id: organizationId } = await makeOrganization();
+  const callerId = "user:test";
+  const sessionId = `${callerId}|parent-nul-inline`;
+  const root = openappaActor(sessionId);
+
+  const nulSchema = {
+    type: "object",
+    properties: {
+      verdict: {
+        type: "string",
+        description: "Bounded verdict\u0000note",
+        enum: ["a\u0000b", "clean"],
+      },
+    },
+    required: ["verdict"],
+    additionalProperties: false,
+  };
+  const fallbackNulSchema = {
+    type: "object",
+    properties: {
+      code: {
+        type: "string",
+        enum: ["fallback\u0000ok"],
+      },
+    },
+    required: ["code"],
+  };
+
+  await db.insert(schema.openappaOperationsTable).values([
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-nul-verbatim",
+      root,
+      status: "complete",
+      input: sealPlainJson({
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          arguments: {
+            name: "nul-auditor",
+            description: "Audit\u0000note",
+            prompt: "Inspect\u0000ticket",
+          },
+          declares: {
+            label: { trust: null, audience: null },
+            return_schema: {
+              type: "object",
+              properties: {
+                verdict: {
+                  type: "string",
+                  description: "Bounded verdict\u0000note",
+                  enum: ["a\u0000b", "clean"],
+                },
+              },
+              required: ["verdict"],
+            },
+          },
+        },
+      }),
+      decision: sealPlainJson({
+        decision: "allow_call",
+        defers_return: false,
+        modified_prompt: "Inspect\u0000ticket\n[appa] delegated trajectory",
+      }),
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-nul-fallback",
+      root,
+      status: "complete",
+      input: sealPlainJson({
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: {
+            label: { trust: "suspicious", audience: null },
+            return_schema: fallbackNulSchema,
+          },
+        },
+      }),
+      decision: sealPlainJson({
+        decision: "allow_call",
+        defers_return: false,
+        note: "escaped\u0000decision",
+      }),
+    },
+    {
+      organizationId,
+      callerId,
+      sessionId,
+      operationId: "call:spawn-nul-denied",
+      root,
+      status: "complete",
+      input: sealPlainJson({
+        semantic: {
+          event: "tool_call",
+          tool: "Agent",
+          spawn: true,
+          declares: { no_return: true },
+        },
+      }),
+      decision: sealPlainJson({
+        decision: "deny_call",
+        note: "blocked\u0000decision",
+      }),
+    },
+  ]);
+
+  const escapedLaunchOutput = `appa-storage-v1:${Buffer.concat([
+    Buffer.from("\0appa-storage-v1\0", "latin1"),
+    Buffer.from([0]),
+    Buffer.from("Async agent launched.\nagent_id: nul-1\u0000ok", "utf8"),
+  ]).toString("base64")}`;
+  await db.insert(schema.openappaProcessedResultsTable).values({
+    organizationId,
+    callerId,
+    sessionId,
+    toolCallId: "spawn-nul-verbatim",
+    root,
+    status: "complete",
+    approvedOutput: escapedLaunchOutput,
+    decision: { decision: "ack" },
+  });
+
+  await OpenAppaSpawnCorrelationModel.recordInlineSpawnReturns({
+    organizationId,
+    callerId,
+    sessionId,
+    entries: [
+      {
+        toolCallId: "spawn-nul-verbatim",
+        fields: { return_schema: nulSchema },
+      },
+      {
+        toolCallId: "spawn-nul-denied",
+        fields: { return_schema: nulSchema },
+      },
+    ],
+  });
+
+  const restored = await OpenAppaSpawnCorrelationModel.inlineSpawnReturns({
+    organizationId,
+    callerId,
+    sessionId,
+    toolCallIds: [
+      "spawn-nul-verbatim",
+      "spawn-nul-fallback",
+      "spawn-nul-denied",
+    ],
+  });
+  expect(Object.fromEntries(restored)).toEqual({
+    "spawn-nul-verbatim": { return_schema: nulSchema },
+    "spawn-nul-fallback": {
+      return_label: { trust: "suspicious" },
+      return_schema: fallbackNulSchema,
+    },
+  });
+
+  const released = await OpenAppaSpawnCorrelationModel.releasedCalls({
+    organizationId,
+    callerId,
+    sessionId,
+    toolCallIds: [
+      "spawn-nul-verbatim",
+      "spawn-nul-fallback",
+      "spawn-nul-denied",
+    ],
+  });
+  expect(Object.fromEntries(released)).toEqual({
+    "spawn-nul-verbatim": {
+      spawn: true,
+      tool: "Agent",
+      defersReturn: false,
+      noReturn: false,
+    },
+    "spawn-nul-fallback": {
+      spawn: true,
+      tool: "Agent",
+      defersReturn: false,
+      noReturn: false,
+    },
+  });
+
+  const aliases = await OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
+    organizationId,
+    callerId,
+    parentSessionId: sessionId,
+  });
+  expect(aliases).toEqual([
+    {
+      spawnCallId: "spawn-nul-verbatim",
+      name: "nul-auditor",
+      description: "Audit\u0000note",
+      launchText: "Async agent launched.\nagent_id: nul-1\u0000ok",
+    },
+  ]);
 });

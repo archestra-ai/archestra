@@ -4,7 +4,7 @@
 # Go toolchain is sourced from Docker's hardened golang image because Alpine's
 # community repo lags upstream Go patch releases. Stays binary-compatible since
 # both images share the Alpine 3.23 base.
-FROM dhi.io/golang:1.26.11-alpine3.23@sha256:3857aa9a4ecbb18be7627643dae4a8dcfa55cd0a93707d9dbe77e023cbbf420d AS go-bin
+FROM dhi.io/golang:1.26.12-alpine3.23@sha256:0c0a5a7f5dc7015e1a8a9f8e4d64753c04cdc1dd3ab221222cef5f00b1ff5b82 AS go-bin
 
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 
@@ -14,7 +14,7 @@ FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
 # are reported vulnerable until 3.24 publishes the fixes 3.23 already has.
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:15ff4e6139bbe7b713557e19c4b5167a8987bdb6eb28a711e1b629723e2ade99 AS python-builder
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:e5de7abcd6046dfef62019607ca7d3f22dca056daad10c34a53d1ee481353e28 AS python-builder
 
 # Install Python build dependencies
 RUN apk add --no-cache \
@@ -120,7 +120,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Final stage - minimal runtime image with Python 3.12
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:15ff4e6139bbe7b713557e19c4b5167a8987bdb6eb28a711e1b629723e2ade99
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:e5de7abcd6046dfef62019607ca7d3f22dca056daad10c34a53d1ee481353e28
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.

@@ -280,7 +280,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.173.0 \
+RUN pnpm add --global @openai/codex@0.174.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -446,14 +446,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=41017e8193cb74c1092d20a5994b77dfb7bfdc5ba8186f57d68fcbd7d2851cf0 ;; \
-      arm64) grok_arch=arm64; checksum=75634363dc5dc4c1ebd24547d5bce4b6152abc221c7c6c891d2dae0389590c85 ;; \
+      amd64) grok_arch=x64; checksum=317b134981e17b197e961085169a85b6d85b43623b6cbbd5ec488050b98336d6 ;; \
+      arm64) grok_arch=arm64; checksum=498d52c82aa79cd03c3498fa825c1005949ad53211f2a63acac80a2758295925 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.102" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.102.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.103" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.103.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -481,8 +481,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.8.1)" kimi-code.tgz \
- && echo "bfae2d77b22f669e0a77b2d3343b3f2af4d3ff84044642cda76a99a498580cec9be99c100d08257a8deabd329b020ee79166635b1fd934b86e85ed80f962d9ab  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.9.0)" kimi-code.tgz \
+ && echo "1384b48f349a80479a4ef3d7ac4ed506089970ac68d1791786bcb686b7d9559159df8057d33f4c157363185c24d233ec10da1b7cfcc2aca85dcb2befff895413  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -506,13 +506,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=b893f4056763a5b5afd15a88180e223e14ccae65ce4bb75c35cbfe7b569275f806e2bd220d75c424f1c7d9c907701414aada75c9041140da8714061ea643c092 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=d71120476fc78d853d0aa861f68d4bd1c2c5c25db9ced1cc2e2e68ad761f9c8db886971cd323f42f6a136ea974080c6339df557e21472c4730a94df949969d6a ;; \
+      amd64) copilot_arch=x64; copilot_checksum=961e064aac776f51edf3d458bcc39499df4b03162666bfeac98740a4b3ca3a4cb1a3aaa8aad0f18d9f20e171646480795e61ba509bb1faddd23dfc870723c0e8 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=9c68352ad6cd168e7fffc53a79fa15fc3b64c39ea5c090aee5c506662ad8ded0c03c7ffc506953b19afce36004ec74bd777e0d7e3d0c783b0e13a1a7a606c4c1 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.119)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.120)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

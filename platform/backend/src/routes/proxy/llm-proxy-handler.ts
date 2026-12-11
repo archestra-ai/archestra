@@ -46,7 +46,10 @@ import {
   getArchestraToolArgsSchema,
   getArchestraToolInputSchema,
 } from "@/archestra-mcp-server";
-import { repairEnvelopedToolArgs } from "@/archestra-mcp-server/run-tool";
+import {
+  preflightThirdPartyRunToolArgs,
+  repairEnvelopedToolArgs,
+} from "@/archestra-mcp-server/run-tool";
 import { repairStringifiedToolCallArgs } from "@/archestra-mcp-server/tool-args-repair";
 import { RequestLookups } from "@/auth/request-lookups";
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
@@ -1468,6 +1471,7 @@ export async function handleLLMProxy<
             declarations: gatewayToolDeclarations,
             clientBindings,
           },
+          preflightRunToolArgs: preflightThirdPartyRunToolArgs,
         });
         if (prepared.kind === "replay")
           // Sent as is: the client reads the provider's own error shape,

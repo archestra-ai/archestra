@@ -9,8 +9,15 @@ import {
   OPENAPPA_HELPERS_PREFIX,
 } from "@/routes/route-paths";
 import { ServerDrainingError } from "@/types/server-draining-error";
-import { drainBackgroundWork } from "@/utils/background-work";
-import { takeDrainScope, withDrainScope } from "@/utils/drain-scope";
+import {
+  drainBackgroundWork,
+  hasBackgroundWork,
+} from "@/utils/background-work";
+import {
+  hasLiveDrainScopes,
+  takeDrainScope,
+  withDrainScope,
+} from "@/utils/drain-scope";
 
 /** Tracks admitted handlers, responses and their background persistence. */
 export function registerLlmProxyDrain(
@@ -195,7 +202,7 @@ class RequestDrain {
       isGuardrailLoopbackRoute(path) &&
       this.deadline !== undefined &&
       performance.now() < this.deadline &&
-      this.active.size > 0
+      (this.active.size > 0 || hasBackgroundWork() || hasLiveDrainScopes())
     );
   }
 

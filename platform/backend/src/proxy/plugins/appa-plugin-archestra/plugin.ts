@@ -206,6 +206,7 @@ import {
   APPA_WITHDRAWN_CHILD_RETURN,
   type AppaChildTrajectory,
   type AppaClientAdapter,
+  type AppaPreflightRunToolArgs,
   type AppaRelayArrival,
   type AppaRelayMessage,
   type AppaTrustedContext,
@@ -225,6 +226,7 @@ type AppaPluginBinding = {
   /** Limits later hooks to reporting and prevents a second recovery attempt. */
   reportingRecovery?: boolean;
   session: OpenAppaSession;
+  profileId: string;
   identity: AppaTrustedContext["toolIdentity"];
   adapter: AppaClientAdapter | undefined;
   request: AppaTrustedContext["request"];
@@ -240,6 +242,8 @@ type AppaPluginBinding = {
   sideRequest: ClaudeSideRequest | undefined;
   /** True on internal loopback Chat requests. */
   chat: boolean;
+  /** Server-verified persisted conversations row ID when executing within UI Chat. */
+  conversationId?: string;
   compaction: boolean;
   requestHeaders: IncomingHttpHeaders;
   /** No person is there to answer this request's approvals. */
@@ -276,6 +280,8 @@ type AppaPluginBinding = {
    * enforcement was off: its results and its teammates' launches.
    */
   unenforcedCalls: UnenforcedCalls;
+  /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
+  preflightRunToolArgs?: AppaPreflightRunToolArgs;
 };
 
 /** A request of a governed session, seen while enforcement is off. */
@@ -351,6 +357,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     });
     const binding: AppaPluginBinding = {
       session: trajectory.session,
+      profileId: trustedContext.profileId,
       identity: trustedContext.toolIdentity,
       adapter: trajectory.adapter,
       request: trustedContext.request,
@@ -373,6 +380,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             })
           : undefined,
       chat,
+      conversationId:
+        trustedContext.conversationId ??
+        (chat &&
+        !trajectory.session.parent_id &&
+        UUID_IDENTIFIER_PATTERN.test(trajectory.session.session_id)
+          ? trajectory.session.session_id
+          : undefined),
       compaction: trustedContext.compaction === true,
       threadContinue: trustedContext.thread === "continue",
       requestHeaders: context.headers,
@@ -393,6 +407,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ? clientSessionId(trustedContext.session.session_id)
         : undefined,
       unenforcedCalls: { reasons: new Map(), children: new Set() },
+      preflightRunToolArgs: trustedContext.preflightRunToolArgs,
     };
     if (trajectory.child) {
       if (teammateId && trajectory.child.lineage) {
@@ -637,6 +652,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       Boolean(governed.parent_id) &&
       binding.runtimeSessionId !== governed.session_id;
     const preservedLaunchResults: Record<string, string> = {};
+    const parentSpawnCallId =
+      governed.parent_id && binding.adapter?.id === "codex"
+        ? await resolveSpawnCallId(binding)
+        : undefined;
     const nonHandbackResults = results
       .filter(
         (result) =>
@@ -644,7 +663,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           !binding.adapter?.isRelayTool?.(result.name, result.namespace) &&
           !isPeerInboxResult(binding, result.name, result.namespace) &&
           !childReturns.ignored.has(result.id) &&
-          !unansweredNotices.has(result.id),
+          !unansweredNotices.has(result.id) &&
+          !isInheritedInFlightParentSpawnResult(
+            binding,
+            governed,
+            parentSpawnCallId,
+            result,
+          ),
       )
       // An answer to an issued question is recognized as the very result the
       // client sent, so a result nothing rewrote goes on as that object.
@@ -1600,6 +1625,21 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         notLoaded.set(call.id, notLoadedFeedback({ binding, call }));
       }
     }
+    const invalidRunToolCalls = await preflightInvalidRunToolCalls({
+      binding,
+      session,
+      calls: calls.filter(
+        (call) =>
+          !notLoaded.has(call.id) &&
+          !handbackIds.has(call.id) &&
+          !blockedTranscriptCalls.has(call.id) &&
+          !reusedNames.has(call.id),
+      ),
+      resolution: this.resolution(binding),
+    });
+    for (const [id, feedback] of invalidRunToolCalls) {
+      notLoaded.set(id, feedback);
+    }
     const relayCandidates = calls.filter(
       (call) =>
         !notLoaded.has(call.id) &&
@@ -1910,7 +1950,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       // The registry pins `blocked` to the wire batch: the entry names the
       // call as given. The identity the runtime ruled on — the dispatch's
       // target — is what the notice and the refusal describe.
-      const identity = this.policyIdentity(binding, call);
+      const identity = invalidRunToolCalls.has(call.id)
+        ? {
+            name: call.name,
+            arguments: call.arguments,
+            custom: binding.request.customTools.has(call.name),
+            ...(call.namespace ? { namespace: call.namespace } : {}),
+          }
+        : this.policyIdentity(binding, call);
       let clarification = "";
       if (identity.dispatch) {
         const namespace = call.namespace
@@ -2677,6 +2724,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                   description,
                 })),
               },
+          {
+            headers: binding.requestHeaders,
+            requestBody: binding.requestBody,
+          },
         ),
       ),
     };
@@ -3214,6 +3265,98 @@ function signedCall(params: {
         }
       : signed,
   };
+}
+
+const UUID_IDENTIFIER_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function preflightInvalidRunToolCalls(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  calls: readonly ToolCall[];
+  resolution: ToolNameResolution;
+}): Promise<Map<string, string>> {
+  const invalid = new Map<string, string>();
+  const preflight = params.binding.preflightRunToolArgs;
+  if (
+    !preflight ||
+    !UUID_IDENTIFIER_PATTERN.test(params.session.organization_id)
+  ) {
+    return invalid;
+  }
+  const userId = params.session.caller_id?.startsWith("user:")
+    ? params.session.caller_id.slice("user:".length)
+    : undefined;
+  for (const call of params.calls) {
+    if (
+      params.binding.request.defersTools &&
+      !isDeclaredCall(params.binding, call)
+    ) {
+      continue;
+    }
+    const [target] = normalizeToolCallsForPolicy([call], params.resolution);
+    if (!target?.isRunToolDispatchTarget) continue;
+    const wrapperArgs = argumentRecordOf(call.arguments);
+    if (
+      !wrapperArgs ||
+      typeof wrapperArgs.tool_name !== "string" ||
+      wrapperArgs.tool_name.length === 0
+    ) {
+      continue;
+    }
+    const parsedToolArgs =
+      wrapperArgs.tool_args === undefined
+        ? {}
+        : readRunToolArgs(wrapperArgs.tool_args);
+    if (!parsedToolArgs) continue;
+    const agentId =
+      params.binding.identity.attestationOf(call.name, call.namespace)
+        ?.gatewayId ?? params.binding.profileId;
+    if (!UUID_IDENTIFIER_PATTERN.test(agentId)) continue;
+    try {
+      const refusal = await preflight({
+        requestedName: wrapperArgs.tool_name,
+        toolArgs: parsedToolArgs,
+        agentId,
+        organizationId: params.session.organization_id,
+        userId,
+        ...(params.binding.conversationId
+          ? { conversationId: params.binding.conversationId }
+          : {}),
+      });
+      if (refusal) invalid.set(call.id, refusal);
+    } catch (error) {
+      logger.warn(
+        { err: error, tool: wrapperArgs.tool_name, callId: call.id },
+        "OpenAPPA run_tool target schema preflight failed; continuing to policy evaluation",
+      );
+    }
+  }
+  return invalid;
+}
+
+function isInheritedInFlightParentSpawnResult(
+  binding: AppaPluginBinding,
+  session: OpenAppaSession,
+  parentSpawnId: string | undefined,
+  answer: LlmProxyToolResultsContext["toolResults"][number],
+): boolean {
+  if (!session.parent_id || binding.adapter?.id !== "codex") return false;
+  if (
+    !parentSpawnId ||
+    withoutTrajectoryStamp(answer.id) !== withoutTrajectoryStamp(parentSpawnId)
+  ) {
+    return false;
+  }
+  if (
+    answer.name !== "" &&
+    !binding.adapter.isSpawnTool(answer.name, answer.namespace)
+  ) {
+    return false;
+  }
+  return (
+    typeof answer.content === "string" && answer.content.trim() === "aborted"
+  );
 }
 
 async function resolveRuntimeCalls(params: {

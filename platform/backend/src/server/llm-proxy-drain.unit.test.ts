@@ -295,6 +295,51 @@ test.each([
   expect((await fetch(`${url}${path}`, { method: "POST" })).status).toBe(503);
 });
 
+test("admits the runtime's guardrail loopback consults while draining background scope work", async () => {
+  const app = createApp();
+  const drain = registerLlmProxyDrain(app, 1000);
+  const started = gate();
+  const finish = gate();
+  app.post(OPENAPPA_ARCHESTRA_ANNOTATOR_PATH, async () => ({
+    consulted: true,
+  }));
+  app.post(`${OPENAPPA_HELPERS_PREFIX}/:installId/:externalName`, async () => ({
+    consulted: true,
+  }));
+  const url = await app.listen({ host: "127.0.0.1", port: 0 });
+  const background = withDrainScope(async () => {
+    started.resolve();
+    await finish.promise;
+  });
+  trackBackgroundWork(background);
+  await started.promise;
+  drain.beginShutdown();
+  expect(
+    (
+      await fetch(`${url}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`, {
+        method: "POST",
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await fetch(`${url}${OPENAPPA_HELPERS_PREFIX}/install/helper`, {
+        method: "POST",
+      })
+    ).status,
+  ).toBe(200);
+  finish.resolve();
+  await background;
+  await setImmediate();
+  expect(
+    (
+      await fetch(`${url}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`, {
+        method: "POST",
+      })
+    ).status,
+  ).toBe(503);
+});
+
 test("refuses the runtime's consults past the drain deadline even while work runs", async () => {
   const app = createApp();
   const drain = registerLlmProxyDrain(app, 5);

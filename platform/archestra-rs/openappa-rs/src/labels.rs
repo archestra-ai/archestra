@@ -101,6 +101,8 @@ fn insert_if_current(
     seq: i64,
 ) -> Result<Option<(Observation, i64)>, crate::PostgresError> {
     let mut tx = client.transaction()?;
+    // History is best effort. A busy root must not stall the dispatch response.
+    tx.batch_execute("SET LOCAL lock_timeout = '2s'")?;
     if tx
         .query_opt(
             "SELECT root FROM openappa_roots WHERE root = $1 FOR UPDATE",

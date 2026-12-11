@@ -604,7 +604,9 @@ jobs:
       - name: Native runtime and PostgreSQL ledger tests
         env:
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
-        run: pnpm --filter @archestra/openappa-rs test
+        run: |
+          pnpm --filter @archestra/openappa-rs test
+          cargo test --manifest-path archestra-rs/Cargo.toml --locked -p openappa_rs labels::tests::an_older_dispatch_cannot_overwrite_the_newer_label -- --exact --ignored
 
   ai-labs-rust-checks:
     name: AI Labs Rust Checks

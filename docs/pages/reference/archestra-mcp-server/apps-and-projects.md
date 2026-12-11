@@ -706,7 +706,7 @@ Additional access requirement: Requires an acting user. Omitting `project_id` cr
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `name` | `string` | Yes | Name of the scheduled task. |
+| `name` | `string` | No | Name of the scheduled task. |
 | `project_id` | `string` | No | Existing project to schedule in. Omit to create a private project using name and message_template as its instructions. |
 | `agent_id` | `string` | No | Agent to run. For a new project, defaults to the current agent; for an existing project, its agent then the organization default. |
 | `cron_expression` | `string` | Yes | Cron expression, for example 0 9 * * 1-5. |

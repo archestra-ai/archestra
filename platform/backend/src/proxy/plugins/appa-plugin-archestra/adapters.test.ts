@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { z } from "zod";
 import config from "@/config";
 import { childSessionId } from "@/openappa/actor";
 import {
@@ -245,6 +246,26 @@ describe("APPA child trajectory adapters", () => {
     expect(claudeCode.isSpawnTool("Task")).toBe(true);
     expect(claudeCode.isSpawnTool("host/claude-code/Agent")).toBe(true);
     expect(claudeCode.isSpawnTool("Bash")).toBe(false);
+    expect(claudeCode.gatewayToolsSearch("archestra")).toEqual({
+      name: "ToolSearch",
+      arguments: JSON.stringify({ query: "+archestra remedy" }),
+    });
+    expect(claudeCode.isSpawnTool("Workflow")).toBe(true);
+    expect(claudeCode.isFanOutSpawnTool("Workflow")).toBe(true);
+    expect(claudeCode.isSpawnTool("mcp__gw__Workflow")).toBe(false);
+    expect(claudeCode.isFanOutSpawnTool("mcp__gw__Workflow")).toBe(false);
+    expect(claudeCode.isFanOutSpawnTool("Agent")).toBe(false);
+    expect(claudeCode.isChildHandbackTool("StructuredOutput")).toBe(true);
+    expect(claudeCode.childHandbackValue({ rows: 3 }, "StructuredOutput")).toBe(
+      '{"rows":3}',
+    );
+    expect(
+      claudeCode.rewriteChildHandback(
+        { rows: 3 },
+        '{"rows":4}',
+        "StructuredOutput",
+      ),
+    ).toEqual({ rows: 4 });
   });
 
   test("refuses a Codex spawn field the declared schema does not accept", () => {
@@ -570,6 +591,31 @@ duration_ms: 1000</usage>`;
       expect(claudeCode.normalizeChildLaunchResult(other)).toBeUndefined();
       expect(claudeCode.isChildCompletionResult(other)).toBe(false);
     }
+  });
+
+  test("normalizes a foreground SubagentHandback delivery pointer without treating it as an inline report", () => {
+    const status =
+      'This agent\'s report was delivered to you as a message from "a4ece982dc3494c3c" (its SubagentHandback call). Read it there; it is not repeated here.';
+    const content = `  ${status}\n  \nagentId: a4ece982dc3494c3c (use SendMessage with to: 'a4ece982dc3494c3c', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 15885\ntool_uses: 0\nduration_ms: 1661</usage>`;
+    const result = {
+      id: "fg-handback-pointer",
+      name: "Agent",
+      content: [{ type: "text", text: content }],
+      isError: false,
+    };
+    const canonical = `${status}\nagentId: a4ece982dc3494c3c`;
+    expect(claudeCode.normalizeChildLaunchResult(result)).toBe(canonical);
+    expect(claudeCode.isChildCompletionResult(result)).toBe(false);
+
+    const mismatched = {
+      ...result,
+      content: content.replace(
+        "agentId: a4ece982dc3494c3c",
+        "agentId: another-agent",
+      ),
+    };
+    expect(claudeCode.normalizeChildLaunchResult(mismatched)).toBeUndefined();
+    expect(claudeCode.isChildCompletionResult(mismatched)).toBe(true);
   });
 
   test("distinguishes completed child returns from launch acknowledgments", () => {
@@ -986,6 +1032,7 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
     expect(claudeCode.childTranscriptPaths).toEqual([
       { prefix: "tasks/", suffix: ".output", ownOutputId: /^b[0-9a-z]{8}$/u },
       { prefix: "subagents/agent-", suffix: ".jsonl" },
+      { prefix: "subagents/workflows/", suffix: ".jsonl" },
     ]);
     expect(
       claudeCode.namesChildren({
@@ -998,10 +1045,10 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         rootId: "s1",
         arguments: {
           command:
-            "cat tasks/a1.output; grep x subagents/agent-a2.jsonl tasks/a1.output",
+            "cat tasks/a1.output; grep x subagents/agent-a2.jsonl subagents/workflows/wf_1/agent-a3.jsonl subagents/workflows/wf_1/journal.jsonl tasks/a1.output",
         },
       }),
-    ).toEqual(["s1:a1", "s1:a2"]);
+    ).toEqual(["s1:a1", "s1:a2", "s1:a3"]);
     expect(
       claudeCode.namesChildren({
         rootId: "s1",
@@ -1057,6 +1104,43 @@ Do NOT Read or tail this file via the shell tool — it is the full subagent JSO
         pathPatterns,
       }),
     ).toBe(false);
+
+    // Claude Code's own background Bash task outputs (b<8 alnum>.output) stay
+    // readable under Windows backslashes or duplicate slashes, while any `..`
+    // traversal or subagent `a*.output` remains blocked.
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path: "/tmp/claude-1000//proj/tasks/b12345678.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(false);
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path: "C:\\tmp\\claude-1000\\proj\\tasks\\b12345678.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(false);
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path:
+            "/tmp/claude-1000/proj/tasks/a1234567890abcdef.output/../b12345678.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(true);
+    expect(
+      referencesChildTranscriptPath({
+        arguments: {
+          file_path: "/tmp/claude-1000/proj/tasks/a1234567890abcdef.output",
+        },
+        pathPatterns: claudeCode.childTranscriptPaths,
+      }),
+    ).toBe(true);
   });
 
   test("Codex and OpenCode name children from spawn/resume identity fields", () => {
@@ -3252,5 +3336,1247 @@ describe("runtime nest with spawn-minted children", () => {
     if (!trusted) throw new Error("expected trusted context");
     trusted.runtimeSessionId = `${callerId}|other-workspace`;
     expect(() => kimi.bindChildTrajectory(context)).toThrow(ApiError);
+  });
+
+  test("binds nested Kimi AgentSwarm fan-out members to distinct descendants under an intermediate runtime child", () => {
+    config.openappa.offerSigningSecret = SECRET;
+    const intermediateParentId = childSessionId(workspace, "a1");
+    const swarmCallId = "tool_swarm_nested";
+    const swarmMarker = mintDelegationMarker({
+      organizationId: "org",
+      callerId,
+      parentId: intermediateParentId,
+      spawnerNativeId: "session_parent",
+      spawnCallId: swarmCallId,
+      runtimeSessionId,
+      fanOut: true,
+    });
+    if (!swarmMarker) throw new Error("expected runtime fan-out marker");
+
+    const swarmMember = (
+      renderedPrompt: string,
+      markerLine = swarmMarker,
+      activeRuntimeSessionId = runtimeSessionId,
+    ): AppaMatchContext => {
+      const context = runtimeRoot({
+        headers: {
+          "user-agent": "kimi-code-cli/2.3.3",
+          "x-appa-session-id": workspace,
+        },
+        interactionType: "kimi-code:chatCompletions",
+        body: {
+          prompt_cache_key: "session_parent",
+          messages: [
+            { role: "user", content: `${renderedPrompt}\n\n${markerLine}` },
+          ],
+        },
+      });
+      const trusted = context.trustedContext;
+      if (!trusted) throw new Error("expected trusted context");
+      trusted.runtimeSessionId = activeRuntimeSessionId;
+      return context;
+    };
+
+    const memberAlpha = kimi.bindChildTrajectory(
+      swarmMember("Audit alpha service"),
+    );
+    const memberBeta = kimi.bindChildTrajectory(
+      swarmMember("Audit beta service"),
+    );
+    expect(memberAlpha).toMatchObject({
+      parentId: intermediateParentId,
+      sessionId: expect.stringMatching(
+        new RegExp(`^${intermediateParentId}:${swarmCallId}-[0-9a-f]{12}$`),
+      ),
+      lineage: {
+        source: "marker",
+        nativeParentId: "session_parent",
+        spawnCallId: swarmCallId,
+        fanOut: true,
+      },
+    });
+    expect(memberBeta).toMatchObject({
+      parentId: intermediateParentId,
+      sessionId: expect.stringMatching(
+        new RegExp(`^${intermediateParentId}:${swarmCallId}-[0-9a-f]{12}$`),
+      ),
+      lineage: {
+        source: "marker",
+        nativeParentId: "session_parent",
+        spawnCallId: swarmCallId,
+        fanOut: true,
+      },
+    });
+    expect(memberAlpha?.sessionId).not.toBe(memberBeta?.sessionId);
+
+    // Rejects a fan-out marker signed for another workspace or missing runtimeSessionId.
+    expect(() =>
+      kimi.bindChildTrajectory(
+        swarmMember(
+          "Audit alpha service",
+          swarmMarker,
+          `${callerId}|other-workspace`,
+        ),
+      ),
+    ).toThrow(ApiError);
+
+    const unanchoredSwarmMarker = mintDelegationMarker({
+      organizationId: "org",
+      callerId,
+      parentId: intermediateParentId,
+      spawnerNativeId: "session_parent",
+      spawnCallId: swarmCallId,
+      fanOut: true,
+    });
+    if (!unanchoredSwarmMarker) throw new Error("expected unanchored marker");
+    expect(() =>
+      kimi.bindChildTrajectory(
+        swarmMember("Audit alpha service", unanchoredSwarmMarker),
+      ),
+    ).toThrow(
+      "OpenAPPA signed child lineage does not match the authenticated session root",
+    );
+  });
+
+  test("bounds Claude Code StructuredOutput deferred placeholder synthesis on huge minItems and minProperties schemas", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    for (const badInputSchema of [
+      {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1_000_000_000,
+          },
+        },
+        required: ["items"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        minProperties: 1_000_000_000,
+        additionalProperties: { type: "string" },
+      },
+      {
+        type: "object",
+        minProperties: Number.POSITIVE_INFINITY,
+        additionalProperties: { type: "string" },
+      },
+    ]) {
+      const started = performance.now();
+      const value = claude.deferredChildHandbackValue?.({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: badInputSchema,
+            },
+          ],
+        },
+      });
+      expect(value).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(50);
+    }
+  });
+
+  test("bounds Claude Code StructuredOutput deferred placeholder validation across repeated acyclic $ref and combinator DAGs", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const defs: Record<string, unknown> = {
+      level7: { type: "object" },
+    };
+    for (let level = 0; level < 7; level++) {
+      defs[`level${level}`] = {
+        oneOf: Array.from({ length: 16 }, () => ({
+          $ref: `#/$defs/level${level + 1}`,
+        })),
+      };
+    }
+
+    for (const dagInputSchema of [
+      {
+        type: "object",
+        default: {},
+        anyOf: [{ $ref: "#/$defs/level0" }, { const: { ok: true } }],
+        $defs: defs,
+      },
+      {
+        type: "object",
+        anyOf: [{ $ref: "#/$defs/level0" }, { const: { ok: true } }],
+        $defs: defs,
+      },
+      {
+        type: "object",
+        default: { ok: true },
+        not: { $ref: "#/$defs/level0" },
+        $defs: defs,
+      },
+    ]) {
+      const started = performance.now();
+      const value = claude.deferredChildHandbackValue?.({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: dagInputSchema,
+            },
+          ],
+        },
+      });
+      expect(value).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(50);
+    }
+
+    const validSchema = {
+      type: "object",
+      anyOf: [
+        { $ref: "#/$defs/summary" },
+        {
+          type: "object",
+          required: ["fallback"],
+          properties: { fallback: { type: "boolean" } },
+          additionalProperties: false,
+        },
+      ],
+      $defs: {
+        summary: {
+          type: "object",
+          required: ["status", "count"],
+          properties: {
+            status: { type: "string", enum: ["pending", "done"] },
+            count: { type: "integer", minimum: 1 },
+          },
+          additionalProperties: false,
+        },
+      },
+    };
+    const validRaw = claude.deferredChildHandbackValue?.({
+      toolName: "StructuredOutput",
+      requestBody: {
+        tools: [{ name: "StructuredOutput", input_schema: validSchema }],
+      },
+    });
+    expect(validRaw ? JSON.parse(validRaw) : undefined).toEqual({
+      status: "pending",
+      count: 1,
+    });
+  });
+
+  test("enforces uniqueItems and contains array constraints across anyOf/oneOf combinators, $ref siblings, enum, and default", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue?.({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [{ name: "StructuredOutput", input_schema: inputSchema }],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Outer uniqueItems on nullable anyOf array synthesizes distinct integers instead of [0, 0].
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["ids"],
+        properties: {
+          ids: {
+            uniqueItems: true,
+            anyOf: [
+              {
+                type: "array",
+                minItems: 2,
+                items: { type: "integer", minimum: 0, maximum: 10 },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ ids: [0, 1] });
+
+    // 2. Outer uniqueItems on unsatisfiable boolean array branch falls back to valid null branch.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["flags"],
+        properties: {
+          flags: {
+            uniqueItems: true,
+            oneOf: [
+              {
+                type: "array",
+                minItems: 3,
+                items: { type: "boolean" },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ flags: null });
+
+    // 3. Outer uniqueItems without fallback fails closed rather than emitting duplicate items.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["flags"],
+        properties: {
+          flags: {
+            uniqueItems: true,
+            anyOf: [
+              {
+                type: "array",
+                minItems: 3,
+                items: { type: "boolean" },
+              },
+            ],
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Outer contains across anyOf rejects non-matching array branch and selects matching branch or fallback.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["scores"],
+        properties: {
+          scores: {
+            contains: { type: "integer", minimum: 5 },
+            anyOf: [
+              {
+                type: "array",
+                minItems: 1,
+                items: { type: "integer", maximum: 3 },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ scores: null });
+
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["scores"],
+        properties: {
+          scores: {
+            contains: { type: "integer", minimum: 5, maximum: 10 },
+            anyOf: [
+              {
+                type: "array",
+                minItems: 1,
+                items: { type: "integer", minimum: 0, maximum: 10 },
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ scores: [5] });
+
+    // 5. Enum, default, and $ref sibling constraints reject non-unique / non-containing candidates.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["fromEnum", "fromDefault", "fromRef"],
+        properties: {
+          fromEnum: {
+            uniqueItems: true,
+            enum: [
+              [0, 0],
+              [1, 2],
+            ],
+          },
+          fromDefault: {
+            type: "array",
+            uniqueItems: true,
+            default: [7, 7],
+            items: { type: "integer" },
+          },
+          fromRef: {
+            $ref: "#/$defs/idPair",
+            uniqueItems: true,
+          },
+        },
+        $defs: {
+          idPair: {
+            type: "array",
+            minItems: 2,
+            items: { type: "integer", minimum: 10, maximum: 20 },
+          },
+        },
+      }),
+    ).toEqual({
+      fromEnum: [1, 2],
+      fromDefault: [],
+      fromRef: [10, 11],
+    });
+
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["badEnum"],
+        properties: {
+          badEnum: {
+            contains: { type: "integer", minimum: 10 },
+            enum: [[1, 2]],
+          },
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  test("counts Unicode code points for minLength and maxLength across enum, const, default, composed schemas, and distinct array synthesis", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: 1-code-point non-BMP emoji ("😀", UTF-16 length 2) is rejected under minLength: 2, selecting "ok".
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: {
+          text: { type: "string", minLength: 2, enum: ["😀", "ok"] },
+        },
+      }),
+    ).toEqual({ text: "ok" });
+
+    // 2. Only non-BMP 1-code-point emoji available under minLength: 2 fails closed.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: {
+          text: { type: "string", minLength: 2, enum: ["😀"] },
+        },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: {
+          text: { type: "string", minLength: 2, const: "😀" },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 3. 1-code-point non-BMP emoji is accepted under maxLength: 1 for enum, const, and default.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["fromEnum", "fromConst", "fromDefault"],
+        properties: {
+          fromEnum: { type: "string", maxLength: 1, enum: ["😀"] },
+          fromConst: { type: "string", maxLength: 1, const: "🚀" },
+          fromDefault: { type: "string", maxLength: 1, default: "🎉" },
+        },
+      }),
+    ).toEqual({
+      fromEnum: "😀",
+      fromConst: "🚀",
+      fromDefault: "🎉",
+    });
+
+    // 4. Default emoji rejected under minLength: 2 falls back to a valid >=2 code-point synthesized string,
+    // and outer minLength: 2 on anyOf skips the 1-code-point emoji branch.
+    const fallback = synthesize({
+      type: "object",
+      additionalProperties: false,
+      required: ["fromDefault", "fromAnyOf"],
+      properties: {
+        fromDefault: {
+          type: "string",
+          minLength: 2,
+          maxLength: 3,
+          default: "😀",
+        },
+        fromAnyOf: {
+          minLength: 2,
+          anyOf: [{ const: "😀" }, { const: "😀😀" }],
+        },
+      },
+    }) as { fromDefault: string; fromAnyOf: string } | undefined;
+    expect(fallback).toBeDefined();
+    expect([...(fallback?.fromDefault ?? "")].length).toBeGreaterThanOrEqual(2);
+    expect([...(fallback?.fromDefault ?? "")].length).toBeLessThanOrEqual(3);
+    expect(fallback?.fromAnyOf).toBe("😀😀");
+
+    // 5. Distinct array synthesis over a non-BMP default slices by code points without splitting surrogate pairs.
+    const distinctEmoji = synthesize({
+      type: "object",
+      additionalProperties: false,
+      required: ["tags"],
+      properties: {
+        tags: {
+          type: "array",
+          uniqueItems: true,
+          minItems: 2,
+          items: {
+            type: "string",
+            minLength: 2,
+            maxLength: 3,
+            default: "😀🚀",
+          },
+        },
+      },
+    }) as { tags: string[] } | undefined;
+    expect(distinctEmoji?.tags).toHaveLength(2);
+    expect(new Set(distinctEmoji?.tags).size).toBe(2);
+    for (const tag of distinctEmoji?.tags ?? []) {
+      expect(Buffer.from(tag, "utf8").toString("utf8")).toBe(tag);
+      expect([...tag].length).toBeGreaterThanOrEqual(2);
+      expect([...tag].length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  test("fails closed on draft-07 dependencies and unimplemented JSON Schema keywords while supporting draft-04 boolean exclusive bounds", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: draft-07 property dependencies (`dependencies: { flag: ["detail"] }`) fails closed instead of releasing `{"flag": false}`.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["flag"],
+        properties: {
+          flag: { type: "boolean" },
+          detail: { type: "boolean" },
+        },
+        dependencies: {
+          flag: ["detail"],
+        },
+      }),
+    ).toBeUndefined();
+
+    // 2. Draft-07 schema dependencies (`dependencies: { flag: { required: ["detail"] } }`) and other unsupported keywords fail closed.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["flag"],
+        properties: {
+          flag: { type: "boolean" },
+          detail: { type: "boolean" },
+        },
+        dependencies: {
+          flag: { required: ["detail"] },
+        },
+      }),
+    ).toBeUndefined();
+
+    for (const [key, val] of [
+      ["contentMediaType", "application/json"],
+      ["$dynamicRef", "#node"],
+      ["then", { const: "x" }],
+      ["else", { const: "y" }],
+    ] as const) {
+      expect(
+        synthesize({
+          type: "object",
+          additionalProperties: false,
+          required: ["payload"],
+          properties: {
+            payload: Object.fromEntries([
+              ["type", "string"],
+              [key, val],
+            ]),
+          },
+        }),
+      ).toBeUndefined();
+    }
+
+    // 3. Draft-04 boolean exclusiveMinimum / exclusiveMaximum synthesize strictly inside bounds.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-04/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["low", "high"],
+        properties: {
+          low: { type: "integer", minimum: 0, exclusiveMinimum: true },
+          high: {
+            type: "integer",
+            maximum: 0,
+            exclusiveMaximum: true,
+          },
+        },
+      }),
+    ).toEqual({ low: 1, high: -1 });
+  });
+
+  test("propagates indeterminate unsupported subschemas through oneOf, not, and maxContains without counting them as nonmatches", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: oneOf with const:"x" and pattern:"^x" fails closed instead of releasing {"code":"x"} (which matches both branches).
+    expect(
+      synthesize({
+        type: "object",
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["code"],
+            properties: {
+              code: { type: "string", const: "x" },
+            },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["code"],
+            properties: {
+              code: { type: "string", pattern: "^x" },
+            },
+          },
+        ],
+      }),
+    ).toBeUndefined();
+
+    // 2. oneOf with a supported branch and a draft-07 dependencies branch that could also accept the candidate fails closed.
+    expect(
+      synthesize({
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["ok"],
+            properties: {
+              ok: { type: "boolean", const: true },
+            },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              ok: { type: "boolean" },
+              flag: { type: "boolean" },
+              detail: { type: "boolean" },
+            },
+            dependencies: {
+              flag: ["detail"],
+            },
+          },
+        ],
+      }),
+    ).toBeUndefined();
+
+    // 3. Negating (`not`) an unsupported pattern subschema inside `allOf` fails closed instead of treating indeterminate as nonmatch.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["code"],
+        properties: {
+          code: {
+            allOf: [{ type: "string", const: "x" }, { not: { pattern: "^x" } }],
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Upper-bounded `contains` (`maxContains: 1`) with an indeterminate `pattern` element fails closed.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            default: ["x", "xy"],
+            contains: { type: "string", pattern: "^x" },
+            minContains: 1,
+            maxContains: 1,
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 5. Definite type mismatch on an unsupported branch (`null` vs `type: "string"`) still allows nullable `oneOf` to synthesize `null`.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["ticket"],
+        properties: {
+          ticket: {
+            oneOf: [
+              { type: "string", pattern: "^TICKET-[0-9]+$" },
+              { type: "null" },
+            ],
+          },
+        },
+      }),
+    ).toEqual({ ticket: null });
+  });
+
+  test("rejects non-multiples in StructuredOutput numeric placeholders and validates emitted multiples independently", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [
+            {
+              name: "StructuredOutput",
+              input_schema: inputSchema,
+            },
+          ],
+        },
+      });
+      return raw === undefined ? undefined : JSON.parse(raw);
+    };
+
+    // 1. Exact reproduction: `default: 1` with `multipleOf: 1000000000000` (quotient 1e-12)
+    // is rejected as a non-multiple and replaced with `1000000000000`.
+    const largeDivisorSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["amount"],
+      properties: {
+        amount: {
+          type: "number",
+          multipleOf: 1_000_000_000_000,
+          minimum: 1,
+          maximum: 2_000_000_000_000,
+          default: 1,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const independentLargeValidator = z.fromJSONSchema(largeDivisorSchema);
+    expect(independentLargeValidator.safeParse({ amount: 1 }).success).toBe(
+      false,
+    );
+    const largePlaceholder = synthesize(largeDivisorSchema);
+    expect(largePlaceholder).toEqual({ amount: 1_000_000_000_000 });
+    expect(independentLargeValidator.parse(largePlaceholder)).toEqual({
+      amount: 1_000_000_000_000,
+    });
+
+    // 2. Off-by-one default (`1e12 + 1`, quotient `1 + 1e-12`) is also rejected.
+    const offByOneSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["amount"],
+      properties: {
+        amount: {
+          type: "number",
+          multipleOf: 1_000_000_000_000,
+          minimum: 1_000_000_000_000,
+          maximum: 2_000_000_000_000,
+          default: 1_000_000_000_001,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const independentOffByOneValidator = z.fromJSONSchema(offByOneSchema);
+    expect(
+      independentOffByOneValidator.safeParse({ amount: 1_000_000_000_001 })
+        .success,
+    ).toBe(false);
+    const offByOnePlaceholder = synthesize(offByOneSchema);
+    expect(offByOnePlaceholder).toEqual({ amount: 1_000_000_000_000 });
+    expect(independentOffByOneValidator.parse(offByOnePlaceholder)).toEqual({
+      amount: 1_000_000_000_000,
+    });
+
+    // 3. Sub-epsilon non-zero quotient (`1 / 1e18`) is never accepted as a multiple,
+    // and negated sub-epsilon `not: { multipleOf: 1e18 }` fails closed as indeterminate.
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["amount"],
+        properties: {
+          amount: {
+            type: "number",
+            multipleOf: 1e18,
+            minimum: 1,
+            maximum: 100,
+            default: 1,
+          },
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      synthesize({
+        type: "object",
+        additionalProperties: false,
+        required: ["amount"],
+        properties: {
+          amount: {
+            allOf: [
+              { type: "number", const: 1 },
+              { not: { multipleOf: 1e18 } },
+            ],
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Exact decimal step (`multipleOf: 0.1` in `[0.25, 0.35]`) emits `0.3` (not `0.30000000000000004`),
+    // and fractional `multipleOf` on `type: "integer"` emits the least integer multiple (`2 = 5 * 0.4`).
+    const decimalAndIntegerSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["ratio", "count"],
+      properties: {
+        ratio: {
+          type: "number",
+          multipleOf: 0.1,
+          minimum: 0.25,
+          maximum: 0.35,
+          default: 0.26,
+        },
+        count: {
+          type: "integer",
+          multipleOf: 0.4,
+          minimum: 1,
+          maximum: 5,
+          default: 1,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const decimalPlaceholder = synthesize(decimalAndIntegerSchema);
+    expect(decimalPlaceholder).toEqual({ ratio: 0.3, count: 2 });
+    expect(
+      z.fromJSONSchema(decimalAndIntegerSchema).parse(decimalPlaceholder),
+    ).toEqual({ ratio: 0.3, count: 2 });
+  });
+
+  test("resolves local fragment $ref definitions within nested $id schema resources instead of leaking outer root definitions", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [{ name: "StructuredOutput", input_schema: inputSchema }],
+        },
+      });
+      return raw ? (JSON.parse(raw) as unknown) : undefined;
+    };
+
+    // 1. Exact conflicting root (`$defs.value` = number >= 1) vs nested `$id: "child"`
+    // (`$defs.value` = string enum ["ok"]) reproduction: must emit `{"payload":{"value":"ok"}}`.
+    const nestedChildResourceSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["value"],
+      $defs: {
+        value: { type: "string", enum: ["ok"] },
+      },
+      properties: {
+        value: { $ref: "#/$defs/value" },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const conflictingResourceSchema = {
+      $id: "https://example.invalid/root",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      $defs: {
+        value: { type: "number", minimum: 1 },
+      },
+      properties: {
+        payload: {
+          $id: "child",
+          ...nestedChildResourceSchema,
+        },
+      },
+    };
+    const synthesized = synthesize(conflictingResourceSchema);
+    expect(synthesized).toEqual({ payload: { value: "ok" } });
+    const independentPayloadValidator = z.fromJSONSchema(
+      nestedChildResourceSchema,
+    );
+    expect(independentPayloadValidator.safeParse({ value: 1 }).success).toBe(
+      false,
+    );
+    expect(
+      independentPayloadValidator.parse(
+        (synthesized as { payload: unknown }).payload,
+      ),
+    ).toEqual({ value: "ok" });
+
+    // 2. Sibling property on the outer root still resolves `#/$defs/value` against the outer root
+    // while the nested `$id: "child"` property resolves `#/$defs/value` against its own resource.
+    const rootOnlyPortion = {
+      type: "object",
+      additionalProperties: false,
+      required: ["rootValue"],
+      $defs: {
+        value: { type: "number", minimum: 5 },
+      },
+      properties: {
+        rootValue: { $ref: "#/$defs/value" },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const bothResourcesSchema = {
+      $id: "https://example.invalid/root",
+      type: "object",
+      additionalProperties: false,
+      required: ["rootValue", "payload"],
+      $defs: {
+        value: { type: "number", minimum: 5 },
+      },
+      properties: {
+        rootValue: { $ref: "#/$defs/value" },
+        payload: {
+          $id: "child",
+          ...nestedChildResourceSchema,
+        },
+      },
+    };
+    const bothSynthesized = synthesize(bothResourcesSchema) as
+      | { rootValue: unknown; payload: unknown }
+      | undefined;
+    expect(bothSynthesized).toEqual({
+      rootValue: 5,
+      payload: { value: "ok" },
+    });
+    expect(
+      z
+        .fromJSONSchema(rootOnlyPortion)
+        .parse({ rootValue: bothSynthesized?.rootValue }),
+    ).toEqual({ rootValue: 5 });
+    expect(independentPayloadValidator.parse(bothSynthesized?.payload)).toEqual(
+      { value: "ok" },
+    );
+
+    // 3. Ambiguous or unsupported resource constructs (fragment `$id: "#anchor"`, `$id` beside `$ref`
+    // on the same schema object, Draft-04 `id: "child"`, and cross-resource URI `$ref`) fail closed.
+    for (const unsupported of [
+      {
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: {
+            $id: "#anchor",
+            type: "object",
+            additionalProperties: false,
+            required: ["v"],
+            properties: { v: { const: "ok" } },
+          },
+        },
+      },
+      {
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["v"],
+        $defs: { value: { const: "outer" } },
+        properties: {
+          v: {
+            $id: "child",
+            $defs: { value: { const: "inner" } },
+            $ref: "#/$defs/value",
+          },
+        },
+      },
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        $defs: { value: { type: "number", minimum: 1 } },
+        properties: {
+          payload: {
+            id: "child",
+            type: "object",
+            additionalProperties: false,
+            required: ["value"],
+            $defs: { value: { type: "string", enum: ["ok"] } },
+            properties: { value: { $ref: "#/$defs/value" } },
+          },
+        },
+      },
+      {
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: {
+            $id: "child",
+            type: "object",
+            additionalProperties: false,
+            required: ["value"],
+            $defs: { value: { const: "ok" } },
+            properties: { value: { $ref: "child#/$defs/value" } },
+          },
+        },
+      },
+    ]) {
+      expect(synthesize(unsupported)).toBeUndefined();
+    }
+  });
+
+  test("honors draft-07 reference-object sibling semantics across oneOf and enforces dialect-specific JSON Schema rules", () => {
+    const claude = new AppaClaudeCodeAdapter();
+    const synthesize = (inputSchema: Record<string, unknown>) => {
+      const raw = claude.deferredChildHandbackValue({
+        toolName: "StructuredOutput",
+        requestBody: {
+          tools: [{ name: "StructuredOutput", input_schema: inputSchema }],
+        },
+      });
+      return raw ? (JSON.parse(raw) as unknown) : undefined;
+    };
+
+    // 1. Exact draft-07 reproduction: `$ref` ignores sibling `minimum: 1`, so `0` matches both
+    // `oneOf` branches and is invalid; placeholder synthesis must emit `{"payload": null}` instead.
+    const draft7OneOfSchema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      definitions: {
+        numeric: { type: "number" },
+      },
+      properties: {
+        payload: {
+          oneOf: [
+            { $ref: "#/definitions/numeric", minimum: 1 },
+            { type: ["number", "null"] },
+          ],
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const draft7Validator = z.fromJSONSchema(draft7OneOfSchema);
+    expect(draft7Validator.safeParse({ payload: 0 }).success).toBe(false);
+    expect(draft7Validator.safeParse({ payload: 2 }).success).toBe(false);
+    const draft7Synthesized = synthesize(draft7OneOfSchema);
+    expect(draft7Synthesized).toEqual({ payload: null });
+    expect(draft7Validator.parse(draft7Synthesized)).toEqual({ payload: null });
+
+    // 2. Under draft 2020-12, `$ref` applies alongside sibling `minimum: 1`, so `0` matches only
+    // the second `oneOf` branch and `{"payload": 0}` is valid.
+    const draft2020OneOfSchema = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      $defs: {
+        numeric: { type: "number" },
+      },
+      properties: {
+        payload: {
+          oneOf: [
+            { $ref: "#/$defs/numeric", minimum: 1 },
+            { type: ["number", "null"] },
+          ],
+        },
+      },
+    };
+    expect(synthesize(draft2020OneOfSchema)).toEqual({ payload: 0 });
+
+    // 3. Direct draft-07 `$ref` ignores contradictory sibling numeric bounds, while 2020-12 fails closed.
+    const draft7IgnoredBoundsSchema = {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      definitions: {
+        numeric: { type: "number" },
+      },
+      properties: {
+        payload: {
+          $ref: "#/definitions/numeric",
+          minimum: 10,
+          maximum: 5,
+        },
+      },
+    } satisfies z.core.JSONSchema.JSONSchema;
+    const draft7IgnoredBoundsSynthesized = synthesize(
+      draft7IgnoredBoundsSchema,
+    );
+    expect(draft7IgnoredBoundsSynthesized).toEqual({ payload: 0 });
+    expect(
+      z
+        .fromJSONSchema(draft7IgnoredBoundsSchema)
+        .parse(draft7IgnoredBoundsSynthesized),
+    ).toEqual({ payload: 0 });
+    expect(
+      synthesize({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        $defs: {
+          numeric: { type: "number" },
+        },
+        properties: {
+          payload: {
+            $ref: "#/$defs/numeric",
+            minimum: 10,
+            maximum: 5,
+          },
+        },
+      }),
+    ).toBeUndefined();
+
+    // 4. Unrecognized `$schema` URIs and cross-dialect keywords (draft-04 `const`/`$id`/numeric
+    // `exclusiveMinimum`, draft-07 boolean `exclusiveMinimum`/`minContains`/`prefixItems`, and
+    // 2020-12 array `items`/`additionalItems`) fail closed rather than mis-evaluating branches.
+    for (const unsupportedDialectSchema of [
+      {
+        $schema: "https://example.invalid/custom-meta-schema",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: { payload: { type: "string" } },
+      },
+      {
+        $schema: "http://json-schema.org/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: { payload: { type: "string" } },
+      },
+      {
+        $schema: "http://json-schema.org/draft-04/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: {
+            oneOf: [
+              { type: "string", const: "a" },
+              { type: "string", const: "b" },
+            ],
+          },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-04/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: { type: "integer", exclusiveMinimum: 0 },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-04/schema#",
+        $id: "https://example.invalid/root",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: { payload: { type: "string" } },
+      },
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["payload"],
+        properties: {
+          payload: { type: "integer", minimum: 0, exclusiveMinimum: true },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            contains: { type: "number" },
+            minContains: 0,
+          },
+        },
+      },
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            prefixItems: [{ type: "number" }],
+          },
+        },
+      },
+      {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            items: [{ type: "number" }],
+            additionalItems: false,
+          },
+        },
+      },
+    ]) {
+      expect(synthesize(unsupportedDialectSchema)).toBeUndefined();
+    }
   });
 });

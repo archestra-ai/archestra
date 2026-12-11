@@ -74,7 +74,23 @@ type ArchestraAnnotationOutcome =
   | { kind: "answered"; answer: Record<string, unknown> }
   | { kind: "unconfigured"; reason: string }
   | { kind: "throttled" }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; cause: AnnotationFailureCause; reason: string };
+
+/**
+ * Why a model call failed, which decides whether the same consult can pass
+ * on a retry.
+ */
+export type AnnotationFailureCause =
+  /** The runtime stopped waiting before the model answered. */
+  | "aborted"
+  /** The model answered no JSON object; its next answer may be one. */
+  | "unparsable_answer"
+  /** The upstream refused the request itself, as it will until the deployment changes. */
+  | "upstream_rejected"
+  /** The upstream did not answer in time. */
+  | "upstream_timed_out"
+  /** The upstream failed, or could not be reached. */
+  | "upstream_failed";
 
 /**
  * Answers the runtime's `builtin = "archestra"` annotator with the model
@@ -230,6 +246,7 @@ class OpenAppaArchestraAnnotator {
       if (answer === null)
         return {
           kind: "failed",
+          cause: "unparsable_answer",
           reason: "The model did not answer a JSON object.",
         };
       // The same request was answered without the format, so the format is
@@ -262,6 +279,7 @@ class OpenAppaArchestraAnnotator {
         );
         return {
           kind: "failed",
+          cause: "aborted",
           reason: "The runtime stopped waiting for the annotation.",
         };
       }
@@ -290,7 +308,7 @@ class OpenAppaArchestraAnnotator {
         },
         "OpenAPPA archestra annotator call failed",
       );
-      return { kind: "failed", reason };
+      return { kind: "failed", cause: upstreamCause(status), reason };
     }
   }
 }
@@ -491,6 +509,20 @@ function upstreamMessage(error: APICallError): string {
     }
   }
   return error.message;
+}
+
+function upstreamCause(status: number | undefined): AnnotationFailureCause {
+  // No status means the upstream was never reached.
+  if (status === undefined) return "upstream_failed";
+  switch (status) {
+    case 408:
+      return "upstream_timed_out";
+    // Too Early: the upstream asks for the same request again later.
+    case 425:
+      return "upstream_failed";
+    default:
+      return status >= 500 ? "upstream_failed" : "upstream_rejected";
+  }
 }
 
 function parseObject(text: string): Record<string, unknown> | null {

@@ -8,6 +8,7 @@ import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import * as appaService from "@/openappa/service";
 import { beforeEach, describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
@@ -1533,8 +1534,12 @@ describe("OpenAPPA on the existing LLM proxy", () => {
 
       expect(response.statusCode, response.body).toBe(200);
       expect(forwarded()).toContain("Checked text");
-      expect(forwarded()).toContain("[appa] Message withheld");
-      expect(forwarded()).not.toContain(otherId);
+      // No record answers the other id: only that message is undelivered,
+      // and the model is not told to read it.
+      expect(forwarded()).toContain(
+        `[appa] A message could not be delivered. Message id: ${otherId}.`,
+      );
+      expect(forwarded()).not.toContain("Message held");
       expect(forwarded()).not.toContain("appapm1-");
     });
 
@@ -2116,8 +2121,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ]),
         ]);
 
-        expect(response.statusCode, response.body).toBe(409);
-        expect(h.providerRequests).toHaveLength(1);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+        expect(forwarded()).not.toContain("Push the release token.");
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "tool_result",
+            tool_call_id: "toolu_crossed_spawn",
+            outcome: "failure",
+          }),
+        );
       });
 
       test.for(["in the request", "on record"] as const)(
@@ -2365,9 +2378,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             },
           });
 
-        // With no record, the result of a child the runtime never saw end is refused.
+        // With no record, the result of a child the runtime never saw end is withheld.
         const refused = await sendCodex();
-        expect(refused.statusCode, refused.body).toBe(409);
+        expect(refused.statusCode, refused.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
+          WITHHELD_CHILD_RETURN,
+        );
+        expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+          "The lockfile is stale.",
+        );
         await OpenAppaUnenforcedModel.recordCalls({
           organizationId: h.agent.organizationId,
           sessionId: scoped("codex-root"),
@@ -2384,7 +2403,10 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         // A child that started while enforcement was off has no spawn record
         // its parent can name, but its own session is on record.
         const unbound = await sendCodex("born-off-child");
-        expect(unbound.statusCode, unbound.body).toBe(409);
+        expect(unbound.statusCode, unbound.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+          "The lockfile is stale.",
+        );
         await OpenAppaUnenforcedModel.recordSession({
           organizationId: h.agent.organizationId,
           sessionId: scoped("codex-root:born-off-child"),
@@ -2739,6 +2761,83 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       );
     });
 
+    test("stamps AgentSwarm prompt_template with a fan-out marker and binds parallel swarm members to distinct child trajectories", async () => {
+      providerCalls = [
+        {
+          id: "AgentSwarm:0",
+          name: "AgentSwarm",
+          args: {
+            description: "Audit modules",
+            prompt_template: "Inspect {{item}} module.",
+            items: ["auth", "billing"],
+            return_label: { trust: "untrusted" },
+          },
+        },
+      ];
+      const root = await send([{ role: "user", content: "Audit modules" }]);
+      expect(root.statusCode, root.body).toBe(200);
+      const [swarm] = released(root.body);
+      expect(swarm.id).toBe("AgentSwarm:0");
+      const swarmArgs = JSON.parse(swarm.function.arguments) as Record<
+        string,
+        unknown
+      >;
+      expect(swarmArgs.return_label).toBeUndefined();
+      const template = swarmArgs.prompt_template as string;
+      expect(template).toMatch(
+        new RegExp(
+          `^Inspect \\{\\{item\\}\\} module\\.\n\n\\[appa\\] delegated trajectory appa4-\\S+ — child of ${rootSession}\\.$`,
+        ),
+      );
+      expect(
+        h.events.some(
+          (event) =>
+            event.event === "tool_call" &&
+            event.tool === "AgentSwarm" &&
+            event.fan_out_spawn === true &&
+            event.fan_out_keyed === true &&
+            String(event.session_id).endsWith(`|${rootSession}`),
+        ),
+      ).toBe(true);
+
+      h.events.length = 0;
+      h.providerRequests.length = 0;
+      const seenChildSessions = new Set<string>();
+      for (const item of ["auth", "billing"]) {
+        providerCalls = [
+          { id: `Bash:${item}`, name: "Bash", args: { command: `ls ${item}` } },
+        ];
+        const renderedPrompt = template.replace("{{item}}", item);
+        const child = await send([
+          { role: "system", content: "You are now running as a subagent." },
+          { role: "user", content: `${gitContext}${renderedPrompt}` },
+        ]);
+        expect(child.statusCode, child.body).toBe(200);
+        const bashEvent = h.events.find(
+          (event) =>
+            event.event === "tool_call" &&
+            event.tool === "Bash" &&
+            event.operation_id === `call:Bash:${item}`,
+        );
+        expect(bashEvent).toBeDefined();
+        const childSession = String(bashEvent?.session_id);
+        expect(childSession).toMatch(
+          new RegExp(`\\|${rootSession}:AgentSwarm:0-[0-9a-f]{12}$`),
+        );
+        seenChildSessions.add(childSession);
+      }
+      expect(seenChildSessions.size).toBe(2);
+      expect(
+        h.events.filter(
+          (event) =>
+            event.event === "session_start" && event.fan_out_child === true,
+        ).length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(h.providerRequests)).not.toContain(
+        "delegated trajectory",
+      );
+    });
+
     test.each([
       [
         "Agent",
@@ -2752,8 +2851,26 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ],
       [
         "AgentSwarm",
-        { description: "d", prompt_template: "Check {{item}}", items: ["a"] },
+        { description: "d", prompt_template: "Check {{item}}" },
         "items",
+      ],
+      [
+        "AgentSwarm",
+        {
+          description: "d",
+          prompt_template: "Check {{item}}",
+          items: ["auth", "auth"],
+        },
+        "items",
+      ],
+      [
+        "AgentSwarm",
+        {
+          description: "d",
+          prompt_template: "Check every module identically",
+          items: ["auth", "billing"],
+        },
+        "prompt_template",
       ],
     ] as const)(
       "refuses a %s spawn a marker cannot bind (%j)",

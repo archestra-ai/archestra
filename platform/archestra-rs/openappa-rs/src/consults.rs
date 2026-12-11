@@ -44,12 +44,13 @@ impl ConsultBuffer {
 
     /// The consults this dispatch made so far that gave no answer, as the host's logs
     /// name them: which external, in which role, failed how.
-    pub(crate) fn unobtained(&self) -> Vec<Value> {
+    pub(crate) fn unobtained(&self, call_id: Option<&str>) -> Vec<Value> {
         self.buffered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .records
             .iter()
+            .filter(|record| call_id.is_none() || record.context.call_id.as_deref() == call_id)
             .filter_map(|record| match record.outcome {
                 ExternalOutcome::Answered => None,
                 ExternalOutcome::NoAnswer(class) => Some(json!({
@@ -342,6 +343,7 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",
             NoAnswerClass::Timeout => "timeout",
+            NoAnswerClass::Saturated => "saturated",
             NoAnswerClass::Transport => "transport",
             NoAnswerClass::Malformed => "malformed",
             NoAnswerClass::Oversized => "oversized",
@@ -418,7 +420,7 @@ mod tests {
             ..record()
         });
         assert_eq!(
-            json!(buffer.unobtained()),
+            json!(buffer.unobtained(None)),
             json!([
                 { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
                 { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
@@ -471,6 +473,7 @@ mod tests {
             NoAnswerClass::Dismissed,
             NoAnswerClass::NonSuccess { status: 503 },
             NoAnswerClass::Timeout,
+            NoAnswerClass::Saturated,
             NoAnswerClass::Transport,
             NoAnswerClass::Malformed,
             NoAnswerClass::Oversized,

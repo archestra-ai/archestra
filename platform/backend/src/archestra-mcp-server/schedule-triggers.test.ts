@@ -532,6 +532,26 @@ describe("schedule trigger MCP tools", () => {
     });
   });
 
+  test("names an unnamed project schedule after its agent and requires a name for a new project", async () => {
+    const named = await createProjectSchedule({ name: undefined });
+    expect(named.isError, textOf(named)).toBe(false);
+    expect(named.structuredContent).toMatchObject({
+      name: `Scheduled ${agent.name} run`,
+    });
+
+    const refused = await executeArchestraTool(
+      getArchestraToolFullName("create_schedule_trigger"),
+      {
+        cron_expression: "0 9 * * *",
+        timezone: "UTC",
+        message_template: "Report.",
+      },
+      context,
+    );
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("name is required");
+  });
+
   test("rejects invalid cron, timezone, and empty updates without persisting changes", async () => {
     for (const override of [
       { cron_expression: "invalid" },

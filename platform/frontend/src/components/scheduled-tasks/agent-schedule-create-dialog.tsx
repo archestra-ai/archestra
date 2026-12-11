@@ -52,10 +52,7 @@ export function AgentScheduleCreateDialog({
       description="Run this agent on a recurring schedule."
       submitLabel="Create schedule"
       fixedAgent={{ id: agentId, name: agentName }}
-      initialValues={{
-        enabled: true,
-        cronExpression: "0 9 * * *",
-      }}
+      initialValues={{ cronExpression: "0 9 * * *" }}
       resolveProjectId={resolveProjectId}
       onSaved={onCreated}
       projectField={

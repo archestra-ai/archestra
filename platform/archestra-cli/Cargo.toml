@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_cli"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2024"
 publish = false
 
@@ -51,8 +51,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
 # uname: the device name is the hostname. getuid: the launchd domain of the
 # user. kill: `stop bridge` sends SIGTERM to an MCP bridge of the XDG autostart.
 # dup2: the MCP bridge in the background on Linux writes to its log file.
+# termios: `rooms connect` reads the API key without showing it.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process", "stdio", "system"] }
+rustix = { version = "1", features = ["process", "stdio", "system", "termios"] }
 
 # Windows: the Run key, the `Path` value of the user, the job object that ends
 # the process tree of an MCP server, the stop request to the MCP bridge, and

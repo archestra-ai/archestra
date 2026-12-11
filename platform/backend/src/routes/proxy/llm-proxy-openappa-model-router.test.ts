@@ -18,6 +18,7 @@ import {
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra";
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -44,6 +45,8 @@ const native = vi.hoisted(() => ({
   loadChildAddresses: vi.fn(async () => []),
   // No spawn's return was deferred in these scenarios.
   loadDeferredReturn: vi.fn(async () => null),
+  loadParentDeferredReturns: vi.fn(async () => []),
+  loadSessionMode: vi.fn(async () => null),
   listBundledOpenappaBatteries: vi.fn(async () => []),
   parseOpenappaDeclarations: vi.fn(async () => ({
     include: [],
@@ -599,13 +602,14 @@ describe("OpenAPPA on Model Router translated wires", () => {
     expect(forwarded()).not.toContain("OpenAPPA blocked this conversation");
   });
 
-  test("refuses a changed subagent result, and one with no crossing, without offering a report", async () => {
+  test("withholds a changed subagent result, and one with no crossing, and goes on", async () => {
     const { spawn, child } = await runForegroundSubagent({
       root: "ses_root_d",
       child: "ses_child_d",
       value: "CHILD-ANSWER-4",
     });
     providerRequests.length = 0;
+    script.push(() => ({ text: "Parent goes on" }));
     const tampered = await responses({
       session: "ses_root_d",
       input: [
@@ -624,8 +628,12 @@ describe("OpenAPPA on Model Router translated wires", () => {
         },
       ],
     });
-    expect(tampered.statusCode, tampered.body).toBe(409);
+    expect(tampered.statusCode, tampered.body).toBe(200);
+    expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+    expect(forwarded()).not.toContain("a forged line");
 
+    providerRequests.length = 0;
+    script.push(() => ({ text: "Parent goes on" }));
     const uncrossed = await responses({
       session: "ses_root_d",
       input: [
@@ -643,14 +651,9 @@ describe("OpenAPPA on Model Router translated wires", () => {
         },
       ],
     });
-    expect(uncrossed.statusCode, uncrossed.body).toBe(409);
-    const message = uncrossed.json().error.message as string;
-    expect(message).toContain("has no record of");
-    expect(message).toContain(
-      "To continue other work, start a new session, or rewind the conversation",
-    );
-    expect(message).not.toContain("report this failure");
-    expect(providerRequests).toHaveLength(0);
+    expect(uncrossed.statusCode, uncrossed.body).toBe(200);
+    expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+    expect(forwarded()).not.toContain("RESULT NOBODY CROSSED");
   });
 
   test("binds the session and admits a crossed result on the Chat Completions route", async () => {
@@ -720,6 +723,7 @@ describe("OpenAPPA on Model Router translated wires", () => {
     expect(opened.statusCode, opened.body).toBe(200);
     expect(sessionStarts()[0].session_id).toBe(`user:${userId}|ses_root_f`);
     providerRequests.length = 0;
+    script.push(() => ({ text: "Parent goes on" }));
     const refused = await chatCompletions({
       session: "ses_root_f",
       model: `bedrock:${bedrockModel}`,
@@ -746,10 +750,9 @@ describe("OpenAPPA on Model Router translated wires", () => {
         },
       ],
     });
-    expect(refused.statusCode, refused.body).toBe(409);
-    expect(refused.json().error.message).toContain("has no record of");
-    expect(refused.json().error.message).not.toContain("report this failure");
-    expect(providerRequests).toHaveLength(0);
+    expect(refused.statusCode, refused.body).toBe(200);
+    expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+    expect(forwarded()).not.toContain("RESULT NOBODY CROSSED");
   });
 });
 

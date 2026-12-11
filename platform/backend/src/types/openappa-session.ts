@@ -11,6 +11,11 @@ export type OpenAppaSession = {
    */
   fork_of?: string;
   /**
+   * Sessions whose context the history carries outside this session's fork
+   * line: their current labels join this session before its event is handled.
+   */
+  imports?: string[];
+  /**
    * Who presents the request, as the host authenticated it. The runtime refuses
    * an attended presenter any operation in a family an Agent Runtime opened.
    * Absent only where the host cannot tell; it reaches the runtime as unknown.

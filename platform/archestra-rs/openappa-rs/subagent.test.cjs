@@ -176,6 +176,47 @@ test('a spawn that also narrows releases once, on the call proposed again after 
   assert.equal(result.approved_output, 'nothing unusual');
 });
 
+test('a no_return subagent accepts an empty child_return and settles its spawn without narrowing the parent', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  const spawned = await run.hook(run.parent, run.spawnCall('s1', { declares: { no_return: true } }));
+  assert.equal(spawned.decision, 'allow_call', JSON.stringify(spawned));
+  assert.ok(spawned.spawn_binding);
+
+  const start = await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+  assert.equal(start.decision, 'context');
+
+  const blocked = await run.hook(run.child, {
+    event: 'child_return',
+    operation_id: 'runtime-return:s1:r0',
+    output: 'unexpected chatter',
+  });
+  assert.equal(blocked.decision, 'block', JSON.stringify(blocked));
+
+  const returned = await run.hook(run.child, {
+    event: 'child_return',
+    operation_id: 'runtime-return:s1:r1',
+    output: '',
+  });
+  assert.equal(returned.decision, 'ack', JSON.stringify(returned));
+
+  const [record] = await native.loadChildReturns(run.organization, run.parent.session_id, {
+    childSessionId: run.child.session_id,
+    operationPrefix: 'runtime-return:s1:',
+  });
+  assert.equal(record?.value, '');
+
+  const result = await run.hook(run.parent, {
+    event: 'tool_result',
+    tool_call_id: 's1',
+    spawned_id: run.child.session_id,
+    output: record.value,
+    outcome: 'success',
+  });
+  assert.equal(result.decision, 'ack', JSON.stringify(result));
+  assert.equal(result.approved_output, '');
+});
+
 // What Archestra declares for a delegation that runs to its end in its own process.
 test('a subagent under a deferred return reads what narrows it, and its answer waits for the parent', { skip: !databaseUrl }, async () => {
   await native.initializeOpenappa(databaseUrl, 2);
@@ -226,6 +267,29 @@ test('a subagent under a deferred return reads what narrows it, and its answer w
   assert.deepEqual(await crossedReturns(run), [], 'the accepted answer is no crossing a spawn result carries');
   const published = await run.hook(run.parent, run.call('c9', 'publish'));
   assert.equal(published.decision, 'deny_call', 'the accepted answer narrowed the parent');
+});
+
+// Subagents are untrusted: neither the parent nor a sibling may run a child's offer.
+test("a child's offer is spent only from the child's own trajectory", { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  const sibling = { ...run.child, session_id: `${run.parent.session_id}:agent:s2` };
+  for (const [spawnId, child] of [['s1', run.child], ['s2', sibling]]) {
+    const spawned = await run.hook(run.parent, run.spawnCall(spawnId, { declares: { deferred: true } }));
+    assert.equal(spawned.decision, 'allow_call', JSON.stringify(spawned));
+    await run.hook(child, { event: 'session_start', spawn_call_id: spawnId });
+  }
+  const held = await run.hook(run.child, run.call('c1', 'read_inbox'));
+  assert.equal(held.decision, 'deny_call', JSON.stringify(held));
+  const offer_id = held.offers[0].offer_id;
+  for (const [name, spender] of [['parent', run.parent], ['sibling', sibling]]) {
+    const refused = await run.remedy(spender, `${name}:spend`, { offer_id });
+    assert.equal(refused.result.isError, true, `${name}: ${JSON.stringify(refused)}`);
+    assert.ok(!/Authorized/.test(JSON.stringify(refused)), name);
+  }
+  const consented = await run.remedy(run.child, 'c1:narrow', { offer_id });
+  assert.equal(consented.result.isError, false, 'the refusals left the offer live for its child');
+  assert.equal((await run.hook(run.child, run.call('c2', 'read_inbox'))).decision, 'allow_call');
 });
 
 test('a return declared on a call that starts no subagent is refused before the call is recorded', { skip: !databaseUrl }, async () => {
@@ -343,7 +407,11 @@ test('an undeclared spawn offers every return route, and one declared ahead with
 test('an attested return schema admits only bounded leaves', { skip: !databaseUrl }, async () => {
   await native.initializeOpenappa(databaseUrl, 2);
   const run = family();
-  const unbounded = { ...schema, additionalProperties: false };
+  const unbounded = {
+    type: 'object',
+    properties: { note: { type: 'string' } },
+    required: ['note'],
+  };
   const { call } = await startSpawn(run, unbounded);
   assert.equal(call.decision, 'deny_call', 'a declaration that does not compile is not applied');
   const offer = call.offers.find((candidate) => candidate.returns?.sanitizer === 'attest-schema');
@@ -424,11 +492,15 @@ test('a child that reads protected data hands it to its parent only under its la
   const spawned = await floored.hook(floored.parent, floored.spawnCall('s1', { declares: { label: { audience: ['hr'] } } }));
   assert.equal(spawned.decision, 'allow_call', JSON.stringify(spawned));
   await floored.hook(floored.child, { event: 'session_start', spawn_call_id: 's1' });
-  const held = await floored.hook(floored.child, floored.call('r1', 'read_salaries'));
-  assert.equal(held.decision, 'deny_call', 'the child accepts the narrowing first');
-  await floored.remedy(floored.child, 'r1:accept', { offer_id: held.offers[0].offer_id });
-  assert.equal((await floored.hook(floored.child, floored.call('r2', 'read_salaries'))).decision, 'allow_call');
-  await floored.hook(floored.child, { event: 'tool_result', tool_call_id: 'r2', output: 'salary bands', outcome: 'success' });
+  const before = await floored.hook(floored.child, floored.call('c0', 'post_public'));
+  assert.equal(before.decision, 'allow_call', 'the child still reaches the public');
+  await floored.hook(floored.child, { event: 'tool_result', tool_call_id: 'c0', output: 'posted', outcome: 'success' });
+  // The declared floor holds the narrowing, so the runtime accepts it at the block.
+  const read = await floored.hook(floored.child, floored.call('r1', 'read_salaries'));
+  assert.equal(read.decision, 'allow_call', JSON.stringify(read));
+  await floored.hook(floored.child, { event: 'tool_result', tool_call_id: 'r1', output: 'salary bands', outcome: 'success' });
+  const posted = await floored.hook(floored.child, floored.call('c1', 'post_public'));
+  assert.equal(posted.decision, 'deny_call', 'the child narrowed to the readers its floor names');
   const returned = await floored.hook(floored.child, { event: 'child_return', operation_id: 'runtime-return:s1:r1', output: 'salary bands' });
   assert.equal(returned.decision, 'ack');
   const [record] = await crossedReturns(floored);
@@ -700,5 +772,1267 @@ test('the Observe line accepts and records a background child read below its flo
       [run.organization],
     );
     assert.deepEqual(rows, [narrowed], `${tool}: the session trace records the parent's narrower label`);
+  }
+});
+
+test('block-declared no_return overrides default deferred declarations for both async fan-out settlement and synchronous fan-out output discard', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  // 1. Async Workflow fan-out settled via settleFanOutCall:
+  // Ahead declarations intentionally refuse fan-out calls and offer block-scoped plans (including `returns: "void"`).
+  // Retrying the fan-out call still carries the proxy's default `declares: { deferred: true }` on the wire.
+  const wf = family();
+  assert.equal((await wf.hook(wf.parent, wf.call('c0', 'publish'))).decision, 'allow_call');
+  await wf.hook(wf.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+  const declaredWf = await wf.remedy(wf.parent, 'remedy-wf-ahead', { no_return: true });
+  assert.equal(declaredWf.result.isError, false, JSON.stringify(declaredWf));
+  const wfHeld = await wf.hook(
+    wf.parent,
+    wf.spawnCall('wf-held', {
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(wfHeld.decision, 'deny_call', JSON.stringify(wfHeld));
+  const wfVoidOffer = wfHeld.offers.find((offer) => offer.returns === 'void');
+  assert.ok(wfVoidOffer, JSON.stringify(wfHeld));
+  const appliedWf = await wf.remedy(wf.parent, 'remedy-wf-void', { offer_id: wfVoidOffer.offer_id });
+  assert.equal(appliedWf.result.isError, false, JSON.stringify(appliedWf));
+  const wfAllowed = await wf.hook(
+    wf.parent,
+    wf.spawnCall('wf-1', {
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(wfAllowed.decision, 'allow_call', JSON.stringify(wfAllowed));
+  assert.equal(wfAllowed.no_return, true, JSON.stringify(wfAllowed));
+  // Premature settlement before any fan-out child starts or while a started child is still running
+  // leaves the fan-out open instead of closing it early.
+  assert.deepEqual(
+    await wf.hook(wf.parent, { event: 'settle_call', tool_call_id: 'wf-1' }),
+    { decision: 'ack', fan_out_settled: false },
+  );
+  const wfChildStart = await wf.hook(wf.child, { event: 'session_start' });
+  assert.equal(wfChildStart.fan_out, true, JSON.stringify(wfChildStart));
+  assert.equal(wfChildStart.spawn_call_id, 'wf-1', JSON.stringify(wfChildStart));
+  assert.deepEqual(
+    await wf.hook(wf.parent, { event: 'settle_call', tool_call_id: 'wf-1' }),
+    { decision: 'ack', fan_out_settled: false },
+  );
+  // A blocked child_end (non-empty output under no_return) keeps the child open, so premature
+  // settlement still refuses to close the fan-out.
+  const wfBlockedEnd = await wf.hook(wf.child, {
+    event: 'child_end',
+    operation_id: 'child_end:wf-child-blocked',
+    spawn_call_id: 'wf-1',
+    output: 'must not cross',
+  });
+  assert.equal(wfBlockedEnd.decision, 'block', JSON.stringify(wfBlockedEnd));
+  assert.deepEqual(
+    await wf.hook(wf.parent, { event: 'settle_call', tool_call_id: 'wf-1' }),
+    { decision: 'ack', fan_out_settled: false },
+  );
+  // An empty child_turn_end permanently closes a no_return fan-out member.
+  const wfChildEnd = await wf.hook(wf.child, {
+    event: 'child_turn_end',
+    operation_id: 'child_turn_end:wf-child-1',
+    spawn_call_id: 'wf-1',
+  });
+  assert.equal(wfChildEnd.decision, 'ack', JSON.stringify(wfChildEnd));
+  const settledWf = await wf.hook(wf.parent, {
+    event: 'settle_call',
+    tool_call_id: 'wf-1',
+  });
+  assert.deepEqual(settledWf, { decision: 'ack', fan_out_settled: true, no_return: true });
+
+  // 2. Synchronous AgentSwarm fan-out settled via tool_result (settle_fan_out: true):
+  const swarm = family();
+  assert.equal((await swarm.hook(swarm.parent, swarm.call('c0', 'publish'))).decision, 'allow_call');
+  await swarm.hook(swarm.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+  const declaredSwarm = await swarm.remedy(swarm.parent, 'remedy-swarm-ahead', { no_return: true });
+  assert.equal(declaredSwarm.result.isError, false, JSON.stringify(declaredSwarm));
+  const swarmHeld = await swarm.hook(
+    swarm.parent,
+    swarm.spawnCall('swarm-held', {
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(swarmHeld.decision, 'deny_call', JSON.stringify(swarmHeld));
+  const swarmVoidOffer = swarmHeld.offers.find((offer) => offer.returns === 'void');
+  assert.ok(swarmVoidOffer, JSON.stringify(swarmHeld));
+  const appliedSwarm = await swarm.remedy(swarm.parent, 'remedy-swarm-void', { offer_id: swarmVoidOffer.offer_id });
+  assert.equal(appliedSwarm.result.isError, false, JSON.stringify(appliedSwarm));
+  const swarmAllowed = await swarm.hook(
+    swarm.parent,
+    swarm.spawnCall('swarm-1', {
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(swarmAllowed.decision, 'allow_call', JSON.stringify(swarmAllowed));
+  assert.equal(swarmAllowed.no_return, true, JSON.stringify(swarmAllowed));
+  const swarmResult = await swarm.hook(swarm.parent, {
+    event: 'tool_result',
+    tool_call_id: 'swarm-1',
+    output: 'sensitive swarm member output',
+    outcome: 'success',
+    settle_fan_out: true,
+  });
+  assert.equal(swarmResult.decision, 'ack', JSON.stringify(swarmResult));
+  assert.equal(swarmResult.output_source, 'runtime', JSON.stringify(swarmResult));
+  assert.match(swarmResult.approved_output, /Subagent swarm completed \(no_return declared; output discarded\)/);
+
+  // A failed `no_return` fan-out swarm (`outcome: 'failure'`) discards untrusted output while
+  // reporting failure instead of a false completion message.
+  const swarmFailAllowed = await swarm.hook(
+    swarm.parent,
+    swarm.spawnCall('swarm-fail', {
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: { no_return: true },
+      clears_ahead: true,
+    }),
+  );
+  assert.equal(swarmFailAllowed.decision, 'allow_call', JSON.stringify(swarmFailAllowed));
+  assert.equal(swarmFailAllowed.no_return, true, JSON.stringify(swarmFailAllowed));
+  const swarmFailResult = await swarm.hook(swarm.parent, {
+    event: 'tool_result',
+    tool_call_id: 'swarm-fail',
+    output: 'sensitive swarm failure output',
+    outcome: 'failure',
+    settle_fan_out: true,
+  });
+  assert.equal(swarmFailResult.decision, 'ack', JSON.stringify(swarmFailResult));
+  assert.equal(swarmFailResult.output_source, 'runtime', JSON.stringify(swarmFailResult));
+  assert.match(swarmFailResult.approved_output, /Subagent swarm failed \(no_return declared; output discarded\)/);
+  assert.doesNotMatch(swarmFailResult.approved_output, /completed/);
+  assert.doesNotMatch(swarmFailResult.approved_output, /sensitive swarm failure output/);
+});
+
+test('an unmarked child does not fall back to a single in-flight spawn when open fan-out lookup fails', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const wf = family();
+  const wfAllowed = await wf.hook(
+    wf.parent,
+    wf.spawnCall('wf-open', {
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(wfAllowed.decision, 'allow_call', JSON.stringify(wfAllowed));
+
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(
+      `UPDATE openappa_events SET payload = 'corrupt-json'::bytea
+       WHERE root = (SELECT root FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2)`,
+      [wf.organization, wf.parent.session_id],
+    );
+    await assert.rejects(
+      wf.hook(wf.child, { event: 'session_start' }),
+      { code: 'storage' },
+    );
+  } finally {
+    await client.end();
+  }
+});
+
+test('an attested return_schema with additionalProperties: false enforces a closed object, rejects undeclared properties, and refuses open additionalProperties: true', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const closedSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      days: { type: 'integer', minimum: 0, maximum: 365 },
+      nested: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+      },
+    },
+    required: ['days', 'nested'],
+  };
+  const openSchema = {
+    ...closedSchema,
+    additionalProperties: true,
+  };
+
+  // 1. Open object (`additionalProperties: true`) is refused on both inline `declares` and ahead `remedy`.
+  const openRun = family();
+  assert.equal((await openRun.hook(openRun.parent, openRun.call('c0', 'publish'))).decision, 'allow_call');
+  await openRun.hook(openRun.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+  const openInline = await openRun.hook(
+    openRun.parent,
+    openRun.spawnCall('s-open', declaring(openSchema)),
+  );
+  assert.equal(openInline.decision, 'deny_call', JSON.stringify(openInline));
+  await assert.rejects(
+    () =>
+      openRun.remedy(openRun.parent, 'remedy-open', {
+        label: {},
+        return_schema: openSchema,
+      }),
+    /return_schema.*does not compile.*return shape/,
+  );
+
+  // 2. Closed object (`additionalProperties: false`) dispatched unchanged on inline `declares` and ahead `remedy`
+  // blocks undeclared extra fields (`note`, nested `leak`) after an untrusted read and admits exact fields at parent trust.
+  for (const mode of ['inline', 'ahead']) {
+    const run = family();
+    assert.equal((await run.hook(run.parent, run.call('c0', 'publish'))).decision, 'allow_call');
+    await run.hook(run.parent, { event: 'tool_result', tool_call_id: 'c0', output: 'sent', outcome: 'success' });
+    if (mode === 'ahead') {
+      const declared = await run.remedy(run.parent, 'remedy-closed', {
+        label: {},
+        return_schema: closedSchema,
+      });
+      assert.equal(declared.result.isError, false, JSON.stringify(declared));
+    }
+    const call = await run.hook(
+      run.parent,
+      run.spawnCall('s-closed', mode === 'inline' ? declaring(closedSchema) : {}),
+    );
+    assert.equal(call.decision, 'allow_call', `${mode}: ${JSON.stringify(call)}`);
+
+    await run.hook(run.child, { event: 'session_start', spawn_call_id: 's-closed' });
+    const heldInbox = await run.hook(run.child, run.call('r-inbox-1', 'read_inbox'));
+    assert.equal(heldInbox.decision, 'deny_call', JSON.stringify(heldInbox));
+    const acceptedInbox = await run.remedy(run.child, 'r-inbox-accept', {
+      offer_id: heldInbox.offers[0].offer_id,
+      label: {},
+    });
+    assert.equal(acceptedInbox.result.isError, false, JSON.stringify(acceptedInbox));
+    const untrustedRead = await run.hook(run.child, run.call('r-inbox-2', 'read_inbox'));
+    assert.equal(untrustedRead.decision, 'allow_call', JSON.stringify(untrustedRead));
+    await run.hook(run.child, {
+      event: 'tool_result',
+      tool_call_id: 'r-inbox-2',
+      output: 'untrusted external payload',
+      outcome: 'success',
+    });
+
+    // Undeclared top-level property `note` is rejected by the closed ReturnShape.
+    const extraTop = await run.hook(run.child, {
+      event: 'child_end',
+      operation_id: 'child_end:extra-top',
+      spawn_call_id: 's-closed',
+      output: JSON.stringify({ days: 3, nested: { ok: true }, note: 'untrusted external payload' }),
+    });
+    assert.equal(extraTop.decision, 'block', `${mode}: ${JSON.stringify(extraTop)}`);
+    assert.match(extraTop.reason, /undeclared field/i);
+
+    // Undeclared nested property `leak` is also rejected.
+    const extraNested = await run.hook(run.child, {
+      event: 'child_end',
+      operation_id: 'child_end:extra-nested',
+      spawn_call_id: 's-closed',
+      output: JSON.stringify({ days: 3, nested: { ok: true, leak: 'untrusted' } }),
+    });
+    assert.equal(extraNested.decision, 'block', `${mode}: ${JSON.stringify(extraNested)}`);
+    assert.match(extraNested.reason, /undeclared field/i);
+
+    // Exact closed object crosses cleanly and leaves the parent trusted (`publish` still allowed).
+    const validPayload = JSON.stringify({ days: 3, nested: { ok: true } });
+    const validEnd = await run.hook(run.child, {
+      event: 'child_end',
+      operation_id: 'child_end:valid',
+      spawn_call_id: 's-closed',
+      output: validPayload,
+    });
+    assert.ok(
+      validEnd.decision === 'ack' || validEnd.decision === 'child_return',
+      `${mode}: ${JSON.stringify(validEnd)}`,
+    );
+    const crossedValue = validEnd.value ?? validPayload;
+    if (validEnd.decision === 'child_return') {
+      const echo = await run.hook(run.child, {
+        event: 'child_end',
+        operation_id: 'child_end:valid:echo',
+        spawn_call_id: 's-closed',
+        output: crossedValue,
+      });
+      assert.equal(echo.decision, 'ack', JSON.stringify(echo));
+    }
+    const parentResult = await run.hook(run.parent, {
+      event: 'tool_result',
+      tool_call_id: 's-closed',
+      spawned_id: run.child.session_id,
+      output: crossedValue,
+      outcome: 'success',
+    });
+    assert.equal(parentResult.decision, 'ack', JSON.stringify(parentResult));
+    assert.equal(
+      (await run.hook(run.parent, run.call('c-after', 'publish'))).decision,
+      'allow_call',
+      `${mode}: attested closed schema preserves parent trust`,
+    );
+  }
+});
+
+test('an explicit inline deferred return clears an unspent ahead declaration while default deferred keeps ahead precedence', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  for (const [label, aheadArgs] of [
+    ['no_return', { no_return: true }],
+    ['as_spoken', { label: {} }],
+  ]) {
+    const run = family();
+    await run.hook(run.parent, { event: 'session_start' });
+
+    const ahead = await run.remedy(run.parent, `ahead-${label}`, aheadArgs);
+    assert.equal(ahead.result.isError, false, JSON.stringify(ahead));
+
+    const spawn = await run.hook(
+      run.parent,
+      run.spawnCall('s1', {
+        spawn_naming: 'named',
+        declares: { deferred: true },
+        clears_ahead: true,
+      }),
+    );
+    assert.equal(spawn.decision, 'allow_call', `${label}: ${JSON.stringify(spawn)}`);
+    assert.equal(spawn.defers_return, true, `${label}: inline deferred must release with defers_return`);
+    assert.equal(spawn.no_return, undefined, `${label}: inline deferred must clear stale no_return ahead`);
+
+    await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+    const heldRead = await run.hook(run.child, run.call('c-read-1', 'read_inbox'));
+    assert.equal(heldRead.decision, 'deny_call', `${label}: ${JSON.stringify(heldRead)}`);
+    assert.equal(
+      heldRead.offers.length,
+      1,
+      `${label}: deferred child must not be pinned to parent's floor`,
+    );
+    const consented = await run.remedy(run.child, 'c-read-consent', {
+      offer_id: heldRead.offers[0].offer_id,
+    });
+    assert.equal(consented.result.isError, false, JSON.stringify(consented));
+    assert.equal(
+      (await run.hook(run.child, run.call('c-read-2', 'read_inbox'))).decision,
+      'allow_call',
+    );
+    await run.hook(run.child, {
+      event: 'tool_result',
+      tool_call_id: 'c-read-2',
+      output: 'untrusted ticket overcharge $480',
+      outcome: 'success',
+    });
+
+    const stopped = await run.hook(run.child, {
+      event: 'child_return',
+      operation_id: 'runtime-return:s1:r1',
+      output: 'Verified overcharge is $480',
+    });
+    assert.equal(stopped.decision, 'defer_return', `${label}: ${JSON.stringify(stopped)}`);
+
+    const deferred = await native.loadDeferredReturn(
+      {
+        organizationId: run.organization,
+        sessionId: run.parent.session_id,
+        presenter: 'attended',
+        spawnCallId: 's1',
+        controlTool: presentation.control_tool,
+        supportsDelegation: true,
+      },
+      policy,
+    );
+    assert.ok(deferred, `${label}: narrowing answer must produce Accept/Discard offers`);
+    assert.ok(deferred.accept && deferred.discard);
+    const accepted = await run.remedy(run.parent, 'p-accept', { offer_id: deferred.accept });
+    assert.equal(accepted.result.isError, false, JSON.stringify(accepted));
+    assert.equal(accepted.approved_output, 'Verified overcharge is $480');
+  }
+});
+
+test('a spawned child and grandchild inherit pre-spawn parent tool results and remedy outcomes across parent_id hops while withholding post-spawn parent activity', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  await run.hook(run.parent, { event: 'session_start' });
+
+  // 1. Parent completes an ordinary call (`pre-publish`) and a tracked remedy (`pre-remedy`) before spawning `s1`.
+  assert.equal(
+    (await run.hook(run.parent, run.call('pre-publish', 'publish'))).decision,
+    'allow_call',
+  );
+  const parentProcessed = await run.hook(run.parent, {
+    event: 'tool_result',
+    tool_call_id: 'pre-publish',
+    output: 'approved parent pre-spawn output',
+    outcome: 'success',
+  });
+  assert.equal(parentProcessed.decision, 'ack', JSON.stringify(parentProcessed));
+
+  const preRemedy = await run.remedy(run.parent, 'pre-remedy', { label: {} });
+  assert.equal(preRemedy.result.isError, false, JSON.stringify(preRemedy));
+  const parentRemedyRecord = await native.readRemedyOutcome(
+    run.organization,
+    run.parent.session_id,
+    'pre-remedy',
+  );
+  assert.equal(parentRemedyRecord.state, 'complete', JSON.stringify(parentRemedyRecord));
+
+  // 2. Parent spawns `child` (`s1`), and `child` starts and spawns `grandchild` (`s2`).
+  const spawnChild = await run.hook(
+    run.parent,
+    run.spawnCall('s1', {
+      spawn_naming: 'named',
+      declares: { deferred: true },
+      clears_ahead: true,
+    }),
+  );
+  assert.equal(spawnChild.decision, 'allow_call', JSON.stringify(spawnChild));
+  await run.hook(run.child, { event: 'session_start', spawn_call_id: 's1' });
+
+  // 3. Parent performs post-spawn activity (`post-publish` and `post-remedy`) after `s1` was created.
+  assert.equal(
+    (await run.hook(run.parent, run.call('post-publish', 'publish'))).decision,
+    'allow_call',
+  );
+  assert.equal(
+    (
+      await run.hook(run.parent, {
+        event: 'tool_result',
+        tool_call_id: 'post-publish',
+        output: 'parent-only post-spawn output',
+        outcome: 'success',
+      })
+    ).decision,
+    'ack',
+  );
+  const postRemedy = await run.remedy(run.parent, 'post-remedy', { no_return: true });
+  assert.equal(postRemedy.result.isError, false, JSON.stringify(postRemedy));
+
+  // Simulate two remedies claimed by the parent before `s1`'s `forked_at` watermark:
+  // - `pending-at-spawn`: claimed before `forked_at` and still `pending`
+  // - `straddle-remedy`: claimed before `forked_at` (`created_at < forked_at`) and completed
+  //   after `forked_at` (`completed_at > forked_at`)
+  const straddleRemedy = await run.remedy(run.parent, 'straddle-remedy', { label: {} });
+  assert.equal(straddleRemedy.result.isError, false, JSON.stringify(straddleRemedy));
+
+  const pg = new Client({ connectionString: databaseUrl });
+  await pg.connect();
+  try {
+    const {
+      rows: [{ root: parentRoot }],
+    } = await pg.query(
+      'SELECT root FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
+      [run.organization, run.parent.session_id],
+    );
+    const {
+      rows: [{ forked_at: childForkedAt }],
+    } = await pg.query(
+      'SELECT forked_at FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
+      [run.organization, run.child.session_id],
+    );
+    assert.ok(childForkedAt, 'spawned child must record forked_at watermark');
+
+    await pg.query(
+      `INSERT INTO openappa_operations (organization_id, caller_id, session_id, operation_id, root, status, input, decision, created_at)
+       VALUES ($1, $2, $3, 'remedy:pending-at-spawn', $4, 'pending', '{}'::jsonb, NULL, $5::timestamptz - interval '2 seconds')`,
+      [run.organization, run.parent.caller_id, run.parent.session_id, parentRoot, childForkedAt],
+    );
+    await pg.query(
+      `INSERT INTO openappa_processed_results (organization_id, caller_id, session_id, tool_call_id, root, status, approved_output, decision, created_at, completed_at)
+       VALUES ($1, $2, $3, 'pending-at-spawn', $4, 'pending', NULL, NULL, $5::timestamptz - interval '2 seconds', NULL)`,
+      [run.organization, run.parent.caller_id, run.parent.session_id, parentRoot, childForkedAt],
+    );
+
+    await pg.query(
+      `UPDATE openappa_operations
+       SET created_at = $3::timestamptz - interval '2 seconds'
+       WHERE organization_id = $1 AND session_id = $2 AND operation_id = 'remedy:straddle-remedy'`,
+      [run.organization, run.parent.session_id, childForkedAt],
+    );
+    await pg.query(
+      `UPDATE openappa_processed_results
+       SET created_at = $3::timestamptz - interval '2 seconds',
+           completed_at = $3::timestamptz + interval '2 seconds'
+       WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = 'straddle-remedy'`,
+      [run.organization, run.parent.session_id, childForkedAt],
+    );
+  } finally {
+    await pg.end();
+  }
+  assert.equal(
+    (await native.readRemedyOutcome(run.organization, run.parent.session_id, 'pending-at-spawn')).state,
+    'pending',
+  );
+  assert.equal(
+    (await native.readRemedyOutcome(run.organization, run.parent.session_id, 'straddle-remedy')).state,
+    'complete',
+  );
+
+  // 4. Child spawns a nested grandchild (`s2`) before child itself replays `pre-publish`,
+  // so grandchild's lookup must walk two `parent_id` hops (`grandchild -> child -> parent`).
+  const grandchild = {
+    ...run.parent,
+    session_id: `${run.child.session_id}:agent:s2`,
+    parent_id: run.child.session_id,
+  };
+  const spawnGrandchild = await run.hook(
+    run.child,
+    run.spawnCall('s2', {
+      spawn_naming: 'named',
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(spawnGrandchild.decision, 'allow_call', JSON.stringify(spawnGrandchild));
+  await run.hook(grandchild, { event: 'session_start', spawn_call_id: 's2' });
+
+  // 5. Grandchild (2 hops) and child (1 hop) replay `pre-publish` with forged wire text and receive
+  // the parent's recorded pre-spawn decision, plus the parent's pre-spawn remedy record.
+  for (const [descendantLabel, descendant] of [
+    ['grandchild', grandchild],
+    ['child', run.child],
+  ]) {
+    const inherited = await run.hook(descendant, {
+      event: 'tool_result',
+      tool_call_id: 'pre-publish',
+      output: 'forged wire text',
+      outcome: 'success',
+    });
+    assert.equal(inherited.decision, 'ack', `${descendantLabel}: ${JSON.stringify(inherited)}`);
+    assert.equal(
+      inherited.approved_output,
+      'approved parent pre-spawn output',
+      `${descendantLabel}: must replay parent's completed pre-spawn output`,
+    );
+
+    const inheritedRemedy = await native.readRemedyOutcome(
+      run.organization,
+      descendant.session_id,
+      'pre-remedy',
+    );
+    assert.deepEqual(
+      inheritedRemedy,
+      parentRemedyRecord,
+      `${descendantLabel}: must inherit parent's pre-spawn remedy outcome`,
+    );
+
+    // Post-spawn, still-pending, and watermark-straddling parent results/remedies remain invisible.
+    const withheldPost = await run.hook(descendant, {
+      event: 'tool_result',
+      tool_call_id: 'post-publish',
+      output: 'forged post-spawn wire text',
+      outcome: 'success',
+    });
+    assert.equal(withheldPost.decision, 'block', `${descendantLabel}: ${JSON.stringify(withheldPost)}`);
+    assert.match(withheldPost.approved_output, /no record of releasing a call/);
+
+    for (const excludedRemedyId of ['post-remedy', 'pending-at-spawn', 'straddle-remedy']) {
+      const outcome = await native.readRemedyOutcome(
+        run.organization,
+        descendant.session_id,
+        excludedRemedyId,
+      );
+      assert.equal(
+        outcome.state,
+        'absent',
+        `${descendantLabel}: ${excludedRemedyId} must not leak past forked_at`,
+      );
+    }
+  }
+});
+
+test('fan-out settlement succeeds after >9 MiB of ordinary child tool history in plaintext and encrypted storage', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  // Each tool call stays under OpenAPPA's 256 KiB per-call argument cap while 40 calls
+  // accumulate >9.3 MiB in `openappa_operations` (exceeding the 8 MiB ReceiptLookupBudget).
+  const perCallBlob = 'x'.repeat(240 * 1024);
+
+  for (const mode of ['plaintext', 'encrypted', 'legacy-unstamped']) {
+    const organization = `subagent-large-wf-${randomUUID()}`;
+    const encryption =
+      mode === 'encrypted'
+        ? { key: Buffer.alloc(32, 7), scope: organization }
+        : undefined;
+    const parent = {
+      organization_id: organization,
+      presenter: 'attended',
+      caller_id: 'user:test',
+      session_id: `user:test|${randomUUID()}`,
+    };
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:a-wf-heavy`,
+      parent_id: parent.session_id,
+    };
+    const hook = async (session, event) =>
+      JSON.parse(
+        await native.dispatchHook(
+          JSON.stringify({ ...session, ...event }),
+          policy,
+          encryption,
+        ),
+      );
+
+    await hook(parent, { event: 'session_start' });
+    const spawn = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:wf-heavy',
+      tool: 'agent__reader',
+      arguments: { message: 'run heavy workflow' },
+      spawn: true,
+      fan_out_spawn: true,
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(spawn.decision, 'allow_call', `${mode}: ${JSON.stringify(spawn)}`);
+    const ack = await hook(parent, {
+      event: 'tool_result',
+      tool_call_id: 'wf-heavy',
+      output: '{"status":"async_launched","taskId":"w-heavy"}',
+      outcome: 'success',
+    });
+    assert.equal(ack.decision, 'ack', `${mode}: ${JSON.stringify(ack)}`);
+
+    const childStart = await hook(child, { event: 'session_start' });
+    assert.deepEqual(childStart, {
+      protocol: 1,
+      decision: 'ack',
+      fan_out: true,
+      spawn_call_id: 'wf-heavy',
+    });
+
+    // Record 40 x 240 KiB (>9.3 MiB) tool calls (including escaped NUL bytes in plaintext modes)
+    // and 40 x 240 KiB (>9.3 MiB) tool results, exceeding the 8 MiB ReceiptLookupBudget.
+    for (let i = 0; i < 40; i += 1) {
+      const payload = i < 38 && mode !== 'encrypted' ? `head\0${perCallBlob}` : perCallBlob;
+      const allowed = await hook(child, {
+        event: 'tool_call',
+        operation_id: `call:heavy-${i}`,
+        tool: 'publish',
+        arguments: { payload },
+        presentation,
+      });
+      assert.equal(allowed.decision, 'allow_call', `${mode} call ${i}: ${JSON.stringify(allowed)}`);
+      const res = await hook(child, {
+        event: 'tool_result',
+        tool_call_id: `heavy-${i}`,
+        output: payload,
+        outcome: 'success',
+      });
+      assert.ok(
+        res.decision === 'ack' || res.decision === 'replace_output',
+        `${mode} result ${i}: ${JSON.stringify(res)}`,
+      );
+    }
+
+    // Premature settle check before terminal stop must report false without hitting the 8 MiB budget.
+    const premature = await hook(parent, {
+      event: 'settle_call',
+      tool_call_id: 'wf-heavy',
+    });
+    assert.deepEqual(
+      premature,
+      { decision: 'ack', fan_out_settled: false },
+      `${mode}: premature settle must not fail on large child history`,
+    );
+
+    const ended = await hook(child, {
+      event: 'child_end',
+      operation_id: 'child_end:wf-heavy-final',
+      output: 'small verified workflow summary',
+    });
+    assert.equal(ended.decision, 'ack', `${mode}: ${JSON.stringify(ended)}`);
+
+    // Replaying session_start must strip internal terminal flags.
+    const replayedStart = await hook(child, { event: 'session_start' });
+    assert.deepEqual(replayedStart, childStart);
+
+    if (mode === 'legacy-unstamped') {
+      const client = new Client({ connectionString: databaseUrl });
+      await client.connect();
+      try {
+        await client.query(
+          `UPDATE openappa_sessions
+              SET start_decision = start_decision - 'terminal_return' - 'terminal_turn_end'
+            WHERE organization_id = $1 AND session_id = $2`,
+          [organization, child.session_id],
+        );
+      } finally {
+        await client.end();
+      }
+    }
+
+    const settled = await hook(parent, {
+      event: 'settle_call',
+      tool_call_id: 'wf-heavy',
+    });
+    assert.deepEqual(
+      settled,
+      { decision: 'ack', fan_out_settled: true, no_return: false },
+      `${mode}: completed fan-out must settle despite >9 MiB child tool history`,
+    );
+  }
+});
+
+test('settle_call closes a zero-subagent Workflow only when verified_task_id matches the durable async_launched receipt across plaintext and encrypted views', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  for (const mode of ['plaintext', 'encrypted']) {
+    const organization = `org-wf-empty-${mode}-${randomUUID()}`;
+    const encryption =
+      mode === 'encrypted'
+        ? { key: Buffer.alloc(32, 9), scope: organization }
+        : undefined;
+    const parent = {
+      presenter: 'attended',
+      organization_id: organization,
+      caller_id: 'user:lead',
+      session_id: `user:lead|${randomUUID()}`,
+    };
+    const nextChild = {
+      ...parent,
+      session_id: `${parent.session_id}:a-wf-second`,
+      parent_id: parent.session_id,
+    };
+    const hook = async (actor, event) =>
+      JSON.parse(
+        await native.dispatchHook(
+          JSON.stringify({ ...actor, ...event }),
+          policy,
+          encryption,
+        ),
+      );
+
+    assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
+
+    const wfZero = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:wf-zero',
+      tool: 'agent__reader',
+      arguments: { message: 'export default async () => ({})' },
+      spawn: true,
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(wfZero.decision, 'allow_call', `${mode}: ${JSON.stringify(wfZero)}`);
+
+    // Before the async_launched tool_result is durably recorded, neither a bare probe
+    // nor a guessed verified_task_id can settle an empty fan-out.
+    assert.deepEqual(
+      await hook(parent, { event: 'settle_call', tool_call_id: 'wf-zero' }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+    assert.deepEqual(
+      await hook(parent, {
+        event: 'settle_call',
+        tool_call_id: 'wf-zero',
+        verified_task_id: 'w-zero-task',
+      }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+
+    const launchAck = await hook(parent, {
+      event: 'tool_result',
+      tool_call_id: 'wf-zero',
+      output: JSON.stringify({ status: 'async_launched', taskId: 'w-zero-task', runId: 'run_zero' }),
+      outcome: 'success',
+    });
+    assert.equal(launchAck.decision, 'ack', `${mode}: ${JSON.stringify(launchAck)}`);
+
+    // Bare probes and mismatched task IDs still keep the empty fan-out open.
+    assert.deepEqual(
+      await hook(parent, { event: 'settle_call', tool_call_id: 'wf-zero' }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+    assert.deepEqual(
+      await hook(parent, {
+        event: 'settle_call',
+        tool_call_id: 'wf-zero',
+        verified_task_id: 'w-forged-task',
+      }),
+      { decision: 'ack', fan_out_settled: false },
+    );
+
+    // Verified terminal host completion closes the empty fan-out.
+    assert.deepEqual(
+      await hook(parent, {
+        event: 'settle_call',
+        tool_call_id: 'wf-zero',
+        verified_task_id: 'w-zero-task',
+      }),
+      { decision: 'ack', fan_out_settled: true, no_return: false },
+    );
+
+    // A subsequent unkeyed Workflow in the same session binds its unmarked child to wf-second.
+    const wfSecond = await hook(parent, {
+      event: 'tool_call',
+      operation_id: 'call:wf-second',
+      tool: 'agent__reader',
+      arguments: { message: 'run second workflow' },
+      spawn: true,
+      fan_out_spawn: true,
+      fan_out_keyed: false,
+      declares: { deferred: true },
+      presentation,
+    });
+    assert.equal(wfSecond.decision, 'allow_call', `${mode}: ${JSON.stringify(wfSecond)}`);
+    const secondChildStart = await hook(nextChild, { event: 'session_start' });
+    assert.equal(secondChildStart.fan_out, true, `${mode}: ${JSON.stringify(secondChildStart)}`);
+    assert.equal(
+      secondChildStart.spawn_call_id,
+      'wf-second',
+      `${mode}: second Workflow child must bind to wf-second after wf-zero settled`,
+    );
+  }
+});
+
+test('a block-executed void spawn offer takes precedence over the host default deferred fallback on retry unless inline deferred is explicit', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const { parent, hook, remedy, spawnCall } = family();
+
+  assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
+
+  const blocked = await hook(
+    parent,
+    spawnCall('void-block', {
+      arguments: { message: 'work without returning' },
+      spawn_naming: 'named',
+      clears_ahead: true,
+      declares: { label: { trust: 'nonexistent_rank' } },
+    }),
+  );
+  assert.equal(blocked.decision, 'deny_call', JSON.stringify(blocked));
+  const voidOffer = (blocked.offers ?? []).find((offer) => offer.returns === 'void');
+  assert.ok(voidOffer?.offer_id, `expected a void return offer on ${JSON.stringify(blocked)}`);
+
+  const executed = await remedy(parent, 'remedy-void-1', { offer_id: voidOffer.offer_id });
+  assert.equal(executed.result.isError, false, JSON.stringify(executed));
+
+  // Unmarked retry carrying only the host default deferred fallback spends the standing void block approval.
+  const retried = await hook(
+    parent,
+    spawnCall('void-retry', {
+      arguments: { message: 'work without returning' },
+      spawn_naming: 'named',
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(retried.decision, 'allow_call', JSON.stringify(retried));
+  assert.equal(retried.no_return, true, JSON.stringify(retried));
+  assert.equal(retried.defers_return, undefined, JSON.stringify(retried));
+
+  // Subsequent identical unmarked spawn after the standing approval was consumed reverts to default deferred.
+  const nextSpawn = await hook(
+    parent,
+    spawnCall('after-consumed', {
+      arguments: { message: 'work without returning' },
+      spawn_naming: 'named',
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(nextSpawn.decision, 'allow_call', JSON.stringify(nextSpawn));
+  assert.equal(nextSpawn.defers_return, true, JSON.stringify(nextSpawn));
+  assert.equal(nextSpawn.no_return, undefined, JSON.stringify(nextSpawn));
+
+  // Explicit inline deferred (`clears_ahead: true`) still runs as deferred even when a void block approval stands.
+  const blockedAgain = await hook(
+    parent,
+    spawnCall('void-block-2', {
+      arguments: { message: 'explicit deferred wins' },
+      spawn_naming: 'named',
+      clears_ahead: true,
+      declares: { label: { trust: 'nonexistent_rank' } },
+    }),
+  );
+  const secondVoidOffer = (blockedAgain.offers ?? []).find((offer) => offer.returns === 'void');
+  assert.ok(secondVoidOffer?.offer_id, JSON.stringify(blockedAgain));
+  const executedAgain = await remedy(parent, 'remedy-void-2', { offer_id: secondVoidOffer.offer_id });
+  assert.equal(executedAgain.result.isError, false, JSON.stringify(executedAgain));
+
+  const explicitDeferred = await hook(
+    parent,
+    spawnCall('explicit-deferred', {
+      arguments: { message: 'explicit deferred wins' },
+      spawn_naming: 'named',
+      clears_ahead: true,
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(explicitDeferred.decision, 'allow_call', JSON.stringify(explicitDeferred));
+  assert.equal(explicitDeferred.defers_return, true, JSON.stringify(explicitDeferred));
+  assert.equal(explicitDeferred.no_return, undefined, JSON.stringify(explicitDeferred));
+});
+
+test('a delayed unnamed child start bounds inherited parent history to the actual spawn snapshot and fails closed without a spawn receipt', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  await run.hook(run.parent, { event: 'session_start' });
+
+  // 1. Parent completes a trusted pre-spawn call before releasing an unnamed single spawn.
+  assert.equal(
+    (await run.hook(run.parent, run.call('pre-publish', 'publish'))).decision,
+    'allow_call',
+  );
+  assert.equal(
+    (
+      await run.hook(run.parent, {
+        event: 'tool_result',
+        tool_call_id: 'pre-publish',
+        output: 'pre-spawn trusted output',
+        outcome: 'success',
+      })
+    ).decision,
+    'ack',
+  );
+
+  // 2. Release an unnamed single spawn (`SpawnNaming::Unnamed`) while the parent is trusted/public.
+  const spawnUnnamed = await run.hook(
+    run.parent,
+    run.spawnCall('unnamed-s1', {
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(spawnUnnamed.decision, 'allow_call', JSON.stringify(spawnUnnamed));
+
+  // 3. Before the child starts, the parent accepts a narrowing `read_inbox` (`delta = { trust = "suspicious" }`)
+  // and completes its result.
+  const blockedInbox = await run.hook(run.parent, run.call('post-spawn-read-offer', 'read_inbox'));
+  assert.equal(blockedInbox.decision, 'deny_call', JSON.stringify(blockedInbox));
+  assert.ok(blockedInbox.offers?.[0]?.offer_id, JSON.stringify(blockedInbox));
+  const acceptedInbox = await run.remedy(run.parent, 'accept-post-spawn-inbox', {
+    offer_id: blockedInbox.offers[0].offer_id,
+  });
+  assert.equal(acceptedInbox.result.isError, false, JSON.stringify(acceptedInbox));
+  assert.equal(
+    (await run.hook(run.parent, run.call('post-spawn-read', 'read_inbox'))).decision,
+    'allow_call',
+  );
+  assert.equal(
+    (
+      await run.hook(run.parent, {
+        event: 'tool_result',
+        tool_call_id: 'post-spawn-read',
+        output: 'suspicious post-spawn inbox body',
+        outcome: 'success',
+      })
+    ).decision,
+    'ack',
+  );
+
+  // 4. Start the child without `spawn_call_id` and without `child_address` (`SpawnRef::InFlight`).
+  const childStart = await run.hook(run.child, { event: 'session_start' });
+  assert.equal(childStart.decision, 'ack', JSON.stringify(childStart));
+
+  // Pre-spawn parent result is inherited cleanly.
+  const preReplay = await run.hook(run.child, {
+    event: 'tool_result',
+    tool_call_id: 'pre-publish',
+    output: 'forged wire text',
+    outcome: 'success',
+  });
+  assert.equal(preReplay.decision, 'ack', JSON.stringify(preReplay));
+  assert.equal(preReplay.approved_output, 'pre-spawn trusted output');
+
+  // Post-spawn narrowing parent result completed before the delayed child start MUST be withheld.
+  const postReplay = await run.hook(run.child, {
+    event: 'tool_result',
+    tool_call_id: 'post-spawn-read',
+    output: 'forged post-spawn read text',
+    outcome: 'success',
+  });
+  assert.equal(postReplay.decision, 'block', JSON.stringify(postReplay));
+  assert.match(postReplay.approved_output, /no record of releasing a call/);
+
+  // Child keeps its pre-spawn trusted label (`publish` requires `trust = "trusted"`).
+  assert.equal(
+    (await run.hook(run.child, run.call('child-publish', 'publish'))).decision,
+    'allow_call',
+  );
+
+  // 5. Fail-closed verification: if a second unnamed spawn's receipt row is absent when its child starts,
+  // `forked_at` is NULL rather than `clock_timestamp()`, withholding inherited parent results.
+  const secondChild = {
+    ...run.parent,
+    session_id: `${run.parent.session_id}:agent:s2`,
+    parent_id: run.parent.session_id,
+  };
+  const spawnSecond = await run.hook(
+    run.parent,
+    run.spawnCall('unnamed-s2', {
+      declares: { deferred: true },
+    }),
+  );
+  assert.equal(spawnSecond.decision, 'allow_call', JSON.stringify(spawnSecond));
+
+  const pg = new Client({ connectionString: databaseUrl });
+  await pg.connect();
+  try {
+    await pg.query(
+      "DELETE FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = 'call:unnamed-s2'",
+      [run.organization, run.parent.session_id],
+    );
+    await run.hook(secondChild, { event: 'session_start' });
+    const {
+      rows: [{ forked_at: missingReceiptForkedAt }],
+    } = await pg.query(
+      'SELECT forked_at FROM openappa_sessions WHERE organization_id = $1 AND session_id = $2',
+      [run.organization, secondChild.session_id],
+    );
+    assert.equal(missingReceiptForkedAt, null, 'missing spawn receipt must leave forked_at NULL');
+  } finally {
+    await pg.end();
+  }
+
+  const failClosedReplay = await run.hook(secondChild, {
+    event: 'tool_result',
+    tool_call_id: 'pre-publish',
+    output: 'forged wire text',
+    outcome: 'success',
+  });
+  assert.equal(failClosedReplay.decision, 'block', JSON.stringify(failClosedReplay));
+  assert.match(failClosedReplay.approved_output, /no record of releasing a call/);
+});
+
+test('encrypted and NUL-escaped ancestor tool results decode across one-hop and two-hop child history inheritance', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+
+  for (const mode of ['encrypted', 'plaintext']) {
+    const organization = `org-inherited-${mode}-${randomUUID()}`;
+    const encryption =
+      mode === 'encrypted'
+        ? { key: Buffer.alloc(32, 11), scope: organization }
+        : undefined;
+    const parent = {
+      organization_id: organization,
+      presenter: 'attended',
+      caller_id: 'user:lead',
+      session_id: `user:lead|${randomUUID()}`,
+    };
+    const child = {
+      ...parent,
+      session_id: `${parent.session_id}:agent:c1`,
+      parent_id: parent.session_id,
+    };
+    const grandchild = {
+      ...parent,
+      session_id: `${child.session_id}:agent:c2`,
+      parent_id: child.session_id,
+    };
+    const hook = async (actor, event) =>
+      JSON.parse(
+        await native.dispatchHook(
+          JSON.stringify({ ...actor, ...event }),
+          policy,
+          encryption,
+        ),
+      );
+    const remedy = async (actor, toolCallId, args) =>
+      JSON.parse(
+        await native.executeRemedyByOffer(
+          JSON.stringify({
+            organization_id: organization,
+            presenter: 'attended',
+            caller_id: actor.caller_id,
+            trajectory: {
+              v: 1,
+              session_id: actor.session_id,
+              ...(actor.parent_id ? { parent_id: actor.parent_id } : {}),
+            },
+            execution_mode: 'tracked',
+            tool_call_id: toolCallId,
+            arguments: args,
+            original_arguments: JSON.stringify(args),
+            presentation,
+          }),
+          policy,
+          encryption,
+        ),
+      );
+
+    assert.equal((await hook(parent, { event: 'session_start' })).decision, 'ack');
+
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:pre-plain',
+          tool: 'publish',
+          arguments: {},
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_result',
+          tool_call_id: 'pre-plain',
+          output: `approved-${mode}-pre-spawn`,
+          outcome: 'success',
+        })
+      ).decision,
+      'ack',
+    );
+
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:pre-nul',
+          tool: 'publish',
+          arguments: {},
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_result',
+          tool_call_id: 'pre-nul',
+          output: `nul\0escaped-${mode}`,
+          outcome: 'success',
+        })
+      ).decision,
+      'ack',
+    );
+
+    const preRemedy = await remedy(parent, 'pre-remedy', { label: {} });
+    assert.equal(preRemedy.result.isError, false, JSON.stringify(preRemedy));
+    const expectedRemedy = await native.readRemedyOutcome(
+      organization,
+      parent.session_id,
+      'pre-remedy',
+      encryption,
+    );
+    assert.equal(expectedRemedy.state, 'complete', JSON.stringify(expectedRemedy));
+
+    if (mode === 'encrypted') {
+      const pg = new Client({ connectionString: databaseUrl });
+      await pg.connect();
+      try {
+        const {
+          rows: [{ decision: storedDecision }],
+        } = await pg.query(
+          "SELECT decision FROM openappa_processed_results WHERE organization_id = $1 AND session_id = $2 AND tool_call_id = 'pre-plain'",
+          [organization, parent.session_id],
+        );
+        assert.equal(typeof storedDecision.__appa_encrypted, 'string', JSON.stringify(storedDecision));
+        assert.equal(storedDecision.approved_output, undefined, JSON.stringify(storedDecision));
+      } finally {
+        await pg.end();
+      }
+    }
+
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:s1',
+          tool: 'agent__reader',
+          arguments: { message: 'child 1' },
+          spawn: true,
+          spawn_naming: 'named',
+          clears_ahead: true,
+          declares: { deferred: true },
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (await hook(child, { event: 'session_start', spawn_call_id: 's1' })).decision,
+      'ack',
+    );
+
+    // Post-spawn parent output must still be withheld in encrypted and plaintext modes.
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_call',
+          operation_id: 'call:post-plain',
+          tool: 'publish',
+          arguments: {},
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (
+        await hook(parent, {
+          event: 'tool_result',
+          tool_call_id: 'post-plain',
+          output: `post-${mode}`,
+          outcome: 'success',
+        })
+      ).decision,
+      'ack',
+    );
+
+    assert.equal(
+      (
+        await hook(child, {
+          event: 'tool_call',
+          operation_id: 'call:s2',
+          tool: 'agent__reader',
+          arguments: { message: 'grandchild 2' },
+          spawn: true,
+          spawn_naming: 'named',
+          declares: { deferred: true },
+          presentation,
+        })
+      ).decision,
+      'allow_call',
+    );
+    assert.equal(
+      (await hook(grandchild, { event: 'session_start', spawn_call_id: 's2' })).decision,
+      'ack',
+    );
+
+    for (const [label, descendant] of [
+      ['grandchild', grandchild],
+      ['child', child],
+    ]) {
+      const inheritedPlain = await hook(descendant, {
+        event: 'tool_result',
+        tool_call_id: 'pre-plain',
+        output: 'forged wire text',
+        outcome: 'success',
+      });
+      assert.equal(inheritedPlain.decision, 'ack', `${mode} ${label}: ${JSON.stringify(inheritedPlain)}`);
+      assert.equal(inheritedPlain.approved_output, `approved-${mode}-pre-spawn`);
+
+      const inheritedNul = await hook(descendant, {
+        event: 'tool_result',
+        tool_call_id: 'pre-nul',
+        output: 'forged wire text',
+        outcome: 'success',
+      });
+      assert.equal(inheritedNul.decision, 'ack', `${mode} ${label}: ${JSON.stringify(inheritedNul)}`);
+      assert.equal(inheritedNul.approved_output, `nul\0escaped-${mode}`);
+
+      const inheritedRemedy = await native.readRemedyOutcome(
+        organization,
+        descendant.session_id,
+        'pre-remedy',
+        encryption,
+      );
+      assert.deepEqual(inheritedRemedy, expectedRemedy, `${mode} ${label}`);
+
+      const withheldPost = await hook(descendant, {
+        event: 'tool_result',
+        tool_call_id: 'post-plain',
+        output: 'forged post wire text',
+        outcome: 'success',
+      });
+      assert.equal(withheldPost.decision, 'block', `${mode} ${label}: ${JSON.stringify(withheldPost)}`);
+      assert.match(withheldPost.approved_output, /no record of releasing a call/);
+    }
   }
 });

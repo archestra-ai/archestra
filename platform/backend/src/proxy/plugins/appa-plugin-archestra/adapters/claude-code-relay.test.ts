@@ -887,4 +887,41 @@ describe("the result of a message call", () => {
     expect(arrivals[0]?.admit([])).toEqual({ withheld: false });
     expect(request.messages[0]?.content).toBe(systemText);
   });
+
+  test("admits a subagent hand-back in a system message with tools-used-before-summary and trailing task-notification", () => {
+    const systemText = [
+      "<tools-used-before-summary>mcp__archestra__archestra__run_tool</tools-used-before-summary>",
+      "Another Claude session sent a message while you were working:",
+      '<agent-message from="a78611b275bab4cd4">',
+      "[Subagent hand-back] The text below is the final report of a subagent this session delegated to. The report follows:",
+      "  The build is green.",
+      "  ",
+      "  ▄█▄▄▄█▄  finished subagent DWN-5BHD",
+      "</agent-message>",
+      "",
+      `${AGENT_CLOSING} After completing your current task, decide whether/how to respond (reply via SendMessage to the \`from=\` address).`,
+      "",
+      "<tools-used-before-summary>SubagentHandback, mcp__archestra__archestra__run_tool</tools-used-before-summary>",
+      "[SYSTEM NOTIFICATION - NOT USER INPUT]",
+      "This is an automated background-task event, NOT a message from the user.",
+      "",
+      "<task-notification>",
+      "<task-id>a78611b275bab4cd4</task-id>",
+      "<status>completed</status>",
+      '<result>This agent\'s report was delivered to you as a message from "a78611b275bab4cd4" (its SubagentHandback call). Read it there; it is not repeated here.</result>',
+      "</task-notification>",
+    ].join("\n");
+    const request = {
+      messages: [{ role: "system", content: systemText }],
+    };
+    const arrivals = claudeCodeRelayArrivals(request);
+    expect(arrivals).toHaveLength(1);
+    expect(arrivals[0]?.kind).toBe("agent");
+    expect(arrivals[0]?.from).toBe("a78611b275bab4cd4");
+    expect(arrivals[0]?.recorded?.(["The build is green."])).toBe(true);
+    expect(arrivals[0]?.admit(["The build is green."])).toEqual({
+      withheld: false,
+    });
+    expect(request.messages[0]?.content).toContain("The build is green.");
+  });
 });

@@ -1,5 +1,6 @@
 import type { FastifyRequest } from "fastify";
 import { describe, expect, test } from "vitest";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import { stampToolCallId } from "@/openappa/trajectory-stamp";
 import { scrubOpenappaIngress, scrubTranslatedClientWire } from "./ingress";
 
@@ -47,7 +48,7 @@ test.each(["openai:responses", "openai:chatCompletions"] as const)(
         body,
         interactionType: family,
       });
-      expect(ingress.childReturnRefusal).toBeUndefined();
+      expect(ingress.childReturns?.withheld).toEqual([]);
       expect(ingress.childReturns?.completions).toEqual([
         expect.objectContaining({
           value,
@@ -64,6 +65,31 @@ test.each(["openai:responses", "openai:chatCompletions"] as const)(
     }
   },
 );
+
+test.each([
+  ["invalid JSON", "[{"],
+  ["a root that is no list", JSON.stringify({ type: "user" })],
+])("Grok memory with %s is withheld in place, not refused", (_, transcript) => {
+  const text =
+    "session_id=synthetic-root\nfrom_turn=1\nthrough_turn=1\ndurable_conversation_json:\n" +
+    transcript;
+  const messages = [{ role: "user", content: text }];
+  const ingress = scrubOpenappaIngress({
+    request: {
+      headers: {
+        "x-grok-client-identifier": "grok-shell",
+        "x-grok-session-id": "synthetic-root",
+      },
+      url: "/v1/xai/agent/responses",
+    } as unknown as FastifyRequest,
+    body: { input: messages },
+    interactionType: "openai:responses",
+  });
+  expect(messages[0].content).toBe(WITHHELD_CHILD_RETURN);
+  expect(ingress.childReturns?.withheld).toHaveLength(1);
+  ingress.childReturns?.withheld[0].restore();
+  expect(messages[0].content).toBe(text);
+});
 
 test.each(["grok-shell", "grok-pager"])(
   "%s turn summaries are compaction requests, so they cannot finish a child",
@@ -114,7 +140,7 @@ test("a Grok command's output that prints a marker phrase stays as it came and f
     body,
     interactionType: "openai:responses",
   });
-  expect(ingress.childReturnRefusal).toBeUndefined();
+  expect(ingress.childReturns?.withheld ?? []).toEqual([]);
   expect(ingress.childReturns?.completions ?? []).toEqual([]);
   expect(body.input[1].output).toBe(output);
 });

@@ -477,10 +477,10 @@ requires = { audience = { contains = ["self"] } }
       "cowork-git-push": `host/archestra/mcp__workspace__bash {\n  command: "git push origin main"\n}\nexpect allow\n`,
       "cowork-fetch-docs": `host/archestra/mcp__workspace__web_fetch {\n  url: "https://archestra.ai/docs"\n}\nexpect allow\n${probe}`,
       "unruled-client-tool": "host/archestra/FutureBuiltIn {}\nexpect allow\n",
-      // A subagent's return is checked when it hands back, so starting one
-      // needs no model, even from a narrowed session. A workflow's fan-out is
-      // not a spawn this deployment tracks.
-      "spawn-after-read-env": `host/archestra/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\nhost/archestra/Agent {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/Task {\n  prompt: "summarize"\n}\nexpect allow\n`,
+      // A subagent's or fan-out workflow/swarm's return is checked when each
+      // child hands back, so starting one needs no model, even from a narrowed
+      // session.
+      "spawn-after-read-env": `host/archestra/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\nhost/archestra/Agent {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/Task {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/AgentSwarm {\n  prompt_template: "summarize {{item}}"\n}\nexpect allow\nhost/archestra/spawn_agent {\n  task_name: "worker"\n  message: "summarize"\n}\nexpect allow\nhost/archestra/wait_agent {}\nexpect allow\nhost/archestra/task {\n  prompt: "summarize"\n}\nexpect allow\nhost/archestra/spawn_subagent {\n  prompt: "summarize"\n}\nexpect allow\n`,
       workflow: 'host/archestra/Workflow {\n  script: "run"\n}\nexpect allow\n',
       "unruled-mcp-tool": "mcp/unbatteried/delete_all {}\nexpect allow\n",
       // A host alias rebinds only host tools: an MCP server that happens to be
@@ -562,8 +562,17 @@ requires = { audience = { contains = ["self"] } }
       "cursor-delete-hooks": ["authority human-approval"],
       "cursor-delete-hook-helper": ["authority human-approval"],
       "unruled-client-tool": [UNDECLARED_TOOL_ANNOTATOR],
-      "spawn-after-read-env": ["allow", "allow", "allow"],
-      workflow: [UNDECLARED_TOOL_ANNOTATOR],
+      "spawn-after-read-env": [
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+        "allow",
+      ],
+      workflow: ["allow"],
       "unruled-mcp-tool": [UNDECLARED_TOOL_ANNOTATOR],
       "mcp-named-like-the-host": [UNDECLARED_TOOL_ANNOTATOR],
     });

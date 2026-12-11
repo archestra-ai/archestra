@@ -17,7 +17,10 @@ use crate::{
     retained_refusal, run, sealed,
     session::session_actor,
 };
-use appa_eventlog::{OperationKey, ReceiptBinding, SessionScope, encryption::StorageCipher};
+use appa_eventlog::{
+    OperationKey, ReceiptBinding, SessionScope,
+    encryption::{StorageCipher, field_context},
+};
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
@@ -28,6 +31,14 @@ use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{panic::AssertUnwindSafe, time::SystemTime};
+
+#[derive(serde::Deserialize)]
+pub(crate) struct HostRemedyArgs {
+    #[serde(flatten)]
+    pub(crate) runtime: ExecuteRemedyPlanArgs,
+    #[serde(default)]
+    pub(crate) defer_return: bool,
+}
 
 /// Executes a remedy for the proxy-stamped trajectory, resolving that session
 /// from PostgreSQL. The caller, when present, is the receipt spender.
@@ -62,8 +73,7 @@ pub async fn execute_remedy_by_offer(
     }
     let visible_arguments = object_raw(&input.arguments, "remedy arguments")?;
     let original_arguments = original_arguments_raw(&input.original_arguments)?;
-    let _: ExecuteRemedyPlanArgs =
-        serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
+    let _: HostRemedyArgs = serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
     let state = initialized().await?;
     let owner = {
         let leased = state.lease().await?;
@@ -76,6 +86,7 @@ pub async fn execute_remedy_by_offer(
     };
     let input = Input {
         yell_receiver: None,
+        yell_subject: None,
         organization_id: owner.organization_id,
         // Scopes a caller-bound receipt to the authenticated spender. Absent
         // for an anonymous organization token.
@@ -84,6 +95,7 @@ pub async fn execute_remedy_by_offer(
         parent_id: owner.parent_id,
         principal: None,
         fork_of: None,
+        imports: Vec::new(),
         presenter: input.presenter,
         event: HookEventKind::Remedy,
         operation_id: None,
@@ -92,10 +104,15 @@ pub async fn execute_remedy_by_offer(
         arguments: Some(visible_arguments),
         original_arguments: Some(original_arguments),
         spawn: false,
+        fan_out_spawn: false,
+        fan_out_keyed: false,
+        fan_out_child: false,
+        settle_fan_out: false,
         output: None,
         spawned_id: None,
         spawn_call_id: None,
         child_native_id: None,
+        verified_task_id: None,
         outcome: None,
         owner_root: Some(owner.root),
         spelling: None,
@@ -106,6 +123,7 @@ pub async fn execute_remedy_by_offer(
         withhold_consult_content: input.withhold_consult_content,
         answered_call_ids: None,
         declares: None,
+        clears_ahead: false,
         spawn_naming: SpawnNaming::Unnamed,
     };
     validate(&input)?;
@@ -288,7 +306,13 @@ pub async fn read_remedy_outcome(
         let leased = state.lease().await?;
         let pg = &Sql(&leased.state.store);
         let operation_id = tracked_remedy_operation(&tool_call_id);
-        let Some(session_id) = remedy_session(pg, &organization_id, &session_id, &operation_id)?
+        let Some(session_id) = remedy_session(
+            pg,
+            &organization_id,
+            &session_id,
+            &tool_call_id,
+            &operation_id,
+        )?
         else {
             return Ok(RecordedRemedy {
                 state: "absent".to_owned(),
@@ -327,36 +351,44 @@ pub async fn read_remedy_outcome(
     }
 }
 
-/// The session that holds the remedy's receipt: this one, or the nearest session it was
-/// forked from, where the receipt predates the fork. A fork replays its source's history,
-/// so a remedy the source ran answers the fork's copy of its result, as
-/// [`inherited_result`] answers an ordinary call's.
+/// The session that holds the remedy's receipt: this one, or the nearest ancestor session
+/// it forked from (`forked_from`) or was spawned by (`parent_id`), where the remedy completed
+/// before `forked_at`. Forks and children that copy pre-spawn parent history (such as Codex
+/// `fork_turns="all"`) replay their source's completed pre-branch remedy results, just as
+/// [`inherited_result`] answers ordinary calls.
 fn remedy_session(
     pg: &Sql<'_>,
     organization_id: &str,
     session_id: &str,
+    tool_call_id: &str,
     operation_id: &str,
 ) -> napi::Result<Option<String>> {
-    let (organization_id, mut session, operation_id) = (
+    let (organization_id, mut current_session_id, tool_call_id, operation_id) = (
         organization_id.to_owned(),
         session_id.to_owned(),
+        tool_call_id.to_owned(),
         operation_id.to_owned(),
     );
     pg.with_client(move |client| {
         if client
             .query_opt(
                 "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
-                &[&organization_id, &session, &operation_id],
+                &[&organization_id, &current_session_id, &operation_id],
             )?
             .is_some()
         {
-            return Ok(Some(session));
+            return Ok(Some(current_session_id));
         }
+        let mut effective_cutoff: Option<SystemTime> = None;
         for _ in 0..MAX_FORK_DEPTH {
-            let Some((parent, forked_at)) = client
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`,
+            // `openappa_operations.session_id`, and `openappa_processed_results.session_id`
+            // store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
-                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                    &[&organization_id, &session_actor(&session)],
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
                 )?
                 .and_then(|row| {
                     row.get::<_, Option<String>>(0)
@@ -365,16 +397,40 @@ fn remedy_session(
             else {
                 return Ok(None);
             };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
+            // Tracked remedies complete both `openappa_operations` (which has no `completed_at`
+            // column) and `openappa_processed_results` (which records `completed_at` in
+            // `finish_remedy`). Require both rows complete with `COALESCE(r.completed_at,
+            // r.created_at) < cutoff` so a remedy claimed before a fork/spawn that is still
+            // pending or finishes afterward cannot leak into the descendant's history.
             if client
                 .query_opt(
-                    "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3 AND created_at < $4",
-                    &[&organization_id, &parent, &operation_id, &forked_at],
+                    "SELECT 1 \
+                     FROM openappa_operations o \
+                     JOIN openappa_processed_results r \
+                       ON r.organization_id = o.organization_id \
+                      AND r.session_id = o.session_id \
+                      AND r.tool_call_id = $4 \
+                     WHERE o.organization_id = $1 \
+                       AND o.session_id = $2 \
+                       AND o.operation_id = $3 \
+                       AND o.status = 'complete' \
+                       AND r.status = 'complete' \
+                       AND COALESCE(r.completed_at, r.created_at) < $5",
+                    &[
+                        &organization_id,
+                        &ancestor_session_id,
+                        &operation_id,
+                        &tool_call_id,
+                        &cutoff,
+                    ],
                 )?
                 .is_some()
             {
-                return Ok(Some(parent));
+                return Ok(Some(ancestor_session_id));
             }
-            session = parent;
+            current_session_id = ancestor_session_id;
         }
         Ok(None)
     })
@@ -949,26 +1005,34 @@ fn raw_object_value(arguments: Option<&RawValue>, name: &str) -> napi::Result<Va
 /// sees an older result as unknown, which withholds it: the safe side.
 const MAX_FORK_DEPTH: usize = 32;
 
-/// The decision the session this one forks from processed for `call_id`, looked up the fork
-/// line. A fork accepts only results completed before it opened (see `open_fork`), so it
-/// replays the history it started with rather than later parent activity. A result completed
-/// before completion times were recorded falls back to its claim time.
+/// The decision the session this one forks from (or the parent session that spawned this child
+/// when the client copies pre-spawn parent history, such as Codex `fork_turns="all"`) processed
+/// for `call_id`, looked up the lineage line. Accepts only results completed before `forked_at`
+/// (see `open_fork` and `child_fork_watermark`), so it replays the history the trajectory started
+/// with rather than later parent activity. A result completed before completion times were recorded
+/// falls back to its claim time.
 pub(crate) fn inherited_result(
     pg: &Sql<'_>,
+    cipher: &StorageCipher,
     input: &Input,
     call_id: &str,
 ) -> napi::Result<Option<Value>> {
-    let (organization_id, mut session, call_id) = (
+    let (organization_id, mut current_session_id, call_id, cipher) = (
         input.organization_id.clone(),
         input.session_id.clone(),
         call_id.to_owned(),
+        cipher.clone(),
     );
     pg.with_client(move |client| {
+        let mut effective_cutoff: Option<SystemTime> = None;
         for _ in 0..MAX_FORK_DEPTH {
-            let Some((parent, forked_at)) = client
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
+            // `openappa_processed_results.session_id` store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
-                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                    &[&organization_id, &session_actor(&session)],
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
                 )?
                 .and_then(|row| {
                     row.get::<_, Option<String>>(0)
@@ -977,16 +1041,25 @@ pub(crate) fn inherited_result(
             else {
                 return Ok(None);
             };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
             if let Some(row) = client.query_opt(
                 "SELECT decision FROM openappa_processed_results WHERE session_id = $1 AND tool_call_id = $2 AND organization_id = $3 AND status = 'complete' AND COALESCE(completed_at, created_at) < $4",
-                &[&parent, &call_id, &organization_id, &forked_at],
+                &[&ancestor_session_id, &call_id, &organization_id, &cutoff],
             )? {
-                return row
-                    .get::<_, Option<Value>>(0)
-                    .map(sealed::unescape)
-                    .transpose();
+                let Some(stored) = row.get::<_, Option<Value>>(0) else {
+                    return Ok(None);
+                };
+                let context = field_context(&[
+                    "openappa_processed_results",
+                    &organization_id,
+                    &ancestor_session_id,
+                    &call_id,
+                    "decision",
+                ]);
+                return Ok(Some(cipher.open_json(&context, stored)?));
             }
-            session = parent;
+            current_session_id = ancestor_session_id;
         }
         Ok(None)
     })

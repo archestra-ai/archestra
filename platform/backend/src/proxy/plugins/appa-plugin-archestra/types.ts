@@ -384,12 +384,6 @@ export type AppaClientAdapter = {
    */
   readonly resumesForBackgroundReturns?: true;
   /**
-   * Automatic notifications and explicit polls can repeat the same ended
-   * value. Reuse a retained crossing only with an exact native child ID and
-   * value match; a client's envelope alone never proves a return.
-   */
-  readonly repeatsChildReturns?: true;
-  /**
    * Reads a native message between agents of one session, such as a
    * teammate writing to its lead. `to` is the recipient as the client names
    * it; `value` is the message text the runtime checks and retains. The

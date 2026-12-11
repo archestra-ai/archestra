@@ -102,8 +102,7 @@
           "type": "generic",
           "path": "/docs/pages/admin/upgrade-v1-4-to-v1-5.md"
         }
-      ],
-      "release-as": "1.5.0"
+      ]
     }
   },
   "plugins": [],

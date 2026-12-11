@@ -45,7 +45,7 @@ Parents can also declare return bounds prospectively before issuing the spawn by
 { "label": {} }
 ```
 
-Prospective declarations apply strictly to the parent's next immediate child spawn within the same turn. The declaration remains valid only while the parent's label remains unchanged. If intervening tool calls alter the parent's label, the declaration lapses. Prospective declarations must immediately precede the subagent call with no intervening tool invocations. An embedded host can clear an unspent prospective declaration with `Runtime::clear_return_ahead`, restoring the host's default return policy for the next spawn. Fan-out spawns ignore prospective declarations and take their return contract from `declares` or at the spawn block.
+A prospective declaration covers one spawn: the first spawn the parent proposes after it. Other tool calls MAY run between the declaration and that spawn. The declaration lapses if the parent's label at the spawn differs from its label at the declaration, or if a turn boundary of the parent lands between them. A spawn that meets a lapsed declaration gets its plain block. An embedded host can clear an unspent prospective declaration with `Runtime::clear_return_ahead`, restoring the host's default return policy for the next spawn. A fan-out spawn spends a prospective declaration without applying it, and takes their return contract from `declares` or at the spawn block.
 
 A host can also declare the return on the spawn's own `tool_call` event, in the `declares` field. The field takes `label`, `return_schema`, `no_return`, or `deferred`:
 

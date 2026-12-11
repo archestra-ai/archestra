@@ -16,6 +16,7 @@ import { boundGithubApiUrl } from "./bound-github-api-url";
 import { servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
+import { bundledGithubContextNoop } from "./github-context-noop";
 import { HelperSlots } from "./helper-slots";
 
 /**
@@ -154,6 +155,16 @@ class OpenAppaHelperBridge {
           reason: `credential ${entry.credential} ${CREDENTIAL_FAILURES[entry.failure]}`,
         };
       secretEnv.push({ name: entry.credential, value: entry.value });
+    }
+
+    if (
+      install.batteryName === "github" &&
+      install.packageHash === null &&
+      external.kind === "context" &&
+      external.name === "github" &&
+      bundledGithubContextNoop(params.request)
+    ) {
+      return { kind: "answered", answer: { version: 1, answer: null } };
     }
 
     const githubApiUrl = await boundGithubApiUrl({

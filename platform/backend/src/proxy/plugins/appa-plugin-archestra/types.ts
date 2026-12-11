@@ -24,6 +24,15 @@ export type AppaChildTrajectoryReceiptOutput = {
   inHistory: boolean;
 };
 
+export type AppaPreflightRunToolArgs = (params: {
+  requestedName: string;
+  toolArgs: Record<string, unknown>;
+  agentId: string;
+  organizationId?: string;
+  userId?: string;
+  conversationId?: string;
+}) => Promise<string | null>;
+
 export type AppaTrustedContext = {
   /** Established by the proxy after authentication and session-root validation. */
   session: OpenAppaSession;
@@ -35,6 +44,8 @@ export type AppaTrustedContext = {
   >;
   /** What the proxy prepared for this request before any adapter saw it. */
   request: AppaPreparedRequest;
+  /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
+  preflightRunToolArgs?: AppaPreflightRunToolArgs;
   /** Server-recognized client maintenance, not a child completion. */
   compaction?: boolean;
   /** Stable teammate identity from this caller's allowed native spawn. */
@@ -58,6 +69,8 @@ export type AppaTrustedContext = {
   agentRuntimeRun?: true;
   /** Present only for the proxy's loopback Chat call path. */
   chatSource?: AppaChatSource;
+  /** Server-verified persisted conversations row ID (internal Chat and its in-process subagents). */
+  conversationId?: string;
   /**
    * Activation captured for this request. Later phases must not re-read the
    * switch, so a change between requests does not land mid-stream.
@@ -158,7 +171,10 @@ export type AppaClientAdapter = {
     supportsMultiple?: boolean;
     /** Keep questions with more choices on the gateway; never discard options. */
     maxOptions?: number;
-    fromAskUser?(args: AskUserArguments): Record<string, unknown>;
+    fromAskUser?(
+      args: AskUserArguments,
+      context?: { headers?: IncomingHttpHeaders; requestBody?: unknown },
+    ): Record<string, unknown>;
     /**
      * Approve or Deny from the tool's result. `asked` is the question the
      * platform wrote for the review; the ruling is read against it, never
@@ -225,6 +241,12 @@ export type AppaClientAdapter = {
     context: AppaMatchContext,
     sessionId: string,
   ): string | undefined;
+  /**
+   * True for client-generated ephemeral side requests (such as a zero-tool tab
+   * title prompt) that carry no tools or tool history and should not open a
+   * persisted OpenAPPA trajectory.
+   */
+  isEphemeralSideRequest?(context: AppaMatchContext): boolean;
   /**
    * For a side review, the session it assesses. A side review is a model call
    * that the client makes by itself to assess another session's action, such

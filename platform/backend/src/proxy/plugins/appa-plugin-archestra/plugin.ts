@@ -206,6 +206,7 @@ import {
   APPA_WITHDRAWN_CHILD_RETURN,
   type AppaChildTrajectory,
   type AppaClientAdapter,
+  type AppaPreflightRunToolArgs,
   type AppaRelayArrival,
   type AppaRelayMessage,
   type AppaTrustedContext,
@@ -225,6 +226,7 @@ type AppaPluginBinding = {
   /** Limits later hooks to reporting and prevents a second recovery attempt. */
   reportingRecovery?: boolean;
   session: OpenAppaSession;
+  profileId: string;
   identity: AppaTrustedContext["toolIdentity"];
   adapter: AppaClientAdapter | undefined;
   request: AppaTrustedContext["request"];
@@ -240,6 +242,8 @@ type AppaPluginBinding = {
   sideRequest: ClaudeSideRequest | undefined;
   /** True on internal loopback Chat requests. */
   chat: boolean;
+  /** Server-verified persisted conversations row ID when executing within UI Chat. */
+  conversationId?: string;
   compaction: boolean;
   requestHeaders: IncomingHttpHeaders;
   /** No person is there to answer this request's approvals. */
@@ -276,6 +280,10 @@ type AppaPluginBinding = {
    * enforcement was off: its results and its teammates' launches.
    */
   unenforcedCalls: UnenforcedCalls;
+  /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
+  preflightRunToolArgs?: AppaPreflightRunToolArgs;
+  /** Non-waivable `archestra__run_tool` schema-error call IDs from the latest tool-call batch. */
+  lastInvalidRunToolCallIds: Set<string>;
 };
 
 /** A request of a governed session, seen while enforcement is off. */
@@ -351,6 +359,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     });
     const binding: AppaPluginBinding = {
       session: trajectory.session,
+      profileId: trustedContext.profileId,
       identity: trustedContext.toolIdentity,
       adapter: trajectory.adapter,
       request: trustedContext.request,
@@ -373,6 +382,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             })
           : undefined,
       chat,
+      conversationId:
+        trustedContext.conversationId ??
+        (chat &&
+        !trajectory.session.parent_id &&
+        UUID_IDENTIFIER_PATTERN.test(trajectory.session.session_id)
+          ? trajectory.session.session_id
+          : undefined),
       compaction: trustedContext.compaction === true,
       threadContinue: trustedContext.thread === "continue",
       requestHeaders: context.headers,
@@ -393,6 +409,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ? clientSessionId(trustedContext.session.session_id)
         : undefined,
       unenforcedCalls: { reasons: new Map(), children: new Set() },
+      preflightRunToolArgs: trustedContext.preflightRunToolArgs,
+      lastInvalidRunToolCallIds: new Set(),
     };
     if (trajectory.child) {
       if (teammateId && trajectory.child.lineage) {
@@ -637,6 +655,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       Boolean(governed.parent_id) &&
       binding.runtimeSessionId !== governed.session_id;
     const preservedLaunchResults: Record<string, string> = {};
+    const parentSpawnCallId =
+      governed.parent_id && binding.adapter?.id === "codex"
+        ? await resolveSpawnCallId(binding)
+        : undefined;
     const nonHandbackResults = results
       .filter(
         (result) =>
@@ -644,7 +666,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           !binding.adapter?.isRelayTool?.(result.name, result.namespace) &&
           !isPeerInboxResult(binding, result.name, result.namespace) &&
           !childReturns.ignored.has(result.id) &&
-          !unansweredNotices.has(result.id),
+          !unansweredNotices.has(result.id) &&
+          !isInheritedInFlightParentSpawnResult(
+            binding,
+            governed,
+            parentSpawnCallId,
+            result,
+          ),
       )
       // An answer to an issued question is recognized as the very result the
       // client sent, so a result nothing rewrote goes on as that object.
@@ -1436,6 +1464,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     const binding = this.bindings.get(context.resources);
     if (!binding) return;
+    binding.lastInvalidRunToolCallIds = new Set();
     enterCapturedGuardrailsActivation("active");
     if (binding.compaction && context.toolCalls.length > 0) {
       throw new ApiError(
@@ -1600,9 +1629,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         notLoaded.set(call.id, notLoadedFeedback({ binding, call }));
       }
     }
+    const invalidRunToolCalls = await preflightInvalidRunToolCalls({
+      binding,
+      session,
+      calls: calls.filter(
+        (call) =>
+          !notLoaded.has(call.id) &&
+          !handbackIds.has(call.id) &&
+          !blockedTranscriptCalls.has(call.id) &&
+          !reusedNames.has(call.id),
+      ),
+      resolution: this.resolution(binding),
+    });
+    binding.lastInvalidRunToolCallIds = new Set(invalidRunToolCalls.keys());
     const relayCandidates = calls.filter(
       (call) =>
         !notLoaded.has(call.id) &&
+        !invalidRunToolCalls.has(call.id) &&
         !handbackIds.has(call.id) &&
         !blockedTranscriptCalls.has(call.id) &&
         !reusedNames.has(call.id) &&
@@ -1639,6 +1682,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     for (const call of calls) {
       if (
         notLoaded.has(call.id) ||
+        invalidRunToolCalls.has(call.id) ||
         handbackIds.has(call.id) ||
         blockedTranscriptCalls.has(call.id) ||
         reusedNames.has(call.id) ||
@@ -1652,6 +1696,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const rest = calls.filter(
       (call) =>
         !notLoaded.has(call.id) &&
+        !invalidRunToolCalls.has(call.id) &&
         !handbackIds.has(call.id) &&
         !blockedTranscriptCalls.has(call.id) &&
         !reusedNames.has(call.id) &&
@@ -1692,6 +1737,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         TimeInMs.Day,
       );
     }
+    for (const [id, feedback] of invalidRunToolCalls) {
+      decisionById.set(id, { kind: "deny", feedback });
+      // Argument preflight rejects malformed wrapper calls before runtime
+      // admission; cache the validation notice so replayed notice results
+      // resolve cleanly on subsequent turns without treating the error as a
+      // waivable policy refusal.
+      await cacheManager.set(
+        notLoadedRulingKey({ session, callId: id }),
+        feedback,
+        TimeInMs.Day,
+      );
+    }
     for (const id of blockedTranscriptCalls) {
       decisionById.set(id, {
         kind: "deny",
@@ -1712,8 +1769,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       }
     }
 
-    const refusals = [...decisionById.values()].flatMap((decision) =>
-      decision.kind === "deny"
+    const refusals = [...decisionById.entries()].flatMap(([id, decision]) =>
+      !invalidRunToolCalls.has(id) && decision.kind === "deny"
         ? [decision.diagnostic ?? decision.feedback]
         : [],
     );
@@ -1722,7 +1779,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       refuseSoftBlock(
         refusals.join("\n"),
         context.toolCalls
-          .filter((call) => decisionById.get(call.id)?.kind === "deny")
+          .filter(
+            (call) =>
+              !invalidRunToolCalls.has(call.id) &&
+              decisionById.get(call.id)?.kind === "deny",
+          )
           .map((call) => call.name),
       );
     const notice = binding.request.tools?.notice;
@@ -1910,7 +1971,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       // The registry pins `blocked` to the wire batch: the entry names the
       // call as given. The identity the runtime ruled on — the dispatch's
       // target — is what the notice and the refusal describe.
-      const identity = this.policyIdentity(binding, call);
+      const identity = invalidRunToolCalls.has(call.id)
+        ? {
+            name: call.name,
+            arguments: call.arguments,
+            custom: binding.request.customTools.has(call.name),
+            ...(call.namespace ? { namespace: call.namespace } : {}),
+          }
+        : this.policyIdentity(binding, call);
       let clarification = "";
       if (identity.dispatch) {
         const namespace = call.namespace
@@ -1975,16 +2043,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         const admitted = rest.flatMap((each) =>
           decisionById.get(each.id)?.kind === "allow" ? [each.id] : [],
         );
+        const isInvalidRunTool = invalidRunToolCalls.has(call.id);
         let transient: boolean;
         try {
           transient =
+            !isInvalidRunTool &&
             !unanswered &&
             !binding.request.defersTools &&
             binding.request.declaredTools.length > 0 &&
             !(await this.remedyToolsMissingBefore(session));
           // A client that defers tools has not failed to receive remedies: it
           // has not loaded the tools yet.
-          if (!unanswered && !transient && !binding.request.defersTools) {
+          if (
+            !isInvalidRunTool &&
+            !unanswered &&
+            !transient &&
+            !binding.request.defersTools
+          ) {
             await recordOpenAppaClientFailure({
               session,
               toolCallId: call.id,
@@ -2003,17 +2078,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         // on to the person as options.
         // A ruling with no plan can still advise a subagent route, which the
         // runtime renders whether or not it offers a plan; here it is cut too.
-        const contentMessage = notLoaded.has(call.id)
-          ? decision.feedback
-          : unanswered
-            ? ruling
-            : binding.request.defersTools
-              ? noPlan
-                ? ruling
-                : `${ruling}\n\n[appa] This client defers tools it has not loaded, and the ${archestraMcpBranding.serverName} MCP gateway remedy tools are not loaded in this session, so the ruling could not be offered as a remedy and the call is refused. Search for ${TOOL_GET_REMEDY_PLANS_SHORT_NAME} and ${TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME} with your tool search, then call the denied tool again to receive the remedy.`
-              : noPlan
-                ? `${withoutRemedySections(decision.feedback)}${clarification}${NO_REMEDY_PLAN_HINT}`
-                : `${withoutRemedySections(decision.feedback)}${clarification}\n\n${remedylessRefusalNote({ binding, transient })}`;
+        const contentMessage =
+          notLoaded.has(call.id) || isInvalidRunTool
+            ? decision.feedback
+            : unanswered
+              ? ruling
+              : binding.request.defersTools
+                ? noPlan
+                  ? ruling
+                  : `${ruling}\n\n[appa] This client defers tools it has not loaded, and the ${archestraMcpBranding.serverName} MCP gateway remedy tools are not loaded in this session, so the ruling could not be offered as a remedy and the call is refused. Search for ${TOOL_GET_REMEDY_PLANS_SHORT_NAME} and ${TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME} with your tool search, then call the denied tool again to receive the remedy.`
+                : noPlan
+                  ? `${withoutRemedySections(decision.feedback)}${clarification}${NO_REMEDY_PLAN_HINT}`
+                  : `${withoutRemedySections(decision.feedback)}${clarification}\n\n${remedylessRefusalNote({ binding, transient })}`;
         // The ruling reaches the model as the result of an undeclared notice
         // call. The client answers it with an error, and the next request
         // restores the denied call and the ruling from the call's arguments.
@@ -2365,19 +2441,30 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       "onToolCalls",
       async () => {
         const result = await this.guardedToolCalls(context);
-        if (this.bindings.get(context.resources)?.hardBlockSeen) return result;
-        if (result?.decision === "refuse")
+        const binding = this.bindings.get(context.resources);
+        if (binding?.hardBlockSeen) return result;
+        const invalidIds = binding?.lastInvalidRunToolCallIds;
+        if (
+          result?.decision === "refuse" &&
+          !(
+            result.refusal.blockedToolId &&
+            invalidIds?.has(result.refusal.blockedToolId)
+          )
+        )
           refuseSoftBlock(result.refusal.refusalMessage, [
             result.refusal.blockedToolName,
           ]);
+        const policyBlocked =
+          result?.decision === "allow"
+            ? result.blocked?.filter((block) => !invalidIds?.has(block.id))
+            : undefined;
         if (
-          result?.decision === "allow" &&
-          result.blocked?.length &&
-          !result.blocked.some((block) => isHardBlock(block.reason))
+          policyBlocked?.length &&
+          !policyBlocked.some((block) => isHardBlock(block.reason))
         )
           refuseSoftBlock(
-            result.blocked.map((block) => block.reason).join("\n"),
-            result.blocked.map((block) => block.name),
+            policyBlocked.map((block) => block.reason).join("\n"),
+            policyBlocked.map((block) => block.name),
           );
         return result;
       },
@@ -2677,6 +2764,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                   description,
                 })),
               },
+          {
+            headers: binding.requestHeaders,
+            requestBody: binding.requestBody,
+          },
         ),
       ),
     };
@@ -3214,6 +3305,98 @@ function signedCall(params: {
         }
       : signed,
   };
+}
+
+const UUID_IDENTIFIER_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function preflightInvalidRunToolCalls(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  calls: readonly ToolCall[];
+  resolution: ToolNameResolution;
+}): Promise<Map<string, string>> {
+  const invalid = new Map<string, string>();
+  const preflight = params.binding.preflightRunToolArgs;
+  if (
+    !preflight ||
+    !UUID_IDENTIFIER_PATTERN.test(params.session.organization_id)
+  ) {
+    return invalid;
+  }
+  const userId = params.session.caller_id?.startsWith("user:")
+    ? params.session.caller_id.slice("user:".length)
+    : undefined;
+  for (const call of params.calls) {
+    if (
+      params.binding.request.defersTools &&
+      !isDeclaredCall(params.binding, call)
+    ) {
+      continue;
+    }
+    const [target] = normalizeToolCallsForPolicy([call], params.resolution);
+    if (!target?.isRunToolDispatchTarget) continue;
+    const wrapperArgs = argumentRecordOf(call.arguments);
+    if (
+      !wrapperArgs ||
+      typeof wrapperArgs.tool_name !== "string" ||
+      wrapperArgs.tool_name.length === 0
+    ) {
+      continue;
+    }
+    const parsedToolArgs =
+      wrapperArgs.tool_args === undefined
+        ? {}
+        : readRunToolArgs(wrapperArgs.tool_args);
+    if (!parsedToolArgs) continue;
+    const agentId =
+      params.binding.identity.attestationOf(call.name, call.namespace)
+        ?.gatewayId ?? params.binding.profileId;
+    if (!UUID_IDENTIFIER_PATTERN.test(agentId)) continue;
+    try {
+      const refusal = await preflight({
+        requestedName: wrapperArgs.tool_name,
+        toolArgs: parsedToolArgs,
+        agentId,
+        organizationId: params.session.organization_id,
+        userId,
+        ...(params.binding.conversationId
+          ? { conversationId: params.binding.conversationId }
+          : {}),
+      });
+      if (refusal) invalid.set(call.id, refusal);
+    } catch (error) {
+      logger.warn(
+        { err: error, tool: wrapperArgs.tool_name, callId: call.id },
+        "OpenAPPA run_tool target schema preflight failed; continuing to policy evaluation",
+      );
+    }
+  }
+  return invalid;
+}
+
+function isInheritedInFlightParentSpawnResult(
+  binding: AppaPluginBinding,
+  session: OpenAppaSession,
+  parentSpawnId: string | undefined,
+  answer: LlmProxyToolResultsContext["toolResults"][number],
+): boolean {
+  if (!session.parent_id || binding.adapter?.id !== "codex") return false;
+  if (
+    !parentSpawnId ||
+    withoutTrajectoryStamp(answer.id) !== withoutTrajectoryStamp(parentSpawnId)
+  ) {
+    return false;
+  }
+  if (
+    answer.name !== "" &&
+    !binding.adapter.isSpawnTool(answer.name, answer.namespace)
+  ) {
+    return false;
+  }
+  return (
+    typeof answer.content === "string" && answer.content.trim() === "aborted"
+  );
 }
 
 async function resolveRuntimeCalls(params: {
@@ -6411,11 +6594,22 @@ async function recordInspectableHitlAnswer(params: {
       ? { isError: params.answer.isError }
       : {}),
   };
+  const cardLabels = asked.card.options.map((option) => option.label);
   let reading = labeledQuestionRuling(
     result,
     asked.card.shortQuestion ?? asked.card.question,
-    asked.card.options.map((option) => option.label),
+    cardLabels,
   );
+  if (
+    reading === "unrecognized" &&
+    asked.card.shortQuestion &&
+    asked.card.question !== asked.card.shortQuestion
+  ) {
+    // Clients whose AskUserQuestion schema omits option.preview receive the
+    // full question text instead of shortQuestion, so their textual answers
+    // echo asked.card.question.
+    reading = labeledQuestionRuling(result, asked.card.question, cardLabels);
+  }
   let answer =
     typeof reading === "object"
       ? hitlReviewCardAnswer(reading.label)

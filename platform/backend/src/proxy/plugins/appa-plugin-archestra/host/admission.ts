@@ -5,7 +5,7 @@ import logger from "@/logging";
 import { ConversationModel } from "@/models";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
-import { scopedSessionId } from "@/openappa/actor";
+import { clientSessionId, scopedSessionId } from "@/openappa/actor";
 import { forkedSession } from "@/openappa/lineage";
 import {
   APPA_PARENT_HEADER,
@@ -628,6 +628,18 @@ async function governedAdmission(params: {
       session = { ...session, fork_of: scopedSessionId(callerId, forkOf) };
       trajectory.session = session;
     }
+    if (
+      !runtimeSession &&
+      !subagentBinding &&
+      !trajectory.session.parent_id &&
+      !trajectory.child &&
+      trajectory.adapter?.isEphemeralSideRequest?.({
+        headers,
+        requestBody: params.originalRequest,
+      })
+    ) {
+      return { kind: "ungoverned" };
+    }
     if (await startedUnenforced(trajectory.session)) {
       // The session started while enforcement was off, or a person
       // superyelled it. OpenAPPA never governs it: the request goes on as
@@ -668,6 +680,7 @@ async function governedAdmission(params: {
     // user whose conversation it is: without one there is nothing to
     // check the binding against, so the request is refused rather than
     // bound unchecked.
+    let verifiedConversationId: string | undefined;
     if (isInternalChat && !appaUserId)
       throw new ApiError(
         403,
@@ -688,6 +701,22 @@ async function governedAdmission(params: {
           "OpenAPPA Chat session does not match the authenticated conversation",
         );
       }
+      verifiedConversationId = session.session_id;
+    } else if (subagentBinding && appaUserId) {
+      const rootCandidate = clientSessionId(
+        subagentBinding.session.session_id,
+      ).split(":")[0];
+      if (
+        rootCandidate &&
+        UUID_CONVERSATION_ID_PATTERN.test(rootCandidate) &&
+        (await ConversationModel.getAgentIdForUser(
+          rootCandidate,
+          appaUserId,
+          agent.organizationId,
+        ))
+      ) {
+        verifiedConversationId = rootCandidate;
+      }
     }
     return {
       kind: "governed",
@@ -696,7 +725,9 @@ async function governedAdmission(params: {
       callerId,
       family,
       hasNativeClientSession,
-      facts,
+      facts: verifiedConversationId
+        ? { ...facts, conversationId: verifiedConversationId }
+        : facts,
     };
   }
   if (
@@ -766,7 +797,11 @@ type AdmissionFacts = Pick<
   | "runtimeTaskId"
   | "agentRuntimeRun"
   | "chatSource"
+  | "conversationId"
 >;
+
+const UUID_CONVERSATION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type OpenappaPrincipal = {
   /** The user a platform credential proves, not one a header names. */

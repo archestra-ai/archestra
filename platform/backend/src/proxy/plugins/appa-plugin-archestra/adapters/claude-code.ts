@@ -1,5 +1,10 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { verifyChildTrajectoryReceipt } from "@/openappa/child-trajectory-receipt";
-import type { AppaSessionIdentity } from "@/openappa/wire";
+import {
+  type AppaSessionIdentity,
+  declaredInputSchema,
+  declaredToolEntries,
+} from "@/openappa/wire";
 import { parseClaudeMetadataSessionId } from "@/routes/proxy/utils/headers/session-id";
 import { ApiError } from "@/types";
 import type { CommonToolResult } from "@/types/common-llm-format";
@@ -40,6 +45,53 @@ export function claudeCodeNativeChildIds(context: AppaMatchContext): {
     parentNativeId: parentSessionId(context),
     childNativeId: childAgentId(context),
   };
+}
+
+/**
+ * Whether this Claude Code request's `AskUserQuestion` tool supports
+ * `option.preview`. Claude Code v2.1.337+ / v2.1.340 removed `preview` from
+ * `options.items.properties` (`additionalProperties: false`) and rejects cards
+ * that include it with `InputValidationError`.
+ */
+function claudeAskUserQuestionSupportsOptionPreview(context?: {
+  headers?: IncomingHttpHeaders;
+  requestBody?: unknown;
+}): boolean {
+  for (const entry of declaredToolEntries(context?.requestBody)) {
+    if (entry.namespace !== undefined || entry.name !== "AskUserQuestion") {
+      continue;
+    }
+    const schema = declaredInputSchema(entry.tool);
+    const questions = asRecord(asRecord(schema?.properties)?.questions);
+    const questionItem = asRecord(questions?.items);
+    const options = asRecord(asRecord(questionItem?.properties)?.options);
+    const optionItem = asRecord(options?.items);
+    if (!optionItem) continue;
+    const optionProperties = asRecord(optionItem.properties);
+    if (optionProperties && Object.hasOwn(optionProperties, "preview")) {
+      return true;
+    }
+    if (
+      (optionProperties && Object.keys(optionProperties).length > 0) ||
+      optionItem.additionalProperties === false
+    ) {
+      return false;
+    }
+  }
+  const userAgent = readHeader(context?.headers ?? {}, "user-agent") ?? "";
+  const match = /\bclaude-(?:cli|code)\/(\d+)\.(\d+)\.(\d+)\b/i.exec(userAgent);
+  if (match) {
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    const patch = Number(match[3]);
+    if (
+      major > 2 ||
+      (major === 2 && (minor > 1 || (minor === 1 && patch >= 337)))
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** A skill runs in the spawner's trajectory. An agent opens a new child trajectory. */
@@ -90,12 +142,17 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
     maxOptions: 4,
     // A review shows its call in each option's preview, inside the form, and
     // asks one line about it.
-    fromAskUser: (args: AskUserArguments) => {
-      const previews = showsCallPreview(args);
+    fromAskUser: (
+      args: AskUserArguments,
+      context?: { headers?: IncomingHttpHeaders; requestBody?: unknown },
+    ) => {
+      const previews =
+        claudeAskUserQuestionSupportsOptionPreview(context) &&
+        showsCallPreview(args);
       return {
         questions: [
           {
-            question: shownQuestion(args),
+            question: previews ? args.shortQuestion : args.question,
             // Claude Code's AskUserQuestion tab label is at most 12 characters.
             header: questionHeader(args.header, 12),
             options: args.options.map((option) => ({
@@ -110,8 +167,20 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
         ],
       };
     },
-    rulingFromResult: (result: NativeQuestionResult, asked: AskUserArguments) =>
-      structuredQuestionRuling(result, shownQuestion(asked)),
+    rulingFromResult: (
+      result: NativeQuestionResult,
+      asked: AskUserArguments,
+    ) => {
+      const primary = structuredQuestionRuling(result, shownQuestion(asked));
+      if (
+        primary === "unrecognized" &&
+        showsCallPreview(asked) &&
+        asked.question !== asked.shortQuestion
+      ) {
+        return structuredQuestionRuling(result, asked.question);
+      }
+      return primary;
+    },
     formFallback: true,
   };
   // Claude Code connects MCP servers in the background and declares this tool

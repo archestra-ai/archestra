@@ -1071,7 +1071,7 @@ const ITEM_ID_PREFIXES = {
   custom_tool_call_output: "ctco_",
 } as const;
 
-function declaredInputSchema(
+export function declaredInputSchema(
   tool: unknown,
 ): Record<string, unknown> | undefined {
   const record = asRecord(tool);

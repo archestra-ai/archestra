@@ -3,7 +3,7 @@ import {
   codexClientMetadataSessionId,
   isCodexClientMetadata,
 } from "@archestra/shared";
-import type { AppaSessionIdentity } from "@/openappa/wire";
+import { type AppaSessionIdentity, declaredToolEntries } from "@/openappa/wire";
 import { ApiError } from "@/types";
 import type { CommonToolResult } from "@/types/common-llm-format";
 import { asRecord } from "@/utils/as-record";
@@ -157,6 +157,46 @@ export class AppaCodexAdapter implements AppaClientAdapter {
     )
       return undefined;
     return { rootId: root ?? requester, requesterId: requester };
+  }
+
+  isEphemeralSideRequest(context: AppaMatchContext): boolean {
+    const body = asRecord(context.requestBody);
+    const metadata =
+      asRecord(body?.client_metadata) ?? asRecord(body?.metadata);
+    let turn: Record<string, unknown> | undefined;
+    try {
+      turn =
+        parseJsonHeader(context.headers, "x-codex-turn-metadata") ??
+        turnMetadataRecord(metadata?.["x-codex-turn-metadata"]);
+    } catch {
+      return false;
+    }
+    if (turn?.thread_source !== "thread_title") return false;
+    if (readHeader(context.headers, "x-appa-parent-id") !== undefined)
+      return false;
+    if (parentThreadId(context) !== undefined) return false;
+    if (Array.isArray(body?.tools) && body.tools.length > 0) return false;
+    if (
+      Array.isArray(body?.additional_tools) &&
+      body.additional_tools.length > 0
+    )
+      return false;
+    const input = Array.isArray(body?.input) ? body.input : [];
+    const hasToolActivity = input.some((item) => {
+      const type = asRecord(item)?.type;
+      return (
+        type === "function_call" ||
+        type === "function_call_output" ||
+        type === "custom_tool_call" ||
+        type === "custom_tool_call_output" ||
+        type === "mcp_call"
+      );
+    });
+    if (hasToolActivity) return false;
+    return (
+      declaredContainers(context.requestBody).length === 0 &&
+      declaredToolEntries(context.requestBody).length === 0
+    );
   }
 
   relayMessage(

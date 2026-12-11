@@ -20,7 +20,7 @@ runs:
   steps:
     - name: Generate a token
       id: generate-token
-      uses: archestra-ai/.github/actions/github-app-token@ceaa8e981fecf1a51f5df1008b689d98df86f7d0 # v1.46.3
+      uses: archestra-ai/.github/actions/github-app-token@e8b60bbd2019f5c249e3abd668d5a3937e54a4d8 # v1.47.2
       with:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.private-key }}

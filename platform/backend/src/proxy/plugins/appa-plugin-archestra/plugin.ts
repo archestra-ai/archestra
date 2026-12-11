@@ -6594,11 +6594,22 @@ async function recordInspectableHitlAnswer(params: {
       ? { isError: params.answer.isError }
       : {}),
   };
+  const cardLabels = asked.card.options.map((option) => option.label);
   let reading = labeledQuestionRuling(
     result,
     asked.card.shortQuestion ?? asked.card.question,
-    asked.card.options.map((option) => option.label),
+    cardLabels,
   );
+  if (
+    reading === "unrecognized" &&
+    asked.card.shortQuestion &&
+    asked.card.question !== asked.card.shortQuestion
+  ) {
+    // Clients whose AskUserQuestion schema omits option.preview receive the
+    // full question text instead of shortQuestion, so their textual answers
+    // echo asked.card.question.
+    reading = labeledQuestionRuling(result, asked.card.question, cardLabels);
+  }
   let answer =
     typeof reading === "object"
       ? hitlReviewCardAnswer(reading.label)

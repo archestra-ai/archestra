@@ -4793,10 +4793,15 @@ describe("asking through the client's own question tool", () => {
   function inspectableClaudeReview(params: {
     sessionId: string;
     offerId: string;
+    userAgent?: string;
+    requestBody?: unknown;
   }) {
     const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
     const context = requestContext({ sessionId: params.sessionId });
-    context.headers = { "user-agent": "claude-code/1" };
+    context.headers = { "user-agent": params.userAgent ?? "claude-code/1" };
+    if (params.requestBody !== undefined) {
+      context.requestBody = params.requestBody;
+    }
     const trusted = context.resources.get(
       APPA_PLUGIN_TRUSTED_CONTEXT,
     ) as AppaTrustedContext;
@@ -5024,6 +5029,128 @@ describe("asking through the client's own question tool", () => {
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);
+    }
+  });
+
+  test("preview-less Claude Code v2.1.340 inspectable review cards record textual Inspect, Allow, and Deny answers", async () => {
+    const modernRequestBody = {
+      tools: [
+        {
+          name: "AskUserQuestion",
+          input_schema: {
+            type: "object",
+            properties: {
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    question: { type: "string" },
+                    header: { type: "string" },
+                    multiSelect: { type: "boolean" },
+                    options: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                          label: { type: "string" },
+                          description: { type: "string" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const offerId = "offer-v21340-inspect-allow";
+    const allowSession = inspectableClaudeReview({
+      sessionId: "user:user|v21340-inspect-allow",
+      offerId,
+      userAgent: "claude-cli/2.1.340",
+      requestBody: modernRequestBody,
+    });
+    const review = makeReturnLabelReview(offerId);
+    await stageHitlReview({ session: allowSession.trusted.session, review });
+
+    const denyOfferId = "offer-v21340-inspect-deny";
+    const denySession = inspectableClaudeReview({
+      sessionId: "user:user|v21340-inspect-deny",
+      offerId: denyOfferId,
+      userAgent: "claude-cli/2.1.340",
+      requestBody: modernRequestBody,
+    });
+    await stageHitlReview({
+      session: denySession.trusted.session,
+      review: makeReturnLabelReview(denyOfferId),
+    });
+
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    const evaluateToolCalls = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([{ kind: "allow" }]);
+    try {
+      await allowSession.plugin.onSessionInit(allowSession.context);
+      const first = await allowSession.askCard();
+      expect(first.card.question).not.toBe("Run archestra__start_run?");
+      expect(first.card.options[0]).not.toHaveProperty("preview");
+      expect(first.card.options.map((option) => option.label)).toEqual([
+        "Allow",
+        "Deny",
+        "Inspect",
+      ]);
+
+      await allowSession.answer(first.answerId, first.card.question, "Inspect");
+      expect(
+        await peekHitlRuling({
+          session: allowSession.trusted.session,
+          offerId,
+        }),
+      ).toBeUndefined();
+
+      const inspected = await allowSession.askCard();
+      expect(inspected.reviewDetails).toContain("attention: human-approval");
+      expect(inspected.card.options[0]).not.toHaveProperty("preview");
+
+      const approved = await allowSession.answer(
+        inspected.answerId,
+        inspected.card.question,
+        "Allow",
+      );
+      expect(approved.guidance).toContain("approved OpenAPPA offer IDs");
+      expect(
+        await consumeHitlRuling({
+          session: allowSession.trusted.session,
+          offerId,
+        }),
+      ).toBe("approve");
+
+      await denySession.plugin.onSessionInit(denySession.context);
+      const denyCard = await denySession.askCard();
+      expect(denyCard.card.options[0]).not.toHaveProperty("preview");
+      await denySession.answer(
+        denyCard.answerId,
+        denyCard.card.question,
+        "Deny",
+      );
+      expect(
+        await consumeHitlRuling({
+          session: denySession.trusted.session,
+          offerId: denyOfferId,
+        }),
+      ).toBe("deny");
+    } finally {
+      evaluateToolCalls.mockRestore();
+      processResults.mockRestore();
+      await allowSession.plugin.onCleanup(allowSession.context);
+      await denySession.plugin.onCleanup(denySession.context);
     }
   });
 

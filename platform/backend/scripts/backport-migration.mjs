@@ -62,7 +62,8 @@ export function backportMigrations(params) {
   });
   if (sourceMigrations.length === 0) {
     throw new Error(
-      `Source commit ${resolvedFrom} does not add any Drizzle SQL migrations under ${migrationsRelToRoot}.`,
+      `Source commit ${resolvedFrom} does not add any Drizzle SQL migrations under ${migrationsRelToRoot}. ` +
+        "TypeScript-only src/database/schemas/ edits without SQL migrations should be cherry-picked directly without db:backport-migration.",
     );
   }
   for (const source of sourceMigrations) {
@@ -91,6 +92,18 @@ export function backportMigrations(params) {
     );
   }
 
+  const sourceSnapshots = extractSourceCommitSnapshots({
+    repoRoot,
+    migrationsRelToRoot,
+    fromCommit: resolvedFrom,
+  });
+  const baseTargetSnapshot = readLatestSnapshotAtRef({
+    repoRoot,
+    migrationsRelToRoot,
+    ref: resolvedBase,
+    journal: baseJournal,
+  });
+
   resetMigrationsDirectoryToRef({
     repoRoot,
     migrationsDir,
@@ -99,85 +112,115 @@ export function backportMigrations(params) {
   });
 
   const created = [];
-  for (const source of sourceMigrations) {
-    const beforeJournal = readLocalJournal(migrationsDir);
-    const beforeCount = beforeJournal.entries.length;
+  try {
+    for (const source of sourceMigrations) {
+      const beforeJournal = readLocalJournal(migrationsDir);
+      const beforeCount = beforeJournal.entries.length;
 
-    runDrizzleKit(
-      backendDir,
-      ["generate", `--name=${source.slug}`],
-      "drizzle-kit generate",
-    );
-
-    let afterJournal = readLocalJournal(migrationsDir);
-    if (afterJournal.entries.length === beforeCount) {
-      // Data-only migration (`--custom`) or second migration in a multi-migration PR
-      // whose schema diff was already captured by the first snapshot.
       runDrizzleKit(
         backendDir,
-        ["generate", "--custom", `--name=${source.slug}`],
-        "drizzle-kit generate --custom",
+        ["generate", `--name=${source.slug}`],
+        "drizzle-kit generate",
       );
-      afterJournal = readLocalJournal(migrationsDir);
+
+      let afterJournal = readLocalJournal(migrationsDir);
+      if (afterJournal.entries.length === beforeCount) {
+        // Data-only migration (`--custom`) or second migration in a multi-migration PR
+        // whose schema diff was already captured by the first snapshot.
+        runDrizzleKit(
+          backendDir,
+          ["generate", "--custom", `--name=${source.slug}`],
+          "drizzle-kit generate --custom",
+        );
+        afterJournal = readLocalJournal(migrationsDir);
+      }
+
+      if (afterJournal.entries.length !== beforeCount + 1) {
+        throw new Error(
+          `Expected drizzle-kit generate to append 1 journal entry for ${source.tag}, ` +
+            `got ${afterJournal.entries.length - beforeCount}.`,
+        );
+      }
+
+      // Compact fork-gap timestamping (`maxPriorWhen + 1`): keeps the stable
+      // branch's journal strictly monotonic and above the hash-tracking cutoff
+      // while staying inside
+      // the multi-hour timestamp gap below the next release line's first divergent
+      // migration, so even pre-injection images of a newer line never skip DDL.
+      const maxPriorWhen = beforeJournal.entries.reduce(
+        (max, entry) => (entry.when > max ? entry.when : max),
+        hashTrackedAfterWhen,
+      );
+      const compactWhen = maxPriorWhen + 1;
+      const newEntry = afterJournal.entries[afterJournal.entries.length - 1];
+      if (newEntry.when !== compactWhen) {
+        newEntry.when = compactWhen;
+        writeLocalJournal(migrationsDir, afterJournal);
+      }
+
+      const targetSqlPath = path.join(migrationsDir, `${newEntry.tag}.sql`);
+      writeFileSync(targetSqlPath, source.sqlBytes);
+      const actualHash = sha256Hex(readFileSync(targetSqlPath, "utf8"));
+      if (actualHash !== source.hash) {
+        throw new Error(
+          `SHA-256 mismatch after writing ${newEntry.tag}.sql (expected ${source.hash}, got ${actualHash}).`,
+        );
+      }
+
+      const prefix = newEntry.tag.split("_", 1)[0];
+      created.push({
+        sourceTag: source.tag,
+        targetTag: newEntry.tag,
+        when: newEntry.when,
+        hash: actualHash,
+        sqlPath: targetSqlPath,
+        snapshotPath: path.join(migrationsDir, "meta", `${prefix}_snapshot.json`),
+      });
     }
 
-    if (afterJournal.entries.length !== beforeCount + 1) {
-      throw new Error(
-        `Expected drizzle-kit generate to append 1 journal entry for ${source.tag}, ` +
-          `got ${afterJournal.entries.length - beforeCount}.`,
-      );
-    }
-
-    // Compact fork-gap timestamping (`maxPriorWhen + 1`): keeps the stable
-    // branch's journal strictly monotonic and above the hash-tracking cutoff
-    // while staying inside
-    // the multi-hour timestamp gap below the next release line's first divergent
-    // migration, so even pre-injection images of a newer line never skip DDL.
-    const maxPriorWhen = beforeJournal.entries.reduce(
-      (max, entry) => (entry.when > max ? entry.when : max),
-      hashTrackedAfterWhen,
+    // Verify that the regenerated Drizzle snapshot delta on the release branch matches
+    // the source commit's Drizzle snapshot delta (catching conflict-resolution mistakes
+    // where un-backported main columns/tables leaked into src/database/schemas/*.ts while
+    // main's copied .sql bytes did not create them).
+    const finalTargetJournal = readLocalJournal(migrationsDir);
+    const finalTargetSnapshot = readLatestLocalSnapshot(
+      migrationsDir,
+      finalTargetJournal,
     );
-    const compactWhen = maxPriorWhen + 1;
-    const newEntry = afterJournal.entries[afterJournal.entries.length - 1];
-    if (newEntry.when !== compactWhen) {
-      newEntry.when = compactWhen;
-      writeLocalJournal(migrationsDir, afterJournal);
-    }
-
-    const targetSqlPath = path.join(migrationsDir, `${newEntry.tag}.sql`);
-    writeFileSync(targetSqlPath, source.sqlBytes);
-    const actualHash = sha256Hex(readFileSync(targetSqlPath, "utf8"));
-    if (actualHash !== source.hash) {
-      throw new Error(
-        `SHA-256 mismatch after writing ${newEntry.tag}.sql (expected ${source.hash}, got ${actualHash}).`,
-      );
-    }
-
-    const prefix = newEntry.tag.split("_", 1)[0];
-    created.push({
-      sourceTag: source.tag,
-      targetTag: newEntry.tag,
-      when: newEntry.when,
-      hash: actualHash,
-      sqlPath: targetSqlPath,
-      snapshotPath: path.join(migrationsDir, "meta", `${prefix}_snapshot.json`),
+    assertSnapshotDeltaMatchesSource({
+      parentSourceSnapshot: sourceSnapshots.parentSnapshot,
+      finalSourceSnapshot: sourceSnapshots.fromSnapshot,
+      baseTargetSnapshot,
+      finalTargetSnapshot,
+      contextLabel: `backport of ${resolvedFrom.slice(0, 12)} onto ${resolvedBase.slice(0, 12)}`,
     });
-  }
 
-  // Verify snapshot parent chain and confirm zero remaining schema drift.
-  runDrizzleKit(backendDir, ["check"], "drizzle-kit check");
-  const countBeforeVerify = readLocalJournal(migrationsDir).entries.length;
-  const verifyOutput = runDrizzleKit(
-    backendDir,
-    ["generate"],
-    "drizzle-kit generate (drift check)",
-  );
-  const countAfterVerify = readLocalJournal(migrationsDir).entries.length;
-  if (countAfterVerify !== countBeforeVerify) {
-    throw new Error(
-      `Schema drift remained after backporting migrations (${countAfterVerify - countBeforeVerify} unexpected migration(s) generated). ` +
-        `Ensure src/database/schemas/*.ts matches the backported migration(s).\n${verifyOutput}`,
+    // Verify snapshot parent chain and confirm zero remaining schema drift.
+    runDrizzleKit(backendDir, ["check"], "drizzle-kit check");
+    const countBeforeVerify = readLocalJournal(migrationsDir).entries.length;
+    const verifyOutput = runDrizzleKit(
+      backendDir,
+      ["generate"],
+      "drizzle-kit generate (drift check)",
     );
+    const countAfterVerify = readLocalJournal(migrationsDir).entries.length;
+    if (countAfterVerify !== countBeforeVerify) {
+      throw new Error(
+        `Schema drift remained after backporting migrations (${countAfterVerify - countBeforeVerify} unexpected migration(s) generated). ` +
+          `Ensure src/database/schemas/*.ts matches the backported migration(s).\n${verifyOutput}`,
+      );
+    }
+  } catch (error) {
+    // Never leave half-regenerated/mismatched snapshots on disk if verification fails.
+    try {
+      resetMigrationsDirectoryToRef({
+        repoRoot,
+        migrationsDir,
+        migrationsRelToRoot,
+        baseRef: resolvedBase,
+      });
+    } catch {}
+    throw error;
   }
 
   if (stageGit) {
@@ -189,6 +232,66 @@ export function backportMigrations(params) {
     baseRef: resolvedBase,
     created,
   };
+}
+
+/**
+ * Verify that the Drizzle snapshot entity delta produced on the target release
+ * branch (`baseTargetSnapshot -> finalTargetSnapshot`) matches the Drizzle
+ * snapshot entity delta of the source commit (`parentSourceSnapshot -> finalSourceSnapshot`).
+ *
+ * Catches conflict-resolution mistakes where un-backported `main` columns/tables
+ * leaked into `src/database/schemas/*.ts` on the release branch (or where a
+ * backported column was omitted from `src/database/schemas/*.ts`), which
+ * `drizzle-kit check` alone cannot detect after copying `main`'s `.sql` bytes.
+ */
+export function assertSnapshotDeltaMatchesSource({
+  parentSourceSnapshot,
+  finalSourceSnapshot,
+  baseTargetSnapshot,
+  finalTargetSnapshot,
+  contextLabel = "backport",
+}) {
+  const sourceDelta = computeSnapshotEntityDelta(
+    parentSourceSnapshot,
+    finalSourceSnapshot,
+  );
+  const targetDelta = computeSnapshotEntityDelta(
+    baseTargetSnapshot,
+    finalTargetSnapshot,
+  );
+
+  const mismatches = [];
+  const allKeys = [
+    ...new Set([...sourceDelta.keys(), ...targetDelta.keys()]),
+  ].sort();
+
+  for (const key of allKeys) {
+    const src = sourceDelta.get(key) ?? null;
+    const dst = targetDelta.get(key) ?? null;
+    if (!src && dst) {
+      mismatches.push(
+        `  - ${key}: ${dst.kind} in release-branch Drizzle snapshot/TS schema, ` +
+          "but NOT part of the source commit's migration delta (remove un-backported main schema declarations)",
+      );
+    } else if (src && !dst) {
+      mismatches.push(
+        `  - ${key}: ${src.kind} in source commit's migration delta, ` +
+          "but missing from the release-branch Drizzle snapshot/TS schema",
+      );
+    } else if (src && dst && (src.kind !== dst.kind || src.after !== dst.after)) {
+      mismatches.push(
+        `  - ${key}: definition differs between source commit (${src.kind}: ${src.after}) ` +
+          `and release-branch snapshot (${dst.kind}: ${dst.after})`,
+      );
+    }
+  }
+
+  if (mismatches.length > 0) {
+    throw new Error(
+      `Regenerated Drizzle snapshot delta does not match copied SQL migration schema delta (${contextLabel}):\n` +
+        mismatches.join("\n"),
+    );
+  }
 }
 
 // ===
@@ -437,6 +540,148 @@ function writeLocalJournal(migrationsDir, journal) {
 function readJsonAtRef(repoRoot, ref, repoRelativePath) {
   const raw = git(["show", `${ref}:${repoRelativePath}`], repoRoot);
   return JSON.parse(raw);
+}
+
+function snapshotPrefixForJournal(journal) {
+  if (!journal?.entries?.length) return null;
+  const lastTag = journal.entries[journal.entries.length - 1].tag;
+  return lastTag.split("_", 1)[0];
+}
+
+function readLatestSnapshotAtRef({
+  repoRoot,
+  migrationsRelToRoot,
+  ref,
+  journal,
+}) {
+  const resolvedJournal =
+    journal ??
+    readJsonAtRef(repoRoot, ref, `${migrationsRelToRoot}/meta/_journal.json`);
+  const prefix = snapshotPrefixForJournal(resolvedJournal);
+  if (!prefix) return {};
+  return readJsonAtRef(
+    repoRoot,
+    ref,
+    `${migrationsRelToRoot}/meta/${prefix}_snapshot.json`,
+  );
+}
+
+function readLatestLocalSnapshot(migrationsDir, journal) {
+  const prefix = snapshotPrefixForJournal(journal);
+  if (!prefix) return {};
+  return JSON.parse(
+    readFileSync(
+      path.join(migrationsDir, "meta", `${prefix}_snapshot.json`),
+      "utf8",
+    ),
+  );
+}
+
+function extractSourceCommitSnapshots({
+  repoRoot,
+  migrationsRelToRoot,
+  fromCommit,
+}) {
+  const parents = git(["show", "-s", "--format=%P", fromCommit], repoRoot)
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const parent = parents[0];
+  return {
+    parentSnapshot: readLatestSnapshotAtRef({
+      repoRoot,
+      migrationsRelToRoot,
+      ref: parent,
+    }),
+    fromSnapshot: readLatestSnapshotAtRef({
+      repoRoot,
+      migrationsRelToRoot,
+      ref: fromCommit,
+    }),
+  };
+}
+
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
+}
+
+function flattenDrizzleSnapshot(snapshot) {
+  const flat = new Map();
+  if (!snapshot || typeof snapshot !== "object") return flat;
+
+  for (const [enumKey, enumObj] of Object.entries(snapshot.enums ?? {})) {
+    if (!enumObj || typeof enumObj !== "object") continue;
+    flat.set(
+      `enum:${enumKey}:meta`,
+      stableStringify({
+        name: enumObj.name ?? enumKey,
+        schema: enumObj.schema ?? "",
+      }),
+    );
+    for (const val of enumObj.values ?? []) {
+      flat.set(`enum:${enumKey}:value:${val}`, stableStringify(val));
+    }
+  }
+
+  for (const section of ["schemas", "sequences", "roles", "policies", "views"]) {
+    for (const [key, val] of Object.entries(snapshot[section] ?? {})) {
+      flat.set(`${section}:${key}`, stableStringify(val));
+    }
+  }
+
+  for (const [tblKey, tbl] of Object.entries(snapshot.tables ?? {})) {
+    if (!tbl || typeof tbl !== "object") continue;
+    flat.set(
+      `table:${tblKey}:meta`,
+      stableStringify({
+        name: tbl.name ?? tblKey,
+        schema: tbl.schema ?? "",
+        isRLSEnabled: Boolean(tbl.isRLSEnabled),
+      }),
+    );
+    for (const sub of [
+      "columns",
+      "indexes",
+      "foreignKeys",
+      "compositePrimaryKeys",
+      "uniqueConstraints",
+      "policies",
+      "checkConstraints",
+    ]) {
+      for (const [itemKey, itemVal] of Object.entries(tbl[sub] ?? {})) {
+        flat.set(`table:${tblKey}:${sub}:${itemKey}`, stableStringify(itemVal));
+      }
+    }
+  }
+
+  return flat;
+}
+
+function computeSnapshotEntityDelta(beforeSnapshot, afterSnapshot) {
+  const beforeMap = flattenDrizzleSnapshot(beforeSnapshot);
+  const afterMap = flattenDrizzleSnapshot(afterSnapshot);
+  const delta = new Map();
+
+  for (const key of new Set([...beforeMap.keys(), ...afterMap.keys()])) {
+    const beforeVal = beforeMap.get(key) ?? null;
+    const afterVal = afterMap.get(key) ?? null;
+    if (beforeVal === afterVal) continue;
+    const kind =
+      beforeVal === null
+        ? "added"
+        : afterVal === null
+          ? "removed"
+          : "modified";
+    delta.set(key, { kind, before: beforeVal, after: afterVal });
+  }
+  return delta;
 }
 
 function sha256Hex(text) {

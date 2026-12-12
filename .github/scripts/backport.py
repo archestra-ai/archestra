@@ -353,9 +353,16 @@ def backport_branch(number, target):
 
 
 def has_schema_changes(files):
-    return any(name.startswith("platform/backend/src/database/schemas/") or
-               (name.startswith("platform/backend/src/database/migrations/") and
-                (name.endswith(".sql") or "/meta/" in name)) for name in files)
+    # Pure TypeScript edits under src/database/schemas/ without SQL or Drizzle
+    # meta/ changes (e.g. $type<>, relations(), comments — already verified to
+    # have zero DDL drift on main) cherry-pick like ordinary code; only commits
+    # touching Drizzle SQL migrations or meta/ snapshots/journals require
+    # branch-local metadata regeneration via db:backport-migration.
+    return any(
+        name.startswith("platform/backend/src/database/migrations/")
+        and (name.endswith(".sql") or "/meta/" in name)
+        for name in files
+    )
 
 
 def main():

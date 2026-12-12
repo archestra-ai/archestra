@@ -821,3 +821,120 @@ export const queueBp15Table = pgTable("queue_bp_15", {
   },
 );
 
+test(
+  "rejects a release/1.5 backport PR on real PostgreSQL 18 when TS schemas + snapshot declare a leaked main column missing from the copied SQL, and allows pure TS-only schema edits",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // 1. Pure TypeScript-only `$type<>` / comment edit in `src/database/schemas/widgets.ts`
+    //    (zero SQL migrations, zero DDL drift) passes cleanly!
+    const widgetsSchemaPath = path.join(fx.schemasDir, "widgets.ts");
+    const originalWidgetsTs = readFileSync(widgetsSchemaPath, "utf8");
+    writeFileSync(
+      widgetsSchemaPath,
+      `${originalWidgetsTs}\n// TypeScript-only metadata export with zero PostgreSQL DDL drift\nexport type WidgetTypeMarker = { readonly version: 1 };\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(types): add TS-only schema helper");
+
+    await verifyPrMigrationBackports({
+      backendDir: fx.backendDir,
+      serverDatabaseUrl,
+      baseBranch: "main",
+      backportTargets: [],
+      log: () => {},
+    });
+
+    // 2. Now land TWO migrations on `main`:
+    //    - `leaked_main_col` on `widgets` (NOT backported to `release/1.5`!)
+    //    - `backported_col` on `widgets` (backported to `release/1.5`)
+    writeFileSync(
+      widgetsSchemaPath,
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  v14Note: text("v14_note"),
+  v15Region: text("v15_region"),
+  leakedMainCol: text("leaked_main_col"),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=add_leaked_main_col");
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): add leaked_main_col on main");
+
+    writeFileSync(
+      widgetsSchemaPath,
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  v14Note: text("v14_note"),
+  v15Region: text("v15_region"),
+  leakedMainCol: text("leaked_main_col"),
+  backportedCol: text("backported_col").default("safe").notNull(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=add_backported_col");
+    const bpSourceEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 410_000,
+    );
+    const bpSourceSql = readFileSync(
+      path.join(fx.migrationsDir, `${bpSourceEntry.tag}.sql`),
+      "utf8",
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): add backported_col on main");
+    fx.git("push", "-q", "origin", "HEAD:refs/heads/main");
+    fx.git("fetch", "-q", "origin");
+
+    // 3. On `release/1.5`, craft a broken backport PR that bypassed `db:backport-migration`:
+    //    - `schemas/widgets.ts` accidentally kept `leakedMainCol` from `main`
+    //    - `drizzle-kit generate` recorded BOTH `leaked_main_col` and `backported_col` in the snapshot
+    //      (so `drizzle-kit check` AND `drizzle-kit generate` zero-drift check both pass!)
+    //    - `.sql` was overwritten with `main`'s `bpSourceSql` (which ONLY adds `backported_col` —
+    //      and `release/1.5 -> main` ALSO converges because `main` later runs `add_leaked_main_col`!)
+    fx.git("checkout", "-q", "-B", "backport/release-1.5/leaked-col", "origin/release/1.5");
+    writeFileSync(
+      widgetsSchemaPath,
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  v14Note: text("v14_note"),
+  v15Region: text("v15_region"),
+  leakedMainCol: text("leaked_main_col"),
+  backportedCol: text("backported_col").default("safe").notNull(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=add_backported_col");
+    const relJournalPath = path.join(fx.migrationsDir, "meta", "_journal.json");
+    const relJournal = JSON.parse(readFileSync(relJournalPath, "utf8"));
+    const lastRelEntry = relJournal.entries[relJournal.entries.length - 1];
+    lastRelEntry.when =
+      relJournal.entries[relJournal.entries.length - 2].when + 1;
+    writeFileSync(relJournalPath, `${JSON.stringify(relJournal, null, 2)}\n`);
+    writeFileSync(
+      path.join(fx.migrationsDir, `${lastRelEntry.tag}.sql`),
+      bpSourceSql,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): broken backport leaking main TS column into snapshot");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "release/1.5",
+        log: () => {},
+      }),
+      /TypeScript schema \/ Drizzle snapshot mismatch with migrated PostgreSQL 18 'columns'.*widgets\.leaked_main_col.*MISSING/,
+    );
+  },
+);
+

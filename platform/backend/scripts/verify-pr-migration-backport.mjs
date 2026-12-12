@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { assertSnapshotDeltaMatchesSource } from "./backport-migration.mjs";
 import { HASH_TRACKED_MIGRATIONS_AFTER_WHEN } from "./stage-pending-migrations.mjs";
 
 // ===
@@ -315,6 +316,11 @@ export async function verifyPrMigrationBackports(params) {
           addedMigrations,
           schemaPatches: schemaPatch.trim().length > 0 ? [schemaPatch] : [],
           sharedPatches: sharedPatch.trim().length > 0 ? [sharedPatch] : [],
+          singleCommitParentRef: resolvedBaseRef,
+          singleCommitFinalSnapshot: readLatestLocalSnapshot(
+            worktreeMigrationsDir,
+            worktreeMeta.journal,
+          ),
         };
         return defaultPlan;
       };
@@ -404,6 +410,16 @@ export async function verifyPrMigrationBackports(params) {
             addedMigrations,
             schemaPatches,
             sharedPatches,
+            singleCommitParentRef:
+              commitList.length === 1 ? `${commitList[0]}^1` : null,
+            singleCommitFinalSnapshot:
+              commitList.length === 1
+                ? readLatestSnapshotFromGitRef({
+                    repoRoot,
+                    migrationsRepoRel,
+                    ref: commitList[0],
+                  })
+                : null,
           });
         } else {
           targetBackportPlans.set(targetBranch, getDefaultSinglePrPlan());
@@ -460,6 +476,36 @@ export async function verifyPrMigrationBackports(params) {
       refTemplates.set(ref, dbName);
       return dbName;
     };
+
+    // Verify on real PostgreSQL 18 that any migrations added on WORKTREE relative to
+    // `resolvedBaseRef` produce a live database catalog that matches what Drizzle
+    // generates directly from `WORKTREE`'s `src/database/schemas/*.ts` (catching
+    // backport conflict-resolution bugs where `meta/*_snapshot.json` and TS schemas
+    // declare leaked `main` columns/tables that the copied `.sql` never created).
+    if (
+      !skipSchemaDriftCheck &&
+      worktreeMeta.entries.length > baseInfo.meta.entries.length
+    ) {
+      log(
+        `  -> Verifying WORKTREE TypeScript schemas match migrated PostgreSQL 18 catalog relative to ${resolvedBaseRef}...`,
+      );
+      const baseTmpl = await getTemplateDbForRef(resolvedBaseRef);
+      await verifyTsSchemaDeltaMatchesMigratedDb({
+        repoRoot,
+        backendDir,
+        migrationsRepoRel,
+        baseRef: resolvedBaseRef,
+        baseMigrationsFolder: baseInfo.folder,
+        baseJournal: baseInfo.meta.journal,
+        schemasSourceDir: path.join(backendDir, "src/database/schemas"),
+        baseTemplateDb: baseTmpl,
+        actualCatalog: worktreeSnapshot,
+        cloneDbFromTemplate,
+        dbUrlFor,
+        scratch,
+        contextLabel: `WORKTREE (${normalizedBaseBranch}) vs ${resolvedBaseRef}`,
+      });
+    }
 
     // 3. Replay incoming upgrades into WORKTREE (and outgoing -> main when base is release/X.Y)
     log(`[3/4] Verifying real PostgreSQL 18 upgrade paths for base '${normalizedBaseBranch}'...`);
@@ -874,11 +920,22 @@ export async function verifyPrMigrationBackports(params) {
 
         // Drizzle TypeScript schema & snapshot generation simulation on a disposable worktree
         if (sim.plan.schemaPatches.length > 0 && !skipSchemaDriftCheck) {
+          const appliedBpCatalog = await withDb(dbUrlFor(appliedBpDb), (client) =>
+            dumpCatalog(client),
+          );
           await simulateDrizzleSchemaBackport({
             repoRoot,
             backendDir,
+            migrationsRepoRel,
+            sourceBaseRef: sim.plan.singleCommitParentRef ?? resolvedBaseRef,
+            sourceHeadSnapshot: sim.plan.singleCommitFinalSnapshot ?? null,
             targetRef: sim.targetRef,
             targetBranch,
+            targetBaseMigrationsFolder: sim.targetInfo.folder,
+            targetBaseTemplateDb: baseTargetTmpl,
+            appliedBackportCatalog: appliedBpCatalog,
+            cloneDbFromTemplate,
+            dbUrlFor,
             schemaPatches: sim.plan.schemaPatches,
             sharedPatches: sim.plan.sharedPatches,
             addedMigrations,
@@ -1070,8 +1127,16 @@ function verifyDrizzleSchemaIntegrity({
 async function simulateDrizzleSchemaBackport({
   repoRoot,
   backendDir,
+  migrationsRepoRel,
+  sourceBaseRef,
+  sourceHeadSnapshot,
   targetRef,
   targetBranch,
+  targetBaseMigrationsFolder,
+  targetBaseTemplateDb,
+  appliedBackportCatalog,
+  cloneDbFromTemplate,
+  dbUrlFor,
   schemaPatches,
   sharedPatches = [],
   addedMigrations,
@@ -1174,6 +1239,13 @@ async function simulateDrizzleSchemaBackport({
     }
 
     const wtMigrationsDir = path.join(wtBackend, "src/database/migrations");
+    const baseTargetJournal = JSON.parse(
+      readFileSync(path.join(wtMigrationsDir, "meta/_journal.json"), "utf8"),
+    );
+    const baseTargetSnapshot = readLatestLocalSnapshot(
+      wtMigrationsDir,
+      baseTargetJournal,
+    );
     const env = {
       ...process.env,
       ARCHESTRA_DATABASE_URL: databaseUrl,
@@ -1246,6 +1318,28 @@ async function simulateDrizzleSchemaBackport({
       );
     }
 
+    if (sourceBaseRef && sourceHeadSnapshot) {
+      const parentSourceSnapshot = readLatestSnapshotFromGitRef({
+        repoRoot,
+        migrationsRepoRel,
+        ref: sourceBaseRef,
+      });
+      const finalTargetJournal = JSON.parse(
+        readFileSync(path.join(wtMigrationsDir, "meta/_journal.json"), "utf8"),
+      );
+      const finalTargetSnapshot = readLatestLocalSnapshot(
+        wtMigrationsDir,
+        finalTargetJournal,
+      );
+      assertSnapshotDeltaMatchesSource({
+        parentSourceSnapshot,
+        finalSourceSnapshot: sourceHeadSnapshot,
+        baseTargetSnapshot,
+        finalTargetSnapshot,
+        contextLabel: `simulated backport onto ${targetRef}`,
+      });
+    }
+
     const checkSim = spawnSync(process.execPath, [drizzleBin, "check"], {
       cwd: wtBackend,
       env,
@@ -1285,6 +1379,22 @@ async function simulateDrizzleSchemaBackport({
         `Backporting TypeScript schema changes onto ${targetRef} left ${countAfterDrift - countBeforeDrift} unexpected migration(s) of drift not covered by the PR's SQL migration(s).`,
       );
     }
+
+    await verifyTsSchemaDeltaMatchesMigratedDb({
+      repoRoot,
+      backendDir: wtBackend,
+      migrationsRepoRel,
+      baseRef: targetRef,
+      baseMigrationsFolder: targetBaseMigrationsFolder,
+      baseJournal: baseTargetJournal,
+      schemasSourceDir: path.join(wtBackend, "src/database/schemas"),
+      baseTemplateDb: targetBaseTemplateDb,
+      actualCatalog: appliedBackportCatalog,
+      cloneDbFromTemplate,
+      dbUrlFor,
+      scratch,
+      contextLabel: `simulated ${targetBranch} TypeScript schemas vs copied SQL`,
+    });
   } finally {
     try {
       git(["worktree", "remove", "--force", wtDir], repoRoot);
@@ -1293,6 +1403,289 @@ async function simulateDrizzleSchemaBackport({
       try {
         git(["worktree", "prune"], repoRoot);
       } catch {}
+    }
+  }
+}
+
+function readLatestLocalSnapshot(migrationsDir, journal) {
+  if (!journal?.entries?.length) return {};
+  const lastTag = journal.entries[journal.entries.length - 1].tag;
+  const prefix = lastTag.split("_", 1)[0];
+  const snapPath = path.join(migrationsDir, "meta", `${prefix}_snapshot.json`);
+  if (!existsSync(snapPath)) return {};
+  return JSON.parse(readFileSync(snapPath, "utf8"));
+}
+
+function readLatestSnapshotFromGitRef({ repoRoot, migrationsRepoRel, ref }) {
+  const journalRaw = git(
+    ["show", `${ref}:${migrationsRepoRel}/meta/_journal.json`],
+    repoRoot,
+  );
+  const journal = JSON.parse(journalRaw);
+  if (!journal?.entries?.length) return {};
+  const lastTag = journal.entries[journal.entries.length - 1].tag;
+  const prefix = lastTag.split("_", 1)[0];
+  const snapRaw = git(
+    ["show", `${ref}:${migrationsRepoRel}/meta/${prefix}_snapshot.json`],
+    repoRoot,
+  );
+  return JSON.parse(snapRaw);
+}
+
+async function verifyTsSchemaDeltaMatchesMigratedDb({
+  repoRoot,
+  backendDir,
+  migrationsRepoRel,
+  baseRef,
+  baseMigrationsFolder,
+  baseJournal,
+  schemasSourceDir,
+  baseTemplateDb,
+  actualCatalog,
+  cloneDbFromTemplate,
+  dbUrlFor,
+  scratch,
+  contextLabel,
+}) {
+  const probeRoot = await mkdtemp(path.join(scratch, "ts_delta_probe_"));
+  const probeBackend = path.join(probeRoot, "platform/backend");
+  const probeMigrations = path.join(probeBackend, "src/database/migrations");
+  await mkdir(path.join(probeBackend, "src/database"), { recursive: true });
+  await cp(baseMigrationsFolder, probeMigrations, { recursive: true });
+
+  // Materialize only the latest base snapshot needed by `drizzle-kit generate`.
+  if (baseJournal?.entries?.length) {
+    const lastTag = baseJournal.entries[baseJournal.entries.length - 1].tag;
+    const prefix = lastTag.split("_", 1)[0];
+    const snapRel = `${migrationsRepoRel}/meta/${prefix}_snapshot.json`;
+    if (gitRefHasPath(repoRoot, baseRef, snapRel)) {
+      const snapBytes = execFileSync("git", ["show", `${baseRef}:${snapRel}`], {
+        cwd: repoRoot,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      await writeFile(
+        path.join(probeMigrations, "meta", `${prefix}_snapshot.json`),
+        snapBytes,
+      );
+    }
+  }
+
+  await cp(schemasSourceDir, path.join(probeBackend, "src/database/schemas"), {
+    recursive: true,
+  });
+  await symlink(
+    path.join(defaultBackendDir, "scripts"),
+    path.join(probeBackend, "scripts"),
+    "dir",
+  );
+  await symlink(
+    path.join(backendDir, "node_modules"),
+    path.join(probeBackend, "node_modules"),
+    "dir",
+  );
+  await symlink(
+    path.resolve(backendDir, "../node_modules"),
+    path.join(probeRoot, "platform/node_modules"),
+    "dir",
+  );
+  await writeFile(
+    path.join(probeBackend, "package.json"),
+    '{"type":"module"}\n',
+  );
+  await copyFile(
+    path.join(backendDir, "drizzle.config.ts"),
+    path.join(probeBackend, "drizzle.config.ts"),
+  );
+
+  const drizzleBin = path.join(
+    backendDir,
+    "node_modules",
+    "drizzle-kit",
+    "bin.cjs",
+  );
+  const beforeCount = baseJournal?.entries?.length ?? 0;
+  const maxBaseWhen = (baseJournal?.entries ?? []).reduce(
+    (max, entry) => (entry.when > max ? entry.when : max),
+    HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
+  );
+  const tsExpectedDb = await cloneDbFromTemplate(
+    "ts_expected",
+    baseTemplateDb,
+  );
+  const genRes = spawnSync(
+    process.execPath,
+    [drizzleBin, "generate", "--name=ts_expected_delta"],
+    {
+      cwd: probeBackend,
+      env: {
+        ...process.env,
+        ARCHESTRA_DATABASE_URL: dbUrlFor(tsExpectedDb),
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  const genOut = `${genRes.stdout ?? ""}${genRes.stderr ?? ""}`;
+  if (
+    genRes.status !== 0 ||
+    genRes.error?.code === "ETIMEDOUT" ||
+    /❯|created or renamed/i.test(genOut)
+  ) {
+    throw new Error(
+      `Failed to generate TypeScript schema delta for PostgreSQL verification (${contextLabel}):\n${genOut}`,
+    );
+  }
+
+  const afterJournalPath = path.join(probeMigrations, "meta/_journal.json");
+  const afterJournal = JSON.parse(await readFile(afterJournalPath, "utf8"));
+  if (afterJournal.entries.length > beforeCount) {
+    let nextWhen = maxBaseWhen + 1;
+    for (let idx = beforeCount; idx < afterJournal.entries.length; idx += 1) {
+      if (afterJournal.entries[idx].when <= maxBaseWhen) {
+        afterJournal.entries[idx].when = nextWhen;
+        nextWhen += 1;
+      }
+    }
+    await writeFile(
+      afterJournalPath,
+      `${JSON.stringify(afterJournal, null, 2)}\n`,
+    );
+    const probeFixture = await createRunnableFixture({
+      scratch: probeRoot,
+      label: "probe_exec",
+      backendDir: defaultBackendDir,
+      migrationsSourceDir: probeMigrations,
+    });
+    await runMigrateFixture(probeFixture, dbUrlFor(tsExpectedDb));
+  }
+
+  const baseCatalog = await withDb(dbUrlFor(baseTemplateDb), (client) =>
+    dumpCatalog(client),
+  );
+  const tsCatalog = await withDb(dbUrlFor(tsExpectedDb), (client) =>
+    dumpCatalog(client),
+  );
+
+  // 1. Every table & column delta in TypeScript schemas MUST match the actual migrated DB 1-for-1.
+  const tableKey = (row) => row.table_name;
+  const colKey = (row) => `${row.table_name}.${row.column_name}`;
+  assertCatalogDeltaMatches({
+    surface: "tables",
+    baseRows: baseCatalog.tables,
+    tsRows: tsCatalog.tables,
+    actualRows: actualCatalog.tables,
+    keyFn: tableKey,
+    exactBidirectional: true,
+    contextLabel,
+  });
+  assertCatalogDeltaMatches({
+    surface: "columns",
+    baseRows: baseCatalog.columns,
+    tsRows: tsCatalog.columns,
+    actualRows: actualCatalog.columns,
+    keyFn: colKey,
+    exactBidirectional: true,
+    contextLabel,
+  });
+
+  // 2. Every enum value, sequence, constraint, and index added/modified by TypeScript schemas
+  //    MUST exist in the actual migrated DB (while allowing custom SQL migrations to add
+  //    extra custom SQL-only constraints, expression/partial indexes, functions, triggers, or views).
+  assertCatalogDeltaMatches({
+    surface: "enums",
+    baseRows: baseCatalog.enums,
+    tsRows: tsCatalog.enums,
+    actualRows: actualCatalog.enums,
+    keyFn: (r) => `${r.typname}:${r.enumlabel}`,
+    exactBidirectional: false,
+    contextLabel,
+  });
+  assertCatalogDeltaMatches({
+    surface: "sequences",
+    baseRows: baseCatalog.sequences,
+    tsRows: tsCatalog.sequences,
+    actualRows: actualCatalog.sequences,
+    keyFn: (r) => r.sequencename,
+    exactBidirectional: false,
+    contextLabel,
+  });
+  assertCatalogDeltaMatches({
+    surface: "constraints",
+    baseRows: baseCatalog.constraints,
+    tsRows: tsCatalog.constraints,
+    actualRows: actualCatalog.constraints,
+    keyFn: (r) => `${r.table_name}:${r.contype}:${r.def}`,
+    normalizeFn: (r) =>
+      JSON.stringify({
+        table_name: r.table_name,
+        contype: r.contype,
+        convalidated: r.convalidated,
+        def: r.def,
+      }),
+    exactBidirectional: false,
+    contextLabel,
+  });
+  assertCatalogDeltaMatches({
+    surface: "indexes",
+    baseRows: baseCatalog.indexes,
+    tsRows: tsCatalog.indexes,
+    actualRows: actualCatalog.indexes,
+    keyFn: (r) => `${r.tablename}:${r.indexname}`,
+    exactBidirectional: false,
+    contextLabel,
+  });
+}
+
+function assertCatalogDeltaMatches({
+  surface,
+  baseRows,
+  tsRows,
+  actualRows,
+  keyFn,
+  normalizeFn = (r) => JSON.stringify(r),
+  exactBidirectional,
+  contextLabel,
+}) {
+  const toMap = (rows) => {
+    const m = new Map();
+    for (const row of rows) {
+      m.set(keyFn(row), normalizeFn(row));
+    }
+    return m;
+  };
+  const baseMap = toMap(baseRows);
+  const tsMap = toMap(tsRows);
+  const actualMap = toMap(actualRows);
+
+  for (const [key, tsVal] of tsMap.entries()) {
+    if (baseMap.get(key) === tsVal) continue;
+    const actualVal = actualMap.get(key);
+    if (actualVal !== tsVal) {
+      throw new Error(
+        `TypeScript schema / Drizzle snapshot mismatch with migrated PostgreSQL 18 '${surface}' (${contextLabel}): ` +
+          `'${key}' expected ${tsVal} from src/database/schemas/, got ${actualVal ?? "MISSING"} after running SQL migrations.`,
+      );
+    }
+  }
+
+  if (exactBidirectional) {
+    for (const [key, baseVal] of baseMap.entries()) {
+      if (!tsMap.has(key) && actualMap.has(key) && actualMap.get(key) === baseVal) {
+        throw new Error(
+          `TypeScript schema / Drizzle snapshot mismatch with migrated PostgreSQL 18 '${surface}' (${contextLabel}): ` +
+            `'${key}' was removed from src/database/schemas/, but still exists in PostgreSQL after running SQL migrations.`,
+        );
+      }
+    }
+    for (const [key, actualVal] of actualMap.entries()) {
+      if (baseMap.get(key) === actualVal) continue;
+      const tsVal = tsMap.get(key);
+      if (tsVal !== actualVal) {
+        throw new Error(
+          `TypeScript schema / Drizzle snapshot mismatch with migrated PostgreSQL 18 '${surface}' (${contextLabel}): ` +
+            `SQL migrations created/modified '${key}' (${actualVal}), which does not match src/database/schemas/ (${tsVal ?? "MISSING"}).`,
+        );
+      }
     }
   }
 }

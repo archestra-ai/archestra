@@ -276,4 +276,71 @@ export const widgetsTable = pgTable("widgets", {
       }),
     /allow-breaking/,
   );
+  fx.git("cherry-pick", "--abort");
+
+  // Verify snapshot-vs-SQL mismatch is rejected when conflict resolution on release/1.5
+  // accidentally leaves an un-backported main column (`leaked_main_col`) in `schemas/widgets.ts`
+  // while backporting a commit whose `.sql` only added `backported_flag`!
+  fx.git("checkout", "main");
+  writeFileSync(
+    path.join(fx.schemasDir, "widgets.ts"),
+    `import { integer, pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  timeoutMs: integer("timeout_ms").default(5000).notNull(),
+  leakedMainCol: text("leaked_main_col"),
+});\n`,
+  );
+  fx.drizzleKit("generate", "--name=unbackported_main_col");
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "feat: un-backported main column on widgets");
+
+  writeFileSync(
+    path.join(fx.schemasDir, "widgets.ts"),
+    `import { integer, pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  timeoutMs: integer("timeout_ms").default(5000).notNull(),
+  leakedMainCol: text("leaked_main_col"),
+  backportedFlag: text("backported_flag").default("on").notNull(),
+});\n`,
+  );
+  fx.drizzleKit("generate", "--name=add_backported_flag");
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "fix: add backported_flag column");
+  const flagCommit = fx.git("rev-parse", "HEAD");
+
+  fx.git("checkout", "-b", "backport/release-1.5/pr-leaked", "backport/release-1.5/pr-101");
+  try {
+    fx.git("cherry-pick", "-x", flagCommit);
+  } catch {}
+  // Simulate bad conflict resolution on `schemas/widgets.ts` that accidentally kept `leakedMainCol`:
+  writeFileSync(
+    path.join(fx.schemasDir, "widgets.ts"),
+    `import { integer, pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  timeoutMs: integer("timeout_ms").default(5000).notNull(),
+  leakedMainCol: text("leaked_main_col"),
+  backportedFlag: text("backported_flag").default("on").notNull(),
+});\n`,
+  );
+  fx.git("add", path.join(fx.schemasDir, "widgets.ts"));
+
+  assert.throws(
+    () =>
+      backportMigrations({
+        backendDir: fx.backendDir,
+        fromCommit: flagCommit,
+        baseRef: "backport/release-1.5/pr-101",
+        hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
+      }),
+    /table:public\.widgets:columns:leaked_main_col: added in release-branch Drizzle snapshot\/TS schema, but NOT part of the source commit's migration delta/,
+  );
+
+  // Confirm failed backportMigrations reset migrations/ cleanly rather than leaving broken snapshot files!
+  const journalAfterReject = JSON.parse(
+    readFileSync(path.join(fx.migrationsDir, "meta", "_journal.json"), "utf8"),
+  );
+  assert.equal(journalAfterReject.entries.length, 3);
 });

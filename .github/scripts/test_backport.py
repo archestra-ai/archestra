@@ -300,6 +300,17 @@ class BackportTests(unittest.TestCase):
         bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
         self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.4 -->"])
 
+    def test_ts_only_schema_change_without_sql_migration_cherry_picks_normally(self):
+        ts_schema = self.repo / "platform/backend/src/database/schemas/agent.ts"
+        ts_schema.parent.mkdir(parents=True, exist_ok=True)
+        ts_schema.write_text("export type AgentJsonMeta = { version: 2 };\n")
+        self.pr["merge_commit_sha"] = self.commit("fix(types): narrow JSONB schema $type annotation")
+        self.git("push", "origin", "main")
+        self.bot.agent_enabled = True
+        self.bot.run(42)
+        self.assertEqual(self.bot.agent_requests, [])
+        self.assertEqual({pr["base"] for pr in self.bot.pulls}, {"release/1.3"})
+
     def test_unmerged_or_non_main_source_is_rejected(self):
         self.pr["merged"] = False
         with self.assertRaisesRegex(ValueError, "Only merged"):

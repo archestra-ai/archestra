@@ -111,6 +111,17 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
         self.assertTrue(decision["has_migration_plumbing_changes"])
         self.assertEqual(decision["backport_targets"], [])
 
+    def test_ts_only_schema_change_runs_drift_validation_without_triggering_sql_backport_sim(self):
+        decision, errors = inputs.evaluate_pr_inputs(
+            ["platform/backend/src/database/schemas/agent.ts"],
+            base_branch="main",
+            labels=["backport release/1.5"],
+        )
+        self.assertEqual(errors, [])
+        self.assertTrue(decision["should_run"])
+        self.assertTrue(decision["has_schema_or_sql_changes"])
+        self.assertEqual(decision["backport_targets"], [])
+
     def test_release_branch_backport_pr_with_sql_runs_validation(self):
         decision, errors = inputs.evaluate_pr_inputs(
             [

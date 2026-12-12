@@ -77,16 +77,22 @@ def parse_release_line(branch):
     return (int(match.group(1)), int(match.group(2)))
 
 
+def is_typescript_schema_path(path):
+    return path.startswith(SCHEMA_PREFIX)
+
+
+def is_migration_sql_or_meta_path(path):
+    if not path.startswith(MIGRATIONS_PREFIX):
+        return False
+    # Documentation-only edits to migrations/README.md and static legacy repair
+    # coverage manifests (upgrade-repairs.json) do not add/regenerate Drizzle migrations.
+    if path in (f"{MIGRATIONS_PREFIX}README.md", UPGRADE_REPAIRS_PATH):
+        return False
+    return True
+
+
 def is_schema_or_migration_ddl_path(path):
-    if path.startswith(SCHEMA_PREFIX):
-        return True
-    if path.startswith(MIGRATIONS_PREFIX):
-        # Documentation-only edits to migrations/README.md and static legacy repair
-        # coverage manifests (upgrade-repairs.json) do not add/regenerate Drizzle migrations.
-        if path in (f"{MIGRATIONS_PREFIX}README.md", UPGRADE_REPAIRS_PATH):
-            return False
-        return True
-    return False
+    return is_typescript_schema_path(path) or is_migration_sql_or_meta_path(path)
 
 
 def is_migration_plumbing_path(path):
@@ -142,7 +148,9 @@ def evaluate_pr_inputs(
     backport_commits_by_target=None,
 ):
     """Classify changed paths and PR labels, returning `(decision_dict, error_list)`."""
-    has_ddl = any(is_schema_or_migration_ddl_path(p) for p in changed_paths)
+    has_sql_or_meta = any(is_migration_sql_or_meta_path(p) for p in changed_paths)
+    has_ts_schema = any(is_typescript_schema_path(p) for p in changed_paths)
+    has_ddl = bool(has_sql_or_meta or has_ts_schema)
     has_plumbing = any(is_migration_plumbing_path(p) for p in changed_paths)
     errors = []
 
@@ -166,7 +174,7 @@ def evaluate_pr_inputs(
                 f"Invalid backport target label(s): {', '.join(invalid_targets)} "
                 "(expected 'backport release/X.Y')."
             )
-        if normalized_base == "main" and has_ddl and targets:
+        if normalized_base == "main" and has_sql_or_meta and targets:
             unsupported = [
                 target
                 for target in targets
@@ -175,22 +183,22 @@ def evaluate_pr_inputs(
             if unsupported:
                 min_str = f"release/{MIN_MIGRATION_BACKPORT_LINE[0]}.{MIN_MIGRATION_BACKPORT_LINE[1]}"
                 errors.append(
-                    f"PR modifies database schemas/migrations and requests backport to {', '.join(unsupported)}, "
+                    f"PR modifies Drizzle migrations and requests backport to {', '.join(unsupported)}, "
                     f"which predates the Drizzle migration-backport floor ({min_str}+)."
                 )
 
     if normalized_base.startswith("release/"):
         base_line = parse_release_line(normalized_base)
-        if base_line is not None and base_line < MIN_MIGRATION_BACKPORT_LINE and has_ddl:
+        if base_line is not None and base_line < MIN_MIGRATION_BACKPORT_LINE and has_sql_or_meta:
             min_str = f"release/{MIN_MIGRATION_BACKPORT_LINE[0]}.{MIN_MIGRATION_BACKPORT_LINE[1]}"
             errors.append(
-                f"PR targets {normalized_base} with database schema/migration changes, "
+                f"PR targets {normalized_base} with Drizzle migration changes, "
                 f"but migration backports are only supported on {min_str}+."
             )
 
     should_run = bool(has_ddl or has_plumbing)
-    active_targets = targets if (normalized_base == "main" and has_ddl) else []
-    active_commits_map = commits_map if (normalized_base == "main" and has_ddl) else {}
+    active_targets = targets if (normalized_base == "main" and has_sql_or_meta) else []
+    active_commits_map = commits_map if (normalized_base == "main" and has_sql_or_meta) else {}
     return (
         {
             "should_run": should_run,
@@ -290,7 +298,7 @@ def resolve_merge_group_backport_commits(
     pr_labels_cache = {}
     for commit_sha in commits:
         commit_paths = diff_changed_paths(f"{commit_sha}^1", commit_sha, cwd=cwd)
-        if not any(is_schema_or_migration_ddl_path(p) for p in commit_paths):
+        if not any(is_migration_sql_or_meta_path(p) for p in commit_paths):
             continue
 
         subject = subprocess.check_output(
@@ -417,11 +425,11 @@ def main(argv=None):
 
     changed = diff_changed_paths(args.base_sha, args.head_sha)
     normalized_base = args.base_branch.removeprefix("refs/heads/")
-    has_ddl = any(is_schema_or_migration_ddl_path(p) for p in changed)
+    has_sql_or_meta = any(is_migration_sql_or_meta_path(p) for p in changed)
 
     mg_commits_by_target = None
     mg_errors = []
-    if args.event_name == "merge_group" and normalized_base == "main" and has_ddl:
+    if args.event_name == "merge_group" and normalized_base == "main" and has_sql_or_meta:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         mg_commits_by_target, mg_errors = resolve_merge_group_backport_commits(
             args.base_sha,

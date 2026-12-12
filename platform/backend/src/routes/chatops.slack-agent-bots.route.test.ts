@@ -1,3 +1,7 @@
+import {
+  ARCHESTRA_MCP_CATALOG_ID,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+} from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { chatOpsManager } from "@/agents/chatops/chatops-manager";
@@ -6,7 +10,12 @@ import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import { ChatOpsChannelBindingModel, ChatOpsConfigModel } from "@/models";
+import {
+  AgentToolModel,
+  ChatOpsChannelBindingModel,
+  ChatOpsConfigModel,
+  ToolModel,
+} from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import chatopsRoutes from "./chatops";
@@ -156,6 +165,36 @@ describe("Slack agent bots", () => {
       workspaceName: null,
     });
     expect(list.body).not.toContain("xoxb-marketing");
+  });
+
+  test("a new bot brings its agent the tool to post as it; reconnecting does not undo a removal", async ({
+    makeInternalAgent,
+  }) => {
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+    const tool = await ToolModel.findByName(
+      `archestra__${TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME}`,
+    );
+    if (!tool) throw new Error("post_channel_message row missing");
+    const agent = await makeInternalAgent({ organizationId });
+    vi.mocked(chatOpsManager.getSlackProvider).mockReturnValue({
+      getBotUserId: () => "UBOT_SENTRY",
+    } as ReturnType<typeof chatOpsManager.getSlackProvider>);
+    const bot = {
+      botToken: "xoxb-sentry",
+      appLevelToken: "xapp-sentry",
+      appId: "A_SENTRY",
+      connectionMode: "socket",
+    };
+
+    expect((await connect(agent.id, bot)).statusCode).toBe(200);
+    expect(await AgentToolModel.exists(agent.id, tool.id)).toBe(true);
+
+    await AgentToolModel.delete({ agentId: agent.id, toolId: tool.id });
+    expect(
+      (await connect(agent.id, { ...bot, botToken: "xoxb-rotated" }))
+        .statusCode,
+    ).toBe(200);
+    expect(await AgentToolModel.exists(agent.id, tool.id)).toBe(false);
   });
 
   test("names who created a bot, and only the viewer's own token lets them create apps", async ({
@@ -423,10 +462,17 @@ describe("Slack agent bots", () => {
     }) => {
       await connectMainApp("socket");
       const agent = await makeInternalAgent({ organizationId });
+      await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
 
       const response = await convert(agent.id);
 
       expect(response.statusCode).toBe(200);
+      const tool = await ToolModel.findByName(
+        `archestra__${TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME}`,
+      );
+      expect(tool && (await AgentToolModel.exists(agent.id, tool.id))).toBe(
+        true,
+      );
       expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([
         expect.objectContaining({
           agentId: agent.id,

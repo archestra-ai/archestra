@@ -224,6 +224,54 @@ export class ChatOpsManager {
     return provider.isConfigured() ? provider : null;
   }
 
+  /**
+   * How each provider serves an agent's own channels: a factory building it
+   * outbound-only from the saved configuration for one agent, or null with
+   * the reason it has none. Keyed by every provider type, so a new provider
+   * does not compile until it is listed here.
+   */
+  private readonly agentChannelSources: Record<
+    ChatOpsProviderType,
+    ((agentId: string) => Promise<ChatOpsProvider | null>) | null
+  > = {
+    // The agent's own bot, in the channels it was added to.
+    slack: (agentId) => this.getSlackRuntimeNoticeProvider(agentId),
+    // The agent's own Jira bot, on its projects' issues.
+    jira: async (agentId) => {
+      const jiraConfig = await ChatOpsConfigModel.getJiraConfig();
+      const bot = jiraConfig?.enabled
+        ? jiraConfig.bots.find((bot) => bot.enabled && bot.agentId === agentId)
+        : undefined;
+      return jiraConfig && bot ? new JiraProvider(jiraConfig, bot) : null;
+    },
+    // The deployment's one bot, in groups assigned to the agent.
+    telegram: async () => {
+      const telegramConfig = config.chatops.telegramEnabled
+        ? await ChatOpsConfigModel.getTelegramConfig()
+        : null;
+      return telegramConfig ? new TelegramProvider(telegramConfig) : null;
+    },
+    // Not yet: a new channel post needs the team's regional service URL,
+    // which only an incoming message carries.
+    "ms-teams": null,
+  };
+
+  /** The providers an agent reads and posts through unprompted. */
+  async getAgentChannelProviders(agentId: string): Promise<ChatOpsProvider[]> {
+    const hidden = await getHiddenMessagingChannels();
+    const providers = await Promise.all(
+      Object.entries(this.agentChannelSources).map(([type, source]) =>
+        source && !hidden.has(type as ChatOpsProviderType)
+          ? source(agentId)
+          : null,
+      ),
+    );
+    return providers.filter(
+      (provider): provider is ChatOpsProvider =>
+        provider !== null && provider.isConfigured(),
+    );
+  }
+
   getTelegramProvider(): TelegramProvider | null {
     return this.telegramProvider;
   }

@@ -1871,6 +1871,24 @@ class ToolModel {
   }
 
   /**
+   * Assign the given built-in Archestra tools to an agent, by short name.
+   * Tools not seeded yet are skipped.
+   */
+  static async assignArchestraToolsByShortName(
+    agentId: string,
+    shortNames: readonly ArchestraToolShortName[],
+  ): Promise<void> {
+    const organization = await OrganizationModel.getFirst();
+    archestraMcpBranding.syncFromOrganization(organization);
+    const toolIds = await ToolModel.findBuiltInToolIdsByNames(
+      shortNames.map((shortName) =>
+        archestraMcpBranding.getToolName(shortName),
+      ),
+    );
+    await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+  }
+
+  /**
    * Ids of built-in Archestra catalog tool rows matching the given (full,
    * possibly branded) names. Used by the startup seed to translate the
    * newly-inserted names returned by {@link seedArchestraTools} into ids for

@@ -263,6 +263,8 @@ export const TOOL_STEER_AGENT_RUN_SHORT_NAME = "steer_agent_run";
 export const TOOL_CANCEL_AGENT_RUN_SHORT_NAME = "cancel_agent_run";
 export const TOOL_POST_AGENT_RUN_FILE_SHORT_NAME = "post_agent_run_file";
 export const TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME = "post_agent_run_message";
+export const TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME = "post_channel_message";
+export const TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME = "read_channel_messages";
 export const TOOL_READ_WORKSPACE_FILE_SHORT_NAME = "read_workspace_file";
 export const TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME = "write_workspace_file";
 export const TOOL_DELETE_WORKSPACE_SHORT_NAME = "delete_workspace";
@@ -514,6 +516,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_CANCEL_AGENT_RUN_SHORT_NAME,
   TOOL_POST_AGENT_RUN_FILE_SHORT_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+  TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
   TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
   TOOL_DELETE_WORKSPACE_SHORT_NAME,
@@ -823,6 +827,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   cancel_agent_run: "tasks",
   post_agent_run_file: "tasks",
   post_agent_run_message: "tasks",
+  post_channel_message: "tasks",
+  read_channel_messages: "tasks",
   read_workspace_file: "tasks",
   write_workspace_file: "tasks",
   transfer_workspace_file: "tasks",

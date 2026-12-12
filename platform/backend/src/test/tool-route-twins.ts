@@ -271,6 +271,10 @@ export const TOOL_ONLY: Partial<Record<ArchestraToolShortName, string>> = {
   transfer_credential: "Moves a credential between a run and the store.",
   post_agent_run_message: "Posts into the run's chat thread; no route does.",
   post_agent_run_file: "Posts into the run's chat thread; no route does.",
+  post_channel_message:
+    "Posts in the agent's own messaging channels; no route does.",
+  read_channel_messages:
+    "Reads the agent's own messaging channels; no route does.",
   refine_app:
     "Rewrites an app from a spec the model drafts; no route takes one.",
   render_app: "Shows the app inside the chat turn.",
@@ -298,6 +302,8 @@ export const UNAUDITED_MUTATING_TOOLS: Partial<
   Record<ArchestraToolShortName, string>
 > = {
   run_openappa_policy_tests: "Runs the policy's tests; it changes nothing.",
+  post_channel_message:
+    "Sends a channel message and changes no deployment setting; the tool-call log records it.",
   run_tool: "Dispatches to another tool, which writes its own row.",
   run_command: "Sandbox activity is not in the audit log on either surface.",
   upload_file: "Sandbox activity is not in the audit log on either surface.",

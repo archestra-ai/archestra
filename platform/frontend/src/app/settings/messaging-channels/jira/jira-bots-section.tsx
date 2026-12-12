@@ -4,6 +4,7 @@ import type { archestraApiTypes } from "@archestra/shared";
 import { Info, Plus } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
+import { AgentChannelAccessNote } from "@/components/agent-channel-access-note";
 import { AgentSelector } from "@/components/agent-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
@@ -167,6 +168,10 @@ function JiraBotCard({
           </div>
         )}
       </div>
+      <AgentChannelAccessNote agentId={bot.agentId}>
+        Anyone who can use {agentName} can have it read and comment on issues in
+        these projects.
+      </AgentChannelAccessNote>
       <p className="text-xs text-muted-foreground">
         {bot.fallbackServiceAccountId
           ? "Hidden-email requests use the configured service account and approval reviewer for foreground agents. Runtime agents require a linked human identity."

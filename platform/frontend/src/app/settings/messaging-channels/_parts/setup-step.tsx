@@ -32,12 +32,47 @@ export function SetupStep({
   secondaryDoneAction?: { label: string; onClick: () => void };
   children?: React.ReactNode;
 }) {
+  // Beside the title where there is room. On a phone the title keeps the full
+  // width and the buttons go under it, in line with its text.
+  const hasAction =
+    (done && (secondaryDoneAction || onDoneAction)) || (!done && ctaLabel);
+  const actions = hasAction ? (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 pl-9 sm:pl-0">
+      {done && secondaryDoneAction && (
+        <Button
+          variant="outline"
+          onClick={secondaryDoneAction.onClick}
+          size="sm"
+          className="text-xs"
+        >
+          {secondaryDoneAction.label}
+        </Button>
+      )}
+      {done && onDoneAction ? (
+        <Button variant="outline" onClick={onDoneAction} size="sm">
+          {doneActionLabel}
+        </Button>
+      ) : !done && onAction && ctaLabel ? (
+        <Button
+          variant="outline"
+          onClick={onAction}
+          size="sm"
+          disabled={ctaDisabled}
+        >
+          {ctaLabel}
+        </Button>
+      ) : !done ? (
+        <span className="text-muted-foreground text-sm">{ctaLabel}</span>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <Card className="py-3 gap-0">
       <CardHeader className="px-4 gap-0">
         <div
           className={cn(
-            "flex items-center justify-between gap-4",
+            "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4",
             children && description && "pb-2 border-b",
           )}
         >
@@ -58,34 +93,7 @@ export function SetupStep({
               </div>
             </div>
           </CardTitle>
-          <div className="shrink-0 flex items-center gap-2">
-            {done && secondaryDoneAction && (
-              <Button
-                variant="outline"
-                onClick={secondaryDoneAction.onClick}
-                size="sm"
-                className="text-xs"
-              >
-                {secondaryDoneAction.label}
-              </Button>
-            )}
-            {done && onDoneAction ? (
-              <Button variant="outline" onClick={onDoneAction} size="sm">
-                {doneActionLabel}
-              </Button>
-            ) : !done && onAction && ctaLabel ? (
-              <Button
-                variant="outline"
-                onClick={onAction}
-                size="sm"
-                disabled={ctaDisabled}
-              >
-                {ctaLabel}
-              </Button>
-            ) : !done ? (
-              <span className="text-muted-foreground text-sm">{ctaLabel}</span>
-            ) : null}
-          </div>
+          {actions}
         </div>
       </CardHeader>
       {children && (

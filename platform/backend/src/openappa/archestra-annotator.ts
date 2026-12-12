@@ -4,6 +4,7 @@ import {
   generateText,
   jsonSchema,
   NoObjectGeneratedError,
+  NoOutputGeneratedError,
   Output,
   type SystemModelMessage,
 } from "ai";
@@ -68,7 +69,7 @@ type ArchestraAnnotationOutcome =
   | { kind: "answered"; answer: Record<string, unknown> }
   | { kind: "unconfigured"; reason: string }
   | { kind: "throttled" }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; cause?: "upstream_rejected"; reason: string };
 
 /**
  * Answers the runtime's `builtin = "archestra"` annotator with the model
@@ -180,17 +181,40 @@ class OpenAppaArchestraAnnotator {
     const startedAt = Date.now();
     try {
       const structured = await structuredAnswer({ ...call, formatKey });
-      const answer =
-        structured.kind === "answered"
-          ? structured.answer
+      const resolvedOutcome =
+        structured.kind === "answered" || structured.kind === "content_filtered"
+          ? structured
           : await taggedAnswer(call);
-      if (answer === null)
+      if (resolvedOutcome.kind === "content_filtered") {
+        const key = selection.chatApiKeyId
+          ? await LlmProviderApiKeyModel.findById(selection.chatApiKeyId)
+          : null;
+        const modelCall = `${selection.provider}/${selection.modelName}${
+          key ? ` with key "${key.name}" (${key.id})` : ""
+        }`;
+        const reason = !encryptedChat
+          ? `The model call failed: ${modelCall} refused the prompt (${resolvedOutcome.detail})`
+          : `The model call failed: ${modelCall}.`;
+        logger.warn(
+          {
+            provider: selection.provider,
+            model: selection.modelName,
+            chatApiKeyId: selection.chatApiKeyId,
+            chatApiKeyName: key?.name,
+            refusal: encryptedChat ? undefined : resolvedOutcome.detail,
+          },
+          "OpenAPPA archestra annotator prompt refused by content filter",
+        );
+        return { kind: "failed", cause: "upstream_rejected", reason };
+      }
+      if (resolvedOutcome.kind === "unparsed")
         return {
           kind: "failed",
           reason: "The model did not answer a JSON object.",
         };
+      const { answer } = resolvedOutcome;
       // The same request was answered without the format, so the format is
-      // what failed.
+      // what failed. Truncation only needed tagged headroom, not a format strike.
       switch (structured.kind) {
         case "refused":
           formatStrikes.set(formatKey, STRIKES_TO_SKIP_FORMAT);
@@ -203,6 +227,7 @@ class OpenAppaArchestraAnnotator {
           formatStrikes.set(formatKey, (formatStrikes.get(formatKey) ?? 0) + 1);
           break;
         case "answered":
+        case "truncated":
         case "skipped":
           break;
       }
@@ -334,15 +359,20 @@ const STRIKES_TO_SKIP_FORMAT = 2;
 
 /**
  * The answer under the provider's structured-output format, which carries the
- * schema beside the prompt. `refused`: the provider rejected the request.
- * `unparsed`: this answer fell outside the schema. `skipped`: the format has
- * failed here too often lately. All but `answered` fall back to the tagged
- * answer; authentication, rate and cost limits propagate unchanged.
+ * schema beside the prompt. `content_filtered`: the model refused the prompt
+ * itself (for example HTTP 200 with Anthropic `stop_reason: "refusal"`), which
+ * repeats on any retry. `truncated`: the response hit `maxOutputTokens`, so the
+ * tagged path retries with `maxOutputCeiling` headroom without blaming the
+ * format. `refused`: the provider rejected the schema request. `unparsed`: this
+ * answer fell outside the schema. `skipped`: the format has failed here too
+ * often lately. Authentication, rate and cost limits propagate unchanged.
  */
 async function structuredAnswer(
   call: AnnotationCall & { formatKey: string },
 ): Promise<
   | { kind: "answered"; answer: Record<string, unknown> }
+  | { kind: "content_filtered"; detail: string }
+  | { kind: "truncated" }
   | { kind: "refused" }
   | { kind: "unparsed" }
   | { kind: "skipped" }
@@ -350,7 +380,7 @@ async function structuredAnswer(
   if ((formatStrikes.get(call.formatKey) ?? 0) >= STRIKES_TO_SKIP_FORMAT)
     return { kind: "skipped" };
   try {
-    const { output } = await generateText({
+    const result = await generateText({
       model: call.model,
       system: call.system,
       prompt: call.request.input,
@@ -358,11 +388,25 @@ async function structuredAnswer(
       maxOutputTokens: call.maxOutputTokens,
       abortSignal: call.abortSignal,
     });
+    if (result.finishReason === "content-filter") {
+      return {
+        kind: "content_filtered",
+        detail: contentFilterDetail(result),
+      };
+    }
+    if (result.finishReason === "length") {
+      return { kind: "truncated" };
+    }
+    const output = readStructuredOutput(result);
     if (!isPlainObject(output)) return { kind: "unparsed" };
     formatStrikes.delete(call.formatKey);
     return { kind: "answered", answer: output };
   } catch (error) {
-    if (NoObjectGeneratedError.isInstance(error)) return { kind: "unparsed" };
+    if (
+      NoObjectGeneratedError.isInstance(error) ||
+      NoOutputGeneratedError.isInstance(error)
+    )
+      return { kind: "unparsed" };
     if (!APICallError.isInstance(error)) throw error;
     switch (error.statusCode) {
       case 400:
@@ -376,7 +420,12 @@ async function structuredAnswer(
 
 async function taggedAnswer(
   call: AnnotationCall,
-): Promise<Record<string, unknown> | null> {
+): Promise<
+  | { kind: "answered"; answer: Record<string, unknown> }
+  | { kind: "content_filtered"; detail: string }
+  | { kind: "unparsed" }
+> {
+  let filteredDetail: string | null = null;
   const text = await generateTaggedText({
     model: call.model,
     tag: "annotation",
@@ -384,8 +433,61 @@ async function taggedAnswer(
     prompt: call.request.input,
     maxOutputTokens: call.maxOutputTokens,
     abortSignal: call.abortSignal,
+    onContentFilter: (result) => {
+      filteredDetail = contentFilterDetail(result);
+    },
   });
-  return text === null ? null : parseObject(text);
+  if (filteredDetail !== null) {
+    return { kind: "content_filtered", detail: filteredDetail };
+  }
+  const parsed = text === null ? null : parseObject(text);
+  return parsed === null
+    ? { kind: "unparsed" }
+    : { kind: "answered", answer: parsed };
+}
+
+function readStructuredOutput(result: { readonly output: unknown }): unknown {
+  try {
+    return result.output;
+  } catch (error) {
+    if (
+      NoOutputGeneratedError.isInstance(error) ||
+      NoObjectGeneratedError.isInstance(error)
+    )
+      return null;
+    throw error;
+  }
+}
+
+function contentFilterDetail(result: {
+  finishReason: string;
+  rawFinishReason?: string;
+  providerMetadata?: unknown;
+}): string {
+  const anthropic = isPlainObject(result.providerMetadata)
+    ? result.providerMetadata.anthropic
+    : undefined;
+  const stopDetails = isPlainObject(anthropic)
+    ? anthropic.stopDetails
+    : undefined;
+  if (isPlainObject(stopDetails)) {
+    const category =
+      typeof stopDetails.category === "string" &&
+      stopDetails.category.length > 0
+        ? stopDetails.category
+        : undefined;
+    const explanation =
+      typeof stopDetails.explanation === "string" &&
+      stopDetails.explanation.trim().length > 0
+        ? stopDetails.explanation.trim()
+        : undefined;
+    if (category && explanation) return `${category}: ${explanation}`;
+    if (explanation) return explanation;
+    if (category) return `refusal (${category})`;
+  }
+  return result.rawFinishReason && result.rawFinishReason.length > 0
+    ? result.rawFinishReason
+    : result.finishReason;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

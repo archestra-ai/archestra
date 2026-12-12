@@ -9,6 +9,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import { openappaDeclarations } from "@/openappa/declarations";
+import {
+  withHostClientCodingAliases,
+  withHostClientToolRules,
+} from "@/openappa/host-tool-rules";
 import { initialPolicy, UNDECLARED_TOOL_ANNOTATOR } from "./guardrails-policy";
 
 describe("initialPolicy", () => {
@@ -214,5 +218,17 @@ describe("initialPolicy", () => {
         builtin === undefined || builtin === "archestra" ? [] : [builtin],
       ),
     ).toEqual([]);
+  });
+
+  test("already carries every composition-time host client coding alias and session-local built-in rule", async () => {
+    const batteries = (await openappaDeclarations.bundledBatteries())
+      .filter(({ name }) => name === "coding" || name === "claude-code")
+      .map(({ name, base }) => ({ name, policy: base }));
+    const shipped = initialPolicy();
+
+    expect(withHostClientCodingAliases({ root: shipped, batteries })).toBe(
+      shipped,
+    );
+    expect(withHostClientToolRules({ root: shipped, batteries })).toBe(shipped);
   });
 });

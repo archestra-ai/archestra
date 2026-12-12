@@ -23,6 +23,10 @@ import {
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
+import {
+  formatHostClientCodingAliases,
+  formatHostClientSessionToolRules,
+} from "@/openappa/host-tool-rules";
 import { withoutRepositoryIncludes } from "@/openappa/policy-text";
 import {
   classifyRuleTarget,
@@ -473,24 +477,10 @@ ${ARCHESTRA_BATTERY} = ["${archestraMcpBranding.serverName}"]
 [aliases.host]
 ${CLAUDE_CODE_BATTERY} = ["archestra"]
 
-# The coding battery's tools under Codex's, OpenCode's and Cursor's spellings.
-# Cursor shares Claude Code's other tool names; its Read, Write and StrReplace
-# \`path\` is also evaluated as \`file_path\`.
-[aliases.tool.${CODING_BATTERY}]
-shell = [
-  { name = "host/archestra/exec_command", args = { command = "cmd" } },
-  { name = "host/archestra/shell", args = { command = "command" } },
-  { name = "host/archestra/Shell", args = { command = "command" } },
-  { name = "host/archestra/bash", args = { command = "command" } },
-]
-read_file = [{ name = "host/archestra/read", args = { file_path = "filePath" } }]
-search_files = [{ name = "host/archestra/grep", args = { path = "path" } }]
-write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" } }]
-edit_file = [
-  { name = "host/archestra/edit", args = { file_path = "filePath" } },
-  { name = "host/archestra/StrReplace", args = { file_path = "file_path" } },
-]
-fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]
+# The coding battery's tools under Codex's, OpenCode's, Kilo Code's and
+# Cursor's spellings. Cursor shares Claude Code's other tool names; its Read,
+# Write and StrReplace \`path\` is also evaluated as \`file_path\`.
+${formatHostClientCodingAliases()}
 
 [policy]
 version = 2
@@ -589,6 +579,11 @@ delta = {}
 name = "host/archestra/Task"
 delta = {}
 
+# OpenCode, Kilo Code and Codex session-local built-ins (todo/plan lists,
+# filename globbing, LSP, local skills, native question forms, plan-mode
+# switches and session wakeups) keep the session's label, matching their
+# PascalCase counterparts in the claude-code battery.
+${formatHostClientSessionToolRules()}
 # Cursor checks its chats through hooks that setup writes to
 # ~/.cursor/hooks.json and ~/.cursor/archestra. A call that changes them needs
 # a person's approval, so an agent cannot turn its own checks off. A command

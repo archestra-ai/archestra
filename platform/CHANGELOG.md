@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.5.2](https://github.com/archestra-ai/archestra/compare/platform-v1.5.1...platform-v1.5.2) (2026-12-12)
+
+
+### Features
+
+* **db:** support Drizzle SQL migration backports on release/1.3+ (backport release/1.5) ([#12117](https://github.com/archestra-ai/archestra/issues/12117)) ([a89ec83](https://github.com/archestra-ai/archestra/commit/a89ec8306a6a1e256a5299e4ecffeff7e85a2d68))
+
+
+### Bug Fixes
+
+* **auth:** restrict SSO sign-up when tier is inactive (backport release/1.5) ([#12086](https://github.com/archestra-ai/archestra/issues/12086)) ([65c7499](https://github.com/archestra-ai/archestra/commit/65c7499e4bb1803f86970159728f9ae5b3d594e2))
+* **chat:** recover from a context-length rejection at any step of a tool loop (backport release/1.5) ([#12113](https://github.com/archestra-ai/archestra/issues/12113)) ([0f17289](https://github.com/archestra-ai/archestra/commit/0f172895931fc788019c5feab979cc7d8f1b7908))
+* **frontend:** stop Connect crash on agent switch after browser translation (backport release/1.5) ([#12112](https://github.com/archestra-ai/archestra/issues/12112)) ([753d7b2](https://github.com/archestra-ai/archestra/commit/753d7b2f6d941ded223cdc1a74caacb2f2b2aaba))
+* **oauth-clients:** keep the create dialog usable when saving a client fails (backport release/1.5) ([#12109](https://github.com/archestra-ai/archestra/issues/12109)) ([bd74947](https://github.com/archestra-ai/archestra/commit/bd74947f28d69d489d9a2e4075677599ba376420))
+* **openappa:** classify content-filter refusals as 409 and cover client built-ins (release/1.5) ([#12098](https://github.com/archestra-ai/archestra/issues/12098)) ([118c9e3](https://github.com/archestra-ai/archestra/commit/118c9e3ed6d894ecb2224f1254b51d4b2424cba4))
+
+
+### Dependencies
+
+* bump the base-images group across 2 directories with 4 updates ([#12105](https://github.com/archestra-ai/archestra/issues/12105)) ([7e953c4](https://github.com/archestra-ai/archestra/commit/7e953c42e2b0f0d5dea0bcc4a376bd80fd3101d9))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#12083](https://github.com/archestra-ai/archestra/issues/12083)) ([d0817ac](https://github.com/archestra-ai/archestra/commit/d0817acdc9ac89825230bbddaef4fde1056388c3))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.5) ([#12096](https://github.com/archestra-ai/archestra/issues/12096)) ([085070b](https://github.com/archestra-ai/archestra/commit/085070b9af5736bc73a3b2fe3314bedf88da8bbe))
+
 ## [1.5.1](https://github.com/archestra-ai/archestra/compare/platform-v1.5.0...platform-v1.5.1) (2026-12-11)
 
 

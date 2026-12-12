@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
   formatHostClientCodingAliases,
+  formatHostClientSessionToolRules,
   withHostClientCodingAliases,
+  withHostClientToolRules,
   withHostToolRules,
 } from "./host-tool-rules";
 import { asRecord, parsePolicyToml, toolEntries } from "./policy-text";
@@ -206,6 +208,11 @@ version = 2
       { name: "host/archestra/FetchURL", args: { url: "url" } },
       { name: "host/archestra/web_fetch", args: { url: "url" } },
     ]);
+    expect(codingAliases?.web_search).toEqual([
+      { name: "host/archestra/websearch" },
+      { name: "host/archestra/web_search" },
+      { name: "host/archestra/SearchWeb" },
+    ]);
     expect(
       withHostClientCodingAliases({
         root: augmented,
@@ -351,5 +358,209 @@ version = 2
       { name: "host/archestra/write", args: { file_path: "filePath" } },
       { name: "host/archestra/create", args: { file_path: "file_path" } },
     ]);
+  });
+});
+
+const ACTIVE_CLAUDE_CODE_BATTERIES = [
+  {
+    name: "claude-code",
+    policy: `[policy]
+version = 2
+
+[[policy.tool]]
+name = "host/claude-code/TodoWrite"
+delta = {}
+`,
+  },
+];
+
+describe("withHostClientToolRules", () => {
+  test("fills missing session-local and subagent built-in rules ahead of the catch-all without rewriting existing operator rules", () => {
+    const legacyRoot = `include = ["batteries/claude-code/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/todowrite(todos:*secret*)"
+delta = { audience = ["self"] }
+
+[[policy.tool]]
+name = "builtin:glob"
+requires = { attention = ["human-approval"] }
+delta = {}
+
+[[policy.tool]]
+name = "question"
+requires = { attention = ["blocked"] }
+delta = {}
+
+[[policy.tool]]
+name = "*"
+annotator = "archestra.llm-annotator"
+`;
+
+    const augmented = withHostClientToolRules({
+      root: legacyRoot,
+      batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+    });
+    const entries = toolEntries(augmented);
+    const names = entries.map((entry) => entry.name);
+
+    // Operator rules (including selector-only, builtin:, and bare spellings) stand untouched.
+    expect(names.filter((name) => name.includes("todowrite"))).toEqual([
+      "host/archestra/todowrite(todos:*secret*)",
+    ]);
+    expect(names.filter((name) => name.endsWith("glob"))).toEqual([
+      "builtin:glob",
+    ]);
+    expect(names.filter((name) => name.endsWith("question"))).toEqual([
+      "question",
+      "host/archestra/ask_user_question",
+    ]);
+
+    // Missing session-local and subagent tools are inserted before `*`.
+    const catchAllIndex = names.indexOf("*");
+    expect(catchAllIndex).toBe(names.length - 1);
+    for (const expected of [
+      "host/archestra/todoread",
+      "host/archestra/update_plan",
+      "host/archestra/lsp",
+      "host/archestra/skill",
+      "host/archestra/request_user_input",
+      "host/archestra/ask_user",
+      "host/archestra/ask_user_question",
+      "host/archestra/pi_ask_user",
+      "host/archestra/task",
+      "host/archestra/spawn_agent",
+      "host/archestra/schedule_wakeup",
+      "host/archestra/cancel_wakeup",
+    ]) {
+      const idx = names.indexOf(expected);
+      expect(idx, expected).toBeGreaterThan(0);
+      expect(idx, expected).toBeLessThan(catchAllIndex);
+      expect(entries[idx]).toMatchObject({ name: expected, delta: {} });
+    }
+
+    expect(
+      withHostClientToolRules({
+        root: augmented,
+        batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+      }),
+    ).toBe(augmented);
+  });
+
+  test("returns a current root containing all host client rules byte-for-byte unchanged", () => {
+    const current = `include = ["batteries/claude-code/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/Task"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/Workflow"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/AgentSwarm"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/spawn_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/wait_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/list_agents"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/close_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/interrupt_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/task"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/read_agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/spawn_subagent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/mcp__ccd_turn__wrap_up"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/mcp__ccd_turn__update_plan"
+delta = {}
+
+# Operator comment stays untouched when all targets are present.
+${formatHostClientSessionToolRules()}
+
+[[policy.tool]]
+name = "*"
+annotator = "tool-call"
+`;
+    expect(
+      withHostClientToolRules({
+        root: current,
+        batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+      }),
+    ).toBe(current);
+  });
+
+  test("leaves the root untouched when claude-code is absent, stubbed, or bound to another host", () => {
+    const root = `[aliases.host]
+claude-code = ["archestra"]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "*"
+annotator = "tool-call"
+`;
+    expect(withHostClientToolRules({ root, batteries: [] })).toBe(root);
+    expect(
+      withHostClientToolRules({
+        root,
+        batteries: [{ name: "claude-code", policy: "[policy]\nversion = 2\n" }],
+      }),
+    ).toBe(root);
+    const otherHost = root.replace('"archestra"', '"custom"');
+    expect(
+      withHostClientToolRules({
+        root: otherHost,
+        batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+      }),
+    ).toBe(otherHost);
   });
 });

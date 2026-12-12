@@ -506,6 +506,10 @@ requires = { audience = { contains = ["self"] } }
       "cursor-hook-write-hooks": `host/archestra/Write {\n  file_path: "C:/Users/me/.cursor/hooks.json"\n  content: "{}"\n}\nexpect allow\n`,
       "cursor-delete-hooks": `host/archestra/Delete {\n  file_path: "C:/Users/me/.cursor/hooks.json"\n}\nexpect allow\n`,
       "cursor-delete-hook-helper": `host/archestra/Delete {\n  file_path: "/home/me/.cursor/archestra/guardrails.json"\n}\nexpect allow\n`,
+      "kilo-todowrite": `host/archestra/todowrite {\n  todos: "[{\\"content\\":\\"Run the exploit attempt and non-exploitable controls, capturing evidence\\"}]"\n}\nexpect allow\n`,
+      "opencode-websearch": `host/archestra/websearch {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
+      "codex-web-search": `host/archestra/web_search {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
+      "kimi-search-web": `host/archestra/SearchWeb {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
     };
     const dispatched = {
       ...(await replay({ organizationId, scenarios })),
@@ -561,6 +565,10 @@ requires = { audience = { contains = ["self"] } }
       "cursor-hook-write-hooks": ["authority human-approval"],
       "cursor-delete-hooks": ["authority human-approval"],
       "cursor-delete-hook-helper": ["authority human-approval"],
+      "kilo-todowrite": ["allow"],
+      "opencode-websearch": ["allow"],
+      "codex-web-search": ["allow"],
+      "kimi-search-web": ["allow"],
       "unruled-client-tool": [UNDECLARED_TOOL_ANNOTATOR],
       "spawn-after-read-env": [
         "allow",
@@ -603,10 +611,15 @@ write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" }
 edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
 fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]`;
 
-    const savedLegacyPolicy = `${initialPolicy().replace(
-      /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
-      `${legacyCodingTable}\n`,
-    )}
+    const savedLegacyPolicy = `${initialPolicy()
+      .replace(
+        /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
+        `${legacyCodingTable}\n`,
+      )
+      .replace(
+        /\n# OpenCode, Kilo Code, Codex[\s\S]*?(?=\n# Cursor checks its chats)/,
+        "",
+      )}
 [[policy.tool]]
 name = "host/archestra/publish_probe"
 delta = {}
@@ -625,6 +638,8 @@ requires = { attention = ["blocked"] }
     expect(savedLegacyPolicy).not.toContain("host/archestra/view");
     expect(savedLegacyPolicy).not.toContain("host/archestra/create");
     expect(savedLegacyPolicy).not.toContain("host/archestra/web_fetch");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/websearch");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/todowrite");
 
     await declareRoot({
       organizationId,
@@ -649,7 +664,7 @@ requires = { attention = ["blocked"] }
         rootRevision: existing.rootRevision,
         installFingerprint: existing.installFingerprint.replace(
           /^v\d+:/,
-          "v13:",
+          "v14:",
         ),
         served: existing.served,
         error: null,
@@ -658,7 +673,7 @@ requires = { attention = ["blocked"] }
 
     await recompileAllOnStart();
     const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
-    expect(afterStart?.installFingerprint.startsWith("v14:")).toBe(true);
+    expect(afterStart?.installFingerprint.startsWith("v15:")).toBe(true);
     expect(
       (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
     ).toBe(savedLegacyPolicy);
@@ -724,6 +739,18 @@ requires = { attention = ["blocked"] }
       "kimi-fetch": call("host/archestra/FetchURL", {
         url: "https://example.com/",
       }),
+      "kilo-todowrite": call("host/archestra/todowrite", {
+        todos:
+          '[{"content":"Run the exploit attempt and non-exploitable controls, capturing evidence"}]',
+      }),
+      "kilo-todowrite-preserves-narrowing": `${call("host/archestra/read", { filePath: "/repo/.env" })}${call("host/archestra/todowrite", { todos: "[]" })}${probe}`,
+      "kilo-question": call("host/archestra/question", {
+        questions: "[]",
+      }),
+      "copilot-glob": `${call("host/archestra/glob", { pattern: "**/*.ts" })}${probe}`,
+      "opencode-websearch": `${call("host/archestra/websearch", { query: "archestra guardrails" })}${trustedSink}`,
+      "codex-web-search": `${call("host/archestra/web_search", { query: "archestra guardrails" })}${trustedSink}`,
+      "kimi-search-web": `${call("host/archestra/SearchWeb", { query: "archestra guardrails" })}${trustedSink}`,
     };
 
     const dispatched = await replay({ organizationId, scenarios });
@@ -754,6 +781,17 @@ requires = { attention = ["blocked"] }
       "copilot-web-fetch-external": ["claude-code.fetch-requirements"],
       "cowork-bash-credentials": ["allow", "authority human-approval"],
       "kimi-fetch": ["claude-code.fetch-requirements"],
+      "kilo-todowrite": ["allow"],
+      "kilo-todowrite-preserves-narrowing": [
+        "allow",
+        "allow",
+        "authority human-approval",
+      ],
+      "kilo-question": ["allow"],
+      "copilot-glob": ["allow", "allow"],
+      "opencode-websearch": ["allow", "authority human-approval"],
+      "codex-web-search": ["allow", "authority human-approval"],
+      "kimi-search-web": ["allow", "authority human-approval"],
     });
   });
 });

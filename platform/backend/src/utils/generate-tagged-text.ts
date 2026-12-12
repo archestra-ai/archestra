@@ -46,6 +46,12 @@ export async function generateTaggedText(params: {
   providerOptions?: Parameters<typeof generateText>[0]["providerOptions"];
   /** Normalize the extracted text. Defaults to trimming. */
   sanitize?: (text: string) => string;
+  /** Called when an attempt ends in `content-filter`, which is not retried. */
+  onContentFilter?: (result: {
+    finishReason: string;
+    rawFinishReason?: string;
+    providerMetadata?: unknown;
+  }) => void;
 }): Promise<string | null> {
   const { model, tag, prompt } = params;
   const sanitize = params.sanitize ?? ((text) => text.trim());
@@ -63,6 +69,18 @@ export async function generateTaggedText(params: {
   let retriedFinishReason: string | undefined;
 
   if (extracted === null) {
+    if (first.finishReason === "content-filter") {
+      params.onContentFilter?.(first);
+      logger.warn(
+        {
+          tag,
+          finishReason: first.finishReason,
+          rawFinishReason: first.rawFinishReason,
+        },
+        "generateTaggedText: refused by content filter, returning null",
+      );
+      return null;
+    }
     // Truncation and disobedience are different failures and need different
     // retries. `length` means the model ran out of room mid-answer — reasoning
     // models spend this same budget on hidden thinking, so a tight cap can be
@@ -124,6 +142,9 @@ export async function generateTaggedText(params: {
           maxOutputTokens: roomier ?? params.maxOutputTokens,
         });
     retriedFinishReason = retried.finishReason;
+    if (retried.finishReason === "content-filter") {
+      params.onContentFilter?.(retried);
+    }
     extracted = extractTaggedText(retried.text, tag);
   }
 

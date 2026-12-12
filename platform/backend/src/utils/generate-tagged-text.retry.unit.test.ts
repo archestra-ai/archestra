@@ -12,9 +12,13 @@ const mockGen = vi.mocked(generateText);
 type GenResult = Awaited<ReturnType<typeof generateText>>;
 type GenParams = Parameters<typeof generateTaggedText>[0];
 
-/** Minimal generateText result: only text + finishReason are read. */
-function res(text: string, finishReason: "stop" | "length"): GenResult {
-  return { text, finishReason } as unknown as GenResult;
+/** Minimal generateText result: only text + finishReason metadata are read. */
+function res(
+  text: string,
+  finishReason: "stop" | "length" | "content-filter",
+  extra: { rawFinishReason?: string; providerMetadata?: unknown } = {},
+): GenResult {
+  return { text, finishReason, ...extra } as unknown as GenResult;
 }
 
 const MODEL = {} as unknown as GenParams["model"];
@@ -130,5 +134,68 @@ describe("generateTaggedText retry policy", () => {
       .mockResolvedValueOnce(res("<x>still trunc", "length"));
 
     expect(await runDraft()).toBeNull();
+  });
+
+  it("does not retry when the first attempt is refused by a content filter", async () => {
+    const filtered: unknown[] = [];
+    mockGen.mockResolvedValueOnce(
+      res("", "content-filter", {
+        rawFinishReason: "refusal",
+        providerMetadata: {
+          anthropic: {
+            stopDetails: {
+              type: "refusal",
+              category: "cyber",
+              explanation: "Refused due to cyber risk concerns.",
+            },
+          },
+        },
+      }),
+    );
+
+    const result = await generateTaggedText({
+      model: MODEL,
+      tag: "x",
+      system: "sys",
+      prompt: "the ask",
+      maxOutputTokens: 100,
+      onContentFilter: (info) => filtered.push(info),
+    });
+
+    expect(result).toBeNull();
+    expect(mockGen).toHaveBeenCalledTimes(1);
+    expect(filtered).toEqual([
+      expect.objectContaining({
+        finishReason: "content-filter",
+        rawFinishReason: "refusal",
+      }),
+    ]);
+  });
+
+  it("reports a content-filter refusal that occurs on the retry attempt", async () => {
+    const filtered: unknown[] = [];
+    mockGen
+      .mockResolvedValueOnce(res("<x>trunc", "length"))
+      .mockResolvedValueOnce(
+        res("", "content-filter", { rawFinishReason: "content_filter" }),
+      );
+
+    const result = await generateTaggedText({
+      model: MODEL,
+      tag: "x",
+      system: "sys",
+      prompt: "the ask",
+      maxOutputTokens: 100,
+      onContentFilter: (info) => filtered.push(info),
+    });
+
+    expect(result).toBeNull();
+    expect(mockGen).toHaveBeenCalledTimes(2);
+    expect(filtered).toEqual([
+      expect.objectContaining({
+        finishReason: "content-filter",
+        rawFinishReason: "content_filter",
+      }),
+    ]);
   });
 });

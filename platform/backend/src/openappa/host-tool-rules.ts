@@ -133,10 +133,10 @@ export function withHostClientCodingAliases(params: {
  * session-local tools in lowercase or snake_case. Supplying missing rules
  * before composition keeps earlier saved policy revisions from routing routine
  * session-local calls such as `todowrite` to the catch-all model annotator. To
- * override a default (for example to route a tool to `archestra.llm-annotator`
- * or require approval), declare an explicit rule for that tool in the root
- * policy; any tool the operator or an included battery already names is left
- * untouched.
+ * override a default (for example to route a tool to `archestra.llm-annotator`,
+ * require approval, or map it through `[aliases.tool.*]`), declare an explicit
+ * rule or tool alias for that tool in the root policy; any tool the operator or
+ * an included battery already names or aliases is left untouched.
  */
 export function withHostClientToolRules(params: {
   root: string;
@@ -171,11 +171,12 @@ export function withHostClientToolRules(params: {
     return params.root;
   }
 
-  const ruled = ruledHostArchestraTools(
-    params.root,
+  const ruled = ruledHostArchestraTools({
+    rootContent: params.root,
+    rootDocument: document,
     hostAliases,
-    params.batteries,
-  );
+    batteries: params.batteries,
+  });
   const missing = HOST_CLIENT_SESSION_LOCAL_TOOL_NAMES.map(
     (tool) => `host/${ARCHESTRA_HOST_TARGET}/${tool}`,
   ).filter((target) => !ruled.has(target));
@@ -354,15 +355,17 @@ function mappedToolNames(
   return mapped;
 }
 
-function ruledHostArchestraTools(
-  rootContent: string,
-  hostAliases: Record<string, unknown> | null,
+function ruledHostArchestraTools(params: {
+  rootContent: string;
+  rootDocument: Record<string, unknown>;
+  hostAliases: Record<string, unknown> | null;
   batteries: ReadonlyArray<{
     name: string;
     policy: string;
     targetPolicy?: string;
-  }>,
-): Set<string> {
+  }>;
+}): Set<string> {
+  const { rootContent, rootDocument, hostAliases, batteries } = params;
   const ruled = new Set<string>();
   for (const entry of toolEntries(rootContent)) {
     const canonical = canonicalHostArchestraRuleTarget(entry.name);
@@ -387,6 +390,10 @@ function ruledHostArchestraTools(
         }
       }
     }
+  }
+  for (const mapped of mappedToolNames(rootDocument, hostAliases, batteries)) {
+    const canonical = canonicalHostArchestraRuleTarget(mapped);
+    if (canonical) ruled.add(canonical);
   }
   return ruled;
 }

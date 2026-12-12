@@ -541,4 +541,62 @@ delta = {}
     expect(names).toContain("host/archestra/todowrite");
     expect(names).not.toContain("*");
   });
+
+  test("does not inject an empty-delta default for a session-local tool already mapped through root or battery [aliases.tool.*]", () => {
+    const aliasedRoot = `include = ["batteries/coding/appa.toml", "batteries/claude-code/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[aliases.tool.coding]
+read_file = [
+  { name = "host/archestra/read", args = { file_path = "filePath" } },
+  { name = "host/archestra/lsp", args = { file_path = "filePath" } },
+]
+search_files = [{ name = "builtin:glob", args = { path = "path" } }]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "*"
+annotator = "archestra.llm-annotator"
+`;
+    const batteriesWithAlias = [
+      {
+        name: "coding",
+        policy: `[policy]
+version = 2
+
+[[policy.tool]]
+name = "tool/coding/read_file"
+delta = {}
+`,
+      },
+      {
+        name: "claude-code",
+        policy: `[aliases.tool.coding]
+read_file = [{ name = "host/claude-code/cancel_wakeup" }]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "host/claude-code/TodoWrite"
+delta = {}
+`,
+      },
+    ];
+
+    const augmented = withHostClientToolRules({
+      root: aliasedRoot,
+      batteries: batteriesWithAlias,
+    });
+    const names = toolEntries(augmented).map((entry) => entry.name);
+
+    expect(names).not.toContain("host/archestra/lsp");
+    expect(names).not.toContain("host/archestra/glob");
+    expect(names).not.toContain("host/archestra/cancel_wakeup");
+    expect(names).toContain("host/archestra/todowrite");
+  });
 });

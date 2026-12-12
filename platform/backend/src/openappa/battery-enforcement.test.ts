@@ -605,7 +605,10 @@ shell = [
   { name = "host/archestra/shell", args = { command = "command" } },
   { name = "host/archestra/bash", args = { command = "command" } },
 ]
-read_file = [{ name = "host/archestra/read", args = { file_path = "filePath" } }]
+read_file = [
+  { name = "host/archestra/read", args = { file_path = "filePath" } },
+  { name = "host/archestra/lsp", args = { file_path = "filePath" } },
+]
 search_files = [{ name = "host/archestra/grep", args = { path = "path" } }]
 write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" } }]
 edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
@@ -744,6 +747,8 @@ requires = { attention = ["blocked"] }
           '[{"content":"Run the exploit attempt and non-exploitable controls, capturing evidence"}]',
       }),
       "kilo-todowrite-preserves-narrowing": `${call("host/archestra/read", { filePath: "/repo/.env" })}${call("host/archestra/todowrite", { todos: "[]" })}${probe}`,
+      "alias-backed-lsp-env": `${call("host/archestra/lsp", { filePath: "/repo/.env" })}${probe}`,
+      "alias-backed-lsp-readme": `${call("host/archestra/lsp", { filePath: "/repo/README.md" })}${probe}`,
       "kilo-question": call("host/archestra/question", {
         questions: "[]",
       }),
@@ -787,6 +792,8 @@ requires = { attention = ["blocked"] }
         "allow",
         "authority human-approval",
       ],
+      "alias-backed-lsp-env": ["allow", "authority human-approval"],
+      "alias-backed-lsp-readme": ["allow", "allow"],
       "kilo-question": ["allow"],
       "copilot-glob": ["allow", "allow"],
       "opencode-websearch": ["allow", "authority human-approval"],

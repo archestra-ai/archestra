@@ -118,12 +118,12 @@ export function CreateManagedOAuthClientDialog({
             return;
           }
           if (ready)
-            await onSubmit(
-              await resolveOauthClientFormBody(
-                { ...values, labels },
-                providedGateways,
-              ),
-            );
+            await resolveOauthClientFormBody(
+              { ...values, labels },
+              providedGateways,
+            )
+              .then(onSubmit)
+              .catch(() => undefined);
         })}
       >
         <DialogBody className="space-y-5 pb-0">

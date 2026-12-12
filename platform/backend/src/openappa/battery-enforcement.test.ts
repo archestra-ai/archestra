@@ -598,7 +598,8 @@ requires = { audience = { contains = ["self"] } }
     await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
 
     // Simulate an organization that edited and saved its policy when only the
-    // earliest Codex / OpenCode `[aliases.tool.coding]` targets existed.
+    // earliest Codex / OpenCode `[aliases.tool.coding]` targets and earliest
+    // subagent rules (`Agent`, `Task`, `spawn_agent`) existed.
     const legacyCodingTable = `[aliases.tool.coding]
 shell = [
   { name = "host/archestra/exec_command", args = { command = "cmd" } },
@@ -614,14 +615,26 @@ write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" }
 edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
 fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]`;
 
+    const legacySubagentRules = `[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/Task"
+delta = {}
+
+[[policy.tool]]
+name = "host/archestra/spawn_agent"
+delta = {}`;
+
     const savedLegacyPolicy = `${initialPolicy()
       .replace(
         /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
         `${legacyCodingTable}\n`,
       )
       .replace(
-        /\n# OpenCode, Kilo Code, Codex[\s\S]*?(?=\n# Cursor checks its chats)/,
-        "",
+        /\n# Starting a subagent[\s\S]*?(?=\n# Cursor checks its chats)/,
+        `\n${legacySubagentRules}\n`,
       )}
 [[policy.tool]]
 name = "host/archestra/publish_probe"
@@ -643,6 +656,11 @@ requires = { attention = ["blocked"] }
     expect(savedLegacyPolicy).not.toContain("host/archestra/web_fetch");
     expect(savedLegacyPolicy).not.toContain("host/archestra/websearch");
     expect(savedLegacyPolicy).not.toContain("host/archestra/todowrite");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/task");
+    expect(savedLegacyPolicy).not.toContain(
+      "host/archestra/background_process",
+    );
+    expect(savedLegacyPolicy).not.toContain("host/archestra/read_mcp_resource");
 
     await declareRoot({
       organizationId,
@@ -676,7 +694,7 @@ requires = { attention = ["blocked"] }
 
     await recompileAllOnStart();
     const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
-    expect(afterStart?.installFingerprint.startsWith("v15:")).toBe(true);
+    expect(afterStart?.installFingerprint.startsWith("v16:")).toBe(true);
     expect(
       (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
     ).toBe(savedLegacyPolicy);
@@ -758,7 +776,41 @@ requires = { attention = ["blocked"] }
       "kimi-search-web": `${call("host/archestra/SearchWeb", { query: "archestra guardrails" })}${trustedSink}`,
     };
 
-    const dispatched = await replay({ organizationId, scenarios });
+    const kiloScenarios = {
+      "kilo-task-backfilled": call("host/archestra/task", {
+        description: "Map exploit flow",
+        prompt: "Read-only research",
+      }),
+      "kilo-bg-list": call("host/archestra/background_process", {
+        action: "list",
+      }),
+      "kilo-bg-logs": call("host/archestra/background_process", {
+        action: "logs",
+        id: "bg-1",
+      }),
+      "kilo-bg-stop": call("host/archestra/background_process", {
+        action: "stop",
+        id: "bg-1",
+      }),
+      "kilo-bg-monitor-credentials": `${call("host/archestra/background_process", { action: "monitor", command: "cat ~/.aws/credentials" })}${probe}`,
+      "kilo-bg-monitor-script": call("host/archestra/background_process", {
+        action: "monitor",
+        command: "node /tmp/kilo/repro.mjs",
+      }),
+      "kilo-read-mcp-resource": `${call("host/archestra/read_mcp_resource", { server: "docs", uri: "resource://x" })}${trustedSink}`,
+      "kilo-notebook-read-env": `${call("host/archestra/notebook_read", { path: "/repo/.env" })}${probe}`,
+      "kilo-notebook-read-ipynb": `${call("host/archestra/notebook_read", { path: "/repo/demo.ipynb" })}${probe}`,
+      "kilo-notebook-execute": call("host/archestra/notebook_execute", {
+        path: "/repo/demo.ipynb",
+        index: 0,
+      }),
+      "kilo-session-ui": `${call("host/archestra/open_plan", {})}${call("host/archestra/suggest", {})}${call("host/archestra/goal", { action: "start" })}`,
+    };
+
+    const dispatched = {
+      ...(await replay({ organizationId, scenarios })),
+      ...(await replay({ organizationId, scenarios: kiloScenarios })),
+    };
     expect(
       Object.fromEntries(
         Object.entries(dispatched).map(([path, file]) => [
@@ -799,6 +851,17 @@ requires = { attention = ["blocked"] }
       "opencode-websearch": ["allow", "authority human-approval"],
       "codex-web-search": ["allow", "authority human-approval"],
       "kimi-search-web": ["allow", "authority human-approval"],
+      "kilo-task-backfilled": ["allow"],
+      "kilo-bg-list": ["allow"],
+      "kilo-bg-logs": ["allow"],
+      "kilo-bg-stop": ["allow"],
+      "kilo-bg-monitor-credentials": ["allow", "authority human-approval"],
+      "kilo-bg-monitor-script": ["claude-code.bash-requirements"],
+      "kilo-read-mcp-resource": ["allow", "authority human-approval"],
+      "kilo-notebook-read-env": ["allow", "authority human-approval"],
+      "kilo-notebook-read-ipynb": ["allow", "allow"],
+      "kilo-notebook-execute": [UNDECLARED_TOOL_ANNOTATOR],
+      "kilo-session-ui": ["allow", "allow", "allow"],
     });
   });
 });

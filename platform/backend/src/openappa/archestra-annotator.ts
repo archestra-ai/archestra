@@ -27,6 +27,7 @@ import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model
 import MemberModel from "@/models/member";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OrganizationModel from "@/models/organization";
+import { observeOpenappaAnnotatorOutcome } from "@/observability/metrics/openappa";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import {
   generateTaggedText,
@@ -38,6 +39,7 @@ import {
   resolveModelOutputBudget,
 } from "@/utils/llm-resolution";
 import { clientSessionId } from "./actor";
+import type { AnnotationFailureCause } from "./annotator-status";
 import type { OpenappaEncryptedChat } from "./encrypted-chat";
 import type { OpenappaReplayOwner } from "./replay-owner";
 import { callerUserId } from "./service";
@@ -78,22 +80,6 @@ type ArchestraAnnotationOutcome =
   | { kind: "failed"; cause: AnnotationFailureCause; reason: string };
 
 /**
- * Why a model call failed, which decides whether the same consult can pass
- * on a retry.
- */
-export type AnnotationFailureCause =
-  /** The runtime stopped waiting before the model answered. */
-  | "aborted"
-  /** The model answered no JSON object; its next answer may be one. */
-  | "unparsable_answer"
-  /** The upstream refused the request itself, as it will until the deployment changes. */
-  | "upstream_rejected"
-  /** The upstream did not answer in time. */
-  | "upstream_timed_out"
-  /** The upstream failed, or could not be reached. */
-  | "upstream_failed";
-
-/**
  * Answers the runtime's `builtin = "archestra"` annotator with the model
  * Guardrails settings pick for annotators, else the organization's default. The runtime owns the prompt and checks the
  * answer against the annotator's mandate; this side only picks the model and
@@ -112,8 +98,25 @@ class OpenAppaArchestraAnnotator {
     /** Aborts the model work once the runtime stops waiting for the answer. */
     abortSignal: AbortSignal;
   }): Promise<ArchestraAnnotationOutcome> {
+    const outcome = await this.evaluate(params);
+    observeOpenappaAnnotatorOutcome({
+      kind: params.request.kind,
+      outcome: outcome.kind === "failed" ? outcome.cause : outcome.kind,
+    });
+    return outcome;
+  }
+
+  private async evaluate(params: {
+    request: ArchestraAnnotationRequest;
+    encryptedChat: OpenappaEncryptedChat | null;
+    replay: OpenappaReplayOwner | null;
+    abortSignal: AbortSignal;
+  }): Promise<ArchestraAnnotationOutcome> {
     const { request, encryptedChat, replay, abortSignal } = params;
     const sanitizer = request.kind === "sanitizer";
+    if (!encryptedChat && request.kind === "annotation") {
+      logUnmappedHostClientTool(request.input);
+    }
     const owner: CallOwner = encryptedChat
       ? { kind: "encrypted-chat", chat: encryptedChat }
       : replay
@@ -264,7 +267,7 @@ class OpenAppaArchestraAnnotator {
           },
           "OpenAPPA archestra annotator prompt refused by content filter",
         );
-        return { kind: "failed", cause: "upstream_rejected", reason };
+        return { kind: "failed", cause: "content_filtered", reason };
       }
       if (resolvedOutcome.kind === "unparsed")
         return {
@@ -622,8 +625,47 @@ function upstreamCause(status: number | undefined): AnnotationFailureCause {
     // Too Early: the upstream asks for the same request again later.
     case 425:
       return "upstream_failed";
+    case 400:
+    case 413:
+    case 414:
+    case 422:
+      return "upstream_input_rejected";
     default:
-      return status >= 500 ? "upstream_failed" : "upstream_rejected";
+      return status >= 500
+        ? "upstream_failed"
+        : "upstream_auth_or_model_rejected";
+  }
+}
+
+const KNOWN_ANNOTATED_HOST_TOOLS = new Set([
+  "host/archestra/Bash",
+  "host/archestra/bash",
+  "host/archestra/exec_command",
+  "host/archestra/shell",
+  "host/archestra/Shell",
+  "host/archestra/background_process",
+  "host/archestra/PowerShell",
+  "host/archestra/Monitor",
+  "host/archestra/WebFetch",
+  "host/archestra/webfetch",
+  "host/archestra/web_fetch",
+  "host/archestra/FetchURL",
+  "host/archestra/mcp__workspace__bash",
+  "host/archestra/mcp__workspace__web_fetch",
+]);
+
+function logUnmappedHostClientTool(input: string): void {
+  const parsed = parseObject(input);
+  const tool = typeof parsed?.tool === "string" ? parsed.tool : null;
+  if (
+    tool &&
+    tool.startsWith("host/archestra/") &&
+    !KNOWN_ANNOTATED_HOST_TOOLS.has(tool)
+  ) {
+    logger.info(
+      { tool },
+      "OpenAPPA archestra annotator evaluated an unmapped host client tool",
+    );
   }
 }
 

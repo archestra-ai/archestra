@@ -2,9 +2,10 @@ import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import {
+  ANNOTATOR_HTTP_STATUS,
   type AnnotationFailureCause,
-  openappaArchestraAnnotator,
-} from "@/openappa/archestra-annotator";
+} from "@/openappa/annotator-status";
+import { openappaArchestraAnnotator } from "@/openappa/archestra-annotator";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
   OPENAPPA_CONTEXT_HEADER,
@@ -82,11 +83,18 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       switch (outcome.kind) {
         case "answered":
           return outcome.answer;
-        // A 4xx the runtime does not retry: the deployment has to change first.
+        // Non-429 4xx responses tell the runtime not to retry and preserve the
+        // failure class across its security boundary via the status code.
         case "unconfigured":
-          throw new ApiError(409, outcome.reason);
+          throw new ApiError(
+            ANNOTATOR_HTTP_STATUS.unconfigured,
+            outcome.reason,
+          );
         case "throttled":
-          throw new ApiError(429, "The LLM call was rate-limited");
+          throw new ApiError(
+            ANNOTATOR_HTTP_STATUS.throttled,
+            "The LLM call was rate-limited",
+          );
         case "failed":
           throw new ApiError(failureStatus(outcome.cause), outcome.reason);
       }
@@ -99,18 +107,11 @@ export default routes;
 
 /**
  * The runtime retries a 5xx within the consult and tells the agent to retry
- * later; any other 4xx than 429 it reports as the deployment's to fix, as it
- * does `unconfigured`'s 409.
+ * later; any other 4xx than 429 it reports as non-retryable (`after_repair`),
+ * preserving the status code so the host can explain the exact failure class.
  */
-function failureStatus(cause: AnnotationFailureCause): 409 | 502 | 504 {
-  switch (cause) {
-    case "aborted":
-    case "upstream_timed_out":
-      return 504;
-    case "unparsable_answer":
-    case "upstream_failed":
-      return 502;
-    case "upstream_rejected":
-      return 409;
-  }
+function failureStatus(
+  cause: AnnotationFailureCause,
+): (typeof ANNOTATOR_HTTP_STATUS)[AnnotationFailureCause] {
+  return ANNOTATOR_HTTP_STATUS[cause];
 }

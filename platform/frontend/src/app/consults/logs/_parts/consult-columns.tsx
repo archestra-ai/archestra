@@ -212,6 +212,14 @@ function StatusCell({ view }: { view: ConsultView }) {
       : null;
   const over = score ? score.p >= score.threshold : false;
 
+  const archestraStatusLabel =
+    consult.backend === "archestra" &&
+    consult.outcome === "non_success" &&
+    consult.httpStatus !== null &&
+    consult.httpStatus !== undefined
+      ? ARCHESTRA_NON_SUCCESS_LABEL[consult.httpStatus]
+      : undefined;
+
   const detail = score ? (
     <span className="flex min-w-0 items-center gap-1.5">
       <Meter value={score.p} threshold={score.threshold} hot={over} />
@@ -219,6 +227,8 @@ function StatusCell({ view }: { view: ConsultView }) {
         {Math.round(score.p * 100)}% needs trusted
       </span>
     </span>
+  ) : archestraStatusLabel ? (
+    <span className="truncate">{archestraStatusLabel}</span>
   ) : consult.httpStatus ? (
     <span className="tabular-nums">
       HTTP {consult.httpStatus} {HTTP_TEXT[consult.httpStatus] ?? ""}
@@ -428,6 +438,14 @@ const BACKEND_LABEL: Record<string, string> = {
   stock: "Auto-approve",
 };
 
+const ARCHESTRA_NON_SUCCESS_LABEL: Record<number, string> = {
+  409: "No annotator model configured",
+  422: "Input rejected by annotator model",
+  424: "Provider rejected annotator request",
+  429: "Rate limited",
+  451: "Refused by model content filter",
+};
+
 const HTTP_TEXT: Record<number, string> = {
   200: "OK",
   201: "Created",
@@ -435,7 +453,11 @@ const HTTP_TEXT: Record<number, string> = {
   401: "Unauthorized",
   403: "Forbidden",
   404: "Not Found",
+  409: "Conflict",
+  422: "Unprocessable Content",
+  424: "Failed Dependency",
   429: "Too Many Requests",
+  451: "Content Refused",
   500: "Server Error",
   502: "Bad Gateway",
   503: "Unavailable",

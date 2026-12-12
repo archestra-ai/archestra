@@ -242,8 +242,8 @@ describe("classifyErrorForTracking", () => {
 
   test("leaves Guardrails defects to the default grouping", () => {
     const failure = openappaFailure(
-      Object.assign(new Error("invariant broken"), {
-        code: "engine_invariant",
+      Object.assign(new Error("malformed request"), {
+        code: "invalid_input",
       }),
     );
     expect(failure.statusCode).toBe(500);

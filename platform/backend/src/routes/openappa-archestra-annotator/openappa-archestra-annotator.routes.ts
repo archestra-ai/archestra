@@ -82,7 +82,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         case "throttled":
           throw new ApiError(429, "The LLM call was rate-limited");
         case "failed":
-          throw new ApiError(502, outcome.reason);
+          throw new ApiError(
+            outcome.cause === "upstream_rejected" ? 409 : 502,
+            outcome.reason,
+          );
       }
     },
   );

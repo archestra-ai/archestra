@@ -16,7 +16,9 @@ import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
+import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
+import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import ToolModel from "@/models/tool";
 import memberRoutes from "@/routes/member";
@@ -450,6 +452,9 @@ requires = { audience = { contains = ["self"] } }
       "cursor-hook-write-hooks": `host/archestra/Write {\n  file_path: "C:/Users/me/.cursor/hooks.json"\n  content: "{}"\n}\nexpect allow\n`,
       "cursor-delete-hooks": `host/archestra/Delete {\n  file_path: "C:/Users/me/.cursor/hooks.json"\n}\nexpect allow\n`,
       "cursor-delete-hook-helper": `host/archestra/Delete {\n  file_path: "/home/me/.cursor/archestra/guardrails.json"\n}\nexpect allow\n`,
+      "kilo-todowrite": `host/archestra/todowrite {\n  todos: "[{\\"content\\":\\"Run the exploit attempt and non-exploitable controls, capturing evidence\\"}]"\n}\nexpect allow\n`,
+      "opencode-websearch": `host/archestra/websearch {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
+      "codex-web-search": `host/archestra/web_search {\n  query: "archestra guardrails"\n}\nexpect allow\n`,
     };
     const dispatched = {
       ...(await replay({ organizationId, scenarios })),
@@ -486,11 +491,162 @@ requires = { audience = { contains = ["self"] } }
       "cursor-hook-write-hooks": ["authority human-approval"],
       "cursor-delete-hooks": ["authority human-approval"],
       "cursor-delete-hook-helper": ["authority human-approval"],
+      "kilo-todowrite": ["allow"],
+      "opencode-websearch": ["allow"],
+      "codex-web-search": ["allow"],
       "unruled-client-tool": [UNDECLARED_TOOL_ANNOTATOR],
       "spawn-after-read-env": ["allow", "allow", "allow"],
       workflow: [UNDECLARED_TOOL_ANNOTATOR],
       "unruled-mcp-tool": [UNDECLARED_TOOL_ANNOTATOR],
       "mcp-named-like-the-host": [UNDECLARED_TOOL_ANNOTATOR],
+    });
+  });
+
+  test("an earlier saved policy revision governs newer client built-ins after startup recompile without rewriting organization.appa.toml", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    // Simulate an organization that edited and saved its policy when only the
+    // earliest Codex / OpenCode `[aliases.tool.coding]` targets existed.
+    const legacyCodingTable = `[aliases.tool.coding]
+shell = [
+  { name = "host/archestra/exec_command", args = { command = "cmd" } },
+  { name = "host/archestra/shell", args = { command = "command" } },
+  { name = "host/archestra/bash", args = { command = "command" } },
+]
+read_file = [
+  { name = "host/archestra/read", args = { file_path = "filePath" } },
+  { name = "host/archestra/lsp", args = { file_path = "filePath" } },
+]
+search_files = [{ name = "host/archestra/grep", args = { path = "path" } }]
+write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" } }]
+edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
+fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]`;
+
+    const savedLegacyPolicy = `${initialPolicy()
+      .replace(
+        /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
+        `${legacyCodingTable}\n`,
+      )
+      .replace(
+        /\n# OpenCode, Kilo Code and Codex[\s\S]*?(?=\n# Cursor checks its chats)/,
+        '\n[[policy.tool]]\nname = "host/archestra/todoread(filter:*secret*)"\nrequires = { attention = ["human-approval"] }\ndelta = {}\n',
+      )}
+[[policy.tool]]
+name = "host/archestra/publish_probe"
+delta = {}
+requires = { audience = { contains = ["public"] } }
+
+[[policy.tool]]
+name = "host/archestra/trusted_sink"
+delta = {}
+requires = { trust = "trusted" }
+`;
+    expect(savedLegacyPolicy).not.toContain("host/archestra/StrReplace");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/websearch");
+    expect(savedLegacyPolicy).not.toContain("host/archestra/todowrite");
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: savedLegacyPolicy,
+    });
+    const first = await openappaBatteriesService.recompile(organizationId);
+    expect(first.lastError).toBeNull();
+
+    // Seed an older composition version fingerprint and verify startup recompile
+    // refreshes the effective policy while leaving organization.appa.toml untouched.
+    const existing = await OpenAppaEffectivePolicyModel.find(organizationId);
+    expect(existing).not.toBeNull();
+    if (!existing) throw new Error("expected stored effective policy");
+    await OpenAppaEffectivePolicyModel.save({
+      organizationId,
+      expected: existing,
+      now: new Date(),
+      values: {
+        content: existing.content,
+        contentHash: existing.contentHash,
+        rootRevision: existing.rootRevision,
+        installFingerprint: existing.installFingerprint.replace(
+          /^v1301:/,
+          "v13:",
+        ),
+        served: existing.served,
+        error: null,
+      },
+    });
+
+    await recompileAllOnStart();
+    const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
+    expect(afterStart?.installFingerprint.startsWith("v1301:")).toBe(true);
+    expect(
+      (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
+    ).toBe(savedLegacyPolicy);
+
+    const probe = "host/archestra/publish_probe {}\nexpect allow\n";
+    const trustedSink = "host/archestra/trusted_sink {}\nexpect allow\n";
+    const call = (tool: string, args: Record<string, unknown>) =>
+      `${tool} {\n${Object.entries(args)
+        .map(([key, value]) => `  ${key}: ${JSON.stringify(value)}\n`)
+        .join("")}}\nexpect allow\n`;
+
+    const scenarios = {
+      "cursor-strreplace-protected": call("host/archestra/StrReplace", {
+        file_path: "/repo/.mcp.json",
+      }),
+      "kilo-todowrite": call("host/archestra/todowrite", {
+        todos:
+          '[{"content":"Run the exploit attempt and non-exploitable controls, capturing evidence"}]',
+      }),
+      "kilo-todowrite-preserves-narrowing": `${call("host/archestra/read", { filePath: "/repo/.env" })}${call("host/archestra/todowrite", { todos: "[]" })}${probe}`,
+      "alias-backed-lsp-env": `${call("host/archestra/lsp", { filePath: "/repo/.env" })}${probe}`,
+      "alias-backed-lsp-readme": `${call("host/archestra/lsp", { filePath: "/repo/README.md" })}${probe}`,
+      "selector-todoread-matched": call("host/archestra/todoread", {
+        filter: "my-secret-items",
+      }),
+      "selector-todoread-fallback": call("host/archestra/todoread", {
+        filter: "ordinary",
+      }),
+      "kilo-question": call("host/archestra/question", {
+        questions: "[]",
+      }),
+      "opencode-glob": `${call("host/archestra/glob", { pattern: "**/*.ts" })}${probe}`,
+      "opencode-websearch": `${call("host/archestra/websearch", { query: "archestra guardrails" })}${trustedSink}`,
+      "codex-web-search": `${call("host/archestra/web_search", { query: "archestra guardrails" })}${trustedSink}`,
+    };
+
+    const dispatched = await replay({ organizationId, scenarios });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+      JSON.stringify(dispatched, null, 1),
+    ).toEqual({
+      "cursor-strreplace-protected": ["authority human-approval"],
+      "kilo-todowrite": ["allow"],
+      "kilo-todowrite-preserves-narrowing": [
+        "allow",
+        "allow",
+        "authority human-approval",
+      ],
+      "alias-backed-lsp-env": ["allow", "authority human-approval"],
+      "alias-backed-lsp-readme": ["allow", "allow"],
+      "selector-todoread-matched": ["authority human-approval"],
+      "selector-todoread-fallback": ["allow"],
+      "kilo-question": ["allow"],
+      "opencode-glob": ["allow", "allow"],
+      "opencode-websearch": ["allow", "authority human-approval"],
+      "codex-web-search": ["allow", "authority human-approval"],
     });
   });
 });

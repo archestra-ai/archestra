@@ -1690,6 +1690,35 @@ export function buildIncompleteResponseNotice(
 }
 
 /**
+ * Side-effect-free check for whether an upstream `APICallError` rejects the
+ * prompt due to a provider content/safety filter (for example Gemini HTTP 400
+ * `SAFETY_BLOCKED` / `RECITATION_BLOCKED`, ZhipuAI `1301`, or OpenAI / Azure
+ * `content_filter` / `content_policy_violation`). Performs no logging or
+ * telemetry so encrypted-chat callers can classify errors without recording
+ * raw payloads.
+ */
+export function isContentFilteredApiError(
+  error: InstanceType<typeof APICallError>,
+  provider: SupportedProvider,
+): boolean {
+  const responseBody = error.responseBody;
+  if (!responseBody) return false;
+  const { parse: parseError, map: mapError } = providerErrorHandlers[provider];
+  const parsedError = parseError(responseBody);
+  if (mapError(error.statusCode, parsedError) === ChatErrorCode.ContentFiltered)
+    return true;
+  const openAiError = parseOpenAIError(responseBody);
+  const code = openAiError?.code;
+  const type = openAiError?.type;
+  return (
+    code === "content_filter" ||
+    code === "content_policy_violation" ||
+    type === "content_filter" ||
+    type === "content_policy_violation"
+  );
+}
+
+/**
  * Map a provider error to a normalized ChatErrorResponse.
  * Uses provider-specific parsing and mapping for accurate error classification.
  *

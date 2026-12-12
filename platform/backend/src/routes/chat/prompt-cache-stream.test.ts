@@ -171,7 +171,14 @@ describe("POST /api/chat Anthropic tool-loop caching", () => {
       expect(executedSteps).toEqual([1, 2, 3, 4, 5]);
       expect(requests).toHaveLength(contextTrimRetry ? 7 : 6);
       if (contextTrimRetry) {
-        expect(JSON.stringify(requests[1].system)).toContain(
+        // The kept history starts with the earlier answer, so the trim notice
+        // is the opening user turn.
+        expect(requests[1].messages.map((m) => m.role)).toEqual([
+          "user",
+          "assistant",
+          "user",
+        ]);
+        expect(JSON.stringify(requests[1].messages[0])).toContain(
           "Earlier context was trimmed",
         );
         expect(JSON.stringify(requests[1].messages)).not.toContain(

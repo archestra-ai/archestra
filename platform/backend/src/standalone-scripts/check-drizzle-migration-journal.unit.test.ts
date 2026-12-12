@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   findDuplicateMigrationHashes,
   findMigrationsOlderThanBase,
+  findModifiedBaseJournalEntries,
   findOutOfOrderMigrations,
   resolveMigrationBaseRef,
 } from "./check-drizzle-migration-journal";
@@ -80,6 +81,45 @@ describe("findMigrationsOlderThanBase", () => {
         entries: [{ idx: 1, tag: "0001_first", when: 10 }],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("findModifiedBaseJournalEntries", () => {
+  const baseEntries = [
+    { idx: 681, tag: "0681_first", when: 1796741664940 },
+    { idx: 682, tag: "0682_second", when: 1796994411089 },
+  ];
+
+  test("accepts an unchanged base prefix followed by new migrations", () => {
+    expect(
+      findModifiedBaseJournalEntries({
+        baseEntries,
+        entries: [
+          ...baseEntries,
+          { idx: 683, tag: "0683_added", when: 1796994500000 },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  test("flags timestamp-only and idx edits or deleted base entries", () => {
+    expect(
+      findModifiedBaseJournalEntries({
+        baseEntries,
+        entries: [{ idx: 681, tag: "0681_first", when: 1796741664941 }],
+      }),
+    ).toEqual([
+      {
+        base: { idx: 681, tag: "0681_first", when: 1796741664940 },
+        current: { idx: 681, tag: "0681_first", when: 1796741664941 },
+        reason: "metadata_modified",
+      },
+      {
+        base: { idx: 682, tag: "0682_second", when: 1796994411089 },
+        current: null,
+        reason: "deleted_or_renamed",
+      },
+    ]);
   });
 });
 

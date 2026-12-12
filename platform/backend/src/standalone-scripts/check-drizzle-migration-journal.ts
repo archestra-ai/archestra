@@ -31,6 +31,12 @@ export type DuplicateMigrationHash = {
   hash: string;
 };
 
+export type ModifiedBaseJournalEntry = {
+  base: JournalEntry;
+  current: JournalEntry | null;
+  reason: "deleted_or_renamed" | "metadata_modified";
+};
+
 const KNOWN_LEGACY_OUT_OF_ORDER_PAIRS = new Set([
   "0253_rename-github-repository-files-flag->0254_black_skin",
 ]);
@@ -77,6 +83,32 @@ export function findMigrationsOlderThanBase(params: {
     .filter((entry) => !knownTags.has(entry.tag))
     .filter((entry) => entry.when <= newestOnBase.when)
     .map((added) => ({ added, newestOnBase }));
+}
+
+/**
+ * Already-landed journal entries on the target base branch (`origin/main` or
+ * `origin/release/X.Y`) are immutable: a branch must never delete, rename,
+ * renumber (`idx`), or alter the timestamp (`when`) of an existing base entry.
+ */
+export function findModifiedBaseJournalEntries(params: {
+  entries: JournalEntry[];
+  baseEntries: JournalEntry[];
+}): ModifiedBaseJournalEntry[] {
+  const byTag = new Map(params.entries.map((entry) => [entry.tag, entry]));
+  const modified: ModifiedBaseJournalEntry[] = [];
+
+  for (const base of params.baseEntries) {
+    const current = byTag.get(base.tag) ?? null;
+    if (!current) {
+      modified.push({ base, current: null, reason: "deleted_or_renamed" });
+      continue;
+    }
+    if (current.idx !== base.idx || current.when !== base.when) {
+      modified.push({ base, current, reason: "metadata_modified" });
+    }
+  }
+
+  return modified;
 }
 
 /**
@@ -222,6 +254,29 @@ function main() {
     currentBranch: detectCurrentGitBranch(),
   });
   const baseEntries = readBaseJournal(journalPath, baseRef);
+  const modifiedBaseEntries = baseEntries
+    ? findModifiedBaseJournalEntries({ entries: journal.entries, baseEntries })
+    : [];
+
+  if (modifiedBaseEntries.length > 0) {
+    process.stderr.write(
+      `Drizzle migration journal modified already-landed entries from ${baseRef}. ` +
+        "Already-landed migrations are immutable: never delete, rename, renumber, or alter the `when` timestamp of an existing entry.\n",
+    );
+    for (const issue of modifiedBaseEntries) {
+      if (issue.reason === "deleted_or_renamed" || !issue.current) {
+        process.stderr.write(
+          `- ${issue.base.idx}:${issue.base.tag} (${issue.base.when}) on ${baseRef} is missing from this branch\n`,
+        );
+      } else {
+        process.stderr.write(
+          `- ${issue.base.tag} changed from ${issue.base.idx}@${issue.base.when} on ${baseRef} to ${issue.current.idx}@${issue.current.when}\n`,
+        );
+      }
+    }
+    process.exit(1);
+  }
+
   const staleAgainstBase = baseEntries
     ? findMigrationsOlderThanBase({ entries: journal.entries, baseEntries })
     : [];

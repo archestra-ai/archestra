@@ -674,3 +674,150 @@ INSERT INTO "widgets" ("id", "org_id") VALUES ('seed-v3', 'org-shared') ON CONFL
   },
 );
 
+test(
+  "rejects timestamp-only edits to landed migrations on main and release PRs and rejects zero-added-migrations backport requests",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+    const mainHead = fx.git("rev-parse", "HEAD");
+    const journalPath = path.join(fx.migrationsDir, "meta", "_journal.json");
+
+    // 1. Zero-added-migrations backport request on main (no new .sql added, e.g. metadata-only edit)
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        log: () => {},
+      }),
+      /adds zero new SQL migrations relative to origin\/main/,
+    );
+
+    // 2. Timestamp-only edit to an already-landed post-cutoff migration on main
+    const mainJournal = JSON.parse(readFileSync(journalPath, "utf8"));
+    mainJournal.entries[mainJournal.entries.length - 1].when += 500;
+    writeFileSync(journalPath, `${JSON.stringify(mainJournal, null, 2)}\n`);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: mutate landed main migration timestamp");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: [],
+        log: () => {},
+      }),
+      /journal metadata \(idx\/when\) was modified in-place relative to origin\/main/,
+    );
+
+    // 3. Timestamp-only edit to an already-landed post-cutoff migration on a release/1.4 PR
+    fx.git("reset", "--hard", mainHead);
+    fx.git("checkout", "-q", "-B", "backport/release-1.4/ts-mutation", "origin/release/1.4");
+    const relJournal = JSON.parse(readFileSync(journalPath, "utf8"));
+    relJournal.entries[relJournal.entries.length - 1].when += 50;
+    writeFileSync(journalPath, `${JSON.stringify(relJournal, null, 2)}\n`);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: mutate landed release/1.4 migration timestamp");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "release/1.4",
+        log: () => {},
+      }),
+      /journal metadata \(idx\/when\) was modified in-place relative to origin\/release\/1\.4/,
+    );
+  },
+);
+
+test(
+  "simulates stacked merge_group backport commits against combined queue history and catches hidden dependencies on preceding main-only queue PRs",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // Commit C1 in the merge queue: PR #101 (main-only, NOT backported — even uses allow-breaking!)
+    writeFileSync(
+      path.join(fx.schemasDir, "queue-main-only.ts"),
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const queueMainOnlyTable = pgTable("queue_main_only", {
+  id: text("id").primaryKey(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=queue_main_only");
+    const c1Entry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000,
+    );
+    const c1SqlPath = path.join(fx.migrationsDir, `${c1Entry.tag}.sql`);
+    writeFileSync(
+      c1SqlPath,
+      `-- drizzle-migration-linter: allow-breaking\n${readFileSync(c1SqlPath, "utf8")}`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): main-only queue table (#101)");
+    const c1Sha = fx.git("rev-parse", "HEAD");
+
+    // Commit C2 in the merge queue: PR #102 (`backport release/1.5`), adding an independent expand-only table
+    writeFileSync(
+      path.join(fx.schemasDir, "queue-bp-15.ts"),
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const queueBp15Table = pgTable("queue_bp_15", {
+  id: text("id").primaryKey(),
+  label: text("label").default("ok").notNull(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=queue_bp_15");
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 410_000);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): independent backport in stacked queue (#102)");
+    const c2Sha = fx.git("rev-parse", "HEAD");
+
+    // Valid stacked merge_group: simulates ONLY C2 onto release/1.5 (not C1's allow-breaking main-only table)
+    // AND upgrades `release/1.5 (+C2) -> WORKTREE (combined main + C1 + C2)` with 100% pg_catalog convergence!
+    await verifyPrMigrationBackports({
+      backendDir: fx.backendDir,
+      serverDatabaseUrl,
+      baseBranch: "main",
+      backportTargets: ["release/1.5"],
+      backportCommitsByTarget: { "release/1.5": [c2Sha] },
+      log: () => {},
+    });
+
+    // Now replace C2 with a stacked PR #103 (`backport release/1.5`) that secretly indexes C1's `queue_main_only`!
+    // Even though C1 + C3 works on `main`, simulating C3 onto `release/1.5` catches the missing table in merge_group!
+    fx.git("reset", "--hard", c1Sha);
+    fx.drizzleKit("generate", "--custom", "--name=depends_on_c1_table");
+    const c3Entry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 420_000,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, `${c3Entry.tag}.sql`),
+      `CREATE INDEX IF NOT EXISTS "queue_main_only_id_idx" ON "queue_main_only" ("id");\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): backport secretly depending on preceding queue PR (#103)");
+    const c3Sha = fx.git("rev-parse", "HEAD");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        backportCommitsByTarget: { "release/1.5": [c3Sha] },
+        log: () => {},
+      }),
+      /relation "queue_main_only" does not exist/,
+    );
+  },
+);
+

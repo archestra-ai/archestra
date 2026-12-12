@@ -117,6 +117,34 @@ def satisfied_target_hashes(target, repairs):
     return hashes
 
 
+def same_track_immutability_errors(source, target):
+    """Ensure already-landed migrations on the same branch preserve tag, idx, when, and SQL hash."""
+    target_by_tag = {entry["tag"]: entry for entry in target}
+    errors = []
+    for pos, base_entry in enumerate(source):
+        base_idx = base_entry.get("idx", pos)
+        wt_entry = target_by_tag.get(base_entry["tag"])
+        if wt_entry is None:
+            errors.append(
+                f"Existing migration {base_entry['tag']} was deleted or renamed; "
+                "already-landed migrations are immutable"
+            )
+            continue
+        wt_idx = wt_entry.get("idx", target.index(wt_entry))
+        if wt_entry["hash"] != base_entry["hash"]:
+            errors.append(
+                f"Existing migration {base_entry['tag']} SQL was modified in-place; "
+                "already-landed migrations are immutable"
+            )
+        if wt_entry["when"] != base_entry["when"] or wt_idx != base_idx:
+            errors.append(
+                f"Existing migration {base_entry['tag']} journal metadata (idx/when) was modified "
+                f"({base_idx}@{base_entry['when']} -> {wt_idx}@{wt_entry['when']}); "
+                "already-landed migrations are immutable"
+            )
+    return errors
+
+
 def upgrade_errors(
     source,
     target,
@@ -126,6 +154,7 @@ def upgrade_errors(
     target_supports_set_migrations=True,
     carry_forward_superset_hashes=None,
     enforce_fork_gap_ceiling=False,
+    enforce_same_track_immutability=False,
 ):
     high_water = max((entry["when"] for entry in source), default=-1)
     source_hashes = {entry["hash"] for entry in source}
@@ -135,6 +164,7 @@ def upgrade_errors(
     errors = [
         *duplicate_hash_errors("Source", source),
         *duplicate_hash_errors("Target", target),
+        *(same_track_immutability_errors(source, target) if enforce_same_track_immutability else []),
     ]
 
     for repair_tag, replacements in repairs.items():
@@ -196,7 +226,14 @@ def upgrade_errors(
     return errors
 
 
-def check_upgrade(source_ref, target_ref, *, allow_carry_forward=False, main_hashes=None):
+def check_upgrade(
+    source_ref,
+    target_ref,
+    *,
+    allow_carry_forward=False,
+    main_hashes=None,
+    enforce_same_track_immutability=False,
+):
     target_supports_set = ref_has_path(target_ref, STAGE_SCRIPT)
     enforce_fork_gap = allow_carry_forward and source_ref == "WORKTREE" and target_ref.startswith("origin/release/")
     errors = upgrade_errors(
@@ -206,6 +243,7 @@ def check_upgrade(source_ref, target_ref, *, allow_carry_forward=False, main_has
         target_supports_set_migrations=target_supports_set,
         carry_forward_superset_hashes=main_hashes if allow_carry_forward else None,
         enforce_fork_gap_ceiling=enforce_fork_gap,
+        enforce_same_track_immutability=enforce_same_track_immutability,
     )
     print(f"Migration upgrade: {source_ref} -> {target_ref}")
     for error in errors:
@@ -239,16 +277,16 @@ def release_paths(base_branch):
         older = [ref for version, ref in sorted_lines if version < line]
         newer = [ref for version, ref in sorted_lines if version > line]
         return [
-            *[(ref, "WORKTREE", True) for ref in older],
-            (f"origin/{base_branch}", "WORKTREE", False),
-            *[("WORKTREE", ref, True) for ref in newer],
-            ("WORKTREE", "origin/main", False),
+            *[(ref, "WORKTREE", True, False) for ref in older],
+            (f"origin/{base_branch}", "WORKTREE", False, True),
+            *[("WORKTREE", ref, True, False) for ref in newer],
+            ("WORKTREE", "origin/main", False, False),
         ]
     if base_branch != "main":
         raise ValueError(f"Unsupported release base branch: {base_branch}")
     return [
-        ("origin/main", "WORKTREE", False),
-        *[(ref, "WORKTREE", False) for _, ref in sorted(stable_line_refs().items())],
+        ("origin/main", "WORKTREE", False, True),
+        *[(ref, "WORKTREE", False, False) for _, ref in sorted(stable_line_refs().items())],
     ]
 
 
@@ -260,13 +298,23 @@ def main():
     args = parser.parse_args()
     if bool(args.base_branch) == bool(args.source_ref):
         parser.error("provide exactly one of --base-branch or --source-ref")
-    paths = release_paths(args.base_branch) if args.base_branch else [(args.source_ref, args.target_ref, False)]
+    paths = (
+        release_paths(args.base_branch)
+        if args.base_branch
+        else [(args.source_ref, args.target_ref, False, False)]
+    )
     main_hashes = None
-    if any(allow_cf for _, _, allow_cf in paths):
+    if any(allow_cf for _, _, allow_cf, _ in paths):
         main_hashes = satisfied_target_hashes(load_history("origin/main"), load_repairs("origin/main"))
     results = [
-        check_upgrade(source, target, allow_carry_forward=allow_cf, main_hashes=main_hashes)
-        for source, target, allow_cf in paths
+        check_upgrade(
+            source,
+            target,
+            allow_carry_forward=allow_cf,
+            main_hashes=main_hashes,
+            enforce_same_track_immutability=same_track,
+        )
+        for source, target, allow_cf, same_track in paths
     ]
     return 0 if all(results) else 1
 

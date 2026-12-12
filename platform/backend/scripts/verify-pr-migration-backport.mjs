@@ -64,6 +64,7 @@ export async function verifyPrMigrationBackports(params) {
     baseRef = null,
     mainRef = "origin/main",
     backportTargets = [],
+    backportCommitsByTarget = null,
     skipSchemaDriftCheck = false,
     hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
     log = (msg) => console.log(msg),
@@ -77,12 +78,16 @@ export async function verifyPrMigrationBackports(params) {
 
   const normalizedBaseBranch = baseBranch.replace(/^refs\/heads\//, "");
   const resolvedBaseRef = baseRef ?? `origin/${normalizedBaseBranch}`;
+  const normalizedCommitsByTarget = normalizeBackportCommitsByTarget(
+    backportCommitsByTarget,
+  );
   const normalizedTargets = [
-    ...new Set(
-      backportTargets
+    ...new Set([
+      ...backportTargets
         .map((t) => String(t).trim().replace(/^refs\/heads\//, ""))
         .filter(Boolean),
-    ),
+      ...Object.keys(normalizedCommitsByTarget),
+    ]),
   ].sort(compareReleaseBranches);
 
   const repoRoot = git(["rev-parse", "--show-toplevel"], backendDir);
@@ -266,32 +271,54 @@ export async function verifyPrMigrationBackports(params) {
       }
     }
 
-    let precheckedAddedMainMigrations = null;
-    let precheckedSchemaPatch = "";
+    const targetBackportPlans = new Map();
     if (normalizedBaseBranch === "main" && normalizedTargets.length > 0) {
-      precheckedAddedMainMigrations = inspectAddedMainMigrations({
-        baseMeta: baseInfo.meta,
-        worktreeMeta,
-        hashTrackedAfterWhen,
-      });
       const schemasRel = path
         .relative(repoRoot, path.join(backendDir, "src/database/schemas"))
         .split(path.sep)
         .join("/");
-      precheckedSchemaPatch = getSchemaDiffPatch({
-        repoRoot,
-        baseRef: resolvedBaseRef,
-        schemasRel,
-      });
-      if (
-        precheckedAddedMainMigrations.length === 0 &&
-        precheckedSchemaPatch.trim().length > 0
-      ) {
-        throw new Error(
-          `Database schema files under ${schemasRel} changed relative to ${resolvedBaseRef}, ` +
-            "but no new SQL migration was added to meta/_journal.json.",
-        );
-      }
+      const worktreeHashes = new Set(worktreeMeta.entries.map((e) => e.hash));
+
+      let defaultPlan = null;
+      const getDefaultSinglePrPlan = () => {
+        if (defaultPlan) return defaultPlan;
+        const addedMigrations = inspectAddedMainMigrations({
+          baseRef: resolvedBaseRef,
+          baseMeta: baseInfo.meta,
+          worktreeMeta,
+          hashTrackedAfterWhen,
+        });
+        const schemaPatch = getSchemaDiffPatch({
+          repoRoot,
+          baseRef: resolvedBaseRef,
+          schemasRel,
+        });
+        const sharedPatch = getSchemaDiffPatch({
+          repoRoot,
+          baseRef: resolvedBaseRef,
+          schemasRel: "platform/shared",
+        });
+        if (addedMigrations.length === 0) {
+          if (schemaPatch.trim().length > 0) {
+            throw new Error(
+              `Database schema files under ${schemasRel} changed relative to ${resolvedBaseRef}, ` +
+                "but no new SQL migration was added to meta/_journal.json.",
+            );
+          }
+          throw new Error(
+            `PR requests database migration backport to [${normalizedTargets.join(", ")}], ` +
+              `but adds zero new SQL migrations relative to ${resolvedBaseRef}; ` +
+              "already-landed migrations and snapshots must not be edited without adding a new migration.",
+          );
+        }
+        defaultPlan = {
+          addedMigrations,
+          schemaPatches: schemaPatch.trim().length > 0 ? [schemaPatch] : [],
+          sharedPatches: sharedPatch.trim().length > 0 ? [sharedPatch] : [],
+        };
+        return defaultPlan;
+      };
+
       for (const targetBranch of normalizedTargets) {
         const targetLine = parseReleaseLine(targetBranch);
         if (!targetLine || compareLines(targetLine, [1, 3]) < 0) {
@@ -312,6 +339,74 @@ export async function verifyPrMigrationBackports(params) {
               "(scripts/stage-pending-migrations.mjs and scripts/backport-migration.mjs). " +
               `Backport the migration-backport tooling onto ${targetBranch} before backporting SQL migrations to it.`,
           );
+        }
+
+        const commitList = normalizedCommitsByTarget[targetBranch];
+        if (Array.isArray(commitList) && commitList.length > 0) {
+          const addedMigrations = [];
+          const seenAddedHashes = new Set();
+          const schemaPatches = [];
+          const sharedPatches = [];
+
+          for (const commitSha of commitList) {
+            const parentRef = `${commitSha}^1`;
+            if (!gitHasRef(repoRoot, commitSha) || !gitHasRef(repoRoot, parentRef)) {
+              throw new Error(
+                `Merge-group commit '${commitSha}' (or its parent '${parentRef}') for backport target '${targetBranch}' is missing from git.`,
+              );
+            }
+            const parentInfo = await getExtractedRef(parentRef);
+            const commitInfo = await getExtractedRef(commitSha);
+            const commitAdded = inspectAddedMainMigrations({
+              baseRef: parentRef,
+              baseMeta: parentInfo.meta,
+              worktreeMeta: commitInfo.meta,
+              hashTrackedAfterWhen,
+            });
+            if (commitAdded.length === 0) {
+              throw new Error(
+                `Merge-group commit '${commitSha}' requests database migration backport to ${targetBranch}, ` +
+                  `but adds zero new SQL migrations relative to ${parentRef}; ` +
+                  "already-landed migrations and snapshots are immutable.",
+              );
+            }
+            for (const entry of commitAdded) {
+              if (!worktreeHashes.has(entry.hash)) {
+                throw new Error(
+                  `Migration '${entry.tag}' introduced by merge-group commit '${commitSha}' was subsequently altered or removed in the combined queue tree.`,
+                );
+              }
+              if (!seenAddedHashes.has(entry.hash)) {
+                seenAddedHashes.add(entry.hash);
+                addedMigrations.push(entry);
+              }
+            }
+            const commitSchemaPatch = getCommitPathDiffPatch({
+              repoRoot,
+              fromRef: parentRef,
+              toRef: commitSha,
+              pathRel: schemasRel,
+            });
+            if (commitSchemaPatch.trim().length > 0) {
+              schemaPatches.push(commitSchemaPatch);
+            }
+            const commitSharedPatch = getCommitPathDiffPatch({
+              repoRoot,
+              fromRef: parentRef,
+              toRef: commitSha,
+              pathRel: "platform/shared",
+            });
+            if (commitSharedPatch.trim().length > 0) {
+              sharedPatches.push(commitSharedPatch);
+            }
+          }
+          targetBackportPlans.set(targetBranch, {
+            addedMigrations,
+            schemaPatches,
+            sharedPatches,
+          });
+        } else {
+          targetBackportPlans.set(targetBranch, getDefaultSinglePrPlan());
         }
       }
     }
@@ -567,235 +662,232 @@ export async function verifyPrMigrationBackports(params) {
       log(
         `[4/4] Simulating pre-merge SQL & schema backport onto [${normalizedTargets.join(", ")}] on PostgreSQL 18...`,
       );
-      const addedMigrations = precheckedAddedMainMigrations ?? [];
-      const schemaPatch = precheckedSchemaPatch;
+      const simFolders = new Map();
 
-      if (addedMigrations.length > 0) {
-        const simFolders = new Map();
+      for (const targetBranch of normalizedTargets) {
+        const plan = targetBackportPlans.get(targetBranch);
+        const addedMigrations = plan?.addedMigrations ?? [];
+        const targetLine = parseReleaseLine(targetBranch);
+        const targetRef = `origin/${targetBranch}`;
+        const targetInfo = await getExtractedRef(targetRef);
 
-        for (const targetBranch of normalizedTargets) {
-          const targetLine = parseReleaseLine(targetBranch);
-          const targetRef = `origin/${targetBranch}`;
-          const targetInfo = await getExtractedRef(targetRef);
-
-          const simDir = path.join(
-            scratch,
-            `sim_${targetBranch.replaceAll("/", "_")}`,
+        const simDir = path.join(
+          scratch,
+          `sim_${targetBranch.replaceAll("/", "_")}`,
+        );
+        await cp(targetInfo.folder, simDir, { recursive: true });
+        const worktreeRepairsPath = path.join(
+          worktreeMigrationsDir,
+          "upgrade-repairs.json",
+        );
+        if (existsSync(worktreeRepairsPath)) {
+          await copyFile(
+            worktreeRepairsPath,
+            path.join(simDir, "upgrade-repairs.json"),
           );
-          await cp(targetInfo.folder, simDir, { recursive: true });
-          const worktreeRepairsPath = path.join(
-            worktreeMigrationsDir,
-            "upgrade-repairs.json",
-          );
-          if (existsSync(worktreeRepairsPath)) {
-            await copyFile(
-              worktreeRepairsPath,
-              path.join(simDir, "upgrade-repairs.json"),
-            );
-          }
-
-          const simJournalPath = path.join(simDir, "meta/_journal.json");
-          const simJournal = JSON.parse(await readFile(simJournalPath, "utf8"));
-          const existingTargetHashes = new Set(
-            targetInfo.meta.entries.map((e) => e.hash),
-          );
-
-          for (const added of addedMigrations) {
-            if (existingTargetHashes.has(added.hash)) continue;
-            const maxPriorWhen = simJournal.entries.reduce(
-              (max, entry) => (entry.when > max ? entry.when : max),
-              hashTrackedAfterWhen,
-            );
-            const nextIdx = simJournal.entries.length;
-            const slug = added.tag.replace(/^\d+_/, "");
-            const targetTag = `${String(nextIdx).padStart(4, "0")}_${slug}`;
-            const compactWhen = maxPriorWhen + 1;
-
-            await writeFile(path.join(simDir, `${targetTag}.sql`), added.sql);
-            simJournal.entries.push({
-              idx: nextIdx,
-              version: added.version ?? simJournal.version ?? "7",
-              when: compactWhen,
-              tag: targetTag,
-              breakpoints: added.breakpoints ?? true,
-            });
-          }
-          await writeFile(
-            simJournalPath,
-            `${JSON.stringify(simJournal, null, 2)}\n`,
-          );
-
-          const simMeta = await loadFolderMetadata(simDir);
-          assertNoDuplicateJournalHashes(
-            `simulated ${targetBranch}`,
-            simMeta,
-          );
-
-          // Verify compact fork-gap ceiling against any newer active release/* branch
-          for (const newer of stableRefs) {
-            if (compareLines(newer.line, targetLine) <= 0) continue;
-            const newerInfo = await getExtractedRef(newer.ref);
-            const simHashes = new Set(simMeta.entries.map((e) => e.hash));
-            const firstDivergent = newerInfo.meta.entries.find(
-              (e) => !simHashes.has(e.hash) && e.when > hashTrackedAfterWhen,
-            );
-            if (firstDivergent && simMeta.maxWhen >= firstDivergent.when) {
-              throw new Error(
-                `Simulated backport timestamp on ${targetBranch} (${simMeta.maxWhen}) reaches or exceeds ` +
-                  `${newer.ref}'s first divergent migration ${firstDivergent.tag} (${firstDivergent.when}).`,
-              );
-            }
-          }
-
-          const simFixture = await createRunnableFixture({
-            scratch,
-            label: `sim_fixture_${targetBranch.replaceAll("/", "_")}`,
-            backendDir,
-            migrationsSourceDir: simDir,
-          });
-          simFolders.set(targetBranch, {
-            targetRef,
-            targetLine,
-            targetInfo,
-            simDir,
-            simMeta,
-            simFixture,
-          });
         }
 
-        // Execute real PostgreSQL 18 backport application + cross-track upgrade convergence for every target
-        const targetSet = new Set(normalizedTargets);
-        for (const targetBranch of normalizedTargets) {
-          const sim = simFolders.get(targetBranch);
-          log(
-            `  -> Applying simulated backport (${addedMigrations.map((m) => m.tag).join(", ")}) onto ${sim.targetRef} on PostgreSQL 18...`,
-          );
-          const baseTargetTmpl = await getTemplateDbForRef(sim.targetRef);
-          const appliedBpDb = await cloneDbFromTemplate(
-            `bp_${targetBranch}`,
-            baseTargetTmpl,
-          );
-          await runMigrateFixture(sim.simFixture, dbUrlFor(appliedBpDb));
-          await withDb(dbUrlFor(appliedBpDb), async (client) => {
-            await assertHealthyLedgerAndIndexes(client, {
-              label: `${sim.targetRef} + backported SQL`,
-              expectedCount: sim.simMeta.entries.length,
-            });
-          });
+        const simJournalPath = path.join(simDir, "meta/_journal.json");
+        const simJournal = JSON.parse(await readFile(simJournalPath, "utf8"));
+        const existingTargetHashes = new Set(
+          targetInfo.meta.entries.map((e) => e.hash),
+        );
 
-          // Direct upgrade: (targetBranch + backported SQL) -> WORKTREE (main + PR)
-          log(
-            `  -> Verifying upgrade ${targetBranch} (+backport) -> WORKTREE (main+PR) on PostgreSQL 18...`,
+        for (const added of addedMigrations) {
+          if (existingTargetHashes.has(added.hash)) continue;
+          const maxPriorWhen = simJournal.entries.reduce(
+            (max, entry) => (entry.when > max ? entry.when : max),
+            hashTrackedAfterWhen,
           );
-          const directMainDb = await cloneDbFromTemplate(
-            `bp_to_main_${targetBranch}`,
+          const nextIdx = simJournal.entries.length;
+          const slug = added.tag.replace(/^\d+_/, "");
+          const targetTag = `${String(nextIdx).padStart(4, "0")}_${slug}`;
+          const compactWhen = maxPriorWhen + 1;
+
+          await writeFile(path.join(simDir, `${targetTag}.sql`), added.sql);
+          simJournal.entries.push({
+            idx: nextIdx,
+            version: added.version ?? simJournal.version ?? "7",
+            when: compactWhen,
+            tag: targetTag,
+            breakpoints: added.breakpoints ?? true,
+          });
+        }
+        await writeFile(
+          simJournalPath,
+          `${JSON.stringify(simJournal, null, 2)}\n`,
+        );
+
+        const simMeta = await loadFolderMetadata(simDir);
+        assertNoDuplicateJournalHashes(
+          `simulated ${targetBranch}`,
+          simMeta,
+        );
+
+        // Verify compact fork-gap ceiling against any newer active release/* branch
+        for (const newer of stableRefs) {
+          if (compareLines(newer.line, targetLine) <= 0) continue;
+          const newerInfo = await getExtractedRef(newer.ref);
+          const simHashes = new Set(simMeta.entries.map((e) => e.hash));
+          const firstDivergent = newerInfo.meta.entries.find(
+            (e) => !simHashes.has(e.hash) && e.when > hashTrackedAfterWhen,
+          );
+          if (firstDivergent && simMeta.maxWhen >= firstDivergent.when) {
+            throw new Error(
+              `Simulated backport timestamp on ${targetBranch} (${simMeta.maxWhen}) reaches or exceeds ` +
+                `${newer.ref}'s first divergent migration ${firstDivergent.tag} (${firstDivergent.when}).`,
+            );
+          }
+        }
+
+        const simFixture = await createRunnableFixture({
+          scratch,
+          label: `sim_fixture_${targetBranch.replaceAll("/", "_")}`,
+          backendDir,
+          migrationsSourceDir: simDir,
+        });
+        simFolders.set(targetBranch, {
+          targetRef,
+          targetLine,
+          targetInfo,
+          simDir,
+          simMeta,
+          simFixture,
+          plan,
+        });
+      }
+
+      // Execute real PostgreSQL 18 backport application + cross-track upgrade convergence for every target
+      const targetSet = new Set(normalizedTargets);
+      for (const targetBranch of normalizedTargets) {
+        const sim = simFolders.get(targetBranch);
+        const addedMigrations = sim.plan.addedMigrations;
+        log(
+          `  -> Applying simulated backport (${addedMigrations.map((m) => m.tag).join(", ")}) onto ${sim.targetRef} on PostgreSQL 18...`,
+        );
+        const baseTargetTmpl = await getTemplateDbForRef(sim.targetRef);
+        const appliedBpDb = await cloneDbFromTemplate(
+          `bp_${targetBranch}`,
+          baseTargetTmpl,
+        );
+        await runMigrateFixture(sim.simFixture, dbUrlFor(appliedBpDb));
+        await withDb(dbUrlFor(appliedBpDb), async (client) => {
+          await assertHealthyLedgerAndIndexes(client, {
+            label: `${sim.targetRef} + backported SQL`,
+            expectedCount: sim.simMeta.entries.length,
+          });
+        });
+
+        // Direct upgrade: (targetBranch + backported SQL) -> WORKTREE (main + PR / combined merge_group)
+        log(
+          `  -> Verifying upgrade ${targetBranch} (+backport) -> WORKTREE (main+PR) on PostgreSQL 18...`,
+        );
+        const directMainDb = await cloneDbFromTemplate(
+          `bp_to_main_${targetBranch}`,
+          appliedBpDb,
+        );
+        await runMigrateFixture(worktreeFixture, dbUrlFor(directMainDb));
+        const noopAfterDirect = await runMigrateFixture(
+          worktreeFixture,
+          dbUrlFor(directMainDb),
+        );
+        assert.doesNotMatch(
+          noopAfterDirect,
+          /Staging \d+ out-of-order/,
+          `Post-upgrade startup after ${targetBranch} (+backport) -> WORKTREE did not return to fast path`,
+        );
+        await withDb(dbUrlFor(directMainDb), async (client) => {
+          await assertHealthyLedgerAndIndexes(client, {
+            label: `${targetBranch} (+backport) -> WORKTREE`,
+            requiredTargetMeta: worktreeMeta,
+            hashTrackedAfterWhen,
+            minMaxWhen: worktreeMeta.maxWhen,
+          });
+          const actual = await dumpCatalog(client);
+          assertCatalogsEqual(
+            actual,
+            worktreeSnapshot,
+            `${targetBranch} (+backport) -> WORKTREE`,
+          );
+        });
+
+        // Multi-hop upgrade through any newer stable lines -> WORKTREE (main + PR / combined merge_group)
+        const newerLines = stableRefs.filter(
+          (item) => compareLines(item.line, sim.targetLine) > 0,
+        );
+        if (newerLines.length > 0) {
+          const hopNames = newerLines.map((n) =>
+            targetSet.has(`release/${n.line[0]}.${n.line[1]}`)
+              ? `release/${n.line[0]}.${n.line[1]} (+backport)`
+              : n.ref,
+          );
+          const chainLabel = [
+            `${targetBranch} (+backport)`,
+            ...hopNames,
+            "WORKTREE (main+PR)",
+          ].join(" -> ");
+          log(`  -> Verifying multi-hop upgrade ${chainLabel} on PostgreSQL 18...`);
+          const hopDb = await cloneDbFromTemplate(
+            `bp_hop_${targetBranch}`,
             appliedBpDb,
           );
-          await runMigrateFixture(worktreeFixture, dbUrlFor(directMainDb));
-          const noopAfterDirect = await runMigrateFixture(
+          for (const newer of newerLines) {
+            const branchName = `release/${newer.line[0]}.${newer.line[1]}`;
+            if (simFolders.has(branchName)) {
+              await runMigrateFixture(
+                simFolders.get(branchName).simFixture,
+                dbUrlFor(hopDb),
+              );
+            } else {
+              const newerInfo = await getExtractedRef(newer.ref);
+              const newerFixture = await createRunnableFixture({
+                scratch,
+                label: `sim_newer_${newer.ref.replace(/[^a-zA-Z0-9]/g, "_")}`,
+                backendDir,
+                migrationsSourceDir: newerInfo.folder,
+                useRawDrizzle: !newerInfo.hasStageScript,
+              });
+              await runMigrateFixture(newerFixture, dbUrlFor(hopDb));
+            }
+          }
+          await runMigrateFixture(worktreeFixture, dbUrlFor(hopDb));
+          const noopAfterHop = await runMigrateFixture(
             worktreeFixture,
-            dbUrlFor(directMainDb),
+            dbUrlFor(hopDb),
           );
           assert.doesNotMatch(
-            noopAfterDirect,
+            noopAfterHop,
             /Staging \d+ out-of-order/,
-            `Post-upgrade startup after ${targetBranch} (+backport) -> WORKTREE did not return to fast path`,
+            `Post-upgrade startup after ${chainLabel} did not return to fast path`,
           );
-          await withDb(dbUrlFor(directMainDb), async (client) => {
+          await withDb(dbUrlFor(hopDb), async (client) => {
             await assertHealthyLedgerAndIndexes(client, {
-              label: `${targetBranch} (+backport) -> WORKTREE`,
+              label: chainLabel,
               requiredTargetMeta: worktreeMeta,
               hashTrackedAfterWhen,
               minMaxWhen: worktreeMeta.maxWhen,
             });
             const actual = await dumpCatalog(client);
-            assertCatalogsEqual(
-              actual,
-              worktreeSnapshot,
-              `${targetBranch} (+backport) -> WORKTREE`,
-            );
+            assertCatalogsEqual(actual, worktreeSnapshot, chainLabel);
           });
-
-          // Multi-hop upgrade through any newer stable lines -> WORKTREE (main + PR)
-          const newerLines = stableRefs.filter(
-            (item) => compareLines(item.line, sim.targetLine) > 0,
-          );
-          if (newerLines.length > 0) {
-            const hopNames = newerLines.map((n) =>
-              targetSet.has(`release/${n.line[0]}.${n.line[1]}`)
-                ? `release/${n.line[0]}.${n.line[1]} (+backport)`
-                : n.ref,
-            );
-            const chainLabel = [
-              `${targetBranch} (+backport)`,
-              ...hopNames,
-              "WORKTREE (main+PR)",
-            ].join(" -> ");
-            log(`  -> Verifying multi-hop upgrade ${chainLabel} on PostgreSQL 18...`);
-            const hopDb = await cloneDbFromTemplate(
-              `bp_hop_${targetBranch}`,
-              appliedBpDb,
-            );
-            for (const newer of newerLines) {
-              const branchName = `release/${newer.line[0]}.${newer.line[1]}`;
-              if (simFolders.has(branchName)) {
-                await runMigrateFixture(
-                  simFolders.get(branchName).simFixture,
-                  dbUrlFor(hopDb),
-                );
-              } else {
-                const newerInfo = await getExtractedRef(newer.ref);
-                const newerFixture = await createRunnableFixture({
-                  scratch,
-                  label: `sim_newer_${newer.ref.replace(/[^a-zA-Z0-9]/g, "_")}`,
-                  backendDir,
-                  migrationsSourceDir: newerInfo.folder,
-                  useRawDrizzle: !newerInfo.hasStageScript,
-                });
-                await runMigrateFixture(newerFixture, dbUrlFor(hopDb));
-              }
-            }
-            await runMigrateFixture(worktreeFixture, dbUrlFor(hopDb));
-            const noopAfterHop = await runMigrateFixture(
-              worktreeFixture,
-              dbUrlFor(hopDb),
-            );
-            assert.doesNotMatch(
-              noopAfterHop,
-              /Staging \d+ out-of-order/,
-              `Post-upgrade startup after ${chainLabel} did not return to fast path`,
-            );
-            await withDb(dbUrlFor(hopDb), async (client) => {
-              await assertHealthyLedgerAndIndexes(client, {
-                label: chainLabel,
-                requiredTargetMeta: worktreeMeta,
-                hashTrackedAfterWhen,
-                minMaxWhen: worktreeMeta.maxWhen,
-              });
-              const actual = await dumpCatalog(client);
-              assertCatalogsEqual(actual, worktreeSnapshot, chainLabel);
-            });
-          }
-
-          // Drizzle TypeScript schema & snapshot generation simulation on a disposable worktree
-          if (schemaPatch.trim().length > 0 && !skipSchemaDriftCheck) {
-            await simulateDrizzleSchemaBackport({
-              repoRoot,
-              backendDir,
-              baseRef: resolvedBaseRef,
-              targetRef: sim.targetRef,
-              targetBranch,
-              schemaPatch,
-              addedMigrations,
-              hashTrackedAfterWhen,
-              databaseUrl: serverDatabaseUrl,
-              scratch,
-              log,
-            });
-          }
         }
-      } else {
-        log("  -> No new SQL migration files added; backport simulation skipped.");
+
+        // Drizzle TypeScript schema & snapshot generation simulation on a disposable worktree
+        if (sim.plan.schemaPatches.length > 0 && !skipSchemaDriftCheck) {
+          await simulateDrizzleSchemaBackport({
+            repoRoot,
+            backendDir,
+            targetRef: sim.targetRef,
+            targetBranch,
+            schemaPatches: sim.plan.schemaPatches,
+            sharedPatches: sim.plan.sharedPatches,
+            addedMigrations,
+            hashTrackedAfterWhen,
+            databaseUrl: serverDatabaseUrl,
+            scratch,
+            log,
+          });
+        }
       }
     } else {
       log("[4/4] No pre-merge backport target simulation requested.");
@@ -836,6 +928,8 @@ function parseCliArgs(argv) {
     process.env.DATABASE_URL ||
     null;
   let backportTargetsRaw = process.env.ARCHESTRA_BACKPORT_TARGETS || "";
+  let backportCommitsJsonRaw =
+    process.env.ARCHESTRA_BACKPORT_COMMITS_JSON || "";
   let skipSchemaDriftCheck = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -848,17 +942,23 @@ function parseCliArgs(argv) {
       databaseUrl = argv[++i];
     } else if (arg.startsWith("--database-url=")) {
       databaseUrl = arg.slice("--database-url=".length);
-    } else if (arg === "--backport-targets" && argv[i + 1]) {
+    } else if (arg === "--backport-targets" && argv[i + 1] !== undefined) {
       backportTargetsRaw = argv[++i];
     } else if (arg.startsWith("--backport-targets=")) {
       backportTargetsRaw = arg.slice("--backport-targets=".length);
+    } else if (arg === "--backport-commits-json" && argv[i + 1] !== undefined) {
+      backportCommitsJsonRaw = argv[++i];
+    } else if (arg.startsWith("--backport-commits-json=")) {
+      backportCommitsJsonRaw = arg.slice("--backport-commits-json=".length);
     } else if (arg === "--skip-schema-drift-check") {
       skipSchemaDriftCheck = true;
     } else if (arg === "--help" || arg === "-h") {
       process.stdout.write(
         "Usage: node ./scripts/verify-pr-migration-backport.mjs " +
           "[--base-branch <main|release/X.Y>] [--database-url <url>] " +
-          "[--backport-targets <release/1.4,release/1.5>] [--skip-schema-drift-check]\n",
+          "[--backport-targets <release/1.4,release/1.5>] " +
+          "[--backport-commits-json '{\"release/1.5\":[\"<sha>\"]}'] " +
+          "[--skip-schema-drift-check]\n",
       );
       process.exit(0);
     } else {
@@ -870,13 +970,33 @@ function parseCliArgs(argv) {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const backportCommitsByTarget = backportCommitsJsonRaw.trim()
+    ? JSON.parse(backportCommitsJsonRaw)
+    : null;
 
   return {
     baseBranch,
     serverDatabaseUrl: databaseUrl,
     backportTargets,
+    backportCommitsByTarget,
     skipSchemaDriftCheck,
   };
+}
+
+function normalizeBackportCommitsByTarget(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const target = String(key).trim().replace(/^refs\/heads\//, "");
+    if (!target || !Array.isArray(value)) continue;
+    const commits = value.map((c) => String(c).trim()).filter(Boolean);
+    if (commits.length > 0) {
+      out[target] = commits;
+    }
+  }
+  return out;
 }
 
 function verifyDrizzleSchemaIntegrity({
@@ -950,10 +1070,10 @@ function verifyDrizzleSchemaIntegrity({
 async function simulateDrizzleSchemaBackport({
   repoRoot,
   backendDir,
-  baseRef,
   targetRef,
   targetBranch,
-  schemaPatch,
+  schemaPatches,
+  sharedPatches = [],
   addedMigrations,
   hashTrackedAfterWhen,
   databaseUrl,
@@ -972,38 +1092,38 @@ async function simulateDrizzleSchemaBackport({
   );
   git(["worktree", "add", "--detach", wtDir, targetRef], repoRoot);
   try {
-    // Check whether the PR's TypeScript schema diff applies cleanly onto targetRef.
-    const checkApply = spawnSync("git", ["apply", "--check", "-"], {
-      cwd: wtDir,
-      input: schemaPatch,
-      encoding: "utf8",
-    });
-    if (checkApply.status !== 0) {
-      log(
-        `  -> Note: TypeScript schema patch has a git text conflict on ${targetRef} ` +
-          "(Backport Fixer will resolve and run drizzle-kit check on the backport PR); " +
-          "SQL DDL and PostgreSQL 18 cross-track schema convergence verified cleanly.",
-      );
-      return;
-    }
+    // Check whether the PR's TypeScript schema diff(s) apply cleanly onto targetRef.
+    const pendingPatches = schemaPatches.filter((p) => p.trim().length > 0);
+    if (pendingPatches.length === 0) return;
 
     log(
       `  -> Simulating Drizzle TypeScript schema + snapshot regeneration on ${targetRef}...`,
     );
-    execFileSync("git", ["apply", "-"], {
-      cwd: wtDir,
-      input: schemaPatch,
-      encoding: "utf8",
-    });
+    for (const patch of pendingPatches) {
+      const checkApply = spawnSync("git", ["apply", "--check", "-"], {
+        cwd: wtDir,
+        input: patch,
+        encoding: "utf8",
+      });
+      if (checkApply.status !== 0) {
+        log(
+          `  -> Note: TypeScript schema patch has a git text conflict on ${targetRef} ` +
+            "(Backport Fixer will resolve and run drizzle-kit check on the backport PR); " +
+            "SQL DDL and PostgreSQL 18 cross-track schema convergence verified cleanly.",
+        );
+        return;
+      }
+      execFileSync("git", ["apply", "-"], {
+        cwd: wtDir,
+        input: patch,
+        encoding: "utf8",
+      });
+    }
 
-    // Also opportunistically apply platform/shared diff if present and clean, so
+    // Also opportunistically apply platform/shared diff(s) if present and clean, so
     // any newly exported shared enum/constant referenced by schemas/*.ts resolves.
-    const sharedPatch = getSchemaDiffPatch({
-      repoRoot,
-      baseRef,
-      schemasRel: "platform/shared",
-    });
-    if (sharedPatch.trim().length > 0) {
+    for (const sharedPatch of sharedPatches) {
+      if (!sharedPatch || sharedPatch.trim().length === 0) continue;
       const sharedCheck = spawnSync("git", ["apply", "--check", "-"], {
         cwd: wtDir,
         input: sharedPatch,
@@ -1194,16 +1314,22 @@ function assertBaseMigrationsUnmodified({ baseRef, baseMeta, worktreeMeta }) {
         `Existing migration '${baseEntry.tag}' SQL was modified in-place relative to ${baseRef}; already-landed migrations must not be altered.`,
       );
     }
+    if (wtEntry.when !== baseEntry.when || wtEntry.idx !== baseEntry.idx) {
+      throw new Error(
+        `Existing migration '${baseEntry.tag}' journal metadata (idx/when) was modified in-place relative to ${baseRef} (${baseEntry.idx}@${baseEntry.when} -> ${wtEntry.idx}@${wtEntry.when}); already-landed migrations are immutable.`,
+      );
+    }
   }
 }
 
 function inspectAddedMainMigrations({
+  baseRef = "origin/main",
   baseMeta,
   worktreeMeta,
   hashTrackedAfterWhen,
 }) {
   assertBaseMigrationsUnmodified({
-    baseRef: "origin/main",
+    baseRef,
     baseMeta,
     worktreeMeta,
   });
@@ -1225,6 +1351,18 @@ function inspectAddedMainMigrations({
   }
 
   return added;
+}
+
+function getCommitPathDiffPatch({ repoRoot, fromRef, toRef, pathRel }) {
+  return execFileSync(
+    "git",
+    ["diff", "--binary", fromRef, toRef, "--", pathRel],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
 }
 
 function getSchemaDiffPatch({ repoRoot, baseRef, schemasRel }) {

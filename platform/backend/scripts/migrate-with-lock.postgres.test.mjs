@@ -153,7 +153,7 @@ test("builds the MCP service-account index without blocking writes and recovers 
   await database.query(
     `
     INSERT INTO mcp_tool_calls (payload)
-    SELECT repeat(md5(value::text), 8)
+    SELECT repeat(encode(sha256(value::text::bytea), 'hex'), 4)
     FROM generate_series(1, 1000000) AS value
   `,
   );

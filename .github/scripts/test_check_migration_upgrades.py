@@ -246,6 +246,60 @@ class UpgradeTest(unittest.TestCase):
             stage_source,
         )
 
+    def test_same_track_immutability_rejects_timestamp_idx_and_sql_edits_to_landed_migrations(self):
+        cutoff = 1000
+        base = [
+            dict(migration("0680_cut", cutoff), idx=0),
+            dict(migration("0681_post_cutoff", 1500, "CREATE TABLE t (id text);"), idx=1),
+        ]
+        # Appending a new migration passes same-track immutability
+        appended = [*base, dict(migration("0682_new", 1600, "CREATE TABLE t2 (id text);"), idx=2)]
+        self.assertEqual(
+            checker.upgrade_errors(
+                base,
+                appended,
+                {},
+                hash_tracked_after_when=cutoff,
+                enforce_same_track_immutability=True,
+            ),
+            [],
+        )
+
+        # Changing only `when` on an already-landed post-cutoff migration fails!
+        ts_edited = [
+            base[0],
+            dict(base[1], when=1550),
+        ]
+        ts_errors = checker.upgrade_errors(
+            base,
+            ts_edited,
+            {},
+            hash_tracked_after_when=cutoff,
+            enforce_same_track_immutability=True,
+        )
+        self.assertTrue(any("journal metadata (idx/when) was modified" in e for e in ts_errors))
+
+        # Changing `idx` or deleting/renaming a landed entry also fails!
+        idx_edited = [base[0], dict(base[1], idx=5)]
+        idx_errors = checker.upgrade_errors(
+            base,
+            idx_edited,
+            {},
+            hash_tracked_after_when=cutoff,
+            enforce_same_track_immutability=True,
+        )
+        self.assertTrue(any("journal metadata (idx/when) was modified" in e for e in idx_errors))
+
+        renamed = [base[0], dict(base[1], tag="0681_renamed")]
+        rename_errors = checker.upgrade_errors(
+            base,
+            renamed,
+            {},
+            hash_tracked_after_when=cutoff,
+            enforce_same_track_immutability=True,
+        )
+        self.assertTrue(any("was deleted or renamed" in e for e in rename_errors))
+
 
 class CliTest(unittest.TestCase):
     def test_release_track_checks_fail_before_repair_and_pass_after(self):
@@ -350,6 +404,14 @@ class CliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Migration upgrade: origin/release/1.3 -> WORKTREE", result.stdout)
             self.assertIn("Migration upgrade: WORKTREE -> origin/release/1.5", result.stdout)
+
+            # Mutating only the timestamp of an already-landed entry on release/1.4 fails CLI check!
+            (folder / "meta/_journal.json").write_text(
+                json.dumps({"entries": [common, backport, {"tag": "feature", "when": 555}]})
+            )
+            result = run()
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("journal metadata (idx/when) was modified", result.stdout)
 
 
 if __name__ == "__main__":

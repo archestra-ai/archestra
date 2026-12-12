@@ -107,7 +107,7 @@ jobs:
       # starts the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
         id: start
-        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.47.2
+        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.48.0
         with:
           gcp-service-account: ${{ vars.CI_FIXER_GCP_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -134,7 +134,7 @@ jobs:
       id-token: write # Read the #alerts bot token from Secret Manager.
     steps:
       - name: Authenticate to read the bot token
-        uses: archestra-ai/.github/actions/google-auth@v1.47.2
+        uses: archestra-ai/.github/actions/google-auth@v1.48.0
         with:
           service_account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

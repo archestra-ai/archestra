@@ -303,7 +303,7 @@ test("references a non-ingestible attachment in the sandbox instead of inlining 
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -358,7 +358,7 @@ test("routes an oversized text document to the sandbox instead of inlining it", 
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["text/csv"]),
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -406,7 +406,7 @@ test("inlines a text document that is within the inline budget", async ({
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["text/csv"]),
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const filePart = expectPresent(output[0].parts?.[0]);
@@ -452,7 +452,7 @@ test("a non-ingestible attachment is NOT pointed at the sandbox when it is unava
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   // The model can't read it inline and has no sandbox — it gets a neutral
@@ -504,7 +504,7 @@ test("keeps an ingestible attachment inlined even when an ingestible set is give
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -559,7 +559,7 @@ test("an over-limit non-ingestible attachment is reported as unavailable, not st
       messages: input,
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
-      sandboxAvailable: true,
+      resolveSandboxAvailable: async () => true,
     });
 
     const part = expectPresent(output[0].parts?.[0]);
@@ -616,7 +616,7 @@ test("a non-ingestible attachment without a sandbox points at the Files panel, n
     messages: input,
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   const part = expectPresent(output[0].parts?.[0]);
@@ -669,7 +669,7 @@ test("inlined text-document also gets a sandbox pointer when the sandbox is avai
   const output = await materializeAttachments({
     messages: input,
     conversationId: conversation.id,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   // The bytes are still inlined for in-context reading...
@@ -724,7 +724,7 @@ test("inlined text-document gets NO sandbox pointer when the sandbox is unavaila
   const output = await materializeAttachments({
     messages: input,
     conversationId: conversation.id,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
 
   expect(output[0].parts).toHaveLength(1);
@@ -772,7 +772,7 @@ test("reroutes a binary document to the sandbox on a non-native Anthropic endpoi
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
     rerouteBinaryDocsToSandbox: true,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
   // Native endpoint: the document block is fine, so it stays inlined.
   const native = await materializeAttachments({
@@ -780,7 +780,7 @@ test("reroutes a binary document to the sandbox on a non-native Anthropic endpoi
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
     rerouteBinaryDocsToSandbox: false,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
 
   const rerouted = expectPresent(nonNative[0].parts?.[0]);
@@ -836,7 +836,7 @@ test("keeps an image inlined on a non-native Anthropic endpoint", async ({
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
     rerouteBinaryDocsToSandbox: true,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
   const part = expectPresent(output[0].parts?.[0]);
   expect(part.type).toBe("file");
@@ -885,7 +885,7 @@ test("keeps a text-inlineable, model-readable document inlined on a non-native A
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
     rerouteBinaryDocsToSandbox: true,
-    sandboxAvailable: true,
+    resolveSandboxAvailable: async () => true,
   });
   const part = expectPresent(output[0].parts?.[0]);
   expect(part.type).toBe("file");
@@ -964,7 +964,7 @@ test("keeps an attachment over the inline budget out of the request", async ({
     conversationId: conversation.id,
     // The model reads PDFs — size is the only reason to divert this one.
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
     inlineByteLimit: 16 * 1024 * 1024,
   });
 
@@ -1014,7 +1014,7 @@ test("inlines a readable attachment that fits the inline budget", async ({
     ],
     conversationId: conversation.id,
     ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
     inlineByteLimit: 16 * 1024 * 1024,
   });
 
@@ -1075,7 +1075,7 @@ test("reads bytes only for attachments that are actually inlined", async ({
       ],
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
-      sandboxAvailable: true,
+      resolveSandboxAvailable: async () => true,
     });
 
     expect(withDataSpy).toHaveBeenCalledTimes(1);
@@ -1104,7 +1104,7 @@ test("reads bytes only for attachments that are actually inlined", async ({
       ],
       conversationId: conversation.id,
       ingestibleMimeTypes: INGESTIBLE,
-      sandboxAvailable: true,
+      resolveSandboxAvailable: async () => true,
     });
     expect(withDataSpy).toHaveBeenCalledWith([], null);
   } finally {
@@ -1166,7 +1166,7 @@ test("gzip diagnostics remain downloadable and are readable without a sandbox", 
     messages,
     conversationId: conversation.id,
     ingestibleMimeTypes: new Set(["text/plain"]),
-    sandboxAvailable: false,
+    resolveSandboxAvailable: async () => false,
   });
   expect(output[0].parts?.[0]).toMatchObject({
     type: "text",
@@ -1221,7 +1221,7 @@ test.for([
       messages,
       conversationId: conversation.id,
       ingestibleMimeTypes: new Set(["text/plain"]),
-      sandboxAvailable: false,
+      resolveSandboxAvailable: async () => false,
     });
     expect(output[0].parts?.[0]).toMatchObject({
       type: "text",

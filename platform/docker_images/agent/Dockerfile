@@ -446,14 +446,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=317b134981e17b197e961085169a85b6d85b43623b6cbbd5ec488050b98336d6 ;; \
-      arm64) grok_arch=arm64; checksum=498d52c82aa79cd03c3498fa825c1005949ad53211f2a63acac80a2758295925 ;; \
+      amd64) grok_arch=x64; checksum=20a73082cd1de3be62d47fc117c3e5520fe284a0f5aa1e80d5a8fca58c43a906 ;; \
+      arm64) grok_arch=arm64; checksum=0838960d8d1b843a67c8f927adc35166e0973564766d1c4f6b97cebc7f95fad8 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.103" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.103.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.104" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.104.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -506,13 +506,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=961e064aac776f51edf3d458bcc39499df4b03162666bfeac98740a4b3ca3a4cb1a3aaa8aad0f18d9f20e171646480795e61ba509bb1faddd23dfc870723c0e8 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=9c68352ad6cd168e7fffc53a79fa15fc3b64c39ea5c090aee5c506662ad8ded0c03c7ffc506953b19afce36004ec74bd777e0d7e3d0c783b0e13a1a7a606c4c1 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=8000bf29d5b6bfeb2bf8cfdaf51e95374095c2fa2a1bd9645712cce179f39216577d246ac7530ef26b0c4f910f6e8b026585f2058cbc3ac9a1f79cb88b09f37f ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=e69e63cdfa10c88478814086b2374d0b5768728fcec962f543818340e1e60fba58136771e9ff070a1b50dea8b7a83dd47fa61d2b68885b71241d94b32152d6b8 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.120)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.121)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

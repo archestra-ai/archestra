@@ -141,11 +141,14 @@ export function useAgentOptionsByIds({
 }
 
 /** Complete ID lookup for explicit bulk-selection/filtering actions only. */
-export async function fetchAgentOptionIds(filters?: AgentOptionFilters) {
+export async function fetchAgentOptionIds(
+  filters?: AgentOptionFilters,
+  options?: { toastOnError?: boolean },
+) {
   const { data, error } = await archestraApiSdk.getAgentOptionIds({
     query: { excludeBuiltIn: true, ...filters },
   });
-  throwOnApiError(error, { toastOnError: false });
+  throwOnApiError(error, { toastOnError: options?.toastOnError ?? false });
   return data ?? [];
 }
 

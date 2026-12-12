@@ -394,7 +394,10 @@ export async function resolveOauthClientFormBody(
     body.allowedGatewayIds?.length
   ) {
     const gatewaysOnly = new Set(
-      await fetchAgentOptionIds({ agentTypes: ["mcp_gateway"] }),
+      await fetchAgentOptionIds(
+        { agentTypes: ["mcp_gateway"] },
+        { toastOnError: true },
+      ),
     );
     body.allowedGatewayIds = body.allowedGatewayIds.filter(
       (id) => !gatewaysOnly.has(id),

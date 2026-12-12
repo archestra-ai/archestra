@@ -69,7 +69,10 @@ export default function SlackPage() {
   const connectionModeSettings = (
     <div className="flex flex-col">
       <div
-        className={cn("grid gap-2", isLocalDev ? "grid-cols-3" : "grid-cols-2")}
+        className={cn(
+          "grid gap-2",
+          isLocalDev ? "sm:grid-cols-3" : "sm:grid-cols-2",
+        )}
       >
         <ModeTile
           selected={selectedMode === "socket"}

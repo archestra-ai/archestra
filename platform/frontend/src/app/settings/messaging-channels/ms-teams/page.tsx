@@ -85,7 +85,7 @@ export default function MsTeamsPage() {
               done={reachabilityMode === "manual" || !!ngrokDomain}
             >
               <div className="flex flex-col gap-3">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid gap-2 sm:grid-cols-2">
                   <ModeTile
                     selected={reachabilityMode === "manual"}
                     onSelect={() => selectReachabilityMode("manual")}

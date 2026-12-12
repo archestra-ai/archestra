@@ -7,7 +7,10 @@ import {
   chatAttachmentInlineByteLimit,
   providerImageAttachmentLimitBytes,
 } from "./enforce-request-size-limit";
-import { materializeAttachments } from "./materialize-attachments";
+import {
+  materializeAttachments,
+  type SandboxAvailabilityResolver,
+} from "./materialize-attachments";
 import { prepareMessagesForProvider } from "./prepare-for-provider";
 
 /**
@@ -33,7 +36,7 @@ export async function buildModelMessagesForProvider(params: {
   conversationId: string;
   ingestibleMimeTypes?: Set<string>;
   anthropicNativeEndpoint?: boolean;
-  sandboxAvailable: boolean;
+  resolveSandboxAvailable: SandboxAvailabilityResolver;
   conversationKey?: ConversationContentKey | null;
 }) {
   const anthropicNativeEndpoint = params.anthropicNativeEndpoint ?? true;
@@ -59,7 +62,7 @@ export async function buildModelMessagesForProvider(params: {
     rerouteBinaryDocsToSandbox:
       (params.provider === "anthropic" && !anthropicNativeEndpoint) ||
       PROVIDERS_WITHOUT_DOCUMENT_CONTENT_PARTS.has(params.provider),
-    sandboxAvailable: params.sandboxAvailable,
+    resolveSandboxAvailable: params.resolveSandboxAvailable,
     inlineByteLimit,
     inlineImageByteLimit,
     conversationKey: params.conversationKey ?? null,

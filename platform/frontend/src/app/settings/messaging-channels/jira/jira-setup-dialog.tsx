@@ -129,7 +129,7 @@ export function JiraSetupDialog({
                 control={form.control}
                 render={({ field }) => (
                   <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="jira-ingress-mode">
+                    <SelectTrigger id="jira-ingress-mode" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

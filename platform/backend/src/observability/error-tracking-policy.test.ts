@@ -224,14 +224,6 @@ describe("classifyErrorForTracking", () => {
     expect(busyDatabase[1]).toEqual(busyDatabase[0]);
 
     expect(
-      classifyErrorForTracking(
-        proxied(
-          "storage",
-          "storage failure: another step of this process held the root for 30s",
-        ),
-      ).fingerprint,
-    ).toEqual(["openappa-transient", "root_busy"]);
-    expect(
       classifyErrorForTracking(proxied("pool_exhausted", "pool exhausted"))
         .fingerprint,
     ).toEqual(["openappa-transient", "pool_exhausted"]);

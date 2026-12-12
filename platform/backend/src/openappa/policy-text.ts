@@ -50,6 +50,38 @@ export function toolEntries(text: string): ToolEntry[] {
 }
 
 /**
+ * Names of annotators declared with `builtin = "archestra"` in `text`, read
+ * from both `[[policy.annotator]]` and `[externals.annotators.<name>]`.
+ */
+export function archestraBuiltinAnnotators(text: string): ReadonlySet<string> {
+  const document = parsePolicyToml(text);
+  const names = new Set<string>();
+  const policy = asRecord(document?.policy);
+  const annotators = Array.isArray(policy?.annotator) ? policy.annotator : [];
+  for (const item of annotators) {
+    const entry = asRecord(item);
+    if (
+      entry &&
+      typeof entry.name === "string" &&
+      entry.builtin === "archestra"
+    ) {
+      names.add(entry.name);
+    }
+  }
+  const externalAnnotators = asRecord(
+    asRecord(document?.externals)?.annotators,
+  );
+  if (externalAnnotators) {
+    for (const [name, value] of Object.entries(externalAnnotators)) {
+      if (asRecord(value)?.builtin === "archestra") {
+        names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+/**
  * The 1-based line of every `[[policy.tool]]` header. The n-th header is the
  * n-th entry's line whenever every entry is written as a header.
  */

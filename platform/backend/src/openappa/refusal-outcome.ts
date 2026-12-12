@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  archestraAnnotatorFailureNotice,
+  isArchestraAnnotator,
+} from "./annotator-status";
 import { NO_REMEDY_PLAN_HINT } from "./no-remedy-plan-hint";
 
 const OutcomeKindSchema = z.enum([
@@ -43,11 +47,37 @@ export type RefusalAction =
   /** The call was not judged; asking again may or may not help. */
   | { kind: "refuse_unjudged"; retry: RetryHint };
 
+/**
+ * A missing fact the runtime decided in this dispatch, never one a receipt
+ * replays: what it refused, and the consults that gave no answer. For the
+ * host's logs, never the model.
+ */
+export const MissingFactSchema = z.object({
+  refused: z.enum(["call", "result", "return", "remedy", "other"]),
+  tool: z.string().nullable(),
+  retry: RetryHintSchema,
+  unobtained: z.array(
+    z.object({
+      role: z.enum([
+        "authority",
+        "sanitizer",
+        "annotator",
+        "audience_source",
+        "context_provider",
+      ]),
+      external: z.string(),
+      class: z.string(),
+      status: z.number().int().nullable(),
+    }),
+  ),
+});
+
 /** The refusal fields of a runtime decision, as its wire spells them. */
 export const RefusalOutcomeFields = {
   outcomes: z.array(OutcomeKindSchema).optional(),
   deciding: OutcomeKindSchema.optional(),
   retry: RetryHintSchema.optional(),
+  missing_fact: MissingFactSchema.optional(),
 };
 
 /** A decision that admits or answers carries no refusal fields. */
@@ -157,6 +187,58 @@ export function receiptRefusalAction(
 }
 
 /**
+ * Plain, host-owned notice replacing the raw runtime `missing_fact` text when
+ * a denial was caused solely by a non-retryable HTTP status from an
+ * Archestra-hosted (`builtin = "archestra"`) annotator. Returns `null` when
+ * another external role failed or the status has no dedicated explanation, so
+ * callers fall back to the runtime's ruling + generic guidance.
+ */
+export function archestraAnnotatorMissingFactNotice(params: {
+  missingFact: z.infer<typeof MissingFactSchema> | undefined;
+  feedback?: string;
+  stage: "proposed" | "executed";
+  archestraAnnotators?: ReadonlySet<string>;
+}): string | null {
+  if (params.missingFact === undefined) {
+    // OpenAPPA bindings prior to #11881 omit structured `missing_fact` on
+    // `deny_call` and report the single failing annotator in `feedback`.
+    const match = params.feedback?.match(UNANSWERED_ANNOTATOR_FEEDBACK);
+    if (!match) return null;
+    const [, annotator, rawStatus] = match;
+    if (!isArchestraAnnotator(annotator, params.archestraAnnotators)) {
+      return null;
+    }
+    const status = Number(rawStatus);
+    if (!Number.isInteger(status)) return null;
+    return (
+      archestraAnnotatorFailureNotice({ status, stage: params.stage })
+        ?.notice ?? null
+    );
+  }
+  const unobtained = params.missingFact.unobtained;
+  if (
+    unobtained.length === 0 ||
+    !unobtained.every((item) => item.role === "annotator")
+  ) {
+    return null;
+  }
+  for (const item of unobtained) {
+    if (
+      item.class === "non_success" &&
+      item.status !== null &&
+      isArchestraAnnotator(item.external, params.archestraAnnotators)
+    ) {
+      const formatted = archestraAnnotatorFailureNotice({
+        status: item.status,
+        stage: params.stage,
+      });
+      if (formatted) return formatted.notice;
+    }
+  }
+  return null;
+}
+
+/**
  * What the host adds to the runtime's ruling for the model: nothing while
  * remedies stand, the no-plan hint for a refusal nothing lifts, and whether
  * to ask again for a call that was not judged.
@@ -191,6 +273,9 @@ const DenyReceiptSchema = z.object({
   offers: z.array(z.object({ offer_id: z.string().min(1) })).optional(),
   review: z.array(z.object({ offer_id: z.string().min(1) })).optional(),
 });
+
+const UNANSWERED_ANNOTATOR_FEEDBACK =
+  /^\[appa\] this call was not checked: annotator ([^\s]+) gave no answer \(non_success status=(\d+)\)\./;
 
 const UNJUDGED_CALL_GUIDANCE: Record<RetryHint, string> = {
   later:

@@ -1654,6 +1654,179 @@ describe("APPA feature boundary", () => {
 
   test.each([
     {
+      status: 451,
+      annotator: "archestra.llm-annotator",
+      expected: "content filter refused",
+    },
+    {
+      status: 409,
+      annotator: "claude-code.bash-requirements",
+      expected: "no usable model configuration",
+    },
+    {
+      status: 424,
+      annotator: "archestra.run-command",
+      expected: "provider rejected the request",
+    },
+    {
+      status: 422,
+      annotator: "archestra.llm-annotator",
+      expected: "rejected this call's input",
+    },
+  ])(
+    "replaces raw runtime missing_fact wording for Archestra annotator $annotator HTTP $status without duplicating guidance",
+    async ({ status, annotator, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: `[appa] this call was not checked: annotator ${annotator} gave no answer (non_success status=${status}). The deployment needs fixing, and making the call again will not help until it is fixed.`,
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "after_repair",
+          missing_fact: {
+            refused: "call",
+            tool: "host/archestra/background_process",
+            retry: "after_repair",
+            unobtained: [
+              {
+                role: "annotator",
+                external: annotator,
+                class: "non_success",
+                status,
+              },
+            ],
+          },
+        }),
+      );
+
+      const decisions = await evaluateToolCalls(
+        session,
+        [
+          {
+            id: `call_${status}`,
+            name: "background_process",
+            arguments: { action: "monitor", command: "node exploit.mjs" },
+          },
+        ],
+        { canonicalize: (name) => name },
+      );
+
+      expect(decisions).toHaveLength(1);
+      expect(decisions[0]).toMatchObject({
+        kind: "deny",
+        proxyNotice: true,
+        outcome: { kind: "missing_fact", retry: "after_repair" },
+      });
+      if (decisions[0].kind === "deny") {
+        expect(decisions[0].feedback).toContain(expected);
+        expect(decisions[0].feedback).not.toContain(
+          "The deployment needs fixing",
+        );
+        expect(decisions[0].feedback).not.toContain(
+          "until an administrator fixes the Guardrails setup",
+        );
+      }
+    },
+  );
+
+  test("keeps runtime missing_fact wording and guidance for non-Archestra annotators", async () => {
+    const rawFeedback =
+      "[appa] this call was not checked: annotator custom.http-helper gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.";
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback: rawFeedback,
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+        missing_fact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "custom.http-helper",
+              class: "non_success",
+              status: 451,
+            },
+          ],
+        },
+      }),
+    );
+
+    const decisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_custom", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decisions).toHaveLength(1);
+    if (decisions[0].kind === "deny") {
+      expect(decisions[0].feedback).toBe(
+        rawFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+  });
+
+  test("falls back to runtime feedback status when deny_call omits structured missing_fact on 1.5 bindings", async () => {
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback:
+          "[appa] this call was not checked: annotator archestra.llm-annotator gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.",
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+      }),
+    );
+
+    const archestraDecisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_15_refusal", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+    expect(archestraDecisions).toHaveLength(1);
+    expect(archestraDecisions[0].kind).toBe("deny");
+    if (archestraDecisions[0].kind === "deny") {
+      expect(archestraDecisions[0].feedback).toContain(
+        "content filter refused",
+      );
+      expect(archestraDecisions[0].feedback).not.toContain(
+        "non_success status=451",
+      );
+      expect(archestraDecisions[0].proxyNotice).toBe(true);
+    }
+
+    const customFeedback =
+      "[appa] this call was not checked: annotator custom.http-helper gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.";
+    native.dispatchHook.mockResolvedValueOnce(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback: customFeedback,
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+      }),
+    );
+
+    const customDecisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_15_custom", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+    expect(customDecisions).toHaveLength(1);
+    if (customDecisions[0].kind === "deny") {
+      expect(customDecisions[0].feedback).toBe(
+        customFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+  });
+
+  test.each([
+    {
       stated: {
         outcomes: ["missing_fact"],
         deciding: "missing_fact",

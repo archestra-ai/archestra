@@ -311,7 +311,7 @@ describe("archestra annotator", () => {
     const first = await annotate(bearer());
     const second = await annotate(bearer());
 
-    expect(first.statusCode).toBe(502);
+    expect(first.statusCode).toBe(422);
     expect(second.json()).toEqual({ rank: "trusted" });
     expect(sent.map(({ body }) => "response_format" in body)).toEqual([
       true,
@@ -684,11 +684,51 @@ describe("archestra annotator", () => {
 
     const response = await annotate(bearer());
 
-    expect(response.statusCode).toBe(502);
+    expect(response.statusCode).toBe(424);
     expect(response.json().error.message).toBe(
       `The model call failed: openai/gpt-4o-mini with key "Revoked OpenAI" (${key.id}) was rejected upstream with 401: API key is invalid.`,
     );
   });
+
+  test.each([
+    {
+      upstream: 403,
+      message: "Upstream rejected.",
+      consult: 424,
+    },
+    {
+      upstream: 404,
+      message: "Model not found.",
+      consult: 424,
+    },
+    {
+      upstream: 400,
+      message: "API key not valid. Please pass a valid API key.",
+      consult: 424,
+    },
+    {
+      upstream: 413,
+      message: "Request payload too large.",
+      consult: 422,
+    },
+  ])(
+    "maps upstream HTTP $upstream ($message) to annotator HTTP $consult without retrying",
+    async ({ upstream, message, consult }) => {
+      await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
+      const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
+        HttpResponse.json(
+          { error: { message, type: "api_error" } },
+          { status: upstream },
+        ),
+      );
+
+      const response = await annotate(bearer());
+
+      expect(response.statusCode).toBe(consult);
+      // 400 falls back once from structured to tagged before failing; non-400 rejects on the first call.
+      expect(sent).toHaveLength(upstream === 400 ? 2 : 1);
+    },
+  );
 
   test.each([
     { upstream: 429, consult: 429 },
@@ -739,7 +779,16 @@ describe("archestra annotator", () => {
     ]);
   });
 
-  test("answers 409 without a tagged retry when Anthropic returns HTTP 200 stop_reason refusal, and redacts refusal text under encrypted chat", async ({
+  test("answers 502 when the model answers no JSON object, so the runtime retries it", async () => {
+    await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
+    answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
+      completion("<annotation>not json</annotation>"),
+    );
+
+    expect((await annotate(bearer())).statusCode).toBe(502);
+  });
+
+  test("answers 451 without a tagged retry when Anthropic returns HTTP 200 stop_reason refusal, and redacts refusal text under encrypted chat", async ({
     makeUser,
     makeMember,
   }) => {
@@ -780,7 +829,7 @@ describe("archestra annotator", () => {
 
     const refused = await annotate(bearer());
 
-    expect(refused.statusCode).toBe(409);
+    expect(refused.statusCode).toBe(451);
     expect(refused.json().error.message).toBe(
       `The model call failed: anthropic/claude-sonnet-5-5 with key "Provider" (${keyId}) refused the prompt (cyber: The model refused to generate output due to cyber risk concerns.)`,
     );
@@ -819,7 +868,7 @@ describe("archestra annotator", () => {
     } finally {
       enterOpenappaEncryptedChat(null);
     }
-    expect(encryptedResponse?.statusCode).toBe(409);
+    expect(encryptedResponse?.statusCode).toBe(451);
     expect(encryptedResponse?.json().error.message).toBe(
       `The model call failed: anthropic/claude-sonnet-5-5 with key "Provider" (${keyId}).`,
     );
@@ -834,7 +883,7 @@ describe("archestra annotator", () => {
     expect(sent[2].body).toHaveProperty("output_config");
   });
 
-  test("answers 409 without a second tagged call when a format-skipped model returns content_filter", async () => {
+  test("answers 451 without a second tagged call when a format-skipped model returns content_filter", async () => {
     await useDefaultModel({
       provider: "openai",
       modelId: "gpt-skipped-then-filtered",
@@ -872,7 +921,7 @@ describe("archestra annotator", () => {
 
     filterTagged = true;
     const filtered = await annotate(bearer());
-    expect(filtered.statusCode).toBe(409);
+    expect(filtered.statusCode).toBe(451);
     expect(filtered.json().error.message).toContain(
       "refused the prompt (content_filter)",
     );

@@ -34,6 +34,20 @@ const yellKinds = new Set<string>([
   "block_waived",
 ] satisfies OpenAppaYellKind[]);
 
+const annotatorKinds = new Set(["annotation", "sanitizer", "authority"]);
+const annotatorOutcomes = new Set([
+  "answered",
+  "unconfigured",
+  "throttled",
+  "aborted",
+  "content_filtered",
+  "unparsable_answer",
+  "upstream_auth_or_model_rejected",
+  "upstream_input_rejected",
+  "upstream_timed_out",
+  "upstream_failed",
+]);
+
 export function initializeOpenappaMetrics(): void {
   if (client.register.getSingleMetric("openappa_hook_dispatches_total")) return;
   new client.Counter({
@@ -52,6 +66,30 @@ export function initializeOpenappaMetrics(): void {
     help: "Committed OpenAPPA yells, as Guardrails -> Yells lists them: one per agent or client-failure report, one per call a Break the glass waiver let through",
     labelNames: ["kind", "superyell"],
   });
+  new client.Counter({
+    name: "openappa_annotator_outcomes_total",
+    help: "Completed built-in OpenAPPA annotator/sanitizer/authority consults by kind and outcome",
+    labelNames: ["kind", "outcome"],
+  });
+}
+
+/** Counts one Archestra-hosted OpenAPPA annotator consult outcome. */
+export function observeOpenappaAnnotatorOutcome(params: {
+  kind: string;
+  outcome: string;
+}): void {
+  try {
+    (
+      client.register.getSingleMetric("openappa_annotator_outcomes_total") as
+        | client.Counter
+        | undefined
+    )?.inc({
+      kind: annotatorKinds.has(params.kind) ? params.kind : "other",
+      outcome: annotatorOutcomes.has(params.outcome) ? params.outcome : "other",
+    });
+  } catch {
+    // Instrumentation never changes annotator behavior.
+  }
 }
 
 /**

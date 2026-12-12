@@ -163,6 +163,7 @@ describe("Jira setup", () => {
       }),
     );
     renderPage();
+    await openSetup();
     expect(await screen.findByLabelText("Jira site URL")).toHaveValue(
       config.siteUrl,
     );
@@ -175,10 +176,12 @@ describe("Jira setup", () => {
         ingressMode: "hmac",
       }),
     );
-    expect(screen.getByLabelText("Webhook signing secret")).toHaveValue("");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 
-  it("requires a valid new secret and clears it after a successful save", async () => {
+  it("requires a valid new secret and closes after a successful save", async () => {
     server.use(
       http.get(CONFIG_URL, () =>
         HttpResponse.json({ ...config, hasWebhookSecret: false }),
@@ -192,6 +195,7 @@ describe("Jira setup", () => {
       }),
     );
     renderPage();
+    await openSetup();
     const secret = await screen.findByLabelText("Webhook signing secret");
     fireEvent.change(secret, { target: { value: "short" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Jira site" }));
@@ -204,7 +208,7 @@ describe("Jira setup", () => {
     await waitFor(() =>
       expect(body).toMatchObject({ webhookSecret: "example-shared-secret" }),
     );
-    await waitFor(() => expect(secret).toHaveValue(""));
+    await waitFor(() => expect(secret).not.toBeInTheDocument());
   });
 
   it("saves private-install polling without requesting a webhook secret", async () => {
@@ -227,6 +231,7 @@ describe("Jira setup", () => {
       }),
     );
     renderPage();
+    await openSetup();
     fireEvent.change(await screen.findByLabelText("Webhook signing secret"), {
       target: { value: "short" },
     });
@@ -275,6 +280,11 @@ describe("Jira setup", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 });
+
+/** The site is saved in these tests, so its step offers "Reconfigure". */
+async function openSetup() {
+  fireEvent.click(await screen.findByRole("button", { name: "Reconfigure" }));
+}
 
 function renderPage() {
   const client = new QueryClient({

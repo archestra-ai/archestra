@@ -16,15 +16,11 @@ import {
 } from "@/lib/chatops/chatops.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import {
-  ChannelEmptyState,
-  ChannelPage,
-  InlineCode,
-} from "../_parts/channel-layout";
+import { ChannelEmptyState, InlineCode } from "../_parts/channel-layout";
+import { ChannelPage } from "../_parts/channel-page";
 import { CredentialField } from "../_parts/credential-field";
 import { LlmKeySetupStep } from "../_parts/llm-key-setup-step";
 import { ProviderChannels } from "../_parts/provider-channels";
-import { SetupSection } from "../_parts/setup-section";
 import { SetupStep } from "../_parts/setup-step";
 import { useTriggerStatuses } from "../_parts/use-trigger-statuses";
 
@@ -146,37 +142,38 @@ export default function TelegramPage() {
   }
 
   return (
-    <ChannelPage>
-      <SetupSection
-        allStepsCompleted={allStepsCompleted}
-        isLoading={statusLoading}
-        providerLabel={channelLabel}
-        docsUrl={getFrontendDocsUrl("agents/triggers-and-channels/telegram")}
-      >
-        <LlmKeySetupStep />
-        <SetupStep
-          title="Setup Telegram"
-          description={`Create a bot with @BotFather and connect it to ${appName}. ${appName} polls Telegram — no public URL needed.`}
-          done={!!telegram?.configured}
-          ctaLabel="Setup Telegram"
-          onAction={() => setSetupOpen(true)}
-          doneActionLabel="Reconfigure"
-          onDoneAction={() => setSetupOpen(true)}
-        >
-          <div className="flex items-center flex-wrap gap-4">
-            <CredentialField
-              label="Bot Token"
-              value={telegram?.credentials?.botToken}
+    <ChannelPage
+      providerLabel={channelLabel}
+      docsUrl={getFrontendDocsUrl("agents/triggers-and-channels/telegram")}
+      setupDone={allStepsCompleted}
+      isLoading={statusLoading}
+      steps={
+        <>
+          <LlmKeySetupStep />
+          <SetupStep
+            title="Setup Telegram"
+            description={`Create a bot with @BotFather and connect it to ${appName}. ${appName} polls Telegram — no public URL needed.`}
+            done={!!telegram?.configured}
+            ctaLabel="Setup Telegram"
+            onAction={() => setSetupOpen(true)}
+            doneActionLabel="Reconfigure"
+            onDoneAction={() => setSetupOpen(true)}
+          >
+            <div className="flex items-center flex-wrap gap-4">
+              <CredentialField
+                label="Bot Token"
+                value={telegram?.credentials?.botToken}
+              />
+            </div>
+          </SetupStep>
+          {telegram?.configured && (
+            <LinkTelegramAccountStep
+              botUsername={telegram?.dmInfo?.botUsername}
             />
-          </div>
-        </SetupStep>
-        {telegram?.configured && (
-          <LinkTelegramAccountStep
-            botUsername={telegram?.dmInfo?.botUsername}
-          />
-        )}
-      </SetupSection>
-
+          )}
+        </>
+      }
+    >
       {telegram?.configured && <ProviderChannels provider="telegram" />}
 
       <TelegramSetupDialog open={setupOpen} onOpenChange={setSetupOpen} />

@@ -15,7 +15,7 @@ import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
-import { ChannelPage, InlineCode } from "../_parts/channel-layout";
+import { InlineCode } from "../_parts/channel-layout";
 import { ModeTile } from "../_parts/mode-tile";
 import { NgrokStatus } from "../_parts/ngrok-status";
 import { useReachabilityMode } from "../_parts/use-reachability-mode";
@@ -186,7 +186,7 @@ export default function SlackPage() {
   );
 
   return (
-    <ChannelPage>
+    <>
       <SlackAgentBotsSection
         connectionMode={savedMode ?? selectedMode}
         connectionModeSettings={connectionModeSettings}
@@ -196,6 +196,6 @@ export default function SlackPage() {
         open={ngrokDialogOpen}
         onOpenChange={setNgrokDialogOpen}
       />
-    </ChannelPage>
+    </>
   );
 }

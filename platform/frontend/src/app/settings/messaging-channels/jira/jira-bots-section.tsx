@@ -37,15 +37,48 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useServiceAccounts } from "@/lib/service-account.query";
 import {
-  ChannelEmptyState,
   ChannelPanel,
   ChannelSection,
   StatusBadge,
 } from "../_parts/channel-layout";
+import { SetupStep } from "../_parts/setup-step";
 import { JiraProjectBindingForm } from "./jira-project-bindings";
 
 type JiraConfig = archestraApiTypes.GetJiraChatOpsConfigResponses["200"];
 type JiraBot = JiraConfig["bots"][number];
+
+/**
+ * The second setup step: the first Jira identity people mention. Further bots
+ * are connected from the Bots section, which appears once this one is done.
+ */
+export function ConnectJiraBotStep({
+  config,
+  canEdit,
+}: {
+  config: JiraConfig;
+  canEdit: boolean;
+}) {
+  const appName = useAppName();
+  const [adding, setAdding] = useState(false);
+  return (
+    <>
+      <SetupStep
+        title="Connect a Jira bot"
+        description={`Connect an existing Atlassian account to one agent. People mention it in an issue comment to talk to its ${appName} agent, and each issue is a conversation. This verifies the account; it does not create a Jira account.`}
+        done={config.bots.length > 0}
+        ctaLabel={canEdit ? "Connect Jira bot" : undefined}
+        ctaDisabled={!config.id}
+        onAction={canEdit ? () => setAdding(true) : undefined}
+      />
+      {adding && (
+        <ConnectJiraBot
+          excludedAgentIds={config.bots.map((bot) => bot.agentId)}
+          onClose={() => setAdding(false)}
+        />
+      )}
+    </>
+  );
+}
 
 export function JiraBotsSection({
   config,
@@ -61,7 +94,7 @@ export function JiraBotsSection({
   return (
     <ChannelSection
       title="Bots"
-      description="Connect an existing Atlassian account to one agent. This verifies the account; it does not create a Jira account. Each additional bot needs a distinct Jira identity."
+      description="Each bot is an Atlassian account that answers as one agent. Each additional bot needs a distinct Jira identity."
       actions={
         canEdit && (
           <Button
@@ -76,12 +109,6 @@ export function JiraBotsSection({
         )
       }
     >
-      {config.bots.length === 0 && (
-        <ChannelEmptyState>
-          No Jira bots connected. Save the site, then connect the Jira identity
-          people will mention.
-        </ChannelEmptyState>
-      )}
       {config.bots.map((bot) => (
         <JiraBotCard
           key={bot.id}

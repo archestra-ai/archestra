@@ -5,18 +5,10 @@ import { cn } from "@/lib/utils/tailwind";
 import { ExternalDocsLink } from "./external-docs-link";
 
 /**
- * The shared frame of every Messaging Channels page (MS Teams, Slack,
- * Telegram, Jira, Email). Each page is a stack of {@link ChannelSection}s, so
- * the providers read as one settings area rather than five separate designs.
- */
-export function ChannelPage({ children }: { children: React.ReactNode }) {
-  return <div className="flex flex-col gap-8">{children}</div>;
-}
-
-/**
- * One titled block of a provider page: Setup, Bots, Channels, Project
- * bindings. The title, its status badge, the one-line description and the
- * actions on the right look the same on every provider.
+ * One titled block of a provider page, after the Setup section that
+ * {@link ChannelPage} renders: Bots, Channels, Project bindings. The title,
+ * its status badge, the one-line description and the actions on the right
+ * look the same on every provider.
  */
 export function ChannelSection({
   title,

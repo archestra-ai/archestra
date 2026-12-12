@@ -225,40 +225,47 @@ beforeEach(() => {
 });
 
 describe("SlackAgentBotsSection", () => {
-  it("does not show disconnected or empty-state copy while bots are loading", () => {
+  it("does not show setup steps or bots while bots are loading", () => {
     setup({ bots: [], isLoading: true });
 
-    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
-    expect(screen.queryByText("Your Slack token")).not.toBeInTheDocument();
-    expect(screen.queryByText("Not saved")).not.toBeInTheDocument();
-    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Give each agent its own Slack bot"),
+      screen.queryByText("Save your Slack configuration token"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Add a Slack bot")).not.toBeInTheDocument();
+    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
   });
 
-  it("shows disconnected copy only after loading finishes without any bots", () => {
-    setup({ bots: [] });
+  it("leads with the setup steps once loading finishes without any bots", () => {
+    setup({ bots: [], canCreateApps: false });
 
-    expect(screen.getByText("Not connected yet")).toBeVisible();
-    expect(screen.getByText("Give each agent its own Slack bot")).toBeVisible();
+    expect(
+      screen.getByText("Save your Slack configuration token"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Connect Slack" })).toBeVisible();
+    expect(screen.getByText("Add a Slack bot")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add Slack bot" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Add a router bot" }),
+    ).toBeVisible();
+    // The Bots section waits for a first bot.
+    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
   });
 
   it("does not treat a failed bot request as an empty connection", () => {
     setup({ bots: [], isError: true });
 
-    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
-    expect(screen.queryByText("Not saved")).not.toBeInTheDocument();
-    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Give each agent its own Slack bot"),
+      screen.queryByText("Save your Slack configuration token"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Add a Slack bot")).not.toBeInTheDocument();
+    expect(screen.queryByText("No router bot")).not.toBeInTheDocument();
   });
 
-  it("shows the workspace summary after agent bots load", () => {
+  it("folds finished setup away and shows the workspace summary after agent bots load", () => {
     setup({ bots: [bot("a1", "Marketing")] });
 
-    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
+    expect(screen.getByText("Completed")).toBeVisible();
+    expect(screen.queryByText("Add a Slack bot")).not.toBeInTheDocument();
     expect(
       screen.getByText("Acme").parentElement?.parentElement,
     ).toHaveTextContent("Workspace Acme · 1 agent bot");
@@ -267,7 +274,6 @@ describe("SlackAgentBotsSection", () => {
   it("shows the workspace summary when only a router bot is configured", () => {
     setup({ bots: [], routerBot: { appId: "A_ROUTER", connected: true } });
 
-    expect(screen.queryByText("Not connected yet")).not.toBeInTheDocument();
     expect(
       screen.getByText("Acme").parentElement?.parentElement,
     ).toHaveTextContent("Workspace Acme · 0 agent bots · router bot");

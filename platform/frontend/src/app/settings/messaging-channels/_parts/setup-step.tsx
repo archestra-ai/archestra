@@ -3,11 +3,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils/tailwind";
 
+/**
+ * One step of a provider's Setup section: whether it is done, what it is, the
+ * button that does it, and below a rule its details (saved values, a form).
+ */
 export function SetupStep({
   title,
   description,
   done,
   ctaLabel,
+  ctaDisabled,
   onAction,
   doneActionLabel,
   onDoneAction,
@@ -18,6 +23,8 @@ export function SetupStep({
   description?: string;
   done: boolean;
   ctaLabel?: string;
+  /** The step cannot be started yet, e.g. an earlier step comes first. */
+  ctaDisabled?: boolean;
   onAction?: () => void;
   doneActionLabel?: string;
   onDoneAction?: () => void;
@@ -67,7 +74,12 @@ export function SetupStep({
                 {doneActionLabel}
               </Button>
             ) : !done && onAction && ctaLabel ? (
-              <Button variant="outline" onClick={onAction} size="sm">
+              <Button
+                variant="outline"
+                onClick={onAction}
+                size="sm"
+                disabled={ctaDisabled}
+              >
                 {ctaLabel}
               </Button>
             ) : !done ? (

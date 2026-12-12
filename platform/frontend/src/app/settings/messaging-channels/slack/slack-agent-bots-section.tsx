@@ -4,13 +4,13 @@ import {
   type archestraApiTypes,
   buildSlackSlashCommands,
   DocsPage,
+  MESSAGING_CHANNEL_LABELS,
   SLACK_BOT_HANDLE_PATTERN,
   slackHandleFor,
 } from "@archestra/shared";
 import {
   AlertTriangle,
   ArrowUpRight,
-  ChevronRight,
   ExternalLink,
   MoreHorizontal,
   Plus,
@@ -25,11 +25,6 @@ import Link from "@/components/link";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { SlackSetupDialog } from "@/components/slack-setup-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import {
   DialogBody,
   DialogForm,
@@ -73,18 +68,20 @@ import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
+import { ChannelAdvanced, ChannelSettingRow } from "../_parts/channel-advanced";
 import {
-  ChannelDocsLink,
   ChannelPanel,
   ChannelSection,
   InlineCode,
   StatusBadge,
 } from "../_parts/channel-layout";
+import { ChannelPage } from "../_parts/channel-page";
+import { SetupStep } from "../_parts/setup-step";
 
 type ConnectionMode = "socket" | "webhook";
 
 /**
- * Slack, set up as one bot per agent. Each bot is its own Slack app that
+ * The Slack page, set up as one bot per agent. Each bot is its own Slack app that
  * always answers as its agent, so people @mention the agent by name — several
  * can share a channel and a thread. With their own Slack app configuration
  * token saved, Archestra creates each app for the person adding the bot. Slack
@@ -201,7 +198,6 @@ export function SlackAgentBotsSection({
   const excludedAgentIds = bots.map((bot) => bot.agentId);
   // The router bot answers as whichever agent each DM or channel picks.
   const routerBot = data?.unassignedApp ?? null;
-  const isEmpty = !isLoading && !!data && bots.length === 0 && !routerBot;
 
   const openRouterFinish = (bot: UnassignedApp) =>
     setFinishBot({
@@ -224,14 +220,54 @@ export function SlackAgentBotsSection({
       addTeam: Boolean(userId) && bot.createdBy?.id === userId,
     });
 
+  const hasBots = bots.length > 0 || !!routerBot;
+
   return (
-    <ChannelSection
-      title="Bots"
-      description={
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {isLoading || !data ? null : bots.length > 0 || routerBot ? (
+    <ChannelPage
+      providerLabel={MESSAGING_CHANNEL_LABELS.slack}
+      docsUrl={getFrontendDocsUrl(DocsPage.PlatformSlack)}
+      setupDone={canCreateApps && hasBots}
+      isLoading={isLoading || !data}
+      collapseSetupWhenDone
+      steps={
+        <>
+          <SetupStep
+            title="Save your Slack configuration token"
+            description={`Paste your own token from Slack once. ${appName} uses it to create a Slack app for each bot you add.`}
+            done={canCreateApps}
+            ctaLabel="Connect Slack"
+            onAction={() => setConnectOpen(true)}
+            doneActionLabel="Replace"
+            onDoneAction={() => setConnectOpen(true)}
+          />
+          <SetupStep
+            title="Add a Slack bot"
+            description="Give each agent its own Slack bot. People @mention an agent by name, in any channel, and several agents can share one channel and one thread."
+            done={hasBots}
+            ctaLabel="Add Slack bot"
+            onAction={startAdd}
+          >
+            {!hasBots && (
+              <p>
+                Prefer one bot where people pick their agent?{" "}
+                <UnstyledButton
+                  className="underline hover:no-underline"
+                  onClick={startAddRouter}
+                >
+                  Add a router bot
+                </UnstyledButton>
+              </p>
+            )}
+          </SetupStep>
+        </>
+      }
+    >
+      {data && hasBots && (
+        <ChannelSection
+          title="Bots"
+          description={
             <span>
-              {data?.workspaceName ? (
+              {data.workspaceName ? (
                 <span>
                   Workspace{" "}
                   <span className="font-medium text-foreground">
@@ -243,279 +279,230 @@ export function SlackAgentBotsSection({
               {bots.length} agent {bots.length === 1 ? "bot" : "bots"}
               {routerBot && <span> · router bot</span>}
             </span>
-          ) : (
-            <span>Not connected yet</span>
-          )}
-          {!isLoading && data && (
-            <span className="inline-flex items-center gap-1.5">
-              Your Slack token
-              <StatusBadge tone={canCreateApps ? "success" : "neutral"}>
-                {canCreateApps ? "Saved" : "Not saved"}
-              </StatusBadge>
-            </span>
-          )}
-        </span>
-      }
-      actions={
-        <>
-          {!isEmpty && (
+          }
+          actions={
             <Button size="sm" onClick={startAdd}>
               <Plus />
               <span>Add Slack bot</span>
             </Button>
-          )}
-          <ChannelDocsLink href={getFrontendDocsUrl(DocsPage.PlatformSlack)} />
-        </>
-      }
-    >
-      {!isLoading && data && !isEmpty && (
-        <RouterBotCard
-          bot={routerBot}
-          userId={userId}
-          onAdd={startAddRouter}
-          onEdit={() => setRouterEditOpen(true)}
-          onFinish={() => routerBot && openRouterFinish(routerBot)}
-          onShare={(target) => setShareBot(target)}
-          onConvert={startConvert}
-        />
-      )}
+          }
+        >
+          <RouterBotCard
+            bot={routerBot}
+            userId={userId}
+            onAdd={startAddRouter}
+            onEdit={() => setRouterEditOpen(true)}
+            onFinish={() => routerBot && openRouterFinish(routerBot)}
+            onShare={(target) => setShareBot(target)}
+            onConvert={startConvert}
+          />
 
-      {isEmpty && (
-        <ChannelPanel className="flex min-h-[420px] items-center justify-center p-12">
-          <div className="flex max-w-[520px] flex-col items-center gap-5 text-center">
-            <div className="flex gap-2">
-              <HandleChip
-                handle={slackHandleFor(appName, "marketing")}
-                tone={0}
-              />
-              <HandleChip handle={slackHandleFor(appName, "coding")} tone={2} />
-            </div>
+          {bots.length > 0 && (
             <div className="flex flex-col gap-2">
-              <h3 className="text-xl font-semibold">
-                Give each agent its own Slack bot
+              <h3 className="text-sm font-medium text-muted-foreground">
+                Agent bots
               </h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                People @mention an agent by name, in any channel — several
-                agents can share one channel and one thread. Each bot streams
-                its answers and has a Stop button.
-              </p>
-            </div>
-            <Button onClick={startAdd}>
-              {canCreateApps ? (
-                <span>Add Slack bot</span>
-              ) : (
-                <span>Connect Slack</span>
-              )}
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              Takes about a minute. You paste your token from Slack; {appName}{" "}
-              creates the apps.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Prefer one bot where people pick their agent?{" "}
-              <UnstyledButton
-                className="underline hover:no-underline"
-                onClick={startAddRouter}
-              >
-                Add a router bot
-              </UnstyledButton>
-            </p>
-          </div>
-        </ChannelPanel>
-      )}
-
-      {bots.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium text-muted-foreground">
-            Agent bots
-          </h3>
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Bot</TableHead>
-                  <TableHead className="w-[20%]">Agent</TableHead>
-                  <TableHead className="w-[24%]">Channels</TableHead>
-                  <TableHead className="w-[17%]">Managed in Slack by</TableHead>
-                  <TableHead className="w-[64px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {bots.map((bot) => {
-                  const handle =
-                    bot.handle ?? slackHandleFor(appName, bot.agentName);
-                  const health = botHealth(bot);
-                  const needsSetup = !bot.installed || bot.needsAppLevelToken;
-                  const notes =
-                    bot.identitySyncError ||
-                    (bot.installed && bot.reinstallUrl);
-                  const agent = agents.find(
-                    (candidate) => candidate.id === bot.agentId,
-                  );
-                  return (
-                    <Fragment key={bot.agentId}>
-                      <TableRow className={cn(notes && "border-b-0")}>
-                        <TableCell>
-                          <div className="flex min-w-0 items-center gap-3">
-                            <span
-                              title={health.label}
-                              className={cn(
-                                "size-2 shrink-0 rounded-full",
-                                health.dot,
-                              )}
-                            />
-                            <div className="flex min-w-0 flex-col items-start">
-                              <UnstyledButton
-                                className="max-w-full truncate text-left font-medium hover:underline"
-                                onClick={() =>
-                                  needsSetup ? openFinish(bot) : setEditBot(bot)
-                                }
-                              >
-                                @{handle}
-                              </UnstyledButton>
-                              {health.problem ? (
-                                <span className="text-xs text-amber-800 dark:text-amber-300">
-                                  {health.label}
-                                  {needsSetup && (
-                                    <span>
-                                      {" · "}
-                                      <UnstyledButton
-                                        className="underline hover:no-underline"
-                                        onClick={() => openFinish(bot)}
-                                      >
-                                        Finish setup
-                                      </UnstyledButton>
-                                    </span>
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Bot</TableHead>
+                      <TableHead className="w-[20%]">Agent</TableHead>
+                      <TableHead className="w-[24%]">Channels</TableHead>
+                      <TableHead className="w-[17%]">
+                        Managed in Slack by
+                      </TableHead>
+                      <TableHead className="w-[64px]" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {bots.map((bot) => {
+                      const handle =
+                        bot.handle ?? slackHandleFor(appName, bot.agentName);
+                      const health = botHealth(bot);
+                      const needsSetup =
+                        !bot.installed || bot.needsAppLevelToken;
+                      const notes =
+                        bot.identitySyncError ||
+                        (bot.installed && bot.reinstallUrl);
+                      const agent = agents.find(
+                        (candidate) => candidate.id === bot.agentId,
+                      );
+                      return (
+                        <Fragment key={bot.agentId}>
+                          <TableRow className={cn(notes && "border-b-0")}>
+                            <TableCell>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <span
+                                  title={health.label}
+                                  className={cn(
+                                    "size-2 shrink-0 rounded-full",
+                                    health.dot,
                                   )}
-                                </span>
-                              ) : (
-                                <span className="sr-only">{health.label}</span>
-                              )}
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Link
-                            href={`/agents/${bot.agentId}`}
-                            className="flex min-w-0 items-center gap-2 hover:underline"
-                          >
-                            <AgentIcon icon={agent?.icon} size={16} />
-                            <span className="truncate">{bot.agentName}</span>
-                          </Link>
-                        </TableCell>
-                        <TableCell>
-                          <BotChannels
-                            agentId={bot.agentId}
-                            installed={bot.installed}
-                          />
-                        </TableCell>
-                        <TableCell className="truncate">
-                          {!bot.createdBy ? (
-                            <span className="text-muted-foreground">—</span>
-                          ) : bot.createdBy.id === userId ? (
-                            "You"
-                          ) : (
-                            (bot.createdBy.name ?? "A teammate")
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex justify-end">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  size="icon-sm"
-                                  variant="outline"
-                                  aria-label={`More actions for @${handle}`}
-                                >
-                                  <MoreHorizontal />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    needsSetup
-                                      ? openFinish(bot)
-                                      : setEditBot(bot)
-                                  }
-                                >
-                                  {needsSetup ? "Finish setup" : "Edit"}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem asChild>
-                                  <a
-                                    href={`https://api.slack.com/apps/${bot.appId}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    Open in Slack ({bot.appId})
-                                  </a>
-                                </DropdownMenuItem>
-                                {bot.createdBy?.id === userId && (
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      setShareBot({ appId: bot.appId, handle })
+                                />
+                                <div className="flex min-w-0 flex-col items-start">
+                                  <UnstyledButton
+                                    className="max-w-full truncate text-left font-medium hover:underline"
+                                    onClick={() =>
+                                      needsSetup
+                                        ? openFinish(bot)
+                                        : setEditBot(bot)
                                     }
                                   >
-                                    Give your team access
-                                  </DropdownMenuItem>
-                                )}
-                                {bot.createdBy &&
-                                  bot.createdBy.id !== userId && (
-                                    <DropdownMenuItem disabled>
-                                      Ask {bot.createdBy.name ?? "its creator"}{" "}
-                                      to add you in Slack
-                                    </DropdownMenuItem>
+                                    @{handle}
+                                  </UnstyledButton>
+                                  {health.problem ? (
+                                    <span className="text-xs text-amber-800 dark:text-amber-300">
+                                      {health.label}
+                                      {needsSetup && (
+                                        <span>
+                                          {" · "}
+                                          <UnstyledButton
+                                            className="underline hover:no-underline"
+                                            onClick={() => openFinish(bot)}
+                                          >
+                                            Finish setup
+                                          </UnstyledButton>
+                                        </span>
+                                      )}
+                                    </span>
+                                  ) : (
+                                    <span className="sr-only">
+                                      {health.label}
+                                    </span>
                                   )}
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onSelect={() =>
-                                    setRemoveBot({
-                                      id: bot.agentId,
-                                      name: `@${handle}`,
-                                      handle,
-                                    })
-                                  }
-                                >
-                                  Remove bot
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                      {notes && (
-                        <TableRow className="hover:bg-transparent">
-                          <TableCell colSpan={5} className="pt-0 pb-3">
-                            <div className="flex flex-col gap-2">
-                              {bot.identitySyncError && (
-                                <p className="text-xs text-amber-800 dark:text-amber-300">
-                                  Slack did not take the agent's latest name or
-                                  icon: {bot.identitySyncError}
-                                </p>
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Link
+                                href={`/agents/${bot.agentId}`}
+                                className="flex min-w-0 items-center gap-2 hover:underline"
+                              >
+                                <AgentIcon icon={agent?.icon} size={16} />
+                                <span className="truncate">
+                                  {bot.agentName}
+                                </span>
+                              </Link>
+                            </TableCell>
+                            <TableCell>
+                              <BotChannels
+                                agentId={bot.agentId}
+                                installed={bot.installed}
+                              />
+                            </TableCell>
+                            <TableCell className="truncate">
+                              {!bot.createdBy ? (
+                                <span className="text-muted-foreground">—</span>
+                              ) : bot.createdBy.id === userId ? (
+                                "You"
+                              ) : (
+                                (bot.createdBy.name ?? "A teammate")
                               )}
-                              {bot.installed && bot.reinstallUrl && (
-                                <ReinstallRow
-                                  reinstallUrl={bot.reinstallUrl}
-                                  missingScopes={bot.missingScopes}
-                                  checking={isFetching}
-                                  onCheckAgain={() => refetch()}
-                                />
-                              )}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex justify-end">
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      size="icon-sm"
+                                      variant="outline"
+                                      aria-label={`More actions for @${handle}`}
+                                    >
+                                      <MoreHorizontal />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem
+                                      onSelect={() =>
+                                        needsSetup
+                                          ? openFinish(bot)
+                                          : setEditBot(bot)
+                                      }
+                                    >
+                                      {needsSetup ? "Finish setup" : "Edit"}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem asChild>
+                                      <a
+                                        href={`https://api.slack.com/apps/${bot.appId}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        Open in Slack ({bot.appId})
+                                      </a>
+                                    </DropdownMenuItem>
+                                    {bot.createdBy?.id === userId && (
+                                      <DropdownMenuItem
+                                        onSelect={() =>
+                                          setShareBot({
+                                            appId: bot.appId,
+                                            handle,
+                                          })
+                                        }
+                                      >
+                                        Give your team access
+                                      </DropdownMenuItem>
+                                    )}
+                                    {bot.createdBy &&
+                                      bot.createdBy.id !== userId && (
+                                        <DropdownMenuItem disabled>
+                                          Ask{" "}
+                                          {bot.createdBy.name ?? "its creator"}{" "}
+                                          to add you in Slack
+                                        </DropdownMenuItem>
+                                      )}
+                                    <DropdownMenuItem
+                                      variant="destructive"
+                                      onSelect={() =>
+                                        setRemoveBot({
+                                          id: bot.agentId,
+                                          name: `@${handle}`,
+                                          handle,
+                                        })
+                                      }
+                                    >
+                                      Remove bot
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                          {notes && (
+                            <TableRow className="hover:bg-transparent">
+                              <TableCell colSpan={5} className="pt-0 pb-3">
+                                <div className="flex flex-col gap-2">
+                                  {bot.identitySyncError && (
+                                    <p className="text-xs text-amber-800 dark:text-amber-300">
+                                      Slack did not take the agent's latest name
+                                      or icon: {bot.identitySyncError}
+                                    </p>
+                                  )}
+                                  {bot.installed && bot.reinstallUrl && (
+                                    <ReinstallRow
+                                      reinstallUrl={bot.reinstallUrl}
+                                      missingScopes={bot.missingScopes}
+                                      checking={isFetching}
+                                      onCheckAgain={() => refetch()}
+                                    />
+                                  )}
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+          )}
+        </ChannelSection>
       )}
 
       <AdvancedSettings
         canCreateApps={canCreateApps}
-        onReplaceToken={() => setConnectOpen(true)}
         connectionModeSettings={connectionModeSettings}
       />
 
@@ -659,7 +646,7 @@ export function SlackAgentBotsSection({
           setRemoveBot(null);
         }}
       />
-    </ChannelSection>
+    </ChannelPage>
   );
 }
 
@@ -690,31 +677,6 @@ type ShareTarget = { appId: string; handle: string };
 
 /** What a finished install of the router bot reports instead of an agent id. */
 const ROUTER_INSTALL_ID = "router";
-
-/** Soft tints that tell bots apart at a glance; text stays readable on each. */
-const TONES = [
-  "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
-  "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200",
-  "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200",
-  "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200",
-];
-
-function toneFor(index: number): string {
-  return TONES[index % TONES.length];
-}
-
-function HandleChip({ handle, tone }: { handle: string; tone: number }) {
-  return (
-    <span
-      className={cn(
-        "rounded-lg px-2.5 py-1.5 font-mono text-sm font-medium",
-        toneFor(tone),
-      )}
-    >
-      @{handle}
-    </span>
-  );
-}
 
 /**
  * Whether the bot works, as a dot beside its handle. Only a problem gets
@@ -1203,66 +1165,27 @@ function AddRouterBotDialog({
 /** Rare settings, out of the way until someone needs them. */
 function AdvancedSettings({
   canCreateApps,
-  onReplaceToken,
   connectionModeSettings,
 }: {
   canCreateApps: boolean;
-  onReplaceToken: () => void;
   connectionModeSettings: React.ReactNode;
 }) {
   const migrateMutation = useMigrateSlackApps();
-  const [open, setOpen] = useState(false);
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2 text-muted-foreground"
-        >
-          <ChevronRight
-            className={cn("transition-transform", open && "rotate-90")}
-          />
-          <span>Advanced</span>
-        </Button>
-      </CollapsibleTrigger>
-      {!open && (
-        <p className="pl-6 text-xs text-muted-foreground">
-          Connection mode, Slack configuration token, update Slack apps
-        </p>
-      )}
-      <CollapsibleContent className="mt-3 flex flex-col gap-6 rounded-xl border bg-card p-4 shadow-sm">
-        <div className="flex flex-col gap-3">
-          <p className="text-sm font-semibold">Connection mode</p>
-          {connectionModeSettings}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <p className="text-sm font-semibold">
-              Your Slack configuration token
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {canCreateApps ? (
-                <span>Saved, and renewed automatically.</span>
-              ) : (
-                <span>Yours is not saved. Add it to create Slack bots.</span>
-              )}
-            </p>
-          </div>
-          <Button size="sm" variant="outline" onClick={onReplaceToken}>
-            {canCreateApps ? <span>Replace</span> : <span>Add token</span>}
-          </Button>
-        </div>
-        {canCreateApps && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-col gap-0.5">
-              <p className="text-sm font-semibold">Update Slack apps</p>
-              <p className="text-sm text-muted-foreground">
-                Re-apply the agent experience, events, and scopes to the
-                connected apps you can manage in Slack.
-              </p>
-            </div>
+    <ChannelAdvanced
+      summary={
+        canCreateApps ? "Connection mode, update Slack apps" : "Connection mode"
+      }
+    >
+      <ChannelSettingRow title="Connection mode">
+        {connectionModeSettings}
+      </ChannelSettingRow>
+      {canCreateApps && (
+        <ChannelSettingRow
+          title="Update Slack apps"
+          description="Re-apply the agent experience, events, and scopes to the connected apps you can manage in Slack."
+          action={
             <Button
               size="sm"
               variant="outline"
@@ -1275,10 +1198,10 @@ function AdvancedSettings({
                 <span>Update now</span>
               )}
             </Button>
-          </div>
-        )}
-      </CollapsibleContent>
-    </Collapsible>
+          }
+        />
+      )}
+    </ChannelAdvanced>
   );
 }
 

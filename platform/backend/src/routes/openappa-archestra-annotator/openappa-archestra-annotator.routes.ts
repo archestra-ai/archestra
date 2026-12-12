@@ -1,6 +1,7 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { ANNOTATOR_HTTP_STATUS } from "@/openappa/annotator-status";
 import { openappaArchestraAnnotator } from "@/openappa/archestra-annotator";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
@@ -79,16 +80,25 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       switch (outcome.kind) {
         case "answered":
           return outcome.answer;
-        // A 4xx the runtime does not retry: the deployment has to change first.
+        // Non-429 4xx responses tell the runtime not to retry and preserve the
+        // failure class across its security boundary via the status code.
         case "unconfigured":
-          throw new ApiError(409, outcome.reason);
+          throw new ApiError(
+            ANNOTATOR_HTTP_STATUS.unconfigured,
+            outcome.reason,
+          );
         case "throttled":
-          throw new ApiError(429, "The LLM call was rate-limited");
-        // A refusal that repeats on the same input is a 4xx the runtime does
-        // not retry; any other failure is a 502 it retries.
+          throw new ApiError(
+            ANNOTATOR_HTTP_STATUS.throttled,
+            "The LLM call was rate-limited",
+          );
+        // A content-filter refusal repeats on the same input, so it is a 4xx
+        // the runtime does not retry; any other failure is a 502 it retries.
         case "failed":
           throw new ApiError(
-            outcome.cause === "upstream_rejected" ? 409 : 502,
+            outcome.cause === "content_filtered"
+              ? ANNOTATOR_HTTP_STATUS.content_filtered
+              : 502,
             outcome.reason,
           );
       }

@@ -27,6 +27,7 @@ import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model
 import MemberModel from "@/models/member";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OrganizationModel from "@/models/organization";
+import { observeOpenappaAnnotatorOutcome } from "@/observability/metrics/openappa";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import {
   generateTaggedText,
@@ -38,6 +39,7 @@ import {
   resolveModelOutputBudget,
 } from "@/utils/llm-resolution";
 import { clientSessionId } from "./actor";
+import type { AnnotationFailureCause } from "./annotator-status";
 import type { OpenappaEncryptedChat } from "./encrypted-chat";
 import type { OpenappaReplayOwner } from "./replay-owner";
 import { callerUserId } from "./service";
@@ -78,10 +80,10 @@ type ArchestraAnnotationOutcome =
   | {
       kind: "failed";
       /**
-       * `upstream_rejected`: the model refused the prompt itself, as it will
+       * `content_filtered`: the model refused the prompt itself, as it will
        * on any retry of the same consult.
        */
-      cause?: "upstream_rejected";
+      cause?: Extract<AnnotationFailureCause, "content_filtered">;
       reason: string;
     };
 
@@ -104,8 +106,26 @@ class OpenAppaArchestraAnnotator {
     /** Aborts the model work once the runtime stops waiting for the answer. */
     abortSignal: AbortSignal;
   }): Promise<ArchestraAnnotationOutcome> {
+    const outcome = await this.evaluate(params);
+    observeOpenappaAnnotatorOutcome({
+      kind: params.request.kind,
+      outcome:
+        outcome.kind === "failed" ? (outcome.cause ?? "failed") : outcome.kind,
+    });
+    return outcome;
+  }
+
+  private async evaluate(params: {
+    request: ArchestraAnnotationRequest;
+    encryptedChat: OpenappaEncryptedChat | null;
+    replay: OpenappaReplayOwner | null;
+    abortSignal: AbortSignal;
+  }): Promise<ArchestraAnnotationOutcome> {
     const { request, encryptedChat, replay, abortSignal } = params;
     const sanitizer = request.kind === "sanitizer";
+    if (!encryptedChat && request.kind === "annotation") {
+      logUnmappedHostClientTool(request.input);
+    }
     const owner: CallOwner = encryptedChat
       ? { kind: "encrypted-chat", chat: encryptedChat }
       : replay
@@ -256,7 +276,7 @@ class OpenAppaArchestraAnnotator {
           },
           "OpenAPPA archestra annotator prompt refused by content filter",
         );
-        return { kind: "failed", cause: "upstream_rejected", reason };
+        return { kind: "failed", cause: "content_filtered", reason };
       }
       if (resolvedOutcome.kind === "unparsed")
         return {
@@ -601,6 +621,38 @@ function upstreamMessage(error: APICallError): string {
     }
   }
   return error.message;
+}
+
+const KNOWN_ANNOTATED_HOST_TOOLS = new Set([
+  "host/archestra/Bash",
+  "host/archestra/bash",
+  "host/archestra/exec_command",
+  "host/archestra/shell",
+  "host/archestra/Shell",
+  "host/archestra/background_process",
+  "host/archestra/PowerShell",
+  "host/archestra/Monitor",
+  "host/archestra/WebFetch",
+  "host/archestra/webfetch",
+  "host/archestra/web_fetch",
+  "host/archestra/FetchURL",
+  "host/archestra/mcp__workspace__bash",
+  "host/archestra/mcp__workspace__web_fetch",
+]);
+
+function logUnmappedHostClientTool(input: string): void {
+  const parsed = parseObject(input);
+  const tool = typeof parsed?.tool === "string" ? parsed.tool : null;
+  if (
+    tool &&
+    tool.startsWith("host/archestra/") &&
+    !KNOWN_ANNOTATED_HOST_TOOLS.has(tool)
+  ) {
+    logger.info(
+      { tool },
+      "OpenAPPA archestra annotator evaluated an unmapped host client tool",
+    );
+  }
 }
 
 function parseObject(text: string): Record<string, unknown> | null {

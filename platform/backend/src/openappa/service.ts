@@ -63,7 +63,10 @@ import {
   undeclaredToolNotice,
 } from "@/openappa/failure";
 import { retryWhilePolicyMoved } from "@/openappa/policy-moved";
-import { toolEntries } from "@/openappa/policy-text";
+import {
+  archestraBuiltinAnnotators,
+  toolEntries,
+} from "@/openappa/policy-text";
 import {
   parseReviewScope,
   type ReviewScopeItem,
@@ -1599,7 +1602,15 @@ export async function evaluateToolCalls(
         // would cancel admitted siblings, including spent approvals.
         const stage = options.executed ? "executed" : "proposed";
         const undeclared = undeclaredToolNotice(error, stage);
-        const unanswered = unansweredAnnotationNotice(error, stage);
+        const archestraAnnotators =
+          undeclared === null
+            ? await resolveArchestraAnnotators(policy)
+            : undefined;
+        const unanswered = unansweredAnnotationNotice(
+          error,
+          stage,
+          archestraAnnotators,
+        );
         const notice: { feedback: string; outcome: RefusalOutcome } | null =
           undeclared !== null
             ? { feedback: undeclared, outcome: INTEGRITY }
@@ -2238,6 +2249,16 @@ function decisionMessage(decision: NativeDecision): string {
       return decision.detail;
     default:
       return "OpenAPPA refused this operation";
+  }
+}
+
+async function resolveArchestraAnnotators(
+  policy: SharedPolicy,
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    return archestraBuiltinAnnotators((await policy()).content);
+  } catch {
+    return undefined;
   }
 }
 

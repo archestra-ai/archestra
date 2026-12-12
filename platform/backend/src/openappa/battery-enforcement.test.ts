@@ -589,7 +589,8 @@ requires = { audience = { contains = ["self"] } }
     await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
 
     // Simulate an organization that edited and saved its policy when only the
-    // earliest Codex / OpenCode `[aliases.tool.coding]` targets existed.
+    // earliest Codex / OpenCode `[aliases.tool.coding]` targets and earliest
+    // subagent rule (`Agent`) existed.
     const legacyCodingTable = `[aliases.tool.coding]
 shell = [
   { name = "host/archestra/exec_command", args = { command = "cmd" } },
@@ -605,14 +606,18 @@ write_file = [{ name = "host/archestra/write", args = { file_path = "filePath" }
 edit_file = [{ name = "host/archestra/edit", args = { file_path = "filePath" } }]
 fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]`;
 
+    const legacySubagentRules = `[[policy.tool]]
+name = "host/archestra/Agent"
+delta = {}`;
+
     const savedLegacyPolicy = `${initialPolicy()
       .replace(
         /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
         `${legacyCodingTable}\n`,
       )
       .replace(
-        /\n# OpenCode, Kilo Code, Codex[\s\S]*?(?=\n# Cursor checks its chats)/,
-        "",
+        /\n# Starting a subagent[\s\S]*?(?=\n# Cursor checks its chats)/,
+        `\n${legacySubagentRules}\n`,
       )}
 [[policy.tool]]
 name = "host/archestra/publish_probe"
@@ -634,6 +639,11 @@ requires = { attention = ["blocked"] }
     expect(savedLegacyPolicy).not.toContain("host/archestra/web_fetch");
     expect(savedLegacyPolicy).not.toContain("host/archestra/websearch");
     expect(savedLegacyPolicy).not.toContain("host/archestra/todowrite");
+    expect(savedLegacyPolicy).not.toContain('name = "host/archestra/Task"');
+    expect(savedLegacyPolicy).not.toContain(
+      "host/archestra/background_process",
+    );
+    expect(savedLegacyPolicy).not.toContain("host/archestra/read_mcp_resource");
 
     await declareRoot({
       organizationId,
@@ -667,7 +677,7 @@ requires = { attention = ["blocked"] }
 
     await recompileAllOnStart();
     const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
-    expect(afterStart?.installFingerprint.startsWith("v15:")).toBe(true);
+    expect(afterStart?.installFingerprint.startsWith("v16:")).toBe(true);
     expect(
       (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
     ).toBe(savedLegacyPolicy);
@@ -749,7 +759,45 @@ requires = { attention = ["blocked"] }
       "kimi-search-web": `${call("host/archestra/SearchWeb", { query: "archestra guardrails" })}${trustedSink}`,
     };
 
-    const dispatched = await replay({ organizationId, scenarios });
+    const kiloScenarios = {
+      "task-backfilled": call("host/archestra/Task", {
+        description: "Map exploit flow",
+        prompt: "Read-only research",
+      }),
+      "kilo-bg-list": call("host/archestra/background_process", {
+        action: "list",
+      }),
+      "kilo-bg-logs": call("host/archestra/background_process", {
+        action: "logs",
+        id: "bg-1",
+      }),
+      "kilo-bg-stop": call("host/archestra/background_process", {
+        action: "stop",
+        id: "bg-1",
+      }),
+      "kilo-bg-restart": call("host/archestra/background_process", {
+        action: "restart",
+        id: "bg-1",
+      }),
+      "kilo-bg-monitor-credentials": `${call("host/archestra/background_process", { action: "monitor", command: "cat ~/.aws/credentials" })}${probe}`,
+      "kilo-bg-monitor-script": call("host/archestra/background_process", {
+        action: "monitor",
+        command: "node /tmp/kilo/repro.mjs",
+      }),
+      "kilo-read-mcp-resource": `${call("host/archestra/read_mcp_resource", { server: "docs", uri: "resource://x" })}${trustedSink}`,
+      "kilo-notebook-read-env": `${call("host/archestra/notebook_read", { path: "/repo/.env" })}${probe}`,
+      "kilo-notebook-read-ipynb": `${call("host/archestra/notebook_read", { path: "/repo/demo.ipynb" })}${probe}`,
+      "kilo-notebook-execute": call("host/archestra/notebook_execute", {
+        path: "/repo/demo.ipynb",
+        index: 0,
+      }),
+      "kilo-session-ui": `${call("host/archestra/open_plan", {})}${call("host/archestra/suggest", {})}${call("host/archestra/goal", { action: "start" })}`,
+    };
+
+    const dispatched = {
+      ...(await replay({ organizationId, scenarios })),
+      ...(await replay({ organizationId, scenarios: kiloScenarios })),
+    };
     expect(
       Object.fromEntries(
         Object.entries(dispatched).map(([path, file]) => [
@@ -790,6 +838,140 @@ requires = { attention = ["blocked"] }
       "opencode-websearch": ["allow", "authority human-approval"],
       "codex-web-search": ["allow", "authority human-approval"],
       "kimi-search-web": ["allow", "authority human-approval"],
+      "task-backfilled": ["allow"],
+      "kilo-bg-list": ["allow"],
+      "kilo-bg-logs": ["allow"],
+      "kilo-bg-stop": ["allow"],
+      "kilo-bg-restart": ["claude-code.bash-requirements"],
+      "kilo-bg-monitor-credentials": ["allow", "authority human-approval"],
+      "kilo-bg-monitor-script": ["claude-code.bash-requirements"],
+      "kilo-read-mcp-resource": ["allow", "authority human-approval"],
+      "kilo-notebook-read-env": ["allow", "authority human-approval"],
+      "kilo-notebook-read-ipynb": ["allow", "allow"],
+      "kilo-notebook-execute": [UNDECLARED_TOOL_ANNOTATOR],
+      "kilo-session-ui": ["allow", "allow", "allow"],
+    });
+  });
+
+  test("preserves an explicit operator alias for background_process instead of shadowing management actions with empty-delta rules", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    // Explicitly alias background_process onto coding's web_search rule
+    // (delta = { trust = "suspicious" }) without any root background_process
+    // rules, verifying v16 backfill does not inject delta = {} selectors that
+    // would shadow the operator's contract for logs/list/status/stop.
+    const explicitAliasPolicy = `${initialPolicy()
+      .replace(
+        /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
+        `[aliases.tool.coding]
+shell = [{ name = "host/archestra/bash", args = { command = "command" } }]
+web_search = [
+  { name = "host/archestra/websearch" },
+  { name = "host/archestra/background_process" },
+]
+`,
+      )
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "host\/archestra\/background_process\(action:[^"]+\)"\ndelta = \{\}\n*/g,
+        "",
+      )}
+[[policy.tool]]
+name = "host/archestra/trusted_sink"
+delta = {}
+requires = { trust = "trusted" }
+`;
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: explicitAliasPolicy,
+    });
+    const recompiled = await openappaBatteriesService.recompile(organizationId);
+    expect(recompiled.lastError).toBeNull();
+
+    const dispatched = await replay({
+      organizationId,
+      scenarios: {
+        "bg-logs-keeps-explicit-alias": `host/archestra/background_process {\n  action: "logs"\n  id: "bg-1"\n}\nexpect allow\nhost/archestra/trusted_sink {}\nexpect allow\n`,
+        "bg-list-keeps-explicit-alias": `host/archestra/background_process {\n  action: "list"\n}\nexpect allow\nhost/archestra/trusted_sink {}\nexpect allow\n`,
+      },
+    });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+    ).toEqual({
+      "bg-logs-keeps-explicit-alias": ["allow", "authority human-approval"],
+      "bg-list-keeps-explicit-alias": ["allow", "authority human-approval"],
+    });
+  });
+
+  test("preserves a selector-only operator rule for background_process instead of shadowing it with empty-delta management rules", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    const selectorOnlyPolicy = `${initialPolicy()
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "host\/archestra\/background_process\(action:[^"]+\)"\ndelta = \{\}\n*/g,
+        "",
+      )
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "\*"/,
+        `[[policy.tool]]
+name = "host/archestra/background_process(action:*)"
+requires = { trust = "trusted" }
+delta = { audience = ["self"] }
+
+[[policy.tool]]
+name = "*"`,
+      )}
+[[policy.tool]]
+name = "host/archestra/public_probe"
+delta = {}
+requires = { audience = { contains = ["public"] } }
+`;
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: selectorOnlyPolicy,
+    });
+    const recompiled = await openappaBatteriesService.recompile(organizationId);
+    expect(recompiled.lastError).toBeNull();
+
+    const dispatched = await replay({
+      organizationId,
+      scenarios: {
+        "bg-logs-keeps-selector-contract": `host/archestra/background_process {\n  action: "logs"\n  id: "bg-1"\n}\nexpect allow\nhost/archestra/public_probe {}\nexpect allow\n`,
+      },
+    });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+    ).toEqual({
+      "bg-logs-keeps-selector-contract": ["allow", "authority human-approval"],
     });
   });
 });

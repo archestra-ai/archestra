@@ -739,7 +739,7 @@ describe("archestra annotator", () => {
     ]);
   });
 
-  test("answers 409 without a tagged retry when Anthropic returns HTTP 200 stop_reason refusal, and redacts refusal text under encrypted chat", async ({
+  test("answers 451 without a tagged retry when Anthropic returns HTTP 200 stop_reason refusal, and redacts refusal text under encrypted chat", async ({
     makeUser,
     makeMember,
   }) => {
@@ -780,7 +780,7 @@ describe("archestra annotator", () => {
 
     const refused = await annotate(bearer());
 
-    expect(refused.statusCode).toBe(409);
+    expect(refused.statusCode).toBe(451);
     expect(refused.json().error.message).toBe(
       `The model call failed: anthropic/claude-sonnet-5-5 with key "Provider" (${keyId}) refused the prompt (cyber: The model refused to generate output due to cyber risk concerns.)`,
     );
@@ -819,7 +819,7 @@ describe("archestra annotator", () => {
     } finally {
       enterOpenappaEncryptedChat(null);
     }
-    expect(encryptedResponse?.statusCode).toBe(409);
+    expect(encryptedResponse?.statusCode).toBe(451);
     expect(encryptedResponse?.json().error.message).toBe(
       `The model call failed: anthropic/claude-sonnet-5-5 with key "Provider" (${keyId}).`,
     );
@@ -834,7 +834,7 @@ describe("archestra annotator", () => {
     expect(sent[2].body).toHaveProperty("output_config");
   });
 
-  test("answers 409 without a second tagged call when a format-skipped model returns content_filter", async () => {
+  test("answers 451 without a second tagged call when a format-skipped model returns content_filter", async () => {
     await useDefaultModel({
       provider: "openai",
       modelId: "gpt-skipped-then-filtered",
@@ -872,7 +872,7 @@ describe("archestra annotator", () => {
 
     filterTagged = true;
     const filtered = await annotate(bearer());
-    expect(filtered.statusCode).toBe(409);
+    expect(filtered.statusCode).toBe(451);
     expect(filtered.json().error.message).toContain(
       "refused the prompt (content_filter)",
     );

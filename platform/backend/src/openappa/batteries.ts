@@ -2330,9 +2330,10 @@ function heldBackRemedy(battery: HeldBackBattery): string {
 // rows without the empty peer read rule (v12), rows that rule the peer read
 // under the default server name on a white-labeled deployment (v13), and rows
 // composed before host client coding aliases and session-local built-in rules
-// were supplied to saved 1.4 revisions (v13a; kept distinct from 1.5's v14/v15
-// so upgrading 1.4 -> 1.5+ still recomposes).
-const COMPOSITION_VERSION = "v13a:";
+// were supplied to saved 1.4 revisions (v1301; digits-only prefix matching
+// /^v\d+:/, kept distinct from 1.5's v14/v15 so upgrading 1.4 -> 1.5+ still
+// recomposes).
+const COMPOSITION_VERSION = "v1301:";
 
 /**
  * What a stored composition answers: the batteries it composed, the credential

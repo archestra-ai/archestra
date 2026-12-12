@@ -575,7 +575,7 @@ requires = { trust = "trusted" }
         contentHash: existing.contentHash,
         rootRevision: existing.rootRevision,
         installFingerprint: existing.installFingerprint.replace(
-          /^v13a:/,
+          /^v1301:/,
           "v13:",
         ),
         served: existing.served,
@@ -585,7 +585,7 @@ requires = { trust = "trusted" }
 
     await recompileAllOnStart();
     const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
-    expect(afterStart?.installFingerprint.startsWith("v13a:")).toBe(true);
+    expect(afterStart?.installFingerprint.startsWith("v1301:")).toBe(true);
     expect(
       (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
     ).toBe(savedLegacyPolicy);

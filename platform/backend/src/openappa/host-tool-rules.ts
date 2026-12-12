@@ -122,20 +122,21 @@ export function withHostClientCodingAliases(params: {
 
 /**
  * The root document with empty-delta `[[policy.tool]]` rules filled in for
- * supported client session-local and governed-subagent built-ins
- * (`host/archestra/<name>`) when an active `claude-code` battery is bound onto
- * `"archestra"`.
+ * supported client session-local built-ins (`host/archestra/<name>`) when an
+ * active `claude-code` battery is bound onto `"archestra"`.
  *
  * `claude-code` declares PascalCase rules (`TodoWrite`, `Glob`, `LSP`, `Skill`,
  * `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `CronCreate`,
  * `CronDelete`, `CronList`, `ScheduleWakeup`) for tools whose inputs and
  * results stay inside the session's trust boundary. Other supported clients
- * (OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Claude Desktop, Pi) spell
- * those session-local tools and governed subagent launchers in lowercase or
- * snake_case. Supplying missing rules before composition keeps earlier saved
- * policy revisions from routing routine session-local calls such as `todowrite`
- * to the catch-all model annotator, while leaving any tool the operator or an
- * included battery already named untouched.
+ * (OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Pi) spell those
+ * session-local tools in lowercase or snake_case. Supplying missing rules
+ * before composition keeps earlier saved policy revisions from routing routine
+ * session-local calls such as `todowrite` to the catch-all model annotator. To
+ * override a default (for example to route a tool to `archestra.llm-annotator`
+ * or require approval), declare an explicit rule for that tool in the root
+ * policy; any tool the operator or an included battery already names is left
+ * untouched.
  */
 export function withHostClientToolRules(params: {
   root: string;
@@ -175,7 +176,7 @@ export function withHostClientToolRules(params: {
     hostAliases,
     params.batteries,
   );
-  const missing = HOST_CLIENT_EMPTY_TOOL_NAMES.map(
+  const missing = HOST_CLIENT_SESSION_LOCAL_TOOL_NAMES.map(
     (tool) => `host/${ARCHESTRA_HOST_TARGET}/${tool}`,
   ).filter((target) => !ruled.has(target));
   if (missing.length === 0) return params.root;
@@ -314,29 +315,6 @@ const HOST_CLIENT_SESSION_LOCAL_TOOL_NAMES = [
   "cron_list",
   "schedule_wakeup",
   "cancel_wakeup",
-] as const;
-
-/**
- * Every `host/archestra/<name>` empty-delta client built-in rule shipped in
- * `initialPolicy()`, including governed subagent launch/wait tools and Claude
- * Desktop turn UI tools, so saved revisions predating any of them stay covered.
- */
-const HOST_CLIENT_EMPTY_TOOL_NAMES = [
-  "Agent",
-  "Task",
-  "Workflow",
-  "AgentSwarm",
-  "spawn_agent",
-  "wait_agent",
-  "list_agents",
-  "close_agent",
-  "interrupt_agent",
-  "task",
-  "read_agent",
-  "spawn_subagent",
-  "mcp__ccd_turn__wrap_up",
-  "mcp__ccd_turn__update_plan",
-  ...HOST_CLIENT_SESSION_LOCAL_TOOL_NAMES,
 ] as const;
 
 function mappedToolNames(

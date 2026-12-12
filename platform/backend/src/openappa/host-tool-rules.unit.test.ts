@@ -375,7 +375,7 @@ delta = {}
 ];
 
 describe("withHostClientToolRules", () => {
-  test("fills missing session-local and subagent built-in rules ahead of the catch-all without rewriting existing operator rules", () => {
+  test("fills missing session-local built-in rules ahead of the catch-all without rewriting existing operator rules or restoring removed non-session rules", () => {
     const legacyRoot = `include = ["batteries/claude-code/appa.toml"]
 
 [aliases.host]
@@ -383,10 +383,6 @@ claude-code = ["archestra"]
 
 [policy]
 version = 2
-
-[[policy.tool]]
-name = "host/archestra/Agent"
-delta = {}
 
 [[policy.tool]]
 name = "host/archestra/todowrite(todos:*secret*)"
@@ -403,6 +399,10 @@ requires = { attention = ["blocked"] }
 delta = {}
 
 [[policy.tool]]
+name = "host/archestra/skill"
+annotator = "archestra.llm-annotator"
+
+[[policy.tool]]
 name = "*"
 annotator = "archestra.llm-annotator"
 `;
@@ -414,7 +414,7 @@ annotator = "archestra.llm-annotator"
     const entries = toolEntries(augmented);
     const names = entries.map((entry) => entry.name);
 
-    // Operator rules (including selector-only, builtin:, and bare spellings) stand untouched.
+    // Operator rules (including selector-only, builtin:, bare spellings, and annotator opt-outs) stand untouched.
     expect(names.filter((name) => name.includes("todowrite"))).toEqual([
       "host/archestra/todowrite(todos:*secret*)",
     ]);
@@ -425,21 +425,32 @@ annotator = "archestra.llm-annotator"
       "question",
       "host/archestra/ask_user_question",
     ]);
+    expect(entries.filter((entry) => entry.name.endsWith("skill"))).toEqual([
+      expect.objectContaining({
+        name: "host/archestra/skill",
+        annotator: "archestra.llm-annotator",
+      }),
+    ]);
+    // Subagent launch rules that an operator omitted or deleted are not re-added here.
+    expect(names).not.toContain("host/archestra/spawn_agent");
+    expect(names).not.toContain("host/archestra/task");
 
-    // Missing session-local and subagent tools are inserted before `*`.
+    // Missing session-local tools are inserted before `*`.
     const catchAllIndex = names.indexOf("*");
     expect(catchAllIndex).toBe(names.length - 1);
     for (const expected of [
       "host/archestra/todoread",
       "host/archestra/update_plan",
       "host/archestra/lsp",
-      "host/archestra/skill",
       "host/archestra/request_user_input",
       "host/archestra/ask_user",
       "host/archestra/ask_user_question",
       "host/archestra/pi_ask_user",
-      "host/archestra/task",
-      "host/archestra/spawn_agent",
+      "host/archestra/plan_enter",
+      "host/archestra/plan_exit",
+      "host/archestra/cron_create",
+      "host/archestra/cron_delete",
+      "host/archestra/cron_list",
       "host/archestra/schedule_wakeup",
       "host/archestra/cancel_wakeup",
     ]) {
@@ -465,62 +476,6 @@ claude-code = ["archestra"]
 
 [policy]
 version = 2
-
-[[policy.tool]]
-name = "host/archestra/Agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/Task"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/Workflow"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/AgentSwarm"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/spawn_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/wait_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/list_agents"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/close_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/interrupt_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/task"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/read_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/spawn_subagent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__wrap_up"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__update_plan"
-delta = {}
 
 # Operator comment stays untouched when all targets are present.
 ${formatHostClientSessionToolRules()}
@@ -562,5 +517,28 @@ annotator = "tool-call"
         batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
       }),
     ).toBe(otherHost);
+  });
+
+  test("appends missing session-local rules at the end when the policy declares no catch-all rule", () => {
+    const withoutCatchAll = `include = ["batteries/claude-code/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "host/archestra/custom_first"
+delta = {}
+`;
+    const augmented = withHostClientToolRules({
+      root: withoutCatchAll,
+      batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+    });
+    const names = toolEntries(augmented).map((entry) => entry.name);
+    expect(names[0]).toBe("host/archestra/custom_first");
+    expect(names).toContain("host/archestra/todowrite");
+    expect(names).not.toContain("*");
   });
 });

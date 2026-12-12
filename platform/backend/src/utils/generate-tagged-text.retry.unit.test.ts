@@ -198,4 +198,23 @@ describe("generateTaggedText retry policy", () => {
       }),
     ]);
   });
+
+  it("keeps extracted tagged text when a retry finishes with content-filter after closing the tag", async () => {
+    const filtered: unknown[] = [];
+    mockGen
+      .mockResolvedValueOnce(res("<x>trunc", "length"))
+      .mockResolvedValueOnce(res("<x>usable</x>", "content-filter"));
+
+    const result = await generateTaggedText({
+      model: MODEL,
+      tag: "x",
+      system: "sys",
+      prompt: "the ask",
+      maxOutputTokens: 100,
+      onContentFilter: (info) => filtered.push(info),
+    });
+
+    expect(result).toBe("usable");
+    expect(filtered).toEqual([]);
+  });
 });

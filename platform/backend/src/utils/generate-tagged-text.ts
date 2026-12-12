@@ -142,10 +142,10 @@ export async function generateTaggedText(params: {
           maxOutputTokens: roomier ?? params.maxOutputTokens,
         });
     retriedFinishReason = retried.finishReason;
-    if (retried.finishReason === "content-filter") {
+    extracted = extractTaggedText(retried.text, tag);
+    if (extracted === null && retried.finishReason === "content-filter") {
       params.onContentFilter?.(retried);
     }
-    extracted = extractTaggedText(retried.text, tag);
   }
 
   if (extracted === null) {

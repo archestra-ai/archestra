@@ -536,7 +536,7 @@ describe("run_tool", () => {
       expect((result.content[0] as any).text).toContain(TOOL_WHOAMI_FULL_NAME);
     });
 
-    test("recovers a bare third-party name to its full server__tool form", async ({
+    test("refuses a bare third-party name with its full server__tool form and does not dispatch", async ({
       makeAgentTool,
       makeInternalMcpCatalog,
       makeTool,
@@ -550,30 +550,20 @@ describe("run_tool", () => {
       });
       await makeAgentTool(testAgent.id, tool.id);
 
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "Third-party response" }],
-        isError: false,
-        structuredContent: { ok: true },
-      } as any);
-
       const result = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
         { tool_name: "search_repositories", tool_args: { query: "x" } },
         mockContext,
       );
 
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "github__search_repositories" }),
-        agentOwner(testAgent.id),
-        mockContext.tokenAuth,
-        { conversationId: testConversationId },
-      );
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toEqual({ ok: true });
-      expect((result.content[0] as any).text).toContain(
-        "github__search_repositories",
-      );
-      expect((result.content[1] as any).text).toBe("Third-party response");
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        archestraError: {
+          code: "inexact_tool_name",
+          toolName: "search_repositories",
+        },
+      });
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
 
     test("refuses an ambiguous short name with the candidate list and does not dispatch", async ({
@@ -637,15 +627,10 @@ describe("run_tool", () => {
       await makeAgentTool(testAgent.id, githubTool.id);
       await makeAgentTool(testAgent.id, gitlabTool.id);
       // Custom per-conversation selection enables only the github tool, so the
-      // bare name is no longer ambiguous — it recovers to the enabled one.
+      // bare name is no longer ambiguous — it names the one enabled tool.
       await ConversationEnabledToolModel.setEnabledTools(testConversationId, [
         githubTool.id,
       ]);
-
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce({
-        content: [{ type: "text", text: "Third-party response" }],
-        isError: false,
-      } as any);
 
       const result = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
@@ -653,16 +638,10 @@ describe("run_tool", () => {
         mockContext,
       );
 
-      expect(result.isError).toBe(false);
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "github__search_repositories" }),
-        agentOwner(testAgent.id),
-        mockContext.tokenAuth,
-        { conversationId: testConversationId },
-      );
-      expect((result.content[0] as any).text).toContain(
-        "github__search_repositories",
-      );
+      expect(result.structuredContent).toMatchObject({
+        archestraError: { code: "inexact_tool_name" },
+      });
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
 
     test("a built-in short name wins over a colliding third-party tool", async ({

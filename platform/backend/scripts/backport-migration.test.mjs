@@ -344,3 +344,263 @@ export const widgetsTable = pgTable("widgets", {
   );
   assert.equal(journalAfterReject.entries.length, 3);
 });
+
+test("preserves and remaps upgrade-repairs.json across mixed SQL+manifest backports and rejects repairs covering missing main-only migrations", async (t) => {
+  const fx = await createMiniRepoFixture(t);
+
+  // 1. Land two main-only migrations (`0001_main_feature_a` and `0002_repair_main_feature_a`)
+  //    plus a pre-existing main-only `upgrade-repairs.json` entry that release/1.5 never took.
+  writeFileSync(
+    path.join(fx.schemasDir, "main-only.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const mainFeatureATable = pgTable("main_feature_a", {
+  id: text("id").primaryKey(),
+});\n`,
+  );
+  fx.drizzleKit("generate", "--name=main_feature_a");
+  const mainOnlySql = readFileSync(
+    path.join(fx.migrationsDir, "0001_main_feature_a.sql"),
+    "utf8",
+  );
+  const mainOnlyHash = createHash("sha256").update(mainOnlySql).digest("hex");
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "feat: main feature A");
+
+  fx.drizzleKit("generate", "--custom", "--name=repair_main_feature_a");
+  writeFileSync(
+    path.join(fx.migrationsDir, "0002_repair_main_feature_a.sql"),
+    `CREATE TABLE IF NOT EXISTS "main_feature_a" ("id" text PRIMARY KEY NOT NULL);\n`,
+  );
+  writeFileSync(
+    path.join(fx.migrationsDir, "upgrade-repairs.json"),
+    `${JSON.stringify(
+      {
+        "0002_repair_main_feature_a": {
+          "0001_main_feature_a": mainOnlyHash,
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "fix: pre-existing main-only upgrade-repairs entry");
+
+  // 2. Land `0003_widget_label` on `main` and backport it to `release/1.5` (where it gets
+  //    branch-local tag `0001_widget_label` with the exact same SQL SHA-256 hash).
+  writeFileSync(
+    path.join(fx.schemasDir, "widgets.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  label: text("label").default("v1").notNull(),
+});\n`,
+  );
+  fx.drizzleKit("generate", "--name=widget_label");
+  const widgetLabelSql = readFileSync(
+    path.join(fx.migrationsDir, "0003_widget_label.sql"),
+    "utf8",
+  );
+  const widgetLabelHash = createHash("sha256")
+    .update(widgetLabelSql)
+    .digest("hex");
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "fix: add widget label");
+  const widgetLabelCommit = fx.git("rev-parse", "HEAD");
+
+  fx.git("checkout", "-b", "backport/release-1.5/pr-201", "release/1.5");
+  try {
+    fx.git("cherry-pick", "-x", widgetLabelCommit);
+  } catch {}
+  const firstBp = backportMigrations({
+    backendDir: fx.backendDir,
+    fromCommit: widgetLabelCommit,
+    baseRef: "release/1.5",
+    hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
+  });
+  assert.equal(firstBp.created[0].targetTag, "0001_widget_label");
+  assert.equal(firstBp.repairsUpdated, false);
+  assert.equal(
+    existsSync(path.join(fx.migrationsDir, "upgrade-repairs.json")),
+    false,
+  );
+  fx.git("commit", "-qm", "fix: backport widget label onto release/1.5");
+
+  // 3. On `main`, land a MIXED commit that adds `0004_repair_widget_label.sql` AND adds
+  //    coverage for `0003_widget_label` to `upgrade-repairs.json`.
+  fx.git("checkout", "main");
+  fx.drizzleKit("generate", "--custom", "--name=repair_widget_label");
+  const repairSql = `ALTER TABLE "widgets" ADD COLUMN IF NOT EXISTS "label" text DEFAULT 'v1' NOT NULL;\n`;
+  writeFileSync(
+    path.join(fx.migrationsDir, "0004_repair_widget_label.sql"),
+    repairSql,
+  );
+  writeFileSync(
+    path.join(fx.migrationsDir, "upgrade-repairs.json"),
+    `${JSON.stringify(
+      {
+        "0002_repair_main_feature_a": {
+          "0001_main_feature_a": mainOnlyHash,
+        },
+        "0004_repair_widget_label": {
+          "0003_widget_label": widgetLabelHash,
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "fix: mixed SQL + upgrade-repairs.json commit");
+  const mixedRepairCommit = fx.git("rev-parse", "HEAD");
+
+  // Backport the mixed commit onto `backport/release-1.5/pr-201`:
+  // both `0004_repair_widget_label -> 0002_repair_widget_label` AND
+  // `0003_widget_label -> 0001_widget_label` must be preserved and remapped!
+  fx.git(
+    "checkout",
+    "-b",
+    "backport/release-1.5/pr-202",
+    "backport/release-1.5/pr-201",
+  );
+  try {
+    fx.git("cherry-pick", "-x", mixedRepairCommit);
+  } catch {}
+  const mixedRes = backportMigrations({
+    backendDir: fx.backendDir,
+    fromCommit: mixedRepairCommit,
+    baseRef: "backport/release-1.5/pr-201",
+    hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
+  });
+  assert.equal(mixedRes.created.length, 1);
+  assert.equal(mixedRes.created[0].targetTag, "0002_repair_widget_label");
+  assert.equal(mixedRes.repairsUpdated, true);
+
+  const remappedRepairs = JSON.parse(
+    readFileSync(path.join(fx.migrationsDir, "upgrade-repairs.json"), "utf8"),
+  );
+  assert.deepEqual(remappedRepairs, {
+    "0002_repair_widget_label": {
+      "0001_widget_label": widgetLabelHash,
+    },
+  });
+  fx.git("commit", "-qm", "fix: backport mixed SQL + upgrade-repairs");
+
+  // 4. Reject a mixed SQL + `upgrade-repairs.json` commit whose newly added repair entry
+  //    covers a `main`-only migration (`0001_main_feature_a`) absent from `release/1.5`.
+  fx.git("checkout", "main");
+  fx.drizzleKit("generate", "--custom", "--name=second_main_only_repair");
+  writeFileSync(
+    path.join(fx.migrationsDir, "0005_second_main_only_repair.sql"),
+    `SELECT 1;\n`,
+  );
+  writeFileSync(
+    path.join(fx.migrationsDir, "upgrade-repairs.json"),
+    `${JSON.stringify(
+      {
+        "0002_repair_main_feature_a": {
+          "0001_main_feature_a": mainOnlyHash,
+        },
+        "0004_repair_widget_label": {
+          "0003_widget_label": widgetLabelHash,
+        },
+        "0005_second_main_only_repair": {
+          "0001_main_feature_a": mainOnlyHash,
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "fix: repair main-only table");
+  const invalidMixedCommit = fx.git("rev-parse", "HEAD");
+
+  fx.git(
+    "checkout",
+    "-b",
+    "backport/release-1.5/pr-203",
+    "backport/release-1.5/pr-202",
+  );
+  try {
+    fx.git("cherry-pick", "-x", invalidMixedCommit);
+  } catch {}
+  assert.throws(
+    () =>
+      backportMigrations({
+        backendDir: fx.backendDir,
+        fromCommit: invalidMixedCommit,
+        baseRef: "backport/release-1.5/pr-202",
+        hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
+      }),
+    /covered migration SQL hash .* is not present on the target branch/,
+  );
+
+  // Confirm failed run restored `backport/release-1.5/pr-202`'s `upgrade-repairs.json` cleanly.
+  const restoredRepairs = JSON.parse(
+    readFileSync(path.join(fx.migrationsDir, "upgrade-repairs.json"), "utf8"),
+  );
+  assert.deepEqual(restoredRepairs, {
+    "0002_repair_widget_label": {
+      "0001_widget_label": widgetLabelHash,
+    },
+  });
+});
+
+test("bounds drizzle-kit subprocesses with a finite timeout when an interactive prompt hangs waiting for input", async (t) => {
+  const fx = await createMiniRepoFixture(t);
+
+  writeFileSync(
+    path.join(fx.schemasDir, "widgets.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  title: text("title"),
+});\n`,
+  );
+  fx.drizzleKit("generate", "--name=add_widget_title");
+  fx.git("add", ".");
+  fx.git("commit", "-qm", "feat: add widget title");
+  const sourceCommit = fx.git("rev-parse", "HEAD");
+
+  const hangingDrizzleScript = path.join(fx.root, "fake-hanging-drizzle.mjs");
+  writeFileSync(
+    hangingDrizzleScript,
+    `process.stdout.write("❯ Is title column in widgets table created or renamed from another column?\\n");
+setTimeout(() => {}, 30_000);\n`,
+  );
+
+  fx.git("checkout", "-b", "backport/release-1.5/pr-hang", "release/1.5");
+  writeFileSync(
+    path.join(fx.schemasDir, "widgets.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  title: text("title"),
+});\n`,
+  );
+
+  const startedAt = Date.now();
+  assert.throws(
+    () =>
+      backportMigrations({
+        backendDir: fx.backendDir,
+        fromCommit: sourceCommit,
+        baseRef: "release/1.5",
+        hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
+        drizzleKitBin: hangingDrizzleScript,
+        drizzleKitTimeoutMs: 250,
+      }),
+    /drizzle-kit generate timed out after 250ms waiting for interactive disambiguation[\s\S]*created or renamed/,
+  );
+  assert.equal(
+    Date.now() - startedAt < 10_000,
+    true,
+    "hanging drizzle-kit child must be terminated promptly by timeout",
+  );
+
+  const journalAfterTimeout = JSON.parse(
+    readFileSync(path.join(fx.migrationsDir, "meta", "_journal.json"), "utf8"),
+  );
+  assert.equal(journalAfterTimeout.entries.length, 1);
+});

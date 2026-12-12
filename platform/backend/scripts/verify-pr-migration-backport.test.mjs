@@ -9,6 +9,7 @@
 // fail during PR checks BEFORE merging or attempting any cluster migration.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -937,4 +938,144 @@ export const widgetsTable = pgTable("widgets", {
     );
   },
 );
+
+test(
+  "projects mixed SQL + upgrade-repairs.json deltas with branch-local tag remapping during pre-merge PostgreSQL 18 simulation and rejects repairs covering main-only migrations",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // 1. Pre-populate `origin/main` with a `main`-only migration + pre-existing `main`-only
+    //    `upgrade-repairs.json` entry so `origin/main`'s manifest already contains tags absent on `release/1.5`.
+    fx.drizzleKit("generate", "--custom", "--name=main_only_gap");
+    const mainGapEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000,
+    );
+    const mainGapSql = `CREATE TABLE IF NOT EXISTS "main_only_gap_tbl" ("id" text PRIMARY KEY NOT NULL);\n`;
+    writeFileSync(
+      path.join(fx.migrationsDir, `${mainGapEntry.tag}.sql`),
+      mainGapSql,
+    );
+    const mainGapHash = createHash("sha256").update(mainGapSql).digest("hex");
+
+    fx.drizzleKit("generate", "--custom", "--name=repair_main_only_gap");
+    const mainRepairEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 405_000,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, `${mainRepairEntry.tag}.sql`),
+      `-- idempotent repair for main_only_gap_tbl\nCREATE TABLE IF NOT EXISTS "main_only_gap_tbl" ("id" text PRIMARY KEY NOT NULL);\n`,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, "upgrade-repairs.json"),
+      `${JSON.stringify(
+        {
+          [mainRepairEntry.tag]: {
+            [mainGapEntry.tag]: mainGapHash,
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): pre-existing main-only repair manifest entry");
+    fx.git("push", "-q", "origin", "HEAD:refs/heads/main");
+    fx.git("fetch", "-q", "origin");
+    const baseMainHead = fx.git("rev-parse", "HEAD");
+
+    // 2. Find a shared migration that exists on BOTH `main` and `release/1.5` (`0000_...`).
+    const mainJournal = JSON.parse(
+      readFileSync(path.join(fx.migrationsDir, "meta", "_journal.json"), "utf8"),
+    );
+    const sharedTag = mainJournal.entries[0].tag;
+    const sharedHash = createHash("sha256")
+      .update(
+        readFileSync(path.join(fx.migrationsDir, `${sharedTag}.sql`), "utf8"),
+      )
+      .digest("hex");
+
+    // 3. Author a mixed PR on `main` (`backport release/1.5`) adding an idempotent repair `.sql`
+    //    AND adding repair coverage for `sharedTag` to `upgrade-repairs.json`:
+    //    must remap the new repair tag onto `release/1.5` without leaking `mainRepairEntry.tag`!
+    fx.drizzleKit("generate", "--custom", "--name=repair_shared_widgets");
+    const sharedRepairEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 410_000,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, `${sharedRepairEntry.tag}.sql`),
+      `-- idempotent repair for shared widgets\nSELECT 1;\n`,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, "upgrade-repairs.json"),
+      `${JSON.stringify(
+        {
+          [mainRepairEntry.tag]: {
+            [mainGapEntry.tag]: mainGapHash,
+          },
+          [sharedRepairEntry.tag]: {
+            [sharedTag]: sharedHash,
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): mixed SQL + shared upgrade-repairs backport");
+
+    await verifyPrMigrationBackports({
+      backendDir: fx.backendDir,
+      serverDatabaseUrl,
+      baseBranch: "main",
+      backportTargets: ["release/1.5"],
+      log: () => {},
+    });
+
+    // 4. Reset to `baseMainHead` and author a mixed PR (`backport release/1.5`) whose new
+    //    `upgrade-repairs.json` entry covers `mainGapEntry.tag` (absent on `release/1.5`):
+    //    pre-merge simulation must reject it immediately!
+    fx.git("reset", "--hard", baseMainHead);
+    fx.drizzleKit("generate", "--custom", "--name=bad_backport_repair");
+    const badRepairEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 420_000,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, `${badRepairEntry.tag}.sql`),
+      `-- invalid backport repair referencing main-only migration\nSELECT 1;\n`,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, "upgrade-repairs.json"),
+      `${JSON.stringify(
+        {
+          [mainRepairEntry.tag]: {
+            [mainGapEntry.tag]: mainGapHash,
+          },
+          [badRepairEntry.tag]: {
+            [mainGapEntry.tag]: mainGapHash,
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): invalid backport covering main-only migration");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        log: () => {},
+      }),
+      /covered migration SQL hash .* is not present on the target branch/,
+    );
+  },
+);
+
 

@@ -17,7 +17,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { assertSnapshotDeltaMatchesSource } from "./backport-migration.mjs";
+import {
+  assertSnapshotDeltaMatchesSource,
+  projectUpgradeRepairsDelta,
+} from "./backport-migration.mjs";
 import { HASH_TRACKED_MIGRATIONS_AFTER_WHEN } from "./stage-pending-migrations.mjs";
 
 // ===
@@ -162,6 +165,7 @@ export async function verifyPrMigrationBackports(params) {
   try {
     const worktreeMeta = await loadFolderMetadata(worktreeMigrationsDir);
     assertNoDuplicateJournalHashes("WORKTREE", worktreeMeta);
+    assertValidRepairsManifest("WORKTREE", worktreeMeta);
 
     // Discover active stable branches in git refs
     const stableRefs = discoverStableRefs(repoRoot);
@@ -316,6 +320,15 @@ export async function verifyPrMigrationBackports(params) {
           addedMigrations,
           schemaPatches: schemaPatch.trim().length > 0 ? [schemaPatch] : [],
           sharedPatches: sharedPatch.trim().length > 0 ? [sharedPatch] : [],
+          repairsSteps: [
+            {
+              parentSourceRepairs: baseInfo.meta.repairs,
+              finalSourceRepairs: worktreeMeta.repairs,
+              parentSourceEntries: baseInfo.meta.entries,
+              finalSourceEntries: worktreeMeta.entries,
+              label: "PR",
+            },
+          ],
           singleCommitParentRef: resolvedBaseRef,
           singleCommitFinalSnapshot: readLatestLocalSnapshot(
             worktreeMigrationsDir,
@@ -353,6 +366,7 @@ export async function verifyPrMigrationBackports(params) {
           const seenAddedHashes = new Set();
           const schemaPatches = [];
           const sharedPatches = [];
+          const repairsSteps = [];
 
           for (const commitSha of commitList) {
             const parentRef = `${commitSha}^1`;
@@ -405,11 +419,19 @@ export async function verifyPrMigrationBackports(params) {
             if (commitSharedPatch.trim().length > 0) {
               sharedPatches.push(commitSharedPatch);
             }
+            repairsSteps.push({
+              parentSourceRepairs: parentInfo.meta.repairs,
+              finalSourceRepairs: commitInfo.meta.repairs,
+              parentSourceEntries: parentInfo.meta.entries,
+              finalSourceEntries: commitInfo.meta.entries,
+              label: `commit ${commitSha.slice(0, 12)}`,
+            });
           }
           targetBackportPlans.set(targetBranch, {
             addedMigrations,
             schemaPatches,
             sharedPatches,
+            repairsSteps,
             singleCommitParentRef:
               commitList.length === 1 ? `${commitList[0]}^1` : null,
             singleCommitFinalSnapshot:
@@ -722,16 +744,6 @@ export async function verifyPrMigrationBackports(params) {
           `sim_${targetBranch.replaceAll("/", "_")}`,
         );
         await cp(targetInfo.folder, simDir, { recursive: true });
-        const worktreeRepairsPath = path.join(
-          worktreeMigrationsDir,
-          "upgrade-repairs.json",
-        );
-        if (existsSync(worktreeRepairsPath)) {
-          await copyFile(
-            worktreeRepairsPath,
-            path.join(simDir, "upgrade-repairs.json"),
-          );
-        }
 
         const simJournalPath = path.join(simDir, "meta/_journal.json");
         const simJournal = JSON.parse(await readFile(simJournalPath, "utf8"));
@@ -764,11 +776,51 @@ export async function verifyPrMigrationBackports(params) {
           `${JSON.stringify(simJournal, null, 2)}\n`,
         );
 
-        const simMeta = await loadFolderMetadata(simDir);
+        let simMeta = await loadFolderMetadata(simDir);
         assertNoDuplicateJournalHashes(
           `simulated ${targetBranch}`,
           simMeta,
         );
+
+        // Project any `upgrade-repairs.json` delta from the PR / merge-group commit(s)
+        // onto `targetBranch` using the same branch-local hash-to-tag remapping policy
+        // as `backport-migration.mjs` (instead of overwriting with raw `main` tags).
+        const baseRepairsExisted = existsSync(
+          path.join(targetInfo.folder, "upgrade-repairs.json"),
+        );
+        let projectedRepairs = targetInfo.meta.repairs;
+        let anySourceRepairsChanged = false;
+        for (const step of plan?.repairsSteps ?? []) {
+          const projected = projectUpgradeRepairsDelta({
+            parentSourceRepairs: step.parentSourceRepairs,
+            finalSourceRepairs: step.finalSourceRepairs,
+            parentSourceEntries: step.parentSourceEntries,
+            finalSourceEntries: step.finalSourceEntries,
+            baseTargetRepairs: projectedRepairs,
+            finalTargetEntries: simMeta.entries,
+            contextLabel: `${step.label} simulated backport onto ${targetBranch}`,
+          });
+          if (projected.sourceChanged) {
+            anySourceRepairsChanged = true;
+            projectedRepairs = projected.repairs;
+          }
+        }
+        if (anySourceRepairsChanged) {
+          const simRepairsPath = path.join(simDir, "upgrade-repairs.json");
+          if (
+            !baseRepairsExisted &&
+            Object.keys(projectedRepairs).length === 0
+          ) {
+            await rm(simRepairsPath, { force: true });
+          } else {
+            await writeFile(
+              simRepairsPath,
+              `${JSON.stringify(projectedRepairs, null, 2)}\n`,
+            );
+          }
+          simMeta = await loadFolderMetadata(simDir);
+        }
+        assertValidRepairsManifest(`simulated ${targetBranch}`, simMeta);
 
         // Verify compact fork-gap ceiling against any newer active release/* branch
         for (const newer of stableRefs) {
@@ -969,6 +1021,8 @@ export async function verifyPrMigrationBackports(params) {
 const ALLOW_BREAKING_RE =
   /--[ \t]*drizzle-migration-linter:[ \t]*allow-breaking\b/i;
 
+const DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS = 90_000;
+
 const defaultBackendDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -1082,11 +1136,12 @@ function verifyDrizzleSchemaIntegrity({
     cwd: backendDir,
     env,
     encoding: "utf8",
-    timeout: 60_000,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
   });
-  if (checkRes.status !== 0) {
+  if (checkRes.status !== 0 || checkRes.error?.code === "ETIMEDOUT") {
     throw new Error(
-      `drizzle-kit check failed (exit ${checkRes.status ?? "unknown"}):\n${checkRes.stdout ?? ""}${checkRes.stderr ?? ""}`,
+      `drizzle-kit check failed (exit ${checkRes.status ?? checkRes.error?.code ?? "unknown"}):\n${checkRes.stdout ?? ""}${checkRes.stderr ?? ""}`,
     );
   }
 
@@ -1094,7 +1149,8 @@ function verifyDrizzleSchemaIntegrity({
     cwd: backendDir,
     env,
     encoding: "utf8",
-    timeout: 20_000,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
   });
   const combinedOut = `${genRes.stdout ?? ""}${genRes.stderr ?? ""}`;
   if (genRes.error?.code === "ETIMEDOUT") {
@@ -1263,10 +1319,15 @@ async function simulateDrizzleSchemaBackport({
           cwd: wtBackend,
           env,
           encoding: "utf8",
-          timeout: 30_000,
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
         },
       );
-      if (gen.status !== 0 || /❯|created or renamed/i.test(`${gen.stdout}${gen.stderr}`)) {
+      if (
+        gen.status !== 0 ||
+        gen.error?.code === "ETIMEDOUT" ||
+        /❯|created or renamed/i.test(`${gen.stdout}${gen.stderr}`)
+      ) {
         throw new Error(
           `Simulated drizzle-kit generate on ${targetRef} failed or hit interactive prompt for ${source.tag}:\n${gen.stdout ?? ""}${gen.stderr ?? ""}`,
         );
@@ -1283,10 +1344,11 @@ async function simulateDrizzleSchemaBackport({
             cwd: wtBackend,
             env,
             encoding: "utf8",
-            timeout: 30_000,
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
           },
         );
-        if (gen.status !== 0) {
+        if (gen.status !== 0 || gen.error?.code === "ETIMEDOUT") {
           throw new Error(
             `Simulated drizzle-kit generate --custom on ${targetRef} failed for ${source.tag}:\n${gen.stdout ?? ""}${gen.stderr ?? ""}`,
           );
@@ -1344,9 +1406,10 @@ async function simulateDrizzleSchemaBackport({
       cwd: wtBackend,
       env,
       encoding: "utf8",
-      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
     });
-    if (checkSim.status !== 0) {
+    if (checkSim.status !== 0 || checkSim.error?.code === "ETIMEDOUT") {
       throw new Error(
         `Simulated drizzle-kit check failed after backporting onto ${targetRef}:\n${checkSim.stdout ?? ""}${checkSim.stderr ?? ""}`,
       );
@@ -1359,7 +1422,8 @@ async function simulateDrizzleSchemaBackport({
       cwd: wtBackend,
       env,
       encoding: "utf8",
-      timeout: 20_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
     });
     const driftOut = `${driftRes.stdout ?? ""}${driftRes.stderr ?? ""}`;
     if (
@@ -1522,7 +1586,8 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
         ARCHESTRA_DATABASE_URL: dbUrlFor(tsExpectedDb),
       },
       encoding: "utf8",
-      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
     },
   );
   const genOut = `${genRes.stdout ?? ""}${genRes.stderr ?? ""}`;
@@ -1911,9 +1976,49 @@ async function loadFolderMetadata(folder) {
     : {};
   const maxWhen = entries.reduce((m, e) => (e.when > m ? e.when : m), -1);
   const fingerprint = createHash("sha256")
-    .update(entries.map((e) => `${e.tag}:${e.when}:${e.hash}`).join("\n"))
+    .update(
+      `${entries.map((e) => `${e.tag}:${e.when}:${e.hash}`).join("\n")}\n--repairs--\n${JSON.stringify(repairs)}`,
+    )
     .digest("hex");
   return { journal, entries, repairs, maxWhen, fingerprint };
+}
+
+function assertValidRepairsManifest(label, meta) {
+  const repairs = meta.repairs ?? {};
+  if (!repairs || typeof repairs !== "object" || Array.isArray(repairs)) {
+    throw new Error(`${label} upgrade-repairs.json must be a JSON object.`);
+  }
+  const byTag = new Map(meta.entries.map((entry) => [entry.tag, entry]));
+  for (const [repairTag, replacements] of Object.entries(repairs)) {
+    const repairEntry = byTag.get(repairTag);
+    if (!repairEntry) {
+      throw new Error(
+        `${label} upgrade-repairs.json references unknown repair migration '${repairTag}'.`,
+      );
+    }
+    if (
+      !replacements ||
+      typeof replacements !== "object" ||
+      Array.isArray(replacements)
+    ) {
+      throw new Error(
+        `${label} upgrade-repairs.json entry '${repairTag}' must map covered tags to SHA-256 hashes.`,
+      );
+    }
+    for (const [coveredTag, expectedHash] of Object.entries(replacements)) {
+      const coveredEntry = byTag.get(coveredTag);
+      if (!coveredEntry || coveredEntry.hash !== expectedHash) {
+        throw new Error(
+          `${label} upgrade-repairs.json '${repairTag}' coverage for '${coveredTag}' does not match its SQL SHA-256 hash.`,
+        );
+      }
+      if (repairEntry.when <= coveredEntry.when) {
+        throw new Error(
+          `${label} upgrade-repairs.json '${repairTag}' (${repairEntry.when}) must be newer than '${coveredTag}' (${coveredEntry.when}).`,
+        );
+      }
+    }
+  }
 }
 
 function assertNoDuplicateJournalHashes(label, meta) {

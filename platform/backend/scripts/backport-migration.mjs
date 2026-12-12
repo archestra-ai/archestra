@@ -31,8 +31,11 @@ import { HASH_TRACKED_MIGRATIONS_AFTER_WHEN } from "./stage-pending-migrations.m
  *    a patched older release line into already-published pre-injection images of
  *    a newer line never skip newer-line migrations.
  * 5. Copies the source commit's exact `.sql` bytes into the newly generated
- *    migration file(s) so SHA-256 hashes match `main` byte-for-byte.
- * 6. Verifies `drizzle-kit check` and zero remaining `drizzle-kit generate` drift.
+ *    migration file(s) so SHA-256 hashes match `main` byte-for-byte, and
+ *    projects any `upgrade-repairs.json` manifest changes with branch-local
+ *    tag remapping.
+ * 6. Verifies `drizzle-kit check` and zero remaining `drizzle-kit generate` drift
+ *    using bounded subprocess timeouts.
  */
 export function backportMigrations(params) {
   const {
@@ -41,6 +44,8 @@ export function backportMigrations(params) {
     baseRef,
     hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
     stageGit = true,
+    drizzleKitBin = null,
+    drizzleKitTimeoutMs = DEFAULT_DRIZZLE_KIT_TIMEOUT_MS,
   } = params;
 
   const repoRoot = git(["rev-parse", "--show-toplevel"], backendDir).trim();
@@ -92,10 +97,12 @@ export function backportMigrations(params) {
     );
   }
 
+  const sourceParent = firstParentCommit(repoRoot, resolvedFrom);
   const sourceSnapshots = extractSourceCommitSnapshots({
     repoRoot,
     migrationsRelToRoot,
     fromCommit: resolvedFrom,
+    parentCommit: sourceParent,
   });
   const baseTargetSnapshot = readLatestSnapshotAtRef({
     repoRoot,
@@ -103,6 +110,29 @@ export function backportMigrations(params) {
     ref: resolvedBase,
     journal: baseJournal,
   });
+  const repairsRelPath = `${migrationsRelToRoot}/upgrade-repairs.json`;
+  const parentRepairsInfo = readOptionalJsonAtRef(
+    repoRoot,
+    sourceParent,
+    repairsRelPath,
+  );
+  const fromRepairsInfo = readOptionalJsonAtRef(
+    repoRoot,
+    resolvedFrom,
+    repairsRelPath,
+  );
+  const baseRepairsInfo = readOptionalJsonAtRef(
+    repoRoot,
+    resolvedBase,
+    repairsRelPath,
+  );
+  const sourceRepairsModified =
+    stableStringify(parentRepairsInfo.data) !==
+    stableStringify(fromRepairsInfo.data);
+  const drizzleRunOpts = {
+    drizzleKitBin,
+    timeoutMs: drizzleKitTimeoutMs,
+  };
 
   resetMigrationsDirectoryToRef({
     repoRoot,
@@ -112,6 +142,7 @@ export function backportMigrations(params) {
   });
 
   const created = [];
+  let repairsUpdated = false;
   try {
     for (const source of sourceMigrations) {
       const beforeJournal = readLocalJournal(migrationsDir);
@@ -121,6 +152,7 @@ export function backportMigrations(params) {
         backendDir,
         ["generate", `--name=${source.slug}`],
         "drizzle-kit generate",
+        drizzleRunOpts,
       );
 
       let afterJournal = readLocalJournal(migrationsDir);
@@ -131,6 +163,7 @@ export function backportMigrations(params) {
           backendDir,
           ["generate", "--custom", `--name=${source.slug}`],
           "drizzle-kit generate --custom",
+          drizzleRunOpts,
         );
         afterJournal = readLocalJournal(migrationsDir);
       }
@@ -187,21 +220,62 @@ export function backportMigrations(params) {
       migrationsDir,
       finalTargetJournal,
     );
+    const contextLabel = `backport of ${resolvedFrom.slice(0, 12)} onto ${resolvedBase.slice(0, 12)}`;
     assertSnapshotDeltaMatchesSource({
       parentSourceSnapshot: sourceSnapshots.parentSnapshot,
       finalSourceSnapshot: sourceSnapshots.fromSnapshot,
       baseTargetSnapshot,
       finalTargetSnapshot,
-      contextLabel: `backport of ${resolvedFrom.slice(0, 12)} onto ${resolvedBase.slice(0, 12)}`,
+      contextLabel,
     });
 
+    if (sourceRepairsModified) {
+      const parentSourceEntries = readJournalEntriesWithHashesAtRef(
+        repoRoot,
+        sourceParent,
+        migrationsRelToRoot,
+      );
+      const finalSourceEntries = readJournalEntriesWithHashesAtRef(
+        repoRoot,
+        resolvedFrom,
+        migrationsRelToRoot,
+      );
+      const finalTargetEntries = readLocalEntriesWithHashes(
+        migrationsDir,
+        finalTargetJournal,
+      );
+      const projected = projectUpgradeRepairsDelta({
+        parentSourceRepairs: parentRepairsInfo.data,
+        finalSourceRepairs: fromRepairsInfo.data,
+        parentSourceEntries,
+        finalSourceEntries,
+        baseTargetRepairs: baseRepairsInfo.data,
+        finalTargetEntries,
+        contextLabel,
+      });
+      const localRepairsPath = path.join(migrationsDir, "upgrade-repairs.json");
+      if (
+        !baseRepairsInfo.exists &&
+        Object.keys(projected.repairs).length === 0
+      ) {
+        rmSync(localRepairsPath, { force: true });
+      } else {
+        writeFileSync(
+          localRepairsPath,
+          `${JSON.stringify(projected.repairs, null, 2)}\n`,
+        );
+      }
+      repairsUpdated = projected.changed;
+    }
+
     // Verify snapshot parent chain and confirm zero remaining schema drift.
-    runDrizzleKit(backendDir, ["check"], "drizzle-kit check");
+    runDrizzleKit(backendDir, ["check"], "drizzle-kit check", drizzleRunOpts);
     const countBeforeVerify = readLocalJournal(migrationsDir).entries.length;
     const verifyOutput = runDrizzleKit(
       backendDir,
       ["generate"],
       "drizzle-kit generate (drift check)",
+      drizzleRunOpts,
     );
     const countAfterVerify = readLocalJournal(migrationsDir).entries.length;
     if (countAfterVerify !== countBeforeVerify) {
@@ -231,6 +305,179 @@ export function backportMigrations(params) {
     fromCommit: resolvedFrom,
     baseRef: resolvedBase,
     created,
+    repairsUpdated,
+  };
+}
+
+/**
+ * Project any `upgrade-repairs.json` manifest changes from a source commit
+ * (`parentSourceRepairs -> finalSourceRepairs`) onto a target release branch's
+ * `baseTargetRepairs`, remapping both repair migration tags and covered
+ * migration tags to their branch-local tags via SHA-256 SQL hash.
+ *
+ * Throws if an added or modified repair entry references a repair migration or
+ * covered migration whose SQL SHA-256 hash does not exist on the target branch
+ * (or whose target repair timestamp is not newer than the covered migration).
+ */
+export function projectUpgradeRepairsDelta({
+  parentSourceRepairs = {},
+  finalSourceRepairs = {},
+  parentSourceEntries = [],
+  finalSourceEntries = [],
+  baseTargetRepairs = {},
+  finalTargetEntries = [],
+  contextLabel = "backport",
+}) {
+  validateRepairsManifestObject(
+    parentSourceRepairs,
+    `parent upgrade-repairs.json (${contextLabel})`,
+  );
+  validateRepairsManifestObject(
+    finalSourceRepairs,
+    `source upgrade-repairs.json (${contextLabel})`,
+  );
+  validateRepairsManifestObject(
+    baseTargetRepairs,
+    `target upgrade-repairs.json (${contextLabel})`,
+  );
+
+  const nextRepairs = cloneRepairsManifest(baseTargetRepairs);
+  if (
+    stableStringify(parentSourceRepairs) === stableStringify(finalSourceRepairs)
+  ) {
+    return {
+      sourceChanged: false,
+      changed: false,
+      repairs: nextRepairs,
+    };
+  }
+
+  const parentHashByTag = new Map(
+    parentSourceEntries.map((entry) => [entry.tag, entry.hash]),
+  );
+  const finalSourceEntryByTag = new Map(
+    finalSourceEntries.map((entry) => [entry.tag, entry]),
+  );
+  const targetEntryByHash = new Map(
+    finalTargetEntries.map((entry) => [entry.hash, entry]),
+  );
+
+  // 1. Apply removals from parentSourceRepairs -> finalSourceRepairs.
+  for (const [srcRepairTag, prevCoveredMap] of Object.entries(
+    parentSourceRepairs,
+  )) {
+    const srcRepairHash =
+      parentHashByTag.get(srcRepairTag) ??
+      finalSourceEntryByTag.get(srcRepairTag)?.hash ??
+      null;
+    const dstRepairTag =
+      (srcRepairHash && targetEntryByHash.get(srcRepairHash)?.tag) ||
+      (srcRepairTag in nextRepairs ? srcRepairTag : null);
+    if (!dstRepairTag || !(dstRepairTag in nextRepairs)) continue;
+
+    if (!(srcRepairTag in finalSourceRepairs)) {
+      delete nextRepairs[dstRepairTag];
+      continue;
+    }
+
+    const finalCoveredMap = finalSourceRepairs[srcRepairTag];
+    const remainingHashes = new Set(Object.values(finalCoveredMap));
+    for (const [prevCoveredTag, prevCoveredHash] of Object.entries(
+      prevCoveredMap,
+    )) {
+      if (
+        !remainingHashes.has(prevCoveredHash) ||
+        finalCoveredMap[prevCoveredTag] !== prevCoveredHash
+      ) {
+        for (const [dstCoveredKey, dstCoveredVal] of Object.entries(
+          nextRepairs[dstRepairTag],
+        )) {
+          if (
+            (!remainingHashes.has(prevCoveredHash) &&
+              dstCoveredVal === prevCoveredHash) ||
+            (!(prevCoveredTag in finalCoveredMap) &&
+              dstCoveredKey === prevCoveredTag &&
+              dstCoveredVal === prevCoveredHash)
+          ) {
+            delete nextRepairs[dstRepairTag][dstCoveredKey];
+          }
+        }
+      }
+    }
+    if (Object.keys(nextRepairs[dstRepairTag]).length === 0) {
+      delete nextRepairs[dstRepairTag];
+    }
+  }
+
+  // 2. Apply additions and modifications from parentSourceRepairs -> finalSourceRepairs.
+  for (const [srcRepairTag, finalCoveredMap] of Object.entries(
+    finalSourceRepairs,
+  )) {
+    const prevCoveredMap = parentSourceRepairs[srcRepairTag] ?? null;
+    if (
+      prevCoveredMap !== null &&
+      stableStringify(prevCoveredMap) === stableStringify(finalCoveredMap)
+    ) {
+      continue;
+    }
+
+    const srcRepairEntry = finalSourceEntryByTag.get(srcRepairTag);
+    if (!srcRepairEntry) {
+      throw new Error(
+        `Invalid upgrade-repairs.json in source commit (${contextLabel}): unknown repair migration '${srcRepairTag}'.`,
+      );
+    }
+    const dstRepairEntry = targetEntryByHash.get(srcRepairEntry.hash);
+    if (!dstRepairEntry) {
+      throw new Error(
+        `Cannot backport upgrade-repairs.json entry '${srcRepairTag}' (${contextLabel}): ` +
+          `repair migration SQL hash ${srcRepairEntry.hash.slice(0, 12)} is not present on the target branch.`,
+      );
+    }
+
+    for (const [srcCoveredTag, coveredHash] of Object.entries(
+      finalCoveredMap,
+    )) {
+      if (prevCoveredMap && prevCoveredMap[srcCoveredTag] === coveredHash) {
+        continue;
+      }
+      const srcCoveredEntry = finalSourceEntryByTag.get(srcCoveredTag);
+      if (!srcCoveredEntry || srcCoveredEntry.hash !== coveredHash) {
+        throw new Error(
+          `Invalid upgrade-repairs.json in source commit (${contextLabel}): ` +
+            `'${srcRepairTag}' coverage for '${srcCoveredTag}' does not match its SQL SHA-256 hash.`,
+        );
+      }
+      const dstCoveredEntry = targetEntryByHash.get(coveredHash);
+      if (!dstCoveredEntry) {
+        throw new Error(
+          `Cannot backport upgrade-repairs.json entry '${srcRepairTag} -> ${srcCoveredTag}' (${contextLabel}): ` +
+            `covered migration SQL hash ${coveredHash.slice(0, 12)} is not present on the target branch.`,
+        );
+      }
+      if (dstRepairEntry.when <= dstCoveredEntry.when) {
+        throw new Error(
+          `Cannot backport upgrade-repairs.json entry '${dstRepairEntry.tag} -> ${dstCoveredEntry.tag}' (${contextLabel}): ` +
+            `repair timestamp (${dstRepairEntry.when}) must be newer than covered migration timestamp (${dstCoveredEntry.when}).`,
+        );
+      }
+
+      nextRepairs[dstRepairEntry.tag] ??= {};
+      for (const [existingKey, existingHash] of Object.entries(
+        nextRepairs[dstRepairEntry.tag],
+      )) {
+        if (existingHash === coveredHash && existingKey !== dstCoveredEntry.tag) {
+          delete nextRepairs[dstRepairEntry.tag][existingKey];
+        }
+      }
+      nextRepairs[dstRepairEntry.tag][dstCoveredEntry.tag] = coveredHash;
+    }
+  }
+
+  return {
+    sourceChanged: true,
+    changed: stableStringify(nextRepairs) !== stableStringify(baseTargetRepairs),
+    repairs: nextRepairs,
   };
 }
 
@@ -301,6 +548,8 @@ export function assertSnapshotDeltaMatchesSource({
 const ALLOW_BREAKING_MARKER =
   /--[ \t]*drizzle-migration-linter:[ \t]*allow-breaking\b/i;
 
+const DEFAULT_DRIZZLE_KIT_TIMEOUT_MS = 60_000;
+
 const defaultBackendDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -311,6 +560,7 @@ function parseCliArgs(argv) {
   let baseRef = null;
   let stageGit = true;
   let hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN;
+  let drizzleKitTimeoutMs = DEFAULT_DRIZZLE_KIT_TIMEOUT_MS;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -330,6 +580,10 @@ function parseCliArgs(argv) {
       hashTrackedAfterWhen = Number(
         arg.slice("--hash-tracked-after-when=".length),
       );
+    } else if (arg === "--drizzle-timeout-ms" && argv[i + 1]) {
+      drizzleKitTimeoutMs = Number(argv[++i]);
+    } else if (arg.startsWith("--drizzle-timeout-ms=")) {
+      drizzleKitTimeoutMs = Number(arg.slice("--drizzle-timeout-ms=".length));
     } else if (arg === "--help" || arg === "-h") {
       printUsage();
       process.exit(0);
@@ -338,7 +592,13 @@ function parseCliArgs(argv) {
     }
   }
 
-  return { fromCommit, baseRef, stageGit, hashTrackedAfterWhen };
+  return {
+    fromCommit,
+    baseRef,
+    stageGit,
+    hashTrackedAfterWhen,
+    drizzleKitTimeoutMs,
+  };
 }
 
 function printUsage() {
@@ -492,13 +752,21 @@ function resetMigrationsDirectoryToRef({
   git(["checkout", baseRef, "--", migrationsRelToRoot], repoRoot);
 }
 
-function runDrizzleKit(backendDir, args, label) {
-  const drizzleKitBin = path.join(
-    backendDir,
-    "node_modules",
-    "drizzle-kit",
-    "bin.cjs",
-  );
+function runDrizzleKit(
+  backendDir,
+  args,
+  label,
+  {
+    drizzleKitBin: drizzleKitBinOverride = null,
+    timeoutMs = DEFAULT_DRIZZLE_KIT_TIMEOUT_MS,
+  } = {},
+) {
+  const drizzleKitBin =
+    drizzleKitBinOverride ??
+    path.join(backendDir, "node_modules", "drizzle-kit", "bin.cjs");
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(`Invalid drizzle-kit timeout (${timeoutMs}).`);
+  }
   const result = spawnSync(process.execPath, [drizzleKitBin, ...args], {
     cwd: backendDir,
     env: {
@@ -511,14 +779,33 @@ function runDrizzleKit(backendDir, args, label) {
         "postgresql://placeholder:placeholder@127.0.0.1:5432/placeholder",
     },
     encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: timeoutMs,
   });
   const combined = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-  if (result.status !== 0) {
-    throw new Error(`${label} failed (exit ${result.status}):\n${combined}`);
+  const hasInteractivePrompt = /❯|Is .* created or renamed/i.test(combined);
+  if (result.error?.code === "ETIMEDOUT") {
+    if (hasInteractivePrompt) {
+      throw new Error(
+        `${label} timed out after ${timeoutMs}ms waiting for interactive disambiguation ` +
+          `(ambiguous rename vs create — resolve src/database/schemas/*.ts so Drizzle does not prompt interactively):\n${combined}`,
+      );
+    }
+    throw new Error(`${label} timed out after ${timeoutMs}ms:\n${combined}`);
   }
-  if (/❯|Is .* created or renamed/i.test(combined)) {
+  if (result.error) {
+    throw new Error(
+      `${label} failed to spawn (${result.error.message}):\n${combined}`,
+    );
+  }
+  if (hasInteractivePrompt) {
     throw new Error(
       `${label} requested interactive disambiguation (ambiguous rename vs create):\n${combined}`,
+    );
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `${label} failed (exit ${result.status ?? result.signal ?? "unknown"}):\n${combined}`,
     );
   }
   return combined;
@@ -577,16 +864,102 @@ function readLatestLocalSnapshot(migrationsDir, journal) {
   );
 }
 
+function firstParentCommit(repoRoot, commitSha) {
+  const parents = git(["show", "-s", "--format=%P", commitSha], repoRoot)
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parents.length === 0) {
+    throw new Error(`Cannot inspect parent of root commit ${commitSha}.`);
+  }
+  return parents[0];
+}
+
+function gitRefHasFile(repoRoot, ref, repoRelativePath) {
+  const probe = spawnSync(
+    "git",
+    ["cat-file", "-e", `${ref}:${repoRelativePath}`],
+    {
+      cwd: repoRoot,
+      stdio: ["ignore", "ignore", "ignore"],
+    },
+  );
+  return probe.status === 0;
+}
+
+function readOptionalJsonAtRef(repoRoot, ref, repoRelativePath) {
+  if (!gitRefHasFile(repoRoot, ref, repoRelativePath)) {
+    return { exists: false, data: {} };
+  }
+  return {
+    exists: true,
+    data: readJsonAtRef(repoRoot, ref, repoRelativePath),
+  };
+}
+
+function readJournalEntriesWithHashesAtRef(repoRoot, ref, migrationsRelToRoot) {
+  const journal = readJsonAtRef(
+    repoRoot,
+    ref,
+    `${migrationsRelToRoot}/meta/_journal.json`,
+  );
+  return (journal.entries ?? []).map((entry) => {
+    const sqlBytes = execFileSync(
+      "git",
+      ["show", `${ref}:${migrationsRelToRoot}/${entry.tag}.sql`],
+      { cwd: repoRoot },
+    );
+    return {
+      ...entry,
+      hash: sha256Hex(sqlBytes.toString("utf8")),
+    };
+  });
+}
+
+function readLocalEntriesWithHashes(migrationsDir, journal) {
+  return (journal.entries ?? []).map((entry) => {
+    const sqlText = readFileSync(
+      path.join(migrationsDir, `${entry.tag}.sql`),
+      "utf8",
+    );
+    return {
+      ...entry,
+      hash: sha256Hex(sqlText),
+    };
+  });
+}
+
+function validateRepairsManifestObject(repairs, label) {
+  if (!repairs || typeof repairs !== "object" || Array.isArray(repairs)) {
+    throw new Error(`${label} must be a JSON object mapping repair tags to covered migration hashes.`);
+  }
+  for (const [repairTag, covered] of Object.entries(repairs)) {
+    if (!covered || typeof covered !== "object" || Array.isArray(covered)) {
+      throw new Error(`${label} entry '${repairTag}' must map covered tags to SHA-256 hashes.`);
+    }
+    for (const [coveredTag, hash] of Object.entries(covered)) {
+      if (typeof hash !== "string" || hash.length === 0) {
+        throw new Error(`${label} entry '${repairTag} -> ${coveredTag}' must have a non-empty SHA-256 string.`);
+      }
+    }
+  }
+}
+
+function cloneRepairsManifest(repairs) {
+  const out = {};
+  for (const [repairTag, covered] of Object.entries(repairs ?? {})) {
+    out[repairTag] = { ...covered };
+  }
+  return out;
+}
+
 function extractSourceCommitSnapshots({
   repoRoot,
   migrationsRelToRoot,
   fromCommit,
+  parentCommit,
 }) {
-  const parents = git(["show", "-s", "--format=%P", fromCommit], repoRoot)
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const parent = parents[0];
+  const parent = parentCommit ?? firstParentCommit(repoRoot, fromCommit);
   return {
     parentSnapshot: readLatestSnapshotAtRef({
       repoRoot,

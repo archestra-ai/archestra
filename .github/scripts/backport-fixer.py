@@ -129,6 +129,38 @@ def message(number, target, sha, is_merge, comment_id, *, has_migrations=False):
         if has_migrations
         else f"Backport conflict: #{number} onto `{target}`"
     )
+    procedure = (
+        [
+            "Database schema / Drizzle migration procedure (REQUIRED because this commit changes "
+            "`platform/backend/src/database/migrations/`):",
+            f"1. Run `git cherry-pick -x{' -m 1' if is_merge else ''} {sha}` onto `backport/{target.replace('/', '-')}/pr-{number}` "
+            f"(branched from `origin/{target}`). Resolve any non-migration code or TypeScript schema "
+            "(`platform/backend/src/database/schemas/*.ts`) merge conflicts first. Never keep `main`'s "
+            "`meta/*_snapshot.json` or `meta/_journal.json` entry, and do not run raw `drizzle-kit generate` by hand.",
+            "2. Ensure workspace dependencies are installed (`pnpm --dir platform install --frozen-lockfile`), then run:",
+            f"   `pnpm --dir platform/backend db:backport-migration --from {sha} --base origin/{target}`",
+            f"   This resets `migrations/` to `origin/{target}`, runs `drizzle-kit generate` to create a valid branch-local "
+            "snapshot chain and compact fork-gap `_journal.json` timestamp (`maxPriorWhen + 1`), copies `main`'s exact `.sql` "
+            "bytes so the SHA-256 SQL hash matches `main`, verifies `drizzle-kit check` + zero schema drift, and stages "
+            "`platform/backend/src/database/migrations`.",
+            "3. Complete the cherry-pick commit (if `git cherry-pick` paused on conflicts, finish with `git cherry-pick --continue` "
+            "or `git commit --no-edit`; if `git cherry-pick` already auto-committed locally without pausing, fold the staged "
+            "`migrations/` metadata into that unpushed commit via `git commit --amend --no-edit` so the backport branch stays a "
+            "single commit preserving `(cherry picked from commit ...)`).",
+            "4. Verify from `platform/` before pushing:",
+            f"   - `python3 ../.github/scripts/check-migration-upgrades.py --base-branch {target}`",
+            f"   - `ARCHESTRA_MIGRATION_BASE_REF={target} pnpm --dir backend check:migrations`",
+            "   - `pnpm --dir backend test:migration-upgrades`",
+        ]
+        if has_migrations
+        else [
+            "Conflict resolution procedure (this commit does not change Drizzle SQL or `meta/` files under "
+            "`platform/backend/src/database/migrations/`, so do not run `db:backport-migration` and do not add or edit "
+            "files under `platform/backend/src/database/migrations/`):",
+            f"1. Run `git cherry-pick -x{' -m 1' if is_merge else ''} {sha}` onto `backport/{target.replace('/', '-')}/pr-{number}` "
+            f"(branched from `origin/{target}`) and resolve the cherry-pick conflicts.",
+        ]
+    )
     return "\n".join([
         heading,
         f"Repository: {REPOSITORY}",
@@ -138,26 +170,7 @@ def message(number, target, sha, is_merge, comment_id, *, has_migrations=False):
         f"Backport branch: `backport/{target.replace('/', '-')}/pr-{number}`",
         f"Status comment ID: `{comment_id}` (https://github.com/{REPOSITORY}/pull/{number}#issuecomment-{comment_id})",
         "",
-        "Database schema / Drizzle migration procedure (REQUIRED whenever the commit changes "
-        "`platform/backend/src/database/schemas/` or `platform/backend/src/database/migrations/`):",
-        f"1. Run `git cherry-pick -x{' -m 1' if is_merge else ''} {sha}` onto `backport/{target.replace('/', '-')}/pr-{number}` "
-        f"(branched from `origin/{target}`). Resolve any non-migration code or TypeScript schema "
-        "(`platform/backend/src/database/schemas/*.ts`) merge conflicts first. Never keep `main`'s "
-        "`meta/*_snapshot.json` or `meta/_journal.json` entry, and do not run raw `drizzle-kit generate` by hand.",
-        "2. Ensure workspace dependencies are installed (`pnpm --dir platform install --frozen-lockfile`), then run:",
-        f"   `pnpm --dir platform/backend db:backport-migration --from {sha} --base origin/{target}`",
-        f"   This resets `migrations/` to `origin/{target}`, runs `drizzle-kit generate` to create a valid branch-local "
-        "snapshot chain and compact fork-gap `_journal.json` timestamp (`maxPriorWhen + 1`), copies `main`'s exact `.sql` "
-        "bytes so the SHA-256 SQL hash matches `main`, verifies `drizzle-kit check` + zero schema drift, and stages "
-        "`platform/backend/src/database/migrations`.",
-        "3. Complete the cherry-pick commit (if `git cherry-pick` paused on conflicts, finish with `git cherry-pick --continue` "
-        "or `git commit --no-edit`; if `git cherry-pick` already auto-committed locally without pausing, fold the staged "
-        "`migrations/` metadata into that unpushed commit via `git commit --amend --no-edit` so the backport branch stays a "
-        "single commit preserving `(cherry picked from commit ...)`).",
-        "4. Verify from `platform/` before pushing:",
-        f"   - `python3 ../.github/scripts/check-migration-upgrades.py --base-branch {target}`",
-        f"   - `ARCHESTRA_MIGRATION_BASE_REF={target} pnpm --dir backend check:migrations`",
-        "   - `pnpm --dir backend test:migration-upgrades`",
+        *procedure,
         "",
         "Resolve this backport.",
     ]) + "\n"

@@ -53,13 +53,24 @@ class BackportFixerTests(unittest.TestCase):
         message = self.messages[0]
         # A first line of `Repository:` would ask the Lobster bootstrap for a managed checkout.
         self.assertFalse(message.startswith("Repository:"))
+        self.assertTrue(message.startswith("Backport conflict: #42 onto `release/1.4`"))
         self.assertIn("Backport branch: `backport/release-1.4/pr-42`", message)
         self.assertIn("-m 1", message)
         self.assertIn("Status comment ID: `7`", message)
-        self.assertIn(f"db:backport-migration --from {SHA} --base origin/release/1.4", message)
+        self.assertNotIn("db:backport-migration --from", message)
+        self.assertIn("do not run `db:backport-migration`", message)
         self.assertEqual(len(github.edits), 1)
         self.assertTrue(github.edits[0].startswith(f"{MARKER}\n{fixer.AGENT_MARKER}\n"))
         self.assertIn(self.start_result, github.edits[0])
+
+    def test_non_migration_conflict_with_explicit_false_flag_omits_migration_helper(self):
+        github = FakeGitHub(f"{MARKER}\nBackport to `release/1.4`: The cherry-pick conflicts.")
+        fixer.main({**self.env, "HAS_MIGRATIONS": "false"}, github)
+        message = self.messages[0]
+        self.assertTrue(message.startswith("Backport conflict: #42 onto `release/1.4`"))
+        self.assertNotIn("db:backport-migration --from", message)
+        self.assertIn("do not run `db:backport-migration`", message)
+        self.assertIn("The cherry-pick conflicts with this release branch", github.edits[0])
 
     def test_migration_backport_request_instructs_agent_and_sets_migration_status_comment(self):
         github = FakeGitHub(f"{MARKER}\nBackport to `release/1.4`: This PR changes database schemas or migrations.")

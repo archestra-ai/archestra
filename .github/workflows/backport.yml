@@ -143,6 +143,7 @@ jobs:
           TARGET: ${{ matrix.request.target }}
           COMMIT: ${{ matrix.request.commit }}
           MERGE_COMMIT: ${{ matrix.request.merge_commit }}
+          HAS_MIGRATIONS: ${{ matrix.request.has_migrations }}
           COMMENT_ID: ${{ matrix.request.comment_id }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           GH_REPO: ${{ github.repository }}

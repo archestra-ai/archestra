@@ -43,6 +43,6 @@ COPY ai-labs/scripts /bench/scripts
 COPY .github/bench/runner-entrypoint.sh /usr/local/bin/run-benchmark
 RUN chmod +x /usr/local/bin/run-benchmark
 
-# Image-layout facts the bench needs to drive the prod image: drizzle-kit replaces the dev pnpm
-# migrate. Sandbox settings and feature flags are run-specific and arrive as Job container env vars.
-ENV ARCHESTRA_BENCH_MIGRATE_CMD="cd backend && ./node_modules/.bin/drizzle-kit migrate"
+# Image-layout facts the bench needs to drive the prod image: migrate-with-lock.mjs replaces the
+# dev pnpm migrate. Sandbox settings and feature flags are run-specific and arrive as Job container env vars.
+ENV ARCHESTRA_BENCH_MIGRATE_CMD="cd backend && node ./scripts/migrate-with-lock.mjs"

@@ -42,6 +42,7 @@ import {
 } from "./battery-target";
 import {
   withHostClientCodingAliases,
+  withHostClientToolRules,
   withHostToolRules,
 } from "./host-tool-rules";
 import { parsePolicyToml } from "./policy-text";
@@ -521,8 +522,11 @@ class OpenAppaDeclarations {
         return { urlBase: helperUrlBase(owner), tokenEnv };
       },
     });
-    const augmentedRoot = withHostClientCodingAliases({
-      root: params.root,
+    const augmentedRoot = withHostClientToolRules({
+      root: withHostClientCodingAliases({
+        root: params.root,
+        batteries,
+      }),
       batteries,
     });
     let input: ComposePolicyInput = {

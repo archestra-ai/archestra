@@ -131,9 +131,10 @@ export function withHostClientCodingAliases(params: {
  * - `read_mcp_resource`: `delta = { trust = "suspicious" }`, matching
  *   `claude-code`'s `ReadMcpResourceTool`.
  * - `background_process` non-executing management actions (`list`, `status`,
- *   `logs`, `stop`, `restart`): selector-scoped empty-delta rules ahead of the
- *   aliased `tool/coding/shell` rule (while `start` and `monitor` continue
- *   through `tool/coding/shell` so arbitrary shell commands remain governed).
+ *   `logs`, `stop`): selector-scoped empty-delta rules ahead of the aliased
+ *   `tool/coding/shell` rule (while `start`, `monitor`, and `restart` continue
+ *   through `tool/coding/shell` so executing or re-executing commands remains
+ *   governed against the trajectory's current label).
  * - Subagent launch and lifecycle tools (`Agent`, `Task`, `Workflow`,
  *   `AgentSwarm`, `spawn_agent`, `task`, `spawn_subagent`, `wait_agent`,
  *   `list_agents`, `close_agent`, `interrupt_agent`, `read_agent`): backfilled
@@ -419,15 +420,14 @@ const BACKGROUND_PROCESS_TOOL_NAME = "background_process";
 /**
  * Non-executing management actions of Kilo Code's `background_process` tool
  * (the counterparts to `claude-code`'s `BashOutput` and `KillShell`). Actions
- * that execute commands (`start`, `monitor`) fall through to the aliased
- * `tool/coding/shell` rule.
+ * that execute or re-execute commands (`start`, `monitor`, `restart`) fall
+ * through to the aliased `tool/coding/shell` rule.
  */
 const HOST_CLIENT_BACKGROUND_PROCESS_SAFE_ACTIONS = [
   "list",
   "status",
   "logs",
   "stop",
-  "restart",
 ] as const;
 
 /**

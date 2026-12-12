@@ -476,13 +476,15 @@ annotator = "archestra.llm-annotator"
       "host/archestra/background_process(action:status)",
       "host/archestra/background_process(action:logs)",
       "host/archestra/background_process(action:stop)",
-      "host/archestra/background_process(action:restart)",
     ]) {
       const idx = names.indexOf(expected);
       expect(idx, expected).toBeGreaterThan(0);
       expect(idx, expected).toBeLessThan(catchAllIndex);
       expect(entries[idx]).toMatchObject({ name: expected, delta: {} });
     }
+    expect(names).not.toContain(
+      "host/archestra/background_process(action:restart)",
+    );
     expect(
       entries.find(
         (entry) => entry.name === "host/archestra/read_mcp_resource",

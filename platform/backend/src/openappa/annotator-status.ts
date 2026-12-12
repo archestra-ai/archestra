@@ -91,7 +91,7 @@ export function archestraAnnotatorFailureNotice(params: {
       };
     case ANNOTATOR_HTTP_STATUS.upstream_input_rejected:
       return {
-        notice: `[appa] Not checked: the Guardrails annotator model rejected this call's input (for example, the tool arguments exceeded the annotator's input limit). ${ran} ${stage === "proposed" ? "Retrying the same call will not help; try a smaller input or tell the user." : `${noRerun} Tell the user that Guardrails could not check this result.`}`,
+        notice: `[appa] Not checked: the Guardrails annotator model rejected this call's input (for example, the prompt or tool arguments exceeded the model's input limit). ${ran} ${stage === "proposed" ? "Retrying the exact same call will not help; stop and tell the user." : `${noRerun} Tell the user that Guardrails could not check this result.`}`,
         retry: "after_repair",
       };
     default:

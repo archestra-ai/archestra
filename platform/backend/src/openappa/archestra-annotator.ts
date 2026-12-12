@@ -321,9 +321,12 @@ class OpenAppaArchestraAnnotator {
       const call = `${selection.provider}/${selection.modelName}${
         key ? ` with key "${key.name}" (${key.id})` : ""
       }`;
+      const upstreamErrorText = apiError
+        ? upstreamMessage(apiError)
+        : undefined;
       const reason =
         !encryptedChat && apiError && status !== undefined
-          ? `The model call failed: ${call} was rejected upstream with ${status}: ${upstreamMessage(apiError)}`
+          ? `The model call failed: ${call} was rejected upstream with ${status}: ${upstreamErrorText}`
           : `The model call failed: ${call}.`;
       logger.warn(
         {
@@ -336,7 +339,11 @@ class OpenAppaArchestraAnnotator {
         },
         "OpenAPPA archestra annotator call failed",
       );
-      return { kind: "failed", cause: upstreamCause(status), reason };
+      return {
+        kind: "failed",
+        cause: upstreamCause(status, upstreamErrorText),
+        reason,
+      };
     }
   }
 }
@@ -616,7 +623,10 @@ function upstreamMessage(error: APICallError): string {
   return error.message;
 }
 
-function upstreamCause(status: number | undefined): AnnotationFailureCause {
+function upstreamCause(
+  status: number | undefined,
+  message?: string,
+): AnnotationFailureCause {
   // No status means the upstream was never reached.
   if (status === undefined) return "upstream_failed";
   switch (status) {
@@ -625,17 +635,26 @@ function upstreamCause(status: number | undefined): AnnotationFailureCause {
     // Too Early: the upstream asks for the same request again later.
     case 425:
       return "upstream_failed";
-    case 400:
     case 413:
     case 414:
     case 422:
       return "upstream_input_rejected";
+    case 400:
+      // Many providers (e.g. Gemini invalid API keys, unsupported params/models)
+      // answer configuration errors with HTTP 400. Classify 400 as an input-size
+      // rejection only when the provider message explicitly indicates one.
+      return message && INPUT_SIZE_REJECTION.test(message)
+        ? "upstream_input_rejected"
+        : "upstream_auth_or_model_rejected";
     default:
       return status >= 500
         ? "upstream_failed"
         : "upstream_auth_or_model_rejected";
   }
 }
+
+const INPUT_SIZE_REJECTION =
+  /context.{0,24}(?:length|window|limit)|(?:input|prompt|message|request|payload).{0,24}(?:too long|too large|limit|exceed)|too many tokens|maximum context|max(?:imum)?\s+(?:input\s+)?tokens|token limit/i;
 
 const KNOWN_ANNOTATED_HOST_TOOLS = new Set([
   "host/archestra/Bash",

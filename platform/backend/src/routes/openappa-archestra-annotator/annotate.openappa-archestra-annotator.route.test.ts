@@ -691,16 +691,33 @@ describe("archestra annotator", () => {
   });
 
   test.each([
-    { upstream: 403, consult: 424 },
-    { upstream: 404, consult: 424 },
-    { upstream: 413, consult: 422 },
+    {
+      upstream: 403,
+      message: "Upstream rejected.",
+      consult: 424,
+    },
+    {
+      upstream: 404,
+      message: "Model not found.",
+      consult: 424,
+    },
+    {
+      upstream: 400,
+      message: "API key not valid. Please pass a valid API key.",
+      consult: 424,
+    },
+    {
+      upstream: 413,
+      message: "Request payload too large.",
+      consult: 422,
+    },
   ])(
-    "maps upstream HTTP $upstream to annotator HTTP $consult without retrying",
-    async ({ upstream, consult }) => {
+    "maps upstream HTTP $upstream ($message) to annotator HTTP $consult without retrying",
+    async ({ upstream, message, consult }) => {
       await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
       const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
         HttpResponse.json(
-          { error: { message: "Upstream rejected.", type: "api_error" } },
+          { error: { message, type: "api_error" } },
           { status: upstream },
         ),
       );
@@ -708,7 +725,8 @@ describe("archestra annotator", () => {
       const response = await annotate(bearer());
 
       expect(response.statusCode).toBe(consult);
-      expect(sent).toHaveLength(1);
+      // 400 falls back once from structured to tagged before failing; non-400 rejects on the first call.
+      expect(sent).toHaveLength(upstream === 400 ? 2 : 1);
     },
   );
 

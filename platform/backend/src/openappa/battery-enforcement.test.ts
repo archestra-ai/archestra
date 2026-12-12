@@ -792,6 +792,10 @@ requires = { attention = ["blocked"] }
         action: "stop",
         id: "bg-1",
       }),
+      "kilo-bg-restart": call("host/archestra/background_process", {
+        action: "restart",
+        id: "bg-1",
+      }),
       "kilo-bg-monitor-credentials": `${call("host/archestra/background_process", { action: "monitor", command: "cat ~/.aws/credentials" })}${probe}`,
       "kilo-bg-monitor-script": call("host/archestra/background_process", {
         action: "monitor",
@@ -855,6 +859,7 @@ requires = { attention = ["blocked"] }
       "kilo-bg-list": ["allow"],
       "kilo-bg-logs": ["allow"],
       "kilo-bg-stop": ["allow"],
+      "kilo-bg-restart": ["claude-code.bash-requirements"],
       "kilo-bg-monitor-credentials": ["allow", "authority human-approval"],
       "kilo-bg-monitor-script": ["claude-code.bash-requirements"],
       "kilo-read-mcp-resource": ["allow", "authority human-approval"],

@@ -217,7 +217,7 @@ function StatusCell({ view }: { view: ConsultView }) {
     consult.outcome === "non_success" &&
     consult.httpStatus !== null &&
     consult.httpStatus !== undefined
-      ? ARCHESTRA_NON_SUCCESS_LABEL[consult.httpStatus]
+      ? archestraNonSuccessLabel(consult.httpStatus, diagnostics)
       : undefined;
 
   const detail = score ? (
@@ -438,8 +438,31 @@ const BACKEND_LABEL: Record<string, string> = {
   stock: "Auto-approve",
 };
 
+function archestraNonSuccessLabel(
+  httpStatus: number,
+  diagnostics: ConsultView["diagnostics"],
+): string | undefined {
+  if (httpStatus === 409) {
+    // Prior to the status split, 409 also covered content refusals and upstream
+    // 4xx rejections. Inspect diagnostics so historic or redacted 409 rows are
+    // never mislabeled as missing model configuration.
+    if (diagnostics.kind !== "text") return undefined;
+    const text = diagnostics.text;
+    if (text.includes("refused the prompt")) {
+      return "Refused by model content filter";
+    }
+    if (text.includes("was rejected upstream")) {
+      return "Provider rejected annotator request";
+    }
+    if (text.startsWith("The model call failed:")) {
+      return undefined;
+    }
+    return "No annotator model configured";
+  }
+  return ARCHESTRA_NON_SUCCESS_LABEL[httpStatus];
+}
+
 const ARCHESTRA_NON_SUCCESS_LABEL: Record<number, string> = {
-  409: "No annotator model configured",
   422: "Input rejected by annotator model",
   424: "Provider rejected annotator request",
   429: "Rate limited",

@@ -438,6 +438,8 @@ export async function verifyPrMigrationBackports(params) {
         await withDb(dbUrlFor(upgDb), async (client) => {
           await assertHealthyLedgerAndIndexes(client, {
             label: `${label} -> WORKTREE`,
+            requiredTargetMeta: worktreeMeta,
+            hashTrackedAfterWhen,
           });
           const actual = await dumpCatalog(client);
           assertCatalogsEqual(actual, worktreeSnapshot, `${label} -> WORKTREE`);
@@ -465,6 +467,9 @@ export async function verifyPrMigrationBackports(params) {
         await withDb(dbUrlFor(upgDb), async (client) => {
           await assertHealthyLedgerAndIndexes(client, {
             label: `${label} -> WORKTREE -> ${mainRef}`,
+            requiredTargetMeta: mainInfo.meta,
+            hashTrackedAfterWhen,
+            minMaxWhen: mainInfo.meta.maxWhen,
           });
           const actual = await dumpCatalog(client);
           assertCatalogsEqual(
@@ -497,6 +502,8 @@ export async function verifyPrMigrationBackports(params) {
       await withDb(dbUrlFor(directToMainDb), async (client) => {
         await assertHealthyLedgerAndIndexes(client, {
           label: `WORKTREE -> ${mainRef}`,
+          requiredTargetMeta: mainInfo.meta,
+          hashTrackedAfterWhen,
           minMaxWhen: mainInfo.meta.maxWhen,
         });
         const actual = await dumpCatalog(client);
@@ -533,9 +540,20 @@ export async function verifyPrMigrationBackports(params) {
           await runMigrateFixture(hopFixture, dbUrlFor(multiHopDb));
         }
         await runMigrateFixture(mainFixture, dbUrlFor(multiHopDb));
+        const postMultiHopNoop = await runMigrateFixture(
+          mainFixture,
+          dbUrlFor(multiHopDb),
+        );
+        assert.doesNotMatch(
+          postMultiHopNoop,
+          /Staging \d+ out-of-order/,
+          `Post-upgrade startup after ${chainDesc} did not return to unstaged fast path`,
+        );
         await withDb(dbUrlFor(multiHopDb), async (client) => {
           await assertHealthyLedgerAndIndexes(client, {
             label: chainDesc,
+            requiredTargetMeta: mainInfo.meta,
+            hashTrackedAfterWhen,
             minMaxWhen: mainInfo.meta.maxWhen,
           });
           const actual = await dumpCatalog(client);
@@ -686,7 +704,8 @@ export async function verifyPrMigrationBackports(params) {
           await withDb(dbUrlFor(directMainDb), async (client) => {
             await assertHealthyLedgerAndIndexes(client, {
               label: `${targetBranch} (+backport) -> WORKTREE`,
-              expectedCount: worktreeMeta.entries.length,
+              requiredTargetMeta: worktreeMeta,
+              hashTrackedAfterWhen,
               minMaxWhen: worktreeMeta.maxWhen,
             });
             const actual = await dumpCatalog(client);
@@ -737,9 +756,20 @@ export async function verifyPrMigrationBackports(params) {
               }
             }
             await runMigrateFixture(worktreeFixture, dbUrlFor(hopDb));
+            const noopAfterHop = await runMigrateFixture(
+              worktreeFixture,
+              dbUrlFor(hopDb),
+            );
+            assert.doesNotMatch(
+              noopAfterHop,
+              /Staging \d+ out-of-order/,
+              `Post-upgrade startup after ${chainLabel} did not return to fast path`,
+            );
             await withDb(dbUrlFor(hopDb), async (client) => {
               await assertHealthyLedgerAndIndexes(client, {
                 label: chainLabel,
+                requiredTargetMeta: worktreeMeta,
+                hashTrackedAfterWhen,
                 minMaxWhen: worktreeMeta.maxWhen,
               });
               const actual = await dumpCatalog(client);
@@ -1393,7 +1423,13 @@ async function withDb(databaseUrl, fn) {
 
 async function assertHealthyLedgerAndIndexes(
   client,
-  { label, expectedCount = null, minMaxWhen = null },
+  {
+    label,
+    expectedCount = null,
+    minMaxWhen = null,
+    requiredTargetMeta = null,
+    hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
+  },
 ) {
   const dupRes = await client.query(
     `SELECT hash, count(*)::int AS cnt
@@ -1412,11 +1448,11 @@ async function assertHealthyLedgerAndIndexes(
      FROM pg_index i
      JOIN pg_class c ON c.oid = i.indexrelid
      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = 'public' AND NOT i.indisvalid`,
+     WHERE n.nspname = 'public' AND (NOT i.indisvalid OR NOT i.indisready)`,
   );
   if (invalidIdx.rowCount > 0) {
     throw new Error(
-      `${label}: invalid index(es) left behind in pg_index: ${invalidIdx.rows.map((r) => r.index_name).join(", ")}`,
+      `${label}: invalid/unready index(es) left behind in pg_index: ${invalidIdx.rows.map((r) => r.index_name).join(", ")}`,
     );
   }
 
@@ -1429,6 +1465,38 @@ async function assertHealthyLedgerAndIndexes(
       expectedCount,
       `${label}: expected ${expectedCount} rows in drizzle.__drizzle_migrations, got ${countRes.rows[0].cnt}`,
     );
+  }
+
+  if (requiredTargetMeta !== null) {
+    const ledgerRows = await client.query(
+      'SELECT hash FROM "drizzle"."__drizzle_migrations"',
+    );
+    const appliedHashes = new Set(ledgerRows.rows.map((r) => r.hash));
+    const targetByTag = new Map(
+      requiredTargetMeta.entries.map((entry) => [entry.tag, entry]),
+    );
+    for (const [repairTag, covered] of Object.entries(
+      requiredTargetMeta.repairs ?? {},
+    )) {
+      const repairEntry = targetByTag.get(repairTag);
+      if (!repairEntry || !appliedHashes.has(repairEntry.hash)) continue;
+      for (const [coveredTag, expectedHash] of Object.entries(covered)) {
+        const orig = targetByTag.get(coveredTag);
+        if (orig && orig.hash === expectedHash) {
+          appliedHashes.add(expectedHash);
+        }
+      }
+    }
+
+    const missingHashTracked = requiredTargetMeta.entries.filter(
+      (entry) =>
+        entry.when > hashTrackedAfterWhen && !appliedHashes.has(entry.hash),
+    );
+    if (missingHashTracked.length > 0) {
+      throw new Error(
+        `${label}: upgraded database is missing ${missingHashTracked.length} hash-tracked target migration(s) in drizzle.__drizzle_migrations: ${missingHashTracked.map((e) => e.tag).join(", ")}`,
+      );
+    }
   }
 
   if (minMaxWhen !== null) {
@@ -1446,20 +1514,48 @@ async function assertHealthyLedgerAndIndexes(
 async function dumpCatalog(client) {
   const q = (sql) => client.query(sql).then((r) => r.rows);
   return {
+    extensions: await q(
+      `SELECT extname
+       FROM pg_extension
+       WHERE extname <> 'plpgsql'
+       ORDER BY 1`,
+    ),
     tables: await q(
-      `SELECT table_name
-       FROM information_schema.tables
-       WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+      `SELECT c.relname AS table_name,
+              c.relpersistence AS persistence,
+              c.relrowsecurity AS rls_enabled,
+              c.relforcerowsecurity AS rls_forced
+       FROM pg_class c
+       JOIN pg_namespace nsp ON nsp.oid = c.relnamespace
+       WHERE nsp.nspname = 'public' AND c.relkind = 'r'
        ORDER BY 1`,
     ),
     columns: await q(
-      `SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default
+      `SELECT table_name,
+              column_name,
+              data_type,
+              udt_name,
+              character_maximum_length,
+              numeric_precision,
+              numeric_scale,
+              is_nullable,
+              column_default,
+              is_identity,
+              identity_generation,
+              is_generated,
+              generation_expression
        FROM information_schema.columns
        WHERE table_schema = 'public'
        ORDER BY 1, 2`,
     ),
     constraints: await q(
-      `SELECT rel.relname AS table_name, con.conname, con.contype, pg_get_constraintdef(con.oid, true) AS def
+      `SELECT rel.relname AS table_name,
+              con.conname,
+              con.contype,
+              con.convalidated,
+              con.condeferrable,
+              con.condeferred,
+              pg_get_constraintdef(con.oid, true) AS def
        FROM pg_constraint con
        JOIN pg_class rel ON rel.oid = con.conrelid
        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
@@ -1471,6 +1567,18 @@ async function dumpCatalog(client) {
        FROM pg_indexes
        WHERE schemaname = 'public'
        ORDER BY 1, 2`,
+    ),
+    sequences: await q(
+      `SELECT sequencename,
+              data_type::text AS data_type,
+              start_value::text AS start_value,
+              min_value::text AS min_value,
+              max_value::text AS max_value,
+              increment_by::text AS increment_by,
+              cycle
+       FROM pg_sequences
+       WHERE schemaname = 'public'
+       ORDER BY 1`,
     ),
     enums: await q(
       `SELECT t.typname, e.enumlabel
@@ -1486,8 +1594,17 @@ async function dumpCatalog(client) {
        WHERE table_schema = 'public'
        ORDER BY 1`,
     ),
+    materializedViews: await q(
+      `SELECT matviewname, definition, ispopulated
+       FROM pg_matviews
+       WHERE schemaname = 'public'
+       ORDER BY 1`,
+    ),
     triggers: await q(
-      `SELECT rel.relname AS table_name, tg.tgname AS trigger_name, pg_get_triggerdef(tg.oid, true) AS def
+      `SELECT rel.relname AS table_name,
+              tg.tgname AS trigger_name,
+              tg.tgenabled,
+              pg_get_triggerdef(tg.oid, true) AS def
        FROM pg_trigger tg
        JOIN pg_class rel ON rel.oid = tg.tgrelid
        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
@@ -1495,7 +1612,9 @@ async function dumpCatalog(client) {
        ORDER BY 1, 2`,
     ),
     functions: await q(
-      `SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args, pg_get_functiondef(p.oid) AS def
+      `SELECT p.proname,
+              pg_get_function_identity_arguments(p.oid) AS args,
+              pg_get_functiondef(p.oid) AS def
        FROM pg_proc p
        JOIN pg_namespace nsp ON nsp.oid = p.pronamespace
        WHERE nsp.nspname = 'public'
@@ -1505,6 +1624,21 @@ async function dumpCatalog(client) {
            WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
          )
        ORDER BY 1, 2`,
+    ),
+    policies: await q(
+      `SELECT tablename, policyname, permissive, roles, cmd, qual, with_check
+       FROM pg_policies
+       WHERE schemaname = 'public'
+       ORDER BY 1, 2`,
+    ),
+    seedRowCounts: await q(
+      `SELECT table_name,
+              (xpath('/row/cnt/text()',
+                     query_to_xml(format('SELECT count(*)::bigint AS cnt FROM public.%I', table_name),
+                                  false, true, '')))[1]::text AS row_count
+       FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+       ORDER BY 1`,
     ),
   };
 }

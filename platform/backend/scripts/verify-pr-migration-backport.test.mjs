@@ -614,3 +614,63 @@ export const hotfix14Table = pgTable("hotfix_14", {
   },
 );
 
+test(
+  "rejects a backport when it applies cleanly to release/1.5 and upgrades without SQL error to main, yet leaves the upgraded main DB diverged from fresh main",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // Land an un-backported main-only custom migration (`0004`) that creates/updates
+    // a PL/pgSQL function `widget_scoring_version()` returning 2 (and seeds 1 row).
+    fx.drizzleKit("generate", "--custom", "--name=main_only_scoring_v2");
+    const mainOnlyEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 350_000,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, `${mainOnlyEntry.tag}.sql`),
+      `CREATE OR REPLACE FUNCTION public.widget_scoring_version() RETURNS integer
+LANGUAGE sql IMMUTABLE AS $$ SELECT 2; $$;
+--> statement-breakpoint
+INSERT INTO "widgets" ("id", "org_id") VALUES ('seed-v2', 'org-main') ON CONFLICT ("id") DO NOTHING;\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): main-only scoring function v2");
+    fx.git("push", "-q", "origin", "HEAD:refs/heads/main");
+    fx.git("fetch", "-q", "origin");
+
+    // Now open a PR on main (`0005`) labeled `backport release/1.5` that updates the SAME
+    // function to return 3!
+    // - Applying `0005` onto `release/1.5` succeeds cleanly (returns 3 on 1.5).
+    // - Upgrading `release/1.5 (+0005)` -> `main` ALSO exits 0 without any SQL error,
+    //   BECAUSE `0004` (pending on 1.5!) runs AFTER `0005` and silently overwrites
+    //   `widget_scoring_version()` back to `SELECT 2` instead of fresh main's `SELECT 3`!
+    fx.drizzleKit("generate", "--custom", "--name=non_commuting_scoring_v3");
+    const prEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 450_000,
+    );
+    writeFileSync(
+      path.join(fx.migrationsDir, `${prEntry.tag}.sql`),
+      `CREATE OR REPLACE FUNCTION public.widget_scoring_version() RETURNS integer
+LANGUAGE sql IMMUTABLE AS $$ SELECT 3; $$;
+--> statement-breakpoint
+INSERT INTO "widgets" ("id", "org_id") VALUES ('seed-v3', 'org-shared') ON CONFLICT ("id") DO NOTHING;\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): bump widget_scoring_version to v3");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        log: () => {},
+      }),
+      /PostgreSQL pg_catalog 'functions' diverged from fresh install after release\/1\.5 \(\+backport\) -> WORKTREE/,
+    );
+  },
+);
+

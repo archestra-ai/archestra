@@ -728,6 +728,46 @@ delta = { audience = ["self"] }
     expect(batteryRuledNames).not.toContain(
       "host/archestra/background_process(action:list)",
     );
+
+    // Non-exact selector rules (wildcards or custom argument selectors) also
+    // constitute an existing contract and must not be shadowed by empty-delta
+    // management selectors.
+    for (const selector of [
+      "host/archestra/background_process(action:*)",
+      "host/archestra/background_process(action:log*)",
+      "host/archestra/background_process(workdir:/prod/*)",
+    ]) {
+      const selectorOnlyRoot = `include = ["batteries/claude-code/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = ${JSON.stringify(selector)}
+requires = { trust = "trusted" }
+delta = { audience = ["self"] }
+
+[[policy.tool]]
+name = "*"
+annotator = "archestra.llm-annotator"
+`;
+      const selectorNames = toolEntries(
+        withHostClientToolRules({
+          root: selectorOnlyRoot,
+          batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+          originalRoot: selectorOnlyRoot,
+        }),
+      ).map((entry) => entry.name);
+      expect(selectorNames, selector).toContain(selector);
+      for (const action of ["list", "status", "logs", "stop"]) {
+        expect(selectorNames, `${selector} -> ${action}`).not.toContain(
+          `host/archestra/background_process(action:${action})`,
+        );
+      }
+    }
   });
 
   test("covers every supported client spawn, question, and safe Kilo Code built-in in formatted initial rules", () => {

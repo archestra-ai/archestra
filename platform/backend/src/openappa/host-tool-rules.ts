@@ -224,10 +224,18 @@ export function withHostClientToolRules(params: {
 
   // Selector-scoped safe management actions for background_process. Skip if
   // the original root or any active battery already governs background_process
-  // via a bare rule, a battery rule, or an explicit `[aliases.tool.*]` mapping
-  // (ignoring only the `coding.shell` alias that `withHostClientCodingAliases`
-  // just auto-injected). Skip any action selector the root already declares.
+  // via a bare rule, a non-exact selector rule (e.g. `action:*`, `action:log*`,
+  // or a custom argument selector), a battery rule, or an explicit
+  // `[aliases.tool.*]` mapping (ignoring only the `coding.shell` alias that
+  // `withHostClientCodingAliases` just auto-injected). Keep exact-selector
+  // deduplication when the root only overrides one or more of the four safe
+  // management actions directly.
   const backgroundProcessTarget = `host/${ARCHESTRA_HOST_TARGET}/${BACKGROUND_PROCESS_TOOL_NAME}`;
+  const safeBackgroundProcessSelectors = new Set(
+    HOST_CLIENT_BACKGROUND_PROCESS_SAFE_ACTIONS.map(
+      (action) => `${backgroundProcessTarget}(action:${action})`,
+    ),
+  );
   const originalDocument =
     params.originalRoot !== undefined
       ? (parsePolicyToml(params.originalRoot) ?? document)
@@ -236,12 +244,15 @@ export function withHostClientToolRules(params: {
     asRecord(originalDocument.aliases)?.host,
   );
   const hasExplicitBackgroundProcessContract =
-    rootEntries.some(
-      (entry) =>
-        !entry.name.includes("(") &&
-        canonicalHostArchestraRuleTarget(entry.name) ===
-          backgroundProcessTarget,
-    ) ||
+    rootEntries.some((entry) => {
+      if (
+        canonicalHostArchestraRuleTarget(entry.name) !== backgroundProcessTarget
+      ) {
+        return false;
+      }
+      const exact = canonicalHostArchestraRuleExact(entry.name);
+      return exact === null || !safeBackgroundProcessSelectors.has(exact);
+    }) ||
     hasBatteryRuleOrAlias({
       target: backgroundProcessTarget,
       rootDocument: originalDocument,

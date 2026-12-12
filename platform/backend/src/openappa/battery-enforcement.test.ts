@@ -933,6 +933,64 @@ requires = { trust = "trusted" }
       "bg-list-keeps-explicit-alias": ["allow", "authority human-approval"],
     });
   });
+
+  test("preserves a selector-only operator rule for background_process instead of shadowing it with empty-delta management rules", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    const selectorOnlyPolicy = `${initialPolicy()
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "host\/archestra\/background_process\(action:[^"]+\)"\ndelta = \{\}\n*/g,
+        "",
+      )
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "\*"/,
+        `[[policy.tool]]
+name = "host/archestra/background_process(action:*)"
+requires = { trust = "trusted" }
+delta = { audience = ["self"] }
+
+[[policy.tool]]
+name = "*"`,
+      )}
+[[policy.tool]]
+name = "host/archestra/public_probe"
+delta = {}
+requires = { audience = { contains = ["public"] } }
+`;
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: selectorOnlyPolicy,
+    });
+    const recompiled = await openappaBatteriesService.recompile(organizationId);
+    expect(recompiled.lastError).toBeNull();
+
+    const dispatched = await replay({
+      organizationId,
+      scenarios: {
+        "bg-logs-keeps-selector-contract": `host/archestra/background_process {\n  action: "logs"\n  id: "bg-1"\n}\nexpect allow\nhost/archestra/public_probe {}\nexpect allow\n`,
+      },
+    });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+    ).toEqual({
+      "bg-logs-keeps-selector-contract": ["allow", "authority human-approval"],
+    });
+  });
 });
 
 type ReplayFile = {

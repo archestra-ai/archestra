@@ -1,6 +1,6 @@
 import { KubeConfig } from "@kubernetes/client-node";
 import { HttpResponse, type HttpResponseResolver, http } from "msw";
-import { beforeEach, describe, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import config from "@/config";
 import { AuditLogModel, EnvironmentModel } from "@/models";
 import { podSandboxBackend } from "@/sandbox-runtime/pod-backend";
@@ -164,6 +164,27 @@ beforeEach(() => {
       ])
       .map((path) => http.all(path, handler)),
   );
+});
+
+// Prewarming a target creates its namespace's snapshot store in the
+// background. Let that finish with the test that started it, so its requests
+// never land in the next test's cluster.
+const ensureStore = podSandboxBackend.snapshots.ensure.bind(
+  podSandboxBackend.snapshots,
+);
+let storeCreations: Array<Promise<void>>;
+beforeEach(() => {
+  storeCreations = [];
+  vi.spyOn(podSandboxBackend.snapshots, "ensure").mockImplementation(
+    (namespace) => {
+      const creation = ensureStore(namespace);
+      storeCreations.push(creation);
+      return creation;
+    },
+  );
+});
+afterEach(async () => {
+  await Promise.allSettled(storeCreations);
 });
 
 describe("code sandbox target lifecycle", () => {
@@ -484,10 +505,6 @@ describe("code sandbox target lifecycle", () => {
   }) => {
     const org = await makeOrganization();
     await manager.reconcileAll();
-    // Prewarming creates the namespace's snapshot store in the background:
-    // let it finish, or it can land after the move below has emptied
-    // "release".
-    await podSandboxBackend.snapshots.ensure("release");
     const defaultId =
       manager.organizationDefaultTarget(org)?.environmentId ?? "";
     seedLegacyEngine("release", defaultId);
@@ -502,9 +519,14 @@ describe("code sandbox target lifecycle", () => {
       await manager.reconcileAll();
       expect(engines("release")).toEqual([]);
       expect(engines("sandbox").length).toBeGreaterThan(0);
+      // The old engine's disk went too. The namespace's snapshot store is
+      // not a target's: its disk stays, when this test is the one that made
+      // it (tests run in a shuffled order and share one backend).
       expect(
-        [...resources.keys()].filter((id) =>
-          id.startsWith("release/persistentvolumeclaims/"),
+        [...resources.keys()].filter(
+          (id) =>
+            id.startsWith("release/persistentvolumeclaims/") &&
+            !id.includes("code-sandbox-snapshots"),
         ),
       ).toEqual([]);
     } finally {

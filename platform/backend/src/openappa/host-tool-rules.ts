@@ -345,11 +345,11 @@ function ruledHostArchestraTools(params: {
 }): Set<string> {
   const { rootContent, rootDocument, hostAliases, batteries } = params;
   const ruled = new Set<string>();
-  // Only an unsuffixed rule covers every call of its tool; an argument selector
-  // matches its named subset and leaves the remaining calls to a plain fallback
-  // ahead of `*` (matching withServerCatchAll in policy-text.ts).
+  // Only an unsuffixed, non-server-scoped rule covers every call of a host
+  // built-in; an argument selector matches its named subset and a `server = ...`
+  // rule governs only that MCP connection.
   for (const entry of toolEntries(rootContent)) {
-    if (entry.name.includes("(")) continue;
+    if (entry.server !== undefined || entry.name.includes("(")) continue;
     const canonical = canonicalHostArchestraRuleTarget(entry.name);
     if (canonical) ruled.add(canonical);
   }
@@ -357,7 +357,7 @@ function ruledHostArchestraTools(params: {
     for (const policy of [battery.targetPolicy, battery.policy]) {
       if (!policy) continue;
       for (const entry of toolEntries(policy)) {
-        if (entry.name.includes("(")) continue;
+        if (entry.server !== undefined || entry.name.includes("(")) continue;
         const direct = canonicalHostArchestraRuleTarget(entry.name);
         if (direct) ruled.add(direct);
         const hostMatch = /^host\/([^/]+)\/(.+)$/.exec(entry.name);

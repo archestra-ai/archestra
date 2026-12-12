@@ -583,4 +583,46 @@ delta = {}
     expect(names).not.toContain("host/archestra/cancel_wakeup");
     expect(names).toContain("host/archestra/todowrite");
   });
+
+  test("does not treat a server-scoped MCP rule as covering a same-named host session-local built-in", () => {
+    const serverScopedRoot = `include = ["batteries/claude-code/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "todowrite"
+server = "payments_api"
+delta = { audience = ["self"] }
+
+[[policy.tool]]
+name = "*"
+annotator = "archestra.llm-annotator"
+`;
+
+    const augmented = withHostClientToolRules({
+      root: serverScopedRoot,
+      batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+    });
+    const entries = toolEntries(augmented);
+    const todowriteEntries = entries.filter(
+      (entry) =>
+        entry.name === "todowrite" || entry.name === "host/archestra/todowrite",
+    );
+
+    expect(todowriteEntries).toEqual([
+      expect.objectContaining({
+        name: "todowrite",
+        server: "payments_api",
+        delta: { audience: ["self"] },
+      }),
+      expect.objectContaining({
+        name: "host/archestra/todowrite",
+        delta: {},
+      }),
+    ]);
+  });
 });

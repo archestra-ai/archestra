@@ -1,4 +1,4 @@
-import { BUILT_IN_AGENT_IDS } from "@archestra/shared";
+import { BUILT_IN_AGENT_IDS, type SupportedProvider } from "@archestra/shared";
 import {
   APICallError,
   generateText,
@@ -23,6 +23,7 @@ import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import MemberModel from "@/models/member";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OrganizationModel from "@/models/organization";
+import { isContentFilteredApiError } from "@/routes/chat/errors";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import {
   generateTaggedText,
@@ -171,7 +172,14 @@ class OpenAppaArchestraAnnotator {
       budget === undefined
         ? undefined
         : Math.floor(budget / TRUNCATION_RETRY_FACTOR);
-    const call = { model, system, request, maxOutputTokens, abortSignal };
+    const call = {
+      model,
+      provider: selection.provider,
+      system,
+      request,
+      maxOutputTokens,
+      abortSignal,
+    };
     const formatKey = JSON.stringify([
       selection.provider,
       selection.modelName,
@@ -186,26 +194,11 @@ class OpenAppaArchestraAnnotator {
           ? structured
           : await taggedAnswer(call);
       if (resolvedOutcome.kind === "content_filtered") {
-        const key = selection.chatApiKeyId
-          ? await LlmProviderApiKeyModel.findById(selection.chatApiKeyId)
-          : null;
-        const modelCall = `${selection.provider}/${selection.modelName}${
-          key ? ` with key "${key.name}" (${key.id})` : ""
-        }`;
-        const reason = !encryptedChat
-          ? `The model call failed: ${modelCall} refused the prompt (${resolvedOutcome.detail})`
-          : `The model call failed: ${modelCall}.`;
-        logger.warn(
-          {
-            provider: selection.provider,
-            model: selection.modelName,
-            chatApiKeyId: selection.chatApiKeyId,
-            chatApiKeyName: key?.name,
-            refusal: encryptedChat ? undefined : resolvedOutcome.detail,
-          },
-          "OpenAPPA archestra annotator prompt refused by content filter",
-        );
-        return { kind: "failed", cause: "upstream_rejected", reason };
+        return contentFilterOutcome({
+          selection,
+          detail: resolvedOutcome.detail,
+          encryptedChat,
+        });
       }
       if (resolvedOutcome.kind === "unparsed")
         return {
@@ -251,6 +244,13 @@ class OpenAppaArchestraAnnotator {
       const status = apiError?.statusCode;
       // 429 is the provider's rate limit; 402 is Archestra's token-cost limit.
       if (status === 429 || status === 402) return { kind: "throttled" };
+      if (apiError && isContentFilteredApiError(apiError, selection.provider)) {
+        return contentFilterOutcome({
+          selection,
+          detail: upstreamMessage(apiError),
+          encryptedChat,
+        });
+      }
       const key = selection.chatApiKeyId
         ? await LlmProviderApiKeyModel.findById(selection.chatApiKeyId)
         : null;
@@ -337,11 +337,44 @@ function ownerIdentity(owner: CallOwner) {
 
 type AnnotationCall = {
   model: LLMModel;
+  provider: SupportedProvider;
   system: SystemModelMessage;
   request: ArchestraAnnotationRequest;
   maxOutputTokens: number | undefined;
   abortSignal: AbortSignal;
 };
+
+async function contentFilterOutcome(params: {
+  selection: {
+    provider: SupportedProvider;
+    modelName: string;
+    chatApiKeyId?: string | null;
+  };
+  detail: string;
+  encryptedChat: OpenappaEncryptedChat | null;
+}): Promise<ArchestraAnnotationOutcome> {
+  const { selection, detail, encryptedChat } = params;
+  const key = selection.chatApiKeyId
+    ? await LlmProviderApiKeyModel.findById(selection.chatApiKeyId)
+    : null;
+  const modelCall = `${selection.provider}/${selection.modelName}${
+    key ? ` with key "${key.name}" (${key.id})` : ""
+  }`;
+  const reason = !encryptedChat
+    ? `The model call failed: ${modelCall} refused the prompt (${detail})`
+    : `The model call failed: ${modelCall}.`;
+  logger.warn(
+    {
+      provider: selection.provider,
+      model: selection.modelName,
+      chatApiKeyId: selection.chatApiKeyId,
+      chatApiKeyName: key?.name,
+      refusal: encryptedChat ? undefined : detail,
+    },
+    "OpenAPPA archestra annotator prompt refused by content filter",
+  );
+  return { kind: "failed", cause: "upstream_rejected", reason };
+}
 
 /**
  * Strikes against the structured-output format per model endpoint and schema,
@@ -408,6 +441,12 @@ async function structuredAnswer(
     )
       return { kind: "unparsed" };
     if (!APICallError.isInstance(error)) throw error;
+    if (isContentFilteredApiError(error, call.provider)) {
+      return {
+        kind: "content_filtered",
+        detail: upstreamMessage(error),
+      };
+    }
     switch (error.statusCode) {
       case 400:
       case 422:

@@ -45,7 +45,7 @@ describe("archestra annotator", () => {
   let organizationId: string;
   let agentId: string;
   let useDefaultModel: (params: {
-    provider: "openai" | "openrouter" | "anthropic";
+    provider: "openai" | "openrouter" | "anthropic" | "gemini";
     modelId: string;
     organizationId?: string;
     outputLength?: number;
@@ -865,6 +865,150 @@ describe("archestra annotator", () => {
     expect(nextShort.statusCode).toBe(200);
     expect(nextShort.json()).toEqual({ rank: "trusted" });
     expect("response_format" in sent[sent.length - 1].body).toBe(true);
+  });
+
+  test("answers 409 without a tagged retry when an upstream HTTP 400 rejects the prompt for safety (Gemini SAFETY_BLOCKED and format-skipped OpenAI content_filter)", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const { keyId: geminiKeyId } = await useDefaultModel({
+      provider: "gemini",
+      modelId: "gemini-2.5-flash-safety",
+    });
+    let blockGemini = true;
+    const geminiSent = answerAt(
+      `/v1/gemini/${agentId}/v1beta/models/gemini-2.5-flash-safety:generateContent`,
+      () => {
+        if (blockGemini) {
+          return HttpResponse.json(
+            {
+              error: {
+                code: 400,
+                message: "Request blocked due to safety policy.",
+                status: "INVALID_ARGUMENT",
+                details: [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    reason: "SAFETY_BLOCKED",
+                    domain: "googleapis.com",
+                  },
+                ],
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return HttpResponse.json({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: '{"rank":"trusted"}' }],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 10,
+            candidatesTokenCount: 5,
+            totalTokenCount: 15,
+          },
+        });
+      },
+    );
+
+    const geminiRefused = await annotate(bearer());
+    expect(geminiRefused.statusCode).toBe(409);
+    expect(geminiRefused.json().error.message).toBe(
+      `The model call failed: gemini/gemini-2.5-flash-safety with key "Provider" (${geminiKeyId}) refused the prompt (Request blocked due to safety policy.)`,
+    );
+    expect(geminiSent).toHaveLength(1);
+
+    const user = await makeUser();
+    await makeMember(user.id, organizationId);
+    const dek = Buffer.alloc(32, 9);
+    let encryptedGemini: Awaited<ReturnType<typeof annotate>> | undefined;
+    enterOpenappaEncryptedChat({
+      organizationId,
+      userId: user.id,
+      audit: { conversationId: "enc-conv-2", dek },
+    });
+    try {
+      await withOpenappaContentEncryption(
+        organizationId,
+        "enc-conv-2",
+        async (encryption) => {
+          encryptedGemini = await app.inject({
+            method: "POST",
+            url: OPENAPPA_ARCHESTRA_ANNOTATOR_PATH,
+            headers: {
+              authorization: bearer(),
+              ...(encryption?.annotatorContext
+                ? { [OPENAPPA_CONTEXT_HEADER]: encryption.annotatorContext }
+                : {}),
+            },
+            remoteAddress: "127.0.0.1",
+            payload: request,
+          });
+        },
+      );
+    } finally {
+      enterOpenappaEncryptedChat(null);
+    }
+    expect(encryptedGemini?.statusCode).toBe(409);
+    expect(encryptedGemini?.json().error.message).toBe(
+      `The model call failed: gemini/gemini-2.5-flash-safety with key "Provider" (${geminiKeyId}).`,
+    );
+    expect(geminiSent).toHaveLength(2);
+
+    // No structured-format strike was recorded by the HTTP 400 safety refusals.
+    blockGemini = false;
+    const geminiRecovered = await annotate(bearer());
+    expect(geminiRecovered.statusCode).toBe(200);
+    expect(geminiRecovered.json()).toEqual({ rank: "trusted" });
+    expect(geminiSent).toHaveLength(3);
+    expect(geminiSent[2].body).toHaveProperty("generationConfig");
+
+    // Also verify HTTP 400 content_filter when structured output was already skipped.
+    await useDefaultModel({
+      provider: "openai",
+      modelId: "gpt-skipped-http400-filter",
+    });
+    let filterTaggedHttp400 = false;
+    const openAiSent = answerAt(
+      `/v1/openai/${agentId}/chat/completions`,
+      (body) => {
+        if ("response_format" in body) {
+          return HttpResponse.json(
+            { error: { message: "Invalid schema.", type: "invalid_request" } },
+            { status: 400 },
+          );
+        }
+        if (filterTaggedHttp400) {
+          return HttpResponse.json(
+            {
+              error: {
+                message: "The prompt was flagged by content_filter.",
+                type: "invalid_request_error",
+                code: "content_filter",
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return completion('<annotation>{"rank":"trusted"}</annotation>');
+      },
+    );
+    expect((await annotate(bearer())).statusCode).toBe(200);
+    expect(openAiSent).toHaveLength(2);
+
+    filterTaggedHttp400 = true;
+    const openAiFiltered = await annotate(bearer());
+    expect(openAiFiltered.statusCode).toBe(409);
+    expect(openAiFiltered.json().error.message).toContain(
+      "refused the prompt (The prompt was flagged by content_filter.)",
+    );
+    expect(openAiSent).toHaveLength(3);
   });
 
   test("cancels its LLM proxy call when the runtime hangs up", async () => {

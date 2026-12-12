@@ -10,6 +10,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 /** One `[[policy.tool]]` entry, as far as the views read it. */
 export type ToolEntry = {
   name: string;
+  server?: string;
   delta: unknown;
   forwards: unknown;
   requires: unknown;
@@ -37,6 +38,9 @@ export function toolEntries(text: string): ToolEntry[] {
       ? [
           {
             name: entry.name,
+            ...(typeof entry.server === "string"
+              ? { server: entry.server }
+              : {}),
             delta: entry.delta,
             forwards: entry.forwards,
             requires: entry.requires,

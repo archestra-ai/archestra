@@ -333,6 +333,7 @@ const layerTable = [
       "src/openappa/wire.ts",
       "src/routes/chat/anthropic-provider-options.ts",
       "src/routes/chat/attachment-content-type.ts",
+      "src/routes/chat/context-trimming.ts",
       "src/routes/chat/bedrock-provider-options.ts",
       "src/routes/chat/augment-last-user-message.ts",
       "src/routes/chat/error-message.ts",
@@ -881,7 +882,6 @@ const layerTable = [
       {
         project: APP,
         files: [
-          "src/routes/chat/context-trimming.ts",
           "src/routes/chat/encrypted-chat.ts",
           "src/routes/chat/errors.ts",
           "src/routes/chat/token-bucket-refit.ts",

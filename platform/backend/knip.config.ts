@@ -16,6 +16,8 @@ const config: KnipConfig = {
     "scripts/migrate-with-lock.mjs!",
     // Developer/agent CLI for regenerating branch-local Drizzle snapshots on release/1.5+ backports.
     "scripts/backport-migration.mjs!",
+    // Real-PostgreSQL PR & merge-queue migration and backport compatibility verifier.
+    "scripts/verify-pr-migration-backport.mjs!",
     // Starts the server in the image (package.json `start`, Helm, the
     // container's start scripts).
     "scripts/start-production.mjs!",

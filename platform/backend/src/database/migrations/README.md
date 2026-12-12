@@ -64,7 +64,41 @@ Run from `platform/` after fetching the relevant refs:
 python3 ../.github/scripts/check-migration-upgrades.py --base-branch main
 python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/1.5
 pnpm --dir backend test:migration-upgrades
+ARCHESTRA_MIGRATION_TEST_DATABASE_URL=postgresql://archestra:archestra_dev_password@127.0.0.1:5432/postgres \
+  pnpm --dir backend check:migration-backports:postgres --base-branch main --backport-targets release/1.5
 ```
+
+## Pre-merge PR and merge-queue CI gate (`Database Migration & Backport Checks`)
+
+`.github/workflows/database-migration-checks.yml` runs automatically on
+`pull_request` (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`) and
+`merge_group` before merging or deploying anything:
+
+- **Fast scope & label enforcement (`detect`):** runs `.github/scripts/pr-migration-check-inputs.py`
+  in seconds. Skips Postgres allocation on unrelated PRs, and fails immediately
+  if a `main` PR modifies `src/database/schemas/**` or `src/database/migrations/**`
+  and carries `backport release/X.Y` without `backport-migrations`, targets a
+  line older than `release/1.3`, or carries an orphan `backport-migrations` label.
+- **Real PostgreSQL 18 verification & pre-merge backport simulation (`validate`):**
+  runs static cross-track upgrade & fork-gap checks (`check-migration-upgrades.py`),
+  Drizzle journal & SQL lint (`check:migrations`), PGlite released-tag matrix
+  (`test:migration-upgrades`), and `scripts/verify-pr-migration-backport.mjs`
+  against real `pgvector/pgvector:pg18`:
+  - Verifies `drizzle-kit check` and zero uncommitted `drizzle-kit generate` drift.
+  - Migrates a fresh `WORKTREE` database via `migrate-with-lock.mjs` and replays
+    incoming upgrades from `origin/<base>` and active `origin/release/1.3+` lines
+    (plus outgoing `WORKTREE -> newer release/* -> origin/main` chains on
+    `release/X.Y` PRs), asserting 100% `pg_catalog` convergence, zero invalid
+    concurrent indexes, and zero duplicate hashes.
+  - When a `main` PR carries `backport release/X.Y` + `backport-migrations`,
+    verifies each target `origin/release/X.Y` has the migration-backport runtime,
+    rejects `allow-breaking` or edited historical `.sql`, simulates applying the
+    PR's new `.sql` onto `origin/release/X.Y` at compact fork-gap timestamps on
+    real PostgreSQL 18 (catching missing `main`-only tables/columns or broken
+    `CREATE INDEX CONCURRENTLY` transaction boundaries before merge), simulates
+    Drizzle TypeScript schema + snapshot regeneration on a disposable release
+    worktree, and verifies `release/X.Y (+backport) -> newer release/* -> main (+PR)`
+    100% `pg_catalog` convergence.
 
 ## Backporting a migration (`release/1.3+` with injected tooling)
 

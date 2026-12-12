@@ -123,6 +123,7 @@ def upgrade_errors(
     epoch_when=SET_BASED_MIGRATION_EPOCH_WHEN,
     target_supports_set_migrations=True,
     carry_forward_superset_hashes=None,
+    enforce_fork_gap_ceiling=False,
 ):
     high_water = max((entry["when"] for entry in source), default=-1)
     source_hashes = {entry["hash"] for entry in source}
@@ -169,6 +170,12 @@ def upgrade_errors(
         applied = entry["hash"] in source_hashes
         is_post_epoch = target_supports_set_migrations and entry["when"] > epoch_when
         if is_post_epoch:
+            if enforce_fork_gap_ceiling and entry["when"] <= high_water and not applied and entry["hash"] not in covered:
+                errors.append(
+                    f"Backport high-water timestamp ({high_water}) reaches or exceeds newer stable branch "
+                    f"migration {entry['tag']} ({entry['when']}), which would skip it on pre-injection "
+                    "releases of that line; run 'pnpm --dir backend db:backport-migration' for compact fork-gap timestamps"
+                )
             # Post-epoch migrations are selected by hash membership via
             # stage-pending-migrations.mjs: unapplied hashes below high_water are
             # staged and executed, and already-applied hashes above high_water
@@ -185,12 +192,14 @@ def upgrade_errors(
 
 def check_upgrade(source_ref, target_ref, *, allow_carry_forward=False, main_hashes=None):
     target_supports_set = ref_has_path(target_ref, STAGE_SCRIPT)
+    enforce_fork_gap = allow_carry_forward and source_ref == "WORKTREE" and target_ref.startswith("origin/release/")
     errors = upgrade_errors(
         load_history(source_ref),
         load_history(target_ref),
         load_repairs(target_ref),
         target_supports_set_migrations=target_supports_set,
         carry_forward_superset_hashes=main_hashes if allow_carry_forward else None,
+        enforce_fork_gap_ceiling=enforce_fork_gap,
     )
     print(f"Migration upgrade: {source_ref} -> {target_ref}")
     for error in errors:

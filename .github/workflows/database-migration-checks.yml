@@ -1,0 +1,199 @@
+name: Database Migration Checks
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+      - unlabeled
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: "database-migration-checks-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  # Fast zero-dependency scope & backport-label classifier (~3s):
+  # - Skips PostgreSQL allocation and workspace install on PRs that do not touch
+  #   database schemas, Drizzle migrations, or migration plumbing.
+  # - Fails immediately if a `main` PR modifies database schemas/migrations and
+  #   carries `backport release/X.Y` without `backport-migrations`, targets a
+  #   release line older than `release/1.3`, or carries an orphan
+  #   `backport-migrations` label without a `backport release/X.Y` target.
+  detect:
+    name: Detect Migration & Backport Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_run: ${{ steps.scope.outputs.should_run }}
+      has_migration_plumbing_changes: ${{ steps.scope.outputs.has_migration_plumbing_changes }}
+      backport_targets: ${{ steps.scope.outputs.backport_targets }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Run migration CI classifier unit tests
+        run: |
+          python3 .github/scripts/test_pr_migration_check_inputs.py
+          python3 .github/scripts/test_check_migration_upgrades.py
+
+      - name: Classify migration diff and backport labels
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null; then
+            DIFF_BASE=$(git rev-parse HEAD^1)
+            DIFF_HEAD=$(git rev-parse HEAD)
+          else
+            git -c credential.helper= \
+                -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+                fetch --depth=1 origin "${BASE_SHA}"
+            DIFF_BASE="${BASE_SHA}"
+            DIFF_HEAD="${HEAD_SHA}"
+          fi
+          decisions=$(python3 .github/scripts/pr-migration-check-inputs.py \
+            "${DIFF_BASE}" "${DIFF_HEAD}" \
+            --base-branch "${BASE_BRANCH}" \
+            --labels-json "${PR_LABELS_JSON}")
+          printf '%s\n' "${decisions}"
+          printf '%s\n' "${decisions}" >> "${GITHUB_OUTPUT}"
+
+  # Full pre-merge database migration & backport verification on real PostgreSQL 18:
+  # - Runs on BOTH `pull_request` (before merge/queue entry) and `merge_group`.
+  # - Verifies static cross-track upgrade & fork-gap invariants, Drizzle journal
+  #   ordering & SQL lint, snapshot parent chain (`drizzle-kit check`) + zero
+  #   schema drift (`drizzle-kit generate`), PGlite released-tag matrix, and
+  #   real PostgreSQL 18 (`migrate-with-lock.mjs`) upgrades + pre-merge backport
+  #   simulation onto every labeled `release/X.Y` branch.
+  validate:
+    name: Validate Migrations & Backport Compatibility
+    needs: [detect]
+    if: ${{ !cancelled() && needs.detect.outputs.should_run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ./platform
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+        env:
+          POSTGRES_USER: archestra
+          POSTGRES_PASSWORD: archestra_ci_password
+          POSTGRES_DB: archestra_migration_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U archestra -d archestra_migration_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Setup environment
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Fetch base ref, release branches, and release tags for migration checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= \
+              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+              fetch --depth=1 origin \
+              "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" \
+              "+refs/heads/release/*:refs/remotes/origin/release/*"
+          ../.github/scripts/fetch-release-upgrade-tags.sh origin
+
+      - name: Fetch canonical release histories in the private mirror
+        if: github.repository == 'archestra-ai/archestra-private'
+        run: |
+          set -euo pipefail
+          canonical=https://github.com/archestra-ai/archestra.git
+          git fetch --depth=1 "$canonical" "+refs/heads/release/*:refs/remotes/origin/release/*"
+          GH_TOKEN='' ../.github/scripts/fetch-release-upgrade-tags.sh "$canonical"
+
+      - name: Static cross-track upgrade and Drizzle journal/SQL lint checks
+        env:
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          base="${BASE_BRANCH#refs/heads/}"
+          python3 ../.github/scripts/check-migration-upgrades.py --base-branch "$base"
+          ARCHESTRA_MIGRATION_BASE_REF="$base" pnpm --dir backend check:migrations
+
+      - name: Replay released-tag and active-branch upgrade matrix (PGlite)
+        run: pnpm --dir backend test:migration-upgrades
+
+      - name: Verify PR migrations and simulate release-branch backports on real PostgreSQL 18
+        env:
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          BACKPORT_TARGETS: ${{ needs.detect.outputs.backport_targets }}
+          ARCHESTRA_MIGRATION_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_migration_ci
+        run: |
+          set -euo pipefail
+          base="${BASE_BRANCH#refs/heads/}"
+          pnpm --dir backend check:migration-backports:postgres \
+            --base-branch "$base" \
+            --backport-targets "$BACKPORT_TARGETS"
+
+      - name: Run PostgreSQL 18 migration backport verifier self-tests
+        if: ${{ needs.detect.outputs.has_migration_plumbing_changes == 'true' }}
+        env:
+          ARCHESTRA_MIGRATION_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_migration_ci
+        run: pnpm --dir backend test:pr-migration-backport:postgres
+
+  # Stable-named required check gate for both `pull_request` and `merge_group`.
+  gate:
+    name: Database Migration & Backport Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [detect, validate]
+    permissions: {}
+    steps:
+      - name: Check migration validation result
+        env:
+          DETECT_RESULT: ${{ needs.detect.result }}
+          SHOULD_RUN: ${{ needs.detect.outputs.should_run }}
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+        run: |
+          if [ "$DETECT_RESULT" != "success" ]; then
+            echo "::error::Migration scope & backport label detection did not succeed (result: $DETECT_RESULT)."
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" = "false" ] && [ "$VALIDATE_RESULT" = "skipped" ]; then
+            echo "✅ No database schema, migration, or migration-backport changes detected; validation skipped."
+            exit 0
+          fi
+          if [ "$SHOULD_RUN" != "true" ] || [ "$VALIDATE_RESULT" != "success" ]; then
+            echo "::error::Database migration & backport validation did not succeed (should_run: $SHOULD_RUN, validate: $VALIDATE_RESULT)."
+            exit 1
+          fi
+          echo "✅ All database migration & backport compatibility checks passed."

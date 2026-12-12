@@ -216,6 +216,22 @@ class UpgradeTest(unittest.TestCase):
         )
         self.assertTrue(any("allow-breaking" in error for error in errors))
 
+        # A manual non-compact timestamp on 1.3 (2500 >= 2000) that exceeds 1.4's first
+        # divergent migration fails when enforce_fork_gap_ceiling=True even if 1.4 has stage script.
+        non_compact_13 = [
+            base_13,
+            migration("0460_fix_13_bad_ts", 2500, "EXPAND_ONLY_13"),
+        ]
+        gap_errors = checker.upgrade_errors(
+            non_compact_13,
+            rel_14,
+            {},
+            epoch_when=epoch,
+            carry_forward_superset_hashes=main_hashes,
+            enforce_fork_gap_ceiling=True,
+        )
+        self.assertTrue(any("compact fork-gap timestamps" in error for error in gap_errors))
+
     def test_epoch_constant_matches_stage_pending_migrations_mjs(self):
         repo_root = SCRIPT.resolve().parents[2]
         stage_source = (repo_root / checker.STAGE_SCRIPT).read_text()

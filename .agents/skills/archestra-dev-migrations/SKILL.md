@@ -34,11 +34,13 @@ Schema migrations are never backported to `release/1.2` or older lines, nor to a
    pnpm --dir backend db:backport-migration
    ```
    This rejects `allow-breaking` migrations, resets `migrations/` to the release branch's tip, runs `drizzle-kit generate` to create a valid branch-local snapshot chain and compact fork-gap journal timestamp (`maxPriorWhen + 1`), copies `main`'s exact `.sql` bytes so the SHA-256 SQL hash matches `main`, and checks for zero schema drift.
-3. Verify cross-track upgrade convergence from `platform/`:
+3. Verify cross-track upgrade convergence from `platform/` (also enforced automatically on open PRs and in the merge queue by `.github/workflows/database-migration-checks.yml` — including pre-merge SQL & schema backport simulation on real PostgreSQL 18 whenever a `main` PR carries `backport release/X.Y` + `backport-migrations`):
    ```bash
    python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/X.Y
    pnpm --dir backend check:migrations
    pnpm --dir backend test:migration-upgrades
+   ARCHESTRA_MIGRATION_TEST_DATABASE_URL=postgresql://archestra:archestra_dev_password@127.0.0.1:5432/postgres \
+     pnpm --dir backend check:migration-backports:postgres --base-branch release/X.Y
    ```
 
 ## Common commands

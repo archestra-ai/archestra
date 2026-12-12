@@ -25,6 +25,8 @@
     "benchmark:queries": "vitest run --config vitest.queries.config.ts",
     "test:migration-upgrades": "node --test scripts/migration-upgrades.test.mjs scripts/migration-tag-upgrades.test.mjs scripts/stage-pending-migrations.test.mjs scripts/backport-migration.test.mjs scripts/create-statistics-index.test.mjs scripts/concurrent-index-leftovers.test.mjs scripts/spinner-free-output.test.mjs scripts/sre-role-permission-migration.test.mjs",
     "test:migration-lock:postgres": "node --test scripts/migrate-with-lock.postgres.test.mjs",
+    "test:pr-migration-backport:postgres": "node --test scripts/verify-pr-migration-backport.test.mjs",
+    "check:migration-backports:postgres": "node ./scripts/verify-pr-migration-backport.mjs",
     "test:permission-upgrade": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx --test scripts/resource-permissions-upgrade.test.mjs",
     "test:llm-limits:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json src/test/llm-limits/postgres.integration.ts",
     "test:model-cleanup:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/model-cleanup.postgres.ts",

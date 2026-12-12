@@ -1,0 +1,615 @@
+// Real PostgreSQL 18 integration tests for the pre-merge PR & merge-queue
+// migration and backport verifier (`scripts/verify-pr-migration-backport.mjs`).
+//
+// Exercises end-to-end PR checks against real PostgreSQL (`pgvector/pgvector:pg18`)
+// and real `drizzle-kit` / `migrate-with-lock.mjs` subprocesses so regressions in
+// non-transactional `CREATE INDEX CONCURRENTLY`, missing `main`-only tables/columns
+// on older release branches, `allow-breaking` DDL, edited historical SQL, missing
+// release-branch runtime scripts, or multi-release fork-gap timestamp collisions
+// fail during PR checks BEFORE merging or attempting any cluster migration.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { backportMigrations } from "./backport-migration.mjs";
+import { SET_BASED_MIGRATION_EPOCH_WHEN } from "./stage-pending-migrations.mjs";
+import { verifyPrMigrationBackports } from "./verify-pr-migration-backport.mjs";
+
+const realBackendDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+const serverDatabaseUrl = process.env.ARCHESTRA_MIGRATION_TEST_DATABASE_URL;
+
+/**
+ * Builds a multi-release git repository with `origin/release/1.3`,
+ * `origin/release/1.4`, `origin/release/1.5`, and `origin/main`, wired to the
+ * real Drizzle Kit binary and `migrate-with-lock.mjs` runtime scripts.
+ */
+async function createMultiReleaseRepoFixture(
+  t,
+  { injectToolingOn13 = true } = {},
+) {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "archestra-pr-mig-ci-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+
+  const originBare = path.join(scratch, "origin.git");
+  const root = path.join(scratch, "work");
+  mkdirSync(originBare, { recursive: true });
+  mkdirSync(root, { recursive: true });
+
+  execFileSync("git", ["init", "--bare", "-q", originBare]);
+
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Migration CI Test");
+  git("config", "user.email", "ci@example.com");
+  git("remote", "add", "origin", originBare);
+
+  writeFileSync(path.join(root, ".gitignore"), "node_modules\n");
+
+  const platformDir = path.join(root, "platform");
+  const sharedDir = path.join(platformDir, "shared");
+  const backendDir = path.join(platformDir, "backend");
+  const scriptsDir = path.join(backendDir, "scripts");
+  const schemasDir = path.join(backendDir, "src", "database", "schemas");
+  const migrationsDir = path.join(backendDir, "src", "database", "migrations");
+  mkdirSync(sharedDir, { recursive: true });
+  mkdirSync(scriptsDir, { recursive: true });
+  mkdirSync(schemasDir, { recursive: true });
+  mkdirSync(migrationsDir, { recursive: true });
+
+  writeFileSync(
+    path.join(sharedDir, "package.json"),
+    JSON.stringify({ name: "@archestra/shared", private: true, type: "module" }),
+  );
+  writeFileSync(path.join(sharedDir, "index.ts"), "export const SHARED_OK = true;\n");
+
+  writeFileSync(
+    path.join(backendDir, "package.json"),
+    JSON.stringify({ name: "@backend-fixture", private: true, type: "module" }),
+  );
+  copyFileSync(
+    path.join(realBackendDir, "drizzle.config.ts"),
+    path.join(backendDir, "drizzle.config.ts"),
+  );
+
+  const baseScripts = [
+    "migrate-with-lock.mjs",
+    "concurrent-index-leftovers.mjs",
+    "rds-iam.mjs",
+    "spinner-free-output.mjs",
+  ];
+  const backportRuntimeScripts = [
+    "stage-pending-migrations.mjs",
+    "backport-migration.mjs",
+  ];
+  for (const script of baseScripts) {
+    copyFileSync(
+      path.join(realBackendDir, "scripts", script),
+      path.join(scriptsDir, script),
+    );
+  }
+  if (injectToolingOn13) {
+    for (const script of backportRuntimeScripts) {
+      copyFileSync(
+        path.join(realBackendDir, "scripts", script),
+        path.join(scriptsDir, script),
+      );
+    }
+  }
+
+  symlinkSync(
+    path.join(realBackendDir, "node_modules"),
+    path.join(backendDir, "node_modules"),
+    "dir",
+  );
+  symlinkSync(
+    path.resolve(realBackendDir, "..", "node_modules"),
+    path.join(platformDir, "node_modules"),
+    "dir",
+  );
+
+  const drizzleKit = (...args) =>
+    execFileSync(
+      process.execPath,
+      [path.join(backendDir, "node_modules", "drizzle-kit", "bin.cjs"), ...args],
+      {
+        cwd: backendDir,
+        env: {
+          ...process.env,
+          ARCHESTRA_DATABASE_URL: serverDatabaseUrl,
+        },
+        encoding: "utf8",
+      },
+    );
+
+  const setLastJournalWhen = (whenValue) => {
+    const journalPath = path.join(migrationsDir, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    journal.entries[journal.entries.length - 1].when = whenValue;
+    writeFileSync(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
+    return journal.entries[journal.entries.length - 1];
+  };
+
+  // 0000 at epoch: shared across release/1.3, release/1.4, release/1.5, and main.
+  writeFileSync(
+    path.join(schemasDir, "widgets.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+});\n`,
+  );
+  drizzleKit("generate", "--name=initial_widgets");
+  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN);
+  git("add", ".");
+  git("commit", "-qm", "chore: initial schema at epoch");
+  git("push", "-q", "origin", "HEAD:refs/heads/release/1.3");
+
+  // Ensure 1.4+ always carries the backport runtime scripts even when 1.3 was left un-injected.
+  if (!injectToolingOn13) {
+    for (const script of backportRuntimeScripts) {
+      copyFileSync(
+        path.join(realBackendDir, "scripts", script),
+        path.join(scriptsDir, script),
+      );
+    }
+  }
+
+  // 0001 on 1.4+: adds `v14_note` (leaving a 100,000 ms fork gap above release/1.3).
+  writeFileSync(
+    path.join(schemasDir, "widgets.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  v14Note: text("v14_note"),
+});\n`,
+  );
+  drizzleKit("generate", "--name=v14_widget_note");
+  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 100_000);
+  git("add", ".");
+  git("commit", "-qm", "feat: v1.4 widget note");
+  git("push", "-q", "origin", "HEAD:refs/heads/release/1.4");
+
+  // 0002 on 1.5+: adds `v15_region` (leaving a 100,000 ms fork gap above release/1.4).
+  writeFileSync(
+    path.join(schemasDir, "widgets.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const widgetsTable = pgTable("widgets", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  v14Note: text("v14_note"),
+  v15Region: text("v15_region"),
+});\n`,
+  );
+  drizzleKit("generate", "--name=v15_widget_region");
+  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 200_000);
+  git("add", ".");
+  git("commit", "-qm", "feat: v1.5 widget region");
+  git("push", "-q", "origin", "HEAD:refs/heads/release/1.5");
+
+  // 0003 on main only: adds `main_only_features` table (absent from 1.3, 1.4, and 1.5!).
+  writeFileSync(
+    path.join(schemasDir, "main-only.ts"),
+    `import { pgTable, text } from "drizzle-orm/pg-core";
+export const mainOnlyFeaturesTable = pgTable("main_only_features", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+});\n`,
+  );
+  drizzleKit("generate", "--name=main_only_features");
+  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 300_000);
+  git("add", ".");
+  git("commit", "-qm", "feat: main-only features table");
+  git("push", "-q", "origin", "HEAD:refs/heads/main");
+  git("fetch", "-q", "origin");
+
+  return {
+    root,
+    backendDir,
+    schemasDir,
+    migrationsDir,
+    git,
+    drizzleKit,
+    setLastJournalWhen,
+  };
+}
+
+test(
+  "passes pre-merge verification for an expand-only main PR (including CONCURRENTLY index DDL) backported across release/1.4 and release/1.5",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // Author a PR on main adding a new expand-only table + a non-transactional CONCURRENTLY index.
+    writeFileSync(
+      path.join(fx.schemasDir, "audit-events.ts"),
+      `import { index, pgTable, text } from "drizzle-orm/pg-core";
+export const auditEventsTable = pgTable(
+  "audit_events",
+  {
+    id: text("id").primaryKey(),
+    actor: text("actor").notNull(),
+  },
+  (table) => [index("audit_events_actor_idx").on(table.actor)],
+);\n`,
+    );
+    fx.drizzleKit("generate", "--name=add_audit_events");
+    const addedEntry = fx.setLastJournalWhen(
+      SET_BASED_MIGRATION_EPOCH_WHEN + 400_000,
+    );
+
+    // Upgrade the generated index statement to non-transactional CREATE INDEX CONCURRENTLY,
+    // matching production large-table migrations.
+    const sqlPath = path.join(fx.migrationsDir, `${addedEntry.tag}.sql`);
+    writeFileSync(
+      sqlPath,
+      `CREATE TABLE "audit_events" (
+\t"id" text PRIMARY KEY NOT NULL,
+\t"actor" text NOT NULL
+);
+--> statement-breakpoint
+COMMIT;
+--> statement-breakpoint
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "audit_events_actor_idx" ON "audit_events" USING btree ("actor");
+--> statement-breakpoint
+BEGIN;\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): add audit_events table with concurrent index");
+
+    const logs = [];
+    await verifyPrMigrationBackports({
+      backendDir: fx.backendDir,
+      serverDatabaseUrl,
+      baseBranch: "main",
+      backportTargets: ["release/1.4", "release/1.5"],
+      log: (msg) => logs.push(msg),
+    });
+
+    const combinedLog = logs.join("\n");
+    assert.match(
+      combinedLog,
+      /Simulating Drizzle TypeScript schema \+ snapshot regeneration on origin\/release\/1\.4/,
+    );
+    assert.match(
+      combinedLog,
+      /Simulating Drizzle TypeScript schema \+ snapshot regeneration on origin\/release\/1\.5/,
+    );
+    assert.match(
+      combinedLog,
+      /Verifying multi-hop upgrade release\/1\.4 \(\+backport\) -> release\/1\.5 \(\+backport\) -> WORKTREE \(main\+PR\)/,
+    );
+  },
+);
+
+test(
+  "rejects a main PR before merge when its backport-labeled SQL references a main-only table absent on release/1.5",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // Add a column to `main_only_features` (which exists on main, NOT on release/1.5!).
+    writeFileSync(
+      path.join(fx.schemasDir, "main-only.ts"),
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const mainOnlyFeaturesTable = pgTable("main_only_features", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  extraFlag: text("extra_flag").default("enabled").notNull(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=extend_main_only_features");
+    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 400_000);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): add extra_flag to main_only_features");
+
+    // Without backport targets (main-only PR), this migration is 100% valid on main.
+    await verifyPrMigrationBackports({
+      backendDir: fx.backendDir,
+      serverDatabaseUrl,
+      baseBranch: "main",
+      backportTargets: [],
+      log: () => {},
+    });
+
+    // With `backport release/1.5`, pre-merge simulation catches PostgreSQL's
+    // `relation "main_only_features" does not exist` BEFORE merging to main!
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        log: () => {},
+      }),
+      /relation "main_only_features" does not exist/,
+    );
+  },
+);
+
+test(
+  "rejects a PR on real PostgreSQL 18 when CREATE INDEX CONCURRENTLY is missing a statement-breakpoint after COMMIT",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    writeFileSync(
+      path.join(fx.schemasDir, "broken-concurrent.ts"),
+      `import { index, pgTable, text } from "drizzle-orm/pg-core";
+export const brokenConcurrentTable = pgTable(
+  "broken_concurrent",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull(),
+  },
+  (table) => [index("broken_concurrent_slug_idx").on(table.slug)],
+);\n`,
+    );
+    fx.drizzleKit("generate", "--name=broken_concurrent_idx");
+    const entry = fx.setLastJournalWhen(
+      SET_BASED_MIGRATION_EPOCH_WHEN + 400_000,
+    );
+
+    // Missing `--> statement-breakpoint` between `COMMIT;` and `CREATE INDEX CONCURRENTLY`:
+    // PGlite's `withoutConcurrently` strips `CONCURRENTLY` and would miss this, whereas
+    // real PostgreSQL 18 rejects multi-command implicit transactions containing CONCURRENTLY!
+    writeFileSync(
+      path.join(fx.migrationsDir, `${entry.tag}.sql`),
+      `CREATE TABLE "broken_concurrent" ("id" text PRIMARY KEY NOT NULL, "slug" text NOT NULL);
+--> statement-breakpoint
+COMMIT;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "broken_concurrent_slug_idx" ON "broken_concurrent" ("slug");
+BEGIN;\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): broken concurrent index");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: [],
+        log: () => {},
+      }),
+      /CREATE INDEX CONCURRENTLY cannot run inside a transaction block/,
+    );
+  },
+);
+
+test(
+  "rejects backport-targeted main PRs that use allow-breaking, edit historical SQL, or target an un-injected release branch",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t, {
+      injectToolingOn13: false,
+    });
+    const baseHead = fx.git("rev-parse", "HEAD");
+
+    // Case A: Targeting release/1.3 before the migration-backport runtime was backported to 1.3.
+    writeFileSync(
+      path.join(fx.schemasDir, "safe-addon.ts"),
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const safeAddonTable = pgTable("safe_addon", {
+  id: text("id").primaryKey(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=safe_addon");
+    const safeEntry = fx.setLastJournalWhen(
+      SET_BASED_MIGRATION_EPOCH_WHEN + 400_000,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): safe addon");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.3"],
+        log: () => {},
+      }),
+      /does not yet have the Drizzle migration-backport runtime/,
+    );
+
+    // Case B: Adding `-- drizzle-migration-linter: allow-breaking` on a backport-targeted PR.
+    const safeSqlPath = path.join(fx.migrationsDir, `${safeEntry.tag}.sql`);
+    writeFileSync(
+      safeSqlPath,
+      `-- drizzle-migration-linter: allow-breaking\n${readFileSync(safeSqlPath, "utf8")}`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: mark allow-breaking");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        log: () => {},
+      }),
+      /allow-breaking/,
+    );
+
+    // Case C: Modifying an already-landed SQL migration in-place.
+    fx.git("reset", "--hard", baseHead);
+    const existingJournal = JSON.parse(
+      readFileSync(path.join(fx.migrationsDir, "meta", "_journal.json"), "utf8"),
+    );
+    const firstTag = existingJournal.entries[0].tag;
+    const firstSqlPath = path.join(fx.migrationsDir, `${firstTag}.sql`);
+    writeFileSync(
+      firstSqlPath,
+      `${readFileSync(firstSqlPath, "utf8")}\n-- mutated historical migration\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: mutate existing sql");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: ["release/1.5"],
+        log: () => {},
+      }),
+      /SQL was modified in-place/,
+    );
+  },
+);
+
+test(
+  "verifies backport PRs targeting release/1.4 across multi-release carry-forward upgrades and rejects divergent or non-compact backports",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+
+    // Land two expand-only migrations on main:
+    // - `fix_13_only`: backported ONLY to release/1.3 (NOT release/1.4 or release/1.5),
+    //   so upgrading `release/1.3 -> WORKTREE (release/1.4) -> main` exercises carry-forward!
+    // - `fix_14_target`: the migration being backported in a PR targeting `release/1.4`.
+    writeFileSync(
+      path.join(fx.schemasDir, "hotfix-13.ts"),
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const hotfix13Table = pgTable("hotfix_13", {
+  id: text("id").primaryKey(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=hotfix_13");
+    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 400_000);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): hotfix for 1.3 and main");
+    const hotfix13MainSha = fx.git("rev-parse", "HEAD");
+
+    writeFileSync(
+      path.join(fx.schemasDir, "hotfix-14.ts"),
+      `import { pgTable, text } from "drizzle-orm/pg-core";
+export const hotfix14Table = pgTable("hotfix_14", {
+  id: text("id").primaryKey(),
+  detail: text("detail").default("ok").notNull(),
+});\n`,
+    );
+    fx.drizzleKit("generate", "--name=hotfix_14");
+    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 500_000);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "fix(db): hotfix for 1.4 and main");
+    const hotfix14MainSha = fx.git("rev-parse", "HEAD");
+    fx.git("push", "-q", "origin", "HEAD:refs/heads/main");
+
+    // Backport `hotfix_13` onto `origin/release/1.3` using `backportMigrations`.
+    fx.git("checkout", "-q", "-B", "release/1.3", "origin/release/1.3");
+    try {
+      fx.git("cherry-pick", "-x", hotfix13MainSha);
+    } catch {}
+    backportMigrations({
+      backendDir: fx.backendDir,
+      fromCommit: hotfix13MainSha,
+      baseRef: "origin/release/1.3",
+    });
+    if (fx.git("status", "--porcelain")) {
+      fx.git("add", ".");
+      fx.git("commit", "-qm", "fix(db): backport hotfix_13 to release/1.3");
+    }
+    fx.git("push", "-q", "origin", "HEAD:refs/heads/release/1.3");
+
+    // Now open a backport PR branch targeting `release/1.4` for `hotfix_14`.
+    fx.git("checkout", "-q", "-B", "backport/release-1.4/hotfix-14", "origin/release/1.4");
+    try {
+      fx.git("cherry-pick", "-x", hotfix14MainSha);
+    } catch {}
+    const bpResult = backportMigrations({
+      backendDir: fx.backendDir,
+      fromCommit: hotfix14MainSha,
+      baseRef: "origin/release/1.4",
+    });
+    if (fx.git("status", "--porcelain")) {
+      fx.git("add", ".");
+      fx.git("commit", "-qm", "fix(db): backport hotfix_14 to release/1.4");
+    }
+    fx.git("fetch", "-q", "origin");
+
+    // 1. Valid backport PR targeting release/1.4 passes all incoming (`1.3 -> 1.4+bp -> main`),
+    //    same-line (`1.4 -> 1.4+bp`), direct (`1.4+bp -> main`), and multi-hop (`1.4+bp -> 1.5 -> main`) checks!
+    await verifyPrMigrationBackports({
+      backendDir: fx.backendDir,
+      serverDatabaseUrl,
+      baseBranch: "release/1.4",
+      log: () => {},
+    });
+
+    const validRelease14Sha = fx.git("rev-parse", "HEAD");
+    const targetTag = bpResult.created[0].targetTag;
+
+    // 2. If someone hand-edits the backported `.sql` on the release/1.4 PR so its SHA-256
+    //    no longer matches `origin/main`, CI rejects it before merge!
+    const bpSqlPath = path.join(fx.migrationsDir, `${targetTag}.sql`);
+    writeFileSync(
+      bpSqlPath,
+      `${readFileSync(bpSqlPath, "utf8")}\n-- hand-edited divergence on release/1.4\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: diverge release/1.4 sql from main");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "release/1.4",
+        log: () => {},
+      }),
+      /does not exist on origin\/main \(SQL SHA-256 mismatch\)/,
+    );
+
+    // 3. If someone sets a non-compact wall-clock timestamp on release/1.4 that reaches
+    //    or exceeds release/1.5's first divergent migration (`epoch + 200_000`), CI rejects it!
+    fx.git("reset", "--hard", validRelease14Sha);
+    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 250_000);
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: non-compact timestamp exceeding 1.5 fork gap");
+
+    await assert.rejects(
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "release/1.4",
+        log: () => {},
+      }),
+      /reaches or exceeds origin\/release\/1\.5's first divergent migration/,
+    );
+  },
+);

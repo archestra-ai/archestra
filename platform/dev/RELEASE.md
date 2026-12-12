@@ -73,15 +73,15 @@ manifest.
 ## Ship A Stable Fix
 
 1. [ ] Land the fix on `main` first. The fix ships automatically in the next RC.
-2. [ ] Add the label `backport release/X.Y` for each configured target (for example, `backport release/1.3`).
+2. [ ] Add the label `backport release/X.Y` for each configured target (for example, `backport release/1.4`).
    - Add the label before or after the main PR merges.
    - Pushes to `main` and backport labels added after merge trigger processing without waiting for the scheduled scan.
    - A five-minute schedule retries outstanding requests. GitHub can delay scheduled runs; the interval is not a delivery guarantee.
    - **Open Backport PRs** cherry-picks the merged commit with `-x` and opens a separate PR per target.
    - The automation opens PRs; it never merges them. Merging a release PR authorizes automatic publication after successful builds.
 3. [ ] Review each generated backport PR, confirm its checks pass, then add it to that branch's merge queue.
-   - Only include necessary bug fixes. Do not include new features, refactors, or schema migrations.
-   - Conflicts and schema changes produce a manual-action comment instead of a pushed backport.
+   - Only include necessary bug fixes: no features or refactors. Lines before `release/1.3` (and un-injected branches) exclude schema migrations; `release/1.3+` branches with the migration-backport tooling accept occasional expand-only, commutative Drizzle migrations via the standard `backport release/X.Y` label, which the Backport Fixer agent handles automatically (see **Migration Compatibility**).
+   - Conflicts and Drizzle schema/migration backports are automatically handed to the Backport Fixer agent (or receive manual-action instructions when the agent is disabled or the target branch lacks the tooling) instead of pushing a raw cherry-pick.
    - Never merge `main` into a release branch.
    - Review the migration compatibility check. A green result does not permit schema migrations in a stable fix.
    - A migration backport is only permissible under the prefix rule below; in practice stable fixes ship without migrations.
@@ -224,6 +224,18 @@ Merging a release PR on `release/X.Y` builds and publishes the release automatic
 ### Existing Runs And Branches
 
 Apply the workflow change separately to each supported release branch; changing `main` alone does not update their workflows. Existing runs, including reruns, retain their original workflow revision and environment references. Do not approve a pending deployment, change live environment protections, or rerun publication as part of a workflow-only change; each requires explicit authorization after inspecting the affected release and run. Deleting an environment is unnecessary for future runs and causes jobs waiting on its protections to fail.
+
+## Migration Compatibility
+
+Every deployed stable version must upgrade cleanly to the next patch, to any later RC, and to newer stable lines. Raw `drizzle-kit migrate` applies only migrations newer than the database's latest recorded journal timestamp; on `release/1.3+` (for migrations newer than the fixed one-time `platform-v1.3.81` historical cutoff `HASH_TRACKED_MIGRATIONS_AFTER_WHEN = 1788918138111`), once the migration-backport tooling is present on a stable branch, `scripts/migrate-with-lock.mjs` pre-filters `drizzle.__drizzle_migrations` by SHA-256 SQL hash via `scripts/stage-pending-migrations.mjs` and stages an ephemeral pending-only `_journal.json` for `drizzle-kit migrate` whenever an out-of-order or cross-branch backport gap exists.
+
+- **Pre-1.3 lines (`release/1.2` and earlier) and un-injected branches:** must remain a timestamp-ordered prefix of `main`'s migration history; stable fixes there ship without schema migrations.
+- **`release/1.3+` occasional migration backports (including different backports across `1.3`, `release/1.4`, `release/1.5`):** allowed once the migration-backport infrastructure PR has been backported onto the target `release/X.Y` branch, when the migration landed on `main` first, is strictly expand-only (never `allow-breaking`) and commutes with skipped `main` migrations, keeps byte-identical SQL (same SHA-256 hash as `main`), and regenerates branch-local Drizzle snapshots + compact fork-gap timestamps (`maxPriorWhen + 1`) on the stable branch via `pnpm --dir backend db:backport-migration`. Adding `backport release/X.Y` requires no additional label: when a PR touches database schemas or migrations, **Open Backport PRs** automatically hands it to the Backport Fixer agent, which runs `db:backport-migration` instead of pushing a raw cherry-pick.
+- **Checks:** `.github/workflows/database-migration-checks.yml` (**Database Migration & Backport Checks**) runs on `pull_request` (including `labeled`/`unlabeled`) and `merge_group` before merging: it enforces the `release/1.3+` floor on `main` PRs touching database schemas/migrations, runs static cross-track upgrade & fork-gap checks (`check-migration-upgrades.py`), Drizzle journal/SQL lint (`check:migrations`), PGlite released-tag upgrade replays (`test:migration-upgrades`), and real PostgreSQL 18 (`pgvector/pgvector:pg18`) `migrate-with-lock.mjs` verification plus pre-merge backport simulation (`check:migration-backports:postgres`) onto every `backport release/X.Y` target, requiring 100% `pg_catalog` convergence (tables, columns, constraints, indexes, enums, views, triggers, functions), zero invalid concurrent indexes, zero duplicate migration hashes, and surviving data. Release creation repeats the upgrade check.
+- **Repairing a shipped gap or non-commuting SQL:** add a new idempotent repair migration on `main`, newer than both histories, covering every skipped or diverged change and preserving values on already-migrated databases. Register its SQL hashes in `backend/src/database/migrations/upgrade-repairs.json`, test it with `test:migration-upgrades`, and land it on `main` before merging the affected stable change.
+- Never edit shipped migration SQL, renumber shipped timestamps, or rewind a database's migration ledger.
+
+See [migration upgrade checks](../backend/src/database/migrations/README.md) for commands.
 
 ## Troubleshooting
 

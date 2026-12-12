@@ -6,6 +6,17 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import pg from "pg";
 import { buildPgConnectionConfig } from "./rds-iam.mjs";
+import { preparePendingMigrationExecution } from "./stage-pending-migrations.mjs";
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const DRIZZLE_KIT = path.join(
+  scriptDir,
+  "..",
+  "node_modules",
+  "drizzle-kit",
+  "bin.cjs",
+);
+const migrationsDir = path.resolve(scriptDir, "../src/database/migrations");
 
 dotenv.config({
   path: path.resolve(
@@ -68,12 +79,38 @@ try {
     } finally {
       await client.query("RESET lock_timeout");
     }
-    child = spawn("./node_modules/.bin/drizzle-kit", ["migrate"], {
-      cwd: process.cwd(),
-      env: process.env,
-      stdio: "inherit",
+    // Without the lease, another process may already be migrating.
+    if (heartbeatError) throw heartbeatError;
+    const prepared = await preparePendingMigrationExecution({
+      client,
+      migrationsDir,
     });
-    await waitForChild(child);
+    try {
+      if (heartbeatError) throw heartbeatError;
+      if (prepared.staged && prepared.pendingTags.length === 0) {
+        console.log("[✓] migrations already applied (no pending SQL hashes)");
+      } else {
+        if (prepared.staged) {
+          console.log(
+            `Staging ${prepared.pendingTags.length} out-of-order pending migration(s) for drizzle-kit migrate`,
+          );
+        }
+        // Node runs drizzle-kit's entry point itself: node_modules/.bin holds
+        // `#!/bin/sh` shims, and the Kubernetes image has no shell.
+        child = spawn(
+          process.execPath,
+          [DRIZZLE_KIT, ...prepared.drizzleArgs],
+          {
+            cwd: process.cwd(),
+            env: process.env,
+            stdio: "inherit",
+          },
+        );
+        await waitForChild(child);
+      }
+    } finally {
+      await prepared.cleanup();
+    }
   } catch (error) {
     migrationError = error;
   } finally {

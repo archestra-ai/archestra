@@ -39,6 +39,10 @@ workflows:
         - 'actions/github-script@v9.0.0'
     '.github/workflows/close-external-prs.yml':
         - 'actions/github-script@v9.0.0'
+    '.github/workflows/database-migration-checks.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f'
+        - 'pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320'
     '.github/workflows/deploy-dev-platform-images.yml':
         - 'actions/checkout@v7.0.1'
         - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'

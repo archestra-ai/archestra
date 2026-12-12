@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.4.49](https://github.com/archestra-ai/archestra/compare/platform-v1.4.48...platform-v1.4.49) (2026-12-12)
+
+
+### Bug Fixes
+
+* **a2a:** block DNS rebinding in push notifications (backport release/1.4) ([#12031](https://github.com/archestra-ai/archestra/issues/12031)) ([ffaa861](https://github.com/archestra-ai/archestra/commit/ffaa8619d9f0bf6224982af59b68b72f6a5ed6f4))
+* **auth:** restrict SSO sign-up when tier is inactive (backport release/1.4) ([#12087](https://github.com/archestra-ai/archestra/issues/12087)) ([b047bfa](https://github.com/archestra-ai/archestra/commit/b047bfa80c76a95f37c7ea739631943f9a95e6e4))
+* **chat:** recover from a context-length rejection at any step of a tool loop (backport release/1.4) ([#12115](https://github.com/archestra-ai/archestra/issues/12115)) ([b87eabd](https://github.com/archestra-ai/archestra/commit/b87eabd551ae157e942afaa7eda8b3eaba3ccc7e))
+* **guardrails:** budget database connections and back off retries on release/1.4 ([#12044](https://github.com/archestra-ai/archestra/issues/12044)) ([2b91160](https://github.com/archestra-ai/archestra/commit/2b911607792db4a930bf7229830ed330bfccaac8))
+* **guardrails:** let a bound subagent return on non-APPA wires (backport release/1.4) ([#12111](https://github.com/archestra-ai/archestra/issues/12111)) ([51d9795](https://github.com/archestra-ai/archestra/commit/51d9795e95fa5bc5c4f1ba63c80839a3ed2c8216))
+* **llm-proxy:** send developer instructions as system messages to Kimi (backport release/1.4) ([#11998](https://github.com/archestra-ai/archestra/issues/11998)) ([332c112](https://github.com/archestra-ai/archestra/commit/332c1128608347f94b64023696fb1d1ef1232933))
+* **mcp-apps:** let an app's refused credential be fixed in place (backport release/1.4) ([#11933](https://github.com/archestra-ai/archestra/issues/11933)) ([42bcfc1](https://github.com/archestra-ai/archestra/commit/42bcfc1fa0b4fd39ba76db29ec4197cd77b66bae))
+* **mcp:** show built-in Playwright in the default registry view (backport release/1.4) ([#11994](https://github.com/archestra-ai/archestra/issues/11994)) ([1ccf7e9](https://github.com/archestra-ai/archestra/commit/1ccf7e9839f440e178e83b2ef4bf2339eef1c173))
+* **mcp:** show registry alerts only to people who can act on them (backport release/1.4) ([#11991](https://github.com/archestra-ai/archestra/issues/11991)) ([ec716bf](https://github.com/archestra-ai/archestra/commit/ec716bf42c59d6fa6966839703da04f1540d4b67))
+* **openappa:** backport client compatibility, proxy drain, and run_tool preflight fixes (release/1.4) ([#12062](https://github.com/archestra-ai/archestra/issues/12062)) ([63d7eea](https://github.com/archestra-ai/archestra/commit/63d7eea9507bc5fcfe8e8c1f917ea4a1abe430f3))
+* **openappa:** classify content-filter refusals as 409 and cover client built-ins (release/1.4) ([#12099](https://github.com/archestra-ai/archestra/issues/12099)) ([f86cdf9](https://github.com/archestra-ai/archestra/commit/f86cdf9451c33d2312e7ed55338071784529258e))
+
+
+### Dependencies
+
+* bump node from 24.22.3-bookworm-slim to 24.23.0-bookworm-slim in /platform/docker_images/sandbox_base in the sandbox-base-images group across 1 directory ([#11882](https://github.com/archestra-ai/archestra/issues/11882)) ([0c9b172](https://github.com/archestra-ai/archestra/commit/0c9b172675fed924da200030e466d175ff38fa6a))
+* bump the base-images group across 3 directories with 1 update ([#11885](https://github.com/archestra-ai/archestra/issues/11885)) ([9b9b025](https://github.com/archestra-ai/archestra/commit/9b9b025fffcef1f42b6d27d50dd86edf59b82b70))
+* bump the Debian Node.js base images to 24.24.0 on release/1.4 ([#12008](https://github.com/archestra-ai/archestra/issues/12008)) ([2c29501](https://github.com/archestra-ai/archestra/commit/2c295010e46d8e72bd14105534d69038d8801910))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#11985](https://github.com/archestra-ai/archestra/issues/11985)) ([3cd05b7](https://github.com/archestra-ai/archestra/commit/3cd05b7e8ece63081e5bed03a5fbc3aad3afb894))
+* update client versions (release/1.4) ([#12059](https://github.com/archestra-ai/archestra/issues/12059)) ([bc97950](https://github.com/archestra-ai/archestra/commit/bc97950405666f49290329d94d7523e8c603f540))
+* update client versions (release/1.4) ([#12066](https://github.com/archestra-ai/archestra/issues/12066)) ([01df414](https://github.com/archestra-ai/archestra/commit/01df414c46b55f6e102ebfaaac4d23bd98ce66e9))
+* update client versions (release/1.4) ([#12108](https://github.com/archestra-ai/archestra/issues/12108)) ([d4d7934](https://github.com/archestra-ai/archestra/commit/d4d79345f1d592dce2888acd60517f5610944225))
+
 ## [1.4.48](https://github.com/archestra-ai/archestra/compare/platform-v1.4.47...platform-v1.4.48) (2026-12-08)
 
 

@@ -182,7 +182,9 @@ describe("policy edits", () => {
   });
 
   test("refused edits explain the fix and save nothing", async () => {
-    await saveRevision(withRules(["github__get_issue", "github__list_issues"]));
+    const content = withRules(["github__get_issue", "github__list_issues"]);
+    await saveRevision(content);
+    const emptyDeltaCount = content.split("delta = {}").length - 1;
     const cases: Array<[Record<string, unknown>, string]> = [
       [
         { edits: [{ oldText: "github__missing", newText: "x" }] },
@@ -190,7 +192,7 @@ describe("policy edits", () => {
       ],
       [
         { edits: [{ oldText: "delta = {}", newText: "delta = { }" }] },
-        "edits[0]: oldText matches 50 places. Add surrounding lines to make it unique, or set replaceAll to true.",
+        `edits[0]: oldText matches ${emptyDeltaCount} places. Add surrounding lines to make it unique, or set replaceAll to true.`,
       ],
       [
         { edits: [{ oldText: "version = 2", newText: "version = 2" }] },

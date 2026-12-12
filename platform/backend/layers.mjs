@@ -633,6 +633,7 @@ const layerTable = [
     name: "policy-config",
     files: [
       "src/git-hosts/git-access.ts",
+      "src/openappa/annotator-status.ts",
       "src/openappa/archestra-audience.ts",
       "src/openappa/batteries.ts",
       "src/openappa/battery-root-change.ts",

@@ -379,6 +379,97 @@ describe.each([["OpenAI Responses", openAiResponsesAdapterFactory]] as const)(
       });
     });
 
+    function addCustomCall(
+      adapter: ReturnType<typeof factory.createStreamAdapter>,
+      itemId: string,
+      callId: string,
+    ) {
+      adapter.processChunk({
+        type: "response.output_item.added",
+        output_index: 0,
+        sequence_number: 1,
+        item: {
+          id: itemId,
+          call_id: callId,
+          type: "custom_tool_call",
+          name: "apply_patch",
+          input: "",
+          status: "in_progress",
+        },
+      } as never);
+    }
+
+    function customInputDelta(
+      adapter: ReturnType<typeof factory.createStreamAdapter>,
+      itemId: string,
+      delta: string,
+    ) {
+      adapter.processChunk({
+        type: "response.custom_tool_call_input.delta",
+        item_id: itemId,
+        output_index: 0,
+        sequence_number: 2,
+        delta,
+      } as never);
+    }
+
+    function streamedInput(
+      adapter: ReturnType<typeof factory.createStreamAdapter>,
+      callId: string,
+    ): unknown {
+      const call = adapter.state.toolCalls.find((c) => c.id === callId);
+      return call && JSON.parse(call.arguments).input;
+    }
+
+    test("keeps a custom call's streamed input current and correctly escaped after every delta", () => {
+      const adapter = factory.createStreamAdapter();
+      addCustomCall(adapter, "ctc_1", "call_1");
+      // Quotes, backslashes, control characters, non-ASCII, and a surrogate
+      // pair split across two deltas, each in many small pieces.
+      const deltas = [
+        ...'*** Begin Patch\n+say("hi")\t\\path\\\r\nżółw 日本 ',
+        "\ud83d",
+        "\ude00",
+        "\u0000\u2028 done",
+      ];
+      let expected = "";
+      for (const delta of deltas) {
+        customInputDelta(adapter, "ctc_1", delta);
+        expected += delta;
+        expect(streamedInput(adapter, "call_1")).toBe(expected);
+      }
+      expect(adapter.toProviderResponse().output).toContainEqual(
+        expect.objectContaining({ call_id: "call_1", input: expected }),
+      );
+    });
+
+    test("accumulates interleaved custom calls separately and lets `.done` replace what was streamed", () => {
+      const adapter = factory.createStreamAdapter();
+      addCustomCall(adapter, "ctc_1", "call_1");
+      addCustomCall(adapter, "ctc_2", "call_2");
+      customInputDelta(adapter, "ctc_1", 'a"');
+      customInputDelta(adapter, "ctc_2", "x\\");
+      customInputDelta(adapter, "ctc_1", "b");
+      customInputDelta(adapter, "ctc_2", "y");
+      expect(streamedInput(adapter, "call_1")).toBe('a"b');
+      expect(streamedInput(adapter, "call_2")).toBe("x\\y");
+
+      adapter.processChunk({
+        type: "response.custom_tool_call_input.done",
+        item_id: "ctc_1",
+        output_index: 0,
+        sequence_number: 3,
+        input: "authoritative\n",
+      } as never);
+      expect(streamedInput(adapter, "call_1")).toBe("authoritative\n");
+      expect(
+        adapter.state.toolCalls.find((c) => c.id === "call_1"),
+      ).toMatchObject({
+        arguments: JSON.stringify({ input: "authoritative\n" }),
+      });
+      expect(streamedInput(adapter, "call_2")).toBe("x\\y");
+    });
+
     test("re-emits each call in the namespace it names, in the frames and the completed envelope", () => {
       const adapter = factory.createStreamAdapter();
       adapter.processChunk({

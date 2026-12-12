@@ -127,6 +127,50 @@ class RequiredResultTests(unittest.TestCase):
                     RUN_HIBERNATION="true", HIBERNATION_RESULT=result,
                 ).returncode, 0)
 
+    def migrations(self, **overrides):
+        return subprocess.run(
+            ["bash", "-e", "-c", gate_script("database-migration-checks.yml", "gate")],
+            env=os.environ | {
+                "DETECT_RESULT": "success",
+                "SHOULD_RUN": "true",
+                "VALIDATE_RESULT": "success",
+            } | overrides,
+            capture_output=True, text=True,
+        )
+
+    def test_migrations_gate_requires_passing_validation_when_in_scope(self):
+        self.assertEqual(self.migrations().returncode, 0)
+        for result in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(result=result):
+                self.assertNotEqual(self.migrations(VALIDATE_RESULT=result).returncode, 0)
+        for result in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(detect_result=result):
+                self.assertNotEqual(self.migrations(DETECT_RESULT=result).returncode, 0)
+
+    def test_migrations_gate_skip_requires_explicit_clean_detection(self):
+        self.assertEqual(
+            self.migrations(SHOULD_RUN="false", VALIDATE_RESULT="skipped").returncode,
+            0,
+        )
+        for result in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(detect_result=result):
+                self.assertNotEqual(
+                    self.migrations(
+                        DETECT_RESULT=result,
+                        SHOULD_RUN="false",
+                        VALIDATE_RESULT="skipped",
+                    ).returncode,
+                    0,
+                )
+        self.assertNotEqual(
+            self.migrations(SHOULD_RUN="", VALIDATE_RESULT="skipped").returncode,
+            0,
+        )
+        self.assertNotEqual(
+            self.migrations(SHOULD_RUN="false", VALIDATE_RESULT="failure").returncode,
+            0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

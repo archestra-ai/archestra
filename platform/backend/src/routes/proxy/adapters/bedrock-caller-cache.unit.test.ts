@@ -71,8 +71,13 @@ describe("explicit Bedrock caller caching", () => {
     ).toThrow(/cache_control/);
   });
 
-  test.each([{ content: "" }, { content: [{ type: "text", text: "" }] }])(
-    "unmarked empty assistant content $content produces only toolUse",
+  test.each([
+    { content: "" },
+    { content: [{ type: "text", text: "" }] },
+    { content: " \n" },
+    { content: [{ type: "text", text: "\n" }] },
+  ])(
+    "omits blank assistant content $content and keeps tool calls and results",
     ({ content }) => {
       const body = translate([
         { role: "user", content: "question" },
@@ -88,6 +93,8 @@ describe("explicit Bedrock caller caching", () => {
           ],
         },
         { role: "tool", tool_call_id: "call_1", content: "result" },
+        { role: "assistant", content },
+        { role: "user", content: "Continue" },
       ]);
       expect(body.messages).toEqual([
         { role: "user", content: [{ text: "question" }] },
@@ -108,6 +115,7 @@ describe("explicit Bedrock caller caching", () => {
             },
           ],
         },
+        { role: "user", content: [{ text: "Continue" }] },
       ]);
       expect(JSON.stringify(body)).not.toContain("cachePoint");
     },

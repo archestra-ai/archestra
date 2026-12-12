@@ -78,7 +78,9 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       appendCacheMarker(content, (m as Loose).cache_control);
-      messages.push({ role: "assistant", content });
+      if (content.length > 0) {
+        messages.push({ role: "assistant", content });
+      }
       continue;
     }
 
@@ -553,7 +555,8 @@ export function newChatcmplId(): string {
 
 function textContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (content == null) return [];
-  if (typeof content === "string") return content ? [{ text: content }] : [];
+  if (typeof content === "string")
+    return content.trim() ? [{ text: content }] : [];
   if (!Array.isArray(content)) return [];
   return content.flatMap((part: Loose) => {
     if (part?.type !== "text" && part?.type !== "refusal") {
@@ -565,7 +568,7 @@ function textContentToBedrock(content: unknown): BedrockContentBlock[] {
       return [];
     }
     const text = String(part.text ?? part.refusal ?? "");
-    const blocks: BedrockContentBlock[] = text ? [{ text }] : [];
+    const blocks: BedrockContentBlock[] = text.trim() ? [{ text }] : [];
     appendCacheMarker(blocks, part?.cache_control);
     return blocks;
   });

@@ -9,22 +9,25 @@ import path from "node:path";
 // ===
 
 /**
- * Journal `when` boundary (`0459_worthless_christian_walker` on `release/1.3` /
- * `platform-v1.3.81`, strictly above `main`'s `0461_worthless_christian_walker`
- * and every historically skipped migration across all published tags) separating
- * pre-epoch watermark-ordered migration history from post-epoch hash-set
- * migration tracking across `release/1.3+` (`1.3`, `1.4`, `1.5`, and newer).
+ * Fixed one-time historical journal `when` cutoff (`0459_worthless_christian_walker`
+ * on `release/1.3` / `platform-v1.3.81`, strictly above `main`'s
+ * `0461_worthless_christian_walker` and every historically skipped migration
+ * across all published tags; never changed for future releases).
  *
- * Pre-epoch migrations retain Drizzle's watermark check so long-lived `1.0`–`1.3`
- * databases that historically skipped out-of-order entries repaired later (`0046`,
- * `0050`, `0116`, `0254` via `0260`, `0459`–`0460` via `0464`) never replay those
- * skipped entries retroactively. Post-epoch migrations
- * (`when > SET_BASED_MIGRATION_EPOCH_WHEN`) execute iff their SQL SHA-256 hash is
- * not yet satisfied in `drizzle.__drizzle_migrations`.
+ * - Legacy timestamp-ordered migrations (`when <= HASH_TRACKED_MIGRATIONS_AFTER_WHEN`,
+ *   up through `platform-v1.3.81`): retain Drizzle's timestamp comparison so
+ *   long-lived `1.0`–`1.3` databases that historically skipped out-of-order
+ *   entries repaired later (`0046`, `0050`, `0116`, `0254` via `0260`,
+ *   `0459`–`0460` via `0464`) never replay those skipped entries retroactively.
+ * - Hash-tracked migrations (`when > HASH_TRACKED_MIGRATIONS_AFTER_WHEN`,
+ *   everything after `platform-v1.3.81` across `release/1.3+` and `main`):
+ *   execute iff their SQL SHA-256 hash is not yet satisfied in
+ *   `drizzle.__drizzle_migrations` (or covered in `upgrade-repairs.json`),
+ *   regardless of journal timestamp order.
  *
- * @public — consumed by migration upgrade tests and checks
+ * @public — consumed by migration backport tooling, upgrade tests, and CI checks
  */
-export const SET_BASED_MIGRATION_EPOCH_WHEN = 1788918138111;
+export const HASH_TRACKED_MIGRATIONS_AFTER_WHEN = 1788918138111;
 
 /**
  * Inspect `drizzle.__drizzle_migrations` on an existing Postgres client and
@@ -47,7 +50,7 @@ export async function preparePendingMigrationExecution(params) {
     baseConfigPath = path.resolve(process.cwd(), "drizzle.config.ts"),
     migrationsSchema = "drizzle",
     migrationsTable = "__drizzle_migrations",
-    epochWhen = SET_BASED_MIGRATION_EPOCH_WHEN,
+    hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
   } = params;
 
   const { ledgerExists, appliedRows } = await readAppliedMigrations(client, {
@@ -72,7 +75,7 @@ export async function preparePendingMigrationExecution(params) {
     migrationsDir,
     appliedRows,
     baseConfigPath,
-    epochWhen,
+    hashTrackedAfterWhen,
   });
 }
 
@@ -88,7 +91,7 @@ export async function stagePendingMigrationsForFolder(params) {
     migrationsDir,
     appliedRows,
     baseConfigPath = null,
-    epochWhen = SET_BASED_MIGRATION_EPOCH_WHEN,
+    hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
   } = params;
 
   const { journal, entries } = loadJournalEntriesWithHashes(migrationsDir);
@@ -97,7 +100,7 @@ export async function stagePendingMigrationsForFolder(params) {
     entries,
     appliedRows,
     repairs,
-    epochWhen,
+    hashTrackedAfterWhen,
   });
 
   if (selection.matchesNativeDrizzle) {
@@ -191,11 +194,11 @@ export function selectPendingMigrations(params) {
     entries,
     appliedRows,
     repairs = {},
-    epochWhen = SET_BASED_MIGRATION_EPOCH_WHEN,
+    hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
   } = params;
 
   let dbMaxWhen = -1;
-  let preEpochWatermark = -1;
+  let legacyTimestampMaxAppliedWhen = -1;
   const satisfiedHashes = new Set();
 
   for (const row of appliedRows) {
@@ -206,8 +209,11 @@ export function selectPendingMigrations(params) {
       );
     }
     if (createdAt > dbMaxWhen) dbMaxWhen = createdAt;
-    if (createdAt <= epochWhen && createdAt > preEpochWatermark) {
-      preEpochWatermark = createdAt;
+    if (
+      createdAt <= hashTrackedAfterWhen &&
+      createdAt > legacyTimestampMaxAppliedWhen
+    ) {
+      legacyTimestampMaxAppliedWhen = createdAt;
     }
     satisfiedHashes.add(row.hash);
   }
@@ -218,7 +224,8 @@ export function selectPendingMigrations(params) {
     if (!repairEntry) continue;
     const repairApplied =
       satisfiedHashes.has(repairEntry.hash) ||
-      (repairEntry.when <= epochWhen && repairEntry.when <= preEpochWatermark);
+      (repairEntry.when <= hashTrackedAfterWhen &&
+        repairEntry.when <= legacyTimestampMaxAppliedWhen);
     if (!repairApplied) continue;
 
     for (const [coveredTag, expectedHash] of Object.entries(coveredMap)) {
@@ -231,7 +238,10 @@ export function selectPendingMigrations(params) {
 
   const pending = entries.filter((entry) => {
     if (satisfiedHashes.has(entry.hash)) return false;
-    if (entry.when <= epochWhen && entry.when <= preEpochWatermark) {
+    if (
+      entry.when <= hashTrackedAfterWhen &&
+      entry.when <= legacyTimestampMaxAppliedWhen
+    ) {
       return false;
     }
     return true;
@@ -246,7 +256,7 @@ export function selectPendingMigrations(params) {
     pending,
     nativePending,
     dbMaxWhen,
-    preEpochWatermark,
+    legacyTimestampMaxAppliedWhen,
     matchesNativeDrizzle,
   };
 }

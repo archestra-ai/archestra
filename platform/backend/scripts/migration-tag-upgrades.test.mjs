@@ -13,9 +13,9 @@ import { vector } from "@electric-sql/pglite/vector";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import {
+  HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
   readAppliedMigrations,
   selectPendingMigrations,
-  SET_BASED_MIGRATION_EPOCH_WHEN,
   stagePendingMigrationsForFolder,
 } from "./stage-pending-migrations.mjs";
 
@@ -232,8 +232,8 @@ async function assertUpgradeConverges({
     );
     for (const entry of carryForwardEntries) {
       assert.ok(
-        entry.when > SET_BASED_MIGRATION_EPOCH_WHEN,
-        `pre-epoch source migration ${entry.tag} cannot carry forward past target without a repair`,
+        entry.when > HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
+        `legacy timestamp-ordered source migration ${entry.tag} cannot carry forward past target without a repair`,
       );
       assert.ok(
         mainContinuation.mainSatisfied.has(entry.hash),
@@ -289,7 +289,7 @@ async function assertUpgradeConverges({
     );
   }
 
-  // When an older stable branch carries a post-epoch backport not backported to
+  // When an older stable branch carries a hash-tracked backport not backported to
   // an intermediate stable target, continue upgrading the same DB to origin/main
   // to prove multi-hop catalog convergence and zero double-application.
   if (carryForwardEntries.length > 0 && mainContinuation) {

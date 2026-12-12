@@ -76,9 +76,9 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(checker.upgrade_errors([], self.target, {}), [])
         self.assertEqual(checker.upgrade_errors([self.common], self.target, {}), [])
 
-    def test_post_epoch_backport_allows_out_of_order_timestamps_when_sql_matches_target(self):
-        epoch = 1000
-        cut = migration("0680_cut", epoch)
+    def test_hash_tracked_backport_allows_out_of_order_timestamps_when_sql_matches_target(self):
+        cutoff = 1000
+        cut = migration("0680_cut", cutoff)
         feat_a = migration("0681_feat_a", 1100)
         feat_b = migration("0682_feat_b", 1200)
         main_fix = migration("0683_fix", 1300, "SHARED_FIX_SQL")
@@ -88,7 +88,7 @@ class UpgradeTest(unittest.TestCase):
         stable = [cut, stable_fix]
         main_history = [cut, feat_a, feat_b, main_fix, feat_c]
         self.assertEqual(
-            checker.upgrade_errors(stable, main_history, {}, epoch_when=epoch),
+            checker.upgrade_errors(stable, main_history, {}, hash_tracked_after_when=cutoff),
             [],
         )
         # If target lacks stage-pending-migrations.mjs, the same backport still fails closed.
@@ -96,38 +96,44 @@ class UpgradeTest(unittest.TestCase):
             stable,
             main_history,
             {},
-            epoch_when=epoch,
+            hash_tracked_after_when=cutoff,
             target_supports_set_migrations=False,
         )
         self.assertTrue(any("skips 0681_feat_a" in error for error in errors))
 
-    def test_post_epoch_backport_missing_from_main_or_on_incomplete_pre_epoch_branch_fails(self):
-        epoch = 1000
-        cut = migration("0680_cut", epoch)
-        pre_epoch_missing_on_14 = migration("0679_pre_epoch", 950)
+    def test_hash_tracked_backport_missing_from_main_or_on_incomplete_legacy_branch_fails(self):
+        cutoff = 1000
+        cut = migration("0680_cut", cutoff)
+        legacy_missing_on_14 = migration("0679_legacy_timestamp_only", 950)
         main_fix = migration("0683_fix", 1300, "SHARED_FIX_SQL")
         stable_only = migration("0681_direct_to_stable", 1500, "NOT_ON_MAIN")
 
         # Direct migration on stable not on main fails subset rule.
-        errors = checker.upgrade_errors([cut, stable_only], [cut, main_fix], {}, epoch_when=epoch)
+        errors = checker.upgrade_errors(
+            [cut, stable_only], [cut, main_fix], {}, hash_tracked_after_when=cutoff
+        )
         self.assertTrue(any("no SQL-equivalent migration in target" in error for error in errors))
 
-        # A pre-1.5 branch (missing 0679_pre_epoch <= epoch) that takes a post-epoch
-        # backport advances high_water past 0679_pre_epoch and fails closed.
+        # An older branch missing a legacy timestamp-ordered migration (<= cutoff) that takes a
+        # newer backport advances high_water past 0679_legacy_timestamp_only and fails closed.
         old_branch_with_bp = [migration("0585_old", 800), migration("0586_bp", 1500, "SHARED_FIX_SQL")]
-        main_with_pre = [migration("0585_old", 800), pre_epoch_missing_on_14, cut, main_fix]
-        errors = checker.upgrade_errors(old_branch_with_bp, main_with_pre, {}, epoch_when=epoch)
-        self.assertTrue(any("skips 0679_pre_epoch" in error for error in errors))
+        main_with_pre = [migration("0585_old", 800), legacy_missing_on_14, cut, main_fix]
+        errors = checker.upgrade_errors(
+            old_branch_with_bp, main_with_pre, {}, hash_tracked_after_when=cutoff
+        )
+        self.assertTrue(any("skips 0679_legacy_timestamp_only" in error for error in errors))
 
     def test_duplicate_sql_hashes_in_journal_fail(self):
         dup_a = migration("0681_a", 1100, "IDENTICAL_SQL")
         dup_b = migration("0682_b", 1200, "IDENTICAL_SQL")
-        errors = checker.upgrade_errors([self.common], [self.common, dup_a, dup_b], {}, epoch_when=100)
+        errors = checker.upgrade_errors(
+            [self.common], [self.common, dup_a, dup_b], {}, hash_tracked_after_when=100
+        )
         self.assertTrue(any("duplicates the SQL hash of 0681_a" in error for error in errors))
 
     def test_different_backports_across_multiple_stable_lines_carry_forward_to_main(self):
-        epoch = 1000
-        base_13 = migration("0459_cut_13", epoch)
+        cutoff = 1000
+        base_13 = migration("0459_cut_13", cutoff)
         feat_14 = migration("0500_feat_14", 2000)
         feat_15 = migration("0600_feat_15", 3000)
         feat_main = migration("0700_feat_main", 4000)
@@ -175,14 +181,14 @@ class UpgradeTest(unittest.TestCase):
                     src,
                     dst,
                     {},
-                    epoch_when=epoch,
+                    hash_tracked_after_when=cutoff,
                     carry_forward_superset_hashes=main_hashes,
                 ),
                 [],
             )
         for src in (rel_13, rel_14, rel_15):
             self.assertEqual(
-                checker.upgrade_errors(src, main_history, {}, epoch_when=epoch),
+                checker.upgrade_errors(src, main_history, {}, hash_tracked_after_when=cutoff),
                 [],
             )
 
@@ -193,7 +199,7 @@ class UpgradeTest(unittest.TestCase):
                 rel_13,
                 [base_13, feat_14],
                 {},
-                epoch_when=epoch,
+                hash_tracked_after_when=cutoff,
                 target_supports_set_migrations=False,
                 carry_forward_superset_hashes=main_hashes,
             ),
@@ -211,7 +217,7 @@ class UpgradeTest(unittest.TestCase):
             breaking_13,
             rel_14,
             {},
-            epoch_when=epoch,
+            hash_tracked_after_when=cutoff,
             carry_forward_superset_hashes=checker.satisfied_target_hashes(main_with_breaking, {}),
         )
         self.assertTrue(any("allow-breaking" in error for error in errors))
@@ -226,17 +232,17 @@ class UpgradeTest(unittest.TestCase):
             non_compact_13,
             rel_14,
             {},
-            epoch_when=epoch,
+            hash_tracked_after_when=cutoff,
             carry_forward_superset_hashes=main_hashes,
             enforce_fork_gap_ceiling=True,
         )
         self.assertTrue(any("compact fork-gap timestamps" in error for error in gap_errors))
 
-    def test_epoch_constant_matches_stage_pending_migrations_mjs(self):
+    def test_hash_tracking_cutoff_constant_matches_stage_pending_migrations_mjs(self):
         repo_root = SCRIPT.resolve().parents[2]
         stage_source = (repo_root / checker.STAGE_SCRIPT).read_text()
         self.assertIn(
-            f"export const SET_BASED_MIGRATION_EPOCH_WHEN = {checker.SET_BASED_MIGRATION_EPOCH_WHEN};",
+            f"export const HASH_TRACKED_MIGRATIONS_AFTER_WHEN = {checker.HASH_TRACKED_MIGRATIONS_AFTER_WHEN};",
             stage_source,
         )
 

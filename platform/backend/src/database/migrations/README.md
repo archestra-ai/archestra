@@ -11,13 +11,13 @@ backports across multiple maintained stable lines (`release/1.3+`, e.g.
 as the sole SQL execution engine, `scripts/migrate-with-lock.mjs` pre-inspects
 `drizzle.__drizzle_migrations` via `scripts/stage-pending-migrations.mjs`:
 
-- **Pre-epoch migrations (`when <= 1788918138111`, `0459_worthless_christian_walker` on `release/1.3`):**
-  obey Drizzle's timestamp watermark rule so legacy `1.0`–`1.3` databases never
-  replay historical skipped-and-repaired entries (`0046`, `0050`, `0116`, `0254`
+- **Legacy timestamp-ordered migrations (`when <= 1788918138111`, `HASH_TRACKED_MIGRATIONS_AFTER_WHEN` — fixed one-time historical cutoff at `0459_worthless_christian_walker` / `platform-v1.3.81`, never changed for future releases):**
+  retain Drizzle's timestamp comparison rule so historical `1.0`–`1.3` databases never
+  replay old skipped-and-repaired entries (`0046`, `0050`, `0116`, `0254`
   via `0260`, `0459`–`0460` via `0464`).
-- **Post-epoch migrations (`when > 1788918138111`, `release/1.3+` after `platform-v1.3.81`):**
+- **Hash-tracked migrations (`when > 1788918138111`, everything after `platform-v1.3.81` across `release/1.3+` and `main`):**
   execute if and only if their exact SQL SHA-256 `hash` is not yet satisfied in
-  `drizzle.__drizzle_migrations` (or covered in `upgrade-repairs.json`).
+  `drizzle.__drizzle_migrations` (or covered in `upgrade-repairs.json`), regardless of timestamp order.
 - **Fast path vs. staged journal:** whenever Drizzle's native `when > dbMaxWhen`
   filter matches the pending list (fresh installs, no-op startups, sequential
   `main` upgrades, and sequential stable patches), `drizzle-kit migrate` runs
@@ -39,14 +39,14 @@ to `main`:
   `main` (or be covered in `upgrade-repairs.json`). Migrations must always land
   on `main` first.
 - Across multiple active stable tracks (`release/1.3`, `release/1.4`,
-  `release/1.5`), tracks may carry different subsets of expand-only post-epoch
+  `release/1.5`), tracks may carry different subsets of expand-only hash-tracked
   backports from `main`: an older line's expand-only backport (no
   `allow-breaking` marker) safely carries forward across intermediate stable
   lines and is deduplicated by SHA-256 hash when upgrading to newer lines or
   `main`.
 - Every journal must have unique SQL SHA-256 hashes across all entries.
-- Pre-1.3 lines (`release/1.2` and older) and pre-epoch migrations remain bound
-  by the strict prefix/watermark rule.
+- Pre-1.3 lines (`release/1.2` and older) and legacy timestamp-ordered migrations
+  (`when <= 1788918138111`) remain bound by Drizzle's strict timestamp comparison rule.
 
 ## Released-tag and branch-tip upgrade replay
 

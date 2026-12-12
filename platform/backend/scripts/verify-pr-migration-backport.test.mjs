@@ -22,7 +22,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { backportMigrations } from "./backport-migration.mjs";
-import { SET_BASED_MIGRATION_EPOCH_WHEN } from "./stage-pending-migrations.mjs";
+import { HASH_TRACKED_MIGRATIONS_AFTER_WHEN } from "./stage-pending-migrations.mjs";
 import { verifyPrMigrationBackports } from "./verify-pr-migration-backport.mjs";
 
 const realBackendDir = path.resolve(
@@ -148,7 +148,7 @@ async function createMultiReleaseRepoFixture(
     return journal.entries[journal.entries.length - 1];
   };
 
-  // 0000 at epoch: shared across release/1.3, release/1.4, release/1.5, and main.
+  // 0000 at hash-tracking cutoff: shared across release/1.3, release/1.4, release/1.5, and main.
   writeFileSync(
     path.join(schemasDir, "widgets.ts"),
     `import { pgTable, text } from "drizzle-orm/pg-core";
@@ -158,9 +158,9 @@ export const widgetsTable = pgTable("widgets", {
 });\n`,
   );
   drizzleKit("generate", "--name=initial_widgets");
-  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN);
+  setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN);
   git("add", ".");
-  git("commit", "-qm", "chore: initial schema at epoch");
+  git("commit", "-qm", "chore: initial schema at v1.3.81 cutoff");
   git("push", "-q", "origin", "HEAD:refs/heads/release/1.3");
 
   // Ensure 1.4+ always carries the backport runtime scripts even when 1.3 was left un-injected.
@@ -184,7 +184,7 @@ export const widgetsTable = pgTable("widgets", {
 });\n`,
   );
   drizzleKit("generate", "--name=v14_widget_note");
-  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 100_000);
+  setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 100_000);
   git("add", ".");
   git("commit", "-qm", "feat: v1.4 widget note");
   git("push", "-q", "origin", "HEAD:refs/heads/release/1.4");
@@ -201,7 +201,7 @@ export const widgetsTable = pgTable("widgets", {
 });\n`,
   );
   drizzleKit("generate", "--name=v15_widget_region");
-  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 200_000);
+  setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 200_000);
   git("add", ".");
   git("commit", "-qm", "feat: v1.5 widget region");
   git("push", "-q", "origin", "HEAD:refs/heads/release/1.5");
@@ -216,7 +216,7 @@ export const mainOnlyFeaturesTable = pgTable("main_only_features", {
 });\n`,
   );
   drizzleKit("generate", "--name=main_only_features");
-  setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 300_000);
+  setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 300_000);
   git("add", ".");
   git("commit", "-qm", "feat: main-only features table");
   git("push", "-q", "origin", "HEAD:refs/heads/main");
@@ -257,7 +257,7 @@ export const auditEventsTable = pgTable(
     );
     fx.drizzleKit("generate", "--name=add_audit_events");
     const addedEntry = fx.setLastJournalWhen(
-      SET_BASED_MIGRATION_EPOCH_WHEN + 400_000,
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000,
     );
 
     // Upgrade the generated index statement to non-transactional CREATE INDEX CONCURRENTLY,
@@ -324,7 +324,7 @@ export const mainOnlyFeaturesTable = pgTable("main_only_features", {
 });\n`,
     );
     fx.drizzleKit("generate", "--name=extend_main_only_features");
-    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 400_000);
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000);
     fx.git("add", ".");
     fx.git("commit", "-qm", "feat(db): add extra_flag to main_only_features");
 
@@ -375,7 +375,7 @@ export const brokenConcurrentTable = pgTable(
     );
     fx.drizzleKit("generate", "--name=broken_concurrent_idx");
     const entry = fx.setLastJournalWhen(
-      SET_BASED_MIGRATION_EPOCH_WHEN + 400_000,
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000,
     );
 
     // Missing `--> statement-breakpoint` between `COMMIT;` and `CREATE INDEX CONCURRENTLY`:
@@ -427,7 +427,7 @@ export const safeAddonTable = pgTable("safe_addon", {
     );
     fx.drizzleKit("generate", "--name=safe_addon");
     const safeEntry = fx.setLastJournalWhen(
-      SET_BASED_MIGRATION_EPOCH_WHEN + 400_000,
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000,
     );
     fx.git("add", ".");
     fx.git("commit", "-qm", "feat(db): safe addon");
@@ -511,7 +511,7 @@ export const hotfix13Table = pgTable("hotfix_13", {
 });\n`,
     );
     fx.drizzleKit("generate", "--name=hotfix_13");
-    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 400_000);
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000);
     fx.git("add", ".");
     fx.git("commit", "-qm", "fix(db): hotfix for 1.3 and main");
     const hotfix13MainSha = fx.git("rev-parse", "HEAD");
@@ -525,7 +525,7 @@ export const hotfix14Table = pgTable("hotfix_14", {
 });\n`,
     );
     fx.drizzleKit("generate", "--name=hotfix_14");
-    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 500_000);
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 500_000);
     fx.git("add", ".");
     fx.git("commit", "-qm", "fix(db): hotfix for 1.4 and main");
     const hotfix14MainSha = fx.git("rev-parse", "HEAD");
@@ -596,9 +596,9 @@ export const hotfix14Table = pgTable("hotfix_14", {
     );
 
     // 3. If someone sets a non-compact wall-clock timestamp on release/1.4 that reaches
-    //    or exceeds release/1.5's first divergent migration (`epoch + 200_000`), CI rejects it!
+    //    or exceeds release/1.5's first divergent migration (`cutoff + 200_000`), CI rejects it!
     fx.git("reset", "--hard", validRelease14Sha);
-    fx.setLastJournalWhen(SET_BASED_MIGRATION_EPOCH_WHEN + 250_000);
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 250_000);
     fx.git("add", ".");
     fx.git("commit", "-qm", "chore: non-compact timestamp exceeding 1.5 fork gap");
 
@@ -613,3 +613,4 @@ export const hotfix14Table = pgTable("hotfix_14", {
     );
   },
 );
+

@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { SET_BASED_MIGRATION_EPOCH_WHEN } from "./stage-pending-migrations.mjs";
+import { HASH_TRACKED_MIGRATIONS_AFTER_WHEN } from "./stage-pending-migrations.mjs";
 
 // ===
 // Public interface
@@ -65,7 +65,7 @@ export async function verifyPrMigrationBackports(params) {
     mainRef = "origin/main",
     backportTargets = [],
     skipSchemaDriftCheck = false,
-    epochWhen = SET_BASED_MIGRATION_EPOCH_WHEN,
+    hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
     log = (msg) => console.log(msg),
   } = params ?? {};
 
@@ -231,9 +231,9 @@ export async function verifyPrMigrationBackports(params) {
       const mainSatisfied = satisfiedHashes(previewMainInfo.meta);
       for (const entry of worktreeMeta.entries) {
         if (!baseHashes.has(entry.hash)) {
-          if (entry.when <= epochWhen) {
+          if (entry.when <= hashTrackedAfterWhen) {
             throw new Error(
-              `Backport migration ${entry.tag} on ${normalizedBaseBranch} has timestamp ${entry.when} <= epoch (${epochWhen}).`,
+              `Backport migration ${entry.tag} on ${normalizedBaseBranch} has timestamp ${entry.when} <= hash-tracking cutoff (${hashTrackedAfterWhen}).`,
             );
           }
           if (ALLOW_BREAKING_RE.test(entry.sql)) {
@@ -255,7 +255,7 @@ export async function verifyPrMigrationBackports(params) {
       for (const newer of newerStableForCheck) {
         const newerInfo = await getExtractedRef(newer.ref);
         const firstDivergent = newerInfo.meta.entries.find(
-          (e) => !wtHashes.has(e.hash) && e.when > epochWhen,
+          (e) => !wtHashes.has(e.hash) && e.when > hashTrackedAfterWhen,
         );
         if (firstDivergent && worktreeMeta.maxWhen >= firstDivergent.when) {
           throw new Error(
@@ -272,7 +272,7 @@ export async function verifyPrMigrationBackports(params) {
       precheckedAddedMainMigrations = inspectAddedMainMigrations({
         baseMeta: baseInfo.meta,
         worktreeMeta,
-        epochWhen,
+        hashTrackedAfterWhen,
       });
       const schemasRel = path
         .relative(repoRoot, path.join(backendDir, "src/database/schemas"))
@@ -449,9 +449,9 @@ export async function verifyPrMigrationBackports(params) {
           );
         }
         for (const entry of carryForward) {
-          if (entry.when <= epochWhen) {
+          if (entry.when <= hashTrackedAfterWhen) {
             throw new Error(
-              `Source ${label} pre-epoch migration ${entry.tag} is missing from WORKTREE without repair coverage.`,
+              `Source ${label} legacy timestamp-ordered migration ${entry.tag} is missing from WORKTREE without repair coverage.`,
             );
           }
           if (ALLOW_BREAKING_RE.test(entry.sql)) {
@@ -586,7 +586,7 @@ export async function verifyPrMigrationBackports(params) {
             if (existingTargetHashes.has(added.hash)) continue;
             const maxPriorWhen = simJournal.entries.reduce(
               (max, entry) => (entry.when > max ? entry.when : max),
-              epochWhen,
+              hashTrackedAfterWhen,
             );
             const nextIdx = simJournal.entries.length;
             const slug = added.tag.replace(/^\d+_/, "");
@@ -619,7 +619,7 @@ export async function verifyPrMigrationBackports(params) {
             const newerInfo = await getExtractedRef(newer.ref);
             const simHashes = new Set(simMeta.entries.map((e) => e.hash));
             const firstDivergent = newerInfo.meta.entries.find(
-              (e) => !simHashes.has(e.hash) && e.when > epochWhen,
+              (e) => !simHashes.has(e.hash) && e.when > hashTrackedAfterWhen,
             );
             if (firstDivergent && simMeta.maxWhen >= firstDivergent.when) {
               throw new Error(
@@ -757,7 +757,7 @@ export async function verifyPrMigrationBackports(params) {
               targetBranch,
               schemaPatch,
               addedMigrations,
-              epochWhen,
+              hashTrackedAfterWhen,
               databaseUrl: serverDatabaseUrl,
               scratch,
               log,
@@ -925,7 +925,7 @@ async function simulateDrizzleSchemaBackport({
   targetBranch,
   schemaPatch,
   addedMigrations,
-  epochWhen,
+  hashTrackedAfterWhen,
   databaseUrl,
   scratch,
   log,
@@ -1082,7 +1082,7 @@ async function simulateDrizzleSchemaBackport({
 
       const maxPriorWhen = before.entries.reduce(
         (max, e) => (e.when > max ? e.when : max),
-        epochWhen,
+        hashTrackedAfterWhen,
       );
       const createdEntry = after.entries[after.entries.length - 1];
       createdEntry.when = maxPriorWhen + 1;
@@ -1167,7 +1167,11 @@ function assertBaseMigrationsUnmodified({ baseRef, baseMeta, worktreeMeta }) {
   }
 }
 
-function inspectAddedMainMigrations({ baseMeta, worktreeMeta, epochWhen }) {
+function inspectAddedMainMigrations({
+  baseMeta,
+  worktreeMeta,
+  hashTrackedAfterWhen,
+}) {
   assertBaseMigrationsUnmodified({
     baseRef: "origin/main",
     baseMeta,
@@ -1178,9 +1182,9 @@ function inspectAddedMainMigrations({ baseMeta, worktreeMeta, epochWhen }) {
   const added = worktreeMeta.entries.filter((e) => !baseHashes.has(e.hash));
 
   for (const entry of added) {
-    if (entry.when <= epochWhen) {
+    if (entry.when <= hashTrackedAfterWhen) {
       throw new Error(
-        `Added migration '${entry.tag}' has timestamp ${entry.when} <= epoch (${epochWhen}); backported migrations must be post-epoch.`,
+        `Added migration '${entry.tag}' has timestamp ${entry.when} <= hash-tracking cutoff (${hashTrackedAfterWhen}); backported migrations must be newer than the v1.3.81 cutoff.`,
       );
     }
     if (ALLOW_BREAKING_RE.test(entry.sql)) {

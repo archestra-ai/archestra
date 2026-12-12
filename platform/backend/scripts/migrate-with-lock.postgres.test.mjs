@@ -350,7 +350,7 @@ test("builds the MCP service-account index without blocking writes and recovers 
   );
 });
 
-test("upgrades out-of-order post-epoch backports on real Postgres with concurrent replicas, interrupted concurrent index recovery, and pre-epoch protection", {
+test("upgrades out-of-order hash-tracked backports on real Postgres with concurrent replicas, interrupted concurrent index recovery, and legacy skipped-migration protection", {
   skip: !serverUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
   timeout: 180_000,
 }, async (t) => {
@@ -390,7 +390,7 @@ test("upgrades out-of-order post-epoch backports on real Postgres with concurren
   const freshDb = await connect(freshUrl);
 
   root = await mkdtemp(path.join(os.tmpdir(), "archestra-pg-backport-e2e-"));
-  const epoch = 1788918138111;
+  const hashTrackedAfterWhen = 1788918138111;
 
   const makeTrack = async (trackName) => {
     const directory = path.join(root, trackName, "platform/backend");
@@ -460,12 +460,12 @@ export default defineConfig({ dialect: "postgresql", out: "./src/database/migrat
 
   const baseSql = `CREATE TABLE widgets (id text PRIMARY KEY, org text NOT NULL, runs int NOT NULL DEFAULT 0);--> statement-breakpoint
 INSERT INTO widgets (id, org, runs) VALUES ('seed', 'acme', 0);`;
-  // Simulates a legacy pre-epoch migration skipped on an old DB and repaired by 0002_pre_repair.
-  const skippedPreEpochSql = `CREATE TABLE legacy_dead_table (id text PRIMARY KEY);`;
+  // Simulates a legacy timestamp-ordered migration skipped on an old DB and repaired by 0002_pre_repair.
+  const skippedLegacySql = `CREATE TABLE legacy_dead_table (id text PRIMARY KEY);`;
   const preRepairSql = `ALTER TABLE widgets ADD COLUMN repaired_flag text NOT NULL DEFAULT 'ok';`;
   const cutSql = `ALTER TABLE widgets ADD COLUMN cut_v15 boolean NOT NULL DEFAULT true;`;
 
-  // Post-epoch migrations on main (epoch + 100 .. epoch + 600):
+  // Hash-tracked migrations on main (hashTrackedAfterWhen + 100 .. + 600):
   const mainFeat1Sql = `CREATE TABLE main_only_feature (id text PRIMARY KEY, note text NOT NULL);--> statement-breakpoint
 INSERT INTO main_only_feature VALUES ('f1', 'from-0681');`;
   // Non-transactional CONCURRENTLY index migration skipped on stable, so it runs via staged _journal.json on upgrade!
@@ -494,22 +494,22 @@ UPDATE widgets SET runs = runs + 100 WHERE id = 'seed';`;
   const stableTrack = await makeTrack("stable");
   const mainTrack = await makeTrack("main");
 
-  // 1. Seed pre-epoch DB with historical skipped migration (0001_legacy_skipped omitted) + cut at epoch.
+  // 1. Seed DB with historical skipped migration (0001_legacy_skipped omitted) + cut at hashTrackedAfterWhen.
   await stableTrack.setHistory([
     { tag: "0000_base", when: 1000, sql: baseSql },
     { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
-    { tag: "0680_cut", when: epoch, sql: cutSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
   ]);
   const cutRes = await migrate(upgradedUrl, stableTrack.directory).done;
   assert.equal(cutRes.code, 0, cutRes.output);
   await db.query("UPDATE widgets SET repaired_flag = 'customized' WHERE id = 'seed'");
 
-  // 2. Apply TWO backports OUT OF ORDER on stable (fix_b first at epoch+800, earlier fix_a second at epoch+900).
+  // 2. Apply TWO backports OUT OF ORDER on stable (fix_b first at +800, earlier fix_a second at +900).
   await stableTrack.setHistory([
     { tag: "0000_base", when: 1000, sql: baseSql },
     { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
-    { tag: "0680_cut", when: epoch, sql: cutSql },
-    { tag: "0681_fix_b", when: epoch + 800, sql: sharedFixBSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+    { tag: "0681_fix_b", when: hashTrackedAfterWhen + 800, sql: sharedFixBSql },
   ]);
   const bp1 = await migrate(upgradedUrl, stableTrack.directory).done;
   assert.equal(bp1.code, 0, bp1.output);
@@ -518,25 +518,25 @@ UPDATE widgets SET runs = runs + 100 WHERE id = 'seed';`;
   await stableTrack.setHistory([
     { tag: "0000_base", when: 1000, sql: baseSql },
     { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
-    { tag: "0680_cut", when: epoch, sql: cutSql },
-    { tag: "0681_fix_b", when: epoch + 800, sql: sharedFixBSql },
-    { tag: "0682_fix_a", when: epoch + 900, sql: sharedFixASql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+    { tag: "0681_fix_b", when: hashTrackedAfterWhen + 800, sql: sharedFixBSql },
+    { tag: "0682_fix_a", when: hashTrackedAfterWhen + 900, sql: sharedFixASql },
   ]);
   const bp2 = await migrate(upgradedUrl, stableTrack.directory).done;
   assert.equal(bp2.code, 0, bp2.output);
   assert.doesNotMatch(bp2.output, /Staging .* out-of-order/);
 
-  // 3. Configure main history (including 0001_legacy_skipped pre-epoch, and post-epoch 0681..0685 all below epoch+900!).
+  // 3. Configure main history (including 0001_legacy_skipped <= cutoff, and hash-tracked 0681..0685 all below +900!).
   const mainEntries = [
     { tag: "0000_base", when: 1000, sql: baseSql },
-    { tag: "0001_legacy_skipped", when: 2000, sql: skippedPreEpochSql },
+    { tag: "0001_legacy_skipped", when: 2000, sql: skippedLegacySql },
     { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
-    { tag: "0680_cut", when: epoch, sql: cutSql },
-    { tag: "0681_main_feat_1", when: epoch + 100, sql: mainFeat1Sql },
-    { tag: "0682_main_concurrent_idx", when: epoch + 200, sql: mainConcurrentIdxSql },
-    { tag: "0683_fix_a", when: epoch + 300, sql: sharedFixASql },
-    { tag: "0684_main_feat_2", when: epoch + 400, sql: mainFeat2Sql },
-    { tag: "0685_fix_b", when: epoch + 500, sql: sharedFixBSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+    { tag: "0681_main_feat_1", when: hashTrackedAfterWhen + 100, sql: mainFeat1Sql },
+    { tag: "0682_main_concurrent_idx", when: hashTrackedAfterWhen + 200, sql: mainConcurrentIdxSql },
+    { tag: "0683_fix_a", when: hashTrackedAfterWhen + 300, sql: sharedFixASql },
+    { tag: "0684_main_feat_2", when: hashTrackedAfterWhen + 400, sql: mainFeat2Sql },
+    { tag: "0685_fix_b", when: hashTrackedAfterWhen + 500, sql: sharedFixBSql },
   ];
   await mainTrack.setHistory(mainEntries);
 
@@ -586,11 +586,11 @@ UPDATE widgets SET runs = runs + 100 WHERE id = 'seed';`;
   );
   assert.match(combinedOut, /Staging 2 out-of-order pending migration/);
 
-  // 6. Verify pre-epoch skipped migration did NOT run, user customizations survived, and neither backport ran twice.
+  // 6. Verify legacy skipped migration did NOT run, user customizations survived, and neither backport ran twice.
   assert.equal(
     (await db.query("SELECT to_regclass('legacy_dead_table') AS t")).rows[0].t,
     null,
-    "pre-epoch skipped migration must not replay retroactively",
+    "legacy timestamp-ordered skipped migration must not replay retroactively",
   );
   assert.deepEqual(
     (

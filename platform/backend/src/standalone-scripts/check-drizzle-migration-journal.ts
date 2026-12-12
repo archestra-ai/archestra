@@ -80,7 +80,7 @@ export function findMigrationsOlderThanBase(params: {
 }
 
 /**
- * Post-epoch backport deduplication keys migrations in `drizzle.__drizzle_migrations`
+ * Hash-tracked backport deduplication keys migrations in `drizzle.__drizzle_migrations`
  * by SHA-256 SQL hash, so every journal entry must have distinct SQL bytes.
  */
 export function findDuplicateMigrationHashes(

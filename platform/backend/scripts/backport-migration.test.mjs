@@ -90,13 +90,21 @@ export const widgetsTable = pgTable("widgets", {
   const journal0 = JSON.parse(
     readFileSync(path.join(migrationsDir, "meta", "_journal.json"), "utf8"),
   );
-  const epochWhen = journal0.entries[0].when;
+  const hashTrackedAfterWhen = journal0.entries[0].when;
 
   // Cut release/1.5 at 0000_initial_widgets.
   git("branch", "release/1.5");
   git("branch", "release/1.4");
 
-  return { root, backendDir, schemasDir, migrationsDir, git, drizzleKit, epochWhen };
+  return {
+    root,
+    backendDir,
+    schemasDir,
+    migrationsDir,
+    git,
+    drizzleKit,
+    hashTrackedAfterWhen,
+  };
 }
 
 test("backports schema+data and custom data-only migrations across diverged snapshots during git cherry-pick", async (t) => {
@@ -173,12 +181,12 @@ export const widgetsTable = pgTable("widgets", {
   // Auto-detects CHERRY_PICK_HEAD and HEAD!
   const res1 = backportMigrations({
     backendDir: fx.backendDir,
-    epochWhen: fx.epochWhen,
+    hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
   });
   assert.equal(res1.created.length, 1);
   assert.equal(res1.created[0].sourceTag, "0003_widget_timeout_fix");
   assert.equal(res1.created[0].targetTag, "0001_widget_timeout_fix");
-  assert.equal(res1.created[0].when, fx.epochWhen + 1);
+  assert.equal(res1.created[0].when, fx.hashTrackedAfterWhen + 1);
   assert.equal(res1.created[0].hash, expectedHash);
   assert.equal(
     existsSync(path.join(fx.migrationsDir, "0003_widget_timeout_fix.sql")),
@@ -214,11 +222,11 @@ export const widgetsTable = pgTable("widgets", {
   }
   const res2 = backportMigrations({
     backendDir: fx.backendDir,
-    epochWhen: fx.epochWhen,
+    hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
   });
   assert.equal(res2.created.length, 1);
   assert.equal(res2.created[0].targetTag, "0002_cleanup_stale_widgets");
-  assert.equal(res2.created[0].when, fx.epochWhen + 2);
+  assert.equal(res2.created[0].when, fx.hashTrackedAfterWhen + 2);
   assert.equal(res2.created[0].hash, expectedCustomHash);
   assert.equal(
     existsSync(path.join(fx.migrationsDir, "0004_cleanup_stale_widgets.sql")),
@@ -230,16 +238,16 @@ export const widgetsTable = pgTable("widgets", {
     fx.git("commit", "-qm", "chore: regenerate branch-local migration metadata");
   }
 
-  // Verify pre-epoch branch is refused automatically.
+  // Verify a branch predating the v1.3.81 hash-tracking cutoff is refused automatically.
   fx.git("checkout", "-b", "backport/release-1.4/pr-101", "release/1.4");
   assert.throws(() => fx.git("cherry-pick", "-x", schemaFixCommit));
   assert.throws(
     () =>
       backportMigrations({
         backendDir: fx.backendDir,
-        epochWhen: fx.epochWhen + 10_000,
+        hashTrackedAfterWhen: fx.hashTrackedAfterWhen + 10_000,
       }),
-    /predates the set-based migration epoch/,
+    /predates the v1\.3\.81 SQL hash-tracking cutoff/,
   );
   fx.git("cherry-pick", "--abort");
 
@@ -264,7 +272,7 @@ export const widgetsTable = pgTable("widgets", {
     () =>
       backportMigrations({
         backendDir: fx.backendDir,
-        epochWhen: fx.epochWhen,
+        hashTrackedAfterWhen: fx.hashTrackedAfterWhen,
       }),
     /allow-breaking/,
   );

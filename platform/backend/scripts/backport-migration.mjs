@@ -10,15 +10,15 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SET_BASED_MIGRATION_EPOCH_WHEN } from "./stage-pending-migrations.mjs";
+import { HASH_TRACKED_MIGRATIONS_AFTER_WHEN } from "./stage-pending-migrations.mjs";
 
 // ===
 // Public interface
 // ===
 
 /**
- * Backport Drizzle SQL migration(s) from a `main` commit onto a post-epoch
- * `release/X.Y` branch (`release/1.3+`):
+ * Backport Drizzle SQL migration(s) from a `main` commit onto a supported
+ * `release/X.Y` branch (`release/1.3+`, after the `v1.3.81` hash-tracking cutoff):
  *
  * 1. Verifies every source `.sql` migration is expand-only (no `allow-breaking`
  *    override) so intermediate stable branches remain compatible when multiple
@@ -39,7 +39,7 @@ export function backportMigrations(params) {
     backendDir = defaultBackendDir,
     fromCommit,
     baseRef,
-    epochWhen = SET_BASED_MIGRATION_EPOCH_WHEN,
+    hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
     stageGit = true,
   } = params;
 
@@ -84,10 +84,10 @@ export function backportMigrations(params) {
     ...baseJournal.entries.map((entry) => entry.when),
     -1,
   );
-  if (baseMaxWhen < epochWhen) {
+  if (baseMaxWhen < hashTrackedAfterWhen) {
     throw new Error(
       `Target base ${resolvedBase} ends at journal timestamp ${baseMaxWhen}, which predates ` +
-        `the set-based migration epoch (${epochWhen}). Schema/migration backports are only supported on release/1.3+ after the epoch.`,
+        `the v1.3.81 SQL hash-tracking cutoff (${hashTrackedAfterWhen}). Schema/migration backports are only supported on release/1.3+ after that cutoff.`,
     );
   }
 
@@ -129,12 +129,13 @@ export function backportMigrations(params) {
     }
 
     // Compact fork-gap timestamping (`maxPriorWhen + 1`): keeps the stable
-    // branch's journal strictly monotonic and post-epoch while staying inside
+    // branch's journal strictly monotonic and above the hash-tracking cutoff
+    // while staying inside
     // the multi-hour timestamp gap below the next release line's first divergent
     // migration, so even pre-injection images of a newer line never skip DDL.
     const maxPriorWhen = beforeJournal.entries.reduce(
       (max, entry) => (entry.when > max ? entry.when : max),
-      epochWhen,
+      hashTrackedAfterWhen,
     );
     const compactWhen = maxPriorWhen + 1;
     const newEntry = afterJournal.entries[afterJournal.entries.length - 1];
@@ -206,7 +207,7 @@ function parseCliArgs(argv) {
   let fromCommit = null;
   let baseRef = null;
   let stageGit = true;
-  let epochWhen = SET_BASED_MIGRATION_EPOCH_WHEN;
+  let hashTrackedAfterWhen = HASH_TRACKED_MIGRATIONS_AFTER_WHEN;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -220,10 +221,12 @@ function parseCliArgs(argv) {
       baseRef = arg.slice("--base=".length);
     } else if (arg === "--no-stage") {
       stageGit = false;
-    } else if (arg === "--epoch-when" && argv[i + 1]) {
-      epochWhen = Number(argv[++i]);
-    } else if (arg.startsWith("--epoch-when=")) {
-      epochWhen = Number(arg.slice("--epoch-when=".length));
+    } else if (arg === "--hash-tracked-after-when" && argv[i + 1]) {
+      hashTrackedAfterWhen = Number(argv[++i]);
+    } else if (arg.startsWith("--hash-tracked-after-when=")) {
+      hashTrackedAfterWhen = Number(
+        arg.slice("--hash-tracked-after-when=".length),
+      );
     } else if (arg === "--help" || arg === "-h") {
       printUsage();
       process.exit(0);
@@ -232,7 +235,7 @@ function parseCliArgs(argv) {
     }
   }
 
-  return { fromCommit, baseRef, stageGit, epochWhen };
+  return { fromCommit, baseRef, stageGit, hashTrackedAfterWhen };
 }
 
 function printUsage() {

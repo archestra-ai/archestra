@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Check Drizzle upgrade paths across release tracks without connecting to a DB.
 
-Pre-epoch migrations (<= SET_BASED_MIGRATION_EPOCH_WHEN) obey Drizzle's timestamp
-high-water-mark rule so legacy 1.0-1.3 databases never replay historical
-skipped-and-repaired entries. Post-epoch migrations (> SET_BASED_MIGRATION_EPOCH_WHEN,
-starting with release/1.3 after platform-v1.3.81) are tracked by unique SHA-256 SQL
-hash via platform/backend/scripts/stage-pending-migrations.mjs before invoking
+Legacy timestamp-ordered migrations (<= HASH_TRACKED_MIGRATIONS_AFTER_WHEN, up
+through platform-v1.3.81) obey Drizzle's timestamp comparison rule so historical
+1.0-1.3 databases never replay old skipped-and-repaired entries. Hash-tracked
+migrations (> HASH_TRACKED_MIGRATIONS_AFTER_WHEN, everything after platform-v1.3.81)
+are tracked by unique SHA-256 SQL hash via
+platform/backend/scripts/stage-pending-migrations.mjs before invoking
 drizzle-kit migrate, allowing multiple active stable branches (e.g. release/1.3,
 release/1.4, release/1.5) to receive different expand-only backports from main.
 """
@@ -20,9 +21,10 @@ from pathlib import Path
 
 MIGRATIONS = "platform/backend/src/database/migrations"
 STAGE_SCRIPT = "platform/backend/scripts/stage-pending-migrations.mjs"
-# Matches SET_BASED_MIGRATION_EPOCH_WHEN in stage-pending-migrations.mjs
-# (0459_worthless_christian_walker on release/1.3 / platform-v1.3.81).
-SET_BASED_MIGRATION_EPOCH_WHEN = 1788918138111
+# Fixed one-time historical cutoff matching HASH_TRACKED_MIGRATIONS_AFTER_WHEN in
+# stage-pending-migrations.mjs (0459_worthless_christian_walker on release/1.3 /
+# platform-v1.3.81; never updated for future releases).
+HASH_TRACKED_MIGRATIONS_AFTER_WHEN = 1788918138111
 ALLOW_BREAKING_PATTERN = re.compile(
     r"--[ \t]*drizzle-migration-linter:[ \t]*allow-breaking\b",
     re.IGNORECASE,
@@ -120,7 +122,7 @@ def upgrade_errors(
     target,
     repairs,
     *,
-    epoch_when=SET_BASED_MIGRATION_EPOCH_WHEN,
+    hash_tracked_after_when=HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
     target_supports_set_migrations=True,
     carry_forward_superset_hashes=None,
     enforce_fork_gap_ceiling=False,
@@ -140,14 +142,16 @@ def upgrade_errors(
         if not repair:
             errors.append(f"Unknown repair migration: {repair_tag}")
             continue
-        repair_post_epoch = target_supports_set_migrations and repair["when"] > epoch_when
+        repair_is_hash_tracked = (
+            target_supports_set_migrations and repair["when"] > hash_tracked_after_when
+        )
         for tag, expected_hash in replacements.items():
             original = target_by_tag.get(tag)
             if not original or original["hash"] != expected_hash:
                 errors.append(f"{repair_tag}: repair coverage for {tag} does not match its SQL")
             elif repair["when"] <= original["when"]:
                 errors.append(f"{repair_tag}: repair must be newer than {tag}")
-            elif repair_post_epoch or repair["when"] > high_water or repair["hash"] in source_hashes:
+            elif repair_is_hash_tracked or repair["when"] > high_water or repair["hash"] in source_hashes:
                 covered.add(expected_hash)
 
     for entry in source:
@@ -155,7 +159,7 @@ def upgrade_errors(
             continue
         if (
             carry_forward_superset_hashes is not None
-            and entry["when"] > epoch_when
+            and entry["when"] > hash_tracked_after_when
             and entry["hash"] in carry_forward_superset_hashes
         ):
             if entry.get("allow_breaking"):
@@ -168,18 +172,20 @@ def upgrade_errors(
 
     for entry in target:
         applied = entry["hash"] in source_hashes
-        is_post_epoch = target_supports_set_migrations and entry["when"] > epoch_when
-        if is_post_epoch:
+        is_hash_tracked = (
+            target_supports_set_migrations and entry["when"] > hash_tracked_after_when
+        )
+        if is_hash_tracked:
             if enforce_fork_gap_ceiling and entry["when"] <= high_water and not applied and entry["hash"] not in covered:
                 errors.append(
                     f"Backport high-water timestamp ({high_water}) reaches or exceeds newer stable branch "
                     f"migration {entry['tag']} ({entry['when']}), which would skip it on pre-injection "
                     "releases of that line; run 'pnpm --dir backend db:backport-migration' for compact fork-gap timestamps"
                 )
-            # Post-epoch migrations are selected by hash membership via
-            # stage-pending-migrations.mjs: unapplied hashes below high_water are
-            # staged and executed, and already-applied hashes above high_water
-            # are excluded so they never replay.
+            # Hash-tracked migrations (> HASH_TRACKED_MIGRATIONS_AFTER_WHEN) are
+            # selected by SHA-256 hash membership via stage-pending-migrations.mjs:
+            # unapplied hashes below high_water are staged and executed, and
+            # already-applied hashes above high_water are excluded so they never replay.
             continue
         if entry["when"] <= high_water and not applied and entry["hash"] not in covered:
             errors.append(f"Drizzle skips {entry['tag']} ({entry['when']} <= {high_water}); "

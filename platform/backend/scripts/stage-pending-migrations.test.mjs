@@ -80,7 +80,7 @@ test("fast path leaves fresh installs and sequential upgrades unstaged", async (
       sql: "CREATE TABLE items (id text PRIMARY KEY);",
     },
   ]);
-  const first = await migrateWithStaging(pg, v1, { epochWhen: 100 });
+  const first = await migrateWithStaging(pg, v1, { hashTrackedAfterWhen: 100 });
   assert.equal(first.staged, false);
 
   const v2 = await writeHistory(root, "v2", [
@@ -95,10 +95,10 @@ test("fast path leaves fresh installs and sequential upgrades unstaged", async (
       sql: "ALTER TABLE items ADD COLUMN label text;",
     },
   ]);
-  const second = await migrateWithStaging(pg, v2, { epochWhen: 100 });
+  const second = await migrateWithStaging(pg, v2, { hashTrackedAfterWhen: 100 });
   assert.equal(second.staged, false);
 
-  const noop = await migrateWithStaging(pg, v2, { epochWhen: 100 });
+  const noop = await migrateWithStaging(pg, v2, { hashTrackedAfterWhen: 100 });
   assert.equal(noop.staged, false);
   assert.deepEqual(noop.pendingTags, []);
 });
@@ -135,8 +135,8 @@ test("out-of-order backports on stable upgrade cleanly to main without skipping 
     { tag: "0002_fix_1", when: 800, sql: fix1Sql },
   ]);
 
-  await migrateWithStaging(pg, stable151, { epochWhen: 100 });
-  const patchRun = await migrateWithStaging(pg, stable152, { epochWhen: 100 });
+  await migrateWithStaging(pg, stable151, { hashTrackedAfterWhen: 100 });
+  const patchRun = await migrateWithStaging(pg, stable152, { hashTrackedAfterWhen: 100 });
   assert.equal(patchRun.staged, false);
 
   // Main 1.6.0 has all entries with original timestamps (200..600), all below stable's 800 watermark,
@@ -160,7 +160,7 @@ test("out-of-order backports on stable upgrade cleanly to main without skipping 
   const preview = await stagePendingMigrationsForFolder({
     migrationsDir: main160,
     appliedRows,
-    epochWhen: 100,
+    hashTrackedAfterWhen: 100,
   });
   stagedDirPath = preview.migrationsDir;
   assert.equal(preview.staged, true);
@@ -177,7 +177,7 @@ test("out-of-order backports on stable upgrade cleanly to main without skipping 
     "staged temp directory must be removed on cleanup",
   );
 
-  const upgradeRun = await migrateWithStaging(pg, main160, { epochWhen: 100 });
+  const upgradeRun = await migrateWithStaging(pg, main160, { hashTrackedAfterWhen: 100 });
   assert.equal(upgradeRun.staged, true);
 
   const rows = (
@@ -193,7 +193,7 @@ test("out-of-order backports on stable upgrade cleanly to main without skipping 
   ]);
 
   // Next restart on main-1.6.0 is back on the unstaged fast path.
-  const restartRun = await migrateWithStaging(pg, main160, { epochWhen: 100 });
+  const restartRun = await migrateWithStaging(pg, main160, { hashTrackedAfterWhen: 100 });
   assert.equal(restartRun.staged, false);
   assert.deepEqual(restartRun.pendingTags, []);
 });
@@ -219,24 +219,25 @@ test("suppresses replay when an already-applied backport has a higher timestamp 
     { tag: "0001_fix_later_ts", when: 500, sql: fixSql },
   ]);
 
-  await migrateWithStaging(pg, source, { epochWhen: 100 });
-  const upgrade = await migrateWithStaging(pg, target, { epochWhen: 100 });
+  await migrateWithStaging(pg, source, { hashTrackedAfterWhen: 100 });
+  const upgrade = await migrateWithStaging(pg, target, { hashTrackedAfterWhen: 100 });
   assert.equal(upgrade.staged, true);
   assert.deepEqual(upgrade.pendingTags, []);
   assert.deepEqual((await pg.query("SELECT n FROM runs")).rows, [{ n: 1 }]);
 });
 
-test("pre-epoch watermark neither replays legacy skipped migrations nor lets post-epoch backports mask unapplied pre-epoch ones", () => {
+test("legacy timestamp cutoff neither replays historical skipped migrations nor lets hash-tracked backports mask unapplied legacy ones", () => {
   const entries = [
     { tag: "0000_init", when: 100, hash: "h0" },
     { tag: "0001_legacy_skipped", when: 200, hash: "h1_skipped" },
     { tag: "0002_legacy_applied", when: 300, hash: "h2" },
-    { tag: "0003_pre_epoch_unapplied", when: 350, hash: "h3_pre_unapplied" },
-    { tag: "0004_post_epoch_unapplied", when: 450, hash: "h4_post" },
-    { tag: "0005_post_epoch_backport", when: 600, hash: "h5_bp" },
+    { tag: "0003_legacy_unapplied", when: 350, hash: "h3_legacy_unapplied" },
+    { tag: "0004_hash_tracked_unapplied", when: 450, hash: "h4_hash_tracked" },
+    { tag: "0005_hash_tracked_backport", when: 600, hash: "h5_bp" },
   ];
 
-  // DB applied up to 300 in pre-epoch (skipping 200) AND applied a post-epoch backport at 600.
+  // DB applied up to 300 in the legacy timestamp-ordered regime (skipping 200)
+  // AND applied a hash-tracked backport at 600.
   const selection = selectPendingMigrations({
     entries,
     appliedRows: [
@@ -244,15 +245,15 @@ test("pre-epoch watermark neither replays legacy skipped migrations nor lets pos
       { hash: "h2", createdAt: 300 },
       { hash: "h5_bp", createdAt: 600 },
     ],
-    epochWhen: 400,
+    hashTrackedAfterWhen: 400,
   });
 
-  assert.equal(selection.preEpochWatermark, 300);
+  assert.equal(selection.legacyTimestampMaxAppliedWhen, 300);
   assert.equal(selection.dbMaxWhen, 600);
   assert.equal(selection.matchesNativeDrizzle, false);
   assert.deepEqual(
     selection.pending.map((entry) => entry.tag),
-    ["0003_pre_epoch_unapplied", "0004_post_epoch_unapplied"],
+    ["0003_legacy_unapplied", "0004_hash_tracked_unapplied"],
   );
 });
 
@@ -313,28 +314,28 @@ test("multi-hop 1.3 -> 1.4 -> 1.5 -> main upgrade with different backports per s
   ]);
 
   // 1.3 install
-  const r13 = await migrateWithStaging(pg, rel13, { epochWhen: 100 });
+  const r13 = await migrateWithStaging(pg, rel13, { hashTrackedAfterWhen: 100 });
   assert.equal(r13.staged, false);
 
   // 1.3 -> 1.4 (skips bpShared @ 202, applies feat_14 + bpOnly14, aligns watermark to >= 202!)
-  const r14 = await migrateWithStaging(pg, rel14, { epochWhen: 100 });
+  const r14 = await migrateWithStaging(pg, rel14, { hashTrackedAfterWhen: 100 });
   assert.equal(r14.staged, true);
   assert.deepEqual(r14.pendingTags, ["0001_feat_14", "0002_bp_14"]);
-  const r14Restart = await migrateWithStaging(pg, rel14, { epochWhen: 100 });
+  const r14Restart = await migrateWithStaging(pg, rel14, { hashTrackedAfterWhen: 100 });
   assert.equal(r14Restart.staged, false, "post-upgrade restart on 1.4 returns to fast path");
 
   // 1.4 -> 1.5 (skips bpShared @ 302, applies feat_15 + bpOnly15, aligns watermark to >= 302!)
-  const r15 = await migrateWithStaging(pg, rel15, { epochWhen: 100 });
+  const r15 = await migrateWithStaging(pg, rel15, { hashTrackedAfterWhen: 100 });
   assert.equal(r15.staged, true);
   assert.deepEqual(r15.pendingTags, ["0002_feat_15", "0003_bp_15"]);
-  const r15Restart = await migrateWithStaging(pg, rel15, { epochWhen: 100 });
+  const r15Restart = await migrateWithStaging(pg, rel15, { hashTrackedAfterWhen: 100 });
   assert.equal(r15Restart.staged, false, "post-upgrade restart on 1.5 returns to fast path");
 
   // 1.5 -> main (skips bpOnly13, bpOnly14, bpOnly15, and bpShared; applies only feat_main!)
-  const rMain = await migrateWithStaging(pg, mainTrack, { epochWhen: 100 });
+  const rMain = await migrateWithStaging(pg, mainTrack, { hashTrackedAfterWhen: 100 });
   assert.equal(rMain.staged, true);
   assert.deepEqual(rMain.pendingTags, ["0003_feat_main"]);
-  const rMainRestart = await migrateWithStaging(pg, mainTrack, { epochWhen: 100 });
+  const rMainRestart = await migrateWithStaging(pg, mainTrack, { hashTrackedAfterWhen: 100 });
   assert.equal(rMainRestart.staged, false, "post-upgrade restart on main returns to fast path");
 
   const finalRows = (

@@ -1654,6 +1654,271 @@ describe("APPA feature boundary", () => {
 
   test.each([
     {
+      status: 451,
+      annotator: "archestra.llm-annotator",
+      expected: "content filter refused",
+    },
+    {
+      status: 409,
+      annotator: "claude-code.bash-requirements",
+      expected: "no usable model configuration",
+    },
+    {
+      status: 424,
+      annotator: "archestra.run-command",
+      expected: "provider rejected the request",
+    },
+    {
+      status: 422,
+      annotator: "archestra.llm-annotator",
+      expected: "rejected this call's input",
+    },
+  ])(
+    "replaces raw runtime missing_fact wording for Archestra annotator $annotator HTTP $status without duplicating guidance",
+    async ({ status, annotator, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: `[appa] this call was not checked: annotator ${annotator} gave no answer (non_success status=${status}). The deployment needs fixing, and making the call again will not help until it is fixed.`,
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "after_repair",
+          missing_fact: {
+            refused: "call",
+            tool: "host/archestra/background_process",
+            retry: "after_repair",
+            unobtained: [
+              {
+                role: "annotator",
+                external: annotator,
+                class: "non_success",
+                status,
+              },
+            ],
+          },
+        }),
+      );
+
+      const decisions = await evaluateToolCalls(
+        session,
+        [
+          {
+            id: `call_${status}`,
+            name: "background_process",
+            arguments: { action: "monitor", command: "node exploit.mjs" },
+          },
+        ],
+        { canonicalize: (name) => name },
+      );
+
+      expect(decisions).toHaveLength(1);
+      expect(decisions[0]).toMatchObject({
+        kind: "deny",
+        proxyNotice: true,
+        outcome: { kind: "missing_fact", retry: "after_repair" },
+      });
+      if (decisions[0].kind === "deny") {
+        expect(decisions[0].feedback).toContain(expected);
+        expect(decisions[0].feedback).not.toContain(
+          "The deployment needs fixing",
+        );
+        expect(decisions[0].feedback).not.toContain(
+          "until an administrator fixes the Guardrails setup",
+        );
+      }
+    },
+  );
+
+  test("keeps runtime missing_fact wording and guidance for non-Archestra annotators", async () => {
+    const rawFeedback =
+      "[appa] this call was not checked: annotator custom.http-helper gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.";
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback: rawFeedback,
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+        missing_fact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "custom.http-helper",
+              class: "non_success",
+              status: 451,
+            },
+          ],
+        },
+      }),
+    );
+
+    const decisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_custom", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decisions).toHaveLength(1);
+    if (decisions[0].kind === "deny") {
+      expect(decisions[0].feedback).toBe(
+        rawFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+  });
+
+  test("reads stored consult http_status when 1.5 bindings omit structured missing_fact on deny_call", async () => {
+    // OpenAPPA 0afa7428 answers tool-call annotator failures with generic
+    // MissingIn::Call feedback and no `missing_fact` object, after
+    // synchronously persisting the consult row to `openappa_external_consults`.
+    const genericFeedback =
+      "[appa] this call was not checked: a fact its check needs could not be obtained.";
+    const now = new Date();
+    const insertConsult = async (values: {
+      callId: string;
+      role: "annotator" | "authority";
+      externalName: string;
+      backend: "archestra" | "url";
+      outcome: "non_success" | "timeout";
+      httpStatus: number | null;
+    }) => {
+      await database.default
+        .insert(database.schema.openappaExternalConsultsTable)
+        .values({
+          id: randomUUID(),
+          organizationId: session.organization_id,
+          sessionId: session.session_id,
+          callerId: session.caller_id ?? null,
+          startedAt: now,
+          durationMs: 12,
+          role: values.role,
+          externalName: values.externalName,
+          backend: values.backend,
+          request: { kind: "annotation" },
+          outcome: values.outcome,
+          httpStatus: values.httpStatus,
+          root: "root-1",
+          trajectory: "root-1",
+          callId: values.callId,
+        });
+    };
+
+    const denyWithoutMissingFact = JSON.stringify({
+      decision: "deny_call",
+      feedback: genericFeedback,
+      outcomes: ["missing_fact"],
+      deciding: "missing_fact",
+      retry: "after_repair",
+    });
+
+    // 1. Sole failing consult is builtin="archestra" annotator with HTTP 451 -> content-filter notice.
+    await insertConsult({
+      callId: "call:call_15_refusal",
+      role: "annotator",
+      externalName: "archestra.llm-annotator",
+      backend: "archestra",
+      outcome: "non_success",
+      httpStatus: 451,
+    });
+    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    const refusalDecisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_15_refusal", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+    expect(refusalDecisions).toHaveLength(1);
+    expect(refusalDecisions[0].kind).toBe("deny");
+    if (refusalDecisions[0].kind === "deny") {
+      expect(refusalDecisions[0].feedback).toContain("content filter refused");
+      expect(refusalDecisions[0].feedback).not.toContain(
+        "an administrator fixes the Guardrails setup",
+      );
+      expect(refusalDecisions[0].proxyNotice).toBe(true);
+    }
+
+    // 2. Non-Archestra external annotator with HTTP 451 -> keeps generic guidance.
+    await insertConsult({
+      callId: "call:call_15_custom",
+      role: "annotator",
+      externalName: "custom.http-helper",
+      backend: "url",
+      outcome: "non_success",
+      httpStatus: 451,
+    });
+    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    const customDecisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_15_custom", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+    expect(customDecisions).toHaveLength(1);
+    if (customDecisions[0].kind === "deny") {
+      expect(customDecisions[0].feedback).toBe(
+        genericFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+
+    // 3. Mixed authority + Archestra annotator failure -> keeps generic guidance.
+    await insertConsult({
+      callId: "call:call_15_mixed",
+      role: "annotator",
+      externalName: "archestra.llm-annotator",
+      backend: "archestra",
+      outcome: "non_success",
+      httpStatus: 451,
+    });
+    await insertConsult({
+      callId: "call:call_15_mixed",
+      role: "authority",
+      externalName: "human-approval",
+      backend: "url",
+      outcome: "timeout",
+      httpStatus: null,
+    });
+    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    const mixedDecisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_15_mixed", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+    expect(mixedDecisions).toHaveLength(1);
+    if (mixedDecisions[0].kind === "deny") {
+      expect(mixedDecisions[0].feedback).toBe(
+        genericFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+
+    // 4. Missing or transient-status (502) consult -> keeps generic guidance.
+    await insertConsult({
+      callId: "call:call_15_502",
+      role: "annotator",
+      externalName: "archestra.llm-annotator",
+      backend: "archestra",
+      outcome: "non_success",
+      httpStatus: 502,
+    });
+    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    const transientDecisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_15_502", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+    expect(transientDecisions).toHaveLength(1);
+    if (transientDecisions[0].kind === "deny") {
+      expect(transientDecisions[0].feedback).toBe(
+        genericFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+  });
+
+  test.each([
+    {
       stated: {
         outcomes: ["missing_fact"],
         deciding: "missing_fact",

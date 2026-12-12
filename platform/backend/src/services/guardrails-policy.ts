@@ -26,6 +26,7 @@ import {
 import {
   formatHostClientCodingAliases,
   formatHostClientSessionToolRules,
+  formatHostClientSubagentToolRules,
 } from "@/openappa/host-tool-rules";
 import { withoutRepositoryIncludes } from "@/openappa/policy-text";
 import {
@@ -612,30 +613,13 @@ name = "host/archestra/${CURSOR_WEB_SETUP_POLICY_TOOL}"
 delta = {}
 
 # Starting a subagent opens a child trajectory under this deployment's context
-# control; what the subagent hands back is checked when it returns.
-[[policy.tool]]
-name = "host/archestra/Agent"
-delta = {}
+# control; what each subagent hands back is checked when it returns.
+${formatHostClientSubagentToolRules()}
 
-# \`Task\` is the earlier name of \`Agent\`.
-[[policy.tool]]
-name = "host/archestra/Task"
-delta = {}
-
-# Claude Desktop Code tab's local turn UI tools (the desktop equivalents of
-# EndConversation and TodoWrite) render inside the session's own window.
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__wrap_up"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__update_plan"
-delta = {}
-
-# OpenCode, Kilo Code, Codex, Copilot CLI, Grok and Pi session-local built-ins
-# (todo/plan lists, filename globbing, LSP, local skills, native question forms,
-# plan-mode switches and session wakeups) keep the session's label, matching
-# their PascalCase counterparts in the claude-code battery.
+# OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Pi and Claude Desktop Code
+# session-local built-ins, untrusted MCP resource reads, and non-executing
+# background_process management actions keep the policy aligned with the
+# claude-code battery.
 ${formatHostClientSessionToolRules()}
 
 # Cursor checks its chats through hooks that setup writes to

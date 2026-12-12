@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  archestraAnnotatorFailureNotice,
+  isArchestraAnnotator,
+} from "./annotator-status";
 import { NO_REMEDY_PLAN_HINT } from "./no-remedy-plan-hint";
 
 const OutcomeKindSchema = z.enum([
@@ -43,11 +47,37 @@ export type RefusalAction =
   /** The call was not judged; asking again may or may not help. */
   | { kind: "refuse_unjudged"; retry: RetryHint };
 
+/**
+ * A missing fact the runtime decided in this dispatch, never one a receipt
+ * replays: what it refused, and the consults that gave no answer. For the
+ * host's logs, never the model.
+ */
+export const MissingFactSchema = z.object({
+  refused: z.enum(["call", "result", "return", "remedy", "other"]),
+  tool: z.string().nullable(),
+  retry: RetryHintSchema,
+  unobtained: z.array(
+    z.object({
+      role: z.enum([
+        "authority",
+        "sanitizer",
+        "annotator",
+        "audience_source",
+        "context_provider",
+      ]),
+      external: z.string(),
+      class: z.string(),
+      status: z.number().int().nullable(),
+    }),
+  ),
+});
+
 /** The refusal fields of a runtime decision, as its wire spells them. */
 export const RefusalOutcomeFields = {
   outcomes: z.array(OutcomeKindSchema).optional(),
   deciding: OutcomeKindSchema.optional(),
   retry: RetryHintSchema.optional(),
+  missing_fact: MissingFactSchema.optional(),
 };
 
 /** A decision that admits or answers carries no refusal fields. */
@@ -154,6 +184,42 @@ export function receiptRefusalAction(
   );
   if ("problem" in stated) return undefined;
   return refusalAction({ outcome: stated.outcome, offers, review });
+}
+
+/**
+ * Plain, host-owned notice replacing the raw runtime `missing_fact` text when
+ * a denial was caused solely by a non-retryable HTTP status from an
+ * Archestra-hosted (`builtin = "archestra"`) annotator. Returns `null` when
+ * another external role failed or the status has no dedicated explanation, so
+ * callers fall back to the runtime's ruling + generic guidance.
+ */
+export function archestraAnnotatorMissingFactNotice(params: {
+  missingFact: z.infer<typeof MissingFactSchema> | undefined;
+  stage: "proposed" | "executed";
+  archestraAnnotators?: ReadonlySet<string>;
+}): string | null {
+  const unobtained = params.missingFact?.unobtained;
+  if (
+    !unobtained ||
+    unobtained.length === 0 ||
+    !unobtained.every((item) => item.role === "annotator")
+  ) {
+    return null;
+  }
+  for (const item of unobtained) {
+    if (
+      item.class === "non_success" &&
+      item.status !== null &&
+      isArchestraAnnotator(item.external, params.archestraAnnotators)
+    ) {
+      const formatted = archestraAnnotatorFailureNotice({
+        status: item.status,
+        stage: params.stage,
+      });
+      if (formatted) return formatted.notice;
+    }
+  }
+  return null;
 }
 
 /**

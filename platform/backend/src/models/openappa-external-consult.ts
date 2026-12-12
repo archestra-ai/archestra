@@ -1,4 +1,15 @@
-import { and, desc, eq, gte, inArray, lte, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
   type CursorPaginatedResult,
@@ -10,6 +21,7 @@ import { buildTokenizedSearchFilter } from "@/database/utils/text-search";
 import { openPlainJson } from "@/openappa/plaintext-envelope";
 import type {
   ExternalConsult,
+  ExternalConsultBackend,
   ExternalConsultOutcome,
   ExternalConsultRole,
   ExternalConsultSource,
@@ -58,6 +70,51 @@ class OpenappaExternalConsultModel {
       .where(and(...conditions))
       .limit(1);
     return row ? readable(row) : null;
+  }
+
+  /**
+   * Unanswered external consults recorded synchronously for one tool-call
+   * dispatch on 1.5 bindings (prior to #11881) that omit structured
+   * `missing_fact` on `deny_call`.
+   */
+  static async findUnansweredForCall(params: {
+    organizationId: string;
+    sessionId: string;
+    callerId?: string;
+    callId: string;
+    since: Date;
+  }): Promise<
+    Array<{
+      role: ExternalConsultRole;
+      externalName: string;
+      backend: ExternalConsultBackend;
+      outcome: ExternalConsultOutcome;
+      httpStatus: number | null;
+    }>
+  > {
+    return db
+      .select({
+        role: table.role,
+        externalName: table.externalName,
+        backend: table.backend,
+        outcome: table.outcome,
+        httpStatus: table.httpStatus,
+      })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(table.sessionId, params.sessionId),
+          params.callerId
+            ? eq(table.callerId, params.callerId)
+            : isNull(table.callerId),
+          eq(table.callId, params.callId),
+          gte(table.startedAt, params.since),
+          ne(table.outcome, "answered"),
+        ),
+      )
+      .orderBy(desc(table.createdAt), desc(table.id))
+      .limit(16);
   }
 
   /** The cursor that continues right after `row`, for a page cut short. */

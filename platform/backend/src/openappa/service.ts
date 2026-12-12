@@ -29,6 +29,7 @@ import { resolveLogContentMode } from "@/log-content";
 import logger from "@/logging";
 import MemberModel from "@/models/member";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
+import OpenappaExternalConsultModel from "@/models/openappa-external-consult";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import {
   observeOpenappaDispatch,
@@ -63,7 +64,10 @@ import {
   undeclaredToolNotice,
 } from "@/openappa/failure";
 import { retryWhilePolicyMoved } from "@/openappa/policy-moved";
-import { toolEntries } from "@/openappa/policy-text";
+import {
+  archestraBuiltinAnnotators,
+  toolEntries,
+} from "@/openappa/policy-text";
 import {
   parseReviewScope,
   type ReviewScopeItem,
@@ -91,6 +95,8 @@ import type {
 import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
 import {
+  archestraAnnotatorMissingFactNotice,
+  type MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
   type RefusalOutcome,
@@ -1591,6 +1597,7 @@ export async function evaluateToolCalls(
           : {}),
         ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
       };
+      const dispatchStartedAt = new Date(Date.now() - 1000);
       let decision: Awaited<ReturnType<typeof dispatchCall>>;
       try {
         decision = await dispatchCall(event);
@@ -1599,7 +1606,15 @@ export async function evaluateToolCalls(
         // would cancel admitted siblings, including spent approvals.
         const stage = options.executed ? "executed" : "proposed";
         const undeclared = undeclaredToolNotice(error, stage);
-        const unanswered = unansweredAnnotationNotice(error, stage);
+        const archestraAnnotators =
+          undeclared === null
+            ? await resolveArchestraAnnotators(policy)
+            : undefined;
+        const unanswered = unansweredAnnotationNotice(
+          error,
+          stage,
+          archestraAnnotators,
+        );
         const notice: { feedback: string; outcome: RefusalOutcome } | null =
           undeclared !== null
             ? { feedback: undeclared, outcome: INTEGRITY }
@@ -1652,8 +1667,30 @@ export async function evaluateToolCalls(
       // the runtime kept no record of the call: the proxy answers it, and its
       // notice says itself whether to retry. A call that already ran is never
       // asked for again.
-      const unjudged =
+      const stage = options.executed ? "executed" : "proposed";
+      const isUnjudgedMissingFact =
+        decision.decision === "deny_call" && outcome?.kind === "missing_fact";
+      const archestraAnnotatorNotice =
         decision.decision === "deny_call" && outcome?.kind === "missing_fact"
+          ? archestraAnnotatorMissingFactNotice({
+              missingFact:
+                decision.missing_fact ??
+                (outcome.retry === "after_repair"
+                  ? await resolveMissingFactFromConsults({
+                      organizationId: session.organization_id,
+                      sessionId: session.session_id,
+                      callerId: session.caller_id,
+                      callId: event.operation_id,
+                      tool,
+                      since: dispatchStartedAt,
+                    })
+                  : undefined),
+              stage,
+              archestraAnnotators: await resolveArchestraAnnotators(policy),
+            })
+          : null;
+      const unjudged =
+        isUnjudgedMissingFact && archestraAnnotatorNotice === null
           ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
               refusalAction({ outcome, offers: undefined, review: undefined }),
             )
@@ -1662,6 +1699,7 @@ export async function evaluateToolCalls(
         kind: "deny" as const,
         ...(outcome ? { outcome } : {}),
         feedback:
+          archestraAnnotatorNotice ??
           (unofferedAttestation(decision, declaration)
             ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
             : decisionMessage(decision)) + (unjudged ?? ""),
@@ -1678,7 +1716,7 @@ export async function evaluateToolCalls(
               : undefined
             : undefined,
         ...(decision.decision === "deny_call"
-          ? unjudged !== undefined
+          ? isUnjudgedMissingFact
             ? { proxyNotice: true as const }
             : { recorded: true as const }
           : {}),
@@ -2238,6 +2276,56 @@ function decisionMessage(decision: NativeDecision): string {
       return decision.detail;
     default:
       return "OpenAPPA refused this operation";
+  }
+}
+
+async function resolveArchestraAnnotators(
+  policy: SharedPolicy,
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    return archestraBuiltinAnnotators((await policy()).content);
+  } catch {
+    return undefined;
+  }
+}
+
+async function resolveMissingFactFromConsults(params: {
+  organizationId: string;
+  sessionId: string;
+  callerId?: string;
+  callId: string;
+  tool: string;
+  since: Date;
+}): Promise<z.infer<typeof MissingFactSchema> | undefined> {
+  try {
+    const rows = await OpenappaExternalConsultModel.findUnansweredForCall({
+      organizationId: params.organizationId,
+      sessionId: params.sessionId,
+      callerId: params.callerId,
+      callId: params.callId,
+      since: params.since,
+    });
+    if (
+      rows.length === 0 ||
+      !rows.every(
+        (row) => row.role === "annotator" && row.backend === "archestra",
+      )
+    ) {
+      return undefined;
+    }
+    return {
+      refused: "call",
+      tool: params.tool,
+      retry: "after_repair",
+      unobtained: rows.map((row) => ({
+        role: "annotator" as const,
+        external: row.externalName,
+        class: row.outcome,
+        status: row.httpStatus,
+      })),
+    };
+  } catch {
+    return undefined;
   }
 }
 

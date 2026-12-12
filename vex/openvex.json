@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-11T15:28:33Z",
-  "version": 679,
+  "timestamp": "2026-12-12T06:57:46Z",
+  "version": 680,
   "statements": [
     {
       "vulnerability": {
@@ -2601,6 +2601,150 @@
       },
       "products": [
         {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:57Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:57Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
           "@id": "pkg:oci/p4-shim",
           "subcomponents": [
             {
@@ -2676,6 +2820,24 @@
       "timestamp": "2026-11-30T17:30:39Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "openssl-provider-legacy ships only OpenSSL's legacy provider module (ossl-modules/legacy.so, which exports only OSSL_provider_init) with legacy algorithms such as MD4 and RC4. The vulnerable code is in libssl or libcrypto, which Debian packages separately in libssl3t64."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107494"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-107494 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
     },
     {
       "vulnerability": {
@@ -3501,6 +3663,24 @@
       "timestamp": "2026-11-30T17:32:24Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The flaw is in OpenSSL's QUIC server, which a program reaches only through OSSL_QUIC_server_method or SSL_new_listener. No ELF file in the image that links libssl.so.3 (such as libcurl, Python's _ssl, libldap, libssh2 and apt) imports either (readelf --dyn-syms), so nothing in the image runs an OpenSSL QUIC server; node carries its own OpenSSL."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-124709"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.10-1~deb13u1%2Bdhi0"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-11T14:31:58Z",
+      "status_notes": "Debian fixed CVE-2026-124709 in openssl 3.5.10-1~deb13u1 (DSA-6682-1), and the image ships DHI's build of that version, 3.5.10-1~deb13u1+dhi0. Docker Scout lists only DHI's FIPS build, 3.5.10-1~deb13u1+fips+dhi0, as fixed, and that version string sorts above this one, so Scout reports the fixed package as vulnerable."
     },
     {
       "vulnerability": {
@@ -9121,6 +9301,25 @@
       "timestamp": "2026-12-11T15:28:28Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "OUTPUT_CHARSET only matters when a setuid or setgid program runs. p4-shim contains no file with the setuid or setgid bit, and it runs only tini and node /app/server.mjs as uid 65534."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-136270"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/p4-shim",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/glibc@2.41-12%2Bdeb13u5%2Bdhi1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-11T14:36:42Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "glibc passes OUTPUT_CHARSET on only to programs it starts as setuid or setgid (AT_SECURE), so the escalation needs such a program. The image holds no setuid or setgid file, and Archestra runs the container as user 65534 with allowPrivilegeEscalation: false and every capability dropped, so the kernel would ignore those bits anyway. The image runs only tini and node /app/server.mjs."
     },
     {
       "vulnerability": {
@@ -15069,6 +15268,25 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-84243"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/p4-shim",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/glibc@2.41-12%2Bdeb13u5%2Bdhi1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-11T14:36:42Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The attack needs LANGUAGE set in the environment of a program that translates messages through gettext. Nothing outside the container sets that environment: Archestra's pod spec gives the container only P4_SHIM_TOKEN_FILE and PORT, and server.mjs starts p4 with a fixed environment (PATH, HOME, P4TRUST, P4TICKETS, P4PASSWD). The image ships no message catalogs (.mo files)."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-84786"
       },
       "products": [
@@ -15176,6 +15394,25 @@
       "timestamp": "2026-11-30T17:30:40Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "No program in this image loads Debian's libssl.so.3 or libcrypto.so.3. The image runs tini and node /app/server.mjs; node is built with its own statically linked OpenSSL (no libssl or libcrypto NEEDED entry, no reference to libssl.so or libcrypto.so), and readelf -d finds no other ELF file linking them apart from OpenSSL's own modules and engines."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-84786"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/p4-shim",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssl@3.5.9-1~deb13u1%2Bdhi2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-11T14:36:42Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "No program in this image loads Debian's libssl.so.3 or libcrypto.so.3. The image runs tini and node /app/server.mjs; node is built with its own statically linked OpenSSL (no libssl or libcrypto NEEDED entry), and readelf -d finds no other ELF file linking them apart from OpenSSL's own modules and engines. The p4 binary the server starts does not link them either."
     },
     {
       "vulnerability": {

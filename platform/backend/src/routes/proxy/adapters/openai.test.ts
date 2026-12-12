@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { OpenAi } from "@/types";
+import { azureAdapterFactory } from "./azure";
+import { groqAdapterFactory } from "./groq";
+import { mistralAdapterFactory } from "./mistral";
 import { openaiAdapterFactory, withReplyAudioWithinLimit } from "./openai";
+import { xaiAdapterFactory } from "./xai";
 
 function createMockResponse(
   message: OpenAi.Types.ChatCompletionsResponse["choices"][0]["message"],
@@ -1665,8 +1669,14 @@ describe("execute custom-tool normalization", () => {
   });
 });
 
-describe("OpenAIRequestAdapter replayed tool-call ids", () => {
-  test("fits a Gemini call id after the result update looked it up", () => {
+describe.each([
+  openaiAdapterFactory,
+  azureAdapterFactory,
+  groqAdapterFactory,
+  mistralAdapterFactory,
+  xaiAdapterFactory,
+])("$provider replayed tool-call ids", (factory) => {
+  test("updates the result before shortening or preserving the Gemini call id", () => {
     const geminiCallId = `gemsig-${"s".repeat(450)}.gemini-call-read-1`;
     const request = createMockRequest([
       { role: "user", content: "Read a.txt" },
@@ -1684,7 +1694,8 @@ describe("OpenAIRequestAdapter replayed tool-call ids", () => {
       { role: "tool", tool_call_id: geminiCallId, content: "SECRET" },
     ]);
 
-    const adapter = openaiAdapterFactory.createRequestAdapter(request);
+    const adapter = factory.createRequestAdapter(request);
+    expect(adapter.provider).toBe(factory.provider);
     adapter.applyToolResultUpdates({ [geminiCallId]: "sanitized" });
     const messages = adapter.toProviderRequest().messages;
 
@@ -1695,5 +1706,14 @@ describe("OpenAIRequestAdapter replayed tool-call ids", () => {
     expect(JSON.stringify(messages[2])).toContain("sanitized");
     expect(JSON.stringify(messages)).not.toContain("SECRET");
     expect(adapter.getToolResults()[0].id).toBe(geminiCallId);
+
+    const preserved = adapter.toProviderRequest({ preserveToolCallIds: true });
+    expect(preserved.messages[1]).toMatchObject({
+      tool_calls: [{ id: geminiCallId }],
+    });
+    expect(preserved.messages[2]).toMatchObject({
+      tool_call_id: geminiCallId,
+      content: "sanitized",
+    });
   });
 });

@@ -17,7 +17,11 @@ import { LlmProviderApiKeyModelLinkModel, ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import { openappaActor } from "@/openappa/actor";
 import { openappaDeclarations } from "@/openappa/declarations";
-import { OPENAPPA_CONTEXT_HEADER } from "@/openappa/encrypted-chat";
+import {
+  enterOpenappaEncryptedChat,
+  OPENAPPA_CONTEXT_HEADER,
+  withOpenappaContentEncryption,
+} from "@/openappa/encrypted-chat";
 import { withOpenappaReplayOwner } from "@/openappa/replay-owner";
 import { OPENAPPA_ARCHESTRA_ANNOTATOR_PATH } from "@/routes/route-paths";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -41,9 +45,10 @@ describe("archestra annotator", () => {
   let organizationId: string;
   let agentId: string;
   let useDefaultModel: (params: {
-    provider: "openai" | "openrouter" | "kimi-code" | "gemini";
+    provider: "openai" | "openrouter" | "kimi-code" | "gemini" | "anthropic";
     modelId: string;
     organizationId?: string;
+    outputLength?: number;
     /** Leave the organization default alone; only create the key and model. */
     keepDefault?: boolean;
   }) => Promise<{ keyId: string; modelId: string }>;
@@ -78,6 +83,7 @@ describe("archestra annotator", () => {
           provider: params.provider,
           modelId: params.modelId,
           contextLength: 128_000,
+          outputLength: params.outputLength,
           inputModalities: ["text"],
           outputModalities: ["text"],
           supportsToolCalling: true,
@@ -742,6 +748,207 @@ describe("archestra annotator", () => {
     );
 
     expect((await annotate(bearer())).statusCode).toBe(502);
+  });
+
+  test("answers 409 without a tagged retry when Anthropic returns HTTP 200 stop_reason refusal, and redacts refusal text under encrypted chat", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const { keyId } = await useDefaultModel({
+      provider: "anthropic",
+      modelId: "claude-sonnet-5-5",
+    });
+    let shouldRefuse = true;
+    const sent = answerAt(`/v1/anthropic/${agentId}/v1/messages`, () =>
+      shouldRefuse
+        ? HttpResponse.json({
+            id: "msg_refusal",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-5-5",
+            content: [],
+            stop_reason: "refusal",
+            stop_sequence: null,
+            stop_details: {
+              type: "refusal",
+              category: "cyber",
+              explanation:
+                "The model refused to generate output due to cyber risk concerns.",
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          })
+        : HttpResponse.json({
+            id: "msg_ok",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-5-5",
+            content: [{ type: "text", text: '{"rank":"trusted"}' }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 100, output_tokens: 10 },
+          }),
+    );
+
+    const refused = await annotate(bearer());
+
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error.message).toBe(
+      `The model call failed: anthropic/claude-sonnet-5-5 with key "Provider" (${keyId}) refused the prompt (cyber: The model refused to generate output due to cyber risk concerns.)`,
+    );
+    expect(sent).toHaveLength(1);
+
+    const user = await makeUser();
+    await makeMember(user.id, organizationId);
+    enterOpenappaEncryptedChat({
+      organizationId,
+      userId: user.id,
+      audit: {
+        conversationId: "enc-conv-1",
+        dek: Buffer.alloc(32, 7),
+      },
+    });
+    let encryptedResponse: Awaited<ReturnType<typeof annotate>> | undefined;
+    try {
+      await withOpenappaContentEncryption(
+        organizationId,
+        "enc-conv-1",
+        async (encryption) => {
+          encryptedResponse = await app.inject({
+            method: "POST",
+            url: OPENAPPA_ARCHESTRA_ANNOTATOR_PATH,
+            headers: {
+              authorization: bearer(),
+              ...(encryption?.annotatorContext
+                ? { [OPENAPPA_CONTEXT_HEADER]: encryption.annotatorContext }
+                : {}),
+            },
+            remoteAddress: "127.0.0.1",
+            payload: request,
+          });
+        },
+      );
+    } finally {
+      enterOpenappaEncryptedChat(null);
+    }
+    expect(encryptedResponse?.statusCode).toBe(409);
+    expect(encryptedResponse?.json().error.message).toBe(
+      `The model call failed: anthropic/claude-sonnet-5-5 with key "Provider" (${keyId}).`,
+    );
+    expect(sent).toHaveLength(2);
+
+    // A content-filter refusal does not add a structured-format strike.
+    shouldRefuse = false;
+    const recovered = await annotate(bearer());
+    expect(recovered.statusCode).toBe(200);
+    expect(recovered.json()).toEqual({ rank: "trusted" });
+    expect(sent).toHaveLength(3);
+    expect(sent[2].body).toHaveProperty("output_config");
+  });
+
+  test("answers 409 without a second tagged call when a format-skipped model returns content_filter", async () => {
+    await useDefaultModel({
+      provider: "openai",
+      modelId: "gpt-skipped-then-filtered",
+    });
+    let filterTagged = false;
+    const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, (body) => {
+      if ("response_format" in body) {
+        return HttpResponse.json(
+          { error: { message: "Invalid schema.", type: "invalid_request" } },
+          { status: 400 },
+        );
+      }
+      if (filterTagged) {
+        return HttpResponse.json({
+          id: "chatcmpl-filtered",
+          object: "chat.completion",
+          created: 0,
+          model: "gpt-skipped-then-filtered",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "" },
+              finish_reason: "content_filter",
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+        });
+      }
+      return completion('<annotation>{"rank":"trusted"}</annotation>');
+    });
+
+    // First consult teaches formatStrikes to skip structured output.
+    expect((await annotate(bearer())).statusCode).toBe(200);
+    expect(sent).toHaveLength(2);
+
+    filterTagged = true;
+    const filtered = await annotate(bearer());
+    expect(filtered.statusCode).toBe(409);
+    expect(filtered.json().error.message).toContain(
+      "refused the prompt (content_filter)",
+    );
+    expect(sent).toHaveLength(3);
+  });
+
+  test("falls back to tagged headroom retry on structured length truncation without recording a format strike", async () => {
+    await useDefaultModel({
+      provider: "openrouter",
+      modelId: "openai/gpt-reasoning-tight",
+      outputLength: 4_000,
+    });
+    let truncateAtHalfBudget = true;
+    const sent = answerAt(
+      `/v1/openrouter/${agentId}/chat/completions`,
+      (body) => {
+        const cap = Number(body.max_completion_tokens ?? body.max_tokens ?? 0);
+        if (truncateAtHalfBudget && cap <= 2_000) {
+          return HttpResponse.json({
+            id: "chatcmpl-trunc",
+            object: "chat.completion",
+            created: 0,
+            model: "openai/gpt-reasoning-tight",
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: '{"rank":"tr' },
+                finish_reason: "length",
+              },
+            ],
+            usage: {
+              prompt_tokens: 10,
+              completion_tokens: 2_000,
+              total_tokens: 2_010,
+            },
+          });
+        }
+        return "response_format" in body
+          ? completion('{"rank":"trusted"}')
+          : completion('<annotation>{"rank":"suspicious"}</annotation>');
+      },
+    );
+
+    const truncatedThenRecovered = await annotate(bearer());
+    expect(truncatedThenRecovered.statusCode).toBe(200);
+    expect(truncatedThenRecovered.json()).toEqual({ rank: "suspicious" });
+    // 1: structured at 2_000 (length), 2: tagged at 2_000 (length), 3: tagged headroom at 4_000 (stop).
+    expect(
+      sent.map(({ body }) => ({
+        structured: "response_format" in body,
+        cap: body.max_completion_tokens ?? body.max_tokens,
+      })),
+    ).toEqual([
+      { structured: true, cap: 2_000 },
+      { structured: false, cap: 2_000 },
+      { structured: false, cap: 4_000 },
+    ]);
+
+    // Repeat truncation to verify two truncations in a row still do not skip structured output.
+    expect((await annotate(bearer())).statusCode).toBe(200);
+    truncateAtHalfBudget = false;
+    const nextShort = await annotate(bearer());
+    expect(nextShort.statusCode).toBe(200);
+    expect(nextShort.json()).toEqual({ rank: "trusted" });
+    expect("response_format" in sent[sent.length - 1].body).toBe(true);
   });
 
   test("cancels its LLM proxy call when the runtime hangs up", async () => {

@@ -32,7 +32,6 @@ const {
   getOpenappaExternalConsults,
   getOpenappaLabelChanges,
   getOpenAppaYells,
-  getLlmProxyLogExternalAgentIds,
   getLlmProxyLogUserIds,
 } = archestraApiSdk;
 
@@ -49,101 +48,6 @@ export const isSessionId = (value: string): boolean => {
     : value;
   return isUuid(uuid) || openCodeSessionIdRegex.test(value);
 };
-
-export function useInteractions({
-  profileId,
-  externalAgentId,
-  userId,
-  sessionId,
-  startDate,
-  endDate,
-  limit = DEFAULT_TABLE_LIMIT,
-  offset = 0,
-  sortBy,
-  sortDirection = "desc",
-  initialData,
-  enabled = true,
-  refetchInterval,
-}: {
-  profileId?: string;
-  externalAgentId?: string;
-  userId?: string;
-  sessionId?: string;
-  startDate?: string;
-  endDate?: string;
-  limit?: number;
-  offset?: number;
-  sortBy?: NonNullable<
-    archestraApiTypes.GetLlmProxyLogsData["query"]
-  >["sortBy"];
-  sortDirection?: NonNullable<
-    archestraApiTypes.GetLlmProxyLogsData["query"]
-  >["sortDirection"];
-  initialData?: archestraApiTypes.GetLlmProxyLogsResponses["200"];
-  enabled?: boolean;
-  refetchInterval?: number | false;
-} = {}) {
-  return useQuery({
-    queryKey: [
-      "interactions",
-      profileId,
-      externalAgentId,
-      userId,
-      sessionId,
-      startDate,
-      endDate,
-      limit,
-      offset,
-      sortBy,
-      sortDirection,
-    ],
-    queryFn: async () => {
-      const response = await getLlmProxyLogs({
-        query: {
-          ...(profileId ? { profileId } : {}),
-          ...(externalAgentId ? { externalAgentId } : {}),
-          ...(userId ? { userId } : {}),
-          ...(sessionId ? { sessionId } : {}),
-          ...(startDate ? { startDate } : {}),
-          ...(endDate ? { endDate } : {}),
-          limit,
-          offset,
-          ...(sortBy ? { sortBy } : {}),
-          sortDirection,
-        },
-      });
-      const emptyResponse = {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          limit,
-          total: 0,
-          totalPages: 0,
-          hasNext: false,
-          hasPrev: false,
-        },
-      };
-      throwOnApiError(response.error);
-      return response.data ?? emptyResponse;
-    },
-    enabled,
-    // Only use initialData for the first page (offset 0) with default sorting and default limit
-    initialData:
-      offset === 0 &&
-      limit === DEFAULT_TABLE_LIMIT &&
-      sortBy === "createdAt" &&
-      sortDirection === "desc" &&
-      !profileId &&
-      !externalAgentId &&
-      !userId &&
-      !sessionId &&
-      !startDate &&
-      !endDate
-        ? initialData
-        : undefined,
-    ...(refetchInterval ? { refetchInterval } : {}),
-  });
-}
 
 /**
  * The requests of a session that asked for some tool calls, found by reading
@@ -337,17 +241,6 @@ export function useInteraction({
     },
     enabled: enabled && !!interactionId,
     ...(refetchInterval ? { refetchInterval } : {}), // later we might want to switch to websockets or sse, polling for now
-  });
-}
-
-export function useUniqueExternalAgentIds() {
-  return useQuery({
-    queryKey: ["interactions", "externalAgentIds"],
-    queryFn: async () => {
-      const response = await getLlmProxyLogExternalAgentIds();
-      throwOnApiError(response.error);
-      return response.data ?? [];
-    },
   });
 }
 

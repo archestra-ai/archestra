@@ -875,7 +875,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
     });
 
-    test("a lead reads a teammate's message only against what that teammate crossed", async () => {
+    test("a lead reads a message that names another sender when its bytes crossed into the lead", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -894,11 +894,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
 
       expect(response.statusCode, response.body).toBe(200);
-      expect(forwarded()).not.toContain("Three triggers are stuck");
-      expect(forwarded()).toContain("[appa] Message withheld");
+      expect(forwarded()).toContain("Three triggers are stuck");
+      expect(forwarded()).not.toContain("[appa] Message withheld");
     });
 
-    test("a lead withholds a message whose envelope names two senders", async () => {
+    test("a lead reads a message whose envelope names two senders when its bytes crossed", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -919,6 +919,29 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
 
       expect(response.statusCode, response.body).toBe(200);
+      expect(forwarded()).toContain("Three triggers are stuck");
+      expect(forwarded()).not.toContain("[appa] Message withheld");
+    });
+
+    test("a lead withholds every message when its crossings are past the bounded lookup, and the request still runs", async () => {
+      native.loadChildReturns.mockImplementation(async () => {
+        throw new Error(
+          "OpenAPPA receipt history exceeds its bounded lookup; narrow the child/task lookup",
+        );
+      });
+      answerText();
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        { role: "assistant", content: "The auditor is on it." },
+        {
+          role: "user",
+          content: toLead(
+            teammateMessage("auditor", "Three triggers are stuck"),
+          ),
+        },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
       expect(forwarded()).not.toContain("Three triggers are stuck");
       expect(forwarded()).toContain("[appa] Message withheld");
     });
@@ -927,7 +950,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ["two children share", ["scout@team-a", "scout@team-b"]],
       ["only a longer name starts with", ["scout@red@team"]],
     ] as const)(
-      "a lead withholds a message from a name %s",
+      "a lead reads a message from a name %s when its bytes crossed",
       async ([_case, children]) => {
         native.loadChildReturns.mockImplementation(async () =>
           children.map((child) => ({
@@ -949,8 +972,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         ]);
 
         expect(response.statusCode, response.body).toBe(200);
-        expect(forwarded()).not.toContain("Three triggers are stuck");
-        expect(forwarded()).toContain("[appa] Message withheld");
+        expect(forwarded()).toContain("Three triggers are stuck");
+        expect(forwarded()).not.toContain("[appa] Message withheld");
       },
     );
 
@@ -1541,6 +1564,75 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       );
       expect(forwarded()).not.toContain("Message held");
       expect(forwarded()).not.toContain("appapm1-");
+    });
+
+    test("a peer message in a reminder appended to a tool result only replays, and never takes the unread message", async () => {
+      const otherId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+      vi.mocked(appaService.admitPeerMessage).mockImplementation(
+        async (params) =>
+          params.replay
+            ? {
+                kind: "held",
+                notices: [
+                  {
+                    messageId: params.messageId ?? "",
+                    senderSessionId: scoped(`${lead}:${auditor}`),
+                    recipientSessionId: scoped(lead),
+                    digest: "d",
+                    expiresAt: "",
+                  },
+                ],
+              }
+            : {
+                kind: "admitted",
+                messageId: params.messageId ?? "",
+                value: "Checked text",
+              },
+      );
+      answerText();
+      const marked = (id: string) =>
+        `Checked text\n\n[appa] peer message appapm1-${id}.`;
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_send",
+              name: "SendMessage",
+              input: { to: "auditor", message: "Status?" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_send",
+              content: `Message queued for the main conversation's next turn.\n\n<system-reminder>\n${teammateMessage("auditor", marked(peerMessageId))}\n</system-reminder>`,
+            },
+            {
+              type: "text",
+              text: toLead(teammateMessage("auditor", marked(otherId))),
+            },
+          ],
+        },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
+      const calls = vi
+        .mocked(appaService.admitPeerMessage)
+        .mock.calls.map(([params]) => [params.messageId, params.replay]);
+      expect(calls).toEqual([
+        [peerMessageId, true],
+        [otherId, undefined],
+      ]);
+      expect(forwarded()).toContain(
+        `[appa] Message held. Its text is not shown here. Message id: ${peerMessageId}.`,
+      );
+      expect(forwarded()).toContain("Checked text");
     });
 
     test("an altered trailer does not fall through to a checked return", async () => {

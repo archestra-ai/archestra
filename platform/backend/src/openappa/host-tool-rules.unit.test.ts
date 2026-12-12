@@ -400,9 +400,11 @@ annotator = "archestra.llm-annotator"
     const entries = toolEntries(augmented);
     const names = entries.map((entry) => entry.name);
 
-    // Operator rules (including selector-only, builtin:, bare spellings, and annotator opt-outs) stand untouched.
+    // Selector rules stand first while still receiving a plain empty-delta fallback ahead of `*`;
+    // unsuffixed operator rules (builtin:, bare spellings, and annotator opt-outs) suppress the default.
     expect(names.filter((name) => name.includes("todowrite"))).toEqual([
       "host/archestra/todowrite(todos:*secret*)",
+      "host/archestra/todowrite",
     ]);
     expect(names.filter((name) => name.endsWith("glob"))).toEqual([
       "builtin:glob",

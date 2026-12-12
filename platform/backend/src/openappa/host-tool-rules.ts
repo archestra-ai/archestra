@@ -345,7 +345,11 @@ function ruledHostArchestraTools(params: {
 }): Set<string> {
   const { rootContent, rootDocument, hostAliases, batteries } = params;
   const ruled = new Set<string>();
+  // Only an unsuffixed rule covers every call of its tool; an argument selector
+  // matches its named subset and leaves the remaining calls to a plain fallback
+  // ahead of `*` (matching withServerCatchAll in policy-text.ts).
   for (const entry of toolEntries(rootContent)) {
+    if (entry.name.includes("(")) continue;
     const canonical = canonicalHostArchestraRuleTarget(entry.name);
     if (canonical) ruled.add(canonical);
   }
@@ -353,10 +357,10 @@ function ruledHostArchestraTools(params: {
     for (const policy of [battery.targetPolicy, battery.policy]) {
       if (!policy) continue;
       for (const entry of toolEntries(policy)) {
-        const base = stripRuleSelector(entry.name);
-        const direct = canonicalHostArchestraRuleTarget(base);
+        if (entry.name.includes("(")) continue;
+        const direct = canonicalHostArchestraRuleTarget(entry.name);
         if (direct) ruled.add(direct);
-        const hostMatch = /^host\/([^/]+)\/(.+)$/.exec(base);
+        const hostMatch = /^host\/([^/]+)\/(.+)$/.exec(entry.name);
         if (!hostMatch) continue;
         const [, sourceHost, tool] = hostMatch;
         const targets = hostAliases?.[sourceHost];
@@ -370,29 +374,24 @@ function ruledHostArchestraTools(params: {
     }
   }
   for (const mapped of mappedToolNames(rootDocument, hostAliases, batteries)) {
+    if (mapped.includes("(")) continue;
     const canonical = canonicalHostArchestraRuleTarget(mapped);
     if (canonical) ruled.add(canonical);
   }
   return ruled;
 }
 
-function stripRuleSelector(name: string): string {
-  const open = name.indexOf("(");
-  return open === -1 ? name : name.slice(0, open);
-}
-
 function canonicalHostArchestraRuleTarget(name: string): string | null {
-  const base = stripRuleSelector(name);
-  if (base === "*") return null;
-  if (base.startsWith(`host/${ARCHESTRA_HOST_TARGET}/`)) return base;
-  if (base.startsWith("builtin:")) {
-    return `host/${ARCHESTRA_HOST_TARGET}/${base.slice("builtin:".length)}`;
+  if (name === "*") return null;
+  if (name.startsWith(`host/${ARCHESTRA_HOST_TARGET}/`)) return name;
+  if (name.startsWith("builtin:")) {
+    return `host/${ARCHESTRA_HOST_TARGET}/${name.slice("builtin:".length)}`;
   }
   if (
-    !base.includes("/") &&
-    (!base.includes("__") || base.indexOf("__") !== base.lastIndexOf("__"))
+    !name.includes("/") &&
+    (!name.includes("__") || name.indexOf("__") !== name.lastIndexOf("__"))
   ) {
-    return `host/${ARCHESTRA_HOST_TARGET}/${base}`;
+    return `host/${ARCHESTRA_HOST_TARGET}/${name}`;
   }
   return null;
 }

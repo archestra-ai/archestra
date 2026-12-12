@@ -537,7 +537,7 @@ fetch_url = [{ name = "host/archestra/webfetch", args = { url = "url" } }]`;
       )
       .replace(
         /\n# OpenCode, Kilo Code and Codex[\s\S]*?(?=\n# Cursor checks its chats)/,
-        "",
+        '\n[[policy.tool]]\nname = "host/archestra/todoread(filter:*secret*)"\nrequires = { attention = ["human-approval"] }\ndelta = {}\n',
       )}
 [[policy.tool]]
 name = "host/archestra/publish_probe"
@@ -608,6 +608,12 @@ requires = { trust = "trusted" }
       "kilo-todowrite-preserves-narrowing": `${call("host/archestra/read", { filePath: "/repo/.env" })}${call("host/archestra/todowrite", { todos: "[]" })}${probe}`,
       "alias-backed-lsp-env": `${call("host/archestra/lsp", { filePath: "/repo/.env" })}${probe}`,
       "alias-backed-lsp-readme": `${call("host/archestra/lsp", { filePath: "/repo/README.md" })}${probe}`,
+      "selector-todoread-matched": call("host/archestra/todoread", {
+        filter: "my-secret-items",
+      }),
+      "selector-todoread-fallback": call("host/archestra/todoread", {
+        filter: "ordinary",
+      }),
       "kilo-question": call("host/archestra/question", {
         questions: "[]",
       }),
@@ -635,6 +641,8 @@ requires = { trust = "trusted" }
       ],
       "alias-backed-lsp-env": ["allow", "authority human-approval"],
       "alias-backed-lsp-readme": ["allow", "allow"],
+      "selector-todoread-matched": ["authority human-approval"],
+      "selector-todoread-fallback": ["allow"],
       "kilo-question": ["allow"],
       "opencode-glob": ["allow", "allow"],
       "opencode-websearch": ["allow", "authority human-approval"],

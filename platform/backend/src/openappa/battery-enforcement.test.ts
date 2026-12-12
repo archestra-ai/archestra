@@ -869,6 +869,70 @@ requires = { attention = ["blocked"] }
       "kilo-session-ui": ["allow", "allow", "allow"],
     });
   });
+
+  test("preserves an explicit operator alias for background_process instead of shadowing management actions with empty-delta rules", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeAdmin();
+    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+
+    // Explicitly alias background_process onto coding's web_search rule
+    // (delta = { trust = "suspicious" }) without any root background_process
+    // rules, verifying v16 backfill does not inject delta = {} selectors that
+    // would shadow the operator's contract for logs/list/status/stop.
+    const explicitAliasPolicy = `${initialPolicy()
+      .replace(
+        /\[aliases\.tool\.coding\][\s\S]*?(?=\n\[policy\])/,
+        `[aliases.tool.coding]
+shell = [{ name = "host/archestra/bash", args = { command = "command" } }]
+web_search = [
+  { name = "host/archestra/websearch" },
+  { name = "host/archestra/background_process" },
+]
+`,
+      )
+      .replace(
+        /\[\[policy\.tool\]\]\nname = "host\/archestra\/background_process\(action:[^"]+\)"\ndelta = \{\}\n*/g,
+        "",
+      )}
+[[policy.tool]]
+name = "host/archestra/trusted_sink"
+delta = {}
+requires = { trust = "trusted" }
+`;
+
+    await declareRoot({
+      organizationId,
+      userId: admin.id,
+      content: explicitAliasPolicy,
+    });
+    const recompiled = await openappaBatteriesService.recompile(organizationId);
+    expect(recompiled.lastError).toBeNull();
+
+    const dispatched = await replay({
+      organizationId,
+      scenarios: {
+        "bg-logs-keeps-explicit-alias": `host/archestra/background_process {\n  action: "logs"\n  id: "bg-1"\n}\nexpect allow\nhost/archestra/trusted_sink {}\nexpect allow\n`,
+        "bg-list-keeps-explicit-alias": `host/archestra/background_process {\n  action: "list"\n}\nexpect allow\nhost/archestra/trusted_sink {}\nexpect allow\n`,
+      },
+    });
+    expect(
+      Object.fromEntries(
+        Object.entries(dispatched).map(([path, file]) => [
+          path,
+          file.steps.map(stepOutcome),
+        ]),
+      ),
+    ).toEqual({
+      "bg-logs-keeps-explicit-alias": ["allow", "authority human-approval"],
+      "bg-list-keeps-explicit-alias": ["allow", "authority human-approval"],
+    });
+  });
 });
 
 type ReplayFile = {

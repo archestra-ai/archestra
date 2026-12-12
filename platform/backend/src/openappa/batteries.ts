@@ -1456,6 +1456,7 @@ class OpenAppaBatteriesService {
         batteries: composed,
       }),
       batteries: composed,
+      originalRoot: root.content,
     });
     let result = await native.composeOpenappaPolicy({
       root: augmentedRoot,

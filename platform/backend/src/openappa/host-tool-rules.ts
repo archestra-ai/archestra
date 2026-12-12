@@ -153,6 +153,13 @@ export function withHostClientToolRules(params: {
     policy: string;
     targetPolicy?: string;
   }>;
+  /**
+   * The root document before `withHostClientCodingAliases` ran, when the
+   * caller chained both helpers. Lets `background_process` management defaults
+   * distinguish the auto-injected `coding.shell` alias from an operator's own
+   * explicit alias or battery contract.
+   */
+  originalRoot?: string;
 }): string {
   const claudeCodeActive = params.batteries.some(
     (battery) =>
@@ -216,15 +223,32 @@ export function withHostClientToolRules(params: {
   }
 
   // Selector-scoped safe management actions for background_process. Skip if
-  // the root declares an explicit bare rule for background_process, and skip
-  // any action selector the root already declares.
+  // the original root or any active battery already governs background_process
+  // via a bare rule, a battery rule, or an explicit `[aliases.tool.*]` mapping
+  // (ignoring only the `coding.shell` alias that `withHostClientCodingAliases`
+  // just auto-injected). Skip any action selector the root already declares.
   const backgroundProcessTarget = `host/${ARCHESTRA_HOST_TARGET}/${BACKGROUND_PROCESS_TOOL_NAME}`;
-  const hasBareBackgroundProcessRule = rootEntries.some(
-    (entry) =>
-      !entry.name.includes("(") &&
-      canonicalHostArchestraRuleTarget(entry.name) === backgroundProcessTarget,
+  const originalDocument =
+    params.originalRoot !== undefined
+      ? (parsePolicyToml(params.originalRoot) ?? document)
+      : document;
+  const originalHostAliases = asRecord(
+    asRecord(originalDocument.aliases)?.host,
   );
-  if (!hasBareBackgroundProcessRule) {
+  const hasExplicitBackgroundProcessContract =
+    rootEntries.some(
+      (entry) =>
+        !entry.name.includes("(") &&
+        canonicalHostArchestraRuleTarget(entry.name) ===
+          backgroundProcessTarget,
+    ) ||
+    hasBatteryRuleOrAlias({
+      target: backgroundProcessTarget,
+      rootDocument: originalDocument,
+      hostAliases: originalHostAliases,
+      batteries: params.batteries,
+    });
+  if (!hasExplicitBackgroundProcessContract) {
     const existingRootSelectors = new Set(
       rootEntries
         .map((entry) => canonicalHostArchestraRuleExact(entry.name))
@@ -536,6 +560,45 @@ function hasGovernedSubagentPosture(
       entry.forwards === undefined
     );
   });
+}
+
+function hasBatteryRuleOrAlias(params: {
+  target: string;
+  rootDocument: Record<string, unknown>;
+  hostAliases: Record<string, unknown> | null;
+  batteries: ReadonlyArray<{
+    name: string;
+    policy: string;
+    targetPolicy?: string;
+  }>;
+}): boolean {
+  const { target, rootDocument, hostAliases, batteries } = params;
+  for (const mapped of mappedToolNames(rootDocument, hostAliases, batteries)) {
+    if (canonicalHostArchestraRuleTarget(mapped) === target) return true;
+  }
+  for (const battery of batteries) {
+    for (const policy of [battery.targetPolicy, battery.policy]) {
+      if (!policy) continue;
+      for (const entry of toolEntries(policy)) {
+        const base = stripRuleSelector(entry.name);
+        if (canonicalHostArchestraRuleTarget(base) === target) return true;
+        const hostMatch = /^host\/([^/]+)\/(.+)$/.exec(base);
+        if (!hostMatch) continue;
+        const [, sourceHost, tool] = hostMatch;
+        const targets = hostAliases?.[sourceHost];
+        if (!Array.isArray(targets)) continue;
+        for (const hostTarget of targets) {
+          if (
+            hostTarget === ARCHESTRA_HOST_TARGET &&
+            `host/${ARCHESTRA_HOST_TARGET}/${tool}` === target
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function ruledHostArchestraTools(params: {

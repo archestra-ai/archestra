@@ -628,6 +628,7 @@ annotator = "archestra.llm-annotator"
     const augmented = withHostClientToolRules({
       root: withAliases,
       batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+      originalRoot: legacyRoot,
     });
     const entries = toolEntries(augmented);
     expect(
@@ -666,6 +667,65 @@ annotator = "archestra.llm-annotator"
       }),
     ).map((entry) => entry.name);
     expect(bareNames).not.toContain(
+      "host/archestra/background_process(action:list)",
+    );
+
+    // An explicit operator alias (e.g. private battery contract) or battery-owned
+    // rule for background_process must not be shadowed by injected management rules.
+    const explicitAliasRoot = `include = ["batteries/coding/appa.toml", "batteries/claude-code/appa.toml", "batteries/private/appa.toml"]
+
+[aliases.host]
+claude-code = ["archestra"]
+
+[aliases.tool.private]
+background = [{ name = "host/archestra/background_process" }]
+
+[policy]
+version = 2
+
+[[policy.tool]]
+name = "*"
+annotator = "archestra.llm-annotator"
+`;
+    const explicitAliased = withHostClientToolRules({
+      root: withHostClientCodingAliases({
+        root: explicitAliasRoot,
+        batteries: ACTIVE_CODING_BATTERIES,
+      }),
+      batteries: ACTIVE_CLAUDE_CODE_BATTERIES,
+      originalRoot: explicitAliasRoot,
+    });
+    const explicitAliasNames = toolEntries(explicitAliased).map(
+      (entry) => entry.name,
+    );
+    for (const action of ["list", "status", "logs", "stop"]) {
+      expect(explicitAliasNames).not.toContain(
+        `host/archestra/background_process(action:${action})`,
+      );
+    }
+
+    // A battery-declared rule for host/claude-code/background_process also stands untouched.
+    const batteriesWithBackgroundRule = [
+      {
+        name: "claude-code",
+        policy: `[policy]
+version = 2
+
+[[policy.tool]]
+name = "host/claude-code/background_process"
+requires = { trust = "trusted" }
+delta = { audience = ["self"] }
+`,
+      },
+    ];
+    const batteryRuledNames = toolEntries(
+      withHostClientToolRules({
+        root: legacyRoot,
+        batteries: batteriesWithBackgroundRule,
+        originalRoot: legacyRoot,
+      }),
+    ).map((entry) => entry.name);
+    expect(batteryRuledNames).not.toContain(
       "host/archestra/background_process(action:list)",
     );
   });

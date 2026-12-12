@@ -329,6 +329,11 @@ def status_marker(number, target):
     return f"<!-- archestra-backport:{number}:{target} -->"
 
 
+def line_version(target):
+    major, minor = target.removeprefix("release/").split(".")
+    return int(major), int(minor)
+
+
 def backport_branch(number, target):
     return f"backport/{target.replace('/', '-')}/pr-{number}"
 

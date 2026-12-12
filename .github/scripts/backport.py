@@ -23,11 +23,23 @@ AGENT_MARKER = "<!-- archestra-backport-agent -->"
 # At most this many agent runs are requested by one scan.
 MAX_AGENT_REQUESTS = 10
 
-# Status line for a conflict that this run hands to the agent. backport.yml
-# starts the agent right after the scan, and backport-fixer.py then replaces
-# this line with the run link (or with manual steps if the run fails to start).
+# Minimum release line supporting Drizzle SQL migration backports once the
+# release branch includes the migration-backport runtime scripts.
+MIN_MIGRATION_BACKPORT_LINE = (1, 3)
+MIGRATION_BACKPORT_SCRIPT = "platform/backend/scripts/backport-migration.mjs"
+STAGE_PENDING_SCRIPT = "platform/backend/scripts/stage-pending-migrations.mjs"
+
+# Status line for a conflict (or Drizzle schema/migration backport) that this
+# run hands to the agent. backport.yml starts the agent right after the scan,
+# and backport-fixer.py then replaces this line with the run link (or with
+# manual steps if the run fails to start).
 AGENT_STARTING = ("The cherry-pick conflicts with this release branch. Starting the Backport Fixer agent "
                   "to resolve it; this comment links its run once it starts. Nothing merges without review.")
+MIGRATION_AGENT_STARTING = (
+    "This PR changes database schemas or migrations. "
+    "Starting the Backport Fixer agent to regenerate branch-local Drizzle migration metadata "
+    "and verify upgrade convergence; this comment links its run once it starts. Nothing merges without review."
+)
 
 
 class ManualBackportRequired(Exception):
@@ -35,6 +47,10 @@ class ManualBackportRequired(Exception):
 
 
 class CherryPickConflict(ManualBackportRequired):
+    pass
+
+
+class MigrationBackportAgentRequired(ManualBackportRequired):
     pass
 
 
@@ -143,20 +159,69 @@ class Backporter:
                 continue
             try:
                 if has_schema_changes(files):
-                    raise ManualBackportRequired("This PR changes database schemas or migrations. Stable fixes exclude schema migrations; prepare a separately reviewed fix without those changes.")
+                    if line_version(target) < MIN_MIGRATION_BACKPORT_LINE:
+                        raise ManualBackportRequired(
+                            "This PR changes database schemas or migrations. Stable fixes on lines before "
+                            "`release/1.3` exclude schema migrations; prepare a separately reviewed fix without those changes."
+                        )
+                    if not self.target_supports_migration_backports(target):
+                        raise ManualBackportRequired(
+                            f"This PR changes database schemas or migrations, and `{target}` does not yet include "
+                            f"the migration-backport tooling (`{MIGRATION_BACKPORT_SCRIPT}`). Backport the "
+                            f"migration-backport infrastructure PR onto `{target}` first, or prepare a separately "
+                            "reviewed fix without schema migrations."
+                        )
+                    # Branch-local Drizzle snapshots and _journal.json must always be regenerated via
+                    # `db:backport-migration` (even when Git's 3-way merge would not textually conflict),
+                    # which requires an environment with dependencies installed (the Backport Fixer agent or local dev).
+                    if self.find_backport(number, target):
+                        print(f"Backport already exists for #{number} onto {target}.")
+                        continue
+                    raise MigrationBackportAgentRequired(
+                        "This PR changes database schemas or migrations. "
+                        "Backport it manually with `git cherry-pick -x` followed by "
+                        "`pnpm --dir platform/backend db:backport-migration` and "
+                        "`pnpm --dir platform/backend test:migration-upgrades`; no branch was pushed."
+                    )
                 self.backport(pr, target, sha, len(parents) > 1)
+            except MigrationBackportAgentRequired as error:
+                self.conflict(
+                    number,
+                    target,
+                    sha,
+                    len(parents) > 1,
+                    str(error),
+                    has_migrations=True,
+                    starting_message=MIGRATION_AGENT_STARTING,
+                )
             except CherryPickConflict as error:
                 self.conflict(number, target, sha, len(parents) > 1, str(error))
             except ManualBackportRequired as error:
                 self.report(number, target, str(error))
 
-    def conflict(self, number, target, sha, is_merge, message):
+    def conflict(
+        self,
+        number,
+        target,
+        sha,
+        is_merge,
+        message,
+        *,
+        has_migrations=False,
+        starting_message=AGENT_STARTING,
+    ):
         if not self.agent_enabled or len(self.agent_requests) >= MAX_AGENT_REQUESTS:
             self.report(number, target, message)
             return
-        comment_id = self.report(number, target, AGENT_STARTING)
-        self.agent_requests.append({"pull_request": number, "target": target, "commit": sha,
-                                    "merge_commit": is_merge, "comment_id": comment_id})
+        comment_id = self.report(number, target, starting_message)
+        self.agent_requests.append({
+            "pull_request": number,
+            "target": target,
+            "commit": sha,
+            "merge_commit": is_merge,
+            "has_migrations": has_migrations,
+            "comment_id": comment_id,
+        })
 
     def backport(self, pr, target, sha, is_merge):
         number = pr["number"]
@@ -239,6 +304,13 @@ class Backporter:
         data = json.loads(result.stdout)
         return [item for page in data for item in page] if paginate else data
 
+    def target_supports_migration_backports(self, target):
+        self.fetch(target)
+        return all(
+            self.git("cat-file", "-e", f"origin/{target}:{script}", check=False).returncode == 0
+            for script in (MIGRATION_BACKPORT_SCRIPT, STAGE_PENDING_SCRIPT)
+        )
+
     def fetch(self, branch):
         self.git("fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
 
@@ -257,14 +329,26 @@ def status_marker(number, target):
     return f"<!-- archestra-backport:{number}:{target} -->"
 
 
+def line_version(target):
+    major, minor = target.removeprefix("release/").split(".")
+    return int(major), int(minor)
+
+
 def backport_branch(number, target):
     return f"backport/{target.replace('/', '-')}/pr-{number}"
 
 
 def has_schema_changes(files):
-    return any(name.startswith("platform/backend/src/database/schemas/") or
-               (name.startswith("platform/backend/src/database/migrations/") and
-                (name.endswith(".sql") or "/meta/" in name)) for name in files)
+    # Pure TypeScript edits under src/database/schemas/ without SQL or Drizzle
+    # meta/ changes (e.g. $type<>, relations(), comments — already verified to
+    # have zero DDL drift on main) cherry-pick like ordinary code; only commits
+    # touching Drizzle SQL migrations or meta/ snapshots/journals require
+    # branch-local metadata regeneration via db:backport-migration.
+    return any(
+        name.startswith("platform/backend/src/database/migrations/")
+        and (name.endswith(".sql") or "/meta/" in name)
+        for name in files
+    )
 
 
 def main():

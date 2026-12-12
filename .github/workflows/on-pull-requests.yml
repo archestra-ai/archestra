@@ -314,6 +314,8 @@ jobs:
       # Rust pins, so it runs here on every queue entry rather than in the
       # Rust checks, which skip when no Rust input changed.
       - name: Fast static and copy checks
+        env:
+          ARCHESTRA_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: |
           pnpm exec turbo check:commit --filter=@backend
           pnpm check:white-label

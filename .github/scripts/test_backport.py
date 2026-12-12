@@ -181,7 +181,7 @@ class BackportTests(unittest.TestCase):
         self.bot.poll()
         self.assertEqual(self.bot.agent_requests, [{
             "pull_request": 42, "target": "release/1.3", "commit": self.pr["merge_commit_sha"],
-            "merge_commit": False, "comment_id": 1}])
+            "merge_commit": False, "has_migrations": False, "comment_id": 1}])
         # The comment says the agent is starting, not to resolve it by hand.
         self.assertIn("Starting the Backport Fixer agent", self.bot.comments[0]["body"])
         self.assertNotIn("Resolve it manually", self.bot.comments[0]["body"])
@@ -244,6 +244,72 @@ class BackportTests(unittest.TestCase):
         self.bot.run(42)
         self.assertEqual(self.bot.pulls, [])
         self.assertIn("schema migrations", self.bot.comments[0]["body"])
+
+    def test_schema_changes_automatically_delegate_to_backport_fixer_on_injected_13_plus_lines(self):
+        # Enable release/1.2 (pre-1.3, never eligible), release/1.3 (injected),
+        # release/1.4 (not yet injected), and release/1.5 (injected).
+        self.git("push", "origin", "main:release/1.2")
+
+        for script in (backport.MIGRATION_BACKPORT_SCRIPT, backport.STAGE_PENDING_SCRIPT):
+            target_file = self.repo / script
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            target_file.write_text("// migration backport tooling\n")
+        self.commit("feat: add migration backport tooling")
+        self.git("push", "origin", "main:main", "main:release/1.3", "main:release/1.5")
+
+        self.bot.targets.update({"release/1.2", "release/1.5"})
+        self.bot.labels.append({"name": "backport release/1.5"})
+
+        schema = self.repo / "platform/backend/src/database/migrations/0001_change.sql"
+        schema.parent.mkdir(parents=True, exist_ok=True)
+        schema.write_text("ALTER TABLE example ADD COLUMN value text;")
+        self.pr["merge_commit_sha"] = self.commit("fix: schema change")
+        self.git("push", "origin", "main")
+
+        # With only `backport release/X.Y` labels (no extra opt-in label needed):
+        # - release/1.2 fails as pre-1.3
+        # - release/1.4 fails because tooling hasn't been backported to release/1.4 yet
+        # - release/1.3 & release/1.5 automatically delegate to the Backport Fixer agent!
+        self.pr["labels"] = [
+            {"name": "backport release/1.2"},
+            {"name": "backport release/1.3"},
+            {"name": "backport release/1.4"},
+            {"name": "backport release/1.5"},
+        ]
+        self.bot.agent_enabled = True
+        self.bot.run(42)
+        self.assertEqual(self.bot.pulls, [])
+        self.assertEqual(
+            [(req["target"], req["has_migrations"]) for req in self.bot.agent_requests],
+            [("release/1.3", True), ("release/1.5", True)],
+        )
+        bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
+        self.assertIn("before `release/1.3` exclude schema migrations", bodies["<!-- archestra-backport:42:release/1.2 -->"])
+        self.assertIn("does not yet include the migration-backport tooling", bodies["<!-- archestra-backport:42:release/1.4 -->"])
+        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.3 -->"])
+        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.5 -->"])
+
+        # Once the tooling PR is injected onto release/1.4, release/1.4 delegates automatically too!
+        self.git("push", "origin", "origin/release/1.3:refs/heads/release/1.4")
+        self.bot.agent_requests = []
+        self.bot.run(42, "release/1.4")
+        self.assertEqual(
+            [(req["target"], req["has_migrations"]) for req in self.bot.agent_requests],
+            [("release/1.4", True)],
+        )
+        bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
+        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.4 -->"])
+
+    def test_ts_only_schema_change_without_sql_migration_cherry_picks_normally(self):
+        ts_schema = self.repo / "platform/backend/src/database/schemas/agent.ts"
+        ts_schema.parent.mkdir(parents=True, exist_ok=True)
+        ts_schema.write_text("export type AgentJsonMeta = { version: 2 };\n")
+        self.pr["merge_commit_sha"] = self.commit("fix(types): narrow JSONB schema $type annotation")
+        self.git("push", "origin", "main")
+        self.bot.agent_enabled = True
+        self.bot.run(42)
+        self.assertEqual(self.bot.agent_requests, [])
+        self.assertEqual({pr["base"] for pr in self.bot.pulls}, {"release/1.3"})
 
     def test_unmerged_or_non_main_source_is_rejected(self):
         self.pr["merged"] = False

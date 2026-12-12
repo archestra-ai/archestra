@@ -153,7 +153,7 @@ test("builds the MCP service-account index without blocking writes and recovers 
   await database.query(
     `
     INSERT INTO mcp_tool_calls (payload)
-    SELECT repeat(md5(value::text), 8)
+    SELECT repeat(encode(sha256(value::text::bytea), 'hex'), 4)
     FROM generate_series(1, 1000000) AS value
   `,
   );
@@ -350,6 +350,318 @@ test("builds the MCP service-account index without blocking writes and recovers 
   );
 });
 
+test("upgrades out-of-order hash-tracked backports on real Postgres with concurrent replicas, interrupted concurrent index recovery, and legacy skipped-migration protection", {
+  skip: !serverUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+  timeout: 180_000,
+}, async (t) => {
+  const name = `backport_e2e_${randomUUID().replaceAll("-", "")}`;
+  const freshName = `backport_fresh_${randomUUID().replaceAll("-", "")}`;
+  const admin = new pg.Client({ connectionString: serverUrl });
+  await admin.connect();
+  const clients = [];
+  let root;
+  t.after(async () => {
+    await Promise.allSettled(clients.map((client) => client.end()));
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE IF EXISTS ${freshName} WITH (FORCE)`);
+    await admin.end();
+    if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.query(`CREATE DATABASE ${freshName}`);
+  const dbUrlFor = (dbName) => {
+    const url = new URL(serverUrl);
+    url.pathname = `/${dbName}`;
+    url.search = "";
+    return url.toString();
+  };
+  const upgradedUrl = dbUrlFor(name);
+  const freshUrl = dbUrlFor(freshName);
+
+  const connect = async (connectionString) => {
+    const client = new pg.Client({ connectionString });
+    clients.push(client);
+    await client.connect();
+    return client;
+  };
+  const db = await connect(upgradedUrl);
+  const holder = await connect(upgradedUrl);
+  const freshDb = await connect(freshUrl);
+
+  root = await mkdtemp(path.join(os.tmpdir(), "archestra-pg-backport-e2e-"));
+  const hashTrackedAfterWhen = 1788918138111;
+
+  const makeTrack = async (trackName) => {
+    const directory = path.join(root, trackName, "platform/backend");
+    const scripts = path.join(directory, "scripts");
+    const migrations = path.join(directory, "src/database/migrations");
+    await mkdir(scripts, { recursive: true });
+    await mkdir(path.join(migrations, "meta"), { recursive: true });
+    for (const file of [
+      "migrate-with-lock.mjs",
+      "concurrent-index-leftovers.mjs",
+      "rds-iam.mjs",
+      "spinner-free-output.mjs",
+      "stage-pending-migrations.mjs",
+    ]) {
+      await copyFile(
+        path.join(backend, "scripts", file),
+        path.join(scripts, file),
+      );
+    }
+    await symlink(
+      path.join(backend, "node_modules"),
+      path.join(directory, "node_modules"),
+      "dir",
+    );
+    await symlink(
+      path.resolve(backend, "../node_modules"),
+      path.join(root, trackName, "platform/node_modules"),
+      "dir",
+    );
+    await writeFile(path.join(directory, "package.json"), '{"type":"module"}\n');
+    await writeFile(
+      path.join(directory, "drizzle.config.ts"),
+      `import { defineConfig } from "drizzle-kit";
+export default defineConfig({ dialect: "postgresql", out: "./src/database/migrations", dbCredentials: { url: process.env.ARCHESTRA_DATABASE_URL! } });\n`,
+    );
+    return {
+      directory,
+      migrations,
+      async setHistory(entries, repairs = null) {
+        const journalEntries = entries.map((entry, idx) => ({
+          idx,
+          version: "7",
+          when: entry.when,
+          tag: entry.tag,
+          breakpoints: true,
+        }));
+        await writeFile(
+          path.join(migrations, "meta/_journal.json"),
+          JSON.stringify({
+            version: "7",
+            dialect: "postgresql",
+            entries: journalEntries,
+          }),
+        );
+        for (const entry of entries) {
+          await writeFile(path.join(migrations, `${entry.tag}.sql`), entry.sql);
+        }
+        if (repairs) {
+          await writeFile(
+            path.join(migrations, "upgrade-repairs.json"),
+            JSON.stringify(repairs),
+          );
+        }
+      },
+    };
+  };
+
+  const baseSql = `CREATE TABLE widgets (id text PRIMARY KEY, org text NOT NULL, runs int NOT NULL DEFAULT 0);--> statement-breakpoint
+INSERT INTO widgets (id, org, runs) VALUES ('seed', 'acme', 0);`;
+  // Simulates a legacy timestamp-ordered migration skipped on an old DB and repaired by 0002_pre_repair.
+  const skippedLegacySql = `CREATE TABLE legacy_dead_table (id text PRIMARY KEY);`;
+  const preRepairSql = `ALTER TABLE widgets ADD COLUMN repaired_flag text NOT NULL DEFAULT 'ok';`;
+  const cutSql = `ALTER TABLE widgets ADD COLUMN cut_v15 boolean NOT NULL DEFAULT true;`;
+
+  // Hash-tracked migrations on main (hashTrackedAfterWhen + 100 .. + 600):
+  const mainFeat1Sql = `CREATE TABLE main_only_feature (id text PRIMARY KEY, note text NOT NULL);--> statement-breakpoint
+INSERT INTO main_only_feature VALUES ('f1', 'from-0681');`;
+  // Non-transactional CONCURRENTLY index migration skipped on stable, so it runs via staged _journal.json on upgrade!
+  const mainConcurrentIdxSql = `COMMIT;--> statement-breakpoint
+SET lock_timeout = '5min';--> statement-breakpoint
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "widgets_org_concurrent_idx" ON "widgets" USING btree ("org");--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'widgets_org_concurrent_idx' AND i.indisvalid
+  ) THEN
+    RAISE EXCEPTION 'widgets_org_concurrent_idx missing or invalid';
+  END IF;
+END $$;--> statement-breakpoint
+RESET lock_timeout;--> statement-breakpoint
+BEGIN;`;
+  // Non-idempotent DDL + counter increment proves neither backport can run twice on upgrade to main.
+  const sharedFixASql = `ALTER TABLE widgets ADD COLUMN fix_a_timeout int NOT NULL DEFAULT 5000;--> statement-breakpoint
+UPDATE widgets SET runs = runs + 10 WHERE id = 'seed';`;
+  const mainFeat2Sql = `ALTER TABLE main_only_feature ADD COLUMN created_by text NOT NULL DEFAULT 'system';`;
+  const sharedFixBSql = `CREATE TABLE backported_audit (id serial PRIMARY KEY, action text NOT NULL);--> statement-breakpoint
+INSERT INTO backported_audit (action) VALUES ('fix-b-once');--> statement-breakpoint
+UPDATE widgets SET runs = runs + 100 WHERE id = 'seed';`;
+
+  const stableTrack = await makeTrack("stable");
+  const mainTrack = await makeTrack("main");
+
+  // 1. Seed DB with historical skipped migration (0001_legacy_skipped omitted) + cut at hashTrackedAfterWhen.
+  await stableTrack.setHistory([
+    { tag: "0000_base", when: 1000, sql: baseSql },
+    { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+  ]);
+  const cutRes = await migrate(upgradedUrl, stableTrack.directory).done;
+  assert.equal(cutRes.code, 0, cutRes.output);
+  await db.query("UPDATE widgets SET repaired_flag = 'customized' WHERE id = 'seed'");
+
+  // 2. Apply TWO backports OUT OF ORDER on stable (fix_b first at +800, earlier fix_a second at +900).
+  await stableTrack.setHistory([
+    { tag: "0000_base", when: 1000, sql: baseSql },
+    { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+    { tag: "0681_fix_b", when: hashTrackedAfterWhen + 800, sql: sharedFixBSql },
+  ]);
+  const bp1 = await migrate(upgradedUrl, stableTrack.directory).done;
+  assert.equal(bp1.code, 0, bp1.output);
+  assert.doesNotMatch(bp1.output, /Staging .* out-of-order/);
+
+  await stableTrack.setHistory([
+    { tag: "0000_base", when: 1000, sql: baseSql },
+    { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+    { tag: "0681_fix_b", when: hashTrackedAfterWhen + 800, sql: sharedFixBSql },
+    { tag: "0682_fix_a", when: hashTrackedAfterWhen + 900, sql: sharedFixASql },
+  ]);
+  const bp2 = await migrate(upgradedUrl, stableTrack.directory).done;
+  assert.equal(bp2.code, 0, bp2.output);
+  assert.doesNotMatch(bp2.output, /Staging .* out-of-order/);
+
+  // 3. Configure main history (including 0001_legacy_skipped <= cutoff, and hash-tracked 0681..0685 all below +900!).
+  const mainEntries = [
+    { tag: "0000_base", when: 1000, sql: baseSql },
+    { tag: "0001_legacy_skipped", when: 2000, sql: skippedLegacySql },
+    { tag: "0002_pre_repair", when: 3000, sql: preRepairSql },
+    { tag: "0680_cut", when: hashTrackedAfterWhen, sql: cutSql },
+    { tag: "0681_main_feat_1", when: hashTrackedAfterWhen + 100, sql: mainFeat1Sql },
+    { tag: "0682_main_concurrent_idx", when: hashTrackedAfterWhen + 200, sql: mainConcurrentIdxSql },
+    { tag: "0683_fix_a", when: hashTrackedAfterWhen + 300, sql: sharedFixASql },
+    { tag: "0684_main_feat_2", when: hashTrackedAfterWhen + 400, sql: mainFeat2Sql },
+    { tag: "0685_fix_b", when: hashTrackedAfterWhen + 500, sql: sharedFixBSql },
+  ];
+  await mainTrack.setHistory(mainEntries);
+
+  // 4. Interrupt the staged cross-track upgrade mid-batch during 0682_main_concurrent_idx
+  //    (after 0681_main_feat_1 already committed!), then recover with two concurrent replicas racing!
+  await holder.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+  await holder.query("SELECT id FROM widgets");
+
+  const interrupted = migrate(upgradedUrl, mainTrack.directory);
+  const deadline = Date.now() + 30_000;
+  let buildPid = null;
+  while (Date.now() < deadline) {
+    const { rows } = await db.query(`SELECT pid FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid()
+        AND state = 'active'
+        AND query LIKE '%CREATE INDEX CONCURRENTLY IF NOT EXISTS "widgets_org_concurrent_idx"%'`);
+    if (rows[0]) {
+      buildPid = rows[0].pid;
+      break;
+    }
+    await sleep(25);
+  }
+  assert.ok(buildPid, "concurrent index build in staged upgrade did not start");
+  await db.query("SELECT pg_cancel_backend($1)", [buildPid]);
+  const cancelled = await interrupted.done;
+  assert.notEqual(cancelled.code, 0, cancelled.output);
+  assert.match(cancelled.output, /Staging 3 out-of-order pending migration/);
+
+  // 0681_main_feat_1 committed before 0682's COMMIT, while 0682 left an invalid index and 0684 did not run yet.
+  assert.equal(
+    (await db.query("SELECT to_regclass('main_only_feature') AS t")).rows[0].t,
+    "main_only_feature",
+  );
+  await holder.query("COMMIT");
+
+  // 5. Race TWO concurrent migrate-with-lock.mjs processes to complete recovery!
+  const [replicaA, replicaB] = await Promise.all([
+    migrate(upgradedUrl, mainTrack.directory).done,
+    migrate(upgradedUrl, mainTrack.directory).done,
+  ]);
+  assert.equal(replicaA.code, 0, replicaA.output);
+  assert.equal(replicaB.code, 0, replicaB.output);
+  const combinedOut = `${replicaA.output}\n${replicaB.output}`;
+  assert.match(
+    combinedOut,
+    /Dropped invalid index widgets_org_concurrent_idx left by an interrupted concurrent build/,
+  );
+  assert.match(combinedOut, /Staging 2 out-of-order pending migration/);
+
+  // 6. Verify legacy skipped migration did NOT run, user customizations survived, and neither backport ran twice.
+  assert.equal(
+    (await db.query("SELECT to_regclass('legacy_dead_table') AS t")).rows[0].t,
+    null,
+    "legacy timestamp-ordered skipped migration must not replay retroactively",
+  );
+  assert.deepEqual(
+    (
+      await db.query(
+        "SELECT id, runs, repaired_flag, cut_v15, fix_a_timeout FROM widgets",
+      )
+    ).rows,
+    [
+      {
+        id: "seed",
+        runs: 110,
+        repaired_flag: "customized",
+        cut_v15: true,
+        fix_a_timeout: 5000,
+      },
+    ],
+  );
+  assert.deepEqual(
+    (await db.query("SELECT action FROM backported_audit")).rows,
+    [{ action: "fix-b-once" }],
+  );
+  assert.deepEqual(
+    (await db.query("SELECT id, note, created_by FROM main_only_feature")).rows,
+    [{ id: "f1", note: "from-0681", created_by: "system" }],
+  );
+  assert.deepEqual(
+    (
+      await db.query(
+        "SELECT hash FROM drizzle.__drizzle_migrations GROUP BY hash HAVING count(*) > 1",
+      )
+    ).rows,
+    [],
+  );
+
+  // Compare schema against a fresh install of main (excluding 0001_legacy_skipped).
+  const freshMainEntries = mainEntries.filter(
+    (e) => e.tag !== "0001_legacy_skipped",
+  );
+  await mainTrack.setHistory(freshMainEntries);
+  const freshRes = await migrate(freshUrl, mainTrack.directory).done;
+  assert.equal(freshRes.code, 0, freshRes.output);
+
+  const dumpColumns = async (client) =>
+    (
+      await client.query(
+        `SELECT table_name, column_name, data_type, is_nullable, column_default
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+         ORDER BY 1, 2`,
+      )
+    ).rows;
+  const dumpValidIndexes = async (client) =>
+    (
+      await client.query(
+        `SELECT c.relname AS name, i.indisvalid AS valid, pg_get_indexdef(c.oid) AS def
+         FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+         WHERE c.relnamespace = 'public'::regnamespace
+         ORDER BY 1`,
+      )
+    ).rows;
+
+  assert.deepEqual(await dumpColumns(db), await dumpColumns(freshDb));
+  assert.deepEqual(await dumpValidIndexes(db), await dumpValidIndexes(freshDb));
+
+  // 7. Subsequent restart on main returns to the unstaged fast path.
+  await mainTrack.setHistory(mainEntries);
+  const noopRestart = await migrate(upgradedUrl, mainTrack.directory).done;
+  assert.equal(noopRestart.code, 0, noopRestart.output);
+  assert.doesNotMatch(noopRestart.output, /Staging .* out-of-order/);
+});
+
 async function mcpIndexFixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "archestra-mcp-index-"));
   const directory = path.join(root, "platform/backend");
@@ -362,6 +674,7 @@ async function mcpIndexFixture() {
     "concurrent-index-leftovers.mjs",
     "rds-iam.mjs",
     "spinner-free-output.mjs",
+    "stage-pending-migrations.mjs",
   ])
     await copyFile(
       path.join(backend, "scripts", file),

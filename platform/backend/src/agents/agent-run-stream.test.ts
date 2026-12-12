@@ -810,7 +810,7 @@ describe("runAgentStream", () => {
     expect(getCapturedStreamError()).toBe(unrelatedError);
   });
 
-  test("does not trim a prompt-only run; returns the errored result for the merge", async () => {
+  test("retries a prompt-only run once at the model call; returns the errored result when it is rejected again", async () => {
     const contextError = new Error("maximum input length of 5 tokens");
     const model = modelFor(errorChunks(contextError));
 
@@ -819,7 +819,9 @@ describe("runAgentStream", () => {
     });
     await drain(result);
 
-    expect(model.doStreamCalls).toHaveLength(1);
+    // The model call retries with the prompt cut down; there are no `messages`
+    // for the run-level trim to work on after that.
+    expect(model.doStreamCalls).toHaveLength(2);
     expect(getCapturedStreamError()).toBe(contextError);
   });
 

@@ -15,12 +15,13 @@ import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { InlineCode } from "../_parts/channel-layout";
+import { ChannelPage } from "../_parts/channel-page";
 import { CredentialField } from "../_parts/credential-field";
 import { LlmKeySetupStep } from "../_parts/llm-key-setup-step";
 import { ModeTile } from "../_parts/mode-tile";
 import { NgrokStatus } from "../_parts/ngrok-status";
 import { ProviderChannels } from "../_parts/provider-channels";
-import { SetupSection } from "../_parts/setup-section";
 import { SetupStep } from "../_parts/setup-step";
 import { useReachabilityMode } from "../_parts/use-reachability-mode";
 import { useTriggerStatuses } from "../_parts/use-trigger-statuses";
@@ -50,101 +51,102 @@ export default function MsTeamsPage() {
   const channelLabel = MESSAGING_CHANNEL_LABELS["ms-teams"];
 
   return (
-    <div className="flex flex-col gap-4">
-      <SetupSection
-        allStepsCompleted={allStepsCompleted}
-        isLoading={setupDataLoading}
-        providerLabel={channelLabel}
-        docsUrl={getFrontendDocsUrl("agents/triggers-and-channels/ms-teams")}
-        collapseWhenDone
-      >
-        {!isLocalDev && (
-          <InlineNotice variant="info">
-            <Info />
-            <InlineNoticeBody>
-              <span className="font-medium">
-                {configuredAppName}'s webhook must be reachable from the
-                Internet
-              </span>
-              <InlineNoticeText>
-                The webhook endpoint{" "}
-                <code className="bg-muted px-1 py-0.5 rounded text-xs">
-                  POST {`${publicBaseUrl}/api/webhooks/chatops/ms-teams`}
-                </code>{" "}
-                must be publicly accessible so {channelLabel} can deliver
-                messages to {configuredAppName}
-              </InlineNoticeText>
-            </InlineNoticeBody>
-          </InlineNotice>
-        )}
-        <LlmKeySetupStep />
-        {isLocalDev && (
-          <SetupStep
-            title={`Make ${configuredAppName} reachable from the Internet`}
-            done={reachabilityMode === "manual" || !!ngrokDomain}
-          >
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-2">
-                <ModeTile
-                  selected={reachabilityMode === "manual"}
-                  onSelect={() => selectReachabilityMode("manual")}
-                  icon={Globe}
-                  title="Manual"
-                  description={
-                    <>
-                      I will expose{" "}
-                      <code className="bg-muted px-1 py-0.5 rounded text-xs break-all">
-                        {`${manualWebhookBaseUrl}/api/webhooks/chatops/ms-teams`}
-                      </code>{" "}
-                      myself
-                    </>
-                  }
-                />
-                <ModeTile
-                  selected={reachabilityMode === "ngrok"}
-                  onSelect={() => {
-                    selectReachabilityMode("ngrok");
-                    if (!ngrokDomain) setNgrokDialogOpen(true);
-                  }}
-                  icon={Waypoints}
-                  title="ngrok tunnel"
-                  description={`${configuredAppName} opens a tunnel for you — best for local development`}
-                />
+    <ChannelPage
+      providerLabel={channelLabel}
+      docsUrl={getFrontendDocsUrl("agents/triggers-and-channels/ms-teams")}
+      setupDone={allStepsCompleted}
+      isLoading={setupDataLoading}
+      collapseSetupWhenDone
+      steps={
+        <>
+          {!isLocalDev && (
+            <InlineNotice variant="info">
+              <Info />
+              <InlineNoticeBody>
+                <span className="font-medium">
+                  {configuredAppName}'s webhook must be reachable from the
+                  Internet
+                </span>
+                <InlineNoticeText>
+                  The webhook endpoint{" "}
+                  <InlineCode>
+                    POST {`${publicBaseUrl}/api/webhooks/chatops/ms-teams`}
+                  </InlineCode>{" "}
+                  must be publicly accessible so {channelLabel} can deliver
+                  messages to {configuredAppName}
+                </InlineNoticeText>
+              </InlineNoticeBody>
+            </InlineNotice>
+          )}
+          <LlmKeySetupStep />
+          {isLocalDev && (
+            <SetupStep
+              title={`Make ${configuredAppName} reachable from the Internet`}
+              done={reachabilityMode === "manual" || !!ngrokDomain}
+            >
+              <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <ModeTile
+                    selected={reachabilityMode === "manual"}
+                    onSelect={() => selectReachabilityMode("manual")}
+                    icon={Globe}
+                    title="Manual"
+                    description={
+                      <>
+                        I will expose{" "}
+                        <InlineCode>
+                          {`${manualWebhookBaseUrl}/api/webhooks/chatops/ms-teams`}
+                        </InlineCode>{" "}
+                        myself
+                      </>
+                    }
+                  />
+                  <ModeTile
+                    selected={reachabilityMode === "ngrok"}
+                    onSelect={() => {
+                      selectReachabilityMode("ngrok");
+                      if (!ngrokDomain) setNgrokDialogOpen(true);
+                    }}
+                    icon={Waypoints}
+                    title="ngrok tunnel"
+                    description={`${configuredAppName} opens a tunnel for you — best for local development`}
+                  />
+                </div>
+                {reachabilityMode === "ngrok" && ngrokDomain && (
+                  <NgrokStatus domain={ngrokDomain} />
+                )}
               </div>
-              {reachabilityMode === "ngrok" && ngrokDomain && (
-                <NgrokStatus domain={ngrokDomain} />
-              )}
+            </SetupStep>
+          )}
+          <SetupStep
+            title={`Setup ${channelLabel}`}
+            description={`Register a Teams bot application and connect it to ${configuredAppName}`}
+            done={!!msTeams?.configured}
+            ctaLabel={`Setup ${channelLabel}`}
+            onAction={() => setMsTeamsSetupOpen(true)}
+            doneActionLabel="Reconfigure"
+            onDoneAction={() => setMsTeamsSetupOpen(true)}
+          >
+            <div className="flex items-center flex-wrap gap-4">
+              <CredentialField
+                label="App ID"
+                value={msTeams?.credentials?.appId}
+              />
+              <CredentialField
+                label="App Secret"
+                value={msTeams?.credentials?.appSecret}
+              />
+              <CredentialField
+                label="Tenant ID"
+                value={msTeams?.credentials?.tenantId}
+                optional
+              />
             </div>
+            {msTeams?.configured && <GroupChatFilesSetting />}
           </SetupStep>
-        )}
-        <SetupStep
-          title={`Setup ${channelLabel}`}
-          description={`Register a Teams bot application and connect it to ${configuredAppName}`}
-          done={!!msTeams?.configured}
-          ctaLabel={`Setup ${channelLabel}`}
-          onAction={() => setMsTeamsSetupOpen(true)}
-          doneActionLabel="Reconfigure"
-          onDoneAction={() => setMsTeamsSetupOpen(true)}
-        >
-          <div className="flex items-center flex-wrap gap-4">
-            <CredentialField
-              label="App ID"
-              value={msTeams?.credentials?.appId}
-            />
-            <CredentialField
-              label="App Secret"
-              value={msTeams?.credentials?.appSecret}
-            />
-            <CredentialField
-              label="Tenant ID"
-              value={msTeams?.credentials?.tenantId}
-              optional
-            />
-          </div>
-          {msTeams?.configured && <GroupChatFilesSetting />}
-        </SetupStep>
-      </SetupSection>
-
+        </>
+      }
+    >
       {msTeams?.configured && <ProviderChannels provider="ms-teams" />}
 
       <MsTeamsSetupDialog
@@ -155,6 +157,6 @@ export default function MsTeamsPage() {
         open={ngrokDialogOpen}
         onOpenChange={setNgrokDialogOpen}
       />
-    </div>
+    </ChannelPage>
   );
 }

@@ -8,8 +8,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { usePathname } from "@/lib/navigation";
-import { cn } from "@/lib/utils/tailwind";
 import { useSetSettingsPageHeader } from "../layout";
+import { ChannelEmptyState, StatusBadge } from "./_parts/channel-layout";
 import {
   MessagingProvidersRow,
   useMessagingProviders,
@@ -59,15 +59,9 @@ export default function MessagingChannelSettingsLayout({
       documentTitle: label,
       description: PROVIDER_DESCRIPTIONS[id],
       status: (
-        <Badge
-          variant="secondary"
-          className={cn(
-            "font-normal",
-            active && "bg-green-500/10 text-green-600 dark:text-green-400",
-          )}
-        >
+        <StatusBadge tone={active ? "success" : "neutral"}>
           {active ? "Active" : "Not set up"}
-        </Badge>
+        </StatusBadge>
       ),
     });
     return () => setPageHeader(null);
@@ -75,15 +69,10 @@ export default function MessagingChannelSettingsLayout({
 
   if (providers.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
-        <div className="font-medium text-foreground">
-          No messaging providers are available
-        </div>
-        <p className="mt-1">
-          Enable a messaging channel under Settings → Agents to configure its
-          provider.
-        </p>
-      </div>
+      <ChannelEmptyState title="No messaging providers are available">
+        Enable a messaging channel under Settings → Agents to configure its
+        provider.
+      </ChannelEmptyState>
     );
   }
 

@@ -15,6 +15,7 @@ import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
+import { InlineCode } from "../_parts/channel-layout";
 import { ModeTile } from "../_parts/mode-tile";
 import { NgrokStatus } from "../_parts/ngrok-status";
 import { useReachabilityMode } from "../_parts/use-reachability-mode";
@@ -106,9 +107,9 @@ export default function SlackPage() {
               description={
                 <>
                   I will expose{" "}
-                  <code className="bg-muted px-1 py-0.5 rounded text-xs break-all">
+                  <InlineCode>
                     {`${manualWebhookBaseUrl}/api/webhooks/chatops/slack`}
-                  </code>{" "}
+                  </InlineCode>{" "}
                   myself
                 </>
               }
@@ -138,9 +139,9 @@ export default function SlackPage() {
           <Info />
           <InlineNoticeText>
             The webhook endpoint{" "}
-            <code className="bg-muted px-1 py-0.5 rounded">
+            <InlineCode>
               POST {`${publicBaseUrl}/api/webhooks/chatops/slack`}
-            </code>{" "}
+            </InlineCode>{" "}
             must be publicly accessible so {channelLabel} can deliver events to{" "}
             {appName}.
           </InlineNoticeText>
@@ -185,7 +186,7 @@ export default function SlackPage() {
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <>
       <SlackAgentBotsSection
         connectionMode={savedMode ?? selectedMode}
         connectionModeSettings={connectionModeSettings}
@@ -195,6 +196,6 @@ export default function SlackPage() {
         open={ngrokDialogOpen}
         onOpenChange={setNgrokDialogOpen}
       />
-    </div>
+    </>
   );
 }

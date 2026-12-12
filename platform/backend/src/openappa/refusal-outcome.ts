@@ -195,28 +195,12 @@ export function receiptRefusalAction(
  */
 export function archestraAnnotatorMissingFactNotice(params: {
   missingFact: z.infer<typeof MissingFactSchema> | undefined;
-  feedback?: string;
   stage: "proposed" | "executed";
   archestraAnnotators?: ReadonlySet<string>;
 }): string | null {
-  if (params.missingFact === undefined) {
-    // OpenAPPA bindings prior to #11881 omit structured `missing_fact` on
-    // `deny_call` and report the single failing annotator in `feedback`.
-    const match = params.feedback?.match(UNANSWERED_ANNOTATOR_FEEDBACK);
-    if (!match) return null;
-    const [, annotator, rawStatus] = match;
-    if (!isArchestraAnnotator(annotator, params.archestraAnnotators)) {
-      return null;
-    }
-    const status = Number(rawStatus);
-    if (!Number.isInteger(status)) return null;
-    return (
-      archestraAnnotatorFailureNotice({ status, stage: params.stage })
-        ?.notice ?? null
-    );
-  }
-  const unobtained = params.missingFact.unobtained;
+  const unobtained = params.missingFact?.unobtained;
   if (
+    !unobtained ||
     unobtained.length === 0 ||
     !unobtained.every((item) => item.role === "annotator")
   ) {
@@ -273,9 +257,6 @@ const DenyReceiptSchema = z.object({
   offers: z.array(z.object({ offer_id: z.string().min(1) })).optional(),
   review: z.array(z.object({ offer_id: z.string().min(1) })).optional(),
 });
-
-const UNANSWERED_ANNOTATOR_FEEDBACK =
-  /^\[appa\] this call was not checked: annotator ([^\s]+) gave no answer \(non_success status=(\d+)\)\./;
 
 const UNJUDGED_CALL_GUIDANCE: Record<RetryHint, string> = {
   later:

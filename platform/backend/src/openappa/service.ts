@@ -29,6 +29,7 @@ import { resolveLogContentMode } from "@/log-content";
 import logger from "@/logging";
 import MemberModel from "@/models/member";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
+import OpenappaExternalConsultModel from "@/models/openappa-external-consult";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import {
   observeOpenappaDispatch,
@@ -95,6 +96,7 @@ import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
 import {
   archestraAnnotatorMissingFactNotice,
+  type MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
   type RefusalOutcome,
@@ -1595,6 +1597,7 @@ export async function evaluateToolCalls(
           : {}),
         ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
       };
+      const dispatchStartedAt = new Date(Date.now() - 1000);
       let decision: Awaited<ReturnType<typeof dispatchCall>>;
       try {
         decision = await dispatchCall(event);
@@ -1670,8 +1673,18 @@ export async function evaluateToolCalls(
       const archestraAnnotatorNotice =
         decision.decision === "deny_call" && outcome?.kind === "missing_fact"
           ? archestraAnnotatorMissingFactNotice({
-              missingFact: decision.missing_fact,
-              feedback: decision.feedback,
+              missingFact:
+                decision.missing_fact ??
+                (outcome.retry === "after_repair"
+                  ? await resolveMissingFactFromConsults({
+                      organizationId: session.organization_id,
+                      sessionId: session.session_id,
+                      callerId: session.caller_id,
+                      callId: event.operation_id,
+                      tool,
+                      since: dispatchStartedAt,
+                    })
+                  : undefined),
               stage,
               archestraAnnotators: await resolveArchestraAnnotators(policy),
             })
@@ -2271,6 +2284,46 @@ async function resolveArchestraAnnotators(
 ): Promise<ReadonlySet<string> | undefined> {
   try {
     return archestraBuiltinAnnotators((await policy()).content);
+  } catch {
+    return undefined;
+  }
+}
+
+async function resolveMissingFactFromConsults(params: {
+  organizationId: string;
+  sessionId: string;
+  callerId?: string;
+  callId: string;
+  tool: string;
+  since: Date;
+}): Promise<z.infer<typeof MissingFactSchema> | undefined> {
+  try {
+    const rows = await OpenappaExternalConsultModel.findUnansweredForCall({
+      organizationId: params.organizationId,
+      sessionId: params.sessionId,
+      callerId: params.callerId,
+      callId: params.callId,
+      since: params.since,
+    });
+    if (
+      rows.length === 0 ||
+      !rows.every(
+        (row) => row.role === "annotator" && row.backend === "archestra",
+      )
+    ) {
+      return undefined;
+    }
+    return {
+      refused: "call",
+      tool: params.tool,
+      retry: "after_repair",
+      unobtained: rows.map((row) => ({
+        role: "annotator" as const,
+        external: row.externalName,
+        class: row.outcome,
+        status: row.httpStatus,
+      })),
+    };
   } catch {
     return undefined;
   }

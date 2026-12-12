@@ -23,7 +23,10 @@ import {
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
-import { formatHostClientCodingAliases } from "@/openappa/host-tool-rules";
+import {
+  formatHostClientCodingAliases,
+  formatHostClientSessionToolRules,
+} from "@/openappa/host-tool-rules";
 import { withoutRepositoryIncludes } from "@/openappa/policy-text";
 import {
   classifyRuleTarget,
@@ -671,6 +674,12 @@ delta = {}
 [[policy.tool]]
 name = "host/archestra/mcp__ccd_turn__update_plan"
 delta = {}
+
+# OpenCode, Kilo Code, Codex, Copilot CLI, Grok and Pi session-local built-ins
+# (todo/plan lists, filename globbing, LSP, local skills, native question forms,
+# plan-mode switches and session wakeups) keep the session's label, matching
+# their PascalCase counterparts in the claude-code battery.
+${formatHostClientSessionToolRules()}
 
 # Cursor checks its chats through hooks that setup writes to
 # ~/.cursor/hooks.json and ~/.cursor/archestra. A call that changes them needs

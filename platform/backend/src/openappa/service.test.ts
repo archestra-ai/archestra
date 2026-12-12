@@ -50,7 +50,9 @@ import {
   listPeerMessages,
   loadChildRejections,
   loadChildReturns,
+  loadDeferredReturn,
   loadOfferReview,
+  loadParentDeferredReturns,
   processProxyResults,
   readPeerMessage,
   returnRuntimeValue,
@@ -114,6 +116,8 @@ const native = vi.hoisted(() => ({
   executeRemedyByOffer: vi.fn(),
   loadChildRejections: vi.fn(),
   loadChildReturns: vi.fn(),
+  loadDeferredReturn: vi.fn(),
+  loadParentDeferredReturns: vi.fn(),
   loadOfferReview: vi.fn(),
   readRemedyOutcome: vi.fn(),
   sendPeerMessage: vi.fn(),
@@ -170,6 +174,7 @@ beforeEach(async ({ makeOrganization, makeAgent }) => {
     yellEnabled: false,
     yellForwardingEnabled: false,
     offerSigningSecret: "test-offer-signing-secret-32chars",
+    cacheMaxBytes: 256 * 1024 * 1024,
     postgresMaxConnections: 10,
   };
   await GuardrailsDeploymentModel.setEnabled(true);
@@ -3329,6 +3334,18 @@ describe("APPA feature boundary", () => {
     });
   });
 
+  test("releases an unenforced session's output before child validation", async () => {
+    await OpenAppaUnenforcedModel.recordSession({
+      organizationId,
+      sessionId: session.session_id,
+      parentId: undefined,
+    });
+    await expect(
+      endChild({ session, operationId: "stop", output: "answer" }),
+    ).resolves.toEqual({ decision: "release", crossed: true });
+    expect(native.dispatchHook).not.toHaveBeenCalled();
+  });
+
   test("echoes the runtime's canonical ChildReturn before exposing it", async () => {
     native.dispatchHook.mockImplementation(async (raw: string) => {
       const event = JSON.parse(raw);
@@ -5483,6 +5500,47 @@ describe("remedy by offer", () => {
         value: "SUMMARY(24 characters): safe",
       },
     ]);
+  });
+
+  test("retries a moved policy and returns only the requested spawn's notice", async () => {
+    const record = {
+      spawnCallId: "spawn",
+      childSessionId: "child",
+      notice: "pending",
+      accept: "take",
+      discard: "drop",
+    };
+    native.loadDeferredReturn
+      .mockRejectedValueOnce(
+        Object.assign(new Error(), { code: "policy_moved" }),
+      )
+      .mockImplementationOnce(({ spawnCallId }) =>
+        Promise.resolve(spawnCallId === record.spawnCallId ? record : null),
+      )
+      .mockResolvedValueOnce(null);
+    native.loadParentDeferredReturns.mockResolvedValueOnce([record]);
+
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "spawn" }),
+    ).resolves.toBe("pending");
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "other" }),
+    ).resolves.toBeNull();
+    await expect(loadParentDeferredReturns({ session })).resolves.toEqual([
+      record,
+    ]);
+  });
+
+  test("distinguishes failed deferred lookups from missing returns", async () => {
+    const failure = new Error("storage unavailable");
+    native.loadDeferredReturn.mockRejectedValueOnce(failure);
+    native.loadParentDeferredReturns.mockRejectedValueOnce(failure);
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "spawn" }),
+    ).rejects.toMatchObject({ statusCode: 500 });
+    await expect(loadParentDeferredReturns({ session })).rejects.toMatchObject({
+      statusCode: 500,
+    });
   });
 
   test("narrows retained child returns to one child", async () => {

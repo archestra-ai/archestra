@@ -384,12 +384,6 @@ export type AppaClientAdapter = {
    */
   readonly resumesForBackgroundReturns?: true;
   /**
-   * Automatic notifications and explicit polls can repeat the same ended
-   * value. Reuse a retained crossing only with an exact native child ID and
-   * value match; a client's envelope alone never proves a return.
-   */
-  readonly repeatsChildReturns?: true;
-  /**
    * Reads a native message between agents of one session, such as a
    * teammate writing to its lead. `to` is the recipient as the client names
    * it; `value` is the message text the runtime checks and retains. The
@@ -590,11 +584,22 @@ export type AppaRelayArrival = {
   structured: boolean;
   /** Harness fields only, with no agent text. The proxy leaves this body unchanged. */
   harnessOnly?: boolean;
-  /** Exact retained receipt. A field that merely equals an older string does not count. */
-  recorded?(records: readonly string[]): boolean;
   /**
-   * Keeps the text the records show its sender sent here, and withholds the
-   * rest in the request the model reads. Records are the retained values.
+   * Found where a tool's output could have written it. Its admission only
+   * replays what already crossed: it never takes an unread peer message and
+   * never settles a spawn.
+   */
+  replayOnly?: boolean;
+  /**
+   * The retained value this body carries, however the client re-rendered it;
+   * undefined when it carries none. A field that merely equals an older
+   * string does not count.
+   */
+  recorded?(records: readonly string[]): string | undefined;
+  /**
+   * Puts the record the body carries in its place, in the proxy's own
+   * framing, and withholds the rest in the request the model reads. Records
+   * are the retained crossings into this session.
    */
   admit(records: readonly string[]): {
     withheld: boolean;

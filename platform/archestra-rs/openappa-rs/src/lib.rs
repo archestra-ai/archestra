@@ -730,25 +730,57 @@ impl State {
             observation.call_id = None;
             observation.tool = None;
         }
-        // The label is read from the root's log, so it can only have moved if
-        // this dispatch appended to it. Reading it means replaying the whole
-        // log, which a long session cannot afford on every re-sent result or
-        // session start a receipt answers.
         let began = lease::log_end(&sql, &root).ok();
-        let result = recording
-            .dispatch_in_family(
+        let (result, committed) = Runtime::with_dispatch_label(
+            TrajectoryId(root.clone()),
+            recording.dispatch_in_family(
                 input,
                 root.clone(),
                 key,
                 &family,
                 calls.map(|items| (items, consults.as_ref())),
-            )
-            .await
+            ),
+        )
+        .await;
+        let result = result
             .map(|response| missing_facts.naming(response, &consults))
             .map_err(|failure| missing_facts.naming_failure(failure, &consults));
         consults::store(&sql, attribution, &consults);
-        if result.is_ok() && labels::log_moved(began, lease::log_end(&sql, &root).ok()) {
-            self.record_label(&sql, observation);
+        // A failed dispatch can still have committed facts before returning its error.
+        let ended = lease::log_end(&sql, &root).inspect_err(|error| {
+            eprintln!("OpenAPPA: could not read the durable tip to record label history: {error}");
+        });
+        if let Ok(seq) = ended
+            && labels::log_moved(began, seq)
+        {
+            let read_label = || {
+                let status = self
+                    .runtime
+                    .try_status(&TrajectoryId(root.clone()))
+                    .inspect_err(|_| {
+                        eprintln!(
+                            "OpenAPPA: could not read the current label to record its history"
+                        );
+                    })
+                    .ok()?;
+                Some(labels::Label {
+                    trust: status.trust,
+                    audience: status.audience,
+                })
+            };
+            if let Some(label) = labels::after_dispatch(Some(seq), committed, read_label)
+                && let Some((observation, tip)) =
+                    labels::record_if_current(&sql, observation, label, seq)
+                && let Some(current) = read_label()
+            {
+                // Peer operations can append without recording a label. Refresh once,
+                // outside the root lock, and validate again before writing history.
+                if labels::record_if_current(&sql, observation, current, tip).is_some() {
+                    eprintln!(
+                        "OpenAPPA: skipped a label history observation because the root advanced again during its retry"
+                    );
+                }
+            }
         }
         if child_return {
             result.map(mark_busy_hold)
@@ -792,25 +824,6 @@ impl State {
                 .served
                 .and_then(|revision| i64::try_from(revision).ok()),
         }
-    }
-
-    /// Reads the root's label after a dispatch and records it if it moved. A
-    /// root the runtime cannot read is skipped: the dataset never fails a dispatch.
-    fn record_label(&self, sql: &Sql<'_>, observation: labels::Observation) {
-        let Ok(status) = self
-            .runtime
-            .try_status(&TrajectoryId(observation.root.clone()))
-        else {
-            return;
-        };
-        labels::record(
-            sql,
-            observation,
-            labels::Label {
-                trust: status.trust,
-                audience: status.audience,
-            },
-        );
     }
 
     /// The root of the family `input` belongs to: the owner's for a proxy-stamped
@@ -2233,7 +2246,7 @@ impl State {
             Ok(log) => {
                 log.call_bindings()
                     .any(|binding| binding.trajectory == acting && binding.call_id == operation_id)
-                    || log.denied_call_batch(acting, operation_id).is_some()
+                    || log.denied_call_position(acting, operation_id).is_some()
             }
             Err(appa_eventlog::ReadError::UnknownRoot { .. }) => false,
             Err(error) => return Err(storage(error)),

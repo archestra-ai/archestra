@@ -29,10 +29,10 @@ RUN ln -s /usr/bin/python3 /usr/local/bin/python3
 # ships it, and the floor fails the build without the CVE-2026-85091 and
 # CVE-2026-76844 fix. libc6 and libc-bin are listed for the same reason: the
 # base's glibc build predates Debian's CVE-2026-5435 and CVE-2026-19499 fix
-# (2.41-12+deb13u5). libssl3t64, openssl and openssl-provider-legacy are listed
+# (2.41-12+deb13u6). libssl3t64, openssl and openssl-provider-legacy are listed
 # for the same reason: the base ships 3.5.9-1~deb13u1+dhi2, and the floor fails
 # the build without Debian's CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496
-# fix (3.5.10-1~deb13u1).
+# fix in DHI's build of 3.5.10-1~deb13u1 (3.5.10-1~deb13u1+dhi0).
 # Upgrade inherited apt packages too; CVE-2026-109518 is fixed in 3.0.4.
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
@@ -44,10 +44,10 @@ RUN apt-get update -qq \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libbrotli1)" ge 1.1.0-2+deb13u1 \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
  && for package in libc6 libc-bin; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.41-12+deb13u5 || exit 1; \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.41-12+deb13u6 || exit 1; \
     done \
  && for package in libssl3t64 openssl openssl-provider-legacy; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1 || exit 1; \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1+dhi0 || exit 1; \
     done \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/sandbox /skills \

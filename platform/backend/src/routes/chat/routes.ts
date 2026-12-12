@@ -1675,12 +1675,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                       toolExecutionErrors.add(event.error);
                     }
                   },
-                  prepareStep: ({ messages, stepNumber }) => {
+                  prepareStep: ({ messages, stepNumber, steps }) => {
                     // The first step is the prompt turn-start compaction and
                     // the context-window check already sized.
                     if (stepNumber > 0) {
                       stepContextGuard ??= createChatStepContextGuard();
-                      return stepContextGuard({ messages });
+                      return stepContextGuard({ messages, steps });
                     }
                     const ordered = orderToolResultsByCall(messages);
                     return {

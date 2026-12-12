@@ -16,7 +16,6 @@
     "src/auth/sso-email-reconciliation.ee.ts",
     "src/auth/sso-soft-deleted.ee.ts",
     "src/auth/sso-tier-admission.ee.ts",
-    "src/routes/chat/context-trimming.ts",
     "src/routes/chat/encrypted-chat.ts",
     "src/routes/chat/errors.ts",
     "src/routes/chat/token-bucket-refit.ts",

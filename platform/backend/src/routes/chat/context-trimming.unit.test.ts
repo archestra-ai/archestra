@@ -2,6 +2,7 @@ import type { ModelMessage } from "ai";
 import { describe, expect, test } from "vitest";
 import {
   capToolResultOutputs,
+  estimateModelMessageChars,
   parseContextLengthError,
   shouldProbeTextStreamForContextTrimRetry,
   trimMessagesToTokenLimit,
@@ -78,6 +79,17 @@ describe("parseContextLengthError", () => {
     expect(parseContextLengthError(error)).toEqual({
       maxInputTokens: 180000,
       requestedTokens: 190000,
+    });
+  });
+
+  test("subtracts the output reservation from vLLM's window and marks its prompt count as a floor", () => {
+    const error = new Error(
+      '{"error":{"message":"This model\'s maximum context length is 131072 tokens. However, you requested 32768 output tokens and your prompt contains at least 98305 input tokens, for a total of at least 131073 tokens. Please reduce the length of the input prompt or the number of requested output tokens. (parameter=input_tokens, value=98305)","type":"BadRequestError","param":"input_tokens","code":400}}',
+    );
+    expect(parseContextLengthError(error)).toEqual({
+      maxInputTokens: 98304,
+      requestedTokens: 98305,
+      requestedTokensIsLowerBound: true,
     });
   });
 
@@ -292,6 +304,62 @@ describe("trimMessagesToTokenLimit", () => {
     });
     expect(trimmed.some((m) => m.content === "a".repeat(100))).toBe(false);
     expect(trimmed[trimmed.length - 1].content).toBe("c".repeat(100));
+  });
+
+  test("cuts deeper when the reported token count is only a floor", () => {
+    const messages = [msg("user", "a".repeat(3000))];
+    const size = (trimmed: ModelMessage[]) =>
+      trimmed.reduce((sum, m) => sum + (m.content as string).length, 0);
+    const exact = trimMessagesToTokenLimit({
+      messages,
+      maxTokens: 1000,
+      requestedTokens: 1001,
+    });
+    const floor = trimMessagesToTokenLimit({
+      messages,
+      maxTokens: 1000,
+      requestedTokens: 1001,
+      requestedTokensIsLowerBound: true,
+    });
+
+    expect(size(floor)).toBeLessThan(size(exact));
+  });
+
+  test("shrinks tool results that grow when serialized down to the budget", () => {
+    // JSON inside a string: every quote is escaped on the wire, so a result
+    // capped by its own length is still larger than its allowance.
+    const json = JSON.stringify(
+      Array.from({ length: 400 }, (_, i) => ({ g: i, v: i * 7 })),
+    );
+    const messages = [
+      msg("user", "Summarize the data"),
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: "c1", toolName: "q", input: {} },
+          { type: "tool-call", toolCallId: "c2", toolName: "q", input: {} },
+        ],
+      },
+      {
+        role: "tool",
+        content: ["c1", "c2"].map((toolCallId) => ({
+          type: "tool-result",
+          toolCallId,
+          toolName: "q",
+          output: { type: "text", value: json },
+        })),
+      },
+    ] as ModelMessage[];
+    const maxTokens = 1000;
+
+    const trimmed = trimMessagesToTokenLimit({ messages, maxTokens });
+
+    const chars = trimmed.reduce(
+      (sum, m) => sum + estimateModelMessageChars(m),
+      0,
+    );
+    expect(chars).toBeLessThanOrEqual(maxTokens * 4);
+    expect(JSON.stringify(trimmed)).toContain('"toolCallId":"c2"');
   });
 
   test("drops tool results orphaned by trimming their assistant tool call", () => {

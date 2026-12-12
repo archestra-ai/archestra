@@ -79,6 +79,8 @@ tracing = {
 # Kimi refuses a model without a context size. When the platform does not know
 # it, assume 128K tokens.
 DEFAULT_CONTEXT_LENGTH = 131072
+# How long Kimi may take to start the gateway MCP server and list its tools.
+GATEWAY_STARTUP_TIMEOUT_MS = 30000
 
 
 def string(value):
@@ -135,6 +137,11 @@ if output_length:
     lines.append(f"max_output_size = {output_length}")
 lines.append(f"capabilities = {json.dumps(kimi_capabilities(model))}")
 lines.append("")
+# Kimi 2.9 builds a turn's tool list once MCP startup settles or after
+# startup_wait_ms (2 s by default), whichever comes first; a slower gateway
+# catalog would leave the turn without its tools. Wait as long as the gateway
+# server's own startupTimeoutMs in mcp.json.
+lines += ["[mcp]", f"startup_wait_ms = {GATEWAY_STARTUP_TIMEOUT_MS}", ""]
 
 
 def hook_entry(event, matcher=None, timeout=10):
@@ -177,7 +184,7 @@ mcp = {
         # environment and records whether Kimi's catalog request succeeded.
         "archestra": {
             "command": bridge,
-            "startupTimeoutMs": 30000,
+            "startupTimeoutMs": GATEWAY_STARTUP_TIMEOUT_MS,
             # A gateway call can wait on a person's review for minutes.
             "toolTimeoutMs": 600000,
         }

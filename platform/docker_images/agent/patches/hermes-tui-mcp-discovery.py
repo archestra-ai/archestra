@@ -20,7 +20,7 @@ ANCHOR = '        init_kwargs = {k: v for k, v in locals().items() if k not in (
 PATCH = '''    # Archestra image patch: see docker_images/agent/patches/hermes-tui-mcp-discovery.py
     import subprocess
     from hermes_cli import mcp_startup as _archestra_mcp
-    from tools.mcp_tool_discovery import get_mcp_status as _archestra_mcp_status
+    from tools.mcp.discovery import get_mcp_status as _archestra_mcp_status
 
     def _archestra_reject(message):
         subprocess.run(["archestra-mcp-startup-failure"], check=False)
@@ -49,7 +49,8 @@ PATCH = ANCHOR + ''.join('    ' + line if line.strip() else line for line in PAT
 # Locate without importing: importing these modules runs startup code.
 agent = Path(importlib.util.find_spec("run_agent").origin)
 mcp_startup = Path(importlib.util.find_spec("hermes_cli").origin).with_name("mcp_startup.py")
-discovery = Path(importlib.util.find_spec("tools").origin).with_name("mcp_tool_discovery.py")
+# Hermes 0.23.6 moved the MCP client modules into the tools.mcp package.
+discovery = Path(importlib.util.find_spec("tools").origin).parent / "mcp" / "discovery.py"
 agent_source = agent.read_text()
 if (
     agent_source.count(ANCHOR) != 1

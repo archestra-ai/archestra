@@ -1,6 +1,6 @@
 {
   "private": true,
   "dependencies": {
-    "openclaw": "2026.11.12"
+    "openclaw": "2026.12.3"
   }
 }

@@ -90,6 +90,8 @@ describe("Kimi Code image entrypoint", () => {
             capabilities: ["tool_use", "thinking", "always_thinking"],
           },
         },
+        // The first turn waits for the gateway catalog, not Kimi's 2 s default.
+        mcp: { startup_wait_ms: 30000 },
       });
       const hooks = config.hooks as { event: string; command: string }[];
       expect(hooks.map((hook) => hook.event)).toEqual(

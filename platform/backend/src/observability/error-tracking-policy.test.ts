@@ -2,6 +2,7 @@ import { ArchestraInternalErrorCode } from "@archestra/shared";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { describe, expect, test } from "vitest";
 import config from "@/config";
+import { openappaFailure } from "@/openappa/failure";
 import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
 import { classifyErrorForTracking } from "./error-tracking-policy";
@@ -198,6 +199,55 @@ describe("classifyErrorForTracking", () => {
     const decision = classifyErrorForTracking(error);
     expect(decision.report).toBe(true);
     expect(decision.fingerprint).toEqual(["mcp_tools_unavailable"]);
+  });
+
+  test("groups transient Guardrails failures by class, whatever request they name", () => {
+    // The LLM proxy rethrows the classified failure as its own ApiError.
+    const proxied = (code: string, message: string) => {
+      const failure = openappaFailure(
+        Object.assign(new Error(message), { code }),
+      );
+      const relayed = new ApiError(failure.statusCode, failure.message);
+      relayed.cause = failure;
+      return relayed;
+    };
+
+    const busyDatabase = [
+      proxied("storage", "storage failure: connection reset"),
+      proxied("storage", "storage failure: connection refused"),
+    ].map(classifyErrorForTracking);
+    expect(busyDatabase[0]).toEqual({
+      report: true,
+      fingerprint: ["openappa-transient", "storage"],
+      tags: { error_type: "openappa_transient", openappa_code: "storage" },
+    });
+    expect(busyDatabase[1]).toEqual(busyDatabase[0]);
+
+    expect(
+      classifyErrorForTracking(
+        proxied(
+          "storage",
+          "storage failure: another step of this process held the root for 30s",
+        ),
+      ).fingerprint,
+    ).toEqual(["openappa-transient", "root_busy"]);
+    expect(
+      classifyErrorForTracking(proxied("pool_exhausted", "pool exhausted"))
+        .fingerprint,
+    ).toEqual(["openappa-transient", "pool_exhausted"]);
+    expect(
+      classifyErrorForTracking(proxied("lease_lost", "lease lost")).fingerprint,
+    ).toEqual(["openappa-transient", "lease_lost"]);
+  });
+
+  test("leaves Guardrails defects to the default grouping", () => {
+    const failure = openappaFailure(
+      Object.assign(new Error("invariant broken"), {
+        code: "engine_invariant",
+      }),
+    );
+    expect(failure.statusCode).toBe(500);
+    expect(classifyErrorForTracking(failure)).toEqual({ report: true });
   });
 
   test("drops MCP-server-unreachable errors by name", () => {

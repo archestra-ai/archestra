@@ -32,6 +32,8 @@ export function openappaFailure(error: unknown): ApiError {
     reference ? ` (ref: ${reference})` : ""
   }`;
   const apiError = new OpenappaFailure(failure.statusCode, message);
+  apiError.failureClass =
+    failure.code ?? runtimeFailureCode(error) ?? "storage";
   apiError.shouldRetry = failure.statusCode === 503;
   if (failure.statusCode === 503) {
     apiError.retryAfterSeconds =
@@ -60,7 +62,14 @@ function logCause(error: unknown, failure: Failure): void {
 }
 
 /** What {@link openappaFailure} returns: an OpenAPPA failure already classified. */
-class OpenappaFailure extends ApiError {}
+class OpenappaFailure extends ApiError {
+  // Error tracking matches this name and groups 503s by `failureClass`: the
+  // message names the request's trace, so grouping by it opens an issue for
+  // every affected conversation.
+  override name = "OpenappaFailure";
+  /** The failure's code, or the runtime's class when it names none. */
+  failureClass = "storage";
+}
 
 /** The class the native binding stamped on `error`, if it carries one. */
 export function runtimeFailureCode(error: unknown): RuntimeFailureCode | null {

@@ -172,16 +172,13 @@ def upgrade_errors(
         if not repair:
             errors.append(f"Unknown repair migration: {repair_tag}")
             continue
-        repair_is_hash_tracked = (
-            target_supports_set_migrations and repair["when"] > hash_tracked_after_when
-        )
         for tag, expected_hash in replacements.items():
             original = target_by_tag.get(tag)
             if not original or original["hash"] != expected_hash:
                 errors.append(f"{repair_tag}: repair coverage for {tag} does not match its SQL")
             elif repair["when"] <= original["when"]:
                 errors.append(f"{repair_tag}: repair must be newer than {tag}")
-            elif repair_is_hash_tracked or repair["when"] > high_water or repair["hash"] in source_hashes:
+            elif repair["when"] > high_water or repair["hash"] in source_hashes:
                 covered.add(expected_hash)
 
     for entry in source:

@@ -1,6 +1,6 @@
 // Binds the ports of the layers below before any other module loads.
 import "@/server/composition";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -41,6 +41,16 @@ const KNOWN_LEGACY_OUT_OF_ORDER_PAIRS = new Set([
   "0253_rename-github-repository-files-flag->0254_black_skin",
 ]);
 
+/**
+ * Fixed one-time historical `platform-v1.3.81` cutoff matching
+ * `HASH_TRACKED_MIGRATIONS_AFTER_WHEN` in `scripts/stage-pending-migrations.mjs`.
+ */
+export const HASH_TRACKED_MIGRATIONS_AFTER_WHEN = 1_788_918_138_111;
+
+export function isReleaseMigrationBaseRef(baseRef: string): boolean {
+  return /^(?:origin\/|refs\/heads\/)?release\/\d+\.\d+$/.test(baseRef.trim());
+}
+
 export function findOutOfOrderMigrations(
   entries: JournalEntry[],
 ): OutOfOrderMigration[] {
@@ -61,28 +71,47 @@ export function findOutOfOrderMigrations(
 }
 
 /**
- * The same rule, applied across branches rather than inside one journal.
+ * Cross-branch journal timestamp check against the PR's actual base branch
+ * (`origin/main` for main PRs, `origin/release/X.Y` for stable backport PRs):
  *
- * A branch journal can be perfectly ordered and still be unshippable. Every
- * migration a branch adds is compared against the newest entry on its target
- * base branch (`origin/main` for main PRs, `origin/release/X.Y` for stable
- * backport PRs).
+ * - On `origin/main`, every added migration must be strictly newer than the
+ *   newest entry on `origin/main`.
+ * - On `origin/release/X.Y`, `db:backport-migration` assigns compact fork-gap
+ *   timestamps (`maxPriorWhen + 1` relative to `origin/release/X.Y`, which sit
+ *   below `origin/main`'s tip and below the next release line's first divergent
+ *   migration). Comparing against `origin/release/X.Y`'s own `baseEntries`
+ *   allows compact fork-gap timestamps older than `origin/main` while still
+ *   requiring every added entry to be strictly newer than `origin/release/X.Y`'s
+ *   tip and strictly above `HASH_TRACKED_MIGRATIONS_AFTER_WHEN`.
  */
 export function findMigrationsOlderThanBase(params: {
   entries: JournalEntry[];
   baseEntries: JournalEntry[];
-}): { added: JournalEntry; newestOnBase: JournalEntry }[] {
+  baseRef?: string;
+  hashTrackedAfterWhen?: number;
+}): {
+  added: JournalEntry;
+  newestOnBase: JournalEntry;
+  minExclusiveWhen: number;
+}[] {
   const newestOnBase = params.baseEntries.reduce<JournalEntry | undefined>(
     (newest, entry) => (!newest || entry.when > newest.when ? entry : newest),
     undefined,
   );
   if (!newestOnBase) return [];
 
+  const minExclusiveWhen = isReleaseMigrationBaseRef(params.baseRef ?? "")
+    ? Math.max(
+        newestOnBase.when,
+        params.hashTrackedAfterWhen ?? HASH_TRACKED_MIGRATIONS_AFTER_WHEN,
+      )
+    : newestOnBase.when;
+
   const knownTags = new Set(params.baseEntries.map((entry) => entry.tag));
   return params.entries
     .filter((entry) => !knownTags.has(entry.tag))
-    .filter((entry) => entry.when <= newestOnBase.when)
-    .map((added) => ({ added, newestOnBase }));
+    .filter((entry) => entry.when <= minExclusiveWhen)
+    .map((added) => ({ added, newestOnBase, minExclusiveWhen }));
 }
 
 /**
@@ -137,12 +166,15 @@ export function findDuplicateMigrationHashes(
 
 /**
  * Resolve the remote git ref against which migration journal ordering and
- * linting should compare (`origin/release/X.Y` on stable/backport branches,
- * `origin/main` otherwise).
+ * linting should compare (`origin/release/X.Y` on stable/backport branches —
+ * including custom `backport/<fix-name>` branches and detached `HEAD` checkouts
+ * branched from `origin/release/X.Y` — and `origin/main` otherwise).
  */
 export function resolveMigrationBaseRef(params: {
   env?: NodeJS.ProcessEnv;
   currentBranch?: string | null;
+  cwd?: string;
+  detectGitAncestry?: boolean;
 }): string {
   const env = params.env ?? process.env;
   const rawExplicit =
@@ -160,17 +192,143 @@ export function resolveMigrationBaseRef(params: {
   if (directRelease) {
     return `origin/release/${directRelease[1]}`;
   }
-  const backportBranch = /^backport\/release-(\d+\.\d+)(?:\/|-)/.exec(branch);
+  const backportBranch = /^backport\/release[-/](\d+\.\d+)(?:\/|-|$)/.exec(
+    branch,
+  );
   if (backportBranch) {
     return `origin/release/${backportBranch[1]}`;
+  }
+
+  if (params.detectGitAncestry ?? params.env === undefined) {
+    const ancestorReleaseRef = detectReleaseBaseRefFromGitAncestry({
+      cwd: params.cwd,
+      currentBranch: params.currentBranch ?? null,
+    });
+    if (ancestorReleaseRef) {
+      return ancestorReleaseRef;
+    }
   }
 
   return "origin/main";
 }
 
+/**
+ * Inspect git ancestry to determine whether `HEAD` is branched from an
+ * `origin/release/X.Y` branch when `ARCHESTRA_MIGRATION_BASE_REF` is unset and
+ * the local branch uses a free-form name (e.g. `backport/<fix-name>`) or
+ * detached `HEAD` (e.g. during `git cherry-pick` or `pnpm preflight`).
+ */
+export function detectReleaseBaseRefFromGitAncestry(params?: {
+  cwd?: string;
+  currentBranch?: string | null;
+}): string | null {
+  const cwd = params?.cwd ?? process.cwd();
+  const currentBranch = params?.currentBranch ?? null;
+  try {
+    const refsRaw = execFileSync(
+      "git",
+      [
+        "for-each-ref",
+        "--format=%(refname:short)",
+        "refs/remotes/origin/release/",
+      ],
+      { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+    if (!refsRaw) return null;
+
+    const releaseRefs = refsRaw
+      .split("\n")
+      .map((line) => line.trim())
+      .map((ref) => {
+        const match = /^origin\/release\/(\d+)\.(\d+)$/.exec(ref);
+        return match
+          ? { ref, major: Number(match[1]), minor: Number(match[2]) }
+          : null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) => b.major - a.major || b.minor - a.minor);
+
+    if (releaseRefs.length === 0) return null;
+
+    const hasOriginMain = gitExitZero(
+      ["rev-parse", "--verify", "--quiet", "origin/main^{commit}"],
+      cwd,
+    );
+    const originMainSha = hasOriginMain
+      ? tryGitStdout(["rev-parse", "origin/main^{commit}"], cwd)
+      : null;
+    const mergeBaseWithMain = hasOriginMain
+      ? tryGitStdout(["merge-base", "HEAD", "origin/main"], cwd)
+      : null;
+
+    for (const candidate of releaseRefs) {
+      if (
+        !gitExitZero(
+          ["merge-base", "--is-ancestor", candidate.ref, "HEAD"],
+          cwd,
+        )
+      ) {
+        continue;
+      }
+      // Diverged release branch (release version commits / cherry-picks not on main):
+      // `HEAD` descending from `candidate.ref` is unambiguously on that release track.
+      if (
+        !hasOriginMain ||
+        !gitExitZero(
+          ["merge-base", "--is-ancestor", candidate.ref, "origin/main"],
+          cwd,
+        )
+      ) {
+        return candidate.ref;
+      }
+      // Freshly cut release branch with zero release-only commits yet, after
+      // `origin/main` has advanced past the cut point: match detached HEAD or
+      // `backport/*` branches anchored at that exact release cut commit.
+      const candidateSha = tryGitStdout(
+        ["rev-parse", `${candidate.ref}^{commit}`],
+        cwd,
+      );
+      if (
+        candidateSha &&
+        originMainSha &&
+        candidateSha !== originMainSha &&
+        mergeBaseWithMain === candidateSha &&
+        (!currentBranch || currentBranch.startsWith("backport/"))
+      ) {
+        return candidate.ref;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // ===
 // Internal helpers
 // ===
+
+function gitExitZero(args: string[], cwd: string): boolean {
+  const res = spawnSync("git", args, {
+    cwd,
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  return res.status === 0;
+}
+
+function tryGitStdout(args: string[], cwd: string): string | null {
+  try {
+    return (
+      execFileSync("git", args, {
+        cwd,
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
 
 function detectCurrentGitBranch(): string | null {
   try {
@@ -278,19 +436,23 @@ function main() {
   }
 
   const staleAgainstBase = baseEntries
-    ? findMigrationsOlderThanBase({ entries: journal.entries, baseEntries })
+    ? findMigrationsOlderThanBase({
+        entries: journal.entries,
+        baseEntries,
+        baseRef,
+      })
     : [];
 
   if (staleAgainstBase.length > 0) {
     process.stderr.write(
-      `Drizzle migrations added on this branch are older than the newest migration on ${baseRef}. ` +
+      `Drizzle migrations added on this branch are older than the required floor on ${baseRef}. ` +
         "A database on that track that already applied the newer migration could skip older timestamps, or journal monotonicity breaks on merge. " +
-        `Rebase on ${baseRef}, then regenerate these migrations so their \`when\` values are newer.\n`,
+        `Sync with ${baseRef}, then regenerate these migrations (using \`db:backport-migration\` on release/1.3+ backports).\n`,
     );
     for (const issue of staleAgainstBase) {
       process.stderr.write(
         `- ${issue.added.idx}:${issue.added.tag} (${issue.added.when}) must be newer than ` +
-          `${baseRef} ${issue.newestOnBase.idx}:${issue.newestOnBase.tag} (${issue.newestOnBase.when})\n`,
+          `${baseRef} ${issue.newestOnBase.idx}:${issue.newestOnBase.tag} (${issue.minExclusiveWhen})\n`,
       );
     }
     process.exit(1);

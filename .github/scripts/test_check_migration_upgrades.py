@@ -46,6 +46,50 @@ class UpgradeTest(unittest.TestCase):
     def test_previously_applied_repair_covers_gap(self):
         self.assertEqual(checker.upgrade_errors(self.source + [self.repair], self.target + [self.repair], self.coverage), [])
 
+    def test_unapplied_hash_tracked_repair_below_source_high_water_does_not_mask_skipped_sql(self):
+        cutoff = 1000
+        common = migration("0000_common", 100)
+        skipped_legacy = migration("0001_skipped_legacy", 200)
+        applied_legacy = migration("0002_applied_legacy", 300)
+        hash_tracked_repair = migration("0003_repair", 1200)
+        later_backport = migration("0004_later_bp", 1500, "LATER_BP_SQL")
+        coverage = {
+            hash_tracked_repair["tag"]: {
+                skipped_legacy["tag"]: skipped_legacy["hash"],
+            }
+        }
+
+        # Source omitted both 0001_skipped_legacy and 0003_repair while advancing high_water to 1500:
+        # unapplied 0003_repair (1200 <= 1500) must NOT suppress the skipped-migration check.
+        source_without_repair = [common, applied_legacy, later_backport]
+        target_history = [
+            common,
+            skipped_legacy,
+            applied_legacy,
+            hash_tracked_repair,
+            later_backport,
+        ]
+        errors = checker.upgrade_errors(
+            source_without_repair,
+            target_history,
+            coverage,
+            hash_tracked_after_when=cutoff,
+            target_supports_set_migrations=True,
+        )
+        self.assertTrue(any("skips 0001_skipped_legacy" in error for error in errors))
+
+        # Once 0003_repair is actually present in source_hashes (or high_water < 1200), coverage holds.
+        self.assertEqual(
+            checker.upgrade_errors(
+                [common, applied_legacy, hash_tracked_repair, later_backport],
+                target_history,
+                coverage,
+                hash_tracked_after_when=cutoff,
+                target_supports_set_migrations=True,
+            ),
+            [],
+        )
+
     def test_changed_covered_sql_invalidates_repair(self):
         changed = dict(self.feature, hash="changed")
         errors = checker.upgrade_errors(self.source, [self.common, changed, self.upstream, self.repair], self.coverage)

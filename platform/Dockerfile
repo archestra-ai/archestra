@@ -9,7 +9,7 @@ ARG DOCKER_CLI_COMMIT=5927d80c76b3ce5cf782be818922966e8a0d87a3
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.26.11-alpine3.23-dev@sha256:ce43ded8c6a608c5b995f5ee2fd9bbccac114ddd0bd471ab29e64cfe01841910 AS go-builder-base
+FROM dhi.io/golang:1.26.12-alpine3.23-dev@sha256:39b2113dcffe25428233f3282bc4e15d78ceb90677f9f465d6d453688d85d88a AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
@@ -117,7 +117,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:4ca0fa2d4cd987aba00176818b576586ffc52348744bf03765c6a8cca901d5dc AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:9a08415cb0087d974160b725569e3991aad1754d265b015f91c683873e55a506 AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned
@@ -151,7 +151,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS archestra-cli-release
 WORKDIR /
 COPY archestra-cli/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -216,7 +216,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS base
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -448,8 +448,8 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 # The same hardened Node release without the -dev tools: no shell, no apk, only
 # node and its libraries. The Kubernetes image is built on it (unified-slim).
 # Keep its digest on the same Node release as the -dev pin below.
-FROM dhi.io/node:24.23.0-alpine3.23@sha256:c69cfc68ad97f68d46946f2280d012a886aaf1e3c17f8f1b3a06b5485d117708 AS runtime-base-distroless
-FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:c0af143093f5dd47c04afa07b4226ff61de840ad5ddf79ed2caad7373bbdd9f2 AS runtime
+FROM dhi.io/node:24.24.0-alpine3.23@sha256:bf95aad83c6e0a405fb18c2fd523f7d3e5f81e18b0a5341753d64ea2bc8b0bae AS runtime-base-distroless
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS runtime
 WORKDIR /app
 # The hardened image runs as UID 1000 by default. This stage installs packages,
 # and the full image starts as root (see the archestra user below).

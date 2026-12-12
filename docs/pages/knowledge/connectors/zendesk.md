@@ -1,0 +1,48 @@
+---
+title: Zendesk
+description: Connect Zendesk tickets and Help Center articles to Knowledge
+order: 18
+---
+
+<!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+Let agents answer from your Zendesk tickets: "Has anyone seen this SSO error before?" finds the ticket that solved it. The connector syncs tickets and, optionally, Help Center articles.
+
+**Indexed:** one document per ticket, with its subject, description, and every comment. Optionally, published Help Center articles.
+
+**Authentication:** a confidential [Zendesk OAuth client](https://developer.zendesk.com/documentation/authentication/creating-and-using-oauth-tokens-with-the-api/). The connector acts as the admin who created it, so it stops working if they lose admin rights.
+
+## Connecting Zendesk
+
+1. Go to **Knowledge → Connectors** and click **Create Connector**. Select **Zendesk** and name the connector.
+2. Enter the Zendesk URL, Client ID, and Client Secret below. Open **Advanced** to filter tickets or add Help Center articles.
+3. Choose the connector visibility and sync schedule. Zendesk does not support auto-sync permissions.
+4. Click **Create Connector**. Open the connector, use **Test Connection**, and check its first document sync run. A completed run with indexed documents confirms the source is searchable.
+
+| Field                        | Description                                                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Zendesk URL                  | Your account URL, such as `https://your-subdomain.zendesk.com`                                                               |
+| Client ID                    | The OAuth client's **Identifier**                                                                                            |
+| Client Secret                | The OAuth client's secret                                                                                                    |
+| Ticket Statuses              | Comma-separated statuses to sync: `new`, `open`, `pending`, `hold`, `solved`, `closed` (optional -- leave blank to sync all) |
+| Tags to Skip                 | Comma-separated ticket tags. Tickets with any of them are not synced (optional)                                              |
+| Include Help Center Articles | Also sync published Help Center articles (default: off)                                                                      |
+| Batch Size                   | Tickets per export page, up to 1000 (default: 100)                                                                           |
+
+## How Syncing Works
+
+The first sync reads your whole ticket history. After that, each sync asks Zendesk only for tickets that changed since the last one, starting five minutes early so nothing slips through a gap. A ticket sync that stops partway resumes from where it stopped.
+
+The index follows Zendesk:
+
+- A ticket deleted in Zendesk is removed from the index on the next sync.
+- A ticket that changes and no longer matches **Ticket Statuses** or **Tags to Skip** is removed.
+- Saving new filters makes the next sync read every ticket again, and removes the tickets that no longer match. On a large account, that sync takes as long as the first one.
+- A Help Center article that goes back to draft is removed. Archived or deleted articles stay indexed, because Zendesk does not report them in the article feed.
+
+Each changed ticket takes at least one request for its comments, which counts against your Zendesk API rate limit. When Zendesk rate-limits the connector, it waits as Zendesk asks, up to two minutes at a time, and tries again a few times. If Zendesk keeps refusing, that ticket keeps its last indexed copy, or the run stops and the next one picks up where it left off. A large first sync can take hours.
+
+## Who Can Find Zendesk Documents
+
+The connector does not copy Zendesk's own access rules: everyone you add under **Who can use it** can find every synced ticket. Ticket documents include internal notes, marked as such, so give access only to people who may read them in Zendesk.

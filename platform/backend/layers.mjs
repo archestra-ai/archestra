@@ -521,6 +521,7 @@ const layerTable = [
       "src/knowledge-base/connectors/servicenow/servicenow-connector.ts",
       "src/knowledge-base/connectors/sharepoint/sharepoint-connector.ts",
       "src/knowledge-base/connectors/web-crawler/web-crawler-connector.ts",
+      "src/knowledge-base/connectors/zendesk/zendesk-connector.ts",
     ],
     project: "tsconfig.kb-connectors.json",
   },

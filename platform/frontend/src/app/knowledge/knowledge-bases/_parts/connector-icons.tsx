@@ -1,6 +1,7 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { FolderGit2, Github, Globe } from "lucide-react";
 import type { ReactNode } from "react";
+import { siZendesk } from "simple-icons";
 import { cn } from "@/lib/utils/tailwind";
 
 type ConnectorType =
@@ -38,6 +39,20 @@ const CONNECTOR_ICON_MAP: Partial<Record<ConnectorType, ConnectorIcon>> = {
   mfiles: {
     kind: "img",
     src: "/icons/mfiles.webp",
+  },
+  zendesk: {
+    kind: "element",
+    render: (className) => (
+      <svg
+        role="img"
+        aria-label="zendesk"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        className={cn("shrink-0", className)}
+      >
+        <path d={siZendesk.path} />
+      </svg>
+    ),
   },
 };
 

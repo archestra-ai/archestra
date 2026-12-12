@@ -233,6 +233,7 @@ describe("transformConfigArrayFields", () => {
       assignmentGroups: "group1, group2",
       projectGids: "111, 222",
       tagsToSkip: "wip, archived",
+      ticketStatuses: "solved, closed",
       objects: "Account, Contact",
       includePaths: "docs, packages/api/src",
     };
@@ -254,6 +255,7 @@ describe("transformConfigArrayFields", () => {
     expect(result.assignmentGroups).toEqual(["group1", "group2"]);
     expect(result.projectGids).toEqual(["111", "222"]);
     expect(result.tagsToSkip).toEqual(["wip", "archived"]);
+    expect(result.ticketStatuses).toEqual(["solved", "closed"]);
     expect(result.objects).toEqual(["Account", "Contact"]);
   });
 

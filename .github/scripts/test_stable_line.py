@@ -523,6 +523,7 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         [(method, path, body)] = fake.writes()
         self.assertEqual((method, path), ("PATCH", api("releases/5")))
+        self.assertEqual(body["tag_name"], "platform-v1.5.0")
         notes = body["body"]
         self.assertTrue(notes.startswith(stable_line.NOTES_MARKER))
         self.assertIn("https://archestra.ai/docs/v1.5/admin/upgrade-v1-4-to-v1-5", notes)

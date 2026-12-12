@@ -28,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
-      pull-requests: read
+      contents: read # Required to check out repository commits and diff migration inputs.
+      pull-requests: read # Required on merge_group to read source PR backport labels via the GitHub API.
     outputs:
       should_run: ${{ steps.scope.outputs.should_run }}
       has_migration_plumbing_changes: ${{ steps.scope.outputs.has_migration_plumbing_changes }}
@@ -96,7 +96,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: read # Required to check out repository commits and fetch release branches and tags.
     defaults:
       run:
         working-directory: ./platform

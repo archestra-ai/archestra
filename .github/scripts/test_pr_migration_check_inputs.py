@@ -41,24 +41,14 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
                 self.assertTrue(decision["has_schema_or_sql_changes"])
                 self.assertEqual(decision["backport_targets"], [])
 
-    def test_main_sql_change_with_backport_label_requires_backport_migrations_opt_in(self):
-        decision, errors = inputs.evaluate_pr_inputs(
-            ["platform/backend/src/database/migrations/0683_add_col.sql"],
-            base_branch="main",
-            labels=["backport release/1.5"],
-        )
-        self.assertTrue(decision["should_run"])
-        self.assertEqual(len(errors), 1)
-        self.assertIn("backport-migrations", errors[0])
-
-    def test_main_sql_change_with_backport_and_opt_in_emits_sorted_targets(self):
+    def test_main_sql_change_with_backport_labels_emits_sorted_targets_without_extra_label(self):
         decision, errors = inputs.evaluate_pr_inputs(
             [
                 "platform/backend/src/database/schemas/organization.ts",
                 "platform/backend/src/database/migrations/0683_add_col.sql",
             ],
             base_branch="refs/heads/main",
-            labels=["backport release/1.5", "backport-migrations", "backport release/1.3", "backport release/1.4"],
+            labels=["backport release/1.5", "backport release/1.3", "backport release/1.4"],
         )
         self.assertEqual(errors, [])
         self.assertTrue(decision["should_run"])
@@ -71,7 +61,7 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
         _, main_errors = inputs.evaluate_pr_inputs(
             ["platform/backend/src/database/migrations/0683_add_col.sql"],
             base_branch="main",
-            labels=["backport release/1.2", "backport-migrations"],
+            labels=["backport release/1.2"],
         )
         self.assertTrue(any("release/1.3+" in err for err in main_errors))
 
@@ -82,16 +72,16 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
         )
         self.assertTrue(any("release/1.3+" in err for err in release_errors))
 
-    def test_orphan_backport_migrations_label_without_target_fails(self):
+    def test_invalid_backport_label_format_is_rejected(self):
         _, errors = inputs.evaluate_pr_inputs(
             ["platform/backend/src/database/migrations/0683_add_col.sql"],
             base_branch="main",
-            labels=["backport-migrations"],
+            labels=["backport 1.5"],
         )
         self.assertEqual(len(errors), 1)
-        self.assertIn("without any 'backport release/X.Y'", errors[0])
+        self.assertIn("expected 'backport release/X.Y'", errors[0])
 
-    def test_tooling_injection_pr_can_carry_backport_label_without_opt_in(self):
+    def test_tooling_injection_pr_can_carry_backport_label_without_triggering_sql_sim(self):
         decision, errors = inputs.evaluate_pr_inputs(
             [
                 "platform/backend/scripts/stage-pending-migrations.mjs",
@@ -152,7 +142,7 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
                     "--base-branch",
                     "main",
                     "--labels-json",
-                    '["backport release/1.5", "backport-migrations"]',
+                    '["backport release/1.5"]',
                 ],
                 cwd=directory,
                 capture_output=True,
@@ -169,7 +159,7 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
                 ],
             )
 
-            missing_opt_in = subprocess.run(
+            pre_13 = subprocess.run(
                 [
                     "python3",
                     str(SCRIPT),
@@ -178,14 +168,14 @@ class PrMigrationCheckInputsTests(unittest.TestCase):
                     "--base-branch",
                     "main",
                     "--labels-json",
-                    '["backport release/1.5"]',
+                    '["backport release/1.2"]',
                 ],
                 cwd=directory,
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(missing_opt_in.returncode, 1)
-            self.assertIn("backport-migrations", missing_opt_in.stderr)
+            self.assertEqual(pre_13.returncode, 1)
+            self.assertIn("release/1.3+", pre_13.stderr)
 
 
 if __name__ == "__main__":

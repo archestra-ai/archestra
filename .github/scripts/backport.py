@@ -23,22 +23,20 @@ AGENT_MARKER = "<!-- archestra-backport-agent -->"
 # At most this many agent runs are requested by one scan.
 MAX_AGENT_REQUESTS = 10
 
-# Explicit opt-in label required alongside `backport release/X.Y` (`X.Y >= 1.3`)
-# to backport a PR that touches Drizzle schemas or SQL migrations onto a release
-# branch that includes the migration-backport tooling.
-MIGRATION_BACKPORT_LABEL = "backport-migrations"
+# Minimum release line supporting Drizzle SQL migration backports once the
+# release branch includes the migration-backport runtime scripts.
 MIN_MIGRATION_BACKPORT_LINE = (1, 3)
 MIGRATION_BACKPORT_SCRIPT = "platform/backend/scripts/backport-migration.mjs"
 STAGE_PENDING_SCRIPT = "platform/backend/scripts/stage-pending-migrations.mjs"
 
-# Status line for a conflict (or opted-in migration backport) that this run hands
-# to the agent. backport.yml starts the agent right after the scan, and
-# backport-fixer.py then replaces this line with the run link (or with manual
-# steps if the run fails to start).
+# Status line for a conflict (or Drizzle schema/migration backport) that this
+# run hands to the agent. backport.yml starts the agent right after the scan,
+# and backport-fixer.py then replaces this line with the run link (or with
+# manual steps if the run fails to start).
 AGENT_STARTING = ("The cherry-pick conflicts with this release branch. Starting the Backport Fixer agent "
                   "to resolve it; this comment links its run once it starts. Nothing merges without review.")
 MIGRATION_AGENT_STARTING = (
-    "This PR changes database schemas or migrations (`backport-migrations` enabled). "
+    "This PR changes database schemas or migrations. "
     "Starting the Backport Fixer agent to regenerate branch-local Drizzle migration metadata "
     "and verify upgrade convergence; this comment links its run once it starts. Nothing merges without review."
 )
@@ -130,7 +128,6 @@ class Backporter:
             raise ValueError("Invalid merge commit SHA")
         requested = {label["name"].removeprefix("backport ") for label in pr["labels"]
                      if label["name"].startswith("backport ")}
-        allow_migrations = any(label["name"] == MIGRATION_BACKPORT_LABEL for label in pr["labels"])
         if target_override:
             requested = {target_override}
         if not requested:
@@ -174,13 +171,6 @@ class Backporter:
                             f"migration-backport infrastructure PR onto `{target}` first, or prepare a separately "
                             "reviewed fix without schema migrations."
                         )
-                    if not allow_migrations:
-                        raise ManualBackportRequired(
-                            "This PR changes database schemas or migrations. If the migration is expand-only and "
-                            f"commutes with skipped `main` migrations, add the `{MIGRATION_BACKPORT_LABEL}` label "
-                            "(or backport manually with `git cherry-pick -x` and `pnpm --dir backend db:backport-migration`); "
-                            "otherwise prepare a separately reviewed fix without those changes."
-                        )
                     # Branch-local Drizzle snapshots and _journal.json must always be regenerated via
                     # `db:backport-migration` (even when Git's 3-way merge would not textually conflict),
                     # which requires an environment with dependencies installed (the Backport Fixer agent or local dev).
@@ -188,7 +178,7 @@ class Backporter:
                         print(f"Backport already exists for #{number} onto {target}.")
                         continue
                     raise MigrationBackportAgentRequired(
-                        "This PR changes database schemas or migrations (`backport-migrations` enabled). "
+                        "This PR changes database schemas or migrations. "
                         "Backport it manually with `git cherry-pick -x` followed by "
                         "`pnpm --dir platform/backend db:backport-migration` and "
                         "`pnpm --dir platform/backend test:migration-upgrades`; no branch was pushed."
@@ -201,6 +191,7 @@ class Backporter:
                     sha,
                     len(parents) > 1,
                     str(error),
+                    has_migrations=True,
                     starting_message=MIGRATION_AGENT_STARTING,
                 )
             except CherryPickConflict as error:
@@ -208,13 +199,29 @@ class Backporter:
             except ManualBackportRequired as error:
                 self.report(number, target, str(error))
 
-    def conflict(self, number, target, sha, is_merge, message, *, starting_message=AGENT_STARTING):
+    def conflict(
+        self,
+        number,
+        target,
+        sha,
+        is_merge,
+        message,
+        *,
+        has_migrations=False,
+        starting_message=AGENT_STARTING,
+    ):
         if not self.agent_enabled or len(self.agent_requests) >= MAX_AGENT_REQUESTS:
             self.report(number, target, message)
             return
         comment_id = self.report(number, target, starting_message)
-        self.agent_requests.append({"pull_request": number, "target": target, "commit": sha,
-                                    "merge_commit": is_merge, "comment_id": comment_id})
+        self.agent_requests.append({
+            "pull_request": number,
+            "target": target,
+            "commit": sha,
+            "merge_commit": is_merge,
+            "has_migrations": has_migrations,
+            "comment_id": comment_id,
+        })
 
     def backport(self, pr, target, sha, is_merge):
         number = pr["number"]

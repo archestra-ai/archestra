@@ -39,7 +39,7 @@ concurrency:
 jobs:
   backport:
     name: Open requested backport PRs
-    if: github.repository == 'archestra-ai/archestra' && (github.event_name != 'pull_request' || (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == github.event.repository.default_branch && (startsWith(github.event.label.name, 'backport ') || github.event.label.name == 'backport-migrations')))
+    if: github.repository == 'archestra-ai/archestra' && (github.event_name != 'pull_request' || (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == github.event.repository.default_branch && startsWith(github.event.label.name, 'backport ')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -143,6 +143,7 @@ jobs:
           TARGET: ${{ matrix.request.target }}
           COMMIT: ${{ matrix.request.commit }}
           MERGE_COMMIT: ${{ matrix.request.merge_commit }}
+          HAS_MIGRATIONS: ${{ matrix.request.has_migrations }}
           COMMENT_ID: ${{ matrix.request.comment_id }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           GH_REPO: ${{ github.repository }}

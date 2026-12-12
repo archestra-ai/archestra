@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Classify PR / merge-group database migration scope and enforce fast backport label rules.
+"""Classify PR / merge-group database migration scope and enforce fast backport target rules.
 
 Runs in the lightweight `detect` job of `.github/workflows/database-migration-checks.yml`
 before allocating a PostgreSQL service container or installing workspace dependencies:
 
 1. Determines whether the diff between `base_sha` and `head_sha` touches database
    schemas, Drizzle SQL migrations/metadata, or migration runtime/CI tooling.
-2. On `pull_request` events targeting `main`, validates backport label invariants
-   immediately (within seconds, before merge or queue entry):
-   - A PR touching database schemas or Drizzle SQL migrations/metadata that carries
-     any `backport release/X.Y` label MUST also carry `backport-migrations`, and
-     every target `release/X.Y` must be `>= release/1.3`.
-   - A PR carrying `backport-migrations` MUST also carry at least one
-     `backport release/X.Y` target label.
-3. Emits `should_run=true|false` and `backport_targets=release/X.Y,...` lines for
-   `$GITHUB_OUTPUT`.
+2. On `pull_request` events targeting `main`, inspects `backport release/X.Y` labels:
+   - Any PR touching database schemas or Drizzle SQL migrations/metadata that carries
+     `backport release/X.Y` must target `release/1.3+` (no extra opt-in label is needed:
+     `validate` automatically simulates applying the SQL & TypeScript schema backport
+     onto every labeled `release/X.Y` branch before merge, and the Backport Fixer agent
+     runs `db:backport-migration` automatically after merge).
+3. Emits `should_run=true|false`, `has_schema_or_sql_changes=true|false`,
+   `has_migration_plumbing_changes=true|false`, and `backport_targets=release/X.Y,...`
+   lines for `$GITHUB_OUTPUT`.
 """
 
 import argparse
@@ -25,7 +25,6 @@ import subprocess
 import sys
 
 BACKPORT_LABEL_PREFIX = "backport "
-BACKPORT_MIGRATIONS_LABEL = "backport-migrations"
 MIN_MIGRATION_BACKPORT_LINE = (1, 3)
 
 SCHEMA_PREFIX = "platform/backend/src/database/schemas/"
@@ -83,14 +82,11 @@ def is_migration_plumbing_path(path):
 def extract_backport_labels(labels):
     targets = []
     seen = set()
-    has_opt_in = False
     invalid_targets = []
 
     for raw in labels:
         label = str(raw).strip()
-        if label == BACKPORT_MIGRATIONS_LABEL:
-            has_opt_in = True
-        elif label.startswith(BACKPORT_LABEL_PREFIX):
+        if label.startswith(BACKPORT_LABEL_PREFIX):
             target = label[len(BACKPORT_LABEL_PREFIX):].strip()
             line = parse_release_line(target)
             if line is None:
@@ -100,14 +96,14 @@ def extract_backport_labels(labels):
                 targets.append(target)
 
     targets.sort(key=lambda branch: parse_release_line(branch) or (0, 0))
-    return targets, has_opt_in, invalid_targets
+    return targets, invalid_targets
 
 
 def evaluate_pr_inputs(changed_paths, *, base_branch="main", labels=()):
     """Classify changed paths and PR labels, returning `(decision_dict, error_list)`."""
     has_ddl = any(is_schema_or_migration_ddl_path(p) for p in changed_paths)
     has_plumbing = any(is_migration_plumbing_path(p) for p in changed_paths)
-    targets, has_opt_in, invalid_targets = extract_backport_labels(labels)
+    targets, invalid_targets = extract_backport_labels(labels)
     errors = []
 
     normalized_base = base_branch.removeprefix("refs/heads/")
@@ -116,12 +112,6 @@ def evaluate_pr_inputs(changed_paths, *, base_branch="main", labels=()):
         errors.append(
             f"Invalid backport target label(s): {', '.join(invalid_targets)} "
             "(expected 'backport release/X.Y')."
-        )
-
-    if has_opt_in and not targets and normalized_base == "main":
-        errors.append(
-            f"Label '{BACKPORT_MIGRATIONS_LABEL}' is present without any 'backport release/X.Y' target label. "
-            f"Add the target 'backport release/X.Y' label or remove '{BACKPORT_MIGRATIONS_LABEL}'."
         )
 
     if normalized_base == "main" and has_ddl and targets:
@@ -136,14 +126,6 @@ def evaluate_pr_inputs(changed_paths, *, base_branch="main", labels=()):
                 f"PR modifies database schemas/migrations and requests backport to {', '.join(unsupported)}, "
                 f"which predates the Drizzle migration-backport floor ({min_str}+)."
             )
-        if not has_opt_in:
-            target_labels = ", ".join(f"'backport {t}'" for t in targets)
-            errors.append(
-                f"PR modifies database schemas/migrations and carries {target_labels}, "
-                f"but is missing the explicit '{BACKPORT_MIGRATIONS_LABEL}' opt-in label. "
-                f"Add '{BACKPORT_MIGRATIONS_LABEL}' so CI can simulate and verify the SQL backport before merge, "
-                "or remove the backport label(s) if this schema change is intended for main only."
-            )
 
     if normalized_base.startswith("release/"):
         base_line = parse_release_line(normalized_base)
@@ -154,7 +136,7 @@ def evaluate_pr_inputs(changed_paths, *, base_branch="main", labels=()):
                 f"but migration backports are only supported on {min_str}+."
             )
 
-    should_run = bool(has_ddl or has_plumbing or (has_opt_in and targets))
+    should_run = bool(has_ddl or has_plumbing)
     return (
         {
             "should_run": should_run,

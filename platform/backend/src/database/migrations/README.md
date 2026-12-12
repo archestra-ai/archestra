@@ -74,11 +74,11 @@ ARCHESTRA_MIGRATION_TEST_DATABASE_URL=postgresql://archestra:archestra_dev_passw
 `pull_request` (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`) and
 `merge_group` before merging or deploying anything:
 
-- **Fast scope & label enforcement (`detect`):** runs `.github/scripts/pr-migration-check-inputs.py`
-  in seconds. Skips Postgres allocation on unrelated PRs, and fails immediately
-  if a `main` PR modifies `src/database/schemas/**` or `src/database/migrations/**`
-  and carries `backport release/X.Y` without `backport-migrations`, targets a
-  line older than `release/1.3`, or carries an orphan `backport-migrations` label.
+- **Fast scope & target enforcement (`detect`):** runs `.github/scripts/pr-migration-check-inputs.py`
+  in seconds. Skips Postgres allocation on unrelated PRs, emits `backport_targets`
+  whenever a `main` PR modifies `src/database/schemas/**` or `src/database/migrations/**`
+  and carries `backport release/X.Y` (no extra label needed), and fails immediately
+  if any requested target predates `release/1.3`.
 - **Real PostgreSQL 18 verification & pre-merge backport simulation (`validate`):**
   runs static cross-track upgrade & fork-gap checks (`check-migration-upgrades.py`),
   Drizzle journal & SQL lint (`check:migrations`), PGlite released-tag matrix
@@ -90,7 +90,7 @@ ARCHESTRA_MIGRATION_TEST_DATABASE_URL=postgresql://archestra:archestra_dev_passw
     (plus outgoing `WORKTREE -> newer release/* -> origin/main` chains on
     `release/X.Y` PRs), asserting 100% `pg_catalog` convergence, zero invalid
     concurrent indexes, and zero duplicate hashes.
-  - When a `main` PR carries `backport release/X.Y` + `backport-migrations`,
+  - When a `main` PR carries `backport release/X.Y`,
     verifies each target `origin/release/X.Y` has the migration-backport runtime,
     rejects `allow-breaking` or edited historical `.sql`, simulates applying the
     PR's new `.sql` onto `origin/release/X.Y` at compact fork-gap timestamps on
@@ -112,8 +112,10 @@ migrations:
    migration-backport tooling (`scripts/stage-pending-migrations.mjs` and
    `scripts/backport-migration.mjs`) backported onto it, and land the migration
    PR on `main` first.
-2. For automated handling via the Backport Fixer agent, add both
-   `backport release/X.Y` and `backport-migrations` to the merged `main` PR.
+2. Add `backport release/X.Y` to the `main` PR (before or after merge; no extra
+   label is needed). Before merge, CI simulates the SQL & schema backport on
+   real PostgreSQL 18; after merge, the Backport Fixer agent automatically runs
+   `pnpm --dir platform/backend db:backport-migration` and opens the backport PR.
 3. For a manual backport on `backport/release-X.Y/pr-<N>`:
    ```sh
    git cherry-pick -x <main-commit-sha>

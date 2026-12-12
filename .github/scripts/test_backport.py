@@ -181,7 +181,7 @@ class BackportTests(unittest.TestCase):
         self.bot.poll()
         self.assertEqual(self.bot.agent_requests, [{
             "pull_request": 42, "target": "release/1.3", "commit": self.pr["merge_commit_sha"],
-            "merge_commit": False, "comment_id": 1}])
+            "merge_commit": False, "has_migrations": False, "comment_id": 1}])
         # The comment says the agent is starting, not to resolve it by hand.
         self.assertIn("Starting the Backport Fixer agent", self.bot.comments[0]["body"])
         self.assertNotIn("Resolve it manually", self.bot.comments[0]["body"])
@@ -245,7 +245,7 @@ class BackportTests(unittest.TestCase):
         self.assertEqual(self.bot.pulls, [])
         self.assertIn("schema migrations", self.bot.comments[0]["body"])
 
-    def test_schema_changes_require_injected_tooling_and_opt_in_across_multiple_stable_lines(self):
+    def test_schema_changes_automatically_delegate_to_backport_fixer_on_injected_13_plus_lines(self):
         # Enable release/1.2 (pre-1.3, never eligible), release/1.3 (injected),
         # release/1.4 (not yet injected), and release/1.5 (injected).
         self.git("push", "origin", "main:release/1.2")
@@ -266,10 +266,10 @@ class BackportTests(unittest.TestCase):
         self.pr["merge_commit_sha"] = self.commit("fix: schema change")
         self.git("push", "origin", "main")
 
-        # Without `backport-migrations`:
+        # With only `backport release/X.Y` labels (no extra opt-in label needed):
         # - release/1.2 fails as pre-1.3
         # - release/1.4 fails because tooling hasn't been backported to release/1.4 yet
-        # - release/1.3 & release/1.5 ask for the `backport-migrations` opt-in label
+        # - release/1.3 & release/1.5 automatically delegate to the Backport Fixer agent!
         self.pr["labels"] = [
             {"name": "backport release/1.2"},
             {"name": "backport release/1.3"},
@@ -279,32 +279,26 @@ class BackportTests(unittest.TestCase):
         self.bot.agent_enabled = True
         self.bot.run(42)
         self.assertEqual(self.bot.pulls, [])
-        self.assertEqual(self.bot.agent_requests, [])
+        self.assertEqual(
+            [(req["target"], req["has_migrations"]) for req in self.bot.agent_requests],
+            [("release/1.3", True), ("release/1.5", True)],
+        )
         bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
         self.assertIn("before `release/1.3` exclude schema migrations", bodies["<!-- archestra-backport:42:release/1.2 -->"])
         self.assertIn("does not yet include the migration-backport tooling", bodies["<!-- archestra-backport:42:release/1.4 -->"])
-        self.assertIn("backport-migrations", bodies["<!-- archestra-backport:42:release/1.3 -->"])
-        self.assertIn("backport-migrations", bodies["<!-- archestra-backport:42:release/1.5 -->"])
+        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.3 -->"])
+        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.5 -->"])
 
-        # With `backport-migrations`, injected release/1.3 and release/1.5 delegate to the
-        # Backport Fixer agent while un-injected release/1.4 and pre-1.3 release/1.2 stay blocked.
-        self.pr["labels"].append({"name": "backport-migrations"})
-        self.bot.run(42)
-        self.assertEqual(self.bot.pulls, [])
-        self.assertEqual(
-            [req["target"] for req in self.bot.agent_requests],
-            ["release/1.3", "release/1.5"],
-        )
-
-        # Once the tooling PR is injected onto release/1.4, release/1.4 delegates too!
+        # Once the tooling PR is injected onto release/1.4, release/1.4 delegates automatically too!
         self.git("push", "origin", "origin/release/1.3:refs/heads/release/1.4")
         self.bot.agent_requests = []
         self.bot.run(42, "release/1.4")
-        self.assertEqual([req["target"] for req in self.bot.agent_requests], ["release/1.4"])
+        self.assertEqual(
+            [(req["target"], req["has_migrations"]) for req in self.bot.agent_requests],
+            [("release/1.4", True)],
+        )
         bodies = {c["body"].split("\n", 1)[0]: c["body"] for c in self.bot.comments}
-        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.3 -->"])
         self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.4 -->"])
-        self.assertIn("Starting the Backport Fixer agent", bodies["<!-- archestra-backport:42:release/1.5 -->"])
 
     def test_unmerged_or_non_main_source_is_rejected(self):
         self.pr["merged"] = False
@@ -434,7 +428,6 @@ assert.equal(allowed('pull_request', {headRepo:'contributor/fork'}), false);
 assert.equal(allowed('pull_request', {base:'release/1.3'}), false);
 assert.equal(allowed('pull_request', {label:'bug'}), false);
 assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false);
-assert.equal(allowed('pull_request', {label:'backport-migrations'}), true);
 """
         subprocess.run(["node", "-e", program, condition], check=True)
 

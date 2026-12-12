@@ -17,13 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Fast zero-dependency scope & backport-label classifier (~3s):
+  # Fast zero-dependency scope & backport-target classifier (~3s):
   # - Skips PostgreSQL allocation and workspace install on PRs that do not touch
   #   database schemas, Drizzle migrations, or migration plumbing.
-  # - Fails immediately if a `main` PR modifies database schemas/migrations and
-  #   carries `backport release/X.Y` without `backport-migrations`, targets a
-  #   release line older than `release/1.3`, or carries an orphan
-  #   `backport-migrations` label without a `backport release/X.Y` target.
+  # - Emits `backport_targets` whenever a `main` PR modifies database schemas or
+  #   migrations and carries `backport release/X.Y`, and fails immediately if
+  #   any requested target predates `release/1.3`.
   detect:
     name: Detect Migration & Backport Scope
     runs-on: ubuntu-latest

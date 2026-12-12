@@ -401,6 +401,11 @@ export async function buildAgentMcpToolList(params: {
   const archestraToolTitles = new Map(
     archestraTools.map((tool: Tool) => [tool.name, tool.title]),
   );
+  // First match wins, as the `.find` it replaces: the branded list is rebuilt
+  // per call, so building it once per request is what keeps this cheap.
+  const archestraToolsByName = new Map(
+    dedupeToolsByName(archestraTools).map((tool) => [tool.name, tool]),
+  );
 
   // Get MCP tools (from connected MCP servers + Archestra built-in tools)
   // Excludes proxy-discovered tools
@@ -483,7 +488,7 @@ export async function buildAgentMcpToolList(params: {
   const subagentsProgressive = loadsSubagentsProgressively(agent);
   const implicitMetaTools =
     agent.toolExposureMode === "search_and_run_only" || subagentsProgressive
-      ? getImplicitArchestraMetaTools()
+      ? getImplicitArchestraMetaTools(archestraTools)
       : [];
 
   // Delegation tools resolve through the Auto/Custom subagent seam, not the
@@ -530,7 +535,7 @@ export async function buildAgentMcpToolList(params: {
       disallowOAuthApp,
     });
   const implicitTaskStarterTools = includeImplicitStartAgentRun
-    ? getImplicitStartAgentRunTools()
+    ? getImplicitStartAgentRunTools(archestraTools)
     : [];
   // An internal chat whose subagents are loaded progressively can still
   // delegate to them, so it keeps its run controls without listing any.
@@ -548,12 +553,12 @@ export async function buildAgentMcpToolList(params: {
   // delegation; handlers still enforce actor ownership and RBAC.
   const implicitTaskControlTools =
     isAnyAgentRuntimeBackendDriverEnabled() || hasTaskStarter
-      ? getImplicitTaskControlTools()
+      ? getImplicitTaskControlTools(archestraTools)
       : [];
   // A thrown switch read must fail the list, not look like the switch is off.
   const deployment = await getGuardrailsDeployment();
   const remediesActive = deployment.active;
-  const implicitOpenAppaTools = getArchestraMcpTools().filter((tool) => {
+  const implicitOpenAppaTools = archestraTools.filter((tool) => {
     const shortName = archestraMcpBranding.getToolShortName(tool.name);
     if (APPA_IMPLICIT_TOOL_SHORT_NAMES.has(shortName ?? "")) {
       return remediesActive;
@@ -564,7 +569,7 @@ export async function buildAgentMcpToolList(params: {
     !isAgentRunGatewayToken(tokenAuth) || agent.accessAllTools;
   const implicitPolicyTools =
     openappaEnabled() && includeImplicitPolicyReads
-      ? getArchestraMcpTools().filter(
+      ? archestraTools.filter(
           (tool) =>
             isImplicitOpenAppaReadToolShortName(
               archestraMcpBranding.getToolShortName(tool.name),
@@ -575,7 +580,7 @@ export async function buildAgentMcpToolList(params: {
             ),
         )
       : [];
-  const implicitAskUserTools = getImplicitAskUserTools();
+  const implicitAskUserTools = getImplicitAskUserTools(archestraTools);
   const candidateTools = dedupeToolsByName(
     [
       ...mcpTools.filter(
@@ -597,7 +602,7 @@ export async function buildAgentMcpToolList(params: {
         },
         delegation: true,
       })),
-    ].map(toMcpListTool),
+    ].map((tool) => toMcpListTool(tool, archestraToolsByName)),
   );
 
   // Filter Archestra tools based on user RBAC permissions
@@ -701,19 +706,27 @@ export async function buildAgentMcpToolList(params: {
       : null;
   const [kbToolDescription, searchToolsDescription, skillPreview] =
     await Promise.all([
-      buildKnowledgeSourcesDescription(
-        agentId,
-        tokenAuth?.organizationId
-          ? {
-              userId: callerUserId,
-              oauthClientId: tokenAuth.oauthClientId,
-              organizationId: tokenAuth.organizationId,
-            }
-          : undefined,
-        params.lookups,
-      ),
+      // Only the query_knowledge_sources entry reads this description.
+      permittedTools.some(
+        (tool) =>
+          archestraMcpBranding.getToolShortName(tool.name) ===
+          TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
+      )
+        ? buildKnowledgeSourcesDescription(
+            agentId,
+            tokenAuth?.organizationId
+              ? {
+                  userId: callerUserId,
+                  oauthClientId: tokenAuth.oauthClientId,
+                  organizationId: tokenAuth.organizationId,
+                }
+              : undefined,
+            params.lookups,
+          )
+        : null,
       advertisesSearchTools
         ? buildSearchToolsDescription({
+            archestraTools,
             mcpTools,
             advertisedToolNames: permittedTools.map((tool) => tool.name),
             availableBuiltInToolNames: candidateTools
@@ -2944,6 +2957,8 @@ function filterExposedTools(params: {
 
 type McpListTool = ListToolsResult["tools"][number];
 
+type ArchestraMcpTool = ReturnType<typeof getArchestraMcpTools>[number];
+
 type McpToolForSearchDescription = {
   name: string;
   catalogId: string | null;
@@ -2966,27 +2981,28 @@ type McpListToolCandidate = {
   delegation: boolean;
 };
 
-function toMcpListTool(tool: {
-  name: string;
-  description?: string | null;
-  catalogId?: string | null;
-  parameters?: unknown;
-  inputSchema?: unknown;
-  meta?: {
+function toMcpListTool(
+  tool: {
+    name: string;
+    description?: string | null;
+    catalogId?: string | null;
+    parameters?: unknown;
+    inputSchema?: unknown;
+    meta?: {
+      annotations?: Record<string, unknown>;
+      _meta?: Record<string, unknown>;
+      outputSchema?: unknown;
+    } | null;
+    builtIn?: boolean;
+    delegation?: boolean;
     annotations?: Record<string, unknown>;
-    _meta?: Record<string, unknown>;
-    outputSchema?: unknown;
-  } | null;
-  builtIn?: boolean;
-  delegation?: boolean;
-  annotations?: Record<string, unknown>;
-}): McpListToolCandidate {
+  },
+  archestraToolsByName: ReadonlyMap<string, ArchestraMcpTool>,
+): McpListToolCandidate {
   const builtIn =
     tool.builtIn === true || tool.catalogId === ARCHESTRA_MCP_CATALOG_ID;
   const annotations = builtIn
-    ? (tool.annotations ??
-      getArchestraMcpTools().find((candidate) => candidate.name === tool.name)
-        ?.annotations)
+    ? (tool.annotations ?? archestraToolsByName.get(tool.name)?.annotations)
     : undefined;
   return {
     name: tool.name,
@@ -3011,26 +3027,24 @@ function asBuiltInTool<T extends object>(tool: T): T & { builtIn: true } {
   return { ...tool, builtIn: true };
 }
 
-function getImplicitArchestraMetaTools() {
-  return getArchestraMcpTools().filter((tool) =>
-    isArchestraMetaTool(tool.name),
-  );
+function getImplicitArchestraMetaTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter((tool) => isArchestraMetaTool(tool.name));
 }
 
-function getImplicitTaskControlTools() {
-  return getArchestraMcpTools().filter((tool) => isTaskControlTool(tool.name));
+function getImplicitTaskControlTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter((tool) => isTaskControlTool(tool.name));
 }
 
-function getImplicitStartAgentRunTools() {
-  return getArchestraMcpTools().filter(
+function getImplicitStartAgentRunTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter(
     (tool) =>
       archestraMcpBranding.getToolShortName(tool.name) ===
       TOOL_START_AGENT_RUN_SHORT_NAME,
   );
 }
 
-function getImplicitAskUserTools() {
-  return getArchestraMcpTools().filter(
+function getImplicitAskUserTools(archestraTools: ArchestraMcpTool[]) {
+  return archestraTools.filter(
     (tool) =>
       archestraMcpBranding.getToolShortName(tool.name) ===
       TOOL_ASK_USER_SHORT_NAME,
@@ -3207,6 +3221,7 @@ const SEARCH_TOOLS_DESCRIPTION_MAX_SERVERS = 100;
 const SEARCH_TOOLS_DESCRIPTION_MAX_SERVER_DESCRIPTION_LENGTH = 200;
 
 async function buildSearchToolsDescription(params: {
+  archestraTools: ArchestraMcpTool[];
   mcpTools: McpToolForSearchDescription[];
   advertisedToolNames: string[];
   availableBuiltInToolNames: string[];
@@ -3230,7 +3245,7 @@ async function buildSearchToolsDescription(params: {
     userId,
     lookups,
   } = params;
-  const searchTool = getArchestraMcpTools().find(
+  const searchTool = params.archestraTools.find(
     (tool) =>
       archestraMcpBranding.getToolShortName(tool.name) ===
       TOOL_SEARCH_TOOLS_SHORT_NAME,

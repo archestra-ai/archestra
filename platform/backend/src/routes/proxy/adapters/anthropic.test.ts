@@ -2,10 +2,16 @@ import { createHash } from "node:crypto";
 import AnthropicProvider from "@anthropic-ai/sdk";
 import { ArchestraInternalErrorCode } from "@archestra/shared";
 import { describe, expect, test, vi } from "vitest";
+import {
+  mintChildReturnMarker,
+  collectAndStripChildReturns,
+} from "@/openappa/child-return";
 import { policyView } from "@/openappa/result-view";
 import { anthropicStreamPromise } from "@/test/llm-provider-stubs";
 import type { Anthropic } from "@/types";
 import { anthropicAdapterFactory } from "./anthropic";
+import { bedrockInvokeAdapterFactory } from "./bedrock-invoke";
+import { githubCopilotMessagesAdapterFactory } from "./github-copilot-messages";
 
 function createMockResponse(
   content: Anthropic.Types.MessagesResponse["content"],
@@ -229,6 +235,82 @@ describe("declared tools vs called tools", () => {
 
 describe("AnthropicRequestAdapter", () => {
   test.each([
+    anthropicAdapterFactory,
+    githubCopilotMessagesAdapterFactory,
+    bedrockInvokeAdapterFactory,
+  ])(
+    "$interactionType forwards a replay after an empty child return",
+    (factory) => {
+      const returnMarker = mintChildReturnMarker({
+        organizationId: "org",
+        callerId: undefined,
+        parentId: "parent",
+        childId: "child",
+        value: "",
+      });
+      const marker = {
+        type: "text" as const,
+        text: `\n\n${returnMarker}`,
+      };
+      const tool = {
+        type: "tool_use" as const,
+        id: "call_1",
+        name: "read",
+        input: {},
+      };
+      const request = createMockRequest([
+        { role: "user", content: "Start" },
+        { role: "assistant", content: [tool, { ...marker }] },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: tool.id, content: "" }],
+        },
+        { role: "assistant", content: [marker] },
+        { role: "user", content: "Continue" },
+      ]);
+      collectAndStripChildReturns(request);
+      expect(
+        factory.createRequestAdapter(request).toProviderRequest().messages,
+      ).toEqual([
+        request.messages[0],
+        { role: "assistant", content: [tool] },
+        request.messages[2],
+        request.messages[4],
+      ]);
+    },
+  );
+
+  test.each([
+    anthropicAdapterFactory,
+    githubCopilotMessagesAdapterFactory,
+    bedrockInvokeAdapterFactory,
+  ])(
+    "$interactionType keeps the opening user role before a tool exchange",
+    (factory) => {
+      const request = createMockRequest([
+        { role: "user", content: "\n" },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "c", name: "read", input: {} }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "c", content: "result" },
+          ],
+        },
+      ]);
+      expect(
+        factory.createRequestAdapter(request).toProviderRequest().messages,
+      ).toEqual([
+        { role: "user", content: "[Empty user message]" },
+        request.messages[1],
+        request.messages[2],
+      ]);
+    },
+  );
+
+  test.each([
     { content: [] },
     { content: "" },
     { content: " \n" },
@@ -249,6 +331,19 @@ describe("AnthropicRequestAdapter", () => {
       expect(request.messages).toEqual(messages);
     },
   );
+
+  test("drops blank string turns and preserves whitespace around real text", () => {
+    const request = createMockRequest([
+      { role: "user", content: " Start\n" },
+      { role: "assistant", content: " \n" },
+      { role: "user", content: [] },
+      { role: "user", content: [{ type: "text", text: " Continue\n" }] },
+    ]);
+    expect(
+      anthropicAdapterFactory.createRequestAdapter(request).toProviderRequest()
+        .messages,
+    ).toEqual([request.messages[0], request.messages[3]]);
+  });
 
   test("preserves real system instructions and conversational tool boundaries", () => {
     const messages: Anthropic.Types.MessagesRequest["messages"] = [

@@ -113,9 +113,13 @@ export function isBrowserNetworkFailure(event: object): boolean {
     event as { exception?: { values?: { type?: string; value?: string }[] } }
   ).exception?.values;
   if (!exceptions?.length) return false;
-  return exceptions.every(
-    (exception) =>
-      exception.type === "TypeError" &&
-      NETWORK_FAILURE_MESSAGE.test(exception.value ?? ""),
+  return (
+    exceptions.some((exception) => exception.type === "TypeError") &&
+    exceptions.every(
+      (exception) =>
+        (exception.type === "TypeError" ||
+          exception.type === "ReportedApiError") &&
+        NETWORK_FAILURE_MESSAGE.test(exception.value ?? ""),
+    )
   );
 }

@@ -44,14 +44,18 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
   const loose = req as Loose;
   const system: NonNullable<BedrockRequest["system"]> = [];
   const messages: BedrockMessage[] = [];
-  let omittedUserTurn = false;
+  let omittedOpeningUser = false;
+  let assistantHasToolUse = false;
 
   for (const m of req.messages ?? []) {
     const role = (m as Loose).role as string;
     if (role === "system" || role === "developer") {
       const blocks = textContentToBedrock((m as Loose).content);
       appendCacheMarker(blocks, (m as Loose).cache_control);
-      system.push(...(system.length ? blocks : fromFirstContentBlock(blocks)));
+      appendBlocks(
+        system,
+        system.length ? blocks : fromFirstContentBlock(blocks),
+      );
       continue;
     }
 
@@ -61,19 +65,16 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       );
       appendCacheMarker(content, (m as Loose).cache_control);
       const previous = messages.at(-1);
-      if (
-        previous?.role === "user" &&
-        !previous.content.some((block) => "toolResult" in block)
-      ) {
-        previous.content.push(...content);
-        omittedUserTurn = false;
+      if (previous?.role === "user" && !("toolResult" in previous.content[0])) {
+        appendBlocks(previous.content, content);
         continue;
       }
       const turn = fromFirstContentBlock(content);
       if (previous?.role === "user") {
         // Leading checkpoints still mark the prefix ending at the tool result.
-        previous.content.push(
-          ...content.slice(0, content.length - turn.length),
+        appendBlocks(
+          previous.content,
+          content.slice(0, content.length - turn.length),
         );
         if (turn.length) {
           // Some Converse models reject ordinary content in a tool-result turn.
@@ -84,7 +85,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       if (turn.length) messages.push({ role: "user", content: turn });
-      omittedUserTurn = !turn.length;
+      else if (!previous) omittedOpeningUser = true;
       continue;
     }
 
@@ -104,39 +105,32 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(content, (m as Loose).cache_control);
       const previous = messages.at(-1);
       if (previous?.role === "assistant") {
-        const hasContent = content.some((block) => !("cachePoint" in block));
-        // Responses can encode parallel tool calls as consecutive assistant items.
-        // Only an intervening user turn makes this a separate assistant turn.
-        if (
-          omittedUserTurn &&
-          hasContent &&
-          previous.content.some((block) => "toolUse" in block)
-        ) {
+        // Parallel Responses calls belong to one assistant turn. Ordinary text
+        // cannot follow toolUse until the matching results have been supplied.
+        if (assistantHasToolUse && content.some((block) => "text" in block)) {
           throw new ApiError(
             400,
             "A Bedrock assistant tool call must be followed by its tool result",
           );
         }
-        previous.content.push(...content);
-        if (!hasContent) continue;
+        appendBlocks(previous.content, content);
       } else {
         const turn = fromFirstContentBlock(content);
         if (!turn.length) continue;
-        if (!previous && omittedUserTurn) {
-          // Converse requires a user turn before the first assistant message.
+        if (!previous && omittedOpeningUser) {
           messages.push({
             role: "user",
             content: [{ text: "[Empty user message]" }],
           });
         }
         messages.push({ role: "assistant", content: turn });
+        assistantHasToolUse = false;
       }
-      omittedUserTurn = false;
+      assistantHasToolUse ||= content.some((block) => "toolUse" in block);
       continue;
     }
 
     if (role === "tool") {
-      omittedUserTurn = false;
       const block = {
         toolResult: {
           toolUseId: String((m as Loose).tool_call_id ?? ""),
@@ -152,13 +146,13 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(blocks, (m as Loose).cache_control);
       const prev = messages[messages.length - 1];
       if (prev && prev.role === "user") {
-        if (!prev.content.some((part) => "toolResult" in part)) {
+        if (!("toolResult" in prev.content[0])) {
           throw new ApiError(
             400,
             "A Bedrock tool result must follow an assistant tool call",
           );
         }
-        prev.content.push(...blocks);
+        appendBlocks(prev.content, blocks);
       } else {
         messages.push({
           role: "user",
@@ -618,6 +612,10 @@ function textContentToBedrock(content: unknown): BedrockContentBlock[] {
     appendCacheMarker(blocks, part?.cache_control);
   }
   return blocks;
+}
+
+function appendBlocks<T>(target: T[], blocks: T[]): void {
+  for (const block of blocks) target.push(block);
 }
 
 // A new Converse turn cannot start with a checkpoint. For a continuation of

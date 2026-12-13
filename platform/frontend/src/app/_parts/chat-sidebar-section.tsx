@@ -1204,10 +1204,11 @@ export function ChatSidebarSection({
         {...runActionConfirmCopy({ action: "stop", count: 1 })}
         isPending={cancelRunMutation.isPending}
         pendingLabel="Stopping…"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!stopRunId) return;
-          await cancelRunMutation.mutateAsync(stopRunId);
-          setStopRunId(null);
+          cancelRunMutation.mutate(stopRunId, {
+            onSuccess: () => setStopRunId(null),
+          });
         }}
       />
 
@@ -1217,13 +1218,16 @@ export function ChatSidebarSection({
         {...runActionConfirmCopy({ action: "delete", count: 1 })}
         isPending={deleteRunMutation.isPending}
         pendingLabel="Deleting…"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!deleteRunId) return;
-          if (currentRunTaskId === deleteRunId) {
-            router.push("/chat");
-          }
-          await deleteRunMutation.mutateAsync(deleteRunId);
-          setDeleteRunId(null);
+          deleteRunMutation.mutate(deleteRunId, {
+            onSuccess: () => {
+              if (currentRunTaskId === deleteRunId) {
+                router.push("/chat");
+              }
+              setDeleteRunId(null);
+            },
+          });
         }}
       />
     </>

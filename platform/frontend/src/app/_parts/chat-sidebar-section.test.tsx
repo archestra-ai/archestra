@@ -4,9 +4,17 @@ import {
   getChatItemUnreadIndicatorTestId,
 } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { format } from "date-fns/format";
 import { subDays } from "date-fns/subDays";
+import { toast } from "sonner";
 import {
   afterEach,
   beforeAll,
@@ -117,10 +125,14 @@ let mockAppsLoading = false;
 let mockRuns: Array<Record<string, unknown>> = [];
 
 let useRealRunsQuery = false;
+let useRealRunActions = false;
+vi.mock("sonner");
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   getMyAgentRuns: vi.fn(),
   getMyAgentRun: vi.fn(),
+  cancelAgentRun: vi.fn(),
+  deleteAgentRun: vi.fn(),
 }));
 vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
   const actual =
@@ -138,14 +150,22 @@ vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
       mutate: mockUpdateRunMutate,
       mutateAsync: mockUpdateRunMutateAsync,
     }),
-    useCancelAgentRun: () => ({
-      mutateAsync: vi.fn(),
-      isPending: false,
-    }),
-    useDeleteAgentRun: () => ({
-      mutateAsync: vi.fn(),
-      isPending: false,
-    }),
+    useCancelAgentRun: () =>
+      useRealRunActions
+        ? actual.useCancelAgentRun()
+        : {
+            mutate: vi.fn(),
+            mutateAsync: vi.fn(),
+            isPending: false,
+          },
+    useDeleteAgentRun: () =>
+      useRealRunActions
+        ? actual.useDeleteAgentRun()
+        : {
+            mutate: vi.fn(),
+            mutateAsync: vi.fn(),
+            isPending: false,
+          },
   };
 });
 
@@ -508,6 +528,7 @@ describe("ChatSidebarSection", () => {
     mockAppsLoading = false;
     mockRuns = [];
     useRealRunsQuery = false;
+    useRealRunActions = false;
     mockChatState.pathname = "/chat";
     mockChatState.sessionStatusById = {};
   });
@@ -859,6 +880,75 @@ describe("ChatSidebarSection", () => {
     fireEvent.click(screen.getByText("Add export command"));
     expect(mockRouterPush).toHaveBeenCalledWith("/chat/runs/task-1");
   });
+
+  it.each(["Stop", "Delete"] as const)(
+    "keeps a refused %s open for retry and leaves the current run only after successful deletion",
+    async (action) => {
+      vi.useRealTimers();
+      useRealRunActions = true;
+      mockChatState.pathname = "/chat/runs/task-1";
+      mockRuns = [
+        {
+          taskId: "task-1",
+          title: "Synthetic run",
+          pinnedAt: null,
+          startedAt: new Date().toISOString(),
+          endedAt: action === "Stop" ? null : new Date().toISOString(),
+          state:
+            action === "Stop" ? "TASK_STATE_WORKING" : "TASK_STATE_COMPLETED",
+          stateChangedAt: new Date().toISOString(),
+        },
+      ];
+      const request = vi.mocked(
+        action === "Stop"
+          ? archestraApiSdk.cancelAgentRun
+          : archestraApiSdk.deleteAgentRun,
+      );
+      request
+        .mockResolvedValueOnce({
+          error: {
+            error: {
+              message: "The run changed. Try again.",
+              type: "api_conflict_error",
+            },
+          },
+        } as never)
+        .mockResolvedValueOnce({ data: {} } as never);
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          mutations: { retry: false },
+          queries: { retry: false },
+        },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ChatSidebarSection fadeIn={fadeIn} />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      const dialog = screen.getByRole("dialog");
+      const confirm = within(dialog).getByRole("button", {
+        name: `${action} run`,
+      });
+      fireEvent.submit(confirm.closest("form")!);
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(mockRouterPush).not.toHaveBeenCalled();
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      fireEvent.submit(confirm.closest("form")!);
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      if (action === "Delete") {
+        expect(mockRouterPush).toHaveBeenCalledWith("/chat");
+      } else {
+        expect(mockRouterPush).not.toHaveBeenCalled();
+      }
+      queryClient.clear();
+    },
+  );
 
   it("requests a durable pin from a run's sidebar menu", () => {
     mockRuns = [

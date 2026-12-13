@@ -46,6 +46,7 @@ import {
 } from "@/types";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import { BedrockThinkingConfigurationError } from "./bedrock-provider-options";
+import { parseContextLengthErrorText } from "./context-trimming";
 import { ContextWindowExceededError } from "./normalization/enforce-context-window-limit";
 import { RequestTooLargeError } from "./normalization/enforce-request-size-limit";
 
@@ -2014,7 +2015,16 @@ export function mapProviderError(
   // is how cross-provider categories (context_length_exceeded, ...) are
   // surfaced uniformly without each mapper re-implementing the detection.
   const normalizedCode = extractArchestraInternalCode(responseBody);
-  if (normalizedCode === ArchestraInternalErrorCode.ContextLengthExceeded) {
+  if (
+    normalizedCode === ArchestraInternalErrorCode.ContextLengthExceeded ||
+    // A rejection whose message states the context limit, from a provider that
+    // gives it no code of its own (vLLM sends a bare 400 "BadRequestError").
+    // Left as a generic invalid request, it tells the user to try again, and
+    // the same conversation is rejected again.
+    ((errorCode === ChatErrorCode.InvalidRequest ||
+      errorCode === ChatErrorCode.Unknown) &&
+      parseContextLengthErrorText(responseBody ?? errorMessage) !== null)
+  ) {
     errorCode = ChatErrorCode.ContextTooLong;
   } else if (
     normalizedCode === ArchestraInternalErrorCode.ProviderInsufficientBalance

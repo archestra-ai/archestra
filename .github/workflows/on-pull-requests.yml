@@ -311,6 +311,8 @@ jobs:
       # jobs below; here the backend runs check:commit (same checks minus
       # vitest) so this job stops being serialized behind the largest suite.
       - name: Fast static and copy checks
+        env:
+          ARCHESTRA_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: |
           pnpm exec turbo check:commit --filter=@backend
           pnpm check:white-label

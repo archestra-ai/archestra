@@ -3,12 +3,18 @@ import logger from "@/logging";
 import { spyOnLogger } from "@/test/logging";
 import { ApiError } from "@/types/api";
 import {
+  ANNOTATOR_HTTP_STATUS,
+  archestraAnnotatorFailureNotice,
+} from "./annotator-status";
+import {
   OpenappaCredentialError,
   OpenappaRootOnlyError,
   openappaFailure,
   unansweredAnnotationNotice,
   undeclaredToolNotice,
 } from "./failure";
+import { archestraBuiltinAnnotators } from "./policy-text";
+import { archestraAnnotatorMissingFactNotice } from "./refusal-outcome";
 
 spyOnLogger();
 
@@ -900,6 +906,9 @@ describe("unansweredAnnotationNotice", () => {
     "unreachable",
     "unregistered",
     'non_success status=409 detail="private"',
+    'non_success status=451 detail="private"',
+    'non_success status=424 detail="private"',
+    'non_success status=422 detail="private"',
   ])("words a notice for a call that already ran apart: %s", (reason) => {
     const failure = new Error(
       `OpenAPPA processing interrupted: annotator=archestra.llm-annotator error=${reason}`,
@@ -908,6 +917,145 @@ describe("unansweredAnnotationNotice", () => {
     const executed = unansweredAnnotationNotice(failure, "executed");
     expect(executed?.retry).toBe(proposed?.retry);
     expect(executed?.notice).not.toBe(proposed?.notice);
+  });
+
+  test("distinguishes 451 content-filter, 424 provider-rejected, and 422 input-rejected notices across all Archestra-hosted annotators", () => {
+    const notice = (
+      annotator: string,
+      status: number,
+      archestraAnnotators?: ReadonlySet<string>,
+    ) =>
+      unansweredAnnotationNotice(
+        openappaFailure(
+          runtimeFailure(
+            "annotation_refused",
+            `OpenAPPA processing interrupted: annotator=${annotator} error=non_success status=${status} detail="private upstream refusal"`,
+          ),
+        ),
+        "proposed",
+        archestraAnnotators,
+      )?.notice;
+
+    const refused = notice(
+      "claude-code.bash-requirements",
+      ANNOTATOR_HTTP_STATUS.content_filtered,
+    );
+    expect(refused).toContain("content filter refused");
+    expect(refused).not.toContain("no usable model configuration");
+    expect(refused).not.toContain("private upstream refusal");
+
+    const authRejected = notice(
+      "archestra.run-command",
+      ANNOTATOR_HTTP_STATUS.upstream_auth_or_model_rejected,
+    );
+    expect(authRejected).toContain("provider rejected the request");
+    expect(authRejected).not.toContain("no usable model configuration");
+
+    const inputRejected = notice(
+      "archestra.llm-annotator",
+      ANNOTATOR_HTTP_STATUS.upstream_input_rejected,
+    );
+    expect(inputRejected).toContain("rejected this call's input");
+    expect(inputRejected).not.toContain("no usable model configuration");
+
+    // Custom builtin = "archestra" annotator recognized via policy declarations.
+    const customSet = archestraBuiltinAnnotators(`
+[policy]
+version = 2
+
+[[policy.annotator]]
+name = "org.custom-judge"
+builtin = "archestra"
+
+[externals.annotators."org.external-judge"]
+builtin = "archestra"
+
+[[policy.annotator]]
+name = "org.http-judge"
+`);
+    expect(customSet).toEqual(
+      new Set(["org.custom-judge", "org.external-judge"]),
+    );
+    expect(notice("org.custom-judge", 451, customSet)).toContain(
+      "content filter refused",
+    );
+    expect(notice("org.http-judge", 451, customSet)).not.toContain(
+      "content filter refused",
+    );
+  });
+});
+
+describe("archestraAnnotatorMissingFactNotice", () => {
+  test("formats distinct plain notices for Archestra-hosted annotators and ignores non-Archestra or mixed failures", () => {
+    expect(
+      archestraAnnotatorMissingFactNotice({
+        missingFact: {
+          refused: "call",
+          tool: "host/archestra/background_process",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "archestra.llm-annotator",
+              class: "non_success",
+              status: ANNOTATOR_HTTP_STATUS.content_filtered,
+            },
+          ],
+        },
+        stage: "proposed",
+      }),
+    ).toBe(
+      archestraAnnotatorFailureNotice({
+        status: ANNOTATOR_HTTP_STATUS.content_filtered,
+        stage: "proposed",
+      })?.notice,
+    );
+
+    // Non-Archestra annotator keeps runtime wording.
+    expect(
+      archestraAnnotatorMissingFactNotice({
+        missingFact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "custom.http-annotator",
+              class: "non_success",
+              status: 451,
+            },
+          ],
+        },
+        stage: "proposed",
+      }),
+    ).toBeNull();
+
+    // Mixed failures (e.g. audience source + annotator) keep full runtime wording.
+    expect(
+      archestraAnnotatorMissingFactNotice({
+        missingFact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "archestra.llm-annotator",
+              class: "non_success",
+              status: 451,
+            },
+            {
+              role: "audience_source",
+              external: "github.members",
+              class: "non_success",
+              status: 403,
+            },
+          ],
+        },
+        stage: "proposed",
+      }),
+    ).toBeNull();
   });
 });
 

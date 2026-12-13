@@ -133,6 +133,19 @@ export function classifyErrorForTracking(
     };
   }
 
+  // A Guardrails check that cannot finish right now (its database busy or
+  // out of connections, another request of the conversation holding it)
+  // answers 503 with a message that names the request's trace. Grouped by
+  // that message, every affected conversation and build opens its own issue.
+  const openappaClass = transientOpenappaFailureClass(error);
+  if (openappaClass) {
+    return {
+      report: true,
+      fingerprint: ["openappa-transient", openappaClass],
+      tags: { error_type: "openappa_transient", openappa_code: openappaClass },
+    };
+  }
+
   // Chat's own MCP gateway being unreachable (pod churn, a missing gateway
   // token) fails every conversation the same way — an availability incident
   // of our deployment, kept but grouped into a single issue. The internal
@@ -157,6 +170,29 @@ export function classifyErrorForTracking(
 }
 
 // === Internal helpers ===
+
+/**
+ * The class of a transient Guardrails failure (a 503 such as `pool_exhausted`
+ * or `root_busy`) in `error` or its cause chain, or null for anything else.
+ * The LLM proxy rethrows the classified failure as the cause of its own
+ * ApiError. Matched by name so this layer doesn't import the OpenAPPA module.
+ */
+function transientOpenappaFailureClass(error: unknown): string | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    if (current.name === "OpenappaFailure") {
+      const { statusCode, failureClass } = current as {
+        statusCode?: unknown;
+        failureClass?: unknown;
+      };
+      return statusCode === 503 && typeof failureClass === "string"
+        ? failureClass
+        : null;
+    }
+    current = current.cause;
+  }
+  return null;
+}
 
 /**
  * Error `name`s for a user's MCP server being unreachable or not yet running —

@@ -12,6 +12,12 @@
  * summarization is unavailable or fails, it falls back to deterministic
  * trimming so the step still fits.
  *
+ * Message sizes are estimated from characters. The default ratio suits prose,
+ * but JSON tool results full of numbers run at about half of it, so a budget
+ * sized by the default lets such a run overflow the window. Once two steps
+ * have reported their real input-token counts, the guard measures how dense
+ * the run's own tool rounds are and sizes the budget from that.
+ *
  * When `promptCache` is set, the guard also moves the cache breakpoint to the
  * newest message of each step that it does not trim, so later steps read the
  * earlier tool calls and results from the cache.
@@ -81,7 +87,11 @@ export function createStepContextGuard(params: {
     model: string;
     anthropicNativeEndpoint: boolean;
   };
-}): (options: { messages: ModelMessage[] }) => Promise<{
+}): (options: {
+  messages: ModelMessage[];
+  /** The run's finished steps; their reported usage calibrates the estimate. */
+  steps?: ReadonlyArray<StepUsage>;
+}) => Promise<{
   messages: ModelMessage[];
 }> {
   const { model, contextLength, systemPrompt, abortSignal, promptCache } =
@@ -97,6 +107,12 @@ export function createStepContextGuard(params: {
   let state: { summary: string; throughIndex: number } | null = null;
   let summarizationDisabled =
     !params.summarizeMessages && summarizeTranscript === null;
+  // The densest tool round measured so far. It only ever tightens: a later,
+  // looser round does not make the earlier content any cheaper.
+  let charsPerToken: number = TOKEN_ESTIMATE.charsPerToken;
+  // A trimmed step sent less than the loop's messages, so its token count says
+  // nothing about them.
+  let previousStepTrimmed = false;
 
   // For a view that the next step extends: mark its newest message, so the
   // next step reads this whole view from the cache.
@@ -150,12 +166,28 @@ export function createStepContextGuard(params: {
     });
   };
 
-  return async ({ messages }) => {
+  return async ({ messages, steps }) => {
     const capped = capToolResultOutputs(
       orderToolResultsByCall(messages),
       MAX_TOOL_RESULT_CONTEXT_BYTES,
     );
     if (!contextLength) return withStepBreakpoint(capped);
+
+    const measured = previousStepTrimmed
+      ? null
+      : measureToolRoundCharsPerToken({
+          messages: capped,
+          steps,
+          minIndex: state?.throughIndex ?? 0,
+        });
+    if (measured !== null && measured < charsPerToken) {
+      charsPerToken = measured;
+      logger.info(
+        { ...logContext, charsPerToken },
+        "[StepContextGuard] sizing the step budget from the run's measured token density",
+      );
+    }
+    previousStepTrimmed = false;
 
     const toolTokens = params.toolTokens ?? 0;
     const budgetTokens = Math.max(
@@ -169,7 +201,7 @@ export function createStepContextGuard(params: {
     // overweights the system prompt, which errs toward compacting earlier —
     // absorbed by the 20% headroom in the threshold.
     const budgetChars = Math.max(
-      budgetTokens * TOKEN_ESTIMATE.charsPerToken - (systemPrompt?.length ?? 0),
+      budgetTokens * charsPerToken - (systemPrompt?.length ?? 0),
       0,
     );
 
@@ -195,7 +227,7 @@ export function createStepContextGuard(params: {
                 toolTokens -
                 CONTEXT_COMPACTION_INSTRUCTION_TOKENS -
                 CONTEXT_COMPACTION_MAX_OUTPUT_TOKENS) *
-                TOKEN_ESTIMATE.charsPerToken -
+                charsPerToken -
                 (systemPrompt?.length ?? 0),
               0,
             ),
@@ -234,19 +266,67 @@ export function createStepContextGuard(params: {
     // No cache breakpoint: as the run grows, trimming usually drops more of the
     // oldest messages, which changes the start of the view. A cache write for
     // this view would rarely be read and would cost more than no marker.
+    previousStepTrimmed = true;
     return {
       messages: trimMessagesToTokenLimit({
         messages: view,
         maxTokens: budgetTokens,
         systemPrompt,
+        charsPerToken,
       }),
     };
   };
 }
 
+/** What the guard reads of a finished step. */
+interface StepUsage {
+  usage: { inputTokens?: number | undefined };
+}
+
 // =============================================================================
 // INTERNAL
 // =============================================================================
+
+/**
+ * The chars-per-token ratio of the run's latest measurable tool round, or null
+ * when it cannot be measured.
+ *
+ * Each step appends one round (the assistant message and its tool results) to
+ * the messages, and the next step's request carries it. So the growth in
+ * reported input tokens between the last two steps is the real token count of
+ * the round before the newest one. The system prompt and the tool definitions
+ * are in both counts and cancel out.
+ */
+function measureToolRoundCharsPerToken(params: {
+  messages: ModelMessage[];
+  steps: ReadonlyArray<StepUsage> | undefined;
+  /** Messages before this index were summarized away, not sent as they are. */
+  minIndex: number;
+}): number | null {
+  const { messages, steps, minIndex } = params;
+  const latest = steps?.at(-1)?.usage.inputTokens;
+  const earlier = steps?.at(-2)?.usage.inputTokens;
+  if (!latest || !earlier || latest <= earlier) return null;
+
+  const newestRound = messages.findLastIndex((m) => m.role === "assistant");
+  const measuredRound = messages
+    .slice(0, Math.max(newestRound, 0))
+    .findLastIndex((m) => m.role === "assistant");
+  if (measuredRound < minIndex) return null;
+
+  const ratio =
+    charSize(messages.slice(measuredRound, newestRound)) / (latest - earlier);
+  return Math.min(
+    Math.max(ratio, MIN_MEASURED_CHARS_PER_TOKEN),
+    TOKEN_ESTIMATE.charsPerToken,
+  );
+}
+
+/**
+ * Real tokenizers do not go below about one character per token on ordinary
+ * content; a lower measurement means the two counts were not comparable.
+ */
+const MIN_MEASURED_CHARS_PER_TOKEN = 1;
 
 function applySummary(
   messages: ModelMessage[],

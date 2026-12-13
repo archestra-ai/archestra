@@ -528,6 +528,7 @@ class OpenAppaDeclarations {
         batteries,
       }),
       batteries,
+      originalRoot: params.root,
     });
     let input: ComposePolicyInput = {
       root: augmentedRoot,

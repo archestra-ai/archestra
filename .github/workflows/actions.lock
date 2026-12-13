@@ -63,6 +63,10 @@ workflows:
         - 'actions/github-script@v9.0.0'
     '.github/workflows/close-external-prs.yml':
         - 'actions/github-script@v9.0.0'
+    '.github/workflows/database-migration-checks.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+        - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
     '.github/workflows/deploy-dev-platform-images.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.47.2'

@@ -605,6 +605,54 @@ describe("createStepContextGuard — budget", () => {
   });
 });
 
+describe("createStepContextGuard — measured token density", () => {
+  // Two tool rounds of 1,000 characters each. With the default estimate of 4
+  // characters per token they are ~500 tokens, well inside the budget.
+  const toolRounds = (): ModelMessage[] => [
+    { role: "user", content: "summarize the data" },
+    assistantToolCall("call_1"),
+    toolResultMessage("1".repeat(1000), "call_1"),
+    assistantToolCall("call_2"),
+    toolResultMessage("2".repeat(1000), "call_2"),
+  ];
+  // budget: floor(1000 * 0.8) = 800 tokens.
+  const guardFor = () => createStepContextGuard({ contextLength: 1000 });
+  const stepsReporting = (...inputTokens: number[]) =>
+    inputTokens.map((tokens) => ({ usage: { inputTokens: tokens } }));
+
+  test("keeps the messages when no usage has been reported", async () => {
+    const messages = toolRounds();
+    const { messages: result } = await guardFor()({ messages });
+
+    expect(result).toEqual(messages);
+  });
+
+  test("trims a run whose reported usage shows its tool results are token-dense", async () => {
+    const messages = toolRounds();
+    // The first round cost 600 tokens for ~1,150 characters: under 2 characters
+    // per token, so the two rounds are ~1,200 tokens, over the budget.
+    const { messages: result } = await guardFor()({
+      messages,
+      steps: stepsReporting(50, 650),
+    });
+
+    expect(JSON.stringify(result).length).toBeLessThan(
+      JSON.stringify(messages).length,
+    );
+    expect(JSON.stringify(result)).toContain("trimmed to fit");
+  });
+
+  test("ignores usage that did not grow between the two steps", async () => {
+    const messages = toolRounds();
+    const { messages: result } = await guardFor()({
+      messages,
+      steps: stepsReporting(650, 650),
+    });
+
+    expect(result).toEqual(messages);
+  });
+});
+
 describe("createStepContextGuard — parallel tool results", () => {
   test("results finished out of order reach the model in call order, the breakpoint on the last", async () => {
     const guard = createStepContextGuard({

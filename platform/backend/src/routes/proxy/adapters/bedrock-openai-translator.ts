@@ -60,6 +60,19 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         userContentToBedrock((m as Loose).content),
       );
       appendCacheMarker(content, (m as Loose).cache_control);
+      const previous = messages.at(-1);
+      if (previous?.role === "user") {
+        if (!previous.content.some((block) => "toolResult" in block)) {
+          previous.content.push(...content);
+          continue;
+        }
+        // Some Converse models require alternating roles and reject ordinary
+        // user content in a tool-result turn. Keep the follow-up user-authored.
+        messages.push({
+          role: "assistant",
+          content: [{ text: "Acknowledged." }],
+        });
+      }
       messages.push({ role: "user", content });
       continue;
     }

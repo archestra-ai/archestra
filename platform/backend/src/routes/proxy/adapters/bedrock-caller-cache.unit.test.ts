@@ -115,11 +115,28 @@ describe("explicit Bedrock caller caching", () => {
             },
           ],
         },
+        { role: "assistant", content: [{ text: "Acknowledged." }] },
         { role: "user", content: [{ text: "Continue" }] },
       ]);
       expect(JSON.stringify(body)).not.toContain("cachePoint");
     },
   );
+
+  test("joins ordinary user content around an omitted turn and preserves its cache boundary", () => {
+    expect(
+      translate([
+        { role: "user", content: " First ", cache_control: marker },
+        { role: "assistant", content: "\n" },
+        { role: "user", content: "Continue" },
+        { role: "assistant", content: " " },
+      ]).messages,
+    ).toEqual([
+      {
+        role: "user",
+        content: [{ text: " First " }, checkpoint, { text: "Continue" }],
+      },
+    ]);
+  });
 
   test("canonical base64 file bytes use the supported filename extension", () => {
     expect(

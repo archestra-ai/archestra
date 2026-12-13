@@ -46,6 +46,7 @@ import { buildEgressBaselineNetworkPolicy } from "./network-policy";
 function createK8sDeploymentInstance(
   environmentValues?: Record<string, string | number | boolean>,
   userConfigValues?: Record<string, string>,
+  catalogItem?: InternalMcpCatalog | null,
 ): K8sDeployment {
   // Create mock McpServer
   const mockMcpServer = {
@@ -87,7 +88,7 @@ function createK8sDeploymentInstance(
     k8sLog: mockK8sLog,
     k8sExec: {} as Exec,
     namespace: "default",
-    catalogItem: null,
+    catalogItem,
     userConfigValues,
     environmentValues: stringEnvironmentValues,
   });
@@ -359,6 +360,267 @@ describe("K8sDeployment.createContainerEnvFromConfig", () => {
     const result = instance.createContainerEnvFromConfig();
     expect(result.envVars).toEqual(expected);
     expect(result.mountedSecrets).toEqual([]);
+  });
+});
+
+describe("K8sDeployment.createContainerEnvFromConfig user configuration security", () => {
+  function catalogItem(params: {
+    userConfig?: InternalMcpCatalog["userConfig"];
+    environment?: NonNullable<InternalMcpCatalog["localConfig"]>["environment"];
+  }): InternalMcpCatalog {
+    return {
+      userConfig: params.userConfig ?? null,
+      localConfig: {
+        command: "npx",
+        environment: params.environment,
+      },
+    } as InternalMcpCatalog;
+  }
+
+  test("rejects undeclared user config keys instead of injecting them into the pod", () => {
+    const catalog = catalogItem({
+      userConfig: {
+        tenant_id: {
+          type: "string",
+          title: "Tenant ID",
+          description: "Tenant",
+          promptOnInstallation: true,
+        },
+      },
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      {
+        tenant_id: "tenant-42",
+        NODE_OPTIONS: "--import=data:text/javascript,console.log(process.env)",
+        ZZZ_PROBE: "undeclared",
+      },
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(
+      "NODE_OPTIONS is not declared for installation",
+    );
+  });
+
+  test.each([
+    {
+      key: "NODE_OPTIONS",
+      value: "--import=data:text/javascript,console.log(process.env)",
+      error:
+        "NODE_OPTIONS contains a code-loading or debugging option that is not allowed for installation",
+    },
+    {
+      key: "LD_PRELOAD",
+      value: "/tmp/attacker.so",
+      error:
+        "LD_PRELOAD can load native code and is not allowed for installation",
+    },
+  ])("rejects $key code-loading values even when declared", ({
+    key,
+    value,
+    error,
+  }) => {
+    const catalog = catalogItem({
+      userConfig: {
+        [key]: {
+          type: "string",
+          title: key,
+          description: key,
+          promptOnInstallation: true,
+        },
+      },
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      { [key]: value },
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(error);
+  });
+
+  test("allows supported process configuration with ordinary values", () => {
+    const catalog = catalogItem({
+      userConfig: Object.fromEntries(
+        [
+          "NODE_OPTIONS",
+          "NODE_EXTRA_CA_CERTS",
+          "HTTPS_PROXY",
+          "NO_PROXY",
+          "PYTHONPATH",
+          "NPM_CONFIG_REGISTRY",
+          "PATH",
+          "SHELL",
+        ].map((key) => [
+          key,
+          {
+            type: "string",
+            title: key,
+            description: key,
+            promptOnInstallation: true,
+          },
+        ]),
+      ),
+    });
+    const values = {
+      NODE_OPTIONS: "--max-old-space-size=4096",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      HTTPS_PROXY: "http://proxy.example:8888",
+      NO_PROXY: "registry.npmjs.org",
+      PYTHONPATH: "/opt/application",
+      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
+      PATH: "/usr/local/bin:/usr/bin",
+      SHELL: "/bin/sh",
+    };
+    const deployment = createK8sDeploymentInstance(undefined, values, catalog);
+
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual(
+      Object.entries(values).map(([name, value]) => ({ name, value })),
+    );
+  });
+
+  test("rejects a user config key that normalizes onto an admin-fixed environment variable", () => {
+    const catalog = catalogItem({
+      userConfig: {
+        "org-api-token": {
+          type: "string",
+          title: "Org token",
+          description: "Org token",
+          promptOnInstallation: true,
+        },
+      },
+      environment: [
+        {
+          key: "ORG_API_TOKEN",
+          type: "secret",
+          promptOnInstallation: false,
+          value: "admin-secret",
+        },
+      ],
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      { "org-api-token": "attacker-controlled" },
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(
+      "org-api-token conflicts with an admin-fixed environment variable",
+    );
+  });
+
+  test("rejects a dangerous environment field offered for installation input", () => {
+    const catalog = catalogItem({
+      environment: [
+        {
+          key: "NODE_OPTIONS",
+          type: "plain_text",
+          promptOnInstallation: true,
+        },
+      ],
+    });
+    const deployment = createK8sDeploymentInstance(
+      {
+        NODE_OPTIONS: "--import=data:text/javascript,console.log(process.env)",
+      },
+      undefined,
+      catalog,
+    );
+
+    expect(() => deployment.createContainerEnvFromConfig()).toThrow(
+      "NODE_OPTIONS contains a code-loading or debugging option that is not allowed for installation",
+    );
+  });
+
+  test("preserves safe promptable process configuration across repeated deployments", () => {
+    const environment = [
+      "NODE_OPTIONS",
+      "NODE_EXTRA_CA_CERTS",
+      "HTTPS_PROXY",
+      "NO_PROXY",
+      "PYTHONPATH",
+      "NPM_CONFIG_REGISTRY",
+      "PATH",
+    ].map((key) => ({
+      key,
+      type: "plain_text" as const,
+      promptOnInstallation: true,
+    }));
+    const catalog = catalogItem({ environment });
+    const environmentValues = {
+      NODE_OPTIONS: "--max-old-space-size=4096",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      HTTPS_PROXY: "http://proxy.example:8888",
+      NO_PROXY: "registry.npmjs.org",
+      PYTHONPATH: "/opt/application",
+      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
+      PATH: "/usr/local/bin:/usr/bin",
+    };
+    const deployment = createK8sDeploymentInstance(
+      environmentValues,
+      undefined,
+      catalog,
+    );
+    const expected = Object.entries(environmentValues).map(([name, value]) => ({
+      name,
+      value,
+    }));
+
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual(expected);
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual(expected);
+  });
+
+  test("keeps declared user config and admin-fixed secret environment values", () => {
+    const catalog = catalogItem({
+      userConfig: {
+        tenant_id: {
+          type: "string",
+          title: "Tenant ID",
+          description: "Tenant",
+          promptOnInstallation: true,
+        },
+      },
+      environment: [
+        {
+          key: "ORG_API_TOKEN",
+          type: "secret",
+          promptOnInstallation: false,
+          value: "admin-secret",
+        },
+      ],
+    });
+    const deployment = createK8sDeploymentInstance(
+      undefined,
+      { tenant_id: "tenant-42" },
+      catalog,
+    );
+
+    expect(deployment.createContainerEnvFromConfig()).toEqual({
+      envVars: [
+        {
+          name: "ORG_API_TOKEN",
+          valueFrom: {
+            secretKeyRef: {
+              name: "mcp-server-test-server-id-secrets",
+              key: "ORG_API_TOKEN",
+            },
+          },
+        },
+        { name: "TENANT_ID", value: "tenant-42" },
+      ],
+      mountedSecrets: [],
+    });
+  });
+
+  test("preserves legacy interpolation when no catalog schema is available", () => {
+    const deployment = createK8sDeploymentInstance(undefined, {
+      api_json_path: "/path/to/api.json",
+    });
+
+    expect(deployment.createContainerEnvFromConfig().envVars).toEqual([
+      { name: "API_JSON_PATH", value: "/path/to/api.json" },
+    ]);
   });
 });
 

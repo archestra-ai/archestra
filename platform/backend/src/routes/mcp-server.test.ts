@@ -1516,6 +1516,165 @@ describe("mcp server inspect route", () => {
     expect(storedSecret?.secret).not.toHaveProperty("unknown_key");
   });
 
+  test("local install forwards only declared user config keys to the runtime", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Local Runtime Input Filtering",
+      serverType: "local",
+      userConfig: {
+        tenant_id: {
+          type: "string",
+          title: "Tenant ID",
+          description: "Prompted tenant ID",
+          promptOnInstallation: true,
+          required: true,
+          sensitive: false,
+          headerName: "x-tenant-id",
+        },
+      },
+      localConfig: {
+        command: "node",
+        arguments: ["server.js"],
+        environment: [],
+        transportType: "streamable-http",
+        httpPort: 8080,
+        httpPath: "/mcp",
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Local Runtime Input Filtering",
+        catalogId: catalog.id,
+        userConfigValues: {
+          tenant_id: "tenant-42",
+          NODE_OPTIONS:
+            "--import=data:text/javascript,console.log(process.env)",
+          ZZZ_PROBE: "undeclared",
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(k8sStartServerMock).toHaveBeenCalledTimes(1);
+    expect(k8sStartServerMock.mock.calls[0]?.[1]).toEqual({
+      tenant_id: "tenant-42",
+    });
+  });
+
+  test("local install rejects declared code-loading values before creating anything", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Local Declared Code Loader",
+      serverType: "local",
+      userConfig: {
+        NODE_OPTIONS: {
+          type: "string",
+          title: "Node options",
+          description: "Node options",
+          promptOnInstallation: true,
+          required: true,
+          sensitive: false,
+        },
+      },
+      localConfig: {
+        command: "node",
+        arguments: ["server.js"],
+        environment: [],
+        transportType: "streamable-http",
+        httpPort: 8080,
+        httpPath: "/mcp",
+      },
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Local Declared Code Loader",
+        catalogId: catalog.id,
+        userConfigValues: {
+          NODE_OPTIONS:
+            "--max-old-space-size=4096 --import=data:text/javascript,console.log(process.env)",
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "NODE_OPTIONS contains a code-loading or debugging option",
+    );
+    expect(k8sStartServerMock).not.toHaveBeenCalled();
+    expect(
+      await db
+        .select()
+        .from(schema.mcpServersTable)
+        .where(eq(schema.mcpServersTable.catalogId, catalog.id)),
+    ).toEqual([]);
+  });
+
+  test("local install allows declared process configuration with ordinary values", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const processField = (title: string) => ({
+      type: "string" as const,
+      title,
+      description: title,
+      promptOnInstallation: true,
+      required: false,
+      sensitive: false,
+    });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Local Safe Process Configuration",
+      serverType: "local",
+      userConfig: {
+        NODE_OPTIONS: processField("Node options"),
+        NODE_EXTRA_CA_CERTS: processField("Extra CA certificates"),
+        HTTPS_PROXY: processField("HTTPS proxy"),
+        NO_PROXY: processField("Proxy exclusions"),
+        NPM_CONFIG_REGISTRY: processField("npm registry"),
+        PYTHONPATH: processField("Python path"),
+      },
+      localConfig: {
+        command: "node",
+        arguments: ["server.js"],
+        environment: [],
+        transportType: "streamable-http",
+        httpPort: 8080,
+        httpPath: "/mcp",
+      },
+    });
+    const values = {
+      NODE_OPTIONS: "--max-old-space-size=4096",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+      HTTPS_PROXY: "http://proxy.example:8888",
+      NO_PROXY: "registry.npmjs.org",
+      NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
+      PYTHONPATH: "/opt/application",
+    };
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Local Safe Process Configuration",
+        catalogId: catalog.id,
+        userConfigValues: values,
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(k8sStartServerMock).toHaveBeenCalledTimes(1);
+    expect(k8sStartServerMock.mock.calls[0]?.[1]).toEqual(values);
+  });
+
   test("reinstalls a local MCP server with prompted header user config", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

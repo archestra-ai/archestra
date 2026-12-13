@@ -29,6 +29,10 @@ import {
   McpServerRuntimeManager,
 } from "@/k8s/mcp-server-runtime";
 import { writeHardResetStatuses } from "@/k8s/mcp-server-runtime/hard-reset-status";
+import {
+  assertInstallValuesSecure,
+  assertUserConfigValuesSecure,
+} from "@/k8s/mcp-server-runtime/install-value-security";
 import logger from "@/logging";
 import {
   AccountModel,
@@ -753,8 +757,28 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
+      const installUserConfigValues =
+        catalogItem?.serverType === "local"
+          ? filterInstallUserConfigValues({
+              userConfig: catalogItem.userConfig,
+              userConfigValues,
+            })
+          : undefined;
+
       // For LOCAL servers: validate env vars and create secrets (no connection validation, since deployment will be started later)
       if (catalogItem?.serverType === "local") {
+        try {
+          assertUserConfigValuesSecure(installUserConfigValues);
+          assertInstallValuesSecure(environmentValues);
+        } catch (error) {
+          throw new ApiError(
+            400,
+            error instanceof Error
+              ? error.message
+              : "Invalid installation configuration",
+          );
+        }
+
         await resolveMcpCredentialValues({
           organizationId,
           userId: targetUserId,
@@ -765,10 +789,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         const catalogStaticUserConfigValues = getCatalogStaticUserConfigValues(
           catalogItem.userConfig,
         );
-        const installUserConfigValues = filterInstallUserConfigValues({
-          userConfig: catalogItem.userConfig,
-          userConfigValues,
-        });
 
         // Validate required environment variables
         if (catalogItem.localConfig?.environment) {
@@ -1018,7 +1038,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
             await McpServerRuntimeManager.startServer(
               mcpServer,
-              userConfigValues,
+              installUserConfigValues,
               environmentValues,
             );
             fastify.log.info(

@@ -246,6 +246,10 @@ export function ChatSidebarSection({
     selectedRunId,
     runsEnabled && !!selectedRunId,
   );
+  const viewedRunRef = useRef({ pathname, run: selectedRunQuery.data });
+  useEffect(() => {
+    viewedRunRef.current = { pathname, run: selectedRunQuery.data };
+  }, [pathname, selectedRunQuery.data]);
   const runs = [
     ...new Map(
       [
@@ -1230,9 +1234,15 @@ export function ChatSidebarSection({
           void deleteRunMutation.mutateAsync(taskId).then(
             () => {
               const currentPath = window.location.pathname;
+              const viewedRun = viewedRunRef.current;
+              const viewingDeletedRun =
+                viewedRun.pathname === currentPath &&
+                (viewedRun.run?.taskId === taskId ||
+                  (sessionId && viewedRun.run?.sessionId === sessionId));
               if (
                 currentPath === `/chat/runs/${taskId}` ||
-                (sessionId && currentPath === `/chat/runs/${sessionId}`)
+                (sessionId && currentPath === `/chat/runs/${sessionId}`) ||
+                viewingDeletedRun
               ) {
                 router.push("/chat");
               }

@@ -126,6 +126,7 @@ let mockRuns: Array<Record<string, unknown>> = [];
 
 let useRealRunsQuery = false;
 let useRealRunActions = false;
+let mockSelectedRun: Record<string, unknown> | undefined;
 vi.mock("sonner");
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
@@ -141,7 +142,7 @@ vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
     useMyAgentRun: (taskId: string, enabled: boolean) =>
       useRealRunsQuery
         ? actual.useMyAgentRun(taskId, enabled)
-        : { data: undefined },
+        : { data: mockSelectedRun },
     useMyAgentRuns: (enabled: boolean, options: { pinned?: boolean }) =>
       useRealRunsQuery
         ? actual.useMyAgentRuns(enabled, options)
@@ -530,6 +531,7 @@ describe("ChatSidebarSection", () => {
     mockRuns = [];
     useRealRunsQuery = false;
     useRealRunActions = false;
+    mockSelectedRun = undefined;
     mockChatState.pathname = "/chat";
     mockChatState.sessionStatusById = {};
   });
@@ -953,12 +955,21 @@ describe("ChatSidebarSection", () => {
     },
   );
 
-  it.each(["same run", "another run", "unmounted"] as const)(
+  it.each([
+    "same run",
+    "another run",
+    "unmounted",
+    "older task URL",
+    "another alias",
+  ] as const)(
     "checks the live route after a delayed deletion (%s)",
     async (destination) => {
       vi.useRealTimers();
       useRealRunActions = true;
-      mockChatState.pathname = "/chat/runs/session-1";
+      mockChatState.pathname =
+        destination === "older task URL"
+          ? "/chat/runs/older-task"
+          : "/chat/runs/session-1";
       window.history.replaceState(null, "", mockChatState.pathname);
       mockRuns = [
         {
@@ -972,6 +983,7 @@ describe("ChatSidebarSection", () => {
           stateChangedAt: new Date().toISOString(),
         },
       ];
+      mockSelectedRun = { ...mockRuns[0], viewerRole: "owner" };
       let finishDelete: (() => void) | undefined;
       vi.mocked(archestraApiSdk.deleteAgentRun).mockReturnValueOnce(
         new Promise<never>((resolve) => {
@@ -1000,6 +1012,14 @@ describe("ChatSidebarSection", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       if (destination === "another run") {
         window.history.replaceState(null, "", "/chat/runs/other-run");
+      } else if (destination === "another alias") {
+        mockChatState.pathname = "/chat/runs/older-task";
+        window.history.replaceState(null, "", mockChatState.pathname);
+        view.rerender(
+          <QueryClientProvider client={queryClient}>
+            <ChatSidebarSection fadeIn={fadeIn} />
+          </QueryClientProvider>,
+        );
       } else if (destination === "unmounted") {
         view.unmount();
       }

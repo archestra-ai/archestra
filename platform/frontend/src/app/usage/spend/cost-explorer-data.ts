@@ -79,6 +79,9 @@ export const DIM_IDS = [
   "source",
   "client",
   "agentType",
+  "invocation",
+  "parentAgent",
+  "rootAgent",
 ] as const;
 export type DimId = (typeof DIM_IDS)[number];
 export type SplitId = DimId | "none";
@@ -175,6 +178,9 @@ export const DIMS: Record<DimId, { label: string; plural: string }> = {
   source: { label: "Source", plural: "sources" },
   client: { label: "External client", plural: "external clients" },
   agentType: { label: "Agent type", plural: "agent types" },
+  invocation: { label: "Invocation", plural: "invocations" },
+  parentAgent: { label: "Parent agent", plural: "parent agents" },
+  rootAgent: { label: "Root agent", plural: "root agents" },
 };
 
 const LLM_METRICS: MetricId[] = [
@@ -206,6 +212,9 @@ const SUPPORT: Record<DimId, MetricId[]> = {
   source: [...AGENT_USAGE_METRICS],
   client: [...AGENT_USAGE_METRICS],
   agentType: [...AGENT_USAGE_METRICS],
+  invocation: LLM_METRICS,
+  parentAgent: LLM_METRICS,
+  rootAgent: LLM_METRICS,
 };
 
 export const supports = (group: DimId, metric: MetricId) =>
@@ -254,6 +263,13 @@ export function normalize(q: PivotQuery): PivotQuery {
   return { ...q, group, split };
 }
 
+/**
+ * How an agent's requests came about: on its own run or as a subagent, which
+ * agent delegated to it, and which agent started the run. Only the grouped
+ * LLM usage endpoint answers these.
+ */
+const DELEGATION_DIMS: DimId[] = ["invocation", "parentAgent", "rootAgent"];
+
 /** LLM dimensions that combine through GET /api/statistics/llm-usage. */
 const BREAKDOWN_DIMS: DimId[] = [
   "team",
@@ -263,6 +279,7 @@ const BREAKDOWN_DIMS: DimId[] = [
   "provider",
   "model",
   "effort",
+  ...DELEGATION_DIMS,
 ];
 
 const PREFERRED_GROUP: Partial<Record<MetricId, DimId>> = {
@@ -334,6 +351,26 @@ export const SAVED_VIEWS: { id: string; label: string; q: PivotQuery }[] = [
     id: "agent-person",
     label: "Tokens by agent and person",
     q: { metric: "tokens", group: "agent", split: "person", chart: "bars" },
+  },
+  {
+    id: "subagents",
+    label: "Tokens by agent and invocation",
+    q: { metric: "tokens", group: "agent", split: "invocation", chart: "bars" },
+  },
+  {
+    id: "subagents-parent",
+    label: "Tokens by parent agent and agent",
+    q: {
+      metric: "tokens",
+      group: "parentAgent",
+      split: "agent",
+      chart: "table",
+    },
+  },
+  {
+    id: "root-agent",
+    label: "Tokens by root agent and agent",
+    q: { metric: "tokens", group: "rootAgent", split: "agent", chart: "bars" },
   },
   {
     id: "cache-model",
@@ -1188,13 +1225,15 @@ function resolveSource(q: PivotQuery): Source {
     }
     return { kind: "skill", dims };
   }
-  // A provider, or a team, agent, person, credential or model broken down by
-  // another of them, comes from the grouped LLM usage endpoint. People by
-  // model keep the per-person endpoint, which answers it on its own.
+  // A provider, a reasoning effort or a delegation slice, or a team, agent,
+  // person, credential or model broken down by another of them, comes from
+  // the grouped LLM usage endpoint. People by model keep the per-person
+  // endpoint, which answers it on its own.
   if (
     LLM_METRICS.includes(q.metric) &&
     (q.group === "provider" ||
       q.group === "effort" ||
+      DELEGATION_DIMS.includes(q.group) ||
       (BREAKDOWN_DIMS.includes(q.group) &&
         split !== null &&
         BREAKDOWN_DIMS.includes(split) &&
@@ -1209,6 +1248,9 @@ function resolveSource(q: PivotQuery): Source {
       if (d === "provider") dims.push("provider");
       if (d === "model") dims.push("model");
       if (d === "effort") dims.push("reasoningEffort");
+      if (d === "invocation") dims.push("invocation");
+      if (d === "parentAgent") dims.push("parentAgentId");
+      if (d === "rootAgent") dims.push("rootAgentId");
     }
     return { kind: "llm", dims };
   }
@@ -1529,6 +1571,34 @@ function llmDimValue(
     }
     case "effort":
       return reasoningEffortValue(row.reasoningEffort);
+    case "invocation":
+      return row.invocation === "delegated"
+        ? {
+            g: "delegated",
+            gLabel: "Delegated",
+            gSub: "Requests agents made as subagents of another agent",
+          }
+        : {
+            g: "direct",
+            gLabel: "Direct",
+            gSub: "Requests not made on another agent's behalf",
+          };
+    case "parentAgent":
+      return row.parentAgentId
+        ? {
+            g: row.parentAgentId,
+            gLabel: row.parentAgentName ?? "Deleted agent",
+          }
+        : {
+            g: "direct",
+            gLabel: "Not delegated",
+            gSub: "Requests no agent delegated",
+          };
+    case "rootAgent":
+      return {
+        g: row.rootAgentId ?? "?",
+        gLabel: row.rootAgentName ?? "Deleted agent",
+      };
     default:
       return { g: row.model ?? "?", gLabel: row.model ?? "Unknown" };
   }

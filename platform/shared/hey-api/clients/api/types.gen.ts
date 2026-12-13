@@ -153747,9 +153747,9 @@ export type GetLlmUsageData = {
         limit?: number;
         offset?: number;
         /**
-         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort. Defaults to teamId,provider,model.
+         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort, invocation, parentAgentId, rootAgentId. Defaults to teamId,provider,model.
          */
-        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source' | 'reasoningEffort'>;
+        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source' | 'reasoningEffort' | 'invocation' | 'parentAgentId' | 'rootAgentId'>;
         /**
          * Only this team's usage.
          */
@@ -153770,6 +153770,10 @@ export type GetLlmUsageData = {
          * Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one.
          */
         reasoningEffort?: string;
+        /**
+         * Only requests agents made as subagents (`delegated`), or only the rest (`direct`).
+         */
+        invocation?: 'direct' | 'delegated';
     };
     url: '/api/statistics/llm-usage';
 };
@@ -153892,6 +153896,26 @@ export type GetLlmUsageResponses = {
              * Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.
              */
             reasoningEffort?: string | null;
+            /**
+             * `delegated` for requests an agent made while running as a subagent of another agent, `direct` for everything else. Present when grouped by invocation.
+             */
+            invocation?: 'direct' | 'delegated';
+            /**
+             * Agent that delegated to the one that made the requests: its immediate caller. An agent that forked itself is its own parent. Null for direct requests. Present when grouped by parentAgentId.
+             */
+            parentAgentId?: string | null;
+            /**
+             * Null for direct requests, and when the agent no longer exists.
+             */
+            parentAgentName?: string | null;
+            /**
+             * Agent whose run the requests belong to: for delegated requests the agent at the start of the delegation chain, otherwise the same agent as `agentId`. Grouping by it rolls every subagent's usage up into the agent that started the run. Present when grouped by rootAgentId.
+             */
+            rootAgentId?: string;
+            /**
+             * Null when the agent no longer exists.
+             */
+            rootAgentName?: string | null;
             requests: number;
             /**
              * Requests whose response was an error.

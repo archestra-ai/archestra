@@ -34,6 +34,7 @@ import {
   constructResponseSchema,
   createSortingQuerySchema,
   LLM_USAGE_DIMENSIONS,
+  LlmUsageInvocationSchema,
   LlmUsageResponseSchema,
   MCP_TOOL_CALL_USAGE_DIMENSIONS,
   McpToolCallUsageResponseSchema,
@@ -540,7 +541,7 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetLlmUsage,
         description:
-          "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) and `reasoningEffort` (the effort level each request asked for) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
+          "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on), `reasoningEffort` (the effort level each request asked for), `invocation` (`delegated` for requests an agent made as a subagent of another agent, otherwise `direct`), `parentAgentId` (the agent that delegated) and `rootAgentId` (the agent that started the run, which rolls subagent usage up into it) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, `groupBy=parentAgentId,agentId&invocation=delegated` what each agent's subagents used across sessions, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
         tags: ["Statistics"],
         querystring: StatisticsQuerySchema.merge(PaginationQuerySchema).extend({
           groupBy: groupByQuerySchema(LLM_USAGE_DIMENSIONS, [
@@ -577,6 +578,9 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .describe(
               `Only this reasoning effort, e.g. high or \`default\`. \`${UNRECORDED_REASONING_EFFORT}\` matches requests that did not record one.`,
             ),
+          invocation: LlmUsageInvocationSchema.optional().describe(
+            "Only requests agents made as subagents (`delegated`), or only the rest (`direct`).",
+          ),
         }),
         response: constructResponseSchema(LlmUsageResponseSchema),
       },
@@ -590,7 +594,13 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // and the agent view is already scoped this way on its own endpoint.
       const ownUsageOnly =
         filters.groupBy.some((dimension) =>
-          ["credentialId", "agentId", "userId"].includes(dimension),
+          [
+            "credentialId",
+            "agentId",
+            "parentAgentId",
+            "rootAgentId",
+            "userId",
+          ].includes(dimension),
         ) || filters.credentialId !== undefined;
       return reply.send(
         await UsageStatisticsModel.getLlmUsage({

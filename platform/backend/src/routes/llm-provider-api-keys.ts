@@ -44,6 +44,7 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { withLatestRotatedRefreshToken } from "@/services/subscription-credential-rotation";
 import {
   ApiError,
+  AzureIdentitySchema,
   constructResponseSchema,
   LabelWithDetailsSchema,
   LlmProviderApiKeyWithScopeInfoSchema,
@@ -55,7 +56,9 @@ import { BulkOutcomeSchema, runBulk } from "./bulk-route";
 import { registerEntityLabelRoutes } from "./entity-labels";
 
 import {
+  AZURE_IDENTITY_FIELD_DESCRIPTION,
   assertApiKeyIsNotSystem,
+  assertAzureIdentityAllowed,
   assertNoGithubAppReference,
   assertPerUserCredentialOwnership,
   authorizeApiKeyAccess,
@@ -68,6 +71,7 @@ import {
   getChatApiKeySecretName,
   getLlmProviderApiKey,
   getVisibleLlmProviderApiKeys,
+  normalizeAzureIdentity,
   resolveRuntimeTestBaseUrl,
   testApiKeyOrThrow,
   testKeylessAzureEntraOrThrow,
@@ -180,6 +184,9 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .record(z.string(), z.string())
               .nullable()
               .optional(),
+            azureIdentity: AzureIdentitySchema.nullable()
+              .optional()
+              .describe(AZURE_IDENTITY_FIELD_DESCRIPTION),
             shared: z
               .boolean()
               .default(false)
@@ -326,6 +333,12 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // SPDX-SnippetEnd
       }
 
+      assertAzureIdentityAllowed({
+        provider: body.provider,
+        azureIdentity: body.azureIdentity,
+        hasApiKey: Boolean(body.apiKey),
+      });
+
       let secret: SelectSecret | null = null;
       let actualApiKeyValue: string | null = null;
       const runtimeTestBaseUrl = body.inferenceBaseUrl ?? body.baseUrl;
@@ -392,12 +405,14 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "discovery",
           body.baseUrl,
           body.extraHeaders,
+          body.azureIdentity,
         );
         if (body.inferenceBaseUrl && body.inferenceBaseUrl !== body.baseUrl) {
           await testKeylessAzureEntraOrThrow(
             "runtime",
             body.inferenceBaseUrl,
             body.extraHeaders,
+            body.azureIdentity,
           );
         }
       } else if (
@@ -465,6 +480,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
               baseUrl: body.baseUrl ?? null,
               inferenceBaseUrl: body.inferenceBaseUrl ?? null,
               extraHeaders: body.extraHeaders ?? null,
+              azureIdentity: normalizeAzureIdentity(body.azureIdentity),
               scope,
               userId: ownerId,
               teamId: null,

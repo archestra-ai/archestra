@@ -194,6 +194,7 @@ class LlmProviderApiKeyModelLinkModel {
           baseUrl: keys.baseUrl,
           inferenceBaseUrl: keys.inferenceBaseUrl,
           extraHeaders: keys.extraHeaders,
+          azureIdentity: keys.azureIdentity,
           secretId: keys.secretId,
         },
       })

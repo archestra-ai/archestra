@@ -7,6 +7,7 @@ import type {
 } from "@archestra/shared";
 import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import { ApiError } from "@/types/api";
+import type { AzureIdentity } from "@/types/llm-provider-api-key";
 import type { ModelDefaultParameters } from "@/types/model";
 import type { ProviderModelPricing } from "@/types/provider-model-pricing";
 
@@ -151,6 +152,11 @@ export interface ModelFetchOptions {
    * `latestKnownRefreshToken`, which only helps within the same request.
    */
   providerApiKeyId?: string;
+  /**
+   * Azure AI Foundry only: the Entra identity a keyless connection signs in
+   * as, and the subscription its deployment discovery is limited to.
+   */
+  azureIdentity?: AzureIdentity | null;
 }
 
 export type ModelFetcher = (

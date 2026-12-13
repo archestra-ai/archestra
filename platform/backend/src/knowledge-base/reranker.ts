@@ -7,6 +7,7 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import logger from "@/logging";
 import type { VectorSearchResult } from "@/models/kb-chunk";
+import type { AzureIdentity } from "@/types";
 import { repairStructuredOutputText } from "@/utils/structured-output-repair";
 import { documentDate } from "./document-date";
 import {
@@ -220,6 +221,7 @@ async function nativeRerank(params: {
     modelName: string;
     apiKey: string | null;
     baseUrl: string | null;
+    azureIdentity?: AzureIdentity | null;
   };
 }): Promise<VectorSearchResult[]> {
   const { queryText, chunks, config } = params;
@@ -238,6 +240,7 @@ async function nativeRerank(params: {
       provider: config.provider,
       apiKey: config.apiKey,
       baseUrl: config.baseUrl,
+      azureIdentity: config.azureIdentity,
       model: config.modelName,
       query: queryText,
       documents: chunks.map((chunk) => chunk.content),

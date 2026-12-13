@@ -220,18 +220,6 @@ archestra:
 
 The subject must match your Helm release's namespace and service account. See Microsoft's [AKS Workload ID guide](https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster).
 
-### A Different Identity per Connection
-
-One Archestra can reach Foundry resources in several tenants, each with its own managed identity. Create the federated credential above on every identity, for the same service account. Then open the connection's **Advanced** section and set any of:
-
-| Field | What it does |
-| --- | --- |
-| **Tenant ID** | Signs in to this tenant instead of the pod's. |
-| **Managed identity client ID** | Signs in as this identity instead of the pod's. |
-| **Subscription ID** | Looks for deployments in this subscription only. |
-
-A field left empty uses the pod's own value. The connection uses its identity for model discovery, inference, and [Decision scoring](/docs/llm-proxy/auto-routing). The fields appear when the API key is empty.
-
 ## When It Does Not Work
 
 | You see | Do this |

@@ -55,8 +55,13 @@ import {
   MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION,
   // biome-ignore lint/style/noRestrictedImports: runtime-gated EE state machine import
 } from "./hibernation-state-machine.ee";
-// SPDX-SnippetEnd
 import { getMcpImagePullPolicy } from "./image-pull-policy";
+// SPDX-SnippetEnd
+import {
+  assertInstallValuesSecure,
+  assertUserConfigValuesSecure,
+  normalizeInstallEnvKey,
+} from "./install-value-security";
 import {
   customYamlToDeployment,
   findDockerImagePlaceholderContainer,
@@ -2818,6 +2823,13 @@ export default class K8sDeployment {
     // Process all environment variables from catalog
     if (this.catalogItem?.localConfig?.environment) {
       for (const envDef of this.catalogItem.localConfig.environment) {
+        if (envDef.promptOnInstallation) {
+          const installValue = this.environmentValues?.[envDef.key];
+          if (installValue !== undefined) {
+            assertInstallValuesSecure({ [envDef.key]: String(installValue) });
+          }
+        }
+
         // Track secret-type env vars
         if (envDef.type === "secret") {
           secretEnvVars.add(envDef.key);
@@ -2869,9 +2881,41 @@ export default class K8sDeployment {
 
     // Add user config values as environment variables
     if (this.userConfigValues) {
+      const seenUserEnvKeys = new Set<string>();
       Object.entries(this.userConfigValues).forEach(([key, value]) => {
-        // Convert to uppercase with underscores for environment variable convention
-        const envKey = key.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+        const envKey = normalizeInstallEnvKey(key);
+        if (this.catalogItem) {
+          const fieldConfig = this.catalogItem.userConfig?.[key];
+          if (
+            !fieldConfig ||
+            (fieldConfig.headerName &&
+              fieldConfig.promptOnInstallation === false)
+          ) {
+            throw new Error(`${key} is not declared for installation`);
+          }
+        }
+        assertUserConfigValuesSecure({
+          [key]: value != null ? String(value) : "",
+        });
+        if (this.catalogItem) {
+          const conflictsWithAdminValue =
+            this.catalogItem.localConfig?.environment?.some(
+              (envDef) =>
+                (!envDef.promptOnInstallation || envDef.credentialId) &&
+                normalizeInstallEnvKey(envDef.key) === envKey,
+            );
+          if (conflictsWithAdminValue) {
+            throw new Error(
+              `${key} conflicts with an admin-fixed environment variable`,
+            );
+          }
+          if (seenUserEnvKeys.has(envKey)) {
+            throw new Error(
+              `${key} conflicts with another user config key after normalization`,
+            );
+          }
+        }
+        seenUserEnvKeys.add(envKey);
         envMap.set(envKey, value != null ? String(value) : "");
       });
     }

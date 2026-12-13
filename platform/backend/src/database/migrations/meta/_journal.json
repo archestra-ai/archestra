@@ -4796,6 +4796,13 @@
       "when": 1797158591051,
       "tag": "0684_glamorous_thor_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 685,
+      "version": "7",
+      "when": 1797159646205,
+      "tag": "0685_medical_pyro",
+      "breakpoints": true
     }
   ]
 }

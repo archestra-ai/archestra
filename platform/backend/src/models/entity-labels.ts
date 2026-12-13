@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { schema } from "@/database";
-import { createEntityLabelModel } from "./entity-label";
+import { createEntityLabelModel, type EntityLabelModel } from "./entity-label";
 import { buildOrganizationLimitScopeCondition } from "./limit";
 
 /**
@@ -106,23 +106,33 @@ export const LimitLabelModel = createEntityLabelModel({
   },
 });
 
-export const ModelLabelModel = createEntityLabelModel({
-  junction: {
-    table: schema.modelLabelsTable,
-    keyId: schema.modelLabelsTable.keyId,
-    valueId: schema.modelLabelsTable.valueId,
-  },
-  ownerIdColumn: schema.modelLabelsTable.modelId,
-  ownerIdKey: "modelId",
-  owner: {
-    table: schema.modelsTable,
-    idColumn: schema.modelsTable.id,
-    // The model catalog is deployment-wide (synced from models.dev, no
-    // organization column), and only catalog admins can edit it. Its labels are
-    // shared for the same reason its rows are, so the vocabulary is unscoped.
-    organizationScope: () => undefined,
-  },
-});
+/**
+ * The labels one organization keeps on models. The model catalog is shared by
+ * the deployment, so the organization lives on each label row rather than on
+ * the model, and every read and write goes through it.
+ */
+export function modelLabelsFor(organizationId: string): EntityLabelModel {
+  return createEntityLabelModel({
+    junction: {
+      table: schema.modelLabelsTable,
+      keyId: schema.modelLabelsTable.keyId,
+      valueId: schema.modelLabelsTable.valueId,
+    },
+    ownerIdColumn: schema.modelLabelsTable.modelId,
+    ownerIdKey: "modelId",
+    owner: {
+      table: schema.modelsTable,
+      idColumn: schema.modelsTable.id,
+      organizationScope: (scopeOrganizationId) =>
+        eq(schema.modelLabelsTable.organizationId, scopeOrganizationId),
+    },
+    junctionOrganization: {
+      column: schema.modelLabelsTable.organizationId,
+      key: "organizationId",
+      organizationId,
+    },
+  });
+}
 
 export const LlmProviderApiKeyLabelModel = createEntityLabelModel({
   junction: {

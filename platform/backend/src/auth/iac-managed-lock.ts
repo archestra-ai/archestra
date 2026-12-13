@@ -17,7 +17,7 @@ import {
   LimitLabelModel,
   LlmProviderApiKeyLabelModel,
   McpCatalogEntityLabelModel,
-  ModelLabelModel,
+  modelLabelsFor,
   OauthClientLabelModel,
   PluginLabelModel,
   ProjectLabelModel,
@@ -87,7 +87,14 @@ const LOCKABLE_KINDS = {
   llmVirtualKey: { labels: VirtualApiKeyLabelModel, noun: "virtual key" },
   mcpCatalog: { labels: McpCatalogEntityLabelModel, noun: "MCP server" },
   // The model catalog is deployment-wide, so its labels are too.
-  model: { labels: ModelLabelModel, noun: "model" },
+  model: {
+    // Models are shared by the deployment; the label is the organization's.
+    labels: {
+      findOwnersWithLabel: (params) =>
+        modelLabelsFor(params.organizationId).findOwnersWithLabel(params),
+    },
+    noun: "model",
+  },
   oauthClient: { labels: OauthClientLabelModel, noun: "OAuth client" },
   plugin: { labels: PluginLabelModel, noun: "plugin" },
   project: { labels: ProjectLabelModel, noun: "project" },

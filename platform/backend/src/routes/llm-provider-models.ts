@@ -19,7 +19,7 @@ import logger from "@/logging";
 import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
-  ModelLabelModel,
+  modelLabelsFor,
   ModelModel,
   ModelTeamModel,
   ModelUserModel,
@@ -100,7 +100,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     basePath: "/api/llm-provider-models",
     tag: "LLM Models",
     entityNamePlural: "models",
-    model: ModelLabelModel,
+    model: modelLabelsFor,
     keysOperationId: RouteId.GetLlmProviderModelLabelKeys,
     valuesOperationId: RouteId.GetLlmProviderModelLabelValues,
   });
@@ -242,7 +242,7 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           : await Promise.all([
               ModelTeamModel.getTeamDetailsForModels(enrichedModelIds),
               ModelUserModel.getUserDetailsForModels(enrichedModelIds),
-              ModelLabelModel.getLabelsForMany(enrichedModelIds),
+              modelLabelsFor(organizationId).getLabelsForMany(enrichedModelIds),
             ]);
 
       const enriched = [

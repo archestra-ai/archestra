@@ -226,12 +226,21 @@ interface EntityLabelModelConfig {
     table: PgTable;
     idColumn: AnyPgColumn;
     /**
-     * Restricts the key/value vocabulary listings to rows the organization can
-     * see. Returns `undefined` for a globally shared catalog: the `models`
-     * table has no organization column, so its rows — and therefore its labels
-     * — are shared across the deployment, and scoping them is not possible.
+     * Restricts the key/value vocabulary listings and the lock lookup to rows
+     * the organization can see.
      */
     organizationScope: (organizationId: string) => SQL | undefined;
+  };
+  /**
+   * Set when the junction itself carries the organization, because its owners
+   * are shared by the deployment (models): every read and write of an owner's
+   * labels is then confined to that organization's rows.
+   */
+  junctionOrganization?: {
+    column: AnyPgColumn;
+    /** `column`'s TypeScript property name, as `ownerIdKey`. */
+    key: string;
+    organizationId: string;
   };
 }
 
@@ -275,7 +284,12 @@ export interface EntityLabelModel {
 export function createEntityLabelModel(
   config: EntityLabelModelConfig,
 ): EntityLabelModel {
-  const { junction, ownerIdColumn, ownerIdKey, owner } = config;
+  const { junction, ownerIdColumn, ownerIdKey, owner, junctionOrganization } =
+    config;
+  /** This organization's rows, when the junction carries the organization. */
+  const inOrganization = junctionOrganization
+    ? eq(junctionOrganization.column, junctionOrganization.organizationId)
+    : undefined;
 
   /**
    * The junction joined to its keys, values and owner row.
@@ -315,7 +329,9 @@ export function createEntityLabelModel(
     labels: LabelWithDetails[],
     tx: Transaction,
   ): Promise<void> => {
-    await tx.delete(junction.table).where(eq(ownerIdColumn, ownerId));
+    await tx
+      .delete(junction.table)
+      .where(and(eq(ownerIdColumn, ownerId), inOrganization));
 
     if (labels.length === 0) {
       return;
@@ -330,6 +346,9 @@ export function createEntityLabelModel(
     for (const label of byKey.values()) {
       inserts.push({
         [ownerIdKey]: ownerId,
+        ...(junctionOrganization
+          ? { [junctionOrganization.key]: junctionOrganization.organizationId }
+          : {}),
         keyId: await getOrCreateLabelKey(label.key, tx),
         valueId: await getOrCreateLabelValue(label.value, tx),
       });
@@ -356,7 +375,7 @@ export function createEntityLabelModel(
           schema.labelValuesTable,
           eq(junction.valueId, schema.labelValuesTable.id),
         )
-        .where(eq(ownerIdColumn, ownerId))
+        .where(and(eq(ownerIdColumn, ownerId), inOrganization))
         .orderBy(asc(schema.labelKeysTable.key));
 
       return rows.map((row) => ({
@@ -394,7 +413,7 @@ export function createEntityLabelModel(
           schema.labelValuesTable,
           eq(junction.valueId, schema.labelValuesTable.id),
         )
-        .where(inArray(ownerIdColumn, ownerIds))
+        .where(and(inArray(ownerIdColumn, ownerIds), inOrganization))
         .orderBy(asc(schema.labelKeysTable.key));
 
       for (const row of rows) {
@@ -435,11 +454,14 @@ export function createEntityLabelModel(
           eq(junction.valueId, schema.labelValuesTable.id),
         )
         .where(
-          or(
-            ...entries.map(([key, values]) =>
-              and(
-                eq(schema.labelKeysTable.key, key),
-                inArray(schema.labelValuesTable.value, values),
+          and(
+            inOrganization,
+            or(
+              ...entries.map(([key, values]) =>
+                and(
+                  eq(schema.labelKeysTable.key, key),
+                  inArray(schema.labelValuesTable.value, values),
+                ),
               ),
             ),
           ),

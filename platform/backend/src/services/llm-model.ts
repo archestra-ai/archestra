@@ -10,7 +10,7 @@ import {
 } from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import { getEmbeddingClientInputModalities } from "@/knowledge-base/embedding-clients";
-import { ModelLabelModel, ModelModel, OrganizationModel } from "@/models";
+import { ModelModel, modelLabelsFor, OrganizationModel } from "@/models";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError, type Model, type PatchModelBodySchema } from "@/types";
 
@@ -177,7 +177,7 @@ export async function updateLlmModel(params: {
   // Only touch labels when the caller sent them, so an update that omits
   // the field leaves existing labels alone.
   if (labels !== undefined) {
-    await ModelLabelModel.syncLabels(id, labels);
+    await modelLabelsFor(organizationId).syncLabels(id, labels);
   }
 
   return updated;

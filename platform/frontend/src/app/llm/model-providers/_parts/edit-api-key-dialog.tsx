@@ -5,6 +5,7 @@ import { Info, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
+import { CreatedByHeader } from "@/components/credential-billing/created-by-header";
 import {
   deserializeExtraHeaders,
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
@@ -191,6 +192,14 @@ export function EditApiKeyDialog({
             : "Update the name, the API key value, or who can reach it"
       }
       onSubmit={handleEdit}
+      headerExtra={
+        apiKey?.createdBy ? (
+          <CreatedByHeader
+            createdBy={apiKey.createdBy}
+            createdAt={apiKey.createdAt}
+          />
+        ) : undefined
+      }
       footer={
         <>
           <DialogCancelButton>Cancel</DialogCancelButton>

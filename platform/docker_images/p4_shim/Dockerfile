@@ -14,6 +14,7 @@ FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66f
 RUN apt-get update \
   && apt-get install -y --no-install-recommends apt libapt-pkg6.0 tini libpcre2-8-0 perl-base zlib1g \
     libpam0g libpam-modules libpam-modules-bin libpam-runtime libc6 libc-bin \
+    util-linux util-linux-extra bsdutils mount libblkid1 libmount1 libsmartcols1 libuuid1 \
   # CVE-2026-109518: upgrade the package manager inherited from the base image.
   && for package in apt libapt-pkg6.0; do \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.6.2 || exit 1; \
@@ -40,6 +41,14 @@ RUN apt-get update \
   && for package in libc6 libc-bin; do \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.36-9+deb12u15 || exit 1; \
   done \
+  # CVE-2026-53613 and CVE-2026-53615: reject a repository snapshot that
+  # predates the util-linux fixes. bsdutils carries an epoch.
+  && for package in util-linux util-linux-extra mount libblkid1 libmount1 libsmartcols1 libuuid1; do \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.38.1-5+deb12u4 || exit 1; \
+  done \
+  && dpkg --compare-versions \
+    "$(dpkg-query --show --showformat='${Version}' bsdutils)" \
+    ge 1:2.38.1-5+deb12u4 \
   && rm -rf /var/lib/apt/lists/*
 
 # The entrypoint is `node /app/server.mjs`, server.mjs imports nothing outside

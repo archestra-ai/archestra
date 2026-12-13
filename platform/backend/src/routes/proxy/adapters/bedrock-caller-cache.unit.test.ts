@@ -71,7 +71,9 @@ describe("explicit Bedrock caller caching", () => {
   test.each([
     { content: "" },
     { content: [{ type: "text", text: "" }] },
-  ])("unmarked empty assistant content $content produces only toolUse", ({
+    { content: " \n" },
+    { content: [{ type: "text", text: "\n" }] },
+  ])("omits blank assistant content $content and keeps tool calls and results", ({
     content,
   }) => {
     const body = translate([
@@ -88,6 +90,8 @@ describe("explicit Bedrock caller caching", () => {
         ],
       },
       { role: "tool", tool_call_id: "call_1", content: "result" },
+      { role: "assistant", content },
+      { role: "user", content: "Continue" },
     ]);
     expect(body.messages).toEqual([
       { role: "user", content: [{ text: "question" }] },
@@ -101,12 +105,33 @@ describe("explicit Bedrock caller caching", () => {
         role: "user",
         content: [
           {
-            toolResult: { toolUseId: "call_1", content: [{ text: "result" }] },
+            toolResult: {
+              toolUseId: "call_1",
+              content: [{ text: "result" }],
+            },
           },
         ],
       },
+      { role: "assistant", content: [{ text: "Acknowledged." }] },
+      { role: "user", content: [{ text: "Continue" }] },
     ]);
     expect(JSON.stringify(body)).not.toContain("cachePoint");
+  });
+
+  test("joins ordinary user content around an omitted turn and preserves its cache boundary", () => {
+    expect(
+      translate([
+        { role: "user", content: " First ", cache_control: marker },
+        { role: "assistant", content: "\n" },
+        { role: "user", content: "Continue" },
+        { role: "assistant", content: " " },
+      ]).messages,
+    ).toEqual([
+      {
+        role: "user",
+        content: [{ text: " First " }, checkpoint, { text: "Continue" }],
+      },
+    ]);
   });
 
   test("canonical base64 file bytes use the supported filename extension", () => {

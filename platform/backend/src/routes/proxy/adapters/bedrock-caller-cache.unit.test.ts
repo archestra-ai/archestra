@@ -273,28 +273,30 @@ describe("explicit Bedrock caller caching", () => {
     ).toThrow(/tool result must follow/);
   });
 
-  test.each([{ gap: [] }, { gap: [{ role: "user", content: " " }] }])(
-    "rejects an assistant continuation while a tool call is unanswered (%j)",
-    ({ gap }) => {
-      expect(() =>
-        translate([
-          { role: "user", content: "Question" },
-          {
-            role: "assistant",
-            tool_calls: [
-              {
-                type: "function",
-                id: "c",
-                function: { name: "read", arguments: "{}" },
-              },
-            ],
-          },
-          ...gap,
-          { role: "assistant", content: "Next" },
-        ]),
-      ).toThrow(/tool call must be followed/);
-    },
-  );
+  test.each([
+    { gap: [] },
+    { gap: [{ role: "user", content: " " }] },
+  ])("rejects an assistant continuation while a tool call is unanswered (%j)", ({
+    gap,
+  }) => {
+    expect(() =>
+      translate([
+        { role: "user", content: "Question" },
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              type: "function",
+              id: "c",
+              function: { name: "read", arguments: "{}" },
+            },
+          ],
+        },
+        ...gap,
+        { role: "assistant", content: "Next" },
+      ]),
+    ).toThrow(/tool call must be followed/);
+  });
 
   test("replays parallel Responses function calls and their matching results in order", () => {
     const calls = ["a", "b"];

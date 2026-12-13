@@ -83,7 +83,7 @@ sum(increase(openappa_yells_total[15m])) > 0
 
 ## Engine Metrics
 
-These metrics describe policy checks, external calls, remedies, runtime failures, and Guardrails database access inside Archestra. They use the same endpoint as hook metrics. Durations are in seconds. Counters and histograms are cumulative for each process; scrapes do not reset them.
+These metrics describe policy checks, external calls, remedies, and runtime failures inside Archestra. They use the same endpoint as hook metrics. Durations are in seconds. Counters and histograms are cumulative for each process; scrapes do not reset them.
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |
@@ -94,7 +94,6 @@ These metrics describe policy checks, external calls, remedies, runtime failures
 | <span id="appa_remedy_attempts_total"></span>`appa_remedy_attempts_total` | Counter | `outcome` (`executed`, `declined`, `no_answer`, `refused`) | Remedy attempts |
 | <span id="appa_remedy_duration_seconds"></span>`appa_remedy_duration_seconds` | Histogram | `outcome` (`executed`, `declined`, `no_answer`, `refused`) | Remedy duration |
 | <span id="appa_runtime_failures_total"></span>`appa_runtime_failures_total` | Counter | `component`, `error_type` | Runtime failures classified by bounded component and error type |
-| <span id="appa_host_postgres_duration_seconds"></span>`appa_host_postgres_duration_seconds` | Histogram | `component` (`checkout`, `query`), `outcome` (`success`, `error`) | Time Archestra waits for a pooled Guardrails database connection (`checkout`) or runs its own SQL on one (`query`). The engine's internal event-store queries are not included |
 
 A host hook acknowledgment is distinct from a tool-proposal policy decision. One hook dispatch can include multiple engine operations. Compare these counters by their documented operation rather than treating them as interchangeable request counts.
 

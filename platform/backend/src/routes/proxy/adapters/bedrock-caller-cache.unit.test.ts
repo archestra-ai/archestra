@@ -134,25 +134,26 @@ describe("explicit Bedrock caller caching", () => {
     ]);
   });
 
-  test.each(["assistant", "user", "system"])(
-    "omits blank %s turns with part or message checkpoints",
-    (role) => {
-      const body = translate([
-        { role: "user", content: "Question" },
-        { role, content: " ", cache_control: marker },
-        {
-          role,
-          content: [{ type: "text", text: "\n", cache_control: marker }],
-        },
-        { role: "assistant", content: "Answer" },
-      ]);
-      expect(body.system).toBeUndefined();
-      expect(body.messages).toEqual([
-        { role: "user", content: [{ text: "Question" }] },
-        { role: "assistant", content: [{ text: "Answer" }] },
-      ]);
-    },
-  );
+  test.each([
+    "assistant",
+    "user",
+    "system",
+  ])("omits blank %s turns with part or message checkpoints", (role) => {
+    const body = translate([
+      { role: "user", content: "Question" },
+      { role, content: " ", cache_control: marker },
+      {
+        role,
+        content: [{ type: "text", text: "\n", cache_control: marker }],
+      },
+      { role: "assistant", content: "Answer" },
+    ]);
+    expect(body.system).toBeUndefined();
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ text: "Question" }] },
+      { role: "assistant", content: [{ text: "Answer" }] },
+    ]);
+  });
 
   test("preserves the cacheable prefix when skipping a blank user turn between assistant messages", () => {
     const body = translate([

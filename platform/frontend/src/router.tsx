@@ -9,7 +9,7 @@ import {
 import { RouteErrorPage } from "@/app/_parts/route-error-page";
 import { AppRoot } from "@/app/app-root";
 import NotFoundPage from "@/app/not-found";
-import { setRoutePrefetcher } from "@/lib/navigation";
+import { configureNavigation } from "@/lib/navigation";
 
 /**
  * The app's router. Routes come from the folders under `src/app` (see
@@ -27,15 +27,19 @@ export async function createAppRouter() {
       Object.assign(route, await handle.load(), { lazy: undefined });
     }),
   );
-  setRoutePrefetcher((href) => {
-    const url = new URL(href, window.location.href);
-    if (url.origin !== window.location.origin) return;
-    for (const { route } of matchRoutes(routes, url.pathname) ?? []) {
-      // A failed preload is not an error: the navigation loads it again.
-      (route.handle as RouteHandle | undefined)?.load().catch(() => {});
-    }
+  const router = createBrowserRouter(routes);
+  configureNavigation({
+    isPending: () => router.state.navigation.state !== "idle",
+    prefetch: (href) => {
+      const url = new URL(href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      for (const { route } of matchRoutes(routes, url.pathname) ?? []) {
+        // A failed preload is not an error: the navigation loads it again.
+        (route.handle as RouteHandle | undefined)?.load().catch(() => {});
+      }
+    },
   });
-  return createBrowserRouter(routes);
+  return router;
 }
 
 // === Internal helpers

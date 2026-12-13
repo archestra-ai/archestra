@@ -419,10 +419,16 @@ vi.mock("lucide-react", async (importOriginal) => {
 // Import after mocks
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import {
+  isNavigationPending,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "@/lib/navigation";
 import { ChatSidebarSection } from "./chat-sidebar-section";
 
 beforeEach(() => {
+  vi.mocked(isNavigationPending).mockReturnValue(false);
   // Pin the clock (midday, local time) so date-bucket labels are deterministic
   // — no flakes when a run crosses midnight or a DST transition.
   vi.useFakeTimers();
@@ -961,6 +967,7 @@ describe("ChatSidebarSection", () => {
     "unmounted",
     "older task URL",
     "another alias",
+    "loading another page",
   ] as const)(
     "checks the live route after a delayed deletion (%s)",
     async (destination) => {
@@ -1012,6 +1019,8 @@ describe("ChatSidebarSection", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       if (destination === "another run") {
         window.history.replaceState(null, "", "/chat/runs/other-run");
+      } else if (destination === "loading another page") {
+        vi.mocked(isNavigationPending).mockReturnValue(true);
       } else if (destination === "another alias") {
         mockChatState.pathname = "/chat/runs/older-task";
         window.history.replaceState(null, "", mockChatState.pathname);
@@ -1024,7 +1033,10 @@ describe("ChatSidebarSection", () => {
         view.unmount();
       }
       await act(async () => finishDelete?.());
-      if (destination === "another run") {
+      if (
+        destination === "another run" ||
+        destination === "loading another page"
+      ) {
         expect(mockRouterPush).not.toHaveBeenCalled();
       } else {
         await waitFor(() =>

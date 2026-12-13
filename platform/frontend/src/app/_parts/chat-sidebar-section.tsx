@@ -107,7 +107,7 @@ import { groupConversationsByDay } from "@/lib/chat/group-conversations-by-date"
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import type { Once } from "@/lib/hooks/use-once";
-import { usePathname, useRouter } from "@/lib/navigation";
+import { isNavigationPending, usePathname, useRouter } from "@/lib/navigation";
 import {
   SIDEBAR_PINNED_PROJECTS_QUERY,
   useCreateProject,
@@ -1240,9 +1240,10 @@ export function ChatSidebarSection({
                 (viewedRun.run?.taskId === taskId ||
                   (sessionId && viewedRun.run?.sessionId === sessionId));
               if (
-                currentPath === `/chat/runs/${taskId}` ||
-                (sessionId && currentPath === `/chat/runs/${sessionId}`) ||
-                viewingDeletedRun
+                !isNavigationPending() &&
+                (currentPath === `/chat/runs/${taskId}` ||
+                  (sessionId && currentPath === `/chat/runs/${sessionId}`) ||
+                  viewingDeletedRun)
               ) {
                 router.push("/chat");
               }

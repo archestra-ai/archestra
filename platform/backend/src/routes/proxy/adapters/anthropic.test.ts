@@ -281,6 +281,36 @@ describe("AnthropicRequestAdapter", () => {
   );
 
   test.each([
+    anthropicAdapterFactory,
+    githubCopilotMessagesAdapterFactory,
+    bedrockInvokeAdapterFactory,
+  ])(
+    "$interactionType keeps the opening user role before a tool exchange",
+    (factory) => {
+      const request = createMockRequest([
+        { role: "user", content: "\n" },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "c", name: "read", input: {} }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "c", content: "result" },
+          ],
+        },
+      ]);
+      expect(
+        factory.createRequestAdapter(request).toProviderRequest().messages,
+      ).toEqual([
+        { role: "user", content: "[Empty user message]" },
+        request.messages[1],
+        request.messages[2],
+      ]);
+    },
+  );
+
+  test.each([
     { content: [] },
     { content: "" },
     { content: " \n" },

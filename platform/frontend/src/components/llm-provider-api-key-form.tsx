@@ -162,6 +162,10 @@ function validateAzureId(value: string | undefined): true | string {
     : "Enter an ID like 00000000-0000-0000-0000-000000000000";
 }
 
+/** Shown under the API key field where a connection may sign in without one. */
+const AZURE_KEYLESS_API_KEY_DESCRIPTION =
+  "Leave empty to sign in with Microsoft Entra ID. Advanced then lets you set the tenant and managed identity to sign in as.";
+
 const AZURE_IDENTITY_FIELDS = [
   {
     name: "tenantId",
@@ -649,9 +653,11 @@ export function LlmProviderApiKeyForm({
    */
   const providerLabel = providerCatalog.label(provider);
   const providerBlurb =
-    typeof providerConfig.description === "function"
-      ? providerConfig.description(providerLabel)
-      : providerConfig.description;
+    provider === "azure" && azureOpenAiEntraIdEnabled === true
+      ? AZURE_KEYLESS_API_KEY_DESCRIPTION
+      : typeof providerConfig.description === "function"
+        ? providerConfig.description(providerLabel)
+        : providerConfig.description;
   // The auto-filled key name follows the selected credential type, so choosing
   // ChatGPT Subscription renames the key from "OpenAI" to "ChatGPT Subscription".
   const defaultKeyName =

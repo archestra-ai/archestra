@@ -293,6 +293,45 @@ describe("explicit Bedrock caller caching", () => {
     ).toThrow(/tool call must be followed/);
   });
 
+  test("replays parallel Responses function calls and their matching results in order", () => {
+    const calls = ["a", "b"];
+    const { chatBody } = responsesToOpenaiChat(
+      {
+        model,
+        input: [
+          { role: "user", content: "Question" },
+          ...calls.map((call_id) => ({
+            type: "function_call",
+            name: "read",
+            arguments: "{}",
+            call_id,
+          })),
+          ...calls.map((call_id) => ({
+            type: "function_call_output",
+            call_id,
+            output: call_id,
+          })),
+        ],
+      } as OpenAi.Types.ResponsesRequest,
+      { preserveContentParts: true },
+    );
+    expect(openaiToConverse(chatBody).converseBody.messages).toEqual([
+      { role: "user", content: [{ text: "Question" }] },
+      {
+        role: "assistant",
+        content: calls.map((toolUseId) => ({
+          toolUse: { toolUseId, name: "read", input: {} },
+        })),
+      },
+      {
+        role: "user",
+        content: calls.map((toolUseId) => ({
+          toolResult: { toolUseId, content: [{ text: toolUseId }] },
+        })),
+      },
+    ]);
+  });
+
   test("canonical base64 file bytes use the supported filename extension", () => {
     expect(
       translate([

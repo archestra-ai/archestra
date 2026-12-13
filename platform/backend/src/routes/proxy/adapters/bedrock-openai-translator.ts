@@ -44,7 +44,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
   const loose = req as Loose;
   const system: NonNullable<BedrockRequest["system"]> = [];
   const messages: BedrockMessage[] = [];
-  let omittedOpeningUser = false;
+  let omittedUserTurn = false;
 
   for (const m of req.messages ?? []) {
     const role = (m as Loose).role as string;
@@ -66,6 +66,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         !previous.content.some((block) => "toolResult" in block)
       ) {
         previous.content.push(...content);
+        omittedUserTurn = false;
         continue;
       }
       const turn = fromFirstContentBlock(content);
@@ -83,7 +84,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       if (turn.length) messages.push({ role: "user", content: turn });
-      else if (!previous) omittedOpeningUser = true;
+      omittedUserTurn = !turn.length;
       continue;
     }
 
@@ -103,9 +104,13 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(content, (m as Loose).cache_control);
       const previous = messages.at(-1);
       if (previous?.role === "assistant") {
+        const hasContent = content.some((block) => !("cachePoint" in block));
+        // Responses can encode parallel tool calls as consecutive assistant items.
+        // Only an intervening user turn makes this a separate assistant turn.
         if (
-          previous.content.some((block) => "toolUse" in block) &&
-          content.some((block) => !("cachePoint" in block))
+          omittedUserTurn &&
+          hasContent &&
+          previous.content.some((block) => "toolUse" in block)
         ) {
           throw new ApiError(
             400,
@@ -113,10 +118,11 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
           );
         }
         previous.content.push(...content);
+        if (!hasContent) continue;
       } else {
         const turn = fromFirstContentBlock(content);
         if (!turn.length) continue;
-        if (!previous && omittedOpeningUser) {
+        if (!previous && omittedUserTurn) {
           // Converse requires a user turn before the first assistant message.
           messages.push({
             role: "user",
@@ -125,10 +131,12 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
         messages.push({ role: "assistant", content: turn });
       }
+      omittedUserTurn = false;
       continue;
     }
 
     if (role === "tool") {
+      omittedUserTurn = false;
       const block = {
         toolResult: {
           toolUseId: String((m as Loose).tool_call_id ?? ""),

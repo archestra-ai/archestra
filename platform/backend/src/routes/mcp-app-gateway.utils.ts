@@ -50,6 +50,7 @@ import {
 } from "@/services/apps/app-sdk-injection";
 import {
   isAppFileToolShortName,
+  isAppUsageReportToolShortName,
   isAppRuntimeBuiltinAvailable,
   redactAppBuiltinAuditResult,
 } from "@/services/apps/app-tool-runtime-gate";
@@ -443,8 +444,9 @@ async function buildPermittedAppToolList(
  * The assigned-tool descriptors embedded into the SDK bootstrap for
  * `archestra.tools.list()`: only tools the app's HTML can actually call —
  * RBAC-permitted upstream tools that don't exclude the "app" surface via
- * `_meta.ui.visibility`, plus the file built-ins, which the app reaches through
- * `archestra.tools.call` and so must be able to discover. The App Data Store
+ * `_meta.ui.visibility`, plus the file built-ins and the usage reports, which
+ * the app reaches through `archestra.tools.call` and so must be able to
+ * discover. The App Data Store
  * built-ins stay absent (apps reach them through `archestra.storage`).
  */
 async function buildAppSdkTools(
@@ -456,7 +458,10 @@ async function buildAppSdkTools(
     .filter((tool) => {
       const shortName = archestraMcpBranding.getToolShortName(tool.name);
       if (shortName === null) return true;
-      return isAppFileToolShortName(shortName);
+      return (
+        isAppFileToolShortName(shortName) ||
+        isAppUsageReportToolShortName(shortName)
+      );
     })
     .filter((tool) => {
       const visibility = (
@@ -514,16 +519,19 @@ async function buildAppToolList(appId: string): Promise<McpListTool[]> {
       return shortName !== null && isAppRuntimeBuiltinAvailable(shortName);
     })
     .map((tool): McpListTool => {
-      // The runtime LLM completion and the file tools stay in tools/list (so an
-      // app's own tools/call is still relayed by a foreign host) but are marked
-      // app-only: a host's model must not spend the viewer's metered LLM budget
-      // or roam their app files directly. Other built-ins (the data store) stay
+      // The runtime LLM completion, the file tools and the usage reports stay
+      // in tools/list (so an app's own tools/call is still relayed by a foreign
+      // host) but are marked app-only: a host's model must not spend the
+      // viewer's metered LLM budget, roam their app files or read their cost
+      // data directly. Other built-ins (the data store) stay
       // model-visible.
       const shortName = archestraMcpBranding.getToolShortName(tool.name);
       if (
         shortName === TOOL_APP_LLM_COMPLETE_SHORT_NAME ||
         shortName === TOOL_LIST_AGENT_RUNS_SHORT_NAME ||
-        (shortName !== null && isAppFileToolShortName(shortName))
+        (shortName !== null &&
+          (isAppFileToolShortName(shortName) ||
+            isAppUsageReportToolShortName(shortName)))
       ) {
         return withAppOnlyVisibility(tool);
       }

@@ -973,11 +973,10 @@ describe("ChatSidebarSection", () => {
         },
       ];
       let finishDelete: (() => void) | undefined;
-      vi.mocked(archestraApiSdk.deleteAgentRun).mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishDelete = () => resolve({ data: { deleted: true } } as never);
-          }),
+      vi.mocked(archestraApiSdk.deleteAgentRun).mockReturnValueOnce(
+        new Promise<never>((resolve) => {
+          finishDelete = () => resolve({ data: { deleted: true } } as never);
+        }),
       );
       const queryClient = new QueryClient({
         defaultOptions: {

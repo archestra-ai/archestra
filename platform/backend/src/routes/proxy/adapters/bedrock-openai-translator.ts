@@ -50,7 +50,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
     if (role === "system" || role === "developer") {
       const blocks = textContentToBedrock((m as Loose).content);
       appendCacheMarker(blocks, (m as Loose).cache_control);
-      system.push(...blocks);
+      system.push(...(system.length ? blocks : fromFirstContentBlock(blocks)));
       continue;
     }
 
@@ -59,21 +59,29 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         userContentToBedrock((m as Loose).content),
       );
       appendCacheMarker(content, (m as Loose).cache_control);
-      if (!content.length) continue;
       const previous = messages.at(-1);
-      if (previous?.role === "user") {
-        if (!previous.content.some((block) => "toolResult" in block)) {
-          previous.content.push(...content);
-          continue;
-        }
-        // Some Converse models require alternating roles and reject ordinary
-        // user content in a tool-result turn. Keep the follow-up user-authored.
-        messages.push({
-          role: "assistant",
-          content: [{ text: "Acknowledged." }],
-        });
+      if (
+        previous?.role === "user" &&
+        !previous.content.some((block) => "toolResult" in block)
+      ) {
+        previous.content.push(...content);
+        continue;
       }
-      messages.push({ role: "user", content });
+      const turn = fromFirstContentBlock(content);
+      if (previous?.role === "user") {
+        // Leading checkpoints still mark the prefix ending at the tool result.
+        previous.content.push(
+          ...content.slice(0, content.length - turn.length),
+        );
+        if (turn.length) {
+          // Some Converse models reject ordinary content in a tool-result turn.
+          messages.push({
+            role: "assistant",
+            content: [{ text: "Acknowledged." }],
+          });
+        }
+      }
+      if (turn.length) messages.push({ role: "user", content: turn });
       continue;
     }
 
@@ -91,12 +99,12 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       appendCacheMarker(content, (m as Loose).cache_control);
-      if (!content.length) continue;
       const previous = messages.at(-1);
       if (previous?.role === "assistant") {
         previous.content.push(...content);
       } else {
-        messages.push({ role: "assistant", content });
+        const turn = fromFirstContentBlock(content);
+        if (turn.length) messages.push({ role: "assistant", content: turn });
       }
       continue;
     }
@@ -579,10 +587,19 @@ function textContentToBedrock(content: unknown): BedrockContentBlock[] {
   return blocks;
 }
 
+// A new Converse turn cannot start with a checkpoint. For a continuation of
+// an existing turn, the preceding blocks already provide the cacheable prefix.
+function fromFirstContentBlock(
+  blocks: BedrockContentBlock[],
+): BedrockContentBlock[] {
+  const first = blocks.findIndex((block) => !("cachePoint" in block));
+  if (first < 0) return [];
+  return first === 0 ? blocks : blocks.slice(first);
+}
+
 function appendCacheMarker(blocks: BedrockContentBlock[], marker: Loose): void {
   const point = cachePoint(marker);
-  // A checkpoint needs a preceding content block in the same turn.
-  if (point && blocks.length) blocks.push(point);
+  if (point) blocks.push(point);
 }
 
 function cachePoint(

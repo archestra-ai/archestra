@@ -140,12 +140,12 @@ describe("explicit Bedrock caller caching", () => {
     "system",
   ])("omits blank %s turns with part or message checkpoints", (role) => {
     const body = translate([
-      { role: "user", content: "Question" },
       { role, content: " ", cache_control: marker },
       {
         role,
         content: [{ type: "text", text: "\n", cache_control: marker }],
       },
+      { role: "user", content: "Question" },
       { role: "assistant", content: "Answer" },
     ]);
     expect(body.system).toBeUndefined();
@@ -153,6 +153,27 @@ describe("explicit Bedrock caller caching", () => {
       { role: "user", content: [{ text: "Question" }] },
       { role: "assistant", content: [{ text: "Answer" }] },
     ]);
+  });
+
+  test.each([
+    "system",
+    "user",
+    "assistant",
+  ])("keeps checkpoints on a blank %s continuation at the original prefix", (role) => {
+    const body = translate([
+      { role, content: "First" },
+      { role, content: " ", cache_control: marker },
+      {
+        role,
+        content: [
+          { type: "text", text: "Next" },
+          { type: "text", text: " ", cache_control: marker },
+        ],
+      },
+    ]);
+    expect(
+      role === "system" ? body.system : body.messages?.[0].content,
+    ).toEqual([{ text: "First" }, checkpoint, { text: "Next" }, checkpoint]);
   });
 
   test("preserves the cacheable prefix when skipping a blank user turn between assistant messages", () => {
@@ -174,6 +195,41 @@ describe("explicit Bedrock caller caching", () => {
         role: "assistant",
         content: [{ text: " First " }, checkpoint, { text: "Second" }],
       },
+    ]);
+  });
+
+  test("keeps a checkpoint before a tool-result follow-up on the tool result", () => {
+    const body = translate([
+      { role: "user", content: "Question" },
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            type: "function",
+            id: "c",
+            function: { name: "read", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", content: "Result", tool_call_id: "c" },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: " ", cache_control: marker },
+          { type: "text", text: "Continue" },
+        ],
+      },
+    ]);
+    expect(body.messages?.slice(2)).toEqual([
+      {
+        role: "user",
+        content: [
+          { toolResult: { toolUseId: "c", content: [{ text: "Result" }] } },
+          checkpoint,
+        ],
+      },
+      { role: "assistant", content: [{ text: "Acknowledged." }] },
+      { role: "user", content: [{ text: "Continue" }] },
     ]);
   });
 

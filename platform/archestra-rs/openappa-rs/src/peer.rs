@@ -321,7 +321,13 @@ async fn admit(
         &actor.root,
         current_trajectory(actor),
         &id,
-        PeerReceive::Take,
+        // An arrival the host cannot tell apart from text a tool wrote only
+        // replays a delivery already made; it never takes an unread message.
+        if input.replay {
+            PeerReceive::Replay
+        } else {
+            PeerReceive::Take
+        },
     ) {
         Ok(EmbeddedPeerArrival::Direct { id, body }) => {
             if body.is_empty() {
@@ -1277,6 +1283,8 @@ struct PeerInput {
     #[serde(default)]
     structured: Option<bool>,
     #[serde(default)]
+    replay: bool,
+    #[serde(default)]
     tool_call_id: Option<String>,
     #[serde(default)]
     tool: Option<String>,
@@ -1360,6 +1368,7 @@ mod tests {
             sender_session_id: None,
             digest: None,
             structured: None,
+            replay: false,
             tool_call_id: None,
             tool: None,
         }

@@ -46,6 +46,29 @@ export const openappaEventsTable = pgTable(
   ],
 );
 
+// Latest body-detached OpenAPPA projection checkpoint per trajectory family,
+// rebuilt from openappa_events on cold-pod cache misses and sealed with the
+// conversation cipher when encrypted chat is enabled.
+export const openappaViewCheckpointsTable = pgTable(
+  "openappa_view_checkpoints",
+  {
+    root: text().primaryKey(),
+    basisSeq: bigint("basis_seq", { mode: "number" }).notNull(),
+    engineVersion: text("engine_version").notNull(),
+    policyRevision: bigint("policy_revision", { mode: "number" }),
+    payload: bytea("payload").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "openappa_view_checkpoints_basis_positive",
+      sql`${table.basisSeq} > 0`,
+    ),
+  ],
+);
+
 // One row per trajectory family. The family's writers lock it for one
 // read-decide-append step of the event log, so they take turns on the log
 // instead of losing the append to each other. Nothing else is stored here.

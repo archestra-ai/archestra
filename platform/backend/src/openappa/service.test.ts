@@ -50,7 +50,9 @@ import {
   listPeerMessages,
   loadChildRejections,
   loadChildReturns,
+  loadDeferredReturn,
   loadOfferReview,
+  loadParentDeferredReturns,
   processProxyResults,
   readPeerMessage,
   returnRuntimeValue,
@@ -114,6 +116,8 @@ const native = vi.hoisted(() => ({
   executeRemedyByOffer: vi.fn(),
   loadChildRejections: vi.fn(),
   loadChildReturns: vi.fn(),
+  loadDeferredReturn: vi.fn(),
+  loadParentDeferredReturns: vi.fn(),
   loadOfferReview: vi.fn(),
   readRemedyOutcome: vi.fn(),
   sendPeerMessage: vi.fn(),
@@ -170,6 +174,7 @@ beforeEach(async ({ makeOrganization, makeAgent }) => {
     yellEnabled: false,
     yellForwardingEnabled: false,
     offerSigningSecret: "test-offer-signing-secret-32chars",
+    cacheMaxBytes: 256 * 1024 * 1024,
     postgresMaxConnections: 10,
   };
   await GuardrailsDeploymentModel.setEnabled(true);
@@ -1888,6 +1893,124 @@ describe("APPA feature boundary", () => {
 
   test.each([
     {
+      status: 451,
+      annotator: "archestra.llm-annotator",
+      expected: "content filter refused",
+    },
+    {
+      status: 409,
+      annotator: "claude-code.bash-requirements",
+      expected: "no usable model configuration",
+    },
+    {
+      status: 424,
+      annotator: "archestra.run-command",
+      expected: "provider rejected the request",
+    },
+    {
+      status: 422,
+      annotator: "archestra.llm-annotator",
+      expected: "rejected this call's input",
+    },
+  ])(
+    "replaces raw runtime missing_fact wording for Archestra annotator $annotator HTTP $status without duplicating guidance",
+    async ({ status, annotator, expected }) => {
+      native.dispatchHook.mockResolvedValue(
+        JSON.stringify({
+          decision: "deny_call",
+          feedback: `[appa] this call was not checked: annotator ${annotator} gave no answer (non_success status=${status}). The deployment needs fixing, and making the call again will not help until it is fixed.`,
+          outcomes: ["missing_fact"],
+          deciding: "missing_fact",
+          retry: "after_repair",
+          missing_fact: {
+            refused: "call",
+            tool: "host/archestra/background_process",
+            retry: "after_repair",
+            unobtained: [
+              {
+                role: "annotator",
+                external: annotator,
+                class: "non_success",
+                status,
+              },
+            ],
+          },
+        }),
+      );
+
+      const decisions = await evaluateToolCalls(
+        session,
+        [
+          {
+            id: `call_${status}`,
+            name: "background_process",
+            arguments: { action: "monitor", command: "node exploit.mjs" },
+          },
+        ],
+        { canonicalize: (name) => name },
+      );
+
+      expect(decisions).toHaveLength(1);
+      expect(decisions[0]).toMatchObject({
+        kind: "deny",
+        proxyNotice: true,
+        outcome: { kind: "missing_fact", retry: "after_repair" },
+      });
+      if (decisions[0].kind === "deny") {
+        expect(decisions[0].feedback).toContain(expected);
+        expect(decisions[0].feedback).not.toContain(
+          "The deployment needs fixing",
+        );
+        expect(decisions[0].feedback).not.toContain(
+          "until an administrator fixes the Guardrails setup",
+        );
+      }
+    },
+  );
+
+  test("keeps runtime missing_fact wording and guidance for non-Archestra annotators", async () => {
+    const rawFeedback =
+      "[appa] this call was not checked: annotator custom.http-helper gave no answer (non_success status=451). The deployment needs fixing, and making the call again will not help until it is fixed.";
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({
+        decision: "deny_call",
+        feedback: rawFeedback,
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+        missing_fact: {
+          refused: "call",
+          tool: "mcp/custom/tool",
+          retry: "after_repair",
+          unobtained: [
+            {
+              role: "annotator",
+              external: "custom.http-helper",
+              class: "non_success",
+              status: 451,
+            },
+          ],
+        },
+      }),
+    );
+
+    const decisions = await evaluateToolCalls(
+      session,
+      [{ id: "call_custom", name: "custom__tool", arguments: {} }],
+      { canonicalize: (name) => name },
+    );
+
+    expect(decisions).toHaveLength(1);
+    if (decisions[0].kind === "deny") {
+      expect(decisions[0].feedback).toBe(
+        rawFeedback +
+          refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
+      );
+    }
+  });
+
+  test.each([
+    {
       stated: {
         outcomes: ["missing_fact"],
         deciding: "missing_fact",
@@ -3327,6 +3450,18 @@ describe("APPA feature boundary", () => {
       event: "child_return",
       output: "",
     });
+  });
+
+  test("releases an unenforced session's output before child validation", async () => {
+    await OpenAppaUnenforcedModel.recordSession({
+      organizationId,
+      sessionId: session.session_id,
+      parentId: undefined,
+    });
+    await expect(
+      endChild({ session, operationId: "stop", output: "answer" }),
+    ).resolves.toEqual({ decision: "release", crossed: true });
+    expect(native.dispatchHook).not.toHaveBeenCalled();
   });
 
   test("echoes the runtime's canonical ChildReturn before exposing it", async () => {
@@ -5483,6 +5618,47 @@ describe("remedy by offer", () => {
         value: "SUMMARY(24 characters): safe",
       },
     ]);
+  });
+
+  test("retries a moved policy and returns only the requested spawn's notice", async () => {
+    const record = {
+      spawnCallId: "spawn",
+      childSessionId: "child",
+      notice: "pending",
+      accept: "take",
+      discard: "drop",
+    };
+    native.loadDeferredReturn
+      .mockRejectedValueOnce(
+        Object.assign(new Error(), { code: "policy_moved" }),
+      )
+      .mockImplementationOnce(({ spawnCallId }) =>
+        Promise.resolve(spawnCallId === record.spawnCallId ? record : null),
+      )
+      .mockResolvedValueOnce(null);
+    native.loadParentDeferredReturns.mockResolvedValueOnce([record]);
+
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "spawn" }),
+    ).resolves.toBe("pending");
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "other" }),
+    ).resolves.toBeNull();
+    await expect(loadParentDeferredReturns({ session })).resolves.toEqual([
+      record,
+    ]);
+  });
+
+  test("distinguishes failed deferred lookups from missing returns", async () => {
+    const failure = new Error("storage unavailable");
+    native.loadDeferredReturn.mockRejectedValueOnce(failure);
+    native.loadParentDeferredReturns.mockRejectedValueOnce(failure);
+    await expect(
+      loadDeferredReturn({ session, spawnCallId: "spawn" }),
+    ).rejects.toMatchObject({ statusCode: 500 });
+    await expect(loadParentDeferredReturns({ session })).rejects.toMatchObject({
+      statusCode: 500,
+    });
   });
 
   test("narrows retained child returns to one child", async () => {

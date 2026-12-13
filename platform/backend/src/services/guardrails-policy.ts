@@ -23,7 +23,11 @@ import {
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
-import { formatHostClientCodingAliases } from "@/openappa/host-tool-rules";
+import {
+  formatHostClientCodingAliases,
+  formatHostClientSessionToolRules,
+  formatHostClientSubagentToolRules,
+} from "@/openappa/host-tool-rules";
 import { withoutRepositoryIncludes } from "@/openappa/policy-text";
 import {
   classifyRuleTarget,
@@ -611,66 +615,13 @@ delta = {}
 # Starting a subagent or fan-out workflow/swarm opens child trajectories under
 # this deployment's context control; what each subagent hands back is checked
 # when it returns.
-[[policy.tool]]
-name = "host/archestra/Agent"
-delta = {}
+${formatHostClientSubagentToolRules()}
 
-# \`Task\` is the earlier name of \`Agent\`.
-[[policy.tool]]
-name = "host/archestra/Task"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/Workflow"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/AgentSwarm"
-delta = {}
-
-# Codex, OpenCode, Copilot CLI and Grok subagent launch and wait/status tools;
-# each child trajectory and its return cross under context_control above.
-[[policy.tool]]
-name = "host/archestra/spawn_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/wait_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/list_agents"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/close_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/interrupt_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/task"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/read_agent"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/spawn_subagent"
-delta = {}
-
-# Claude Desktop Code tab's local turn UI tools (the desktop equivalents of
-# EndConversation and TodoWrite) render inside the session's own window.
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__wrap_up"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__update_plan"
-delta = {}
+# OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Pi and Claude Desktop Code
+# session-local built-ins, untrusted MCP resource reads, and non-executing
+# background_process management actions keep the policy aligned with the
+# claude-code battery.
+${formatHostClientSessionToolRules()}
 
 # Cursor checks its chats through hooks that setup writes to
 # ~/.cursor/hooks.json and ~/.cursor/archestra. A call that changes them needs

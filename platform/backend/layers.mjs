@@ -333,6 +333,7 @@ const layerTable = [
       "src/openappa/wire.ts",
       "src/routes/chat/anthropic-provider-options.ts",
       "src/routes/chat/attachment-content-type.ts",
+      "src/routes/chat/context-trimming.ts",
       "src/routes/chat/bedrock-provider-options.ts",
       "src/routes/chat/augment-last-user-message.ts",
       "src/routes/chat/error-message.ts",
@@ -632,6 +633,7 @@ const layerTable = [
     name: "policy-config",
     files: [
       "src/git-hosts/git-access.ts",
+      "src/openappa/annotator-status.ts",
       "src/openappa/archestra-audience.ts",
       "src/openappa/batteries.ts",
       "src/openappa/battery-root-change.ts",
@@ -881,7 +883,6 @@ const layerTable = [
       {
         project: APP,
         files: [
-          "src/routes/chat/context-trimming.ts",
           "src/routes/chat/encrypted-chat.ts",
           "src/routes/chat/errors.ts",
           "src/routes/chat/token-bucket-refit.ts",
@@ -930,6 +931,7 @@ const layerTable = [
       "src/auth/better-auth.ts",
       "src/auth/sso-email-reconciliation.ee.ts",
       "src/auth/sso-soft-deleted.ee.ts",
+      "src/auth/sso-tier-admission.ee.ts",
       "src/auth/jwks-signing-key-guard.ts",
       "src/auth/fastify-plugin/index.ts",
       "src/auth/fastify-plugin/plugin.ts",
@@ -947,6 +949,7 @@ const layerTable = [
           "src/auth/better-auth.ts",
           "src/auth/sso-email-reconciliation.ee.ts",
           "src/auth/sso-soft-deleted.ee.ts",
+          "src/auth/sso-tier-admission.ee.ts",
           "src/entrypoints/_shared/log-capture.ts",
           "src/fastify-instance.ts",
           "src/hooks/hook-dispatcher-service.ts",

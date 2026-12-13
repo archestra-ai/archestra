@@ -105,7 +105,7 @@ dependencies = [
 [[package]]
 name = "appa"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-adapter-amp",
  "appa-adapter-claude-code",
@@ -163,7 +163,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-amp"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-runtime-api",
  "serde_json",
@@ -174,7 +174,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-claude-code"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-runtime-api",
  "serde",
@@ -185,7 +185,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-kagent"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-runtime-api",
 ]
@@ -193,7 +193,7 @@ dependencies = [
 [[package]]
 name = "appa-adapter-opencode"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-runtime-api",
 ]
@@ -201,7 +201,7 @@ dependencies = [
 [[package]]
 name = "appa-builtin"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "serde",
  "serde_json",
@@ -211,7 +211,7 @@ dependencies = [
 [[package]]
 name = "appa-engine"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-runtime-api",
  "imbl",
@@ -226,11 +226,12 @@ dependencies = [
 [[package]]
 name = "appa-eventlog"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
  "base64 0.23.1",
+ "flate2",
  "native-tls",
  "percent-encoding",
  "postgres",
@@ -249,7 +250,7 @@ dependencies = [
 [[package]]
 name = "appa-file-tracker"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "serde",
  "serde_json",
@@ -260,7 +261,7 @@ dependencies = [
 [[package]]
 name = "appa-package"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-runtime-api",
  "libc",
@@ -274,7 +275,7 @@ dependencies = [
 [[package]]
 name = "appa-policy"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "appa-engine",
  "appa-runtime-api",
@@ -288,7 +289,7 @@ dependencies = [
 [[package]]
 name = "appa-runtime-api"
 version = "0.49.0"
-source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=e2e311ec5aaef264455e8a19a77d9437cbc8c76d#e2e311ec5aaef264455e8a19a77d9437cbc8c76d"
+source = "git+https://github.com/archestra-ai/OpenAPPA.git?rev=14ebba49b62ac670dc66afc026eb5bba6c801741#14ebba49b62ac670dc66afc026eb5bba6c801741"
 dependencies = [
  "serde",
  "serde_json",
@@ -2151,9 +2152,9 @@ checksum = "c33a9471896f1c69cecef8d20cbe2f7accd12527ce60845ff44c153bb2a21b49"
 
 [[package]]
 name = "postgres"
-version = "0.19.14"
+version = "0.19.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33ad20e0aa0b24f5a394eab4f78c781d248982b22b25cecc7e3aa46a681605bd"
+checksum = "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def"
 dependencies = [
  "bytes",
  "fallible-iterator 0.2.0",
@@ -2177,11 +2178,11 @@ dependencies = [
 
 [[package]]
 name = "postgres-protocol"
-version = "0.6.12"
+version = "0.6.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08808e3c483c46e999108051c78334f473d5adb59d78bb80a1268c7e6aa6c514"
+checksum = "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "byteorder",
  "bytes",
  "fallible-iterator 0.2.0",
@@ -2195,9 +2196,9 @@ dependencies = [
 
 [[package]]
 name = "postgres-types"
-version = "0.2.14"
+version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "851ca9db4932932d69f3ea811b1abe63087a0f740a47692619dd40d4899b68be"
+checksum = "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08"
 dependencies = [
  "bytes",
  "fallible-iterator 0.2.0",
@@ -3318,9 +3319,9 @@ dependencies = [
 
 [[package]]
 name = "tokio-postgres"
-version = "0.7.18"
+version = "0.7.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a528f7d280f6d5b9cd149635c8705b0dd049754bc67d81d31fa25169a93809d3"
+checksum = "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69"
 dependencies = [
  "async-trait",
  "byteorder",

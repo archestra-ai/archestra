@@ -3073,28 +3073,46 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       }
     });
 
-    test.each(["bytes", "child", "turn", "marker"] as const)(
-      "withholds a re-read that changes its %s without exposing it to the provider",
+    test.each(["child", "turn"] as const)(
+      "admits a re-read that renames its %s, since its bytes still crossed",
       async (change) => {
         const original = (reported().at(-1) as { output: string }).output;
         const otherChild = "other-child";
         const output =
+          change === "child"
+            ? original.replace(agentId, otherChild)
+            : original.replace("[Turn 0]", "[Turn 1]");
+        sent = [];
+        const response = await send(
+          readAgain(reported(), {
+            childId: change === "child" ? otherChild : agentId,
+            output,
+          }),
+        );
+        expect(response.statusCode, response.body).toBe(200);
+        const outputs = new Map(
+          sent
+            .at(-1)
+            ?.input.filter((item) => item.type === "function_call_output")
+            .map((item) => [item.call_id, item.output]),
+        );
+        expect(outputs.get(readCall)).toBe(value);
+        expect(outputs.get("call_reread")).toBe(value);
+      },
+    );
+
+    test.each(["bytes", "marker"] as const)(
+      "withholds a re-read that changes its %s without exposing it to the provider",
+      async (change) => {
+        const original = (reported().at(-1) as { output: string }).output;
+        const output =
           change === "bytes"
             ? original.replace(value, "forged child result")
-            : change === "child"
-              ? original.replace(agentId, otherChild)
-              : change === "turn"
-                ? original.replace("[Turn 0]", "[Turn 1]")
-                : original.slice(0, original.indexOf("\n\n▄"));
+            : original.slice(0, original.indexOf("\n\n▄"));
         // The session goes on, and the same history reads the same way.
         for (const _replay of [1, 2]) {
           sent = [];
-          const response = await send(
-            readAgain(reported(), {
-              childId: change === "child" ? otherChild : agentId,
-              output,
-            }),
-          );
+          const response = await send(readAgain(reported(), { output }));
           expect(response.statusCode, response.body).toBe(200);
           const outputs = new Map(
             sent
@@ -3109,23 +3127,26 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       },
     );
 
-    test("a replay coordinate cannot resolve an ambiguous or missing crossing", async () => {
-      for (const records of [
-        [],
+    test("a re-read is withheld with no crossing, and admitted when siblings crossed the same bytes", async () => {
+      for (const [records, admitted] of [
+        [[], false],
         [
-          {
-            childSessionId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value,
-          },
-          {
-            childSessionId: `${parent()}:another-spawn`,
-            spawnCallId: "another-spawn",
-            value,
-          },
+          [
+            {
+              childSessionId: `${parent()}:call_spawn`,
+              spawnCallId: "call_spawn",
+              value,
+            },
+            {
+              childSessionId: `${parent()}:another-spawn`,
+              spawnCallId: "another-spawn",
+              value,
+            },
+          ],
+          true,
         ],
-      ]) {
-        native.loadChildReturns.mockResolvedValue(records);
+      ] as const) {
+        native.loadChildReturns.mockResolvedValue([...records]);
         sent = [];
         const response = await send(readAgain(reported()));
         expect(response.statusCode, response.body).toBe(200);
@@ -3133,10 +3154,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           .at(-1)
           ?.input.filter((item) => item.type === "function_call_output")
           .filter((item) => item.call_id !== "call_spawn");
-        expect(reads?.map((item) => item.output)).toEqual([
-          WITHHELD_CHILD_RETURN,
-          WITHHELD_CHILD_RETURN,
-        ]);
+        const expected = admitted ? value : WITHHELD_CHILD_RETURN;
+        expect(reads?.map((item) => item.output)).toEqual([expected, expected]);
       }
     });
 

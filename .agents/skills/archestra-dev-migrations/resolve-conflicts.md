@@ -1,5 +1,12 @@
 # Resolving Drizzle migration merge conflicts
 
+> **Backporting onto a `release/X.Y` branch (`backport/release-X.Y/*`)?**
+> Do **not** follow the `main` feature-branch procedure below (which runs raw `drizzle-kit generate` with a wall-clock timestamp and freshly formatted SQL). On a `release/1.3+` backport branch, resolve any non-migration TypeScript/code conflicts first, then run:
+> ```bash
+> pnpm --dir platform/backend db:backport-migration
+> ```
+> That command resets `migrations/` to the release branch's tip, generates a valid branch-local snapshot chain with a compact fork-gap `_journal.json` timestamp (`maxPriorWhen + 1`), copies `main`'s exact `.sql` bytes so the SHA-256 SQL hash matches `main`, and verifies `drizzle-kit check` + zero schema drift. See `SKILL.md` ("Backporting migrations to `release/1.3+`").
+
 When main has landed migrations that collide with your branch's migration
 number, drop YOUR generated migration artifacts and regenerate the migration
 after taking main's migration metadata. Never edit main's migrations, and do

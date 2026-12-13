@@ -134,6 +134,7 @@ Migration `0471_openappa_native.sql` creates the event and receipt tables. Migra
 | Table | Owner / purpose |
 | --- | --- |
 | `openappa_events` | Rust-encoded ordered event batches by root and sequence |
+| `openappa_view_checkpoints` | Latest body-detached projection checkpoint per root for cold-pod hydration (migration `0682`) |
 | `openappa_policy_files` | Original policy bytes addressed by their hash |
 | `openappa_sessions` | Scoped actor/root/parent mapping, start decision, and fork lineage (`forked_from`, `forked_at`) |
 | `openappa_operations` | Call, lifecycle, and remedy receipts |

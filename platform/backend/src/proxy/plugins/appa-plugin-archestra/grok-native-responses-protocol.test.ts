@@ -2215,10 +2215,21 @@ for (const [background, chat] of [
           expect(forwarded).toContain(`CHILD_${turn}`);
           expect(forwarded).not.toContain("started subagent");
           expect(forwarded).not.toContain("appact2-");
+          // The child id is the client's coordinate: renamed, the same bytes
+          // still match the crossing and are admitted.
+          const renamed = await post(rootId, [
+            {
+              role: "user",
+              content: memory(output.replaceAll(childId, randomUUID())),
+            },
+          ]);
+          expect(renamed.statusCode, renamed.body).toBe(200);
+          expect(JSON.stringify(providerBodies.at(-1))).toContain(
+            `CHILD_${turn}`,
+          );
           for (const altered of [
             output.replace(`CHILD_${turn}`, "UNAPPROVED_MEMORY_BYTES"),
             output.replace(`CHILD_${turn}`, `\nCHILD_${turn}`),
-            output.replaceAll(childId, randomUUID()),
           ]) {
             const memoryWithheld = await post(rootId, [
               { role: "user", content: memory(altered) },
@@ -2301,17 +2312,35 @@ for (const [background, chat] of [
         );
         // A result that is not what crossed reads the notice in its place. It
         // closes the spawn as failed, so it comes after the admitted return.
+        // A renamed child id is the client's coordinate: the bytes still
+        // match the crossing, so they are admitted.
+        for (const renamed of [
+          nativeOutput.replaceAll(childId, randomUUID()),
+          JSON.stringify({
+            subagent_id: randomUUID(),
+            output: record.value,
+          }),
+        ]) {
+          planned = [message("Parent reads the renamed return")];
+          const admitted = await post(rootId, [
+            ...rootHistory.slice(0, -1),
+            {
+              type: "function_call_output",
+              call_id: resultId,
+              output: renamed,
+            },
+          ]);
+          expect(admitted.statusCode, admitted.body).toBe(200);
+          const forwarded = JSON.stringify(providerBodies.at(-1));
+          expect(forwarded).not.toContain(WITHHELD_CHILD_RETURN);
+          expect(forwarded).toContain(`CHILD_${turn}`);
+        }
         for (const invalid of [
           nativeOutput.replace(`CHILD_${turn}`, "UNAPPROVED_BYTES"),
-          nativeOutput.replaceAll(childId, randomUUID()),
           "UNKNOWN_SUCCESS_ENVELOPE",
           JSON.stringify({
             subagent_id: childId,
             output: "UNAPPROVED_BYTES",
-          }),
-          JSON.stringify({
-            subagent_id: randomUUID(),
-            output: record.value,
           }),
         ]) {
           planned = [message("Parent reads the withheld notice")];
@@ -2438,12 +2467,29 @@ for (const [background, chat] of [
           ),
         };
         expect(admittedBatch(releasedWait.call_id)).toEqual(expectedBatch);
+        // Child ids are the client's coordinates: a batch that renames a
+        // child, or shows a sibling's crossed bytes under another child, still
+        // carries only crossed bytes and is admitted. The call's first receipt
+        // stands, so the admitted batch reads as it first did.
+        for (const renamed of [
+          nativeBatch.replaceAll(batch[0].childId, randomUUID()),
+          nativeBatch.replace("CHILD_BG_B", "CHILD_BG_A"),
+        ]) {
+          const admitted = await post(rootId, [
+            ...rootHistory.slice(0, -1),
+            {
+              type: "function_call_output",
+              call_id: releasedWait.call_id,
+              output: renamed,
+            },
+          ]);
+          expect(admitted.statusCode, admitted.body).toBe(200);
+          expect(admittedBatch(releasedWait.call_id)).toEqual(expectedBatch);
+        }
         // A batch that is not what crossed reads the notice in its place. The
         // call's first receipt stands, so this comes after the admitted batch.
         for (const invalid of [
           nativeBatch.replace("CHILD_BG_A", "UNAPPROVED_BYTES"),
-          nativeBatch.replaceAll(batch[0].childId, randomUUID()),
-          nativeBatch.replace("CHILD_BG_B", "CHILD_BG_A"),
         ]) {
           const withheld = await post(rootId, [
             ...rootHistory.slice(0, -1),

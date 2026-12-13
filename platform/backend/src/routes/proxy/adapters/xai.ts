@@ -63,55 +63,6 @@ type XaiClientUsage = "xai" | "openai";
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class XaiRequestAdapter implements LLMRequestAdapter<XaiRequest, XaiMessages> {
-  readonly provider = "xai" as const;
-  private delegate: OpenAIRequestAdapter;
-
-  constructor(request: XaiRequest) {
-    this.delegate = new OpenAIRequestAdapter(request);
-  }
-
-  getModel() {
-    return this.delegate.getModel();
-  }
-  isStreaming() {
-    return this.delegate.isStreaming();
-  }
-  getMessages() {
-    return this.delegate.getMessages();
-  }
-  getToolResults() {
-    return this.delegate.getToolResults();
-  }
-  getTools() {
-    return this.delegate.getTools();
-  }
-  hasTools() {
-    return this.delegate.hasTools();
-  }
-  getProviderMessages() {
-    return this.delegate.getProviderMessages();
-  }
-  getOriginalRequest() {
-    return this.delegate.getOriginalRequest();
-  }
-  setModel(model: string) {
-    return this.delegate.setModel(model);
-  }
-  updateToolResult(toolCallId: string, newContent: string) {
-    return this.delegate.updateToolResult(toolCallId, newContent);
-  }
-  applyToolResultUpdates(updates: Record<string, string>) {
-    return this.delegate.applyToolResultUpdates(updates);
-  }
-  convertToolResultContent(messages: XaiMessages) {
-    return this.delegate.convertToolResultContent(messages);
-  }
-  toProviderRequest(options?: { preserveToolCallIds?: boolean }) {
-    return this.delegate.toProviderRequest(options);
-  }
-}
-
 class XaiResponseAdapter implements LLMResponseAdapter<XaiResponse> {
   readonly provider = "xai" as const;
   private delegate: OpenAIResponseAdapter;
@@ -238,7 +189,7 @@ export const xaiAdapterFactory: LLMProvider<
   createRequestAdapter(
     request: XaiRequest,
   ): LLMRequestAdapter<XaiRequest, XaiMessages> {
-    return new XaiRequestAdapter(request);
+    return new OpenAIRequestAdapter(request, "xai");
   },
 
   createResponseAdapter(

@@ -780,7 +780,7 @@ export async function executeA2AMessage(
       // the older prefix into an LLM summary when it overflows. Overrides only
       // what each step sends to the model — the loop's own state (and the
       // persisted/streamed UIMessage) keeps the full tool outputs.
-      prepareStep: async (step: { messages: ModelMessage[] }) => {
+      prepareStep: async (step: Parameters<typeof stepContextGuard>[0]) => {
         await authorizeOAuthExecution();
         const prepared = await stepContextGuard(step);
         await authorizeOAuthExecution();

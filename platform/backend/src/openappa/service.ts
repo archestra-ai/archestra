@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { DispatchPolicy } from "@archestra/openappa-rs";
+import type {
+  ContentEncryption,
+  DispatchPolicy,
+  ParentDeferredReturn,
+  ParentDeferredReturnsLookup,
+} from "@archestra/openappa-rs";
 import {
   APPA_PARENT_HEADER,
   APPA_SESSION_HEADER,
@@ -63,7 +68,10 @@ import {
   undeclaredToolNotice,
 } from "@/openappa/failure";
 import { isPolicyMoved, retryWhilePolicyMoved } from "@/openappa/policy-moved";
-import { toolEntries } from "@/openappa/policy-text";
+import {
+  archestraBuiltinAnnotators,
+  toolEntries,
+} from "@/openappa/policy-text";
 import {
   parseReviewScope,
   type ReviewScopeItem,
@@ -98,6 +106,7 @@ import type {
 
 export type { SpawnReturnDeclaration };
 import {
+  archestraAnnotatorMissingFactNotice,
   MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
@@ -707,6 +716,7 @@ async function binding() {
             hostname: new URL(config.frontendBaseUrl).hostname,
           }
         : undefined,
+      config.openappa.cacheMaxBytes,
     );
     setOpenappaEngineMetricsCollector(module.collectOpenappaMetrics);
     return module;
@@ -1990,7 +2000,15 @@ export async function evaluateToolCalls(
             // would cancel admitted siblings, including spent approvals.
             const stage = options.executed ? "executed" : "proposed";
             const undeclared = undeclaredToolNotice(error, stage);
-            const unanswered = unansweredAnnotationNotice(error, stage);
+            const archestraAnnotators =
+              undeclared === null
+                ? await resolveArchestraAnnotators(policy)
+                : undefined;
+            const unanswered = unansweredAnnotationNotice(
+              error,
+              stage,
+              archestraAnnotators,
+            );
             const notice: { feedback: string; outcome: RefusalOutcome } | null =
               undeclared !== null
                 ? { feedback: undeclared, outcome: INTEGRITY }
@@ -2049,9 +2067,21 @@ export async function evaluateToolCalls(
           // the runtime kept no record of the call: the proxy answers it, and its
           // notice says itself whether to retry. A call that already ran is never
           // asked for again.
-          const unjudged =
+          const stage = options.executed ? "executed" : "proposed";
+          const isUnjudgedMissingFact =
+            decision.decision === "deny_call" &&
+            outcome?.kind === "missing_fact";
+          const archestraAnnotatorNotice =
             decision.decision === "deny_call" &&
             outcome?.kind === "missing_fact"
+              ? archestraAnnotatorMissingFactNotice({
+                  missingFact: decision.missing_fact,
+                  stage,
+                  archestraAnnotators: await resolveArchestraAnnotators(policy),
+                })
+              : null;
+          const unjudged =
+            isUnjudgedMissingFact && archestraAnnotatorNotice === null
               ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
                   refusalAction({
                     outcome,
@@ -2064,6 +2094,7 @@ export async function evaluateToolCalls(
             kind: "deny" as const,
             ...(outcome ? { outcome } : {}),
             feedback:
+              archestraAnnotatorNotice ??
               (unofferedAttestation(decision, declaration)
                 ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
                 : decisionMessage(decision)) + (unjudged ?? ""),
@@ -2080,7 +2111,7 @@ export async function evaluateToolCalls(
                   : undefined
                 : undefined,
             ...(decision.decision === "deny_call"
-              ? unjudged !== undefined
+              ? isUnjudgedMissingFact
                 ? { proxyNotice: true as const }
                 : { recorded: true as const }
               : {}),
@@ -2659,6 +2690,16 @@ function decisionMessage(decision: NativeDecision): string {
   }
 }
 
+async function resolveArchestraAnnotators(
+  policy: SharedPolicy,
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    return archestraBuiltinAnnotators((await policy()).content);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Executes a remedy for the current trajectory supplied by the trusted proxy.
  */
@@ -2836,38 +2877,15 @@ export async function loadDeferredReturn(params: {
 }): Promise<string | null> {
   const { session } = params;
   try {
-    const module = await binding();
-    const presentation = nativePresentation(params.controlToolName, true);
-    const deferred = await retryWhilePolicyMoved({
-      run: async (attempt) => {
-        const policy = await effectivePolicy(session.organization_id, {
-          source: "deferred_return",
-          attempt,
-        });
-        return withNativeStorageRetry(() =>
-          withOpenappaContentEncryption(
-            session.organization_id,
-            session.session_id,
-            (encryption) =>
-              module.loadDeferredReturn(
-                {
-                  organizationId: session.organization_id,
-                  sessionId: session.session_id,
-                  spawnCallId: params.spawnCallId,
-                  presenter: session.presenter ?? "unknown",
-                  controlTool: presentation.control_tool,
-                  supportsDelegation: presentation.supports_delegation,
-                  ...(presentation.yell_tool
-                    ? { yellTool: presentation.yell_tool }
-                    : {}),
-                },
-                policy,
-                encryption,
-              ),
-          ),
-        );
-      },
-    });
+    const deferred = await readDeferredReturns(
+      params,
+      (module, lookup, policy, encryption) =>
+        module.loadDeferredReturn(
+          { ...lookup, spawnCallId: params.spawnCallId },
+          policy,
+          encryption,
+        ),
+    );
     return deferred?.notice ?? null;
   } catch (error) {
     logger.warn(
@@ -2878,14 +2896,7 @@ export async function loadDeferredReturn(params: {
   }
 }
 
-export type AppaParentDeferredReturnRecord = {
-  spawnCallId?: string;
-  childSessionId: string;
-  childNativeId?: string;
-  notice: string;
-  accept: string;
-  discard: string;
-};
+export type AppaParentDeferredReturnRecord = ParentDeferredReturn;
 
 /**
  * All deferred returns owned by `session` (across single and fan-out spawns,
@@ -2898,37 +2909,11 @@ export async function loadParentDeferredReturns(params: {
 }): Promise<AppaParentDeferredReturnRecord[]> {
   const { session } = params;
   try {
-    const module = await binding();
-    const presentation = nativePresentation(params.controlToolName, true);
-    return await retryWhilePolicyMoved({
-      run: async (attempt) => {
-        const policy = await effectivePolicy(session.organization_id, {
-          source: "deferred_return",
-          attempt,
-        });
-        return withNativeStorageRetry(() =>
-          withOpenappaContentEncryption(
-            session.organization_id,
-            session.session_id,
-            (encryption) =>
-              module.loadParentDeferredReturns(
-                {
-                  organizationId: session.organization_id,
-                  sessionId: session.session_id,
-                  presenter: session.presenter ?? "unknown",
-                  controlTool: presentation.control_tool,
-                  supportsDelegation: presentation.supports_delegation,
-                  ...(presentation.yell_tool
-                    ? { yellTool: presentation.yell_tool }
-                    : {}),
-                },
-                policy,
-                encryption,
-              ),
-          ),
-        );
-      },
-    });
+    return await readDeferredReturns(
+      params,
+      (module, lookup, policy, encryption) =>
+        module.loadParentDeferredReturns(lookup, policy, encryption),
+    );
   } catch (error) {
     logger.warn(
       { err: error, sessionId: session.session_id },
@@ -2936,6 +2921,45 @@ export async function loadParentDeferredReturns(params: {
     );
     throw openappaFailure(error);
   }
+}
+
+async function readDeferredReturns<T>(
+  {
+    session,
+    controlToolName,
+  }: { session: OpenAppaSession; controlToolName?: string },
+  read: (
+    module: typeof import("@archestra/openappa-rs"),
+    lookup: ParentDeferredReturnsLookup,
+    policy: DispatchPolicy,
+    encryption?: ContentEncryption,
+  ) => Promise<T>,
+): Promise<T> {
+  const module = await binding();
+  const presentation = nativePresentation(controlToolName, true);
+  const lookup: ParentDeferredReturnsLookup = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    presenter: session.presenter ?? "unknown",
+    controlTool: presentation.control_tool,
+    supportsDelegation: presentation.supports_delegation,
+    ...(presentation.yell_tool ? { yellTool: presentation.yell_tool } : {}),
+  };
+  return retryWhilePolicyMoved({
+    run: async (attempt) => {
+      const policy = await effectivePolicy(lookup.organizationId, {
+        source: "deferred_return",
+        attempt,
+      });
+      return withNativeStorageRetry(() =>
+        withOpenappaContentEncryption(
+          lookup.organizationId,
+          lookup.sessionId,
+          (encryption) => read(module, lookup, policy, encryption),
+        ),
+      );
+    },
+  });
 }
 
 /** Rejections are host status, not child crossings; never pass them to approveSpawnReturn. */
@@ -2975,7 +2999,7 @@ export async function loadChildAddresses(params: {
       { err: error, childSessionId: params.childSessionId },
       "OpenAPPA could not load child addresses",
     );
-    throw openappaFailure(error);
+    throw lookupFailure(error);
   }
 }
 
@@ -3042,6 +3066,8 @@ export async function admitPeerMessage(params: {
   value?: string;
   digest?: string;
   structured?: boolean;
+  /** Only replay a delivery already made; an unread message answers held. */
+  replay?: boolean;
 }): Promise<
   | { kind: "admitted"; messageId: string; value: string }
   | { kind: "held"; notices: PeerNotice[] }
@@ -3062,6 +3088,7 @@ export async function admitPeerMessage(params: {
           ...(params.structured !== undefined
             ? { structured: params.structured }
             : {}),
+          ...(params.replay ? { replay: true } : {}),
         }),
         policy,
       ),
@@ -3253,15 +3280,7 @@ function validateReturnContract(text: string): void {
   }
 }
 
-async function crossChildValue(
-  params: Parameters<typeof governedCrossChildValue>[0],
-): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
-  if (await isUnenforcedSession(params.session))
-    return { decision: "release", crossed: true };
-  return governedCrossChildValue(params);
-}
-
-async function governedCrossChildValue(params: {
+async function crossChildValue(params: {
   session: OpenAppaSession;
   operationId: string;
   output: string;
@@ -3270,6 +3289,8 @@ async function governedCrossChildValue(params: {
   childNativeId?: string;
   answeredCallIds?: readonly string[];
 }): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
+  if (await isUnenforcedSession(params.session))
+    return { decision: "release", crossed: true };
   if (!params.session.parent_id) {
     throw new ApiError(409, "OpenAPPA cannot end a non-child trajectory");
   }

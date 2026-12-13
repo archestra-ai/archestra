@@ -18,6 +18,10 @@ const CHARS_PER_TOKEN = TOKEN_ESTIMATE.charsPerToken;
 // Trim below the reported limit so the retried request clears it even with
 // estimation error; see the charsPerToken derivation in trimMessagesToTokenLimit.
 const CONTEXT_TRIM_HEADROOM_RATIO = 0.9;
+// A provider that stops counting at the limit reports only a floor for the
+// rejected request's size, so the real overshoot is unknown: cut deeper, and
+// let the caller trim once more if the retry is rejected again.
+const CONTEXT_TRIM_LOWER_BOUND_HEADROOM_RATIO = 0.75;
 
 /**
  * Gemini can emit tool-call chunks before any text. Probing textStream to detect
@@ -38,12 +42,29 @@ export interface ContextLengthError {
    * payloads run well under the 4-chars-per-token default).
    */
   requestedTokens?: number;
+  /**
+   * True when `requestedTokens` is only a floor: the provider stopped counting
+   * at the limit ("your prompt contains at least N input tokens").
+   */
+  requestedTokensIsLowerBound?: boolean;
+}
+
+/**
+ * How many trim-and-retry rounds a context-length rejection is worth. A
+ * provider that reports the request's real size gets one, since the trim is
+ * sized from that count. One that reports only a floor gets a second, deeper
+ * cut, because the first is sized blind.
+ */
+export function maxContextTrimAttempts(error: ContextLengthError): number {
+  return error.requestedTokensIsLowerBound ? 2 : 1;
 }
 
 /**
  * Parse the token limit (and, when reported, the rejected request's token
  * count) from provider context-length error responses. Matches:
  * - vLLM/LiteLLM: "You passed 8193 input tokens ... maximum input length of 8192 tokens"
+ * - vLLM: "maximum context length is 131072 tokens. However, you requested
+ *   32768 output tokens and your prompt contains at least 98305 input tokens"
  * - OpenRouter-style gateways: "maximum context length is 262144 tokens.
  *   However, you requested about 285869 tokens"
  * - Anthropic family: "prompt is too long: 1000034 tokens > 1000000 maximum"
@@ -69,7 +90,13 @@ export function parseContextLengthError(
     body = error instanceof Error ? error.message : undefined;
   }
   if (!body) return null;
+  return parseContextLengthErrorText(body);
+}
 
+/** `parseContextLengthError` for an error already reduced to its text. */
+export function parseContextLengthErrorText(
+  body: string,
+): ContextLengthError | null {
   const vllmMatch = body.match(/maximum input length of (\d+)/);
   if (vllmMatch) {
     const requested = body.match(/[Yy]ou passed (\d+) input tokens/);
@@ -78,6 +105,22 @@ export function parseContextLengthError(
       requestedTokens: requested
         ? Number.parseInt(requested[1], 10)
         : undefined,
+    };
+  }
+
+  // The window is shared with the output reservation, so the input has to fit
+  // into what the reservation leaves. vLLM stops tokenizing at that limit: the
+  // prompt count is a floor ("at least"), not the request's real size.
+  const vllmWindowMatch = body.match(
+    /maximum context length is (\d+) tokens\. However, you requested (\d+) output tokens and your prompt contains (at least )?(\d+) input tokens/,
+  );
+  if (vllmWindowMatch) {
+    const contextLimit = Number.parseInt(vllmWindowMatch[1], 10);
+    const reservedOutputTokens = Number.parseInt(vllmWindowMatch[2], 10);
+    return {
+      maxInputTokens: Math.max(contextLimit - reservedOutputTokens, 1),
+      requestedTokens: Number.parseInt(vllmWindowMatch[4], 10),
+      ...(vllmWindowMatch[3] ? { requestedTokensIsLowerBound: true } : {}),
     };
   }
 
@@ -141,6 +184,14 @@ export function trimMessagesToTokenLimit(params: {
   systemPrompt?: string;
   /** Provider-reported token count of the rejected request (see ContextLengthError). */
   requestedTokens?: number;
+  /** `requestedTokens` is only a floor for the request's size (see ContextLengthError). */
+  requestedTokensIsLowerBound?: boolean;
+  /**
+   * The payload's measured chars-per-token ratio, for a caller that knows it
+   * (the step guard measures it from the provider's reported usage). Ignored
+   * when `requestedTokens` is given.
+   */
+  charsPerToken?: number;
 }): ModelMessage[] {
   const { messages, maxTokens, systemPrompt, requestedTokens } = params;
   const systemPromptChars = systemPrompt?.length ?? 0;
@@ -156,8 +207,10 @@ export function trimMessagesToTokenLimit(params: {
   const charsPerToken =
     requestedTokens && requestedTokens > 0
       ? ((total + systemPromptChars) / requestedTokens) *
-        CONTEXT_TRIM_HEADROOM_RATIO
-      : CHARS_PER_TOKEN;
+        (params.requestedTokensIsLowerBound
+          ? CONTEXT_TRIM_LOWER_BOUND_HEADROOM_RATIO
+          : CONTEXT_TRIM_HEADROOM_RATIO)
+      : (params.charsPerToken ?? CHARS_PER_TOKEN);
   const charBudget = Math.max(maxTokens * charsPerToken - systemPromptChars, 0);
   if (total <= charBudget || messages.length === 0) return messages;
   const trimBudget = charBudget - TRIM_NOTICE.length;
@@ -346,10 +399,18 @@ function shrinkToolResults(
   tail: ModelMessage[],
   maxChars: number,
 ): ModelMessage[] {
-  return capToolResultOutputs(
-    tail,
-    Math.max(perResultAllowance(tail, maxChars), 0),
-  );
+  let allowance = Math.max(perResultAllowance(tail, maxChars), 0);
+  let shrunk = capToolResultOutputs(tail, allowance);
+  // The cap counts a result's own text, while the budget counts it serialized.
+  // Text that needs escaping (JSON inside a string) therefore comes out larger
+  // than its allowance: tighten the allowance until the round fits.
+  for (let pass = 0; pass < MAX_SHRINK_PASSES && allowance > 0; pass++) {
+    const size = shrunk.reduce((s, m) => s + estimateModelMessageChars(m), 0);
+    if (size <= maxChars) break;
+    allowance = Math.floor(allowance * (Math.max(maxChars, 0) / size));
+    shrunk = capToolResultOutputs(tail, allowance);
+  }
+  return shrunk;
 }
 
 /** Characters each of the round's tool results may keep within `maxChars`. */
@@ -435,5 +496,6 @@ const TRIM_NOTICE =
 
 // What a tool-result part adds around its output text when serialized.
 const TOOL_RESULT_ENVELOPE_CHARS = 200;
+const MAX_SHRINK_PASSES = 3;
 /** Below this, a shrunk result says too little to be worth its request. */
 const MIN_SHRUNK_TOOL_RESULT_CHARS = 500;

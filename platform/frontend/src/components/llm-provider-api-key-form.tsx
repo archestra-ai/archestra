@@ -1235,7 +1235,7 @@ export function LlmProviderApiKeyForm({
             <div
               className={
                 mode === "full" && showProviderField
-                  ? "grid grid-cols-2 gap-4"
+                  ? "grid gap-4 sm:grid-cols-2"
                   : ""
               }
             >

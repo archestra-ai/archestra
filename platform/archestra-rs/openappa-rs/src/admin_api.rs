@@ -164,6 +164,7 @@ pub async fn initialize_openappa(
     database_url: String,
     postgres_max_connections: u32,
     reporting: Option<ReportingOptions>,
+    cache_max_bytes: Option<u32>,
 ) -> napi::Result<()> {
     let max_connections = usize::try_from(postgres_max_connections)
         .ok()
@@ -184,10 +185,13 @@ pub async fn initialize_openappa(
         let mut config = policy::compile(INITIAL_POLICY, |_| None)?;
         config.reporting.agent_yell = reporting.is_some();
         let store = Arc::new(
-            LogStore::open(Backend::Postgres {
-                url: database_url,
-                max_connections,
-            })
+            LogStore::open_with_cache_budget(
+                Backend::Postgres {
+                    url: database_url,
+                    max_connections,
+                },
+                cache_max_bytes.unwrap_or(256 * 1024 * 1024) as usize,
+            )
             .map_err(storage)?,
         );
         let runtime = policy::open(config, store.clone())?;

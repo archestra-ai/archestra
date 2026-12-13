@@ -19,7 +19,9 @@ import TeamModel from "@/models/team";
 /** @public — consumed via dynamic import in src/auth/better-auth.ts */
 export const ssoConfig = {
   organizationProvisioning: {
-    disabled: false,
+    get disabled() {
+      return !enterpriseTier.isCoreActive();
+    },
     defaultRole: MEMBER_ROLE_NAME as "member",
     // IMPORTANT: This callback is ONLY invoked when creating NEW organization memberships
     // (i.e., first-time SSO logins for a user). For existing users who already have memberships,
@@ -53,7 +55,9 @@ export const ssoConfig = {
     },
   },
   defaultOverrideUserInfo: true,
-  disableImplicitSignUp: false,
+  get disableImplicitSignUp() {
+    return !enterpriseTier.isCoreActive();
+  },
   providersLimit: 10,
   trustEmailVerified: true, // Trust email verification from SSO providers
   // Enable configured-domain trust for implicit OIDC and SAML account linking.

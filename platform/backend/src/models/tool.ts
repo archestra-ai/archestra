@@ -1963,64 +1963,6 @@ class ToolModel {
   }
 
   /**
-   * Resolve assigned tool names to their row ids using the SAME filter and
-   * ordering as {@link getMcpToolsAssignedToAgent} (the execution resolver), so
-   * callers act on the exact row that will run.
-   * First-wins per name mirrors execution's `mcpTools[0]`. Keep the WHERE/ORDER
-   * in sync with getMcpToolsAssignedToAgent.
-   */
-  static async getAssignedToolIdsByName(
-    toolNames: string[],
-    agentId: string,
-  ): Promise<Map<string, string>> {
-    if (toolNames.length === 0) {
-      return new Map();
-    }
-
-    const agentEnvironmentId = await AgentModel.findEnvironmentId(agentId);
-
-    const rows = await db
-      .select({
-        id: schema.toolsTable.id,
-        name: schema.toolsTable.name,
-      })
-      .from(schema.toolsTable)
-      .innerJoin(
-        schema.agentToolsTable,
-        eq(schema.agentToolsTable.toolId, schema.toolsTable.id),
-      )
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agentId),
-          inArray(schema.toolsTable.name, toolNames),
-          isNotNull(schema.toolsTable.catalogId),
-          toolInEnvironmentPredicate(agentEnvironmentId),
-          notDisabledAppLaunchTool(),
-          // Keep in sync with getMcpToolsAssignedToAgent: a soft-deleted
-          // catalog's tools resolve to no row, matching execution which also
-          // skips it.
-          notDeleted(schema.toolsTable),
-        ),
-      )
-      .orderBy(
-        desc(
-          ToolModel.hasHealthyMcpServerInstall(
-            schema.agentToolsTable.mcpServerId,
-          ),
-        ),
-        asc(schema.toolsTable.id),
-      );
-
-    const idsByName = new Map<string, string>();
-    for (const row of rows) {
-      if (!idsByName.has(row.name)) {
-        idsByName.set(row.name, row.id);
-      }
-    }
-    return idsByName;
-  }
-
-  /**
    * Find an agent-assigned MCP tool by its unprefixed name suffix.
    * Mirrors {@link getMcpToolsAssignedToAgent} but matches via RIGHT() suffix
    * instead of exact name, for when MCP App iframes call oncalltool with the
@@ -2924,25 +2866,6 @@ class ToolModel {
       (tool): tool is { name: string; catalogId: string } =>
         tool.catalogId !== null,
     );
-  }
-
-  /**
-   * Get tool IDs for multiple catalogs in a single query.
-   * Used for batch loading tool IDs across multiple catalogs.
-   */
-  static async getToolIdsByCatalogIds(catalogIds: string[]): Promise<string[]> {
-    if (catalogIds.length === 0) {
-      return [];
-    }
-
-    const tools = await db
-      .select({
-        id: schema.toolsTable.id,
-      })
-      .from(schema.toolsTable)
-      .where(inArray(schema.toolsTable.catalogId, catalogIds));
-
-    return tools.map((t) => t.id);
   }
 
   /**

@@ -3,6 +3,7 @@ import client from "prom-client";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   initializeOpenappaMetrics,
+  observeOpenappaAnnotatorOutcome,
   observeOpenappaDispatch,
   observeOpenappaYell,
 } from "./openappa";
@@ -108,4 +109,30 @@ test("yells count once each, and only once the metric is registered", async () =
     .getSingleMetric("openappa_yells_total")
     ?.get();
   expect(count?.values).toEqual([{ value: 2, labels: {} }]);
+});
+
+test("annotator outcomes count with bounded kind and outcome labels", async () => {
+  observeOpenappaAnnotatorOutcome({ kind: "annotation", outcome: "answered" });
+  initializeOpenappaMetrics();
+  observeOpenappaAnnotatorOutcome({
+    kind: "annotation",
+    outcome: "content_filtered",
+  });
+  observeOpenappaAnnotatorOutcome({
+    kind: "unknown-kind",
+    outcome: "unknown-outcome",
+  });
+  const count = await client.register
+    .getSingleMetric("openappa_annotator_outcomes_total")
+    ?.get();
+  expect(count?.values).toEqual([
+    {
+      value: 1,
+      labels: { kind: "annotation", outcome: "content_filtered" },
+    },
+    {
+      value: 1,
+      labels: { kind: "other", outcome: "other" },
+    },
+  ]);
 });

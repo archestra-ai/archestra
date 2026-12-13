@@ -22,7 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
-import { CreatedByCell } from "@/components/created-by-cell";
+import { CreatedByHeader } from "@/components/credential-billing/created-by-header";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import { ExternalDocsLink } from "@/components/external-docs-link";
@@ -439,6 +439,15 @@ export default function ApiKeysPage() {
   const isEditValid =
     editingApiKey?.isSystem === true ||
     isEditApiKeyFormValid(editFormValues, editingApiKey ?? undefined);
+
+  const editAccessSection = editingApiKey && (
+    <ResourceAccessSection
+      resource="llmProviderApiKey"
+      id={editingApiKey.id}
+      registerSave={registerPermissionsSave}
+      onDirtyChange={setPermissionsDirty}
+    />
+  );
 
   const addApiKeyButton = (
     <div className="flex items-center gap-2">
@@ -1068,6 +1077,14 @@ export default function ApiKeysPage() {
               : "Update the name, the API key value, or who can reach it"
           }
           onSubmit={handleEdit}
+          headerExtra={
+            editingApiKey?.createdBy ? (
+              <CreatedByHeader
+                createdBy={editingApiKey.createdBy}
+                createdAt={editingApiKey.createdAt}
+              />
+            ) : undefined
+          }
           footer={
             <>
               <DialogCancelButton>Cancel</DialogCancelButton>
@@ -1091,28 +1108,22 @@ export default function ApiKeysPage() {
         >
           {editingApiKey && !editingApiKey.isGithubAppKey && (
             <div className="space-y-4">
-              {editingApiKey.createdBy && (
-                <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="shrink-0">Created by</span>
-                  <CreatedByCell
-                    createdBy={editingApiKey.createdBy}
-                    className="max-w-48"
-                  />
-                </span>
-              )}
               {editingApiKey.isSystem ? (
-                <InlineNotice variant="neutral">
-                  <Info />
-                  <InlineNoticeBody>
-                    <span className="font-medium">
-                      Configured through environment variables
-                    </span>
-                    <InlineNoticeText>
-                      Change this key's credentials in the deployment's
-                      environment. Here you choose who can reach it.
-                    </InlineNoticeText>
-                  </InlineNoticeBody>
-                </InlineNotice>
+                <>
+                  <InlineNotice variant="neutral">
+                    <Info />
+                    <InlineNoticeBody>
+                      <span className="font-medium">
+                        Configured through environment variables
+                      </span>
+                      <InlineNoticeText>
+                        Change this key's credentials in the deployment's
+                        environment. Here you choose who can reach it.
+                      </InlineNoticeText>
+                    </InlineNoticeBody>
+                  </InlineNotice>
+                  {editAccessSection}
+                </>
               ) : (
                 <LlmProviderApiKeyForm
                   mode="full"
@@ -1123,17 +1134,13 @@ export default function ApiKeysPage() {
                   isPending={updateMutation.isPending}
                   progressive
                   hidePermissions
+                  // Above Advanced, so the disclosure closes the dialog's content.
+                  beforeAdvanced={editAccessSection}
                   labels={editLabels}
                   onLabelsChange={setEditLabels}
                   labelsRef={editLabelsRef}
                 />
               )}
-              <ResourceAccessSection
-                resource="llmProviderApiKey"
-                id={editingApiKey.id}
-                registerSave={registerPermissionsSave}
-                onDirtyChange={setPermissionsDirty}
-              />
             </div>
           )}
         </StandardFormDialog>

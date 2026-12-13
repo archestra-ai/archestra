@@ -71,7 +71,9 @@ describe("explicit Bedrock caller caching", () => {
   test.each([
     { content: "" },
     { content: [{ type: "text", text: "" }] },
-  ])("unmarked empty assistant content $content produces only toolUse", ({
+    { content: " \n" },
+    { content: [{ type: "text", text: "\n" }] },
+  ])("omits blank assistant content $content and keeps tool calls and results", ({
     content,
   }) => {
     const body = translate([
@@ -88,6 +90,8 @@ describe("explicit Bedrock caller caching", () => {
         ],
       },
       { role: "tool", tool_call_id: "call_1", content: "result" },
+      { role: "assistant", content },
+      { role: "user", content: "Continue" },
     ]);
     expect(body.messages).toEqual([
       { role: "user", content: [{ text: "question" }] },
@@ -101,12 +105,236 @@ describe("explicit Bedrock caller caching", () => {
         role: "user",
         content: [
           {
-            toolResult: { toolUseId: "call_1", content: [{ text: "result" }] },
+            toolResult: {
+              toolUseId: "call_1",
+              content: [{ text: "result" }],
+            },
           },
         ],
       },
+      { role: "assistant", content: [{ text: "Acknowledged." }] },
+      { role: "user", content: [{ text: "Continue" }] },
     ]);
     expect(JSON.stringify(body)).not.toContain("cachePoint");
+  });
+
+  test("joins ordinary user content around an omitted turn and preserves its cache boundary", () => {
+    expect(
+      translate([
+        { role: "user", content: " First ", cache_control: marker },
+        { role: "assistant", content: "\n" },
+        { role: "user", content: "Continue" },
+        { role: "assistant", content: " " },
+      ]).messages,
+    ).toEqual([
+      {
+        role: "user",
+        content: [{ text: " First " }, checkpoint, { text: "Continue" }],
+      },
+    ]);
+  });
+
+  test.each([
+    "assistant",
+    "user",
+    "system",
+  ])("omits blank %s turns with part or message checkpoints", (role) => {
+    const body = translate([
+      { role, content: " ", cache_control: marker },
+      {
+        role,
+        content: [{ type: "text", text: "\n", cache_control: marker }],
+      },
+      { role: "user", content: "Question" },
+      { role: "assistant", content: "Answer" },
+    ]);
+    expect(body.system).toBeUndefined();
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ text: "Question" }] },
+      { role: "assistant", content: [{ text: "Answer" }] },
+    ]);
+  });
+
+  test.each([
+    "system",
+    "user",
+    "assistant",
+  ])("keeps checkpoints on a blank %s continuation at the original prefix", (role) => {
+    const body = translate([
+      { role, content: "First" },
+      { role, content: " ", cache_control: marker },
+      {
+        role,
+        content: [
+          { type: "text", text: "Next" },
+          { type: "text", text: " ", cache_control: marker },
+        ],
+      },
+    ]);
+    expect(
+      role === "system" ? body.system : body.messages?.[0].content,
+    ).toEqual([{ text: "First" }, checkpoint, { text: "Next" }, checkpoint]);
+  });
+
+  test("preserves the cacheable prefix when skipping a blank user turn between assistant messages", () => {
+    const body = translate([
+      { role: "user", content: "Question" },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: " First " },
+          { type: "text", text: " ", cache_control: marker },
+        ],
+      },
+      { role: "user", content: " ", cache_control: marker },
+      { role: "assistant", content: "Second" },
+    ]);
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ text: "Question" }] },
+      {
+        role: "assistant",
+        content: [{ text: " First " }, checkpoint, { text: "Second" }],
+      },
+    ]);
+  });
+
+  test("keeps a checkpoint before a tool-result follow-up on the tool result", () => {
+    const body = translate([
+      { role: "user", content: "Question" },
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            type: "function",
+            id: "c",
+            function: { name: "read", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", content: "Result", tool_call_id: "c" },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: " ", cache_control: marker },
+          { type: "text", text: "Continue" },
+        ],
+      },
+    ]);
+    expect(body.messages?.slice(2)).toEqual([
+      {
+        role: "user",
+        content: [
+          { toolResult: { toolUseId: "c", content: [{ text: "Result" }] } },
+          checkpoint,
+        ],
+      },
+      { role: "assistant", content: [{ text: "Acknowledged." }] },
+      { role: "user", content: [{ text: "Continue" }] },
+    ]);
+  });
+
+  test("keeps an opening user turn before a real tool call and its result", () => {
+    const body = translate([
+      { role: "user", content: "\n" },
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            type: "function",
+            id: "c",
+            function: { name: "read", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "c", content: "Result" },
+    ]);
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ text: "[Empty user message]" }] },
+      {
+        role: "assistant",
+        content: [{ toolUse: { toolUseId: "c", name: "read", input: {} } }],
+      },
+      {
+        role: "user",
+        content: [
+          { toolResult: { toolUseId: "c", content: [{ text: "Result" }] } },
+        ],
+      },
+    ]);
+  });
+
+  test("rejects an orphaned tool result instead of merging it with an ordinary user message", () => {
+    expect(() =>
+      translate([
+        { role: "user", content: "Question" },
+        { role: "assistant", content: " " },
+        { role: "tool", tool_call_id: "missing", content: "Result" },
+      ]),
+    ).toThrow(/tool result must follow/);
+  });
+
+  test.each([
+    { gap: [] },
+    { gap: [{ role: "user", content: " " }] },
+  ])("rejects an assistant continuation while a tool call is unanswered (%j)", ({
+    gap,
+  }) => {
+    expect(() =>
+      translate([
+        { role: "user", content: "Question" },
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              type: "function",
+              id: "c",
+              function: { name: "read", arguments: "{}" },
+            },
+          ],
+        },
+        ...gap,
+        { role: "assistant", content: "Next" },
+      ]),
+    ).toThrow(/tool call must be followed/);
+  });
+
+  test("replays parallel Responses function calls and their matching results in order", () => {
+    const calls = ["a", "b"];
+    const { chatBody } = responsesToOpenaiChat(
+      {
+        model,
+        input: [
+          { role: "user", content: "Question" },
+          ...calls.map((call_id) => ({
+            type: "function_call",
+            name: "read",
+            arguments: "{}",
+            call_id,
+          })),
+          ...calls.map((call_id) => ({
+            type: "function_call_output",
+            call_id,
+            output: call_id,
+          })),
+        ],
+      } as OpenAi.Types.ResponsesRequest,
+      { preserveContentParts: true },
+    );
+    expect(openaiToConverse(chatBody).converseBody.messages).toEqual([
+      { role: "user", content: [{ text: "Question" }] },
+      {
+        role: "assistant",
+        content: calls.map((toolUseId) => ({
+          toolUse: { toolUseId, name: "read", input: {} },
+        })),
+      },
+      {
+        role: "user",
+        content: calls.map((toolUseId) => ({
+          toolResult: { toolUseId, content: [{ text: toolUseId }] },
+        })),
+      },
+    ]);
   });
 
   test("canonical base64 file bytes use the supported filename extension", () => {

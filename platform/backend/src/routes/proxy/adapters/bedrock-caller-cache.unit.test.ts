@@ -233,6 +233,66 @@ describe("explicit Bedrock caller caching", () => {
     ]);
   });
 
+  test("keeps an opening user turn before a real tool call and its result", () => {
+    const body = translate([
+      { role: "user", content: "\n" },
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            type: "function",
+            id: "c",
+            function: { name: "read", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "c", content: "Result" },
+    ]);
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ text: "[Empty user message]" }] },
+      {
+        role: "assistant",
+        content: [{ toolUse: { toolUseId: "c", name: "read", input: {} } }],
+      },
+      {
+        role: "user",
+        content: [
+          { toolResult: { toolUseId: "c", content: [{ text: "Result" }] } },
+        ],
+      },
+    ]);
+  });
+
+  test("rejects an orphaned tool result instead of merging it with an ordinary user message", () => {
+    expect(() =>
+      translate([
+        { role: "user", content: "Question" },
+        { role: "assistant", content: " " },
+        { role: "tool", tool_call_id: "missing", content: "Result" },
+      ]),
+    ).toThrow(/tool result must follow/);
+  });
+
+  test("rejects an assistant continuation while a tool call is unanswered", () => {
+    expect(() =>
+      translate([
+        { role: "user", content: "Question" },
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              type: "function",
+              id: "c",
+              function: { name: "read", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "user", content: " " },
+        { role: "assistant", content: "Next" },
+      ]),
+    ).toThrow(/tool call must be followed/);
+  });
+
   test("canonical base64 file bytes use the supported filename extension", () => {
     expect(
       translate([

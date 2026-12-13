@@ -44,6 +44,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
   const loose = req as Loose;
   const system: NonNullable<BedrockRequest["system"]> = [];
   const messages: BedrockMessage[] = [];
+  let omittedOpeningUser = false;
 
   for (const m of req.messages ?? []) {
     const role = (m as Loose).role as string;
@@ -82,6 +83,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       if (turn.length) messages.push({ role: "user", content: turn });
+      else if (!previous) omittedOpeningUser = true;
       continue;
     }
 
@@ -101,10 +103,27 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(content, (m as Loose).cache_control);
       const previous = messages.at(-1);
       if (previous?.role === "assistant") {
+        if (
+          previous.content.some((block) => "toolUse" in block) &&
+          content.some((block) => !("cachePoint" in block))
+        ) {
+          throw new ApiError(
+            400,
+            "A Bedrock assistant tool call must be followed by its tool result",
+          );
+        }
         previous.content.push(...content);
       } else {
         const turn = fromFirstContentBlock(content);
-        if (turn.length) messages.push({ role: "assistant", content: turn });
+        if (!turn.length) continue;
+        if (!previous && omittedOpeningUser) {
+          // Converse requires a user turn before the first assistant message.
+          messages.push({
+            role: "user",
+            content: [{ text: "[Empty user message]" }],
+          });
+        }
+        messages.push({ role: "assistant", content: turn });
       }
       continue;
     }
@@ -125,6 +144,12 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(blocks, (m as Loose).cache_control);
       const prev = messages[messages.length - 1];
       if (prev && prev.role === "user") {
+        if (!prev.content.some((part) => "toolResult" in part)) {
+          throw new ApiError(
+            400,
+            "A Bedrock tool result must follow an assistant tool call",
+          );
+        }
         prev.content.push(...blocks);
       } else {
         messages.push({

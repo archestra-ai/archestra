@@ -16,7 +16,7 @@ import {
   subscriptionKindForProvider,
 } from "@archestra/shared";
 import { CheckCircle2, Trash2 } from "lucide-react";
-import { type Ref, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useMemo, useRef } from "react";
 import { type UseFormReturn, useFieldArray } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
 import {
@@ -489,6 +489,8 @@ interface LlmProviderApiKeyFormProps {
   credentialMode?: "api-key" | "subscription";
   /** Hide optional API-key fields behind an Advanced disclosure. */
   progressive?: boolean;
+  /** Host content placed after the primary fields, above Advanced. */
+  beforeAdvanced?: ReactNode;
   /** Called when a subscription sign-in returns a credential. */
   onSubscriptionCredential?: (credential: string) => void | Promise<void>;
   labels?: ProfileLabel[];
@@ -514,6 +516,7 @@ export function LlmProviderApiKeyForm({
   allowPersonalSubscriptions = true,
   credentialMode,
   progressive = false,
+  beforeAdvanced,
   onSubscriptionCredential,
   labels,
   onLabelsChange,
@@ -1707,6 +1710,7 @@ export function LlmProviderApiKeyForm({
 
           {!isSubscriptionFlow && showBaseUrlUpFront && baseUrlField}
         </div>
+        {beforeAdvanced}
         {progressive
           ? (hasAdvancedSettings || (existingKey && hasLabelsEditor)) && (
               <AdvancedSection>{advancedFields}</AdvancedSection>

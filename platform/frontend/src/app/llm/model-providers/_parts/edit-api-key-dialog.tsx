@@ -177,6 +177,15 @@ export function EditApiKeyDialog({
     apiKey?.isSystem === true ||
     isEditApiKeyFormValid(editFormValues, apiKey ?? undefined);
 
+  const accessSection = apiKey && (
+    <ResourceAccessSection
+      resource="llmProviderApiKey"
+      id={apiKey.id}
+      registerSave={registerPermissionsSave}
+      onDirtyChange={setPermissionsDirty}
+    />
+  );
+
   return (
     <StandardFormDialog
       open={!!apiKey && !apiKey.isGithubAppKey}
@@ -225,18 +234,21 @@ export function EditApiKeyDialog({
       {apiKey && !apiKey.isGithubAppKey && (
         <div className="space-y-4">
           {apiKey.isSystem ? (
-            <InlineNotice variant="neutral">
-              <Info />
-              <InlineNoticeBody>
-                <span className="font-medium">
-                  Configured through environment variables
-                </span>
-                <InlineNoticeText>
-                  Change this key's credentials in the deployment's environment.
-                  Here you choose who can reach it.
-                </InlineNoticeText>
-              </InlineNoticeBody>
-            </InlineNotice>
+            <>
+              <InlineNotice variant="neutral">
+                <Info />
+                <InlineNoticeBody>
+                  <span className="font-medium">
+                    Configured through environment variables
+                  </span>
+                  <InlineNoticeText>
+                    Change this key's credentials in the deployment's
+                    environment. Here you choose who can reach it.
+                  </InlineNoticeText>
+                </InlineNoticeBody>
+              </InlineNotice>
+              {accessSection}
+            </>
           ) : (
             <LlmProviderApiKeyForm
               mode="full"
@@ -247,6 +259,8 @@ export function EditApiKeyDialog({
               isPending={updateMutation.isPending}
               progressive
               hidePermissions
+              // Above Advanced, so the disclosure closes the dialog's content.
+              beforeAdvanced={accessSection}
               labels={editLabels}
               onLabelsChange={setEditLabels}
               labelsRef={editLabelsRef}
@@ -259,12 +273,6 @@ export function EditApiKeyDialog({
                 : {})}
             />
           )}
-          <ResourceAccessSection
-            resource="llmProviderApiKey"
-            id={apiKey.id}
-            registerSave={registerPermissionsSave}
-            onDirtyChange={setPermissionsDirty}
-          />
         </div>
       )}
     </StandardFormDialog>

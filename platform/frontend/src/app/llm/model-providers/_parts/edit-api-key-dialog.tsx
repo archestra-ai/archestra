@@ -7,11 +7,13 @@ import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreatedByCell } from "@/components/created-by-cell";
 import {
+  deserializeAzureIdentity,
   deserializeExtraHeaders,
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
+  serializeAzureIdentity,
   serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
 import { ResourceAccessSection } from "@/components/resource-access-section";
@@ -89,6 +91,7 @@ export function EditApiKeyDialog({
         baseUrl: apiKey.baseUrl ?? null,
         inferenceBaseUrl: apiKey.inferenceBaseUrl ?? null,
         extraHeaders: deserializeExtraHeaders(apiKey.extraHeaders),
+        azureIdentity: deserializeAzureIdentity(apiKey.azureIdentity),
         shared: apiKey.userId === null,
 
         isPrimary: apiKey.isPrimary ?? false,
@@ -148,6 +151,14 @@ export function EditApiKeyDialog({
           baseUrl: values.baseUrl || null,
           inferenceBaseUrl: values.inferenceBaseUrl || null,
           extraHeaders: serializeExtraHeaders(values.extraHeaders),
+          // Sent for Azure only, so other providers' updates stay unchanged.
+          azureIdentity:
+            values.provider === "azure"
+              ? serializeAzureIdentity({
+                  ...values,
+                  apiKey: apiKey.secretId || apiKeyChanged ? "set" : null,
+                })
+              : undefined,
           // The update route no longer accepts the retired `scope`/`teamId`
           // fields; sharing is edited in the key's permissions section.
           isPrimary: values.isPrimary,

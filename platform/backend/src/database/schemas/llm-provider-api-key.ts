@@ -11,6 +11,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  AzureIdentity,
   LlmProviderCredentialKind,
   ResourceVisibilityScope,
 } from "@/types";
@@ -65,6 +66,8 @@ const llmProviderApiKeysTable = pgTable(
     inferenceBaseUrl: text("inference_base_url"),
     /** Optional custom HTTP headers sent on every request to the provider (e.g. RBAC headers required by gateways like Kubeflow). */
     extraHeaders: jsonb("extra_headers").$type<Record<string, string>>(),
+    /** Azure AI Foundry only: the Entra identity a keyless connection signs in as, when not the pod's default. */
+    azureIdentity: jsonb("azure_identity").$type<AzureIdentity>(),
     /** System keys are auto-managed for keyless LLM providers (Vertex AI, vLLM, etc.) */
     isSystem: boolean("is_system").notNull().default(false),
     /**

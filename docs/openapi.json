@@ -174652,6 +174652,28 @@
                               "type": "string"
                             }
                           },
+                          "azureIdentity": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "tenantId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "clientId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "subscriptionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -174801,6 +174823,7 @@
                           "baseUrl",
                           "inferenceBaseUrl",
                           "extraHeaders",
+                          "azureIdentity",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -174895,6 +174918,28 @@
                               "type": "string"
                             }
                           },
+                          "azureIdentity": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "tenantId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "clientId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "subscriptionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -175044,6 +175089,7 @@
                           "baseUrl",
                           "inferenceBaseUrl",
                           "extraHeaders",
+                          "azureIdentity",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -178136,6 +178182,28 @@
                                   "type": "string"
                                 }
                               },
+                              "azureIdentity": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "tenantId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "clientId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "subscriptionId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -178285,6 +178353,7 @@
                               "baseUrl",
                               "inferenceBaseUrl",
                               "extraHeaders",
+                              "azureIdentity",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -178379,6 +178448,28 @@
                                   "type": "string"
                                 }
                               },
+                              "azureIdentity": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "tenantId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "clientId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "subscriptionId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -178528,6 +178619,7 @@
                               "baseUrl",
                               "inferenceBaseUrl",
                               "extraHeaders",
+                              "azureIdentity",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -435095,6 +435187,28 @@
                           "type": "string"
                         }
                       },
+                      "azureIdentity": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "tenantId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "subscriptionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -435244,6 +435358,7 @@
                       "baseUrl",
                       "inferenceBaseUrl",
                       "extraHeaders",
+                      "azureIdentity",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -435564,6 +435679,28 @@
                       "type": "string"
                     }
                   },
+                  "azureIdentity": {
+                    "description": "Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "tenantId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "subscriptionId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      }
+                    }
+                  },
                   "shared": {
                     "default": false,
                     "description": "Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.",
@@ -435869,6 +436006,28 @@
                         "type": "string"
                       }
                     },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -436018,6 +436177,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -436412,6 +436572,28 @@
                           "type": "string"
                         }
                       },
+                      "azureIdentity": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "tenantId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "subscriptionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -436561,6 +436743,7 @@
                       "baseUrl",
                       "inferenceBaseUrl",
                       "extraHeaders",
+                      "azureIdentity",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -436920,6 +437103,28 @@
                         "type": "string"
                       }
                     },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -437069,6 +437274,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -437358,6 +437564,28 @@
                       "type": "string"
                     }
                   },
+                  "azureIdentity": {
+                    "description": "Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "tenantId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "subscriptionId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      }
+                    }
+                  },
                   "isPrimary": {
                     "type": "boolean"
                   },
@@ -437506,6 +437734,28 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "isSystem": {
                       "type": "boolean"
@@ -437656,6 +437906,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -438309,6 +438560,28 @@
                         "type": "string"
                       }
                     },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -438458,6 +438731,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",

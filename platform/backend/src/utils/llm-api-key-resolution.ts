@@ -17,7 +17,7 @@ import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import ModelModel from "@/models/model";
 import TeamModel from "@/models/team";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
-import type { LlmProviderApiKey } from "@/types";
+import type { AzureIdentity, LlmProviderApiKey } from "@/types";
 import { ApiError } from "@/types/api";
 import {
   type ProviderKeySelection,
@@ -29,6 +29,8 @@ interface ResolvedProviderApiKey {
   source: string;
   chatApiKeyId: string | undefined;
   baseUrl: string | null;
+  /** Azure AI Foundry only: the identity the resolved connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
   /**
    * Set when apiKey is undefined BECAUSE the acting user must connect their
    * own per-user credential: resolution landed on a subscription key they don't
@@ -84,6 +86,7 @@ export async function resolveProviderApiKey(params: {
     userId: string | null;
     baseUrl: string | null;
     inferenceBaseUrl: string | null;
+    azureIdentity: AzureIdentity | null;
   } | null = null;
   let userTeamIds: string[] = [];
 
@@ -213,6 +216,7 @@ export async function resolveProviderApiKey(params: {
           source: resolvedApiKey.scope,
           chatApiKeyId: resolvedApiKey.id,
           baseUrl: resolvedApiKey.inferenceBaseUrl ?? resolvedApiKey.baseUrl,
+          azureIdentity: resolvedApiKey.azureIdentity,
         };
       }
     }
@@ -231,6 +235,7 @@ export async function resolveProviderApiKey(params: {
         source: resolvedApiKey.scope,
         chatApiKeyId: resolvedApiKey.id,
         baseUrl: resolvedApiKey.inferenceBaseUrl ?? resolvedApiKey.baseUrl,
+        azureIdentity: resolvedApiKey.azureIdentity,
       };
     }
   }

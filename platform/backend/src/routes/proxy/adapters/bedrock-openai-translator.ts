@@ -60,6 +60,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         userContentToBedrock((m as Loose).content),
       );
       appendCacheMarker(content, (m as Loose).cache_control);
+      if (!content.length) continue;
       const previous = messages.at(-1);
       if (previous?.role === "user") {
         if (!previous.content.some((block) => "toolResult" in block)) {
@@ -91,7 +92,11 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       appendCacheMarker(content, (m as Loose).cache_control);
-      if (content.length > 0) {
+      if (!content.length) continue;
+      const previous = messages.at(-1);
+      if (previous?.role === "assistant") {
+        previous.content.push(...content);
+      } else {
         messages.push({ role: "assistant", content });
       }
       continue;
@@ -571,25 +576,27 @@ function textContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (typeof content === "string")
     return content.trim() ? [{ text: content }] : [];
   if (!Array.isArray(content)) return [];
-  return content.flatMap((part: Loose) => {
+  const blocks: BedrockContentBlock[] = [];
+  for (const part of content as Loose[]) {
     if (part?.type !== "text" && part?.type !== "refusal") {
       if (part?.cache_control !== undefined)
         throw new ApiError(
           400,
           "Unsupported Bedrock content part with cache_control",
         );
-      return [];
+      continue;
     }
     const text = String(part.text ?? part.refusal ?? "");
-    const blocks: BedrockContentBlock[] = text.trim() ? [{ text }] : [];
+    if (text.trim()) blocks.push({ text });
     appendCacheMarker(blocks, part?.cache_control);
-    return blocks;
-  });
+  }
+  return blocks;
 }
 
 function appendCacheMarker(blocks: BedrockContentBlock[], marker: Loose): void {
   const point = cachePoint(marker);
-  if (point) blocks.push(point);
+  // A checkpoint needs a preceding content block in the same turn.
+  if (point && blocks.length) blocks.push(point);
 }
 
 function cachePoint(
@@ -638,13 +645,14 @@ const BEDROCK_DOCUMENT_FORMATS: Record<string, string> = {
 
 function userContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (typeof content === "string") {
-    return [{ text: content }];
+    return content.trim() ? [{ text: content }] : [];
   }
   if (!Array.isArray(content)) return [];
   const out: BedrockContentBlock[] = [];
   for (const part of content as Loose[]) {
     if (part?.type === "text") {
-      out.push({ text: String(part.text ?? "") });
+      const text = String(part.text ?? "");
+      if (text.trim()) out.push({ text });
     } else if (part?.type === "image_url") {
       const url = String(part.image_url?.url ?? "");
       const block = imageUrlToBlock(url);

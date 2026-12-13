@@ -134,6 +134,48 @@ describe("explicit Bedrock caller caching", () => {
     ]);
   });
 
+  test.each(["assistant", "user", "system"])(
+    "omits blank %s turns with part or message checkpoints",
+    (role) => {
+      const body = translate([
+        { role: "user", content: "Question" },
+        { role, content: " ", cache_control: marker },
+        {
+          role,
+          content: [{ type: "text", text: "\n", cache_control: marker }],
+        },
+        { role: "assistant", content: "Answer" },
+      ]);
+      expect(body.system).toBeUndefined();
+      expect(body.messages).toEqual([
+        { role: "user", content: [{ text: "Question" }] },
+        { role: "assistant", content: [{ text: "Answer" }] },
+      ]);
+    },
+  );
+
+  test("preserves the cacheable prefix when skipping a blank user turn between assistant messages", () => {
+    const body = translate([
+      { role: "user", content: "Question" },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: " First " },
+          { type: "text", text: " ", cache_control: marker },
+        ],
+      },
+      { role: "user", content: " ", cache_control: marker },
+      { role: "assistant", content: "Second" },
+    ]);
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ text: "Question" }] },
+      {
+        role: "assistant",
+        content: [{ text: " First " }, checkpoint, { text: "Second" }],
+      },
+    ]);
+  });
+
   test("canonical base64 file bytes use the supported filename extension", () => {
     expect(
       translate([

@@ -1207,7 +1207,10 @@ export function ChatSidebarSection({
         onConfirm={() => {
           if (!stopRunId) return;
           cancelRunMutation.mutate(stopRunId, {
-            onSuccess: () => setStopRunId(null),
+            onSuccess: () =>
+              setStopRunId((current) =>
+                current === stopRunId ? null : current,
+              ),
           });
         }}
       />
@@ -1220,14 +1223,25 @@ export function ChatSidebarSection({
         pendingLabel="Deleting…"
         onConfirm={() => {
           if (!deleteRunId) return;
-          deleteRunMutation.mutate(deleteRunId, {
-            onSuccess: () => {
-              if (currentRunTaskId === deleteRunId) {
+          const taskId = deleteRunId;
+          const sessionId = runs.find(
+            (run) => run.taskId === taskId,
+          )?.sessionId;
+          void deleteRunMutation.mutateAsync(taskId).then(
+            () => {
+              const currentPath = window.location.pathname;
+              if (
+                currentPath === `/chat/runs/${taskId}` ||
+                (sessionId && currentPath === `/chat/runs/${sessionId}`)
+              ) {
                 router.push("/chat");
               }
-              setDeleteRunId(null);
+              setDeleteRunId((current) =>
+                current === taskId ? null : current,
+              );
             },
-          });
+            () => undefined,
+          );
         }}
       />
     </>

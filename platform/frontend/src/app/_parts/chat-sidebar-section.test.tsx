@@ -445,6 +445,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  window.history.replaceState(null, "", "/");
 });
 
 /**
@@ -886,10 +887,12 @@ describe("ChatSidebarSection", () => {
     async (action) => {
       vi.useRealTimers();
       useRealRunActions = true;
-      mockChatState.pathname = "/chat/runs/task-1";
+      mockChatState.pathname = "/chat/runs/session-1";
+      window.history.replaceState(null, "", mockChatState.pathname);
       mockRuns = [
         {
           taskId: "task-1",
+          sessionId: "session-1",
           title: "Synthetic run",
           pinnedAt: null,
           startedAt: new Date().toISOString(),
@@ -945,6 +948,69 @@ describe("ChatSidebarSection", () => {
         expect(mockRouterPush).toHaveBeenCalledWith("/chat");
       } else {
         expect(mockRouterPush).not.toHaveBeenCalled();
+      }
+      queryClient.clear();
+    },
+  );
+
+  it.each(["same run", "another run", "unmounted"] as const)(
+    "checks the live route after a delayed deletion (%s)",
+    async (destination) => {
+      vi.useRealTimers();
+      useRealRunActions = true;
+      mockChatState.pathname = "/chat/runs/session-1";
+      window.history.replaceState(null, "", mockChatState.pathname);
+      mockRuns = [
+        {
+          taskId: "task-1",
+          sessionId: "session-1",
+          title: "Synthetic delayed deletion",
+          pinnedAt: null,
+          startedAt: new Date().toISOString(),
+          endedAt: new Date().toISOString(),
+          state: "TASK_STATE_COMPLETED",
+          stateChangedAt: new Date().toISOString(),
+        },
+      ];
+      let finishDelete: (() => void) | undefined;
+      vi.mocked(archestraApiSdk.deleteAgentRun).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishDelete = () => resolve({ data: { deleted: true } } as never);
+          }),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          mutations: { retry: false },
+          queries: { retry: false },
+        },
+      });
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <ChatSidebarSection fadeIn={fadeIn} />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.submit(
+        within(dialog)
+          .getByRole("button", { name: "Delete run" })
+          .closest("form")!,
+      );
+      await waitFor(() => expect(finishDelete).toBeDefined());
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      if (destination === "another run") {
+        window.history.replaceState(null, "", "/chat/runs/other-run");
+      } else if (destination === "unmounted") {
+        view.unmount();
+      }
+      await act(async () => finishDelete?.());
+      if (destination === "another run") {
+        expect(mockRouterPush).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(mockRouterPush).toHaveBeenCalledWith("/chat"),
+        );
       }
       queryClient.clear();
     },

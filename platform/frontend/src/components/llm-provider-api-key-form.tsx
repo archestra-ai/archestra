@@ -164,7 +164,7 @@ function validateAzureId(value: string | undefined): true | string {
 
 /** Shown under the API key field where a connection may sign in without one. */
 const AZURE_KEYLESS_API_KEY_DESCRIPTION =
-  "Leave empty to sign in with Microsoft Entra ID. Advanced then lets you set the tenant and managed identity to sign in as.";
+  "Leave empty to sign in with Microsoft Entra ID. Under Advanced, set your Azure OpenAI or Foundry URL as the Base URL, and optionally the tenant and managed identity to sign in as.";
 
 const AZURE_IDENTITY_FIELDS = [
   {

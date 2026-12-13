@@ -5,7 +5,6 @@ import { Info, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
-import { CreatedByCell } from "@/components/created-by-cell";
 import {
   deserializeExtraHeaders,
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
@@ -216,15 +215,6 @@ export function EditApiKeyDialog({
     >
       {apiKey && !apiKey.isGithubAppKey && (
         <div className="space-y-4">
-          {apiKey.createdBy && (
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <span className="shrink-0">Created by</span>
-              <CreatedByCell
-                createdBy={apiKey.createdBy}
-                className="max-w-48"
-              />
-            </span>
-          )}
           {apiKey.isSystem ? (
             <InlineNotice variant="neutral">
               <Info />

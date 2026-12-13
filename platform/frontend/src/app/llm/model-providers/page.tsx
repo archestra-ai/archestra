@@ -35,12 +35,14 @@ import {
 import Image from "@/components/image";
 import { LabelTags } from "@/components/label-tags";
 import {
+  deserializeAzureIdentity,
   deserializeExtraHeaders,
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
   PROVIDER_CONFIG,
+  serializeAzureIdentity,
   serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
 import {
@@ -325,6 +327,7 @@ export default function ApiKeysPage() {
         baseUrl: editingApiKey.baseUrl ?? null,
         inferenceBaseUrl: editingApiKey.inferenceBaseUrl ?? null,
         extraHeaders: deserializeExtraHeaders(editingApiKey.extraHeaders),
+        azureIdentity: deserializeAzureIdentity(editingApiKey.azureIdentity),
         shared: editingApiKey.userId === null,
 
         isPrimary: editingApiKey.isPrimary ?? false,
@@ -384,6 +387,15 @@ export default function ApiKeysPage() {
           baseUrl: values.baseUrl || null,
           inferenceBaseUrl: values.inferenceBaseUrl || null,
           extraHeaders: serializeExtraHeaders(values.extraHeaders),
+          // Sent for Azure only, so other providers' updates stay unchanged.
+          azureIdentity:
+            values.provider === "azure"
+              ? serializeAzureIdentity({
+                  ...values,
+                  apiKey:
+                    editingApiKey.secretId || apiKeyChanged ? "set" : null,
+                })
+              : undefined,
           // The update route no longer accepts the retired `scope`/`teamId`
           // fields; sharing is edited in the key's permissions section.
           isPrimary: values.isPrimary,

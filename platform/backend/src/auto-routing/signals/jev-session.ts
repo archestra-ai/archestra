@@ -4,7 +4,7 @@ import { getAzureCognitiveServicesBearerTokenProvider } from "@/clients/azure-op
 import config from "@/config";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
-import { ApiError } from "@/types";
+import { ApiError, type AzureIdentity } from "@/types";
 import type { AutoRoutingScorerState } from "@/types/auto-routing-api";
 import { DecisionsResponseSchema } from "@/types/llm-providers/jev/api";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
@@ -201,7 +201,7 @@ export class JevSessionSource implements PreRunSignalSource<
       provider,
       agentLlmApiKeyId: ctx.apiKeyId,
     });
-    const { apiKey, baseUrl, chatApiKeyId, source } = resolved;
+    const { apiKey, baseUrl, chatApiKeyId, source, azureIdentity } = resolved;
     const entraId = asksWithoutKey(provider, resolved);
     if (!apiKey && !entraId) {
       throw new SignalSourceError(
@@ -276,7 +276,7 @@ export class JevSessionSource implements PreRunSignalSource<
         // A process's first token can take most of a read's time, so it gets
         // its own; the token is then cached until shortly before it expires.
         endpoint = endpointFor(
-          await entraIdToken(AbortSignal.timeout(timeoutMs)),
+          await entraIdToken(AbortSignal.timeout(timeoutMs), azureIdentity),
         );
       }
       const timeout = AbortSignal.timeout(timeoutMs);
@@ -349,10 +349,13 @@ const MAX_RETRY_AFTER_MS = 30_000;
 const jevCircuitBreaker = registerProcessLocalCache(new ScorerCircuitBreaker());
 
 /** A Microsoft Entra ID token for Foundry's decision models, within the read's time. */
-async function entraIdToken(timeout: AbortSignal): Promise<string> {
+async function entraIdToken(
+  timeout: AbortSignal,
+  identity: AzureIdentity | null | undefined,
+): Promise<string> {
   try {
     return await Promise.race([
-      getAzureCognitiveServicesBearerTokenProvider()(),
+      getAzureCognitiveServicesBearerTokenProvider(identity)(),
       new Promise<never>((_, reject) =>
         timeout.addEventListener("abort", () => reject(timeout.reason), {
           once: true,

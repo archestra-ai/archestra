@@ -389,6 +389,7 @@ export class QueryService {
             model: embeddingConfig.model,
             apiKey: embeddingConfig.apiKey,
             baseUrl: embeddingConfig.baseUrl,
+            azureIdentity: embeddingConfig.azureIdentity,
             dimensions: embeddingConfig.dimensions,
             provider: embeddingConfig.provider,
             purpose: "search_query",

@@ -169,6 +169,7 @@ import { resolveRequestAttributionLabels } from "@/services/request-attribution-
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import {
+  type AzureIdentity,
   ApiError,
   type GatewayAgent,
   type HostedToolCall,
@@ -2290,6 +2291,8 @@ async function handleObservedLLMProxy<
       baseUrl: string | undefined;
       headers: Record<string, string>;
       providerApiKeyId: string | undefined;
+      /** The identity the target's Azure AI Foundry connection signs in as. */
+      azureIdentity?: AzureIdentity | null;
       model: string;
       /** Aborts this call alone, on top of the request's own signal. */
       attemptSignal?: AbortSignal;
@@ -2306,6 +2309,7 @@ async function handleObservedLLMProxy<
       return target.adapter.createClient(target.apiKey, {
         ...(target.azureRequest ? { azureRequest: target.azureRequest } : {}),
         azureChatBackingModel: target.azureChatBackingModel,
+        azureIdentity: target.azureIdentity,
         baseUrl: target.baseUrl,
         agent: resolvedAgent,
         abortSignal:
@@ -2467,6 +2471,7 @@ async function handleObservedLLMProxy<
             ...(sameWire ? headersToForward : {}),
           },
           providerApiKeyId: row.id,
+          azureIdentity: row.azureIdentity,
           model: member.modelId,
           azureChatBackingModel:
             azureEvidence?.status === "known" &&
@@ -2526,6 +2531,7 @@ async function handleObservedLLMProxy<
             baseUrl: effectiveBaseUrl,
             headers: mergedHeaders,
             providerApiKeyId: perKeyChatApiKeyId,
+            azureIdentity: perKeyProviderApiKeyRow?.azureIdentity,
             model: requestAdapter.getModel(),
             azureChatBackingModel,
             azureRequest:

@@ -46598,6 +46598,11 @@ export type GetNewChatBootstrapResponses = {
             extraHeaders: {
                 [key: string]: string;
             } | null;
+            azureIdentity: {
+                tenantId?: string;
+                clientId?: string;
+                subscriptionId?: string;
+            } | null;
             isSystem: boolean;
             isPrimary: boolean;
             requiresReauthentication?: boolean;
@@ -46640,6 +46645,11 @@ export type GetNewChatBootstrapResponses = {
             inferenceBaseUrl: string | null;
             extraHeaders: {
                 [key: string]: string;
+            } | null;
+            azureIdentity: {
+                tenantId?: string;
+                clientId?: string;
+                subscriptionId?: string;
             } | null;
             isSystem: boolean;
             isPrimary: boolean;
@@ -47216,6 +47226,11 @@ export type GetConversationBootstrapResponses = {
                 extraHeaders: {
                     [key: string]: string;
                 } | null;
+                azureIdentity: {
+                    tenantId?: string;
+                    clientId?: string;
+                    subscriptionId?: string;
+                } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
                 requiresReauthentication?: boolean;
@@ -47258,6 +47273,11 @@ export type GetConversationBootstrapResponses = {
                 inferenceBaseUrl: string | null;
                 extraHeaders: {
                     [key: string]: string;
+                } | null;
+                azureIdentity: {
+                    tenantId?: string;
+                    clientId?: string;
+                    subscriptionId?: string;
                 } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
@@ -110552,6 +110572,11 @@ export type GetLlmProviderApiKeysResponses = {
         extraHeaders: {
             [key: string]: string;
         } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -110594,6 +110619,14 @@ export type CreateLlmProviderApiKeyData = {
         inferenceBaseUrl?: string | null;
         extraHeaders?: {
             [key: string]: string;
+        } | null;
+        /**
+         * Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.
+         */
+        azureIdentity?: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         /**
          * Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.
@@ -110726,6 +110759,11 @@ export type CreateLlmProviderApiKeyResponses = {
         extraHeaders: {
             [key: string]: string;
         } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -110854,6 +110892,11 @@ export type GetAvailableLlmProviderApiKeysResponses = {
         inferenceBaseUrl: string | null;
         extraHeaders: {
             [key: string]: string;
+        } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -111071,6 +111114,11 @@ export type GetLlmProviderApiKeyResponses = {
         extraHeaders: {
             [key: string]: string;
         } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -111112,6 +111160,14 @@ export type UpdateLlmProviderApiKeyData = {
         inferenceBaseUrl?: string | null;
         extraHeaders?: {
             [key: string]: string;
+        } | null;
+        /**
+         * Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.
+         */
+        azureIdentity?: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isPrimary?: boolean;
         awsAccessKeyId?: string;
@@ -111219,6 +111275,11 @@ export type UpdateLlmProviderApiKeyResponses = {
         inferenceBaseUrl: string | null;
         extraHeaders: {
             [key: string]: string;
+        } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -111349,6 +111410,11 @@ export type ReconnectLlmProviderApiKeyResponses = {
         inferenceBaseUrl: string | null;
         extraHeaders: {
             [key: string]: string;
+        } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;

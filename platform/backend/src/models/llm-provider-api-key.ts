@@ -475,6 +475,7 @@ class LlmProviderApiKeyModel {
         baseUrl: schema.llmProviderApiKeysTable.baseUrl,
         inferenceBaseUrl: schema.llmProviderApiKeysTable.inferenceBaseUrl,
         extraHeaders: schema.llmProviderApiKeysTable.extraHeaders,
+        azureIdentity: schema.llmProviderApiKeysTable.azureIdentity,
         scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
         teamId: schema.llmProviderApiKeysTable.teamId,
@@ -774,6 +775,7 @@ class LlmProviderApiKeyModel {
         baseUrl: schema.llmProviderApiKeysTable.baseUrl,
         inferenceBaseUrl: schema.llmProviderApiKeysTable.inferenceBaseUrl,
         extraHeaders: schema.llmProviderApiKeysTable.extraHeaders,
+        azureIdentity: schema.llmProviderApiKeysTable.azureIdentity,
         scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
         teamId: schema.llmProviderApiKeysTable.teamId,
@@ -1984,6 +1986,7 @@ class LlmProviderApiKeyModel {
         secretId: keys.secretId,
         baseUrl: keys.baseUrl,
         extraHeaders: keys.extraHeaders,
+        azureIdentity: keys.azureIdentity,
         isSystem: keys.isSystem,
       })
       .from(keys)
@@ -2055,6 +2058,7 @@ class LlmProviderApiKeyModel {
       extraHeaderNames: row.extraHeaders
         ? Object.keys(row.extraHeaders).sort()
         : [],
+      azureIdentity: row.azureIdentity ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };

@@ -10,7 +10,7 @@ import config from "@/config";
 import { LlmProviderApiKeyModel, MemberModel, UserTokenModel } from "@/models";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
-import { ApiError, type GatewayAgent } from "@/types";
+import { ApiError, type AzureIdentity, type GatewayAgent } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import {
   type ProviderKeySelection,
@@ -50,6 +50,8 @@ export type ProxyResourceCredential = {
     credentialBinding: string;
   };
   apiKey?: string;
+  /** The identity the account's Azure AI Foundry connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
   defaultHeaders?: Record<string, string>;
   abortSignal?: AbortSignal;
 };
@@ -302,6 +304,7 @@ export async function resolveProxyResourceCredential(params: {
       limitContext,
       providerAccount: { providerApiKeyId, baseUrl, credentialBinding },
       apiKey,
+      azureIdentity: row.azureIdentity,
       defaultHeaders: row.extraHeaders ?? undefined,
       abortSignal: params.signal,
     };

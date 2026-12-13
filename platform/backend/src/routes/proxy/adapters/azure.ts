@@ -42,7 +42,7 @@ import type {
   OpenAi,
   StreamAccumulatorState,
 } from "@/types";
-import { ApiError } from "@/types";
+import { ApiError, type AzureIdentity } from "@/types";
 import type { ReasoningEffort } from "@/types/model";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
@@ -65,6 +65,7 @@ type AzureStreamChunk = Azure.Types.ChatCompletionChunk;
 
 type AzureClient = {
   apiKey: string | undefined;
+  azureIdentity?: AzureIdentity | null;
   baseUrl: string | undefined;
   apiVersion: string;
   defaultHeaders: Record<string, string> | undefined;
@@ -353,7 +354,10 @@ export const azureAdapterFactory: LLMProvider<
     if (!apiKey && isAzureOpenAiEntraIdEnabled()) {
       const client = new OpenAIProvider({
         maxRetries: PROXY_SDK_MAX_RETRIES,
-        apiKey: getAzureOpenAiBearerTokenProvider(baseUrl),
+        apiKey: getAzureOpenAiBearerTokenProvider(
+          baseUrl,
+          options.azureIdentity,
+        ),
         baseURL: baseUrl,
         defaultQuery: getAzureDefaultQuery(baseUrl),
         fetch: customFetch,
@@ -361,6 +365,7 @@ export const azureAdapterFactory: LLMProvider<
       });
       return {
         apiKey,
+        azureIdentity: options.azureIdentity,
         baseUrl: baseUrl,
         apiVersion,
         defaultHeaders: options.defaultHeaders,
@@ -511,7 +516,10 @@ export function getAzureClientForRequest(
     maxRetries: PROXY_SDK_MAX_RETRIES,
     apiKey:
       azureClient.apiKey ??
-      getAzureOpenAiBearerTokenProvider(deploymentBaseUrl),
+      getAzureOpenAiBearerTokenProvider(
+        deploymentBaseUrl,
+        azureClient.azureIdentity,
+      ),
     baseURL: deploymentBaseUrl,
     defaultQuery: getAzureDefaultQuery(deploymentBaseUrl),
     fetch: azureClient.fetch,

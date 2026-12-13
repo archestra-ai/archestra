@@ -1887,7 +1887,7 @@ export function withAnthropicToolCallIds(
  * whitespace-only text too, so omit the turn when no other blocks remain. */
 function stripEmptyTextBlocks(messages: AnthropicMessages): AnthropicMessages {
   if (!Array.isArray(messages)) return messages;
-  return messages.flatMap((message) => {
+  const cleaned = messages.flatMap((message) => {
     if (!Array.isArray(message.content)) {
       return typeof message.content === "string" && !message.content.trim()
         ? []
@@ -1903,6 +1903,14 @@ function stripEmptyTextBlocks(messages: AnthropicMessages): AnthropicMessages {
     });
     return filtered.length > 0 ? [{ ...message, content: filtered }] : [];
   });
+  const first = cleaned.findIndex((message) => message.role !== "system");
+  if (
+    cleaned[first]?.role === "assistant" &&
+    messages.find((message) => message.role !== "system")?.role === "user"
+  ) {
+    cleaned.splice(first, 0, { role: "user", content: "[Empty user message]" });
+  }
+  return cleaned;
 }
 
 /**

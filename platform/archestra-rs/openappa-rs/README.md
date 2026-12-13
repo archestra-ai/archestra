@@ -149,49 +149,18 @@ or a lock while it works: each claim, renewal, event write and completion
 checks a connection out for one short transaction. The pool replaces a
 connection the server has ended.
 
-The existing metrics endpoint also exposes
-`appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`.
-Authentication requires configuring `ARCHESTRA_METRICS_SECRET`; without it, the
-endpoint accepts unauthenticated requests.
-`checkout` measures the binding's explicit connection leases, including opening
-or checking a connection. `query` starts inside the connection worker and
-measures the binding's host SQL closure, including database execution and lock
-waits. It excludes checkout and worker scheduling. These are host measurements:
-the runtime's own event-store queries and connection leases are not included.
-They do not replace the separate JavaScript pool or event-loop metrics.
+The metrics endpoint also exposes
+`appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`
+for the binding's own host SQL:
 
-For a future slow request, compare mean checkout and query durations for the
-same `pod` and `instance` over a short incident window:
+- `checkout` is the wait for a pooled connection, including opening or
+  checking one.
+- `query` is the host SQL closure on that connection, including database
+  execution and lock waits.
 
-```promql
-sum by (pod, instance, component, outcome) (
-  increase(appa_host_postgres_duration_seconds_sum[5m])
-)
-/
-sum by (pod, instance, component, outcome) (
-  increase(appa_host_postgres_duration_seconds_count[5m])
-)
-```
-
-Read these means alongside operation counts and histogram buckets or quantiles
-for the same window. A lease can execute several host queries, so comparing
-duration sums alone confuses operation volume with latency. A component with no
-observations has no measured duration, not a zero-duration operation.
-
-Like other cumulative histograms, `increase()` needs at least two scraped
-samples. A label combination appears only after its first real observation, so
-that observation is included in the cumulative `_sum` and `_count` but not in an
-increase starting from its first sample. Before a baseline exists, inspect those
-cumulative values with the process start time and request traces. A range query
-cannot reconstruct operations completed before the first scrape; no synthetic
-zero-duration observations are added to manufacture a baseline.
-
-Long checkout with short host queries points toward time spent admitting work;
-long host queries points toward database execution or lock waits. Neither proves
-the cause without the request trace and other process activity. The four bounded
-label combinations add at most 44 series per process; no SQL or request identity
-is recorded. Scrape/export configuration must admit this family while preserving
-pod identity before it can be queried centrally.
+A long checkout with short queries points at the pool; long queries point at
+the database or a lock. The runtime's own event-store queries and connection
+leases are not measured.
 
 Dispatches run concurrently, including dispatches of one trajectory family.
 The event log takes each family's read-decide-append steps in turn on the

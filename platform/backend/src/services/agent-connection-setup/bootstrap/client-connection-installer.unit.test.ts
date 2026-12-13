@@ -491,6 +491,87 @@ test("writes the approved Windows setup with a UTF-8 BOM so powershell.exe -File
   expect(bytes.subarray(3).toString("utf8")).toBe(scriptBody);
 });
 
+test("starts Windows PowerShell without the PowerShell 7 module folders it inherited", async () => {
+  // Run from a PowerShell 7 window, Node.js inherits pwsh's PSModulePath.
+  // Windows PowerShell 5.1 would autoload pwsh's Microsoft.PowerShell.Security
+  // from it, fail to load it, and stop the setup at its first Set-Acl.
+  const windowsPowerShellPaths = [
+    "C:\\Users\\test\\Documents\\WindowsPowerShell\\Modules",
+    "C:\\Program Files\\WindowsPowerShell\\Modules",
+    "C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules",
+    "D:\\Shared modules",
+  ];
+  const inheritedPath = [
+    "C:\\Users\\test\\Documents\\PowerShell\\Modules",
+    "C:\\Program Files\\PowerShell\\Modules",
+    "c:\\program files\\powershell\\7\\Modules",
+    ...windowsPowerShellPaths,
+  ].join(";");
+  let setupEnv: Record<string, string> | undefined;
+  const applied = new Promise<void>((resolve, reject) => {
+    runInNewContext(CLIENT_CONNECTION_INSTALLER, {
+      __filename: join(directory, "connect.cjs"),
+      process: {
+        hrtime: process.hrtime,
+        argv: [
+          process.execPath,
+          "connect.cjs",
+          "--url",
+          namedLoopbackOrigin(),
+          "--client",
+          "claude-code",
+          "--no-open",
+        ],
+        platform: "win32",
+        execPath: process.execPath,
+        env: { PSModulePath: inheritedPath, Path: "C:\\Windows" },
+      },
+      URL,
+      fetch,
+      AbortSignal,
+      setTimeout,
+      clearTimeout,
+      console: {
+        log: (message: string) => {
+          if (message.includes("Setup applied")) resolve();
+        },
+        error: (message: string) => reject(new Error(message)),
+      },
+      require: (name: string) => {
+        if (name === "node:crypto") return { createHash };
+        if (name === "node:fs") return noTerminal;
+        if (name === "node:fs/promises") return fileSystem;
+        if (name === "node:path") return { join };
+        if (name === "node:os")
+          return {
+            hostname: () => "test-host",
+            tmpdir: () => directory,
+            homedir: () => "C:/Users/test",
+          };
+        if (name === "node:child_process")
+          return {
+            spawn,
+            spawnSync: (
+              command: string,
+              _args: string[],
+              options: { env: Record<string, string> },
+            ) => {
+              if (command === "powershell.exe") setupEnv = options.env;
+              return { status: 0 };
+            },
+          };
+        throw new Error(`Unexpected module ${name}`);
+      },
+    });
+  });
+  await applied;
+  expect(setupEnv).toMatchObject({
+    PSModulePath: windowsPowerShellPaths.join(";"),
+    Path: "C:\\Windows",
+    ARCHESTRA_CONNECT_INSTALLER: "1",
+  });
+});
+
 test.each([
   { serverName: "prod_gateway", runs: true, signInStatus: 0 },
   { serverName: "prod_gateway", runs: true, signInStatus: 1 },

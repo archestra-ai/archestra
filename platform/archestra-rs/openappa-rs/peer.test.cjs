@@ -205,7 +205,7 @@ context_control = true
   assert.equal(sendAdmission.decision, 'allow_call', JSON.stringify(sendAdmission));
   await client.query(`CREATE OR REPLACE FUNCTION openappa_peer_fail_send() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$`);
   await client.query('DROP TRIGGER IF EXISTS openappa_peer_fail_send ON openappa_operations');
-  await client.query(`CREATE TRIGGER openappa_peer_fail_send BEFORE UPDATE ON openappa_operations FOR EACH ROW WHEN (NEW.operation_id = 'peer_send:send-interrupted' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_peer_fail_send()`);
+  await client.query(`CREATE TRIGGER openappa_peer_fail_send BEFORE UPDATE ON openappa_operations FOR EACH ROW WHEN (NEW.organization_id = '${organization_id}' AND NEW.operation_id = 'peer_send:send-interrupted' AND NEW.status = 'complete') EXECUTE FUNCTION openappa_peer_fail_send()`);
   const interrupted = {
     operation_id: 'peer_send:send-interrupted',
     recipient_session_id: child.session_id,

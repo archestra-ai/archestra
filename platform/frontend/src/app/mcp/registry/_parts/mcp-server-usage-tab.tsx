@@ -192,7 +192,7 @@ export function McpServerPagedUsageTab({
       )}
 
       <div className="overflow-hidden rounded-lg border bg-card">
-        <div className="flex flex-col gap-2 border-b bg-muted/40 px-4 py-2 text-xs sm:flex-row sm:items-center sm:gap-6">
+        <div className="flex flex-col gap-2 border-b bg-muted/40 px-4 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-6">
           <div className="min-w-0 flex-1">
             <div className="flex min-h-5 items-center gap-2">
               {view === "picked" ? (
@@ -213,7 +213,7 @@ export function McpServerPagedUsageTab({
                 </>
               ) : (
                 <span className="shrink-0 font-medium text-foreground">
-                  All tools
+                  Set to All tools
                 </span>
               )}
               <span className="text-muted-foreground">·</span>
@@ -222,15 +222,14 @@ export function McpServerPagedUsageTab({
               </span>
             </div>
             {view === "picked" ? (
-              <p className="mt-1 text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Tools from this server were explicitly selected for the entries
                 below.
               </p>
             ) : (
-              <p className="mt-1 text-muted-foreground">
-                These offer every tool the person using them can access. They
-                offer this server's tools only to people who have access to this
-                server.{" "}
+              <p className="mt-1 text-xs text-muted-foreground">
+                These offer every tool the person using them can access, so they
+                offer this server's tools only to people who have access to it.{" "}
                 <ExternalDocsLink
                   href={getFrontendDocsUrl("mcp/gateway", "choose-its-tools")}
                   showIcon={false}

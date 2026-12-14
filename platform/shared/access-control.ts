@@ -2210,6 +2210,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PostDreamerRecords]: { dreamer: ["read"] },
   [RouteId.GetDreamerRecords]: { dreamer: ["read"] },
   [RouteId.GetDreamerRecord]: { dreamer: ["read"] },
+  [RouteId.PutDreamerSetup]: { dreamer: ["read"] },
+  // A run reads every record of the organization.
+  [RouteId.StartDreamerRun]: { dreamer: ["admin"] },
   [RouteId.GetDreamerRuns]: { dreamer: ["read"] },
   [RouteId.GetDreamerRun]: { dreamer: ["read"] },
   [RouteId.GetDreamerInsights]: { dreamer: ["read"] },

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type { DreamerRecordInput } from "@/types/dreamer";
 import { type DreamerViewer, dreamerVisibility } from "./dreamer-visibility";
@@ -122,6 +122,29 @@ class DreamerRecordModel {
           dreamerVisibility.entrySource(params.viewer, { team: params.team }),
         ),
       );
+  }
+
+  /**
+   * Every reviewed record of the organization, for the dreamer job, which
+   * reads them all. Skipped sessions have nothing in them.
+   */
+  static async findForJob(organizationId: string) {
+    const table = schema.dreamerRecordsTable;
+    return db
+      .select({
+        id: table.id,
+        userId: table.userId,
+        sessionId: table.sessionId,
+        repo: table.repo,
+        day: table.day,
+        tasks: table.tasks,
+        problems: table.problems,
+      })
+      .from(table)
+      .where(
+        and(eq(table.organizationId, organizationId), isNull(table.skipped)),
+      )
+      .orderBy(asc(table.day), asc(table.sessionId), asc(table.id));
   }
 }
 

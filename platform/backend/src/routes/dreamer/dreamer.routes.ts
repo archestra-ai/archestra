@@ -8,6 +8,7 @@ import {
   DeleteObjectResponseSchema,
 } from "@/types";
 import {
+  DreamerAgentSetupSchema,
   DreamerInsightDetailSchema,
   DreamerInsightSchema,
   DreamerLabelTargetParamsSchema,
@@ -22,6 +23,7 @@ import {
   PostDreamerRecordsBodySchema,
   PostDreamerRecordsResponseSchema,
   PutDreamerLabelBodySchema,
+  PutDreamerSetupResponseSchema,
 } from "@/types/dreamer";
 
 const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -103,6 +105,44 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           id: request.params.id,
         }),
       ),
+  );
+
+  fastify.put(
+    "/api/dreamer/setup",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerSetup,
+        hide: true,
+        description:
+          "Replace the caller's agent setup (rule files, skills, repo folders), as their CLI sends it. Runs propose changes to it.",
+        tags: ["Dreamer"],
+        body: DreamerAgentSetupSchema,
+        response: constructResponseSchema(PutDreamerSetupResponseSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.saveSetup({
+          caller: callerOf(request),
+          setup: request.body,
+        }),
+      ),
+  );
+
+  fastify.post(
+    "/api/dreamer/runs",
+    {
+      schema: {
+        operationId: RouteId.StartDreamerRun,
+        hide: true,
+        description:
+          "Start a run over every record of the organization. Refused while another run is queued or running.",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(DreamerRunSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(await dreamerService.startRun({ caller: callerOf(request) })),
   );
 
   fastify.get(

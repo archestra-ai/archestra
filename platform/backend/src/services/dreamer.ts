@@ -1,3 +1,4 @@
+import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import { userHasPermission } from "@/auth/utils";
 import config from "@/config";
@@ -7,9 +8,12 @@ import DreamerLessonModel from "@/models/dreamer-lesson";
 import DreamerProposalModel from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import DreamerSetupModel from "@/models/dreamer-setup";
 import type { DreamerViewer } from "@/models/dreamer-visibility";
+import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {
+  DreamerAgentSetup,
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
@@ -85,6 +89,45 @@ class DreamerService {
     });
     if (!record) throw new ApiError(404, "Record not found");
     return record;
+  }
+
+  /** Replace the caller's agent setup with the one their CLI sent. */
+  async saveSetup(params: { caller: DreamerCaller; setup: DreamerAgentSetup }) {
+    return DreamerSetupModel.replace({ ...params.caller, setup: params.setup });
+  }
+
+  /**
+   * Queue a run over every record of the organization. One run at a time:
+   * refused while another is queued or running.
+   */
+  async startRun(params: { caller: DreamerCaller }): Promise<DreamerRun> {
+    const { caller } = params;
+    const run = await DreamerRunModel.createIfIdle({
+      organizationId: caller.organizationId,
+      startedByUserId: caller.userId,
+      pipelineVersion: pipelineVersion(),
+      staleAfterMs: RUN_STALE_AFTER_MS,
+    });
+    if (!run) {
+      throw new ApiError(
+        409,
+        "A run is already in progress. Start another when it ends.",
+      );
+    }
+    try {
+      await taskQueueService.enqueue({
+        taskType: "dreamer_run",
+        payload: { runId: run.id },
+        maxAttempts: 3,
+      });
+    } catch (error) {
+      await DreamerRunModel.markFailed({
+        id: run.id,
+        error: "The run could not be queued",
+      });
+      throw error;
+    }
+    return this.getRun({ caller, id: run.id });
   }
 
   async listRuns(params: { caller: DreamerCaller }): Promise<DreamerRun[]> {
@@ -364,6 +407,12 @@ class DreamerService {
 export const dreamerService = new DreamerService();
 
 // === internal ===
+
+/**
+ * A queued or running run that has not moved for this long stopped without
+ * finishing: a running one saves its state after every model call.
+ */
+const RUN_STALE_AFTER_MS = 60 * 60_000;
 
 function entryKey(ref: EntryRef): string {
   return `${ref.recordId}:${ref.entryId}`;

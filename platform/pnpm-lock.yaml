@@ -244,6 +244,9 @@ importers:
       '@archestra/app-runtime-rs':
         specifier: workspace:*
         version: link:../archestra-rs/app-runtime-rs
+      '@archestra/dreamer-rs':
+        specifier: workspace:*
+        version: link:../archestra-rs/dreamer-rs
       '@archestra/image-rs':
         specifier: workspace:*
         version: link:../archestra-rs/image-rs

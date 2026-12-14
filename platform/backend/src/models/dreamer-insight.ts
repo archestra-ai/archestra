@@ -86,6 +86,28 @@ class DreamerInsightModel {
       .where(inArray(table.insightId, insightIds))
       .orderBy(asc(table.createdAt), asc(table.recordId), asc(table.entryId));
   }
+
+  /**
+   * Every insight of the organization with its entries, the oldest first,
+   * for the dreamer job, which adds to them.
+   */
+  static async findForJob(organizationId: string) {
+    const table = schema.dreamerInsightsTable;
+    const insights = await db
+      .select({ id: table.id, what: table.what })
+      .from(table)
+      .where(eq(table.organizationId, organizationId))
+      .orderBy(asc(table.createdAt), asc(table.id));
+    const refs = await DreamerInsightModel.findEntryRefs(
+      insights.map((insight) => insight.id),
+    );
+    return insights.map((insight) => ({
+      ...insight,
+      entries: refs
+        .filter((ref) => ref.insightId === insight.id)
+        .map(({ recordId, entryId }) => ({ recordId, entryId })),
+    }));
+  }
 }
 
 export default DreamerInsightModel;

@@ -177,6 +177,8 @@ export const RouteId = {
   PostDreamerRecords: "postDreamerRecords",
   GetDreamerRecords: "getDreamerRecords",
   GetDreamerRecord: "getDreamerRecord",
+  PutDreamerSetup: "putDreamerSetup",
+  StartDreamerRun: "startDreamerRun",
   GetDreamerRuns: "getDreamerRuns",
   GetDreamerRun: "getDreamerRun",
   GetDreamerInsights: "getDreamerInsights",

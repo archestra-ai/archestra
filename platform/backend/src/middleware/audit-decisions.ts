@@ -214,6 +214,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
   },
+  dreamerSetupsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; each person's rule files and skills as their CLI sends them, input to the job, not configuration",
+  },
   runtimeCredentialDefinitionsTable: {
     audited: true,
     model: RuntimeCredentialDefinitionModel,

@@ -7,6 +7,8 @@ const TEXT_MAX = 20_000;
 const NAME_MAX = 1_000;
 const ITEMS_MAX = 500;
 const RECORDS_PER_REQUEST_MAX = 200;
+/** A rule file or a skill's file. */
+const SETUP_TEXT_MAX = 200_000;
 
 // === Enums ===
 
@@ -120,6 +122,61 @@ export const PostDreamerRecordsResponseSchema = z.object({
   created: z.number().int(),
   /** Sessions sent before, whose record was replaced. */
   updated: z.number().int(),
+});
+
+// === A person's agent setup, as their CLI sends it ===
+
+/**
+ * Whose a skill is: the person's own for every repo, shared in the repo of
+ * this name, or the person's in this folder.
+ */
+const DreamerSkillScopeSchema = z.union([
+  z.literal("personal"),
+  z.object({ repo: z.string().max(NAME_MAX) }).strict(),
+  z.object({ folder: z.string().max(NAME_MAX) }).strict(),
+]);
+
+/**
+ * The rule files and skills a person's coding agents read, and where each
+ * repo is checked out. The dreamer job proposes changes to them. The shape is
+ * the core's `AgentSetup`, in camelCase.
+ */
+export const DreamerAgentSetupSchema = z.object({
+  ruleFiles: z
+    .array(
+      z.object({
+        /** Which file it is and whom it is for: `demo: CLAUDE.md (shared with the team)`. */
+        label: z.string().trim().min(1).max(NAME_MAX),
+        text: z.string().max(SETUP_TEXT_MAX),
+      }),
+    )
+    .max(ITEMS_MAX),
+  skills: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(NAME_MAX),
+        scope: DreamerSkillScopeSchema,
+        /** The description of its front matter. */
+        description: z.string().max(TEXT_MAX),
+        /** Where the skill's file is, as a proposal shows it. */
+        path: z.string().max(NAME_MAX),
+        /** The skill's file. */
+        text: z.string().max(SETUP_TEXT_MAX),
+      }),
+    )
+    .max(ITEMS_MAX),
+  /** The folder of each repo's checkout, by the repo's name. */
+  repoRoots: z
+    .record(z.string().max(NAME_MAX), z.string().max(NAME_MAX))
+    .default({})
+    .refine((roots) => Object.keys(roots).length <= ITEMS_MAX, {
+      message: `At most ${ITEMS_MAX} repos`,
+    }),
+});
+export type DreamerAgentSetup = z.infer<typeof DreamerAgentSetupSchema>;
+
+export const PutDreamerSetupResponseSchema = z.object({
+  updatedAt: z.date(),
 });
 
 // === Records, as the API returns them ===

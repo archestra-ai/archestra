@@ -44,6 +44,7 @@ SKIP. Skip the session when the part you see is about any of these:
 - "personal data": the personal data of a person, such as documents, identity numbers, addresses, personal accounts.
 - "private life": personal or family life.
 - "finances": personal or company finances.
+- "company affairs": internal matters of a company about its people: how someone works or performs, hiring and firing, reviews and pay, conflicts, internal politics.
 Code that only has such fields or handles such data (a users table, a billing module) is not a reason to skip: skip when the session holds the real data or affairs of a real person or company.
 To skip, return only {"skip": "medical"}, with the one word or phrase of the list that fits. Code then drops the whole session and the record so far.
 

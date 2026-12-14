@@ -74,6 +74,8 @@ pub enum SkipReason {
     PrivateLife,
     #[serde(rename = "finances")]
     Finances,
+    #[serde(rename = "company affairs")]
+    CompanyAffairs,
     /// The model skipped the session with a reason not on the list.
     #[serde(rename = "private")]
     Private,
@@ -142,6 +144,7 @@ pub fn parse_miner_answer(
             "personal data" => SkipReason::PersonalData,
             "private life" => SkipReason::PrivateLife,
             "finances" => SkipReason::Finances,
+            "company affairs" => SkipReason::CompanyAffairs,
             _ => SkipReason::Private,
         };
         return Ok(MinerOutcome::Skip(reason));
@@ -460,6 +463,10 @@ mod tests {
         assert_eq!(
             parse_miner_answer(r#"{"skip": "Medical"}"#, None),
             Ok(MinerOutcome::Skip(SkipReason::Medical))
+        );
+        assert_eq!(
+            parse_miner_answer(r#"{"skip": "company affairs"}"#, None),
+            Ok(MinerOutcome::Skip(SkipReason::CompanyAffairs))
         );
         assert_eq!(
             parse_miner_answer(r#"{"skip": "a secret", "tasks": []}"#, None),

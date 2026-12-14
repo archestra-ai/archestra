@@ -7,6 +7,8 @@ import {
   TOOL_APP_DATA_LIST_SHORT_NAME,
   TOOL_APP_DATA_SET_SHORT_NAME,
   TOOL_APP_LLM_COMPLETE_SHORT_NAME,
+  TOOL_GET_LLM_USAGE_SHORT_NAME,
+  TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
   TOOL_LIST_AGENT_RUNS_SHORT_NAME,
   TOOL_READ_FILE_RAW_SHORT_NAME,
   TOOL_READ_FILE_SHORT_NAME,
@@ -19,9 +21,9 @@ import { AppModel, ToolModel } from "@/models";
 
 /**
  * The App Data Store tools run in-process keyed by the route-bound appId.
- * Together with the LLM completion and the file tools they form the built-in
- * surface an app runtime may dispatch; every other Archestra tool (the
- * management/chat surface) is rejected by the gate.
+ * Together with the LLM completion, the file tools and the read-only usage
+ * reports they form the built-in surface an app runtime may dispatch; every
+ * other Archestra tool (the management/chat surface) is rejected by the gate.
  */
 const APP_DATA_SHORT_NAMES = new Set<string>([
   TOOL_APP_DATA_GET_SHORT_NAME,
@@ -33,6 +35,21 @@ const APP_DATA_SHORT_NAMES = new Set<string>([
 /** The app file tools, as a set for {@link isAppFileToolShortName}. */
 const APP_FILE_SHORT_NAMES = new Set<string>(
   APP_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
+);
+
+/**
+ * The usage reports an app may read, so a dashboard app can chart the numbers
+ * the Costs page shows. Each call is authorized as the viewer, who sees what
+ * they would see there.
+ */
+const APP_USAGE_REPORT_SHORT_NAMES = [
+  TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
+  TOOL_GET_LLM_USAGE_SHORT_NAME,
+] as const;
+
+/** The app usage reports, as a set for {@link isAppUsageReportToolShortName}. */
+const APP_USAGE_REPORT_SHORT_NAME_SET = new Set<string>(
+  APP_USAGE_REPORT_SHORT_NAMES,
 );
 
 /** Audit-row stand-in for file bytes an app read. */
@@ -48,6 +65,7 @@ const APP_RUNTIME_BUILTIN_SHORT_NAMES = new Set<string>([
   TOOL_APP_LLM_COMPLETE_SHORT_NAME,
   TOOL_LIST_AGENT_RUNS_SHORT_NAME,
   ...APP_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
+  ...APP_USAGE_REPORT_SHORT_NAMES,
 ]);
 
 /**
@@ -75,6 +93,15 @@ export function isAppRuntimeBuiltinAvailable(shortName: string): boolean {
  */
 export function isAppFileToolShortName(shortName: string): boolean {
   return APP_FILE_SHORT_NAMES.has(shortName);
+}
+
+/**
+ * Whether a built-in is one of the usage reports. Like the file tools they are
+ * marked app-only in `tools/list`: an embedding host's model must not read the
+ * viewer's cost data, while the app's own code still calls them.
+ */
+export function isAppUsageReportToolShortName(shortName: string): boolean {
+  return APP_USAGE_REPORT_SHORT_NAME_SET.has(shortName);
 }
 
 /**
@@ -142,7 +169,8 @@ export async function gateAppToolCall(params: {
   const { appId, toolName } = params;
 
   // Archestra built-ins: only the reserved app-runtime tools (App Data Store,
-  // the LLM completion, the file tools) are dispatchable from an app; they
+  // the LLM completion, the file tools, the usage reports) are dispatchable
+  // from an app.
   // RBAC is enforced per call, against the viewer, inside executeArchestraTool.
   if (archestraMcpBranding.isToolName(toolName)) {
     const shortName = archestraMcpBranding.getToolShortName(toolName);

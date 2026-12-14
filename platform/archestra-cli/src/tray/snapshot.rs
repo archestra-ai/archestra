@@ -209,6 +209,9 @@ pub struct Sources<'a> {
     pub asked: &'a [Asked],
     /// The tray icon starts at login.
     pub at_login: bool,
+    /// The menu of this desktop draws a picture before a line
+    /// ([`State::signs`]).
+    pub signs: bool,
 }
 
 /// The state of the menu now.
@@ -231,6 +234,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 busy: !runs.idle(),
                 at_login: sources.at_login,
                 keeps_setups: false,
+                signs: sources.signs,
             };
         }
     };
@@ -270,6 +274,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         busy: !runs.idle(),
         at_login: sources.at_login,
         keeps_setups: current.is_some_and(|current| current.keeps_setups),
+        signs: sources.signs,
     }
 }
 
@@ -350,6 +355,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         busy: false,
         at_login: false,
         keeps_setups: false,
+        signs: false,
     }
 }
 
@@ -461,6 +467,7 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
         .map(|row| Step {
             label: row.label,
             state: row.state,
+            sign: row.sign,
             note: row.note,
         })
         .collect()
@@ -522,6 +529,7 @@ mod tests {
     use crate::connect::plan::PROGRAM_VERSION;
     use crate::connect::receipt::{RECEIPT_FORMAT, Receipt};
     use crate::contexts::Contexts as Store;
+    use crate::tray::model::Sign;
 
     /// Finds the commands named, and runs nothing.
     struct Commands(&'static [&'static str]);
@@ -621,6 +629,7 @@ mod tests {
             check,
             asked,
             at_login: true,
+            signs: false,
         })
     }
 
@@ -721,8 +730,8 @@ mod tests {
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
         let needed = Setup {
             steps: vec![
-                ("Tools".to_owned(), "Connected".to_owned()),
-                ("Sign-in to the MCP gateway".to_owned(), "Needed".to_owned()),
+                Step::of("Tools", "Connected", Sign::On),
+                Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ],
             sign_in_needed: true,
             needs_person: true,

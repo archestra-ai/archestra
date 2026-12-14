@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
-use super::model::{SIGN_IN_ITEM, branded};
+use super::model::{SIGN_IN_ITEM, Sign, Step as MenuStep, branded};
 use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, SIGN_IN_FAILED};
 use crate::connect::status::{AppStatus as Setup, SIGN_IN_LABEL};
 use crate::contexts::sentence;
@@ -151,6 +151,17 @@ impl StepState {
             self,
             Self::Working | Self::SigningOut | Self::NeedsStep(_) | Self::Failed(_)
         )
+    }
+
+    /// The state as the picture of a line of the menu.
+    pub fn sign(&self) -> Sign {
+        match self {
+            Self::Waiting | Self::Cancelled => Sign::Off,
+            Self::Working | Self::SigningOut => Sign::Working,
+            Self::Done | Self::SignedOut => Sign::On,
+            Self::NeedsStep(_) => Sign::Needs,
+            Self::Failed(_) => Sign::Failed,
+        }
     }
 
     /// What to do, or why it failed.
@@ -589,6 +600,8 @@ pub struct Row {
     pub label: String,
     /// The state in words. Empty: the line of an app among several.
     pub state: String,
+    /// The state as the picture of a line of the menu.
+    pub sign: Sign,
     /// The state needs the person: in the colour of the text, not in the
     /// secondary one.
     pub attention: bool,
@@ -1445,6 +1458,7 @@ impl RunStatus {
         let row = |step: Step, label: &str, state: &StepState, kind: Kind, indent: bool| Row {
             label: label.to_owned(),
             state: state.words(step, kind, running).to_owned(),
+            sign: state.sign(),
             attention: state.wants_attention(),
             note: match step {
                 // The body names the reason of the run.
@@ -1491,16 +1505,20 @@ impl RunStatus {
         {
             if several {
                 // The client of an operation says how the run ended for it.
-                let (state, reason) = match steps.end.as_ref().filter(|_| whole) {
-                    None => ("", None),
-                    Some(AppEnd::Connected) => ("Connected", None),
-                    Some(AppEnd::Disconnected) => ("Disconnected", None),
-                    Some(AppEnd::Failed(reason)) => ("Failed", Some(reason.as_str())),
-                    Some(AppEnd::Unchanged(reason)) => ("Not changed", Some(reason.as_str())),
+                let (state, sign, reason) = match steps.end.as_ref().filter(|_| whole) {
+                    None if running => ("", Sign::Working, None),
+                    None => ("", Sign::Off, None),
+                    Some(AppEnd::Connected) => ("Connected", Sign::On, None),
+                    Some(AppEnd::Disconnected) => ("Disconnected", Sign::Off, None),
+                    Some(AppEnd::Failed(reason)) => ("Failed", Sign::Failed, Some(reason.as_str())),
+                    Some(AppEnd::Unchanged(reason)) => {
+                        ("Not changed", Sign::Off, Some(reason.as_str()))
+                    }
                 };
                 rows.push(Row {
                     label: steps.label.clone(),
                     state: state.to_owned(),
+                    sign,
                     attention: reason.is_some(),
                     note: said(reason),
                     indent: false,
@@ -1655,12 +1673,17 @@ impl RunStatus {
 
 /// The steps of a setup and their states, in the words of its window: the
 /// lines of the app's menu.
-pub fn setup_steps(setup: &Setup) -> Vec<(String, String)> {
+pub fn setup_steps(setup: &Setup) -> Vec<MenuStep> {
     RunStatus::setup(("", ""), "", setup)
         .view()
         .rows
         .into_iter()
-        .map(|row| (row.label, row.state))
+        .map(|row| MenuStep {
+            label: row.label,
+            state: row.state,
+            sign: row.sign,
+            note: None,
+        })
         .collect()
 }
 
@@ -3359,9 +3382,9 @@ mod tests {
         assert_eq!(
             setup_steps(&setup(Some(SIGN_IN_NEEDED))),
             [
-                ("Tools".to_owned(), "Connected".to_owned()),
-                ("Plugins".to_owned(), "Needs a step".to_owned()),
-                ("Sign-in to the MCP gateway".to_owned(), "Needed".to_owned()),
+                MenuStep::of("Tools", "Connected", Sign::On),
+                MenuStep::of("Plugins", "Needs a step", Sign::Needs),
+                MenuStep::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ]
         );
 

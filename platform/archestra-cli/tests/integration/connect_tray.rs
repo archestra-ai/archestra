@@ -348,6 +348,7 @@ impl World {
             check: None,
             asked: &[],
             at_login: false,
+            signs: false,
         });
         assert_eq!(
             state.apps.iter().map(|app| app.id).collect::<Vec<_>>(),
@@ -372,6 +373,7 @@ impl World {
             check: None,
             asked: &[],
             at_login: false,
+            signs: false,
         });
         // The apps are behind the line of the clients.
         let clients = model::menu(&state)
@@ -398,6 +400,7 @@ impl World {
                         Entry::Separator => "---".to_owned(),
                         Entry::Item { label, .. } => format!("[{label}]"),
                         Entry::Submenu { label, .. } => format!("{label} >"),
+                        Entry::Stated { label, .. } => label,
                     }));
                     Some(lines)
                 }
@@ -754,6 +757,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         check: None,
         asked: &[],
         at_login: false,
+        signs: false,
     });
     assert!(matches!(
         &model::menu(&state)[0],
@@ -843,6 +847,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             check: None,
             asked: &[],
             at_login: false,
+            signs: false,
         });
         let menu = model::menu(&state);
         let Some(Entry::Submenu { label, entries, .. }) = menu.first() else {
@@ -1016,6 +1021,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         check: None,
         asked: &[],
         at_login: false,
+        signs: false,
     });
     let menu = model::menu(&state);
     assert!(matches!(

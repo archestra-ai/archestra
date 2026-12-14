@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use zbus::{OwnedObjectPath, Variant};
 
 use super::super::freedesktop::Node;
+use super::super::model::{Icon, Sign};
 use super::menu::Layout;
 use super::*;
 use crate::contexts::Contexts;
@@ -367,6 +368,8 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         check: Some(&check),
         asked: &[],
         at_login: false,
+        // The tray icon of the test draws the pictures.
+        signs: true,
     });
     let expected = Drawn::of_node(&freedesktop::layout(
         &model::menu(&state),
@@ -417,12 +420,19 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
             .collect();
         assert_eq!(sizes, [16, 20, 22, 24, 32, 40, 44, 48, 64, 96, 128]);
 
-        // The check of the current Archestra ends: the menu says so, and
-        // then it is the menu of the model for this computer.
+        // The check of the current Archestra ends: the first line says so
+        // with its sign, and then the menu is the menu of the model for
+        // this computer.
+        let sign_of = |sign: Sign| {
+            bytes_text(freedesktop::menu_icon(Icon::sign(sign)).expect("the picture of a sign"))
+        };
+        let no_answer = sign_of(Sign::Failed);
         let drawn = until("the end of the check", async || {
             let drawn = layout(conn, &name).await;
             drawn
-                .find(&|item| item.label() == "Can't reach acme")
+                .find(&|item| {
+                    item.label() == "acme" && item.properties.get("icon-data") == Some(&no_answer)
+                })
                 .is_some()
                 .then_some(drawn)
         })
@@ -431,16 +441,17 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         drawn.lines("", &mut seen);
         expected.lines("", &mut wanted);
         assert_eq!(seen, wanted);
-        // Each deployment opens its own lines, with its state after its
-        // name.
+        // Each deployment opens its own lines, with the sign of its state
+        // before its name.
         let staging = drawn
-            .find(&|item| item.label() == "staging\tDisconnected")
+            .find(&|item| item.label() == "staging")
             .expect("staging");
         assert_eq!(staging.properties["children-display"], "submenu");
-        // The line of an app has its logo, a PNG file in an array of bytes;
-        // a line of the tray icon itself has none.
+        assert_eq!(staging.properties["icon-data"], sign_of(Sign::Off));
+        // The line of an app has its logo with the sign of its state, a
+        // PNG file in an array of bytes; a line with no state has none.
         let app = drawn
-            .find(&|item| item.label().starts_with("Claude Code\t"))
+            .find(&|item| item.label() == "Claude Code")
             .expect("the line of Claude Code");
         let logo: OwnedVariant = conn
             .call_method(
@@ -457,9 +468,17 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
             .expect("a value");
         let logo = bytes_of(&logo).expect("an array of bytes");
         assert!(logo.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert_eq!(Some(logo.as_slice()), freedesktop::menu_icon("claude-code"));
+        // Not connected: this computer has the app, or has not.
+        let pictures = [Sign::Off, Sign::Missing].map(|sign| {
+            freedesktop::menu_icon(Icon {
+                sign: Some(sign),
+                ..Icon::app("claude-code")
+            })
+        });
+        assert!(pictures.contains(&Some(logo.as_slice())));
         assert_eq!(app.properties["icon-data"], bytes_text(&logo));
-        assert!(!staging.properties.contains_key("icon-data"));
+        let quit = drawn.find(&|item| item.label() == "Quit").expect("Quit");
+        assert!(!quit.properties.contains_key("icon-data"));
 
         // The tooltip follows the check.
         until("the tooltip", async || {

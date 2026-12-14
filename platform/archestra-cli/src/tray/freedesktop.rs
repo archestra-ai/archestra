@@ -15,12 +15,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::app_icons;
-use super::model::{Action, Entry, Mark};
+use super::model::{Action, Entry, Icon, Mark};
 use super::status::View;
-use crate::connect::apps::listed_ids;
 use crate::links::register::exec_word;
 
 /// The id of the root of the menu.
@@ -41,8 +40,8 @@ pub struct Node {
     /// The text, with `_` doubled: one `_` marks an access key there.
     pub label: String,
     pub enabled: bool,
-    /// The id of the app whose logo shows before the label.
-    pub icon: Option<&'static str>,
+    /// The picture before the label: a logo, a sign, or both.
+    pub icon: Option<Icon>,
     pub toggle: Option<Toggle>,
     /// It opens the children.
     pub submenu: bool,
@@ -291,6 +290,14 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.children = children(entries, &name, ids);
                 node
             }
+            Entry::Stated { label, sign } => {
+                // By its label: its sign changes with the state.
+                let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
+                node.label = label_text(label);
+                node.icon = Some(Icon::sign(*sign));
+                node.enabled = false;
+                node
+            }
         })
         .collect()
 }
@@ -346,23 +353,23 @@ pub fn without_logos(mut node: Node) -> Node {
     node
 }
 
-/// The logo of the app `app` as a PNG file, the `icon-data` of its line.
-/// `None`: no logo of that app. Made once: every tree of the menu has the
-/// same bytes, so a logo is no change from one tree to the next.
-pub fn menu_icon(app: &str) -> Option<&'static [u8]> {
-    static ICONS: OnceLock<Vec<(&'static str, Vec<u8>)>> = OnceLock::new();
-    ICONS
-        .get_or_init(|| {
-            listed_ids()
-                .filter_map(|id| {
-                    let logo = app_icons::logo(id, MENU_ICON_SIZE)?;
-                    Some((id, png(logo.size, &logo.rgba)))
-                })
-                .collect()
-        })
-        .iter()
-        .find(|(id, _)| *id == app)
-        .map(|(_, png)| png.as_slice())
+/// The picture `icon` as a PNG file, the `icon-data` of its line. `None`:
+/// no logo of that app, or nothing to draw. Each picture is made once and
+/// kept: every tree of the menu has the same bytes, so a picture is no
+/// change from one tree to the next. They are few: the apps times the
+/// signs.
+pub fn menu_icon(icon: Icon) -> Option<&'static [u8]> {
+    /// The file of a picture; `None` for one that has nothing to draw.
+    type File = Option<&'static [u8]>;
+    static ICONS: OnceLock<Mutex<HashMap<Icon, File>>> = OnceLock::new();
+    let mut icons = ICONS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    *icons.entry(icon).or_insert_with(|| {
+        let picture = app_icons::picture(icon, MENU_ICON_SIZE)?;
+        Some(Box::leak(png(picture.size, &picture.rgba).into_boxed_slice()) as &'static [u8])
+    })
 }
 
 /// A PNG file of `size` × `size` pixels from the top row down, each R, G,
@@ -771,8 +778,9 @@ pub const TERMINALS: &[(&str, &[&str])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connect::apps::listed_ids;
     use crate::tray::model::{
-        self, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, State, Step,
+        self, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State, Step,
     };
 
     fn state() -> State {
@@ -796,6 +804,7 @@ mod tests {
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
                         state: "Working…".to_owned(),
+                        sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
                     }],
                 },
@@ -816,6 +825,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: false,
+            signs: false,
         }
     }
 
@@ -832,7 +842,7 @@ mod tests {
                 // The app whose logo it is.
                 Property::Bytes(bytes) => {
                     let id = listed_ids()
-                        .find(|id| menu_icon(id) == Some(bytes))
+                        .find(|id| menu_icon(Icon::app(id)) == Some(bytes))
                         .expect("the logo of an app");
                     format!("{name}={id}")
                 }
@@ -990,8 +1000,8 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let codex = before.find(30).expect("the line of Codex");
-        assert_eq!(codex.icon, Some("codex"));
-        let png = menu_icon("codex").expect("a logo");
+        assert_eq!(codex.icon, Some(Icon::app("codex")));
+        let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
             codex
                 .properties()
@@ -1004,7 +1014,10 @@ mod tests {
         changed.apps[1].status = AppStatus::Connecting;
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
-        assert_eq!(after.find(30).expect("the same line").icon, Some("codex"));
+        assert_eq!(
+            after.find(30).expect("the same line").icon,
+            Some(Icon::app("codex"))
+        );
         assert!(
             changed
                 .iter()
@@ -1044,6 +1057,110 @@ mod tests {
         let mut found = Vec::new();
         with_icon(&before, &mut found);
         assert_eq!(found, ["Claude Code\tConnecting…", "Codex\tNot connected"]);
+    }
+
+    /// With signs, each line with a state has the picture of it and no
+    /// word for it: a client its logo with the sign, a deployment and a
+    /// step the sign alone. A line of a step cannot be clicked. The
+    /// picture changes with the state, and the line keeps its id.
+    #[test]
+    fn a_line_with_a_state_has_the_picture_of_its_sign() {
+        let signed = |state: State| State {
+            signs: true,
+            ..state
+        };
+        let mut running = signed(state());
+        running.apps[0].run = vec![Step::of("Tools", "Connecting…", Sign::Working)];
+        let mut ids = Ids::default();
+        let before = layout(&model::menu(&running), &mut ids);
+
+        fn pictures<'n>(node: &'n Node, found: &mut Vec<(&'n str, Icon, bool)>) {
+            if let Some(icon) = node.icon {
+                let png = menu_icon(icon).expect("a picture");
+                assert!(
+                    node.properties()
+                        .contains(&("icon-data", Property::Bytes(png))),
+                    "{}",
+                    node.label
+                );
+                found.push((&node.label, icon, node.enabled));
+            }
+            for child in &node.children {
+                pictures(child, found);
+            }
+        }
+        let mut found = Vec::new();
+        pictures(&before, &mut found);
+        let working = Icon {
+            sign: Some(Sign::Working),
+            ..Icon::app("claude-code")
+        };
+        let off = Icon {
+            sign: Some(Sign::Off),
+            ..Icon::app("codex")
+        };
+        assert_eq!(
+            found,
+            [
+                ("prod", Icon::sign(Sign::On), true),
+                ("prod", Icon::sign(Sign::On), true),
+                ("my__staging", Icon::sign(Sign::Off), true),
+                ("Clients", Icon::sign(Sign::Working), true),
+                ("Claude Code", working, true),
+                ("Tools", Icon::sign(Sign::Working), false),
+                ("Codex", off, true),
+                ("Local MCP bridge", Icon::sign(Sign::Off), true),
+            ]
+        );
+
+        // The step is done: the same line, with another picture.
+        fn labelled<'n>(node: &'n Node, label: &str) -> Option<&'n Node> {
+            if node.label == label {
+                return Some(node);
+            }
+            node.children
+                .iter()
+                .find_map(|child| labelled(child, label))
+        }
+        let step = labelled(&before, "Tools").expect("the line of the step").id;
+        running.apps[0].run = vec![Step::of("Tools", "Connected", Sign::On)];
+        let after = layout(&model::menu(&running), &mut ids);
+        let done = after.find(step).expect("the same line");
+        assert_eq!(
+            (done.label.as_str(), done.icon),
+            ("Tools", Some(Icon::sign(Sign::On)))
+        );
+        let Changes { changed, lost, .. } = changes(&before, &after);
+        assert_eq!(lost, Vec::new());
+        assert!(changed.iter().any(|(id, properties)| *id == step
+            && properties.contains(&(
+                "icon-data",
+                Property::Bytes(menu_icon(Icon::sign(Sign::On)).expect("a picture"))
+            ))));
+
+        // Each sign is a PNG file of the size of a menu, and not the file
+        // of another sign.
+        let mut files = Vec::new();
+        for sign in [
+            Sign::On,
+            Sign::Off,
+            Sign::Working,
+            Sign::Needs,
+            Sign::Failed,
+        ] {
+            let file = menu_icon(Icon::sign(sign)).expect("a picture");
+            let (size, pixels) = decoded(file);
+            assert_eq!(size, MENU_ICON_SIZE);
+            assert_eq!(
+                pixels,
+                app_icons::picture(Icon::sign(sign), MENU_ICON_SIZE)
+                    .expect("a picture")
+                    .rgba
+            );
+            assert!(!files.contains(&file), "{sign:?}");
+            files.push(file);
+        }
+        assert_eq!(menu_icon(Icon::sign(Sign::Missing)), None);
     }
 
     /// The chunks of a PNG file: the kind and the body of each, with its
@@ -1161,15 +1278,18 @@ mod tests {
     #[test]
     fn every_app_has_its_logo_as_a_png_file_for_the_menu() {
         for id in listed_ids() {
-            let file = menu_icon(id).unwrap_or_else(|| panic!("{id}"));
+            let file = menu_icon(Icon::app(id)).unwrap_or_else(|| panic!("{id}"));
             let (size, pixels) = decoded(file);
             assert_eq!(size, MENU_ICON_SIZE);
             let logo = app_icons::logo(id, MENU_ICON_SIZE).expect("a logo");
             assert_eq!((logo.size, &logo.rgba), (size, &pixels), "{id}");
             // The same bytes each time: a tree compares them.
-            assert!(std::ptr::eq(file, menu_icon(id).expect("a logo")));
+            assert!(std::ptr::eq(
+                file,
+                menu_icon(Icon::app(id)).expect("a logo")
+            ));
         }
-        assert_eq!(menu_icon("no-such-app"), None);
+        assert_eq!(menu_icon(Icon::app("no-such-app")), None);
     }
 
     /// An item keeps its id when the menu changes around it; an item that
@@ -1477,6 +1597,7 @@ mod tests {
                 crate::tray::status::Row {
                     label: "Tools".to_owned(),
                     state: "Connected".to_owned(),
+                    sign: Sign::On,
                     attention: false,
                     note: None,
                     indent: false,
@@ -1484,6 +1605,7 @@ mod tests {
                 crate::tray::status::Row {
                     label: "Plugins".to_owned(),
                     state: "Needs a step".to_owned(),
+                    sign: Sign::Needs,
                     attention: true,
                     note: Some("Install the plugin.".to_owned()),
                     indent: false,
@@ -1491,6 +1613,7 @@ mod tests {
                 crate::tray::status::Row {
                     label: "Sign-in to the MCP gateway".to_owned(),
                     state: "Needed".to_owned(),
+                    sign: Sign::Needs,
                     attention: true,
                     note: None,
                     indent: false,

@@ -61,6 +61,10 @@ pub struct State {
     /// The current deployment keeps the setup of a client that is
     /// disconnected, and connects it again with no approval.
     pub keeps_setups: bool,
+    /// The menu of this desktop draws a picture before a line: a line says
+    /// its state with its [`Sign`], and not with words. The renderer sets
+    /// it; the words are for a menu that draws no picture.
+    pub signs: bool,
 }
 
 /// What the last check of the current context's Archestra said.
@@ -85,6 +89,25 @@ pub enum Health {
     /// The Archestra of the context does not answer, or the contexts
     /// cannot be read.
     Failed,
+}
+
+/// The state of a line of the menu, as a picture before its label: a menu
+/// that draws pictures says a state with one, and not with words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sign {
+    /// Connected, running, done: a green dot.
+    On,
+    /// Not connected, stopped, not started: a grey ring.
+    Off,
+    /// In work: a blue dot.
+    Working,
+    /// It needs the person: an amber dot with an exclamation mark.
+    Needs,
+    /// It failed, or does not answer: a red dot with an exclamation mark.
+    Failed,
+    /// Not on this computer. A logo is faint; a line with no logo has no
+    /// picture.
+    Missing,
 }
 
 /// The contexts, as `contexts::list` gives them.
@@ -129,14 +152,28 @@ pub struct AppLine {
     pub run: Vec<Step>,
 }
 
-/// A step of a run in work, in the words of its window.
+/// A step of a run in work or of a setup, in the words of its window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub label: String,
     pub state: String,
+    /// The state as a picture.
+    pub sign: Sign,
     /// Under the step: the code to compare with the browser, what to do,
     /// or why it failed.
     pub note: Option<String>,
+}
+
+impl Step {
+    /// A step with nothing under it.
+    pub fn of(label: &str, state: &str, sign: Sign) -> Self {
+        Self {
+            label: label.to_owned(),
+            state: state.to_owned(),
+            sign,
+            note: None,
+        }
+    }
 }
 
 /// The setup of an app that is connected.
@@ -144,7 +181,7 @@ pub struct Step {
 pub struct Setup {
     /// Each step, its parts then its sign-in: the name and the state, in the
     /// words of the status window (`status::setup_steps`).
-    pub steps: Vec<(String, String)>,
+    pub steps: Vec<Step>,
     /// The sign-in to the MCP gateway is not done.
     pub sign_in_needed: bool,
     /// A step needs the person, or failed: the window of the setup says
@@ -303,13 +340,44 @@ pub enum Entry {
         mark: Mark,
     },
     /// A line that opens more lines. `detail` shows at its right edge;
-    /// `icon` is the id of the app whose logo shows before the label.
+    /// `icon` is the picture before the label.
     Submenu {
         label: String,
         detail: Option<String>,
-        icon: Option<&'static str>,
+        icon: Option<Icon>,
         entries: Vec<Entry>,
     },
+    /// A line that only says the state of something, with a picture: its
+    /// sign before its label. Greyed, as a note is.
+    Stated {
+        label: String,
+        sign: Sign,
+    },
+}
+
+/// The picture before the label of a line: the logo of an app, the sign of
+/// a state, or the logo with the sign as a badge in its corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Icon {
+    /// The id of the app whose logo it is.
+    pub app: Option<&'static str>,
+    pub sign: Option<Sign>,
+}
+
+impl Icon {
+    pub fn app(app: &'static str) -> Self {
+        Self {
+            app: Some(app),
+            sign: None,
+        }
+    }
+
+    pub fn sign(sign: Sign) -> Self {
+        Self {
+            app: None,
+            sign: Some(sign),
+        }
+    }
 }
 
 /// The first word of the line that opens the clients.
@@ -332,11 +400,25 @@ pub fn menu(state: &State) -> Vec<Entry> {
     let current = contexts.iter().find(|context| context.current);
     // The connection first: its line says the state, and opens the
     // contexts.
+    // With pictures, the sign says the state and the label is the
+    // deployment alone.
+    let (label, icon) = match current.filter(|_| state.signs) {
+        Some(current) => (
+            current.shown(),
+            Some(Icon::sign(match health(state) {
+                Health::Connected => Sign::On,
+                Health::Connecting => Sign::Working,
+                Health::NotConnected => Sign::Off,
+                Health::Failed => Sign::Failed,
+            })),
+        ),
+        None => (connection(state), None),
+    };
     let mut entries = vec![
         Entry::Submenu {
-            label: connection(state),
+            label,
             detail: None,
-            icon: None,
+            icon,
             entries: context_entries(contexts, state),
         },
         Entry::Separator,
@@ -351,17 +433,24 @@ pub fn menu(state: &State) -> Vec<Entry> {
         // of them all is in its label, not at the right edge: a menu is as
         // wide as its widest label plus its widest detail, and the widest
         // label here (the connection) has none.
+        let (clients_sign, clients_words) = clients_state(&state.apps);
         entries.push(Entry::Submenu {
-            label: format!("{CLIENTS} · {}", clients_detail(&state.apps)),
+            label: if state.signs {
+                CLIENTS.to_owned()
+            } else {
+                format!("{CLIENTS} · {clients_words}")
+            },
             detail: None,
-            icon: None,
+            icon: state.signs.then_some(Icon::sign(clients_sign)),
             entries: clients_entries(state),
         });
         entries.push(Entry::Submenu {
             label: "Local MCP bridge".to_owned(),
             detail: None,
-            icon: None,
-            entries: bridge_entries(&state.bridge, current),
+            icon: state
+                .signs
+                .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
+            entries: bridge_entries(&state.bridge, current, state.signs),
         });
         entries.push(Entry::Separator);
     }
@@ -457,7 +546,7 @@ fn not_set_up(state: &State) -> Vec<Entry> {
 /// sign-in that is needed, else how many are connected. The menu is the
 /// current context's: a client that is connected to another context is not
 /// connected here, in this line and in its own.
-fn clients_detail(apps: &[AppLine]) -> String {
+fn clients_state(apps: &[AppLine]) -> (Sign, String) {
     let busy = any_in_work(apps);
     let connected: Vec<&AppLine> = apps
         .iter()
@@ -467,10 +556,10 @@ fn clients_detail(apps: &[AppLine]) -> String {
         .iter()
         .any(|app| app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed));
     match connected.len() {
-        _ if busy => "Working…".to_owned(),
-        _ if sign_in_needed => "Sign-in needed".to_owned(),
-        0 => "None connected".to_owned(),
-        count => format!("{count} connected"),
+        _ if busy => (Sign::Working, "Working…".to_owned()),
+        _ if sign_in_needed => (Sign::Needs, "Sign-in needed".to_owned()),
+        0 => (Sign::Off, "None connected".to_owned()),
+        count => (Sign::On, format!("{count} connected")),
     }
 }
 
@@ -560,7 +649,11 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 /// the current deployment has no line: one that the deployment does not
 /// offer, and one that it sets up on its Connect page only.
 fn clients_entries(state: &State) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = state.apps.iter().filter_map(app_entry).collect();
+    let mut entries: Vec<Entry> = state
+        .apps
+        .iter()
+        .filter_map(|app| app_entry(app, state.signs))
+        .collect();
     if !entries.is_empty() {
         entries.push(Entry::Separator);
     }
@@ -577,29 +670,30 @@ fn clients_entries(state: &State) -> Vec<Entry> {
 pub const MORE_CLIENTS: &str = "More clients…";
 
 /// The line of a client. `None`: the program cannot connect it to the
-/// current deployment, so the menu does not list it.
-fn app_entry(app: &AppLine) -> Option<Entry> {
+/// current deployment, so the menu does not list it. With `signs`, the
+/// state is the badge on the logo, and the line has no words for it.
+fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
     let action = |label: &str, action: Action| item(label.to_owned(), action, Mark::None);
     let connect = |label: &str| action(label, Action::Connect { app: app.id });
     let disconnect = || action("Disconnect", Action::Disconnect { app: app.id });
     let show = || action("Show status…", Action::ShowStatus { app: app.id });
     let cancel = || action("Cancel", Action::Cancel { app: app.id });
     let mut entries = Vec::new();
-    let detail = match &app.status {
+    let (sign, detail) = match &app.status {
         AppStatus::NotConnected => {
             entries.extend(app.failed_run.then(show));
             entries.push(connect("Connect"));
-            "Not connected".to_owned()
+            (Sign::Off, "Not connected")
         }
         // The deployment keeps its setup: Connect needs no approval.
         AppStatus::Remembered => {
             entries.extend(app.failed_run.then(show));
             entries.push(connect("Connect"));
-            "Disconnected".to_owned()
+            (Sign::Off, "Disconnected")
         }
         AppStatus::NotInstalled => {
             entries.push(action("Install", Action::Install { app: app.id }));
-            "Not installed".to_owned()
+            (Sign::Missing, "Not installed")
         }
         AppStatus::Disabled | AppStatus::PageOnly => return None,
         AppStatus::ConnectedElsewhere(context) => {
@@ -611,7 +705,7 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
             entries.extend((app.setup.is_some() || app.failed_run).then(show));
             entries.push(connect("Connect"));
             entries.push(disconnect());
-            "Not connected".to_owned()
+            (Sign::Off, "Not connected")
         }
         AppStatus::Connected => {
             // The steps of the setup and their states, then what to do.
@@ -619,11 +713,7 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
             let steps = setup
                 .map(|setup| setup.steps.as_slice())
                 .unwrap_or_default();
-            entries.extend(
-                steps
-                    .iter()
-                    .map(|(label, state)| Entry::Note(format!("{label}\t{state}"))),
-            );
+            entries.extend(steps.iter().map(|step| step_entry(step, signs)));
             if !steps.is_empty() {
                 entries.push(Entry::Separator);
             }
@@ -640,54 +730,76 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
             entries.push(connect("Connect again"));
             entries.push(disconnect());
             if sign_in_needed {
-                "Sign-in needed".to_owned()
+                (Sign::Needs, "Sign-in needed")
             } else {
-                "Connected".to_owned()
+                (Sign::On, "Connected")
             }
         }
         AppStatus::EarlierVersion => {
+            // The sign says "not connected" only: a note says the rest.
+            if signs {
+                entries.push(Entry::Note(EARLIER_VERSION.to_owned()));
+                entries.push(Entry::Separator);
+            }
             entries.extend(app.failed_run.then(show));
             entries.push(connect("Connect"));
             entries.push(disconnect());
-            "Set up by an earlier version".to_owned()
+            (Sign::Off, EARLIER_VERSION)
         }
         AppStatus::Connecting => {
-            entries.extend(run_entries(&app.run));
+            entries.extend(run_entries(&app.run, signs));
             entries.extend([show(), cancel()]);
-            "Connecting…".to_owned()
+            (Sign::Working, "Connecting…")
         }
         AppStatus::SigningIn => {
-            entries.extend(run_entries(&app.run));
+            entries.extend(run_entries(&app.run, signs));
             entries.extend([show(), cancel()]);
-            "Signing in…".to_owned()
+            (Sign::Working, "Signing in…")
         }
         AppStatus::Reconnecting => {
-            entries.extend(run_entries(&app.run));
+            entries.extend(run_entries(&app.run, signs));
             entries.push(show());
-            "Connecting…".to_owned()
+            (Sign::Working, "Connecting…")
         }
         // A disconnect has no cancel: it puts back what the setup changed.
         AppStatus::Disconnecting => {
-            entries.extend(run_entries(&app.run));
+            entries.extend(run_entries(&app.run, signs));
             entries.push(show());
-            "Disconnecting…".to_owned()
+            (Sign::Working, "Disconnecting…")
         }
     };
     Some(Entry::Submenu {
         label: app.label.to_owned(),
-        detail: Some(detail),
-        icon: Some(app.id),
+        detail: (!signs).then(|| detail.to_owned()),
+        icon: Some(Icon {
+            sign: signs.then_some(sign),
+            ..Icon::app(app.id)
+        }),
         entries,
     })
 }
 
-/// The steps of a run in work, as lines that only say something: each
-/// step with its state, and the note under it on a line of its own. A
-/// separator ends them.
-fn run_entries(steps: &[Step]) -> Vec<Entry> {
+const EARLIER_VERSION: &str = "Set up by an earlier version";
+
+/// A step and its state: its sign before its label, or its state in words
+/// at the right edge.
+fn step_entry(step: &Step, signs: bool) -> Entry {
+    if signs {
+        Entry::Stated {
+            label: step.label.clone(),
+            sign: step.sign,
+        }
+    } else {
+        Entry::Note(format!("{}\t{}", step.label, step.state))
+    }
+}
+
+/// The steps of a run in work, each with what is under it, then a
+/// separator.
+fn run_entries(steps: &[Step], signs: bool) -> Vec<Entry> {
     let mut entries = Vec::new();
     for step in steps {
-        entries.push(Entry::Note(format!("{}\t{}", step.label, step.state)));
+        entries.push(step_entry(step, signs));
         entries.extend(step.note.clone().map(Entry::Note));
     }
     if !entries.is_empty() {
@@ -738,17 +850,15 @@ fn context_entries(contexts: &[ContextLine], state: &State) -> Vec<Entry> {
             lines.push(Entry::Separator);
             lines.push(line("Rename…", Action::RenameContext { name: name() }));
             lines.push(line("Remove…", Action::RemoveContext { name: name() }));
+            let (sign, words) = if context.connected {
+                (Sign::On, "Connected")
+            } else {
+                (Sign::Off, "Disconnected")
+            };
             Entry::Submenu {
                 label: context.shown(),
-                detail: Some(
-                    if context.connected {
-                        "Connected"
-                    } else {
-                        "Disconnected"
-                    }
-                    .to_owned(),
-                ),
-                icon: None,
+                detail: (!state.signs).then(|| words.to_owned()),
+                icon: state.signs.then_some(Icon::sign(sign)),
                 entries: lines,
             }
         })
@@ -764,7 +874,7 @@ pub const ADD_HOST: &str = "Add host…";
 /// The lines of the MCP bridge, which is the connected deployment's: it
 /// starts when the deployment connects and stops when it disconnects. A
 /// deployment that is disconnected has nothing to start here.
-fn bridge_entries(bridge: &Bridge, current: &ContextLine) -> Vec<Entry> {
+fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<Entry> {
     // The MCP bridge runs only with the connected deployment: while this
     // one is disconnected its lines say so, and start nothing.
     if !current.connected {
@@ -790,6 +900,9 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine) -> Vec<Entry> {
             Entry::Note(BRIDGE_NOT_SET_UP.to_owned()),
             item("Set up…".to_owned(), Action::StartBridge, Mark::None),
         ],
+        // With pictures, the line of the MCP bridge has the sign of
+        // "stopped" and "running": no line here says it again in words.
+        Bridge::Stopped { at_login: on } if signs => vec![start(), at_login(*on)],
         Bridge::Stopped { at_login: on } => {
             vec![Entry::Note("Stopped".to_owned()), start(), at_login(*on)]
         }
@@ -797,15 +910,48 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine) -> Vec<Entry> {
             at_login: on,
             servers,
         } => {
-            let mut entries = vec![Entry::Note(running_line(servers.as_deref()))];
+            let mut entries = Vec::new();
+            if !signs {
+                entries.push(Entry::Note(running_line(servers.as_deref())));
+            } else if servers.as_ref().is_some_and(Vec::is_empty) {
+                entries.push(Entry::Note("No servers".to_owned()));
+            }
             for (name, state) in servers.iter().flatten() {
-                entries.push(Entry::Note(format!("{name}: {}", server_words(state))));
+                entries.push(if signs {
+                    Entry::Stated {
+                        label: name.clone(),
+                        sign: server_sign(state),
+                    }
+                } else {
+                    Entry::Note(format!("{name}: {}", server_words(state)))
+                });
             }
             entries.push(item("Stop".to_owned(), Action::StopBridge, Mark::None));
             entries.push(at_login(*on));
             entries
         }
         Bridge::Busy => vec![Entry::Note("Working…".to_owned())],
+    }
+}
+
+/// The sign of the line of the MCP bridge.
+fn bridge_sign(bridge: &Bridge, current: &ContextLine) -> Sign {
+    match bridge {
+        Bridge::Busy => Sign::Working,
+        Bridge::Running { .. } if current.connected => Sign::On,
+        Bridge::Running { .. } | Bridge::Stopped { .. } | Bridge::NotLinked => Sign::Off,
+    }
+}
+
+/// The sign of an MCP server, from the name of its state in the state
+/// file.
+fn server_sign(state: &str) -> Sign {
+    match state {
+        "running" => Sign::On,
+        "starting" => Sign::Working,
+        "failed" => Sign::Failed,
+        "no_command" => Sign::Needs,
+        _ => Sign::Off,
     }
 }
 
@@ -904,6 +1050,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: true,
+            signs: false,
         }
     }
 
@@ -946,9 +1093,21 @@ mod tests {
                         .as_ref()
                         .map(|detail| format!(" | {detail}"))
                         .unwrap_or_default();
-                    let icon = icon.map(|icon| format!("[{icon}] ")).unwrap_or_default();
+                    // The logo, then the sign: "[codex] ", "[On] ",
+                    // "[codex On] ".
+                    let icon = icon
+                        .map(|icon| {
+                            let sign = icon.sign.map(|sign| format!("{sign:?}"));
+                            let parts: Vec<&str> =
+                                icon.app.into_iter().chain(sign.as_deref()).collect();
+                            format!("[{}] ", parts.join(" "))
+                        })
+                        .unwrap_or_default();
                     lines.push(format!("{indent}{icon}{label}{detail} >"));
                     draw(entries, &format!("{indent}    "), lines);
+                }
+                Entry::Stated { label, sign } => {
+                    lines.push(format!("{indent}[{sign:?}] {label}"));
                 }
             }
         }
@@ -1015,6 +1174,9 @@ mod tests {
         menu(state)
             .into_iter()
             .find_map(|entry| match entry {
+                Entry::Submenu { label, entries, .. } if label == "Clients" => {
+                    Some((String::new(), entries))
+                }
                 Entry::Submenu { label, entries, .. } => label
                     .strip_prefix("Clients · ")
                     .map(|detail| (detail.to_owned(), entries)),
@@ -1698,6 +1860,227 @@ mod tests {
         assert_eq!(tooltip(&state), "Archestra\nConnected to 127.0.0.1:3611");
     }
 
+    /// A menu that draws pictures says each state with its sign, before
+    /// the label, and has no word for it: the deployment of the first line
+    /// and each deployment, the clients and each client, each step, the MCP
+    /// bridge and each of its servers.
+    #[test]
+    fn with_pictures_a_state_is_a_sign_and_not_a_word() {
+        let signed = |state: State| State {
+            signs: true,
+            ..state
+        };
+        assert_eq!(
+            drawn(&menu(&signed(state()))),
+            [
+                "[On] acme.example.com >",
+                "    [On] acme.example.com >",
+                "        https://acme.example.com",
+                "        ---",
+                "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
+                "        Reconnect -> ReconnectAll",
+                "        ---",
+                "        Rename… -> RenameContext { name: \"acme.example.com\" }",
+                "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
+                "    ---",
+                "    Add host… -> AddContext",
+                "---",
+                "Connect all -> ConnectAll",
+                "Reconnect all -> ReconnectAll",
+                "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }",
+                "---",
+                "[On] Clients >",
+                "    [claude-code On] Claude Code >",
+                "        Connect again -> Connect { app: \"claude-code\" }",
+                "        Disconnect -> Disconnect { app: \"claude-code\" }",
+                "    [codex Off] Codex >",
+                "        Connect -> Connect { app: \"codex\" }",
+                "    ---",
+                "    More clients… -> OpenConnectPage",
+                "[On] Local MCP bridge >",
+                "    [On] files",
+                "    Stop -> StopBridge",
+                "    Start at login [x] -> BridgeAtLogin { on: false }",
+                "---",
+                "Check for updates -> CheckForUpdates",
+                "Start at login [x] -> AtLogin { on: false }",
+                "Quit -> Quit",
+            ]
+        );
+
+        // The first line: the deployment with the sign of the connection.
+        let first = |state: State| drawn(&menu(&signed(state)))[0].clone();
+        let reach = |reach: Reach| State { reach, ..state() };
+        assert_eq!(first(reach(Reach::Unknown)), "[Working] acme.example.com >");
+        assert_eq!(
+            first(reach(Reach::Unreachable)),
+            "[Failed] acme.example.com >"
+        );
+        let mut disconnected = state();
+        let Contexts::Ready(contexts) = &mut disconnected.contexts else {
+            panic!("contexts");
+        };
+        contexts[0].connected = false;
+        let lines = drawn(&menu(&signed(disconnected)));
+        assert_eq!(lines[0], "[Off] acme.example.com >");
+        assert_eq!(lines[1], "    [Off] acme.example.com >");
+        // The MCP bridge of a deployment that is disconnected is off.
+        assert!(lines.contains(&"[Off] Local MCP bridge >".to_owned()));
+        // No deployment is the current one: nothing has a state.
+        let none = State {
+            contexts: Contexts::Ready(vec![context("acme.example.com", false)]),
+            ..state()
+        };
+        assert_eq!(first(none), "Not connected >");
+
+        // Each client: its logo with the sign of its state, and no word.
+        let line = |status: AppStatus, setup: Option<Setup>| {
+            let state = signed(State {
+                apps: vec![AppLine {
+                    setup,
+                    ..app("codex", "Codex", status)
+                }],
+                ..state()
+            });
+            let (clients, lines) = (top(&state), drawn(&clients_menu(&state).1));
+            let clients = clients
+                .iter()
+                .find(|line| line.ends_with("Clients >"))
+                .expect("the clients")
+                .clone();
+            (clients, lines[0].clone())
+        };
+        let of = |clients: &str, client: &str| (clients.to_owned(), client.to_owned());
+        assert_eq!(
+            line(AppStatus::Connected, None),
+            of("[On] Clients >", "[codex On] Codex >")
+        );
+        assert_eq!(
+            line(AppStatus::Connected, Some(setup("Needed", false))),
+            of("[Needs] Clients >", "[codex Needs] Codex >")
+        );
+        for status in [
+            AppStatus::NotConnected,
+            AppStatus::Remembered,
+            AppStatus::ConnectedElsewhere("staging".to_owned()),
+            AppStatus::EarlierVersion,
+        ] {
+            assert_eq!(
+                line(status, None),
+                of("[Off] Clients >", "[codex Off] Codex >")
+            );
+        }
+        assert_eq!(
+            line(AppStatus::NotInstalled, None),
+            of("[Off] Clients >", "[codex Missing] Codex >")
+        );
+        for status in [
+            AppStatus::Connecting,
+            AppStatus::Reconnecting,
+            AppStatus::SigningIn,
+            AppStatus::Disconnecting,
+        ] {
+            assert_eq!(
+                line(status, None),
+                of("[Working] Clients >", "[codex Working] Codex >")
+            );
+        }
+
+        // The steps of a setup, and of a run with what is under a step.
+        let steps = signed(State {
+            apps: vec![
+                AppLine {
+                    setup: Some(setup("Needed", false)),
+                    ..app("claude-code", "Claude Code", AppStatus::Connected)
+                },
+                AppLine {
+                    run: vec![Step {
+                        note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        ..Step::of("Approval in the browser", "Waiting for you", Sign::Working)
+                    }],
+                    ..app("codex", "Codex", AppStatus::Connecting)
+                },
+                app("cursor", "Cursor", AppStatus::EarlierVersion),
+            ],
+            ..state()
+        });
+        assert_eq!(
+            clients(&steps).1,
+            [
+                "[claude-code Needs] Claude Code >",
+                "    [On] Tools",
+                "    [Needs] Plugins",
+                "    [Needs] Sign-in to the MCP gateway",
+                "    ---",
+                "    Sign in to the MCP gateway -> SignIn { app: \"claude-code\" }",
+                "    Show status… -> ShowStatus { app: \"claude-code\" }",
+                "    Connect again -> Connect { app: \"claude-code\" }",
+                "    Disconnect -> Disconnect { app: \"claude-code\" }",
+                "[codex Working] Codex >",
+                "    [Working] Approval in the browser",
+                "    Check that the page shows the code ABCD-1234.",
+                "    ---",
+                "    Show status… -> ShowStatus { app: \"codex\" }",
+                "    Cancel -> Cancel { app: \"codex\" }",
+                // The sign says "not connected" only: a note says the rest.
+                "[cursor Off] Cursor >",
+                "    Set up by an earlier version",
+                "    ---",
+                "    Connect -> Connect { app: \"cursor\" }",
+                "    Disconnect -> Disconnect { app: \"cursor\" }",
+            ]
+        );
+
+        // The MCP bridge: its sign, and the sign of each server.
+        let bridge = |bridge: Bridge| {
+            let state = signed(State { bridge, ..state() });
+            let line = top(&state)
+                .into_iter()
+                .find(|line| line.ends_with("Local MCP bridge >"))
+                .expect("the MCP bridge");
+            (line, bridge_lines(&state))
+        };
+        let servers = |servers: &[(&str, &str)]| Bridge::Running {
+            at_login: false,
+            servers: Some(
+                servers
+                    .iter()
+                    .map(|(name, state)| ((*name).to_owned(), (*state).to_owned()))
+                    .collect(),
+            ),
+        };
+        let (line, lines) = bridge(servers(&[
+            ("files", "running"),
+            ("git", "starting"),
+            ("db", "failed"),
+            ("mail", "no_command"),
+            ("old", "stopped"),
+        ]));
+        assert_eq!(line, "[On] Local MCP bridge >");
+        assert_eq!(
+            lines[..5],
+            [
+                "[On] files",
+                "[Working] git",
+                "[Failed] db",
+                "[Needs] mail",
+                "[Off] old"
+            ]
+        );
+        assert_eq!(bridge(servers(&[])).1[0], "No servers");
+        let (line, lines) = bridge(Bridge::Stopped { at_login: true });
+        assert_eq!(line, "[Off] Local MCP bridge >");
+        assert_eq!(
+            lines,
+            [
+                "Start -> StartBridge",
+                "Start at login [x] -> BridgeAtLogin { on: false }"
+            ]
+        );
+        assert_eq!(bridge(Bridge::Busy).0, "[Working] Local MCP bridge >");
+        assert_eq!(bridge(Bridge::NotLinked).0, "[Off] Local MCP bridge >");
+    }
+
     /// The clients are the ones that the program connects to the current
     /// deployment. One that this computer does not have opens the page
     /// that installs it. One that the deployment does not offer, or sets up
@@ -1750,9 +2133,13 @@ mod tests {
     fn setup(sign_in: &str, signed_in: bool) -> Setup {
         Setup {
             steps: vec![
-                ("Tools".to_owned(), "Connected".to_owned()),
-                ("Plugins".to_owned(), "Needs a step".to_owned()),
-                ("Sign-in to the MCP gateway".to_owned(), sign_in.to_owned()),
+                Step::of("Tools", "Connected", Sign::On),
+                Step::of("Plugins", "Needs a step", Sign::Needs),
+                Step::of(
+                    "Sign-in to the MCP gateway",
+                    sign_in,
+                    if signed_in { Sign::On } else { Sign::Needs },
+                ),
             ],
             sign_in_needed: !signed_in,
             needs_person: true,
@@ -1819,7 +2206,7 @@ mod tests {
         let done = State {
             apps: vec![AppLine {
                 setup: Some(Setup {
-                    steps: vec![("Tools".to_owned(), "Connected".to_owned())],
+                    steps: vec![Step::of("Tools", "Connected", Sign::On)],
                     ..Setup::default()
                 }),
                 ..app("claude-code", "Claude Code", AppStatus::Connected)

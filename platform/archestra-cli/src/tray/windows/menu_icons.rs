@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::tray::app_icons::{self, Logo};
+use crate::tray::model::Icon;
 
 /// The bitmaps of the logos of one menu, its submenus included.
 pub(super) struct MenuIcons {
@@ -55,14 +56,13 @@ impl MenuIcons {
         }
     }
 
-    /// Puts the logo of `app` before the label of the last item of `menu`.
-    /// An app with no logo, or a bitmap that cannot be made, leaves the
-    /// line as it is.
-    pub(super) fn set_on_last(&mut self, menu: HMENU, app: &str) {
-        let Some(logo) = app_icons::logo(app, self.size) else {
+    /// Puts the picture `icon` before the label of the last item of `menu`:
+    /// the logo of an app, the sign of a state, or both. An app with no
+    /// logo, or a bitmap that cannot be made, leaves the line as it is.
+    pub(super) fn set_on_last(&mut self, menu: HMENU, icon: Icon) {
+        let Some(logo) = app_icons::picture(icon, self.size) else {
             return;
         };
-        let logo = logo.fitted(self.size);
         let Some(bitmap) = bitmap(&logo) else {
             return;
         };

@@ -101,7 +101,7 @@ use super::child::ChildProgram;
 use super::handover::{Listener, Message};
 use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
-use super::model::{self, Action, Entry, Health, Mark, PRODUCT};
+use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
@@ -687,6 +687,8 @@ fn show_menu(window: HWND) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        // A menu of Windows draws a bitmap before any line.
+        signs: true,
     });
     let entries = model::menu(&state);
     let Some(action) = popup(window, &entries) else {
@@ -821,8 +823,12 @@ fn build_menu(
                 };
                 append(MF_STRING | MF_POPUP, submenu as usize, Some(&text));
                 if let Some(icon) = icon {
-                    icons.set_on_last(menu, icon);
+                    icons.set_on_last(menu, *icon);
                 }
+            }
+            Entry::Stated { label, sign } => {
+                append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(label)));
+                icons.set_on_last(menu, Icon::sign(*sign));
             }
         }
     }

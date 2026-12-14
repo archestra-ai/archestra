@@ -273,6 +273,8 @@ impl Shared {
             check: check.as_ref(),
             asked: &asked,
             at_login: self.login.is_on(),
+            // The signs are pictures as the logos are.
+            signs: self.logos,
         });
         let entries = model::menu(&state);
         let mut menu = self.menu();

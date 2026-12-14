@@ -7,7 +7,7 @@
 //! Windows takes the image of the `.ico` with the badge
 //! ([`badged_dib`]), Linux the pixmaps of the item ([`badged_argb`]).
 
-use super::model::Health;
+use super::model::{Health, Sign};
 
 /// How the badge of a state looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,24 +17,69 @@ pub struct Badge {
     /// A white exclamation mark in it: the state is not told by the colour
     /// alone.
     pub mark: bool,
+    /// A ring, with nothing in it: "off" is not told by the colour alone.
+    pub hollow: bool,
 }
+
+const GREEN: [u8; 3] = [0x2d, 0xb5, 0x4e];
+const GREY: [u8; 3] = [0x8e, 0x8e, 0x93];
+const RED: [u8; 3] = [0xe5, 0x48, 0x4d];
+const BLUE: [u8; 3] = [0x3b, 0x82, 0xf6];
+const AMBER: [u8; 3] = [0xe0, 0x9a, 0x1a];
 
 /// The badge of a state. Mid tones, which read on a light and on a dark
 /// taskbar.
 pub fn badge(health: Health) -> Badge {
-    match health {
-        Health::Connected => Badge {
-            colour: [0x2d, 0xb5, 0x4e],
-            mark: false,
-        },
-        Health::NotConnected | Health::Connecting => Badge {
-            colour: [0x8e, 0x8e, 0x93],
-            mark: false,
-        },
-        Health::Failed => Badge {
-            colour: [0xe5, 0x48, 0x4d],
-            mark: true,
-        },
+    let (colour, mark) = match health {
+        Health::Connected => (GREEN, false),
+        Health::NotConnected | Health::Connecting => (GREY, false),
+        Health::Failed => (RED, true),
+    };
+    Badge {
+        colour,
+        mark,
+        hollow: false,
+    }
+}
+
+/// The badge of the state of a line of the menu, in the colours of the
+/// badge of the tray icon. Mid tones, which read on a light and on a dark
+/// menu. `None`: [`Sign::Missing`], which is no badge (the logo is faint).
+pub fn sign_badge(sign: Sign) -> Option<Badge> {
+    let (colour, mark, hollow) = match sign {
+        Sign::On => (GREEN, false, false),
+        Sign::Off => (GREY, false, true),
+        Sign::Working => (BLUE, false, false),
+        Sign::Needs => (AMBER, true, false),
+        Sign::Failed => (RED, true, false),
+        Sign::Missing => return None,
+    };
+    Some(Badge {
+        colour,
+        mark,
+        hollow,
+    })
+}
+
+/// Where a badge is on an image, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place {
+    centre: f32,
+    radius: f32,
+    /// The image is cleared up to here around the centre.
+    clear: f32,
+}
+
+/// The badge in the lower right corner of an icon of `size` pixels. The
+/// dot is a little less than half as wide as the icon: 7 pixels at 16, 11
+/// at 24. Larger, it hides the mark of the logo.
+fn corner(size: usize) -> Place {
+    let side = size as f32;
+    let radius = side * RADIUS;
+    Place {
+        centre: side - radius,
+        radius,
+        clear: radius + (side * 0.07).max(1.0),
     }
 }
 
@@ -43,17 +88,65 @@ pub fn badge(health: Health) -> Badge {
 /// ring around the dot, so that the dot stands apart from the tile on any
 /// taskbar.
 pub fn draw(rgba: &mut [u8], size: usize, health: Health) {
+    paint(rgba, size, badge(health), corner(size));
+}
+
+/// Draws the badge of `sign` on the logo of a line of the menu, as
+/// [`draw`] does on the tray icon. [`Sign::Missing`] has no badge: the
+/// logo is made faint, as the line of a thing that is not there.
+pub fn draw_sign(rgba: &mut [u8], size: usize, sign: Sign) {
+    match sign_badge(sign) {
+        Some(badge) => paint(rgba, size, badge, corner(size)),
+        None => {
+            for pixel in rgba.chunks_exact_mut(4) {
+                pixel[3] = ((u32::from(pixel[3]) * FAINT + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
+/// How much of a logo stays on the line of a thing that is not there, of
+/// 255.
+const FAINT: u32 = 102;
+
+/// The sign alone, for a line with no logo: `size` × `size` pixels, RGBA
+/// with straight alpha, the top row first. The dot is in the middle, and a
+/// little more than half as wide as the icon, as the bullet of a line.
+/// [`Sign::Missing`] is a clear image.
+pub fn sign_image(size: usize, sign: Sign) -> Vec<u8> {
+    let mut rgba = vec![0; size * size * 4];
+    if let Some(badge) = sign_badge(sign) {
+        let side = size as f32;
+        let place = Place {
+            centre: side / 2.0,
+            radius: side * ALONE,
+            clear: 0.0,
+        };
+        paint(&mut rgba, size, badge, place);
+    }
+    rgba
+}
+
+/// The radius of a sign alone, as a part of the side of its icon.
+const ALONE: f32 = 0.3;
+
+/// How wide the line of a ring is, as a part of its radius.
+const RING: f32 = 0.42;
+
+fn paint(rgba: &mut [u8], size: usize, badge: Badge, place: Place) {
     if size == 0 || rgba.len() != size * size * 4 {
         return;
     }
-    let badge = badge(health);
-    let side = size as f32;
-    // The dot is a little less than half as wide as the icon, in its
-    // corner: 7 pixels at 16, 11 at 24. Larger, it hides the mark of the
-    // logo.
-    let radius = side * RADIUS;
-    let centre = side - radius;
-    let ring = radius + (side * 0.07).max(1.0);
+    let Place {
+        centre,
+        radius,
+        clear: ring,
+    } = place;
+    let inner = if badge.hollow {
+        radius * (1.0 - RING)
+    } else {
+        -1.0
+    };
     for y in 0..size {
         for x in 0..size {
             let (mut clear, mut dot, mut mark) = (0.0_f32, 0.0_f32, 0.0_f32);
@@ -65,7 +158,7 @@ pub fn draw(rgba: &mut [u8], size: usize, health: Health) {
                 if distance <= ring {
                     clear += 1.0;
                 }
-                if distance <= radius {
+                if distance <= radius && distance > inner {
                     dot += 1.0;
                     if badge.mark && in_mark(at_x / radius, at_y / radius) {
                         mark += 1.0;
@@ -73,7 +166,7 @@ pub fn draw(rgba: &mut [u8], size: usize, health: Health) {
                 }
             }
             let (clear, dot, mark) = (clear / 16.0, dot / 16.0, mark / 16.0);
-            if clear == 0.0 {
+            if clear == 0.0 && dot == 0.0 {
                 continue;
             }
             let pixel = &mut rgba[(y * size + x) * 4..(y * size + x) * 4 + 4];
@@ -278,6 +371,72 @@ mod tests {
                 .filter(|y| pixel(&connected, size, column, *y)[0] > 0xf0)
                 .count();
             assert_eq!(white, 0, "{size}");
+        }
+    }
+
+    const SIGNS: [Sign; 5] = [
+        Sign::On,
+        Sign::Off,
+        Sign::Working,
+        Sign::Needs,
+        Sign::Failed,
+    ];
+
+    /// The sign of a line with no logo: a dot of its colour in the middle
+    /// of a clear image, a ring for "off", and no two alike.
+    #[test]
+    fn a_sign_alone_is_a_dot_in_the_middle_of_a_clear_image() {
+        for size in [16, 20, 24, 28, 32, 36, 40, 48] {
+            let images: Vec<Vec<u8>> = SIGNS.map(|sign| sign_image(size, sign)).to_vec();
+            for (sign, image) in SIGNS.iter().zip(&images) {
+                let badge = sign_badge(*sign).expect("a badge");
+                assert_eq!(image.len(), size * size * 4);
+                // Clear corners: the menu shows through.
+                assert_eq!(pixel(image, size, 0, 0)[3], 0, "{size} {sign:?}");
+                assert_eq!(pixel(image, size, size - 1, size - 1)[3], 0);
+                // On the line of the ring, left of the middle: the colour.
+                let radius = size as f32 * ALONE;
+                let at = (size as f32 / 2.0 - radius * (1.0 - RING / 2.0)).round() as usize;
+                let [r, g, b, a] = pixel(image, size, at, size / 2);
+                assert_eq!([r, g, b], badge.colour, "{size} {sign:?}");
+                assert!(a > 0x80, "{size} {sign:?}: {a}");
+                // The middle: clear in a ring, and full in a dot.
+                let middle = pixel(image, size, size / 2, size / 2)[3];
+                assert_eq!(middle == 0, badge.hollow, "{size} {sign:?}: {middle}");
+            }
+            for (index, image) in images.iter().enumerate() {
+                assert!(images[index + 1..].iter().all(|other| other != image));
+            }
+        }
+        // Nothing to draw for a thing that is not there.
+        assert!(sign_image(16, Sign::Missing).iter().all(|byte| *byte == 0));
+    }
+
+    /// The sign on a logo is the badge of the tray icon; a logo of a thing
+    /// that is not there is faint, with no badge.
+    #[test]
+    fn a_sign_on_a_logo_is_a_badge_in_its_corner() {
+        for size in [16, 24, 32, 48] {
+            let mut on = tile(size);
+            draw_sign(&mut on, size, Sign::On);
+            let mut connected = tile(size);
+            draw(&mut connected, size, Health::Connected);
+            assert_eq!(on, connected, "{size}");
+
+            // A ring: the menu shows through its middle.
+            let mut off = tile(size);
+            draw_sign(&mut off, size, Sign::Off);
+            let centre = (size as f32 - size as f32 * RADIUS) as usize;
+            assert!(pixel(&off, size, centre, centre)[3] < 0x40, "{size}");
+            assert_eq!(pixel(&off, size, 0, 0), [0x11, 0x11, 0x11, 0xff]);
+
+            let mut missing = tile(size);
+            draw_sign(&mut missing, size, Sign::Missing);
+            assert!(
+                missing
+                    .chunks_exact(4)
+                    .all(|pixel| pixel == [0x11, 0x11, 0x11, 102])
+            );
         }
     }
 

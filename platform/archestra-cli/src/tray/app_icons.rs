@@ -14,6 +14,9 @@
 /// (A, R, G, B). All numbers big-endian.
 const LOGOS: &[u8] = include_bytes!("../../assets/app-logos.pixmaps");
 
+use super::badge;
+use super::model::{Icon, Sign};
+
 /// One image of a logo: `size` × `size` pixels from the top row down, each
 /// R, G, B, A, the colour not multiplied by the alpha.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +78,32 @@ fn images_of<'f>(file: &'f [u8], app: &str) -> Option<&'f [u8]> {
     None
 }
 
-#[cfg(any(windows, test))]
+/// The picture of a line of the menu at `size` pixels: the logo of its
+/// app, with the sign of its state as a badge in its corner; a sign with no
+/// app is the sign alone. `None`: no logo of that app, or nothing to draw.
+pub fn picture(icon: Icon, size: u32) -> Option<Logo> {
+    match icon {
+        Icon {
+            app: Some(app),
+            sign,
+        } => {
+            let mut logo = logo(app, size)?.fitted(size);
+            if let Some(sign) = sign {
+                badge::draw_sign(&mut logo.rgba, logo.size as usize, sign);
+            }
+            Some(logo)
+        }
+        Icon {
+            app: None,
+            sign: Some(sign),
+        } if sign != Sign::Missing => Some(Logo {
+            size,
+            rgba: badge::sign_image(size as usize, sign),
+        }),
+        Icon { app: None, .. } => None,
+    }
+}
+
 impl Logo {
     /// The logo at `size` pixels, made smaller when it is larger: each new
     /// pixel is the mean of the pixels it covers. Never made larger, which
@@ -139,6 +167,7 @@ impl Logo {
     /// The pixels as a 32-bit bitmap of Windows with alpha: the rows from
     /// the bottom up, as a bitmap of Windows has them, each pixel B, G, R,
     /// A, the colour multiplied by the alpha, as a menu blends it.
+    #[cfg(any(windows, test))]
     pub fn premultiplied_bgra(&self) -> Vec<u8> {
         let scaled =
             |value: u8, alpha: u8| ((u32::from(value) * u32::from(alpha) + 127) / 255) as u8;
@@ -307,6 +336,56 @@ mod tests {
         assert_eq!((fitted.size, fitted.rgba.len()), (18, 18 * 18 * 4));
         assert_eq!(fitted.rgba[(9 * 18 + 9) * 4 + 3], 255);
         assert!(fitted.rgba[3] < 32, "the corner stays round");
+    }
+
+    /// The picture of a line: the logo of its app with the sign of its
+    /// state in its corner, or the sign alone. A line with no app and no
+    /// sign has none.
+    #[test]
+    fn the_picture_of_a_line_is_its_logo_with_the_sign_of_its_state() {
+        const SIGNS: [Sign; 6] = [
+            Sign::On,
+            Sign::Off,
+            Sign::Working,
+            Sign::Needs,
+            Sign::Failed,
+            Sign::Missing,
+        ];
+        for size in SIZES {
+            let plain = picture(Icon::app("claude-code"), size).expect("the logo");
+            assert_eq!(plain, logo("claude-code", size).expect("the logo"));
+            let mut seen = vec![plain.rgba.clone()];
+            for sign in SIGNS {
+                let icon = Icon {
+                    sign: Some(sign),
+                    ..Icon::app("claude-code")
+                };
+                let signed = picture(icon, size).expect("the logo with its sign");
+                assert_eq!(signed.size, size);
+                // Each state has a picture of its own.
+                assert!(!seen.contains(&signed.rgba), "{sign:?} at {size}");
+                seen.push(signed.rgba);
+
+                let alone = picture(Icon::sign(sign), size);
+                if sign == Sign::Missing {
+                    // A faint logo is the sign of an app that is not on
+                    // this computer: with no logo, nothing.
+                    assert_eq!(alone, None);
+                } else {
+                    let alone = alone.expect("the sign alone");
+                    assert_eq!(alone.size, size);
+                    assert_eq!(alone.rgba, badge::sign_image(size as usize, sign));
+                    assert!(!seen.contains(&alone.rgba), "{sign:?} alone at {size}");
+                    seen.push(alone.rgba);
+                }
+            }
+        }
+        let none = Icon {
+            app: None,
+            sign: None,
+        };
+        assert_eq!(picture(none, 16), None);
+        assert_eq!(picture(Icon::app("no-such-app"), 16), None);
     }
 
     #[test]

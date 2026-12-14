@@ -1,13 +1,14 @@
 //! `archestra`: the command line of the Archestra program for a user's
-//! computer. The actions of the MCP bridge (`archestra bridge start`, `stop`,
-//! `enable-auto-start`, `disable-auto-start`), `archestra update` and
-//! `archestra uninstall`. Where rooms are on, also `archestra rooms`.
+//! computer. `archestra install`, the actions of the MCP bridge (`archestra
+//! bridge start`, `stop`, `enable-auto-start`, `disable-auto-start`),
+//! `archestra update` and `archestra uninstall`. Where rooms are on, also
+//! `archestra rooms`. The OS runs `archestra background`.
 
 mod cli;
 
 use std::process::ExitCode;
 
-use archestra_cli::{bridge, rooms, uninstall, update};
+use archestra_cli::{background, bridge, install, rooms, uninstall, update};
 use cli::{Command, Invocation};
 use tracing::error;
 
@@ -35,19 +36,26 @@ fn main() -> ExitCode {
         }
     };
 
-    // The MCP bridge in the background writes to its log file. launchd sends
-    // the output there on macOS; on Windows and Linux the program does it.
+    // `archestra` in the background writes to the log file of the MCP
+    // bridge. launchd sends the output there on macOS; on Windows and Linux
+    // the program does it.
+    let background = matches!(
+        &command,
+        Command::Background(_)
+            | Command::BridgeStart(bridge::start::StartArgs {
+                background: true,
+                ..
+            })
+    );
     #[cfg(any(target_os = "linux", windows))]
-    let log_file = match &command {
-        Command::BridgeStart(args) if args.background => {
-            bridge::start::write_output_to_log_file().err()
-        }
-        _ => None,
+    let log_file = if background {
+        bridge::start::write_output_to_log_file().err()
+    } else {
+        None
     };
     // In a terminal the user reads plain sentences: only warnings and errors
-    // show there, without a time or a module. The log file of the MCP bridge
-    // in the background keeps everything from info up. RUST_LOG overrides.
-    let background = matches!(&command, Command::BridgeStart(args) if args.background);
+    // show there, without a time or a module. The log file keeps everything
+    // from info up. RUST_LOG overrides.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(if background { "info" } else { "warn" })
     });
@@ -70,6 +78,11 @@ fn main() -> ExitCode {
     }
 
     match command {
+        Command::Install(args) => or_report(install::run(args)),
+        Command::Background(args) => background::run(args).unwrap_or_else(|error| {
+            error!(%error, "archestra cannot run in the background");
+            ExitCode::FAILURE
+        }),
         Command::BridgeStart(args) => bridge::start::run(args).unwrap_or_else(|error| {
             error!(%error, "the MCP bridge cannot start");
             ExitCode::FAILURE

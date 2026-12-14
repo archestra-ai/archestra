@@ -7,7 +7,9 @@
 
 use std::path::PathBuf;
 
+use archestra_cli::background::BackgroundArgs;
 use archestra_cli::bridge::start::StartArgs;
+use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 
 const MAIN_HELP: &str = "\
@@ -16,6 +18,8 @@ Usage: archestra <command> [options]
 Connects this device to Archestra.
 
 Commands:
+  install           Install archestra on this device. It runs in the
+                    background and keeps itself up to date.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
                     to Archestra. Actions: start, stop, status,
                     enable-auto-start, disable-auto-start.
@@ -58,19 +62,19 @@ Options:
   --setup-code <code>
                     From the setup dialog in Archestra, which shows the
                     approval: no browser page opens.
-  --background      Run in this process. The OS sets it.
   -h, --help        Show this text.
 
-The program signs in, copies itself to ~/.archestra/bin/, and continues in
-the background; the command in the terminal ends.
-  macOS     launchd runs it.
+The program signs in, installs itself as `archestra install` does, and turns
+the MCP bridge on: archestra in the background runs it. The command in the
+terminal ends.
+  macOS     launchd runs archestra.
   Windows   a process of its own.
   Linux     a systemd user unit, or a process of its own with no systemd
             user session.
 
-The first start on a device also puts the `archestra` command on your PATH
-(for each new terminal) and turns auto-start on: the MCP bridge then starts
-at each login. A later start does not change auto-start:
+Each start puts the `archestra` command on your PATH (for each new
+terminal). The first start on a device also turns auto-start on: archestra
+then starts at each login. A later start does not change auto-start:
 `archestra bridge enable-auto-start` and `archestra bridge disable-auto-start`
 do.";
 
@@ -78,8 +82,9 @@ const STOP_HELP: &str = "\
 Usage: archestra bridge stop
 
 Stops the MCP bridge that runs in the background. Nothing else changes:
-- With auto-start on, it starts again at the next login.
-  `archestra bridge disable-auto-start` turns that off.
+- It stays stopped, also after the next login, until `archestra bridge
+  start`.
+- archestra keeps running in the background and keeps itself up to date.
 - The config file and the device key stay: `archestra bridge start` starts
   it again with no sign-in.
 
@@ -105,11 +110,11 @@ Options:
 const ENABLE_AUTO_START_HELP: &str = "\
 Usage: archestra bridge enable-auto-start
 
-Turns auto-start on: the MCP bridge starts at each login from now on. It does
-not start the MCP bridge now: `archestra bridge start` does.
+Turns auto-start on: archestra starts at each login from now on, with the MCP
+bridge when it is on. It does not start the MCP bridge now: `archestra
+bridge start` does.
 
-The device must be linked already (`archestra bridge start --url <url>`),
-and the MCP bridge uses the default config file.
+It needs no sign-in. The MCP bridge uses the default config file.
   macOS     a LaunchAgent in ~/Library/LaunchAgents.
   Windows   a value in the Run key of the user.
   Linux     the systemd user unit is enabled, or an XDG autostart entry with
@@ -121,8 +126,9 @@ Options:
 const DISABLE_AUTO_START_HELP: &str = "\
 Usage: archestra bridge disable-auto-start
 
-Turns auto-start off: the MCP bridge does not start at the next login. It
-does not stop the MCP bridge now: `archestra bridge stop` does.
+Turns auto-start off: archestra and the MCP bridge do not start at the next
+login, and the program does not update itself then. It does not stop the
+MCP bridge now: `archestra bridge stop` does.
 `archestra bridge enable-auto-start` turns auto-start on again.
 
 Options:
@@ -134,13 +140,33 @@ Usage: archestra update
 Brings the program on this device to the one that your Archestra serves:
 - Asks Archestra for the program for this system and CPU.
 - Downloads it and checks its SHA-256. Nothing changes before that is right.
-- Replaces the program in ~/.archestra/bin and starts the MCP bridge again.
+- Replaces the program in ~/.archestra/bin and starts archestra in the
+  background again.
 
 With the same program on this device already, it does nothing.
-The MCP bridge in the background also does this by itself, when no tool
-call is running and Archestra allows it. This command does it at once.
+archestra in the background also does this by itself, every 15 minutes,
+when no tool call is running and Archestra allows it. This command does it
+at once.
 
 Options:
+  -h, --help        Show this text.";
+
+const INSTALL_HELP: &str = "\
+Usage: archestra install [options]
+
+Installs archestra on this device. It needs no sign-in:
+- Copies the program to ~/.archestra/bin and puts the `archestra` command
+  on your PATH (for each new terminal).
+- Runs archestra in the background. It asks your Archestra for a new
+  program every 15 minutes and installs it by itself, when Archestra allows
+  it. The first install also turns auto-start on: archestra then starts at
+  each login.
+
+The MCP bridge stays off: `archestra bridge start` turns it on.
+
+Options:
+  --url <url>       The address of Archestra. Necessary for the first
+                    install only.
   -h, --help        Show this text.";
 
 const UNINSTALL_HELP: &str = "\
@@ -236,6 +262,9 @@ pub enum Invocation {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    Install(InstallArgs),
+    /// `archestra background`: the process that the OS runs. Not in the help.
+    Background(BackgroundArgs),
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
@@ -250,6 +279,7 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
     Main,
+    Install,
     Bridge,
     BridgeStart,
     BridgeStop,
@@ -265,6 +295,7 @@ impl Help {
     pub fn text(self) -> &'static str {
         match self {
             Self::Main => MAIN_HELP,
+            Self::Install => INSTALL_HELP,
             Self::Bridge => BRIDGE_HELP,
             Self::BridgeStart => START_HELP,
             Self::BridgeStop => STOP_HELP,
@@ -300,6 +331,8 @@ pub enum CliError {
     UnknownBridgeAction(String),
     #[error("{0} needs a value")]
     MissingValue(&'static str),
+    #[error("{option} needs a value")]
+    MissingValueOf { command: Help, option: &'static str },
     #[error("{0}")]
     Rooms(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
@@ -314,6 +347,7 @@ impl CliError {
             Self::NoBridgeAction | Self::UnknownBridgeAction(_) => Help::Bridge,
             // Only `bridge start` has options with values.
             Self::MissingValue(_) => Help::BridgeStart,
+            Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
             Self::UnknownArgument { command, .. } => *command,
         }
@@ -325,6 +359,7 @@ impl std::fmt::Display for Help {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Main => "",
+            Self::Install => INSTALL,
             Self::Bridge => BRIDGE,
             Self::BridgeStart => "bridge start",
             Self::BridgeStop => "bridge stop",
@@ -338,6 +373,8 @@ impl std::fmt::Display for Help {
     }
 }
 
+const INSTALL: &str = "install";
+const BACKGROUND: &str = "background";
 const BRIDGE: &str = "bridge";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
@@ -353,6 +390,8 @@ pub fn parse(
     let command = arguments.next().ok_or(CliError::NoCommand)?;
     match command.as_str() {
         "-h" | "--help" => Ok(Invocation::Help(Help::Main)),
+        INSTALL => parse_install(arguments),
+        BACKGROUND => parse_background(arguments),
         BRIDGE => parse_bridge(arguments),
         UPDATE => no_more_arguments(Help::Update, Command::Update, arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
@@ -380,6 +419,47 @@ fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
         ),
         _ => Err(CliError::UnknownBridgeAction(action)),
     }
+}
+
+fn parse_install(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut args = InstallArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => {
+                args.url = Some(arguments.next().ok_or(CliError::MissingValueOf {
+                    command: Help::Install,
+                    option: "--url",
+                })?);
+            }
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Install)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Install,
+                    argument,
+                });
+            }
+        }
+    }
+    Ok(Invocation::Run(Command::Install(args)))
+}
+
+/// `archestra background [--config <path>]`. It has no help of its own: the
+/// user does not run it.
+fn parse_background(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut args = BackgroundArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--config" => {
+                let path = arguments.next().ok_or(CliError::MissingValueOf {
+                    command: Help::Main,
+                    option: "--config",
+                })?;
+                args.config = Some(PathBuf::from(path));
+            }
+            _ => return Err(CliError::UnknownCommand(format!("{BACKGROUND} {argument}"))),
+        }
+    }
+    Ok(Invocation::Run(Command::Background(args)))
 }
 
 fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -741,6 +821,39 @@ mod tests {
                 ..StartArgs::default()
             })))
         );
+    }
+
+    #[test]
+    fn install_takes_the_address_and_background_takes_the_config_file() {
+        assert_eq!(
+            parse_strs(&["install", "--url", "https://archestra.example.com"]),
+            Ok(Invocation::Run(Command::Install(InstallArgs {
+                url: Some("https://archestra.example.com".to_owned()),
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["install"]),
+            Ok(Invocation::Run(Command::Install(InstallArgs::default())))
+        );
+        assert_eq!(
+            parse_strs(&["install", "--help"]),
+            Ok(Invocation::Help(Help::Install))
+        );
+        assert_eq!(
+            parse_strs(&["install", "--url"]),
+            Err(CliError::MissingValueOf {
+                command: Help::Install,
+                option: "--url",
+            })
+        );
+        assert_eq!(
+            parse_strs(&["background", "--config", "/c.yaml"]),
+            Ok(Invocation::Run(Command::Background(BackgroundArgs {
+                config: Some(PathBuf::from("/c.yaml")),
+            })))
+        );
+        // The user does not run it: the main help does not name it.
+        assert!(!MAIN_HELP.contains("\n  background"));
     }
 
     #[test]

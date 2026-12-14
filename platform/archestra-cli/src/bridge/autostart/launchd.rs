@@ -466,7 +466,7 @@ import plistlib, sys
 with open(sys.argv[1], "rb") as file:
     agent = plistlib.load(file)
 assert agent["Label"] == "ai.archestra.mcp-bridge", agent
-assert agent["ProgramArguments"] == [sys.argv[2], "bridge", "start", "--config", sys.argv[3], "--background"], agent
+assert agent["ProgramArguments"] == [sys.argv[2], "background", "--config", sys.argv[3]], agent
 assert agent["RunAtLoad"] is True, agent
 assert agent["EnvironmentVariables"] == {"PATH": "/opt/homebrew/bin:/usr/bin:/bin"}, agent
 assert agent["StandardOutPath"] == sys.argv[4], agent
@@ -516,7 +516,7 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
         assert!(
             fs::read_to_string(&session_agent)
                 .expect("read")
-                .contains("<string>--background</string>")
+                .contains("<string>background</string>")
         );
     }
 

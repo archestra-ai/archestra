@@ -128500,7 +128500,7 @@
         "tags": [
           "Archestra CLI"
         ],
-        "description": "The shell script that sets up the MCP bridge on macOS and Linux: it downloads the archestra program and runs archestra bridge start with its arguments.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "The shell script that installs the archestra program on macOS and Linux: it downloads the program and runs archestra install with the --url it is given.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response"
@@ -128519,10 +128519,65 @@
         "tags": [
           "Archestra CLI"
         ],
-        "description": "The PowerShell script that sets up the MCP bridge on Windows: it downloads the archestra program and runs archestra bridge start with ARCHESTRA_URL and ARCHESTRA_SETUP_CODE.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "The PowerShell script that installs the archestra program on Windows: it downloads the program and runs archestra install with ARCHESTRA_URL.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response"
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/archestra-cli/{target}/info": {
+      "get": {
+        "operationId": "getArchestraCliInfo",
+        "tags": [
+          "Archestra CLI"
+        ],
+        "description": "The archestra program this deployment serves for one operating system and CPU: its version, the SHA-256 of its file, and whether the program may update itself. The program asks this to update itself.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(darwin|linux|windows)-(arm64|aarch64|x86_64|amd64)$"
+            },
+            "in": "path",
+            "name": "target",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "auto_update": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sha256",
+                    "auto_update"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         },
         "x-required-permissions": {

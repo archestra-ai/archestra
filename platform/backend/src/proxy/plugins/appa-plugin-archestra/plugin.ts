@@ -6990,16 +6990,20 @@ function isOwnControlResult(
   binding: AppaPluginBinding,
   result: { name: string; namespace?: string; content: unknown },
 ): boolean {
-  if (reviewResultStatus(result.content, 0) !== null) return false;
-  if (!binding.request.tools)
-    return result.name === binding.request.historicalControlToolName;
-  const namespace =
-    result.namespace ?? binding.request.tools.namespaces?.get(result.name);
-  return isSpecialToolMember(
-    binding,
-    { name: result.name, namespace },
-    "control",
-  );
+  const member = binding.request.tools
+    ? isSpecialToolMember(
+        binding,
+        {
+          name: result.name,
+          namespace:
+            result.namespace ??
+            binding.request.tools.namespaces?.get(result.name),
+        },
+        "control",
+      )
+    : result.name === binding.request.historicalControlToolName;
+  // Parsed only for the control tool's own results.
+  return member && reviewResultStatus(result.content, 0) === null;
 }
 
 async function pendingReviewResult(

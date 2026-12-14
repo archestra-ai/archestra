@@ -179,8 +179,8 @@ export const DIMS: Record<DimId, { label: string; plural: string }> = {
   client: { label: "External client", plural: "external clients" },
   agentType: { label: "Agent type", plural: "agent types" },
   invocation: { label: "Invocation", plural: "invocations" },
-  parentAgent: { label: "Parent agent", plural: "parent agents" },
-  rootAgent: { label: "Root agent", plural: "root agents" },
+  parentAgent: { label: "Delegating agent", plural: "delegating agents" },
+  rootAgent: { label: "Top-level agent", plural: "top-level agents" },
 };
 
 const LLM_METRICS: MetricId[] = [
@@ -351,26 +351,6 @@ export const SAVED_VIEWS: { id: string; label: string; q: PivotQuery }[] = [
     id: "agent-person",
     label: "Tokens by agent and person",
     q: { metric: "tokens", group: "agent", split: "person", chart: "bars" },
-  },
-  {
-    id: "subagents",
-    label: "Tokens by agent and invocation",
-    q: { metric: "tokens", group: "agent", split: "invocation", chart: "bars" },
-  },
-  {
-    id: "subagents-parent",
-    label: "Tokens by parent agent and agent",
-    q: {
-      metric: "tokens",
-      group: "parentAgent",
-      split: "agent",
-      chart: "table",
-    },
-  },
-  {
-    id: "root-agent",
-    label: "Tokens by root agent and agent",
-    q: { metric: "tokens", group: "rootAgent", split: "agent", chart: "bars" },
   },
   {
     id: "cache-model",

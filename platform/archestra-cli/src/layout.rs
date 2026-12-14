@@ -13,6 +13,9 @@
 //! ~/.archestra/update-tried                the last program that an update tried, and how many times
 //! ~/.archestra/rooms/state.json            the rooms: the connection, and what each session joined
 //! ~/.archestra/rooms/state.lock            held while the file above is read and written
+//! ~/.archestra/dreamer/state.json          the dreamer: the connection
+//! ~/.archestra/dreamer/sessions/<id>.json  what the dreamer has of one Claude Code session
+//! ~/.archestra/dreamer/mine.lock           held while `archestra dreamer mine` runs
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
@@ -74,6 +77,12 @@ pub fn archestra_url_path(home: &Path) -> PathBuf {
 /// session joined.
 pub fn rooms_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("rooms")
+}
+
+/// The folder of the dreamer: the connection to Archestra, and what it has
+/// of each session.
+pub fn dreamer_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("dreamer")
 }
 
 /// The folder of all the files above. Other Archestra tools can keep files

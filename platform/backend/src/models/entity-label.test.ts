@@ -24,6 +24,8 @@ describe("LABEL_JUNCTIONS", () => {
       .filter((value) => is(value, PgTable))
       .map((table) => getTableName(table as PgTable))
       .filter((name) => name.endsWith("_labels"))
+      // Ratings of dreamer items, not key/value labels of an entity.
+      .filter((name) => name !== "dreamer_labels")
       .sort();
 
     const registered = LABEL_JUNCTIONS.map((junction) =>

@@ -150,6 +150,8 @@ if agent_runtime_enabled:
 backend_resource_deps.append('app-runtime-rs-build')
 # The auto-routing planner addon must be built before the backend boots.
 backend_resource_deps.append('router-rs-build')
+# The Dreamer job's addon must be built before the backend boots.
+backend_resource_deps.append('dreamer-rs-build')
 
 local_resource(
   'pnpm-install',
@@ -241,6 +243,23 @@ local_resource(
     '../archestra-rs/router-core/src',
     '../archestra-rs/router-rs/Cargo.toml',
     '../archestra-rs/router-core/Cargo.toml',
+    '../archestra-rs/Cargo.toml',
+    '../archestra-rs/Cargo.lock',
+  ],
+  resource_deps=['pnpm-install'],
+  labels=['dev'],
+)
+
+# Rebuild the Dreamer addon (napi) when its Rust sources change; the backend
+# loads @archestra/dreamer-rs for the Dreamer job. Mirrors router-rs-build.
+local_resource(
+  'dreamer-rs-build',
+  cmd='node ../scripts/napi-prebuilt.mjs dreamer-rs || pnpm --filter @archestra/dreamer-rs build:dev',
+  deps=[
+    '../archestra-rs/dreamer-rs/src',
+    '../archestra-rs/dreamer-core/src',
+    '../archestra-rs/dreamer-rs/Cargo.toml',
+    '../archestra-rs/dreamer-core/Cargo.toml',
     '../archestra-rs/Cargo.toml',
     '../archestra-rs/Cargo.lock',
   ],

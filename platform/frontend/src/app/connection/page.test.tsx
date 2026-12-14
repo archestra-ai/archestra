@@ -3304,9 +3304,22 @@ describe("ConnectPage with the archestra program", () => {
         }),
       ).findByRole("combobox", { name: "Download for" }),
     );
-    await userEvent.click(
-      await screen.findByRole("option", { name: "Linux, ARM64" }),
-    );
+    // The logo of a system stands in place of its name: the name is there
+    // for a screen reader only, and the processor is in words.
+    const option = await screen.findByRole("option", { name: "Linux, ARM64" });
+    expect(option.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+    expect(within(option).getByText("Linux,")).toHaveClass("sr-only");
+    expect(
+      screen.getAllByRole("option").map((item) => item.textContent),
+    ).toEqual([
+      "macOS, Apple silicon",
+      "macOS, Intel",
+      "Linux, x86-64",
+      "Linux, ARM64",
+      "Windows, x64",
+      "Windows, ARM64",
+    ]);
+    await userEvent.click(option);
     expect(download()).toHaveAttribute(
       "href",
       "/api/archestra-cli/linux-arm64",

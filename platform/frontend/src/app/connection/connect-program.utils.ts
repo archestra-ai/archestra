@@ -45,15 +45,26 @@ export function connectsWithProgram(params: {
 
 /**
  * The systems the deployment serves the program for, by the name its
- * download route takes (`GET /api/archestra-cli/:target`).
+ * download route takes (`GET /api/archestra-cli/:target`). The page draws
+ * the logo of `os` in place of `system`, and says `processor` in words.
  */
 export const PROGRAM_TARGETS = [
-  { id: "darwin-arm64", os: "macos", label: "macOS, Apple silicon" },
-  { id: "darwin-x86_64", os: "macos", label: "macOS, Intel" },
-  { id: "linux-x86_64", os: "linux", label: "Linux, x86-64" },
-  { id: "linux-arm64", os: "linux", label: "Linux, ARM64" },
-  { id: "windows-x86_64", os: "windows", label: "Windows, x64" },
-  { id: "windows-arm64", os: "windows", label: "Windows, ARM64" },
+  {
+    id: "darwin-arm64",
+    os: "macos",
+    system: "macOS",
+    processor: "Apple silicon",
+  },
+  { id: "darwin-x86_64", os: "macos", system: "macOS", processor: "Intel" },
+  { id: "linux-x86_64", os: "linux", system: "Linux", processor: "x86-64" },
+  { id: "linux-arm64", os: "linux", system: "Linux", processor: "ARM64" },
+  { id: "windows-x86_64", os: "windows", system: "Windows", processor: "x64" },
+  {
+    id: "windows-arm64",
+    os: "windows",
+    system: "Windows",
+    processor: "ARM64",
+  },
 ] as const;
 
 export type ProgramTarget = (typeof PROGRAM_TARGETS)[number]["id"];

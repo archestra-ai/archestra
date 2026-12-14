@@ -30,6 +30,7 @@ import {
   programTargetOs,
 } from "./connect-program.utils";
 import { Band, StepHeading } from "./connect-step-parts";
+import { OsLogo } from "./os-logos";
 import { detectPlatform } from "./platform.utils";
 
 /**
@@ -305,7 +306,10 @@ export function ProgramLinkButton({
 const TEXT_LINK =
   "rounded-sm underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-/** The system the program is downloaded for. */
+/**
+ * The system the program is downloaded for. The logo of a system stands in
+ * place of its name, which stays in the text for a screen reader.
+ */
 function ProgramTargetSelect({
   target,
   onTargetChange,
@@ -324,7 +328,13 @@ function ProgramTargetSelect({
       <SelectContent>
         {PROGRAM_TARGETS.map((option) => (
           <SelectItem key={option.id} value={option.id}>
-            {option.label}
+            <span className="flex items-center gap-2">
+              <OsLogo os={option.os} />
+              <span>
+                <span className="sr-only">{option.system},</span>{" "}
+                {option.processor}
+              </span>
+            </span>
           </SelectItem>
         ))}
       </SelectContent>

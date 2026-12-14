@@ -1,53 +1,65 @@
 //! `archestra`: the command line of the Archestra program for a user's
-//! computer. The actions of the MCP bridge (`archestra bridge start`, `stop`,
-//! `enable-auto-start`, `disable-auto-start`), `archestra update` and
-//! `archestra uninstall`. Where rooms are on, also `archestra rooms`.
+//! computer. `archestra install`, the actions of the MCP bridge (`archestra
+//! bridge start`, `stop`, `enable-auto-start`, `disable-auto-start`),
+//! `archestra update` and `archestra uninstall`. Where rooms are on, also
+//! `archestra rooms`; where the dreamer is on, also `archestra dreamer`. The
+//! OS runs `archestra background`.
 
 mod cli;
 
 use std::process::ExitCode;
 
-use archestra_cli::{bridge, rooms, uninstall, update};
-use cli::{Command, Invocation};
+use archestra_cli::{background, bridge, dreamer, install, rooms, uninstall, update};
+use cli::{Command, Enabled, Invocation};
 use tracing::error;
 
 fn main() -> ExitCode {
-    // Rooms are off by default: where they are off, the command line does
-    // not know the word.
-    let rooms_enabled = rooms::enabled();
+    // Rooms and the dreamer are off by default: where one is off, the
+    // command line does not know its word.
+    let enabled = Enabled {
+        rooms: rooms::enabled(),
+        dreamer: dreamer::enabled(),
+    };
     // The hook of a device where rooms were turned off again says nothing.
     let mut words = std::env::args().skip(1);
-    if !rooms_enabled
+    if !enabled.rooms
         && words.next().as_deref() == Some("rooms")
         && words.next().as_deref() == Some("hook")
     {
         return ExitCode::SUCCESS;
     }
-    let command = match cli::parse(std::env::args().skip(1), rooms_enabled) {
+    let command = match cli::parse(std::env::args().skip(1), enabled) {
         Ok(Invocation::Run(command)) => command,
         Ok(Invocation::Help(help)) => {
-            println!("{}", help.shown(rooms_enabled));
+            println!("{}", help.shown(enabled));
             return ExitCode::SUCCESS;
         }
         Err(error) => {
-            eprintln!("{error}\n\n{}", error.help().shown(rooms_enabled));
+            eprintln!("{error}\n\n{}", error.help().shown(enabled));
             return ExitCode::from(2);
         }
     };
 
-    // The MCP bridge in the background writes to its log file. launchd sends
-    // the output there on macOS; on Windows and Linux the program does it.
+    // `archestra` in the background writes to the log file of the MCP
+    // bridge. launchd sends the output there on macOS; on Windows and Linux
+    // the program does it.
+    let background = matches!(
+        &command,
+        Command::Background(_)
+            | Command::BridgeStart(bridge::start::StartArgs {
+                background: true,
+                ..
+            })
+    );
     #[cfg(any(target_os = "linux", windows))]
-    let log_file = match &command {
-        Command::BridgeStart(args) if args.background => {
-            bridge::start::write_output_to_log_file().err()
-        }
-        _ => None,
+    let log_file = if background {
+        bridge::start::write_output_to_log_file().err()
+    } else {
+        None
     };
     // In a terminal the user reads plain sentences: only warnings and errors
-    // show there, without a time or a module. The log file of the MCP bridge
-    // in the background keeps everything from info up. RUST_LOG overrides.
-    let background = matches!(&command, Command::BridgeStart(args) if args.background);
+    // show there, without a time or a module. The log file keeps everything
+    // from info up. RUST_LOG overrides.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(if background { "info" } else { "warn" })
     });
@@ -70,6 +82,11 @@ fn main() -> ExitCode {
     }
 
     match command {
+        Command::Install(args) => or_report(install::run(args)),
+        Command::Background(args) => background::run(args).unwrap_or_else(|error| {
+            error!(%error, "archestra cannot run in the background");
+            ExitCode::FAILURE
+        }),
         Command::BridgeStart(args) => bridge::start::run(args).unwrap_or_else(|error| {
             error!(%error, "the MCP bridge cannot start");
             ExitCode::FAILURE
@@ -81,6 +98,7 @@ fn main() -> ExitCode {
         Command::Update => or_report(update::run()),
         Command::Uninstall => or_report(uninstall::run()),
         Command::Rooms(args) => or_report(rooms::run(args)),
+        Command::Dreamer(command) => or_report(dreamer::run(command)),
     }
 }
 

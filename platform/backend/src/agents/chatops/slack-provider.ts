@@ -31,25 +31,29 @@ import {
   OrganizationModel,
 } from "@/models";
 import ChatOpsProcessedMessageModel from "@/models/chatops-processed-message";
-import type {
-  AddApprovalRequestFormOptions,
-  ChatOpsApprovalDecision,
-  ChatOpsConnectionMode,
-  ChatOpsEventHandler,
-  ChatOpsProvider,
-  ChatOpsProviderType,
-  ChatOpsReplyStream,
-  ChatReplyOptions,
-  ChatThreadMessage,
-  ChatThreadMessageFile,
-  DiscoveredChannel,
-  GeneratedImage,
-  IncomingChatMessage,
-  SkippedAttachment,
-  SlackDbConfig,
-  ThreadFileOutcome,
-  ThreadHistoryParams,
-  UpdateApprovalRequestOptions,
+import {
+  type AddApprovalRequestFormOptions,
+  type AgentChannel,
+  type AgentChannelMessage,
+  type AgentChannelPost,
+  AgentChannelRefusal,
+  type ChatOpsApprovalDecision,
+  type ChatOpsConnectionMode,
+  type ChatOpsEventHandler,
+  type ChatOpsProvider,
+  type ChatOpsProviderType,
+  type ChatOpsReplyStream,
+  type ChatReplyOptions,
+  type ChatThreadMessage,
+  type ChatThreadMessageFile,
+  type DiscoveredChannel,
+  type GeneratedImage,
+  type IncomingChatMessage,
+  type SkippedAttachment,
+  type SlackDbConfig,
+  type ThreadFileOutcome,
+  type ThreadHistoryParams,
+  type UpdateApprovalRequestOptions,
 } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
 import { withDrainScope } from "@/utils/drain-scope";
@@ -1288,6 +1292,163 @@ class SlackProvider implements ChatOpsProvider {
     throw new Error(
       "Could not finish checking the Slack thread for a runtime notice",
     );
+  }
+
+  /**
+   * Agent channels (ChatOpsProvider): the public and private channels this
+   * agent's own bot is a member of, the channels someone added it to. The
+   * shared router bot answers for no one agent and lists none.
+   */
+  async listAgentChannels(): Promise<AgentChannel[]> {
+    if (!this.pinnedAgentId) return [];
+    const client = this.runtimeNoticeClient();
+    const channels: AgentChannel[] = [];
+    let cursor: string | undefined;
+    // Bounded: 2,000 channels is far more than any one agent's bot is in.
+    for (let page = 0; page < 10; page++) {
+      // With a bot token and no user argument, this lists only its memberships.
+      const result = await client.users.conversations({
+        types: "public_channel,private_channel",
+        exclude_archived: true,
+        limit: 200,
+        cursor,
+      });
+      for (const channel of result.channels ?? []) {
+        if (channel.id)
+          channels.push({
+            channelId: channel.id,
+            workspaceId: this.getWorkspaceId(),
+            name: channel.name ? `#${channel.name}` : null,
+          });
+      }
+      cursor = result.response_metadata?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    return channels;
+  }
+
+  /**
+   * Post as this bot, unprompted: a new channel message, or a reply in the
+   * thread of the message whose timestamp is `threadId`. Uses the outbound
+   * client only, so a worker can call it without the bot's listener.
+   */
+  async postAgentChannelMessage(params: {
+    channel: AgentChannel;
+    text: string;
+    threadId?: string;
+  }): Promise<AgentChannelPost> {
+    const threadTs = slackTimestamp(params.threadId, "thread_id");
+    const body = protectSlackUrlBoundaries(params.text);
+    if (
+      body.length > MARKDOWN_BLOCK_CHAR_LIMIT ||
+      estimateRenderedBlocks(body) > MAX_ESTIMATED_RENDERED_BLOCKS
+    ) {
+      throw new AgentChannelRefusal(
+        "The message is too long or has too many sections for one Slack message. Shorten it or split it into several posts.",
+      );
+    }
+    const client = this.runtimeNoticeClient();
+    const channelId = params.channel.channelId;
+    const result = await slackAgentCall(params.channel, () =>
+      client.chat.postMessage({
+        channel: channelId,
+        text: truncateFallbackText(body),
+        blocks: [{ type: "markdown", text: body }],
+        ...(threadTs && { thread_ts: threadTs }),
+      }),
+    );
+    if (!result.ts) throw new Error("Slack returned no message timestamp");
+    let permalink: string | null = null;
+    try {
+      const link = await client.chat.getPermalink({
+        channel: channelId,
+        message_ts: result.ts,
+      });
+      permalink = (link.permalink as string | undefined) ?? null;
+    } catch (error) {
+      logger.warn(
+        { error: errorMessage(error), channelId },
+        "[SlackProvider] Posted an agent message but could not fetch its permalink",
+      );
+    }
+    return { messageId: result.ts, threadId: threadTs ?? null, permalink };
+  }
+
+  /**
+   * Read as this bot: the channel's newest messages first, or with
+   * `threadId` that thread's messages oldest first. A channel read leaves
+   * thread replies out; a message with replies carries `replyCount`.
+   */
+  async readAgentChannelMessages(params: {
+    channel: AgentChannel;
+    threadId?: string;
+    after?: string;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ messages: AgentChannelMessage[]; nextCursor: string | null }> {
+    const threadTs = slackTimestamp(params.threadId, "thread_id");
+    const oldest = slackTimestamp(params.after, "after");
+    const client = this.runtimeNoticeClient();
+    const identity = await client.auth.test();
+    const window = {
+      channel: params.channel.channelId,
+      limit: params.limit,
+      ...(oldest && { oldest }),
+      ...(params.cursor && { cursor: params.cursor }),
+    };
+    const result = await slackAgentCall(params.channel, () =>
+      threadTs
+        ? client.conversations.replies({ ...window, ts: threadTs })
+        : client.conversations.history(window),
+    );
+    const raw = (result.messages ?? []) as SlackHistoryMessage[];
+
+    const names = new Map<string, string | null>();
+    for (const userId of new Set(raw.flatMap((m) => m.user ?? []))) {
+      // Bounded: one page names at most `limit` people.
+      try {
+        const info = await client.users.info({ user: userId });
+        const user = info.user as
+          | {
+              real_name?: string;
+              name?: string;
+              profile?: { display_name?: string };
+            }
+          | undefined;
+        names.set(
+          userId,
+          user?.profile?.display_name || user?.real_name || user?.name || null,
+        );
+      } catch {
+        names.set(userId, null);
+      }
+    }
+
+    return {
+      messages: raw.flatMap((message) =>
+        message.ts
+          ? [
+              {
+                messageId: message.ts,
+                threadId: message.thread_ts ?? null,
+                authorId: message.user ?? null,
+                authorName: message.user
+                  ? (names.get(message.user) ?? null)
+                  : null,
+                fromBot: Boolean(message.bot_id),
+                fromThisAgent: Boolean(
+                  (identity.bot_id && message.bot_id === identity.bot_id) ||
+                  (identity.user_id && message.user === identity.user_id),
+                ),
+                text: slackThreadMessageText(message),
+                replyCount: message.reply_count ?? 0,
+                sentAt: new Date(Number(message.ts) * 1000).toISOString(),
+              },
+            ]
+          : [],
+      ),
+      nextCursor: result.response_metadata?.next_cursor || null,
+    };
   }
 
   async updateApprovalRequest(
@@ -3872,4 +4033,52 @@ function runtimeAttentionContent(runUrl: string, resolved: boolean) {
       },
     ],
   };
+}
+
+/** A Slack message timestamp an agent passed, such as 1795440339.355839. */
+function slackTimestamp(
+  value: string | undefined,
+  field: string,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (/^\d+\.\d+$/.test(value)) return value;
+  throw new AgentChannelRefusal(
+    `In Slack, ${field} is a message timestamp such as 1795440339.355839.`,
+  );
+}
+
+/** Run a Slack call for an agent, turning Slack's refusals into reasons. */
+async function slackAgentCall<T>(
+  channel: AgentChannel,
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    const code = (error as { data?: { error?: string } } | null)?.data?.error;
+    const where = channel.name ?? channel.channelId;
+    const reason = {
+      not_in_channel: `The agent's Slack bot is no longer in ${where}. Add it back, then try again.`,
+      channel_not_found: `The agent's Slack bot can no longer see ${where}.`,
+      is_archived: `${where} is archived.`,
+      thread_not_found: `No thread with that timestamp exists in ${where}.`,
+      ratelimited:
+        "Slack is rate limiting the agent's bot. Wait a minute, then try again.",
+      missing_scope:
+        "The agent's Slack bot lacks a permission this needs. Reinstall it from Edit Slack bot on the agent's page.",
+    }[code ?? ""];
+    if (reason) throw new AgentChannelRefusal(reason);
+    throw error;
+  }
+}
+
+interface SlackHistoryMessage {
+  ts?: string;
+  thread_ts?: string;
+  user?: string;
+  bot_id?: string;
+  text?: string;
+  blocks?: unknown;
+  attachments?: unknown;
+  reply_count?: number;
 }

@@ -10,7 +10,7 @@ import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { bridgeCommand } from "@/lib/mcp/mcp-bridge-command";
+import { installCommand } from "@/lib/mcp/mcp-bridge-command";
 import { useOrganization } from "@/lib/organization.query";
 import { ROOMS_ON_COMMAND, roomConnectPrompt } from "./rooms.utils";
 
@@ -66,13 +66,11 @@ export function RoomHowToConnectDialog({
   // The address the install command gives the CLI: the connect command takes
   // the same one.
   const origin = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
-  const installCommand = bridgeCommand(baseUrl, windows);
+  const install = installCommand(baseUrl, windows);
   const connectCommand = `archestra rooms connect --url ${origin}`;
   const [copied, setCopied] = useState(false);
   const copyAsPrompt = async () => {
-    await copyToClipboard(
-      roomConnectPrompt(appName, installCommand, connectCommand),
-    );
+    await copyToClipboard(roomConnectPrompt(appName, install, connectCommand));
     setCopied(true);
     toast.success("Prompt copied");
     setTimeout(() => setCopied(false), 2000);
@@ -94,12 +92,12 @@ export function RoomHowToConnectDialog({
     >
       <div className="text-sm font-medium">1. Install the archestra CLI</div>
       <CopyableCode
-        value={installCommand}
+        value={install}
         toastMessage="Install command copied"
         className="items-start"
       >
         <pre className="font-mono text-xs break-words whitespace-pre-wrap">
-          {installCommand}
+          {install}
         </pre>
       </CopyableCode>
       <div className="text-sm font-medium">

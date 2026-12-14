@@ -1,10 +1,11 @@
 /**
- * The scripts that the command of the MCP bridge setup dialog runs. Each one
+ * The scripts that the install commands run (the Rooms page, and the MCP
+ * bridge setup dialog before its `archestra bridge start`). Each one
  * downloads the `archestra` program for this system to a new folder of its
- * own, runs `archestra bridge start` with the address of the deployment and
- * the setup code, and removes the folder. `bridge start` copies the program
- * to `~/.archestra/bin` before it starts the MCP bridge in the background,
- * so the downloaded file is not needed after it.
+ * own, runs `archestra install` with the address of the deployment, and
+ * removes the folder. `install` copies the program to `~/.archestra/bin`,
+ * puts it on the PATH and runs it in the background, where it keeps itself
+ * up to date, so the downloaded file is not needed after it.
  *
  * - The new folder is in the home folder: nothing in the current folder can
  *   be in the way (a folder named `archestra`, a folder that is read-only),
@@ -17,19 +18,19 @@
 
 /**
  * For macOS and Linux:
- * `curl -fsSL <address>/api/archestra-cli/install.sh | sh -s -- --url <address> --setup-code <code>`.
- * Its arguments go to `archestra bridge start` as they are; it reads only
- * `--url`, for the download. Everything is in one function that the last
- * line calls: a download of the script that stops halfway runs nothing.
+ * `curl -fsSL <address>/api/archestra-cli/install.sh | sh -s -- --url <address>`.
+ * It reads `--url`, for the download and for `archestra install`.
+ * Everything is in one function that the last line calls: a download of the
+ * script that stops halfway runs nothing.
  */
 export const INSTALL_SH = `#!/bin/sh
-# Sets up the MCP bridge on this device: downloads the archestra program for
-# this system and runs "archestra bridge start" with the arguments of this
-# script. That copies the program to ~/.archestra/bin and starts the MCP
-# bridge in the background.
+# Installs archestra on this device: downloads the archestra program for
+# this system and runs "archestra install". That copies the program to
+# ~/.archestra/bin, puts it on the PATH and runs it in the background, where
+# it keeps itself up to date.
 #
 #   curl -fsSL <address>/api/archestra-cli/install.sh \\
-#     | sh -s -- --url <address> --setup-code <code>
+#     | sh -s -- --url <address>
 
 set -eu
 
@@ -51,7 +52,7 @@ archestra_setup() {
   # A new folder of its own, removed at the end: nothing in the current
   # folder can be in the way.
   folder="$(mktemp -d "$HOME/.archestra-setup-XXXXXX")"
-  # Also when the terminal closes or Ctrl+C stops the wait for approval.
+  # Also when the terminal closes or Ctrl+C stops it.
   trap 'rm -rf "$folder"' EXIT
   trap 'exit 130' HUP INT TERM
 
@@ -60,7 +61,7 @@ archestra_setup() {
     return 1
   fi
   chmod +x "$folder/archestra"
-  "$folder/archestra" bridge start "$@"
+  "$folder/archestra" install --url "$url"
 }
 
 archestra_setup "$@"
@@ -68,16 +69,17 @@ archestra_setup "$@"
 
 /**
  * For Windows:
- * `$env:ARCHESTRA_URL = '<address>'; $env:ARCHESTRA_SETUP_CODE = '<code>'; irm <address>/api/archestra-cli/install.ps1 | iex`.
- * `iex` takes no arguments, so the address and the setup code come in
- * environment variables. `irm` downloads the whole script before `iex` runs
+ * `$env:ARCHESTRA_URL = '<address>'; irm <address>/api/archestra-cli/install.ps1 | iex`.
+ * `iex` takes no arguments, so the address comes in an environment
+ * variable. `irm` downloads the whole script before `iex` runs
  * it. It works in Windows PowerShell 5.1.
  */
-export const INSTALL_PS1 = `# Sets up the MCP bridge on this device: downloads the archestra program for
-# this system and runs "archestra bridge start". That copies the program to
-# %USERPROFILE%\\.archestra\\bin and starts the MCP bridge in the background.
+export const INSTALL_PS1 = `# Installs archestra on this device: downloads the archestra program for
+# this system and runs "archestra install". That copies the program to
+# %USERPROFILE%\\.archestra\\bin, puts it on the PATH and runs it in the
+# background, where it keeps itself up to date.
 #
-#   $env:ARCHESTRA_URL = '<address>'; $env:ARCHESTRA_SETUP_CODE = '<code>'
+#   $env:ARCHESTRA_URL = '<address>'
 #   irm <address>/api/archestra-cli/install.ps1 | iex
 
 # A script block, so its variables stay out of the PowerShell session.
@@ -96,11 +98,7 @@ export const INSTALL_PS1 = `# Sets up the MCP bridge on this device: downloads t
   try {
     $program = Join-Path $folder 'archestra.exe'
     Invoke-RestMethod -Uri "$url/api/archestra-cli/$target" -OutFile $program
-    $arguments = @('bridge', 'start', '--url', $url)
-    if ($env:ARCHESTRA_SETUP_CODE) {
-      $arguments += @('--setup-code', $env:ARCHESTRA_SETUP_CODE)
-    }
-    & $program @arguments
+    & $program install --url $url
   } finally {
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
   }

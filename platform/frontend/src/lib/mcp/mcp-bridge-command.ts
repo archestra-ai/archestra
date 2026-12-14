@@ -1,53 +1,81 @@
 /**
- * The command that sets up the MCP bridge on a device. It runs a script of
- * the deployment (`/api/archestra-cli/install.sh` or `install.ps1`), which
- * downloads the `archestra` program for this system to a new folder of its
- * own and runs `archestra bridge start`. That copies the program to the home
- * folder and, at the first start on a device, turns on auto-start. Nothing in
- * the current folder can be in the way.
+ * The command that installs the `archestra` program on a device. It runs a
+ * script of the deployment (`/api/archestra-cli/install.sh` or
+ * `install.ps1`), which downloads the program for this system to a new
+ * folder of its own and runs `archestra install`. That copies the program
+ * to the home folder, puts it on the PATH, and runs it in the background,
+ * where it keeps itself up to date. It needs no sign-in: the MCP bridge
+ * stays off. Nothing in the current folder can be in the way.
  *
  * `baseUrl` is the connection base URL, the one the MCP gateway and the LLM
- * proxy use. The MCP bridge takes the deployment address: that URL without
- * its `/v1`.
+ * proxy use. The program takes the deployment address: that URL without its
+ * `/v1`.
  *
  * - macOS and Linux share one command: `sh -s --` passes the rest of the
- *   line to the script, which passes it on to `archestra bridge start`.
+ *   line to the script.
  * - Windows gets a PowerShell command that works in Windows PowerShell 5.1.
- *   `iex` takes no arguments, so the address and the setup code go in
- *   environment variables. The setup code is always set, also to nothing, so
- *   a code of an earlier run in the same window does not stay.
+ *   `iex` takes no arguments, so the address goes in an environment
+ *   variable.
  * - Each line is short, so the command reads well where it wraps in a dialog.
+ */
+export function installCommand(baseUrl: string, windows: boolean): string {
+  const origin = deploymentAddress(baseUrl);
+  const scripts = `${origin}/api/archestra-cli`;
+  if (windows) {
+    return (
+      `$env:ARCHESTRA_URL = '${origin}'; \`\n` +
+      `  irm ${scripts}/install.ps1 | iex`
+    );
+  }
+  return (
+    `curl -fsSL ${scripts}/install.sh \\\n` + `  | sh -s -- --url ${origin}`
+  );
+}
+
+/**
+ * The command that sets up the MCP bridge on a device: {@link installCommand},
+ * then `archestra bridge start`, by the full path of the installed program
+ * (the terminal does not have the new PATH yet). That signs in and turns the
+ * MCP bridge on.
+ *
  * - `setupCode`, from the setup dialog that shows the command: the program
  *   sends it with its sign-in, and the dialog approves that sign-in in place,
  *   so no approval page opens. It goes on a line of its own, so the code is
  *   never broken in the middle.
+ * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
  */
 export function bridgeCommand(
   baseUrl: string,
   windows: boolean,
   setupCode?: string,
 ): string {
-  const origin = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
-  const scripts = `${origin}/api/archestra-cli`;
+  const origin = deploymentAddress(baseUrl);
+  const code = setupCode ? ` --setup-code ${setupCode}` : "";
   if (windows) {
     return (
-      `$env:ARCHESTRA_URL = '${origin}'; \`\n` +
-      `  $env:ARCHESTRA_SETUP_CODE = '${setupCode ?? ""}'; \`\n` +
-      `  irm ${scripts}/install.ps1 | iex`
+      `${installCommand(baseUrl, true)}; \`\n` +
+      `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
+      `    bridge start --url ${origin}${code}`
     );
   }
   return (
-    `curl -fsSL ${scripts}/install.sh \\\n` +
-    `  | sh -s -- --url ${origin}${setupCode ? ` \\\n    --setup-code ${setupCode}` : ""}`
+    `${installCommand(baseUrl, false)} && \\\n` +
+    `  ~/.archestra/bin/archestra bridge start \\\n` +
+    `    --url ${origin}${setupCode ? ` \\\n    --setup-code ${setupCode}` : ""}`
   );
 }
 
+/** The deployment address: the connection base URL without its `/v1`. */
+function deploymentAddress(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+}
+
 /**
- * Removes the `archestra` program from the device: it stops the MCP bridge,
- * takes it out of the start at login, asks Archestra to remove the device,
- * and deletes its files. `archestra bridge start` puts the program on the
- * PATH on every system, so the bare name works in any new terminal or
- * PowerShell window.
+ * Removes the `archestra` program from the device: it stops the program in
+ * the background with the MCP bridge, takes it out of the start at login,
+ * asks Archestra to remove the device, and deletes its files. The install
+ * puts the program on the PATH on every system, so the bare name works in
+ * any new terminal or PowerShell window.
  */
 export const UNINSTALL_COMMAND = "archestra uninstall";
 
@@ -60,7 +88,7 @@ export const BRIDGE_START_COMMAND = "archestra bridge start";
 
 /**
  * Gets the `archestra` program that the deployment serves now, and starts
- * the MCP bridge again with it.
+ * it in the background again.
  */
 const UPDATE_COMMAND = "archestra update";
 

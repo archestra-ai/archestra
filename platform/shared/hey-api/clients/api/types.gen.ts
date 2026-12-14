@@ -34818,6 +34818,28 @@ export type GetArchestraCliPowershellInstallScriptResponses = {
     200: unknown;
 };
 
+export type GetArchestraCliInfoData = {
+    body?: never;
+    path: {
+        target: string;
+    };
+    query?: never;
+    url: '/api/archestra-cli/{target}/info';
+};
+
+export type GetArchestraCliInfoResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        version: string | null;
+        sha256: string;
+        auto_update: boolean;
+    };
+};
+
+export type GetArchestraCliInfoResponse = GetArchestraCliInfoResponses[keyof GetArchestraCliInfoResponses];
+
 export type DownloadArchestraCliData = {
     body?: never;
     path: {

@@ -2681,12 +2681,6 @@ const config = {
       process.env.ARCHESTRA_MCP_BRIDGE_POLL_MAX_WAIT_MS,
       8000,
     ),
-    /**
-     * Whether the MCP bridge on a user's computer replaces itself with the
-     * program this deployment serves. Off: the user runs `archestra update`.
-     */
-    autoUpdateEnabled:
-      process.env.ARCHESTRA_MCP_BRIDGE_AUTO_UPDATE_ENABLED !== "false",
   },
   archestraCli: {
     /**

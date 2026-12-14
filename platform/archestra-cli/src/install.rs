@@ -73,7 +73,7 @@ fn installed_message(started: Started) -> String {
         ""
     } else {
         "Auto-start is off. To start it at each login, \
-         run in a new terminal: archestra bridge enable-auto-start\n"
+         run in a new terminal: archestra enable-auto-start\n"
     };
     format!(
         "Installed archestra. It runs in the background and keeps itself up to date.\n\

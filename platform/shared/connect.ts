@@ -343,13 +343,6 @@ export const ConnectManifestSchema = z.object({
    */
   setupRefresh: z.boolean(),
   /**
-   * The ids of the agents that the admin shows on the Connect page; null
-   * while every agent shows. It also names agents that are not in `apps`:
-   * those that the page sets up by hand. The tray icon lists them with the
-   * others, and greys the ones that are not here.
-   */
-  shownClientIds: z.array(z.string()).nullable(),
-  /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
    * `GET /api/archestra-cli/icon` serves, and of the file for a dark

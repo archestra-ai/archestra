@@ -128615,13 +128615,6 @@
                     "setupRefresh": {
                       "type": "boolean"
                     },
-                    "shownClientIds": {
-                      "nullable": true,
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
                     "icon": {
                       "nullable": true,
                       "type": "object",
@@ -128855,7 +128848,6 @@
                     "mcpToolPrefix",
                     "resultFields",
                     "setupRefresh",
-                    "shownClientIds",
                     "icon",
                     "apps"
                   ],

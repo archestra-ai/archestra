@@ -84,8 +84,6 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     expect(manifest.resultFields).toEqual(["parts", "signIn"]);
     // A setup of this deployment connects again with its token.
     expect(manifest.setupRefresh).toBe(true);
-    // The agents that the admin shows, also those that are not in `apps`.
-    expect(manifest.shownClientIds).toEqual(["claude-code"]);
     // No icon logo and no favicon: the program keeps its own icon.
     expect(manifest.icon).toBeNull();
     expect(manifest.apps.map((app: { id: string }) => app.id)).toEqual([
@@ -119,7 +117,6 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     const manifest = response.json();
     expect(manifest.programVersion).toBe("0.2.1");
     expect(manifest.programSha256).toBeNull();
-    expect(manifest.shownClientIds).toBeNull();
     expect(
       manifest.apps.every((app: { enabled: boolean }) => app.enabled),
     ).toBe(true);

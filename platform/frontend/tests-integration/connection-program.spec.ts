@@ -91,7 +91,6 @@ test.beforeEach(async ({ mswControl }) => {
         resultFields: ["parts", "signIn"],
         setupRefresh: true,
         platformVersion: "1.6.0",
-        shownClientIds: null,
         icon: null,
         apps: [
           {

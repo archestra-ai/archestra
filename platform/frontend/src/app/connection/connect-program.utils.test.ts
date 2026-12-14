@@ -302,7 +302,6 @@ function manifest(overrides: Partial<ConnectManifest> = {}): ConnectManifest {
     resultFields: ["parts", "signIn"],
     setupRefresh: true,
     platformVersion: "1.6.0",
-    shownClientIds: null,
     icon: null,
     apps: [app(), app({ id: "cursor", label: "Cursor", hasPlan: false })],
     ...overrides,

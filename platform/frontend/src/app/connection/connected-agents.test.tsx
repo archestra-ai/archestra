@@ -596,7 +596,6 @@ function programManifest(
     resultFields: ["parts", "signIn"],
     setupRefresh: true,
     platformVersion: "1.6.0",
-    shownClientIds: null,
     icon: null,
     apps: [app("claude-code", true), app("codex", false)],
     ...overrides,

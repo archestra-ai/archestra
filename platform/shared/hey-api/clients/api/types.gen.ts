@@ -34911,7 +34911,6 @@ export type GetArchestraCliConnectManifestResponses = {
         mcpToolPrefix: string;
         resultFields: Array<'parts' | 'signIn'>;
         setupRefresh: boolean;
-        shownClientIds: Array<string> | null;
         icon: {
             sha256: string;
             darkSha256: string | null;

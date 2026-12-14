@@ -2344,6 +2344,9 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
           ...(body.modelPoolId !== undefined && {
             modelPoolId: body.modelPoolId,
           }),
+          // Labels carry the IaC lock, so a built-in agent's model and key
+          // can be managed as code like any other agent's.
+          ...(body.labels !== undefined && { labels: body.labels }),
         };
       } else {
         // `builtInAgentConfig` is server-owned and a trust attribute (drives

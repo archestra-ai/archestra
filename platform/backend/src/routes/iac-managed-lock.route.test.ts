@@ -1,3 +1,4 @@
+import { BUILT_IN_AGENT_IDS } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { auth as betterAuth } from "@/auth/better-auth";
@@ -288,6 +289,25 @@ describe("IaC-managed label lock", () => {
       `/api/agents/${agent.id}/permanent`,
     );
     expect(purged.statusCode, purged.body).toBe(200);
+  });
+
+  test("a built-in agent takes the label, which locks its prompt, model and key", async ({
+    makeAgent,
+  }) => {
+    expect((await setLock(LOCK)).statusCode).toBe(200);
+    const builtIn = await makeAgent({
+      organizationId,
+      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION },
+    });
+    const url = `/api/agents/${builtIn.id}`;
+
+    const labelled = await asServiceAccount("PUT", url, { labels: [LOCK] });
+    expect(labelled.statusCode, labelled.body).toBe(200);
+    expectLocked(await asSession("PUT", url, { systemPrompt: "By hand" }));
+    const byCode = await asServiceAccount("PUT", url, {
+      systemPrompt: "From code",
+    });
+    expect(byCode.statusCode, byCode.body).toBe(200);
   });
 
   test("clearing the setting unlocks every labelled agent", async () => {

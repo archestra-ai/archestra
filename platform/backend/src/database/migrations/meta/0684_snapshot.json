@@ -1,5 +1,5 @@
 {
-  "id": "c1404cbc-3c08-4c17-a14a-493cb996cfda",
+  "id": "abbd1dbd-b68d-46e1-b3c0-137abafe1ab7",
   "prevId": "bab4aab2-5da5-4ff5-8f58-ff1b68e9c8b3",
   "version": "7",
   "dialect": "postgresql",
@@ -21972,6 +21972,33 @@
         }
       },
       "indexes": {
+        "model_labels_model_organization_key_idx": {
+          "name": "model_labels_model_organization_key_idx",
+          "columns": [
+            {
+              "expression": "model_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "model_labels_organization_id_idx": {
           "name": "model_labels_organization_id_idx",
           "columns": [
@@ -22042,16 +22069,7 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "model_labels_model_id_organization_id_key_id_pk": {
-          "name": "model_labels_model_id_organization_id_key_id_pk",
-          "columns": [
-            "model_id",
-            "organization_id",
-            "key_id"
-          ]
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

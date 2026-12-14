@@ -7,8 +7,15 @@ import {
 } from "./dreamer-visibility";
 
 class DreamerProposalModel {
-  /** The proposals of the run (or of every run) the viewer may see. */
-  static async findAll(params: { viewer: DreamerViewer; runId?: string }) {
+  /**
+   * The proposals of the run (or of every run) the viewer may see. With an
+   * insight, those made from it: a lesson of theirs came from it.
+   */
+  static async findAll(params: {
+    viewer: DreamerViewer;
+    runId?: string;
+    insightId?: string;
+  }) {
     return db
       .select(proposalColumns())
       .from(schema.dreamerProposalsTable)
@@ -18,6 +25,14 @@ class DreamerProposalModel {
           params.runId === undefined
             ? undefined
             : eq(schema.dreamerProposalsTable.runId, params.runId),
+          params.insightId === undefined
+            ? undefined
+            : sql`exists (
+                select 1 from ${schema.dreamerProposalLessonsTable} fpl
+                join ${schema.dreamerLessonInsightsTable} fli on fli.lesson_id = fpl.lesson_id
+                where fpl.proposal_id = ${qualified(schema.dreamerProposalsTable.id)}
+                  and fli.insight_id = ${params.insightId}
+              )`,
         ),
       )
       .orderBy(

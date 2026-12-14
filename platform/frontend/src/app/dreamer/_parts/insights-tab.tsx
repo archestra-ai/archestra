@@ -6,8 +6,17 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { DataTable } from "@/components/ui/data-table";
 import { useRouter } from "@/lib/navigation";
 import { RatingCell, TitleCell } from "./dreamer-ui";
-import { type DreamerInsight, useDreamerInsights } from "./dreamer.query";
-import { type DreamerAccess, formatDay, matchesAccess } from "./dreamer.utils";
+import {
+  type DreamerInsightSummary,
+  useDreamerInsights,
+} from "./dreamer.query";
+import {
+  type DreamerAccess,
+  entryCountsLabel,
+  formatDay,
+  matchesAccess,
+  sessionsLabel,
+} from "./dreamer.utils";
 
 export function InsightsTab({
   runId,
@@ -60,11 +69,32 @@ export function InsightsTab({
 
 // === internal ===
 
-const columns: ColumnDef<DreamerInsight>[] = [
+const columns: ColumnDef<DreamerInsightSummary>[] = [
   {
     id: "insight",
     header: "Insight",
-    cell: ({ row }) => <TitleCell title={row.original.what} />,
+    cell: ({ row }) => (
+      <TitleCell
+        title={row.original.what}
+        subtitle={entryCountsLabel(row.original)}
+      />
+    ),
+  },
+  {
+    id: "sessions",
+    header: "Sessions",
+    size: 110,
+    cell: ({ row }) => (
+      <span>
+        {sessionsLabel(row.original.sessionsN, row.original.sessionsM)}
+      </span>
+    ),
+  },
+  {
+    id: "proposals",
+    header: "Proposals",
+    size: 100,
+    cell: ({ row }) => <span>{row.original.proposalCount}</span>,
   },
   {
     id: "firstSeen",

@@ -47,6 +47,18 @@ export function RecordsTab() {
         cell: ({ row }) => <span>{formatDay(row.original.day)}</span>,
       },
       {
+        id: "tasks",
+        header: "Tasks",
+        size: 80,
+        cell: ({ row }) => <span>{row.original.taskCount}</span>,
+      },
+      {
+        id: "problems",
+        header: "Problems",
+        size: 90,
+        cell: ({ row }) => <span>{row.original.problemCount}</span>,
+      },
+      {
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         size: 56,

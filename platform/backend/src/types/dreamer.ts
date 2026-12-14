@@ -195,11 +195,22 @@ export const DreamerRecordSummarySchema = DreamerRecordFieldsSchema.omit({
   userName: z.string(),
   createdAt: z.date(),
   updatedAt: z.date(),
+  taskCount: z.number().int(),
+  problemCount: z.number().int(),
 });
 
+/** The insight a task or problem of a record is in, when the viewer may see it. */
+const DreamerEntryInsightSchema = z
+  .object({ id: z.string().uuid(), what: z.string() })
+  .nullable();
+
 export const DreamerRecordSchema = DreamerRecordSummarySchema.extend({
-  tasks: z.array(DreamerTaskSchema),
-  problems: z.array(DreamerProblemSchema),
+  tasks: z.array(
+    DreamerTaskSchema.extend({ insight: DreamerEntryInsightSchema }),
+  ),
+  problems: z.array(
+    DreamerProblemSchema.extend({ insight: DreamerEntryInsightSchema }),
+  ),
 });
 export type DreamerRecord = z.infer<typeof DreamerRecordSchema>;
 
@@ -286,10 +297,24 @@ export const DreamerInsightSchema = z.object({
 });
 export type DreamerInsight = z.infer<typeof DreamerInsightSchema>;
 
-export const DreamerInsightDetailSchema = DreamerInsightSchema.extend({
-  entries: z.array(DreamerEntrySchema),
+/**
+ * An insight as the insights list shows it. Counted over the entries and
+ * proposals the viewer may see.
+ */
+export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
+  taskCount: z.number().int(),
+  problemCount: z.number().int(),
+  /** The sessions its entries come from. */
+  sessionsN: z.number().int(),
+  /**
+   * The sessions the run that last changed it went through: that run's
+   * proposals' `sessionsM`. Null when that run made no proposal.
+   */
+  sessionsM: z.number().int().nullable(),
+  /** The proposals made from it. */
+  proposalCount: z.number().int(),
 });
-export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
+export type DreamerInsightSummary = z.infer<typeof DreamerInsightSummarySchema>;
 
 /** A lesson, as a proposal shows it under each insight it came from. */
 export const DreamerLessonSchema = z.object({
@@ -324,6 +349,13 @@ export const DreamerProposalSchema = z.object({
   label: DreamerLabelSchema.nullable(),
 });
 export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
+
+/** An insight with its entries and the proposals made from it. */
+export const DreamerInsightDetailSchema = DreamerInsightSummarySchema.extend({
+  entries: z.array(DreamerEntrySchema),
+  proposals: z.array(DreamerProposalSchema),
+});
+export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
 
 /** An insight behind a proposal, with the proposal's lessons that came from it. */
 export const DreamerProposalInsightSchema = DreamerInsightSchema.extend({

@@ -275,6 +275,8 @@ const summaryColumns = {
   minerVersion: schema.dreamerRecordsTable.minerVersion,
   createdAt: schema.dreamerRecordsTable.createdAt,
   updatedAt: schema.dreamerRecordsTable.updatedAt,
+  taskCount: sql<number>`jsonb_array_length(${schema.dreamerRecordsTable.tasks})`,
+  problemCount: sql<number>`jsonb_array_length(${schema.dreamerRecordsTable.problems})`,
 };
 
 const fullColumns = {

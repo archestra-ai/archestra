@@ -17,6 +17,7 @@ import type {
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
+  DreamerInsightSummary,
   DreamerLabel,
   DreamerLabelTarget,
   DreamerLabelValue,
@@ -83,12 +84,24 @@ class DreamerService {
     caller: DreamerCaller;
     id: string;
   }): Promise<DreamerRecord> {
-    const record = await DreamerRecordModel.findById({
-      viewer: await this.viewer(params.caller, true),
-      id: params.id,
-    });
+    const viewer = await this.viewer(params.caller, true);
+    const record = await DreamerRecordModel.findById({ viewer, id: params.id });
     if (!record) throw new ApiError(404, "Record not found");
-    return record;
+    const insights = await DreamerInsightModel.findForRecordEntries({
+      viewer,
+      recordId: record.id,
+    });
+    return {
+      ...record,
+      tasks: record.tasks.map((task) => ({
+        ...task,
+        insight: insights.get(task.id) ?? null,
+      })),
+      problems: record.problems.map((problem) => ({
+        ...problem,
+        insight: insights.get(problem.id) ?? null,
+      })),
+    };
   }
 
   /** Replace the caller's agent setup with the one their CLI sent. */
@@ -167,12 +180,16 @@ class DreamerService {
     caller: DreamerCaller;
     all?: boolean;
     runId?: string;
-  }): Promise<DreamerInsight[]> {
+  }): Promise<DreamerInsightSummary[]> {
+    const viewer = await this.viewer(params.caller, params.all === true);
     const rows = await DreamerInsightModel.findAll({
-      viewer: await this.viewer(params.caller, params.all === true),
+      viewer,
       runId: params.runId,
     });
-    return this.insightsWithLabels(params.caller.organizationId, rows);
+    return this.insightsWithCounts(
+      viewer,
+      await this.insightsWithLabels(viewer.organizationId, rows),
+    );
   }
 
   async getInsight(params: {
@@ -182,12 +199,19 @@ class DreamerService {
     const viewer = await this.viewer(params.caller, true);
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
-    const [insight] = await this.insightDetails({
-      viewer,
-      rows: [row],
-      team: row.repo !== null,
-    });
-    return insight;
+    const [[insight], proposalRows] = await Promise.all([
+      this.insightDetails({ viewer, rows: [row], team: row.repo !== null }),
+      DreamerProposalModel.findAll({ viewer, insightId: row.id }),
+    ]);
+    const [counted] = await this.insightsWithCounts(viewer, [insight]);
+    return {
+      ...counted,
+      proposals: await this.withLabels(
+        viewer.organizationId,
+        "proposal",
+        proposalRows,
+      ),
+    };
   }
 
   async listProposals(params: {
@@ -340,7 +364,7 @@ class DreamerService {
     viewer: DreamerViewer;
     rows: InsightRow[];
     team: boolean;
-  }): Promise<DreamerInsightDetail[]> {
+  }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
     const { viewer, rows, team } = params;
     const insights = await this.insightsWithLabels(viewer.organizationId, rows);
     const refs = await DreamerInsightModel.findEntryRefs(
@@ -354,6 +378,19 @@ class DreamerService {
         refs.filter((ref) => ref.insightId === insight.id),
       ),
     }));
+  }
+
+  /** The insights, each with what the insights list counts of it. */
+  private async insightsWithCounts<T extends DreamerInsight>(
+    viewer: DreamerViewer,
+    insights: T[],
+  ): Promise<Array<T & Omit<DreamerInsightSummary, keyof DreamerInsight>>> {
+    const counts = await DreamerInsightModel.findCounts({ viewer, insights });
+    return insights.map((insight) => {
+      const found = counts.get(insight.id);
+      if (!found) throw new Error(`No counts for insight ${insight.id}`);
+      return { ...insight, ...found };
+    });
   }
 
   private async insightsWithLabels(

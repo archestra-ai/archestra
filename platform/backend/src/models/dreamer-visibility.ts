@@ -42,12 +42,19 @@ export const dreamerVisibility = {
 
   /**
    * A row of the records table whose entries the viewer may see inside an
-   * item of the given scope.
+   * item of the given scope. `team` may be a condition on the joined item
+   * row, for a query over items of both scopes.
    */
-  entrySource(viewer: DreamerViewer, params: { team: boolean }): SQL {
+  entrySource(viewer: DreamerViewer, params: { team: boolean | SQL }): SQL {
+    const team =
+      typeof params.team === "boolean"
+        ? params.team
+          ? sql`true`
+          : sql`false`
+        : params.team;
     return entryOwnerVisible(viewer, {
       owner: qualified(schema.dreamerRecordsTable.userId),
-      team: params.team ? sql`true` : sql`false`,
+      team,
     });
   },
 

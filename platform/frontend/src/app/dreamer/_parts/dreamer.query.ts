@@ -69,7 +69,22 @@ export type DreamerInsight = {
   label: DreamerLabel | null;
 };
 
-type DreamerInsightDetail = DreamerInsight & { entries: DreamerEntry[] };
+/** An insight as the insights list shows it, counted as the viewer may see it. */
+export type DreamerInsightSummary = DreamerInsight & {
+  taskCount: number;
+  problemCount: number;
+  /** The sessions its entries come from. */
+  sessionsN: number;
+  /** The sessions the run that last changed it went through; null when that run made no proposal. */
+  sessionsM: number | null;
+  /** The proposals made from it. */
+  proposalCount: number;
+};
+
+type DreamerInsightDetail = DreamerInsightSummary & {
+  entries: DreamerEntry[];
+  proposals: DreamerProposal[];
+};
 
 export type DreamerLesson = {
   id: string;
@@ -115,13 +130,19 @@ export type DreamerRecordSummary = {
   userName: string;
   createdAt: string;
   updatedAt: string;
+  taskCount: number;
+  problemCount: number;
 };
+
+/** The insight a task or problem of a record is in, when the viewer may see it. */
+type DreamerEntryInsight = { id: string; what: string } | null;
 
 export type DreamerTask = {
   id: string;
   did: string;
   skill: string | null;
   steps: string;
+  insight: DreamerEntryInsight;
 };
 
 export type DreamerProblem = {
@@ -130,6 +151,7 @@ export type DreamerProblem = {
   quote: string | null;
   skill: string | null;
   needed: string | null;
+  insight: DreamerEntryInsight;
 };
 
 type DreamerRecord = DreamerRecordSummary & {
@@ -219,7 +241,7 @@ export function useDreamerInsights(params: {
     queryKey: [...dreamerKeys.insights, params.runId, params.all],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
-        200: DreamerInsight[];
+        200: DreamerInsightSummary[];
       }>({ url: "/api/dreamer/insights", query: runItemsQuery(params) });
       throwOnApiError(error, { toastOnError: false });
       return data ?? [];

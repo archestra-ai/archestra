@@ -39,9 +39,23 @@ export function formatDay(day: string): string {
   return format(parseISO(day), "d MMM");
 }
 
-/** "4 of 243" */
-export function sessionsLabel(n: number, m: number): string {
-  return `${n} of ${m}`;
+/** "4 of 243"; just "4" when the total is not known. */
+export function sessionsLabel(n: number, m: number | null): string {
+  return m === null ? `${n}` : `${n} of ${m}`;
+}
+
+/** "3 problems · 1 task"; a kind with none is left out. */
+export function entryCountsLabel(item: {
+  problemCount: number;
+  taskCount: number;
+}): string {
+  return [
+    item.problemCount > 0 &&
+      countLabel(item.problemCount, "problem", "problems"),
+    item.taskCount > 0 && countLabel(item.taskCount, "task", "tasks"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** "1 repo", "2 people" */

@@ -3,6 +3,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
+import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
@@ -116,6 +117,12 @@ const taskColumns: ColumnDef<DreamerTask>[] = [
     header: "Steps",
     cell: ({ row }) => <Wrapped text={row.original.steps} muted />,
   },
+  {
+    id: "insight",
+    header: "Insight",
+    size: 220,
+    cell: ({ row }) => <InsightCell insight={row.original.insight} />,
+  },
 ];
 
 const problemColumns: ColumnDef<DreamerProblem>[] = [
@@ -140,6 +147,12 @@ const problemColumns: ColumnDef<DreamerProblem>[] = [
     header: "Needed",
     cell: ({ row }) => <Wrapped text={row.original.needed} />,
   },
+  {
+    id: "insight",
+    header: "Insight",
+    size: 220,
+    cell: ({ row }) => <InsightCell insight={row.original.insight} />,
+  },
 ];
 
 function Wrapped({ text, muted }: { text: string | null; muted?: boolean }) {
@@ -159,4 +172,17 @@ function Wrapped({ text, muted }: { text: string | null; muted?: boolean }) {
 
 function SkillCell({ skill }: { skill: string | null }) {
   return skill ? <MonoChip>{skill}</MonoChip> : null;
+}
+
+/** The insight the task or problem is in, or a muted "None". */
+function InsightCell({ insight }: { insight: DreamerTask["insight"] }) {
+  if (!insight) return <span className="text-muted-foreground">None</span>;
+  return (
+    <Link
+      href={`/dreamer/insights/${insight.id}`}
+      className="block truncate underline-offset-4 hover:underline"
+    >
+      {insight.what}
+    </Link>
+  );
 }

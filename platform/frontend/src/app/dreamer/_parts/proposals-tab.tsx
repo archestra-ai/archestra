@@ -71,23 +71,35 @@ export function ProposalsTab({
 
 // === internal ===
 
+/** A proposal's row wherever proposals are listed: what, where to, rating. */
+export const proposalColumn: ColumnDef<DreamerProposal> = {
+  id: "proposal",
+  header: "Proposal",
+  cell: ({ row }) => (
+    <TitleCell
+      title={proposalTitle(row.original)}
+      subtitle={`${CHANGE_KIND_LABELS[row.original.changeKind]} · ${SCOPE_LABELS[row.original.scope]}`}
+    />
+  ),
+};
+
+export const goesToColumn: ColumnDef<DreamerProposal> = {
+  id: "goesTo",
+  header: "Goes to",
+  size: 240,
+  cell: ({ row }) => <MonoChip>{row.original.target}</MonoChip>,
+};
+
+export const ratingColumn: ColumnDef<DreamerProposal> = {
+  id: "rating",
+  header: "Rating",
+  size: 110,
+  cell: ({ row }) => <RatingCell label={row.original.label} />,
+};
+
 const columns: ColumnDef<DreamerProposal>[] = [
-  {
-    id: "proposal",
-    header: "Proposal",
-    cell: ({ row }) => (
-      <TitleCell
-        title={proposalTitle(row.original)}
-        subtitle={`${CHANGE_KIND_LABELS[row.original.changeKind]} · ${SCOPE_LABELS[row.original.scope]}`}
-      />
-    ),
-  },
-  {
-    id: "goesTo",
-    header: "Goes to",
-    size: 240,
-    cell: ({ row }) => <MonoChip>{row.original.target}</MonoChip>,
-  },
+  proposalColumn,
+  goesToColumn,
   {
     id: "sessions",
     header: "Sessions",
@@ -98,10 +110,5 @@ const columns: ColumnDef<DreamerProposal>[] = [
       </span>
     ),
   },
-  {
-    id: "rating",
-    header: "Rating",
-    size: 110,
-    cell: ({ row }) => <RatingCell label={row.original.label} />,
-  },
+  ratingColumn,
 ];

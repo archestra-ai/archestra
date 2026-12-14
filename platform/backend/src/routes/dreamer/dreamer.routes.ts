@@ -10,7 +10,7 @@ import {
 import {
   DreamerAgentSetupSchema,
   DreamerInsightDetailSchema,
-  DreamerInsightSchema,
+  DreamerInsightSummarySchema,
   DreamerLabelTargetParamsSchema,
   DreamerLabelWithTargetSchema,
   DreamerProposalDetailSchema,
@@ -92,7 +92,8 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetDreamerRecord,
         hide: true,
-        description: "Get a record with its tasks and problems",
+        description:
+          "Get a record with its tasks and problems, each with the insight it is in",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DreamerRecordSchema),
@@ -210,10 +211,10 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetDreamerInsights,
         hide: true,
         description:
-          "List the insights the caller may see, each with its label. With runId, those the run made or changed.",
+          "List the insights the caller may see, each with its label and counts. With runId, those the run made or changed.",
         tags: ["Dreamer"],
         querystring: ListDreamerRunItemsQuerySchema,
-        response: constructResponseSchema(z.array(DreamerInsightSchema)),
+        response: constructResponseSchema(z.array(DreamerInsightSummarySchema)),
       },
     },
     async (request, reply) =>
@@ -232,7 +233,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetDreamerInsight,
         hide: true,
         description:
-          "Get an insight with the tasks and problems it groups, as the caller may see them",
+          "Get an insight with the tasks and problems it groups and the proposals made from it, as the caller may see them",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DreamerInsightDetailSchema),

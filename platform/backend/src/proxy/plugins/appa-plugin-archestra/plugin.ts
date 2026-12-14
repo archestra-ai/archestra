@@ -60,6 +60,7 @@ import {
   verifyDelegatedPrompt,
 } from "@/openappa/delegation";
 import { recoverDiagnosticTurn } from "@/openappa/diagnostic-recovery";
+import { openappaEncryptedChat } from "@/openappa/encrypted-chat";
 import {
   GrokChildResumeRefusal,
   grokChildResumeSuffix,
@@ -6662,7 +6663,8 @@ function outputTexts(value: unknown, depth = 0): string[] {
 /**
  * A spawn result reported to the runtime as a failed spawn, by its shape. Its
  * block types and status are logged only as known values, so no result text
- * reaches the log apart from a client error's bounded prefix.
+ * reaches the log apart from a client error's bounded prefix, and none when
+ * the organization encrypts content at rest.
  */
 function logFailedSpawn(
   session: OpenAppaSession,
@@ -6690,9 +6692,19 @@ function logFailedSpawn(
       ...(status === undefined
         ? {}
         : { status: knownOrOther(KNOWN_SPAWN_STATUSES, status) }),
-      ...(result.isError ? { clientError: text.slice(0, 500) } : {}),
+      ...(result.isError && !contentEncrypted(session)
+        ? { clientError: text.slice(0, 500) }
+        : {}),
     },
     "OpenAPPA reported a spawn result as a failed spawn",
+  );
+}
+
+/** Whether this session's content is encrypted at rest, so none of it may reach a log. */
+function contentEncrypted(session: OpenAppaSession): boolean {
+  return (
+    Boolean(config.contentEncryption.secret) ||
+    openappaEncryptedChat(session.organization_id, session.session_id) !== null
   );
 }
 

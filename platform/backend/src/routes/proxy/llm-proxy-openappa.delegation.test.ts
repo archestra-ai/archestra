@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
@@ -1864,14 +1864,21 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     const neverStarted =
       "the subagent did not start, so it returned no result. This subagent call is closed. You can start the subagent again. If it does not start again, tell the user that the subagent could not start.";
     test.for([
-      { isError: false, reason: "not_taken" },
-      { isError: true, reason: "not_taken" },
-      { isError: false, reason: "never_started" },
-      { isError: true, reason: "never_started" },
+      { isError: false, reason: "not_taken", encrypted: false },
+      { isError: true, reason: "not_taken", encrypted: false },
+      { isError: false, reason: "never_started", encrypted: false },
+      { isError: true, reason: "never_started", encrypted: false },
+      // Content encrypted at rest keeps the client's text out of the log.
+      { isError: true, reason: "never_started", encrypted: true },
     ] as const)(
-      "a Claude Code subagent that failed before it returned closes its spawn, and the parent goes on (is_error=$isError, $reason)",
-      async ({ isError, reason: closed }) => {
+      "a Claude Code subagent that failed before it returned closes its spawn, and the parent goes on (is_error=$isError, $reason, encrypted=$encrypted)",
+      async ({ isError, reason: closed, encrypted }) => {
         config.openappa.offerSigningSecret = secret;
+        const originalEncryptionSecret = config.contentEncryption.secret;
+        onTestFinished(() => {
+          config.contentEncryption.secret = originalEncryptionSecret;
+        });
+        if (encrypted) config.contentEncryption.secret = "a".repeat(64);
         const session = "3c1d9e2a-6f4b-4a8e-9d2c-5e7f8a9b0c1d";
         native.loadChildReturns.mockImplementation(async () => []);
         // The runtime closes a spawn that returned nothing and withholds the
@@ -1988,9 +1995,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             toolCallId: withoutTrajectoryStamp(call.id),
             blockCount: 1,
             blockTypes: ["text"],
-            ...(isError ? { clientError: clientError.slice(0, 500) } : {}),
+            ...(isError && !encrypted
+              ? { clientError: clientError.slice(0, 500) }
+              : {}),
           },
         ]);
+        if (encrypted) {
+          expect(JSON.stringify(infoWith("branch"))).not.toContain(
+            "Available agents",
+          );
+        }
       },
     );
 

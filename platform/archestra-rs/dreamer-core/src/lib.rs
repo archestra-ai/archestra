@@ -23,7 +23,7 @@ pub use curator::{
     AgentSetup, Audience, Change, CuratorInput, CuratorOutput, CuratorState, Destination, Lesson,
     NewSkill, Proposal, ProposalCount, RuleFile, Skill, SkillEditPart, SkillScope,
 };
-pub use entry::{Entry, EntryKind, EntryOrigin, Insight, InsightCount, Share};
+pub use entry::{Entry, EntryKind, EntryOrigin, Insight, InsightCount, Share, project};
 pub use grouper::{GrouperInput, GrouperState};
 pub use miner::{
     MinerOutcome, NextIds, Part, Problem, Record, SkipReason, Task, miner_prompt,

@@ -79,7 +79,7 @@ pub struct Share {
 }
 
 /// The name of a repo from its remote: `git@host:org/demo.git` is `demo`.
-pub(crate) fn project(repo: &str) -> String {
+pub fn project(repo: &str) -> String {
     let last = repo
         .trim_end_matches('/')
         .rsplit('/')

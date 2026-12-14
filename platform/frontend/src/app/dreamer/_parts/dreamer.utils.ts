@@ -1,0 +1,192 @@
+import { format } from "date-fns/format";
+import { parseISO } from "date-fns/parseISO";
+import type {
+  DreamerChangeKind,
+  DreamerEntry,
+  DreamerProposal,
+  DreamerRun,
+  DreamerScope,
+} from "./dreamer.query";
+
+export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
+  rule: "Rule",
+  skill_edit: "Skill edit",
+  new_skill: "New skill",
+  setup: "Setup change",
+};
+
+export const SCOPE_LABELS: Record<DreamerScope, string> = {
+  personal: "Personal",
+  team: "Team",
+};
+
+/** A commit as the UI shows it: its first seven characters. */
+export function shortSha(sha: string): string {
+  return sha.slice(0, 7);
+}
+
+/** "#3 · 14 Dec, 10:42 · 3f2a9c1" */
+export function runLabel(run: DreamerRun): string {
+  return [
+    `#${run.seq}`,
+    format(new Date(run.startedAt), "d MMM, HH:mm"),
+    shortSha(run.pipelineVersion),
+  ].join(" · ");
+}
+
+/** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */
+export function formatDay(day: string): string {
+  return format(parseISO(day), "d MMM");
+}
+
+/** "4 of 243" */
+export function sessionsLabel(n: number, m: number): string {
+  return `${n} of ${m}`;
+}
+
+/** "1 repo", "2 people" */
+export function countLabel(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The sessions, people and repos the entries come from. */
+export function entrySources(entries: DreamerEntry[]) {
+  return {
+    sessions: new Set(entries.map((entry) => entry.recordId)).size,
+    people: new Set(entries.map((entry) => entry.userId)).size,
+    repos: new Set(entries.map((entry) => entry.repo).filter(Boolean)).size,
+  };
+}
+
+/**
+ * The proposal's name: the sentences of its lessons, as the curator joined
+ * them. A body without them is named by what it changes.
+ */
+export function proposalTitle(proposal: DreamerProposal): string {
+  const lesson = textField(proposal.body, "lesson");
+  return lesson || proposal.target;
+}
+
+export type DiffLine = { kind: "add" | "remove"; text: string };
+
+/**
+ * The change as a diff: the file it goes to, and the lines it removes and
+ * adds. A rule, a setup fix and a new skill only add; a skill edit replaces
+ * each `old` part with its `new` one.
+ */
+export function proposalDiff(proposal: DreamerProposal): {
+  path: string;
+  lines: DiffLine[];
+} {
+  const { body } = proposal;
+  const to = recordField(body, "to");
+  const path = (to && textField(to, "path")) || proposal.target;
+  const added = (text: string): DiffLine[] =>
+    splitLines(text).map((line) => ({ kind: "add", text: line }));
+  const removed = (text: string): DiffLine[] =>
+    splitLines(text).map((line) => ({ kind: "remove", text: line }));
+
+  switch (proposal.changeKind) {
+    case "skill_edit": {
+      const edits = Array.isArray(body.edits) ? body.edits : [];
+      return {
+        path,
+        lines: edits.flatMap((edit) =>
+          isRecord(edit)
+            ? [
+                ...removed(textField(edit, "old")),
+                ...added(textField(edit, "new")),
+              ]
+            : [],
+        ),
+      };
+    }
+    case "new_skill": {
+      const skill = recordField(body, "new_skill");
+      return { path, lines: added(skill ? textField(skill, "text") : "") };
+    }
+    default:
+      return { path, lines: added(textField(body, "text")) };
+  }
+}
+
+// === The access filter ===
+
+export type DreamerAccess = {
+  /** Personal items: from the viewer's own sessions. */
+  mine: boolean;
+  /** Team items: from the sessions of people who share a team with the viewer. */
+  team: boolean;
+  /** Everyone's items; only for `dreamer:admin`. */
+  admin: boolean;
+};
+
+export const DEFAULT_ACCESS: DreamerAccess = {
+  mine: true,
+  team: true,
+  admin: false,
+};
+
+/** The `access` URL parameter ("mine,team,admin"); missing or empty is the default. */
+export function parseAccess(
+  raw: string | null,
+  canAdmin: boolean,
+): DreamerAccess {
+  const picked = new Set((raw ?? "").split(",").filter(Boolean));
+  const access = {
+    mine: picked.has("mine"),
+    team: picked.has("team"),
+    admin: canAdmin && picked.has("admin"),
+  };
+  return access.mine || access.team ? access : DEFAULT_ACCESS;
+}
+
+/** The URL parameter for `access`, or null for the default. */
+export function serializeAccess(access: DreamerAccess): string | null {
+  const ids = (["mine", "team", "admin"] as const).filter((id) => access[id]);
+  const value = ids.join(",");
+  return value === "mine,team" ? null : value;
+}
+
+/** "Mine · Team", "Mine · Admin access" */
+export function accessSummary(access: DreamerAccess): string {
+  return [
+    access.mine && "Mine",
+    access.team && "Team",
+    access.admin && "Admin access",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Mine keeps the personal items, Team the team ones. */
+export function matchesAccess(
+  item: { scope: DreamerScope },
+  access: DreamerAccess,
+): boolean {
+  return item.scope === "personal" ? access.mine : access.team;
+}
+
+// === internal ===
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function recordField(
+  value: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> | null {
+  const field = value[key];
+  return isRecord(field) ? field : null;
+}
+
+function textField(value: Record<string, unknown>, key: string): string {
+  const field = value[key];
+  return typeof field === "string" ? field : "";
+}
+
+function splitLines(text: string): string[] {
+  if (text === "") return [];
+  return text.replace(/\n$/, "").split("\n");
+}

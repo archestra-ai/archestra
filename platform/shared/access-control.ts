@@ -2393,6 +2393,13 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
 
+  // Dreamer: shown only where the deployment turns it on; dreamer:admin
+  // widens what the pages list, not whether they open.
+  "/dreamer": { dreamer: ["read"] },
+  "/dreamer/proposals/[id]": { dreamer: ["read"] },
+  "/dreamer/insights/[id]": { dreamer: ["read"] },
+  "/dreamer/records/[id]": { dreamer: ["read"] },
+
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },
   "/knowledge/connectors": { knowledgeSource: ["read"] },

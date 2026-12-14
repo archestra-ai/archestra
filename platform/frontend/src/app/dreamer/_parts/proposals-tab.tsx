@@ -1,0 +1,107 @@
+"use client";
+
+import type { ColumnDef } from "@tanstack/react-table";
+import { Lightbulb } from "lucide-react";
+import { QueryLoadError } from "@/components/query-load-error";
+import { DataTable } from "@/components/ui/data-table";
+import { useRouter } from "@/lib/navigation";
+import { MonoChip, RatingCell, TitleCell } from "./dreamer-ui";
+import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
+import {
+  CHANGE_KIND_LABELS,
+  type DreamerAccess,
+  matchesAccess,
+  proposalTitle,
+  SCOPE_LABELS,
+  sessionsLabel,
+} from "./dreamer.utils";
+
+export function ProposalsTab({
+  runId,
+  access,
+  ready,
+  hasActiveFilters,
+  onClearFilters,
+}: {
+  runId: string | undefined;
+  access: DreamerAccess;
+  /** False until the run to show is known. */
+  ready: boolean;
+  hasActiveFilters: boolean;
+  onClearFilters: () => void;
+}) {
+  const router = useRouter();
+  const proposals = useDreamerProposals({
+    runId,
+    all: access.admin,
+    enabled: ready,
+  });
+
+  if (proposals.isLoadingError) {
+    return (
+      <QueryLoadError
+        title="Couldn't load proposals"
+        onRetry={() => proposals.refetch()}
+      />
+    );
+  }
+
+  return (
+    <DataTable
+      columns={columns}
+      data={(proposals.data ?? []).filter((item) =>
+        matchesAccess(item, access),
+      )}
+      flexibleColumnIds={["proposal"]}
+      hideSelectedCount
+      urlPagination
+      isLoading={!ready || proposals.isPending}
+      hasActiveFilters={hasActiveFilters}
+      onClearFilters={onClearFilters}
+      emptyIcon={Lightbulb}
+      emptyMessage="No proposals yet"
+      emptyDescription="A run finds them in the sessions people sent."
+      filteredEmptyMessage="No proposals match your filters"
+      onRowClick={(proposal) =>
+        router.push(`/dreamer/proposals/${proposal.id}`)
+      }
+    />
+  );
+}
+
+// === internal ===
+
+const columns: ColumnDef<DreamerProposal>[] = [
+  {
+    id: "proposal",
+    header: "Proposal",
+    cell: ({ row }) => (
+      <TitleCell
+        title={proposalTitle(row.original)}
+        subtitle={`${CHANGE_KIND_LABELS[row.original.changeKind]} · ${SCOPE_LABELS[row.original.scope]}`}
+      />
+    ),
+  },
+  {
+    id: "goesTo",
+    header: "Goes to",
+    size: 240,
+    cell: ({ row }) => <MonoChip>{row.original.target}</MonoChip>,
+  },
+  {
+    id: "sessions",
+    header: "Sessions",
+    size: 110,
+    cell: ({ row }) => (
+      <span>
+        {sessionsLabel(row.original.sessionsN, row.original.sessionsM)}
+      </span>
+    ),
+  },
+  {
+    id: "rating",
+    header: "Rating",
+    size: 110,
+    cell: ({ row }) => <RatingCell label={row.original.label} />,
+  },
+];

@@ -30,6 +30,7 @@ import {
   chatsNavItems,
   contentNavGroups,
   isNavItemPermitted,
+  isNavItemTurnedOn,
   type NavGroup,
   type NavItem,
 } from "@/app/_parts/studio-nav";
@@ -103,6 +104,7 @@ function routeSidebarMode(pathname: string): SidebarMode | null {
     "/audit",
     "/usage",
     "/consults",
+    "/dreamer",
   ];
   if (
     studioPrefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`))
@@ -531,7 +533,7 @@ export function AppSidebar() {
   const permissionMap = useNavPermissionMap();
   const appIconLogo = useAppIconLogo();
   const { visible: showConnect } = useConnectNavigation();
-  const showRooms = readDocumentBoot().env.roomsEnabled === true;
+  const bootEnv = readDocumentBoot().env;
 
   const [sidebarMode, pickSidebarMode] = useSidebarMode(pathname);
   const chatListFadeIn = useOnce();
@@ -550,10 +552,9 @@ export function AppSidebar() {
     () =>
       chatsNavItems.filter((item) => {
         if (item.url === "/connection") return showConnect;
-        if (item.url === "/rooms") return showRooms;
-        return true;
+        return isNavItemTurnedOn(item, bootEnv);
       }),
-    [showConnect, showRooms],
+    [showConnect, bootEnv],
   );
 
   // Advertising a page this deployment turned off sends the reader looking for
@@ -564,6 +565,7 @@ export function AppSidebar() {
       contentNavGroups.map((group) => ({
         ...group,
         items: group.items
+          .filter((item) => isNavItemTurnedOn(item, bootEnv))
           // Cost Management is one row over two pages, so it has to choose
           // which one it opens: a reader who may read exports but not limits
           // would otherwise land on a page they cannot see.
@@ -598,7 +600,7 @@ export function AppSidebar() {
             return item;
           }),
       })),
-    [permissionMap],
+    [permissionMap, bootEnv],
   );
 
   return (

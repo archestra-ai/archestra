@@ -21,6 +21,7 @@ import {
 } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import {
   getMcpCatalogPermissionChecker,
   isMcpInstallationAdmin,
@@ -1314,6 +1315,18 @@ async function handleCreateMcpServer(
         serverUrl: validatedParams.serverUrl ?? null,
         environmentId: targetEnvironmentId,
         organizationId,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
+    }
+    try {
+      // Before any secret is stored, so a refusal leaves none.
+      await assertLabelsWritable({
+        organizationId,
+        kind: "mcpCatalog",
+        currentIds: [],
+        nextLabels: validatedParams.labels,
       });
     } catch (error) {
       if (error instanceof ApiError) return errorResult(error.message);

@@ -5,6 +5,10 @@ import {
 } from "@archestra/shared";
 import { z } from "zod";
 import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
+import {
   getMcpCatalogPermissionChecker,
   withCatalogTeamFkErrorMapped,
 } from "@/auth/mcp-catalog-permissions";
@@ -525,6 +529,8 @@ export async function updateMcpCatalogItem(params: {
       action: "update",
     });
     // SPDX-SnippetEnd
+    // Editing an app's catalog item edits the app.
+    await assertNotManaged({ organizationId, kind: "app", ids: [linkedAppId] });
   }
   // A non-app catalog cannot be converted into an app (the inverse of the
   // create guard): an "app" catalog only makes sense when an actual app row
@@ -586,6 +592,17 @@ export async function updateMcpCatalogItem(params: {
     action: "update",
   });
   // SPDX-SnippetEnd
+  await assertLabelsWritable({
+    organizationId,
+    kind: "mcpCatalog",
+    currentIds: [originalCatalogItem.id],
+    nextLabels: restBody.labels,
+  });
+  await assertNotManaged({
+    organizationId,
+    kind: "mcpCatalog",
+    ids: [originalCatalogItem.id],
+  });
 
   if (restBody.dynamicConnectionMcpServerId) {
     const pinned = await McpServerModel.findByIdInOrg(

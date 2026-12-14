@@ -235,6 +235,9 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `sessionMaxAgeSeconds` | `integer \| null` | No |  |
 | `defaultMemberRole` | `string \| null` | No |  |
 | `departingMemberOwnerId` | `string \| null` | No |  |
+| `iacManagedLabel` | `object \| null` | No |  |
+| `iacManagedLabel.key` | `string` | Yes |  |
+| `iacManagedLabel.value` | `string` | Yes |  |
 
 
 ### list_identity_providers
@@ -956,6 +959,10 @@ This tool takes no arguments.
 | [`get_llm_interaction`](#get_llm_interaction) | Fetch a single LLM request log, including its request and response content. | [`log:read`](/docs/reference/permissions#log:read) |
 | [`list_llm_sessions`](#list_llm_sessions) | List paginated gateway sessions with usage summaries and session IDs. | [`log:read`](/docs/reference/permissions#log:read) |
 | [`get_llm_session_logs`](#get_llm_session_logs) | Fetch paginated request and response logs for a gateway session. | [`log:read`](/docs/reference/permissions#log:read) |
+| [`get_team_statistics`](#get_team_statistics) | Get each team's LLM usage for a timeframe: requests, tokens, cost, member and agent counts, and a cost time series. | None † |
+| [`get_llm_usage`](#get_llm_usage) | Get LLM requests, failed requests, tokens and spend, one row per group. | [`usage:read`](/docs/reference/permissions#usage:read) † |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### list_audit_logs
 
@@ -1079,6 +1086,114 @@ Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
 | `session_id` | `string` | Yes | Session ID from list_llm_sessions. For an ungrouped request, use its interaction ID. |
 | `limit` | `integer` | No |  |
 | `offset` | `integer` | No |  |
+
+
+### get_team_statistics
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a user or service account token. Reading every team requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the teams they administer and their sub-teams.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `timeframe` | `"5m" \| "15m" \| "30m" \| "1h" \| "24h" \| "7d" \| "30d" \| "90d" \| "12m" \| "all" \| string` | No | A preset (5m, 15m, 30m, 1h, 24h, 7d, 30d, 90d, 12m, all) or `custom:<start>_<end>` with ISO 8601 bounds. Defaults to 24h. |
+| `teamId` | `string` | No | Only requests charged to this team: those billed to it or a sub-team, and those its members made through agents shared with it. |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `teams` | `object[]` | Yes |  |
+| `teams[].teamId` | `string` | Yes |  |
+| `teams[].teamName` | `string` | Yes |  |
+| `teams[].members` | `number` | Yes |  |
+| `teams[].agents` | `number` | Yes |  |
+| `teams[].requests` | `number` | Yes |  |
+| `teams[].inputTokens` | `number` | Yes |  |
+| `teams[].outputTokens` | `number` | Yes |  |
+| `teams[].cacheReadTokens` | `number` | Yes |  |
+| `teams[].cacheWriteTokens` | `number` | Yes |  |
+| `teams[].totalTokens` | `number` | Yes |  |
+| `teams[].cost` | `number` | Yes |  |
+| `teams[].timeSeries` | `object[]` | Yes |  |
+| `teams[].timeSeries[].timestamp` | `string` | Yes |  |
+| `teams[].timeSeries[].value` | `number` | Yes |  |
+| `teams[].timeSeries[].requests` | `number` | No |  |
+| `teams[].timeSeries[].inputTokens` | `number` | No |  |
+| `teams[].timeSeries[].outputTokens` | `number` | No |  |
+| `teams[].timeSeries[].cacheReadTokens` | `number` | No |  |
+| `teams[].timeSeries[].cacheWriteTokens` | `number` | No |  |
+| `teams[].timeSeries[].totalTokens` | `number` | No |  |
+| `teams[].timeSeries[].billedCost` | `number` | No |  |
+| `teams[].timeSeries[].subscriptionCost` | `number` | No |  |
+
+### get_llm_usage
+
+Required RBAC permission: [`usage:read`](/docs/reference/permissions#usage:read)
+
+Additional access requirement: Requires a user or service account token. Grouped by agent, person or credential, or filtered by credential, a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `timeframe` | `"5m" \| "15m" \| "30m" \| "1h" \| "24h" \| "7d" \| "30d" \| "90d" \| "12m" \| "all" \| string` | No | A preset (5m, 15m, 30m, 1h, 24h, 7d, 30d, 90d, 12m, all) or `custom:<start>_<end>` with ISO 8601 bounds. Defaults to 24h. |
+| `limit` | `integer` | No |  |
+| `offset` | `integer` | No |  |
+| `groupBy` | `string[]` | No | Dimensions to group by. Defaults to teamId, provider, model. |
+| `teamId` | `string` | No | Only this team's usage. |
+| `credentialId` | `string` | No | Only this virtual key, passthrough key or OAuth client. |
+| `provider` | `string` | No | Only this provider, e.g. anthropic. |
+| `model` | `string` | No | Only this billed model. |
+| `reasoningEffort` | `string` | No | Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one. |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `data` | `object[]` | Yes |  |
+| `data[].day` | `string` | No | UTC calendar day (YYYY-MM-DD). Present when grouped by day. |
+| `data[].teamId` | `string` | No | Team the usage is attributed to: the credential's billing team, otherwise each team the agent is shared with (the same attribution as GET /api/statistics/teams). Present when grouped by teamId. |
+| `data[].teamName` | `string` | No |  |
+| `data[].agentId` | `string` | No | Agent, MCP gateway or LLM proxy that made the requests, as in GET /api/statistics/agents: legacy proxy rows count under the organization's LLM proxy. Present when grouped by agentId. |
+| `data[].agentName` | `string` | No |  |
+| `data[].userId` | `string \| null` | No | Who made the calls. Null for usage without a resolved user. Present when grouped by userId. |
+| `data[].userName` | `string \| null` | No |  |
+| `data[].authMethod` | `string` | No | How the request authenticated, e.g. virtual_key. Present when grouped by credentialId. |
+| `data[].credentialId` | `string \| null` | No | Virtual key, passthrough key or OAuth client that made the requests. Null when the access method has no individual credential. Present when grouped by credentialId. |
+| `data[].credentialName` | `string \| null` | No |  |
+| `data[].provider` | `string` | No | LLM provider, e.g. anthropic. Present when grouped by provider. |
+| `data[].model` | `string` | No | Billed model. A request that billed several models counts its tokens and spend under each one, and its request under the model it asked for. Present when grouped by model. |
+| `data[].source` | `string \| null` | No | What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source. |
+| `data[].reasoningEffort` | `string \| null` | No | Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort. |
+| `data[].requests` | `number` | Yes |  |
+| `data[].failedRequests` | `number` | Yes | Requests whose response was an error. |
+| `data[].inputTokens` | `number` | Yes |  |
+| `data[].outputTokens` | `number` | Yes |  |
+| `data[].cacheReadTokens` | `number` | Yes |  |
+| `data[].cacheWriteTokens` | `number` | Yes |  |
+| `data[].totalTokens` | `number` | Yes | Newly processed input, cache writes and output. |
+| `data[].billedCost` | `number` | Yes | Spend on metered API keys. |
+| `data[].subscriptionCost` | `number` | Yes | Subscription usage valued at API rates; not a bill. |
+| `pagination` | `object` | Yes |  |
+| `pagination.currentPage` | `integer` | Yes |  |
+| `pagination.limit` | `integer` | Yes |  |
+| `pagination.total` | `integer` | Yes |  |
+| `pagination.totalPages` | `integer` | Yes |  |
+| `pagination.hasNext` | `boolean` | Yes |  |
+| `pagination.hasPrev` | `boolean` | Yes |  |
+| `totals` | `object` | Yes |  |
+| `totals.requests` | `number` | Yes |  |
+| `totals.failedRequests` | `number` | Yes | Requests whose response was an error. |
+| `totals.inputTokens` | `number` | Yes |  |
+| `totals.outputTokens` | `number` | Yes |  |
+| `totals.cacheReadTokens` | `number` | Yes |  |
+| `totals.cacheWriteTokens` | `number` | Yes |  |
+| `totals.totalTokens` | `number` | Yes | Newly processed input, cache writes and output. |
+| `totals.billedCost` | `number` | Yes | Spend on metered API keys. |
+| `totals.subscriptionCost` | `number` | Yes | Subscription usage valued at API rates; not a bill. |
 
 ## Teams
 

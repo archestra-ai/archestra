@@ -9,6 +9,8 @@ import {
   useAppAccessContext,
 } from "./use-app-access";
 
+// useAppAccessContext reads the IaC-managed label from the organization.
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 
 const grant = (
@@ -63,6 +65,24 @@ describe("computeAppAccess", () => {
 
 describe("appActionDisabledReason", () => {
   const orgApp = { id: "app-1", scope: "org" as const };
+
+  it("refuses changing an app managed as code, whatever the caller's grants", () => {
+    const lock = { key: "managed-by", value: "terraform" };
+    const access = computeAppAccess(
+      { ...orgApp, labels: [lock] },
+      {
+        ...context([grant("update", "*"), grant("delete", "*")]),
+        iacManagedLabel: lock,
+      },
+    );
+
+    expect(access).toMatchObject({ canEdit: false, canDeleteApp: false });
+    expect(
+      appActionDisabledReason({ app: orgApp, access, action: "delete" }),
+    ).toBe(
+      "Managed as code (label managed-by:terraform), so only a service account can change it",
+    );
+  });
 
   it("names the scope rule when the caller holds no grant on the app", () => {
     const access = computeAppAccess(orgApp, context([]));

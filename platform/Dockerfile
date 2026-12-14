@@ -459,7 +459,7 @@ ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-09
 
 ENV NODE_ENV=production
 

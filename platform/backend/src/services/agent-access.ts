@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import AgentModel from "@/models/agent";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
@@ -30,5 +31,12 @@ export async function requireAgentAccess(params: {
     scope: agent.id,
     action: params.action,
   });
+  if (params.action === "update") {
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "agent",
+      ids: [agent.id],
+    });
+  }
   return agent;
 }

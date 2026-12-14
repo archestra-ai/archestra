@@ -21,6 +21,7 @@ import {
   TOOL_UPDATE_KNOWLEDGE_CONNECTOR_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import config from "@/config";
 import {
   buildUserAccessControlList,
@@ -1096,6 +1097,11 @@ async function handleUpdateKnowledgeBase(params: {
     ) {
       return knowledgeBaseNotFound(args.id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.id],
+    });
     const kb = await KnowledgeBaseModel.update(args.id, updates);
     if (!kb) {
       return knowledgeBaseNotFound(args.id);
@@ -1135,6 +1141,11 @@ async function handleDeleteKnowledgeBase(params: {
     ) {
       return knowledgeBaseNotFound(args.id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.id],
+    });
     // Shared service so this MCP path runs the same side-effects (cache
     // invalidation) as the REST route — not a bare model soft-delete.
     await deleteKnowledgeBase(args.id);
@@ -1365,6 +1376,11 @@ async function handleDeleteKnowledgeConnector(params: {
     ) {
       return knowledgeConnectorNotFound(args.id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeConnector",
+      ids: [args.id],
+    });
     // Shared service so this MCP path cancels queued syncs + invalidates the
     // cache identically to the REST route (a bare model soft-delete would skip
     // both and orphan the queued syncs). The secret is preserved here too.
@@ -1415,6 +1431,11 @@ async function handleAssignKnowledgeConnectorToKnowledgeBase(params: {
     ) {
       return knowledgeBaseNotFound(args.knowledge_base_id);
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.knowledge_base_id],
+    });
     const assigned = await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
       args.connector_id,
       args.knowledge_base_id,
@@ -1470,6 +1491,11 @@ async function handleUnassignKnowledgeConnectorFromKnowledgeBase(params: {
         `Knowledge connector ${args.connector_id} is not assigned to knowledge base ${args.knowledge_base_id}`,
       );
     }
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "knowledgeBase",
+      ids: [args.knowledge_base_id],
+    });
     await KnowledgeBaseConnectorModel.unassignFromKnowledgeBase(
       args.connector_id,
       args.knowledge_base_id,

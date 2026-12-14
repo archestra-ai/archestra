@@ -1,5 +1,7 @@
 import {
   DEFAULT_OAUTH_ACCESS_TOKEN_LIFETIME_SECONDS,
+  type IacManagedLabel,
+  LABEL_RESERVED_CHARS,
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
 
@@ -17,6 +19,8 @@ export type AuthSettingsFormValues = {
   defaultMemberRole: string;
   /** A member's user id, or LONGEST_STANDING_ADMIN when none is set. */
   departingMemberOwnerId: string;
+  /** The IaC-managed label as `key:value`, or "" when the lock is off. */
+  iacManagedLabel: string;
 };
 
 /** Picker value for "no one set": the longest-standing admin takes over. */
@@ -48,6 +52,7 @@ type AuthSettingsSource = {
   requireTwoFactor?: boolean | null;
   defaultMemberRole?: string | null;
   departingMemberOwnerId?: string | null;
+  iacManagedLabel?: IacManagedLabel | null;
 };
 
 export function getServerOauthLifetimeSeconds(
@@ -126,5 +131,33 @@ export function buildAuthSettingsFormValues(
     defaultMemberRole: organization?.defaultMemberRole ?? MEMBER_ROLE_NAME,
     departingMemberOwnerId:
       organization?.departingMemberOwnerId ?? LONGEST_STANDING_ADMIN,
+    iacManagedLabel: formatIacManagedLabel(organization?.iacManagedLabel),
   };
+}
+
+export function formatIacManagedLabel(
+  label: IacManagedLabel | null | undefined,
+): string {
+  return label ? `${label.key}:${label.value}` : "";
+}
+
+/**
+ * The label typed as `key:value`: null when the field is empty (the lock is
+ * off), or the reason it is not a label. `:` is reserved in labels, so the
+ * one colon always splits key from value.
+ */
+export function parseIacManagedLabel(
+  text: string,
+): IacManagedLabel | null | { error: string } {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  const parts = trimmed.split(":");
+  const [key, value] = parts.map((part) => part.trim());
+  if (parts.length !== 2 || !key || !value)
+    return { error: "Use key:value, such as managed-by:terraform" };
+  const reserved = LABEL_RESERVED_CHARS.find(
+    (char) => key.includes(char) || value.includes(char),
+  );
+  if (reserved) return { error: `A label cannot contain "${reserved}"` };
+  return { key, value };
 }

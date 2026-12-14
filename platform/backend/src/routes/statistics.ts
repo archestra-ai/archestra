@@ -3,7 +3,6 @@ import {
   PaginationQuerySchema,
   RouteId,
   StatisticsTimeFrameSchema,
-  UNRECORDED_REASONING_EFFORT,
 } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -19,6 +18,11 @@ import {
 } from "@/models";
 import { callerIsAppAdmin } from "@/services/apps/app-authorization";
 import { getCostAccess } from "@/services/cost-access";
+import {
+  DEFAULT_LLM_USAGE_GROUP_BY,
+  getLlmUsage,
+  llmUsageQuerySchema,
+} from "@/services/llm-usage";
 import {
   AgentStatisticsSchema,
   APP_STATISTICS_SORT_BY,
@@ -542,66 +546,18 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description:
           "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) and `reasoningEffort` (the effort level each request asked for) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
         tags: ["Statistics"],
-        querystring: StatisticsQuerySchema.merge(PaginationQuerySchema).extend({
-          groupBy: groupByQuerySchema(LLM_USAGE_DIMENSIONS, [
-            "teamId",
-            "provider",
-            "model",
-          ]),
-          teamId: z
-            .string()
-            .min(1)
-            .optional()
-            .describe("Only this team's usage."),
-          credentialId: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              "Only this virtual key, passthrough key or OAuth client.",
-            ),
-          provider: z
-            .string()
-            .min(1)
-            .optional()
-            .describe("Only this provider, e.g. anthropic."),
-          model: z
-            .string()
-            .min(1)
-            .optional()
-            .describe("Only this billed model."),
-          reasoningEffort: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              `Only this reasoning effort, e.g. high or \`default\`. \`${UNRECORDED_REASONING_EFFORT}\` matches requests that did not record one.`,
-            ),
-        }),
+        querystring: llmUsageQuerySchema(
+          groupByQuerySchema(LLM_USAGE_DIMENSIONS, DEFAULT_LLM_USAGE_GROUP_BY),
+        ),
         response: constructResponseSchema(LlmUsageResponseSchema),
       },
     },
     async (request, reply) => {
-      const {
-        query: { limit, offset, ...filters },
-        organizationId,
-      } = request;
-      // Per-person and per-credential rows can expose one member's activity,
-      // and the agent view is already scoped this way on its own endpoint.
-      const ownUsageOnly =
-        filters.groupBy.some((dimension) =>
-          ["credentialId", "agentId", "userId"].includes(dimension),
-        ) || filters.credentialId !== undefined;
       return reply.send(
-        await UsageStatisticsModel.getLlmUsage({
-          ...filters,
-          reasoningEffort:
-            filters.reasoningEffort === UNRECORDED_REASONING_EFFORT
-              ? null
-              : filters.reasoningEffort,
-          pagination: { limit, offset },
-          organizationId,
-          ...(ownUsageOnly ? await ownUsageScope(request) : {}),
+        await getLlmUsage({
+          query: request.query,
+          organizationId: request.organizationId,
+          ownUsageScope: () => ownUsageScope(request),
         }),
       );
     },

@@ -132,8 +132,39 @@ export function ProgramDownloadTile({
   const heading = `Download ${PROGRAM_NAME} desktop app`;
   return (
     <Band label={heading} dim={dim}>
-      <div className="flex min-h-9 items-center">
+      {/* The heading's line, as in the setup card: at its right end, the
+          other way in. A person who has the program gets this deployment
+          by a link where the program takes links, and by its profile
+          anywhere. */}
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
         <StepHeading step={heading} mark={<Download strokeWidth={2.5} />} />
+        <p className="text-xs text-muted-foreground">
+          {addLink ? (
+            <span>
+              Already have the app?{" "}
+              <a
+                href={addLink}
+                className={TEXT_LINK}
+                onClick={(event) => {
+                  event.preventDefault();
+                  openProgramLink(addLink);
+                }}
+              >
+                Add this deployment to it
+              </a>
+              , or{" "}
+              <ProfileDownloadLink>download its profile</ProfileDownloadLink>.
+            </span>
+          ) : (
+            <span>
+              Already have the app?{" "}
+              <ProfileDownloadLink>
+                Download the profile of this deployment
+              </ProfileDownloadLink>
+              .
+            </span>
+          )}
+        </p>
       </div>
       {/* The box of the next cards: the text at the left, the action at the right. */}
       <div className="@container mt-2">
@@ -167,35 +198,6 @@ export function ProgramDownloadTile({
           </ButtonGroup>
         </SetupActionRow>
       </div>
-      {/* For a person who has the program: this deployment comes to it by a
-          link where the program takes links, and by its profile anywhere. */}
-      <p className="mt-2 px-1 text-xs text-muted-foreground">
-        {addLink ? (
-          <span>
-            Already have the app?{" "}
-            <a
-              href={addLink}
-              className={TEXT_LINK}
-              onClick={(event) => {
-                event.preventDefault();
-                openProgramLink(addLink);
-              }}
-            >
-              Add this deployment to it
-            </a>
-            , or <ProfileDownloadLink>download its profile</ProfileDownloadLink>
-            .
-          </span>
-        ) : (
-          <span>
-            Already have the app?{" "}
-            <ProfileDownloadLink>
-              Download the profile of this deployment
-            </ProfileDownloadLink>
-            .
-          </span>
-        )}
-      </p>
       {/* Windows opens the file from the browser's downloads, which the
           browser shows by itself. macOS and Linux open no downloaded
           program with a click: one line in a terminal starts the file. */}

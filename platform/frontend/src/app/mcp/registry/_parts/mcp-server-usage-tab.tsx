@@ -181,11 +181,8 @@ export function McpServerPagedUsageTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-        <p className="text-sm text-muted-foreground sm:min-w-0">
-          Where this server's tools are offered.
-        </p>
-        <div className="relative w-full sm:w-64 sm:shrink-0">
+      <div>
+        <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}

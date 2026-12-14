@@ -35,15 +35,12 @@ import { afterEach, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { createOpenAiTestClient } from "@/test/llm-provider-stubs";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { ApiError, type OpenAi } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
 import { registerLlmProxyPlugin } from "../registry";
 
 setupTestCacheManager();
-
-// The native runtime keeps its ledger in a real PostgreSQL server; the test
-// database is PGlite, which it cannot reach.
-const openappaLedgerUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
 const originalEnabled = config.openappa.enabled;
 const originalPlugins = config.llmProxy.plugins;
 let app: FastifyInstance | undefined;

@@ -459,10 +459,27 @@ export function SetupActionArea({
   );
 }
 
-/** The download box: the command box's surface, filling the action area. */
-export function SetupActionRow({ children }: { children: React.ReactNode }) {
+/**
+ * The download box: the command box's surface, filling the action area.
+ * `wide` is for a long text beside two controls: the controls go under the
+ * text until the box has room for all three in one line.
+ */
+export function SetupActionRow({
+  wide,
+  children,
+}: {
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="flex min-h-20 flex-wrap items-center gap-3 rounded-2xl border bg-background py-3 pr-2 pl-5 shadow-sm @sm:flex-nowrap @sm:py-0 [&>button]:w-full @sm:[&>button]:w-auto">
+    <div
+      className={cn(
+        "flex min-h-20 flex-wrap items-center gap-3 rounded-2xl border bg-background py-3 pr-2 pl-5 shadow-sm [&>button]:w-full",
+        wide
+          ? "pr-5 @3xl:flex-nowrap @3xl:py-0 @3xl:pr-2 [&>a]:w-full @3xl:[&>a]:w-auto @3xl:[&>button]:w-auto"
+          : "@sm:flex-nowrap @sm:py-0 @sm:[&>button]:w-auto",
+      )}
+    >
       {children}
     </div>
   );

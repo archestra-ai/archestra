@@ -1148,6 +1148,7 @@ Additional access requirement: Requires a user or service account token. Grouped
 | `provider` | `string` | No | Only this provider, e.g. anthropic. |
 | `model` | `string` | No | Only this billed model. |
 | `reasoningEffort` | `string` | No | Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one. |
+| `invocation` | `"direct" \| "delegated"` | No | Only requests agents made as subagents (`delegated`), or only the rest (`direct`). |
 
 #### Output
 
@@ -1168,6 +1169,11 @@ Additional access requirement: Requires a user or service account token. Grouped
 | `data[].model` | `string` | No | Billed model. A request that billed several models counts its tokens and spend under each one, and its request under the model it asked for. Present when grouped by model. |
 | `data[].source` | `string \| null` | No | What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source. |
 | `data[].reasoningEffort` | `string \| null` | No | Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort. |
+| `data[].invocation` | `"direct" \| "delegated"` | No | `delegated` for requests an agent made while running as a subagent of another agent, `direct` for everything else. Present when grouped by invocation. |
+| `data[].parentAgentId` | `string \| null` | No | Agent that delegated to the one that made the requests: its immediate caller. An agent that forked itself is its own parent. Null for direct requests. Present when grouped by parentAgentId. |
+| `data[].parentAgentName` | `string \| null` | No | Null for direct requests, and when the agent no longer exists. |
+| `data[].rootAgentId` | `string` | No | Agent whose run the requests belong to: for delegated requests the agent at the start of the delegation chain, otherwise the same agent as `agentId`. Grouping by it rolls every subagent's usage up into the agent that started the run. Present when grouped by rootAgentId. |
+| `data[].rootAgentName` | `string \| null` | No | Null when the agent no longer exists. |
 | `data[].requests` | `number` | Yes |  |
 | `data[].failedRequests` | `number` | Yes | Requests whose response was an error. |
 | `data[].inputTokens` | `number` | Yes |  |

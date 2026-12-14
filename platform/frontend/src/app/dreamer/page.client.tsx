@@ -1,6 +1,7 @@
 "use client";
 
 import { Play } from "lucide-react";
+import { useState } from "react";
 import {
   CollectionFilters,
   FilterBar,
@@ -12,6 +13,10 @@ import { Button } from "@/components/ui/button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { DreamerAccessFilter } from "./_parts/dreamer-access-filter";
+import {
+  DreamerHowToSendDialog,
+  HowToSendButton,
+} from "./_parts/dreamer-help-dialog";
 import {
   isRunActive,
   useDreamerRuns,
@@ -34,6 +39,7 @@ export default function DreamerPage() {
   });
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
+  const [howToSend, setHowToSend] = useState(false);
 
   const tab = tabOf(searchParams.get("tab"));
   const access = parseAccess(searchParams.get("access"), canAdmin);
@@ -67,16 +73,19 @@ export default function DreamerPage() {
         selected: id === tab,
       }))}
       actionButton={
-        canAdmin ? (
-          <Button
-            size="sm"
-            disabled={runActive || startRun.isPending || runs.isPending}
-            onClick={() => startRun.mutate()}
-          >
-            <Play className="size-4" />
-            <span>Run</span>
-          </Button>
-        ) : null
+        <div className="flex items-center gap-2">
+          <HowToSendButton onClick={() => setHowToSend(true)} />
+          {canAdmin && (
+            <Button
+              size="sm"
+              disabled={runActive || startRun.isPending || runs.isPending}
+              onClick={() => startRun.mutate()}
+            >
+              <Play className="size-4" />
+              <span>Run</span>
+            </Button>
+          )}
+        </div>
       }
     >
       <CollectionFilters>
@@ -130,7 +139,10 @@ export default function DreamerPage() {
           onClearFilters={clearFilters}
         />
       )}
-      {tab === "records" && <RecordsTab />}
+      {tab === "records" && (
+        <RecordsTab onHowToSend={() => setHowToSend(true)} />
+      )}
+      <DreamerHowToSendDialog open={howToSend} onOpenChange={setHowToSend} />
     </PageLayout>
   );
 }

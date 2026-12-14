@@ -9,12 +9,13 @@ import { DataTable } from "@/components/ui/data-table";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useRouter } from "@/lib/navigation";
 import { DeleteRecordDialog } from "./delete-record-dialog";
+import { HowToSendButton } from "./dreamer-help-dialog";
 import { MonoChip, TitleCell } from "./dreamer-ui";
 import { type DreamerRecordSummary, useDreamerRecords } from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
 /** The person's own records: one per session their CLI sent. */
-export function RecordsTab() {
+export function RecordsTab({ onHowToSend }: { onHowToSend: () => void }) {
   const router = useRouter();
   const { pageIndex, pageSize, offset, setPagination } =
     useDataTableQueryParams();
@@ -106,7 +107,8 @@ export function RecordsTab() {
         isLoading={records.isPending}
         emptyIcon={FileText}
         emptyMessage="No records yet"
-        emptyDescription="Your records appear here once your CLI sends your sessions."
+        emptyDescription="Send your Claude Code sessions from this machine."
+        emptyAction={<HowToSendButton onClick={onHowToSend} />}
         onRowClick={(record) => router.push(`/dreamer/records/${record.id}`)}
       />
       <DeleteRecordDialog

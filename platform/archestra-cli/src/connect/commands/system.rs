@@ -22,6 +22,44 @@ use crate::links::{self, register::Registered};
 /// get itself again.
 const UPDATED_VARIABLE: &str = "ARCHESTRA_CONNECT_PROGRAM_UPDATED";
 
+/// Downloads the program that the deployment serves, checks its SHA-256,
+/// and installs it. Why it could not be done: the text for the person.
+fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Result<(), String> {
+    let served = manifest.program_version.as_deref().unwrap_or("none");
+    if std::env::var_os(UPDATED_VARIABLE).is_some()
+        || manifest::is_older(served, &manifest.min_program_version)
+    {
+        return Err(format!(
+            "the program it serves ({served}) is older than the one it needs ({})",
+            manifest.min_program_version
+        ));
+    }
+    let Some(sha256) = manifest.program_sha256.as_deref() else {
+        return Err("it serves no program for this computer".to_owned());
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    // A client of its own for this runtime. The client of the run keeps
+    // its connection to the deployment open, and that connection lives in
+    // the runtime of the run, which does not run now: a request on it
+    // would wait for ever.
+    let remote = Remote::new(remote.base_url()).map_err(|error| error.to_string())?;
+    // Nothing is touched before the SHA-256 of the download is right.
+    let downloaded = runtime
+        .block_on(update::download_verified(
+            remote.http(),
+            remote.base_url(),
+            sha256,
+            home,
+        ))
+        .map_err(|error| error.to_string())?;
+    let installed = install_downloaded(home, &downloaded);
+    update::remove_downloaded_program(home);
+    installed.map_err(|error| error.to_string())
+}
+
 pub struct ThisComputer;
 
 /// Gives the run to the newer program. macOS and Linux: the newer program
@@ -121,35 +159,7 @@ impl System for ThisComputer {
         home: &Path,
         cancel: &CancelRequest,
     ) -> Result<Option<u8>, String> {
-        let served = manifest.program_version.as_deref().unwrap_or("none");
-        if std::env::var_os(UPDATED_VARIABLE).is_some()
-            || manifest::is_older(served, &manifest.min_program_version)
-        {
-            return Err(format!(
-                "the program it serves ({served}) is older than the one it needs ({})",
-                manifest.min_program_version
-            ));
-        }
-        let Some(sha256) = manifest.program_sha256.as_deref() else {
-            return Err("it serves no program for this computer".to_owned());
-        };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| error.to_string())?;
-        // Nothing is touched before the SHA-256 of the download is right.
-        let downloaded = runtime
-            .block_on(update::download_verified(
-                remote.http(),
-                remote.base_url(),
-                sha256,
-                home,
-            ))
-            .map_err(|error| error.to_string())?;
-        let installed = install_downloaded(home, &downloaded);
-        update::remove_downloaded_program(home);
-        installed.map_err(|error| error.to_string())?;
-
+        get_served_program(remote, manifest, home)?;
         // A cancel that came during the download: this program read it,
         // so the newer one would not hear it.
         if cancel.is_requested() {
@@ -254,5 +264,102 @@ fn install_downloaded(home: &Path, downloaded: &Path) -> io::Result<()> {
         Err(io::Error::other(format!(
             "the downloaded program did not install itself ({status})"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+
+    use super::*;
+    use crate::program;
+
+    /// The program that the test deployment serves.
+    const SERVED: &[u8] = b"the program that the deployment serves";
+
+    /// A deployment that keeps each connection open, as a real one does:
+    /// its manifest, and its program for any computer.
+    fn deployment() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("the address");
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || answer_each(stream));
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// Answers the requests of one connection until the client closes it.
+    fn answer_each(stream: TcpStream) {
+        let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
+        let mut stream = stream;
+        loop {
+            let mut first = String::new();
+            if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                return;
+            }
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+            let (kind, body): (&str, &[u8]) = if first.contains("connect-manifest") {
+                ("application/json", b"{}")
+            } else {
+                ("application/octet-stream", SERVED)
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+                body.len()
+            );
+            if stream
+                .write_all(head.as_bytes())
+                .and_then(|()| stream.write_all(body))
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    /// The run asks the deployment for its manifest in its own runtime, and
+    /// its client keeps that connection open. The download has another
+    /// runtime: on that connection it would wait for ever.
+    #[test]
+    fn the_served_program_is_downloaded_after_the_run_asked_the_deployment() {
+        let home = tempfile::tempdir().expect("a home folder");
+        let remote = Remote::new(&deployment()).expect("a loopback address");
+        let run = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the runtime of the run");
+        run.block_on(remote.get("/api/archestra-cli/connect-manifest"))
+            .expect("the manifest");
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "format": 1,
+            "appName": "Archestra",
+            "programVersion": "99.0.0",
+            "programSha256": program::sha256_hex(SERVED),
+            "minProgramVersion": "99.0.0",
+        }))
+        .expect("a manifest");
+
+        let (sender, got) = mpsc::channel();
+        let folder = home.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = sender.send(get_served_program(&remote, &manifest, &folder));
+        });
+        let got = got
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the download ends");
+        assert_eq!(got, Ok(()));
+        assert_eq!(
+            std::fs::read(layout::program_path(home.path())).expect("the installed program"),
+            SERVED
+        );
     }
 }

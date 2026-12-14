@@ -6,7 +6,6 @@
 // deployment (its profile), and the buttons and links that start the program
 // with an `archestra://` link.
 
-import { CONNECT_CONTEXT_FILE_NAME } from "@archestra/shared/connect";
 import { Download } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -20,13 +19,14 @@ import {
 import { ScriptBlock, SetupActionRow, useCopy } from "./connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
+  contextFileName,
   defaultProgramTarget,
   PROGRAM_FIRST_START_COMMAND,
   PROGRAM_NAME,
   PROGRAM_TARGETS,
-  type ProgramTarget,
   programDownloadPath,
   programFileName,
+  type ProgramTarget,
   programTargetOs,
 } from "./connect-program.utils";
 import { Band, StepHeading } from "./connect-step-parts";
@@ -197,13 +197,13 @@ export function ProgramDownloadTile({
 
 /**
  * A link in a line of text that saves the profile of this deployment:
- * `archestra-context.json`, the file that names it for the program.
+ * the context file, which names it for the program.
  */
 export function ProfileDownloadLink({ children }: { children: ReactNode }) {
   return (
     <a
       href={CONTEXT_FILE_DOWNLOAD_PATH}
-      download={CONNECT_CONTEXT_FILE_NAME}
+      download={contextFileName()}
       className={TEXT_LINK}
     >
       {children}
@@ -216,22 +216,23 @@ export function ProfileDownloadLink({ children }: { children: ReactNode }) {
  * own download for a person who types the command instead.
  */
 function ContextFileNote({ appName }: { appName: string }) {
+  const fileName = contextFileName();
   return (
     <p>
-      {`Copying the command also saves ${CONNECT_CONTEXT_FILE_NAME} to your Downloads folder. It tells the app which ${appName} this is.`}{" "}
+      {`Copying the command also saves ${fileName} to your Downloads folder. It tells the app which ${appName} this is.`}{" "}
       <a
         href={CONTEXT_FILE_DOWNLOAD_PATH}
-        download={CONNECT_CONTEXT_FILE_NAME}
+        download={contextFileName()}
         className="whitespace-nowrap underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground"
       >
-        {`Download ${CONNECT_CONTEXT_FILE_NAME}`}
+        {`Download ${fileName}`}
       </a>
     </p>
   );
 }
 
 /**
- * Saves `archestra-context.json`, the file that names this deployment for
+ * Saves the context file, which names this deployment for
  * the downloaded program, once while the download card shows its command.
  * The card calls it when the person copies that command: a gesture of its
  * own, after the Download click. Chromium lets one download through per
@@ -391,5 +392,5 @@ export function saveFile(href: string, fileName: string) {
 }
 
 function saveContextFile() {
-  saveFile(CONTEXT_FILE_DOWNLOAD_PATH, CONNECT_CONTEXT_FILE_NAME);
+  saveFile(CONTEXT_FILE_DOWNLOAD_PATH, contextFileName());
 }

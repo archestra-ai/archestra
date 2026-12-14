@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { RouteId } from "@archestra/shared";
 import {
-  CONNECT_CONTEXT_FILE_NAME,
+  connectContextFileName,
   ConnectContextFileSchema,
   ConnectManifestSchema,
 } from "@archestra/shared/connect";
@@ -134,7 +134,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetArchestraCliContext,
         description:
-          "The file archestra-context.json, which the Connect page saves beside the downloaded archestra program: the address the browser reached this deployment at, with its name and id. The program reads it on its first run from that folder, so no command needs the address.",
+          "The context file, which the Connect page saves beside the downloaded archestra program as archestra-context-<host>.json: the address the browser reached this deployment at, with its name and id. The program reads it on its first run from that folder, so no command needs the address.",
         // white-label-ok: names the `archestra` program, which keeps its name in every deployment
         tags: ["Archestra CLI"],
         response: constructResponseSchema(ConnectContextFileSchema),
@@ -142,14 +142,13 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       await rateLimit({ ip: request.ip, action: "context", maxRequests: 60 });
-      const contextFile = await buildConnectContextFile(
-        getPublicRequestOrigin(request),
-      );
+      const origin = getPublicRequestOrigin(request);
+      const contextFile = await buildConnectContextFile(origin);
       return reply
         .header("Cache-Control", "no-store")
         .header(
           "Content-Disposition",
-          `attachment; filename="${CONNECT_CONTEXT_FILE_NAME}"`,
+          `attachment; filename="${connectContextFileName(origin)}"`,
         )
         .header("X-Content-Type-Options", "nosniff")
         .type("application/json; charset=utf-8")

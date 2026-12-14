@@ -6,10 +6,32 @@ import {
   CONNECTION_SETUP_REVISION,
   ConnectPlanSchema,
   connectCommandReady,
+  connectContextFileName,
   programAcceptsDeploymentUrl,
   programVersionAtLeast,
 } from "./connect";
 import { INSTALLER_CLIENT_IDS } from "./connection-setup";
+
+describe("connectContextFileName", () => {
+  it("carries the host of the deployment, and its port joined with -", () => {
+    expect(connectContextFileName("https://Acme.Example.com")).toBe(
+      "archestra-context-acme.example.com.json",
+    );
+    expect(connectContextFileName("http://127.0.0.1:3611/connection")).toBe(
+      "archestra-context-127.0.0.1-3611.json",
+    );
+    // No character that Windows refuses in a file name.
+    expect(connectContextFileName("http://[::1]:9000")).toBe(
+      "archestra-context-1-9000.json",
+    );
+  });
+
+  it("starts as every context file does, also with no address it can read", () => {
+    expect(connectContextFileName("not an address")).toBe(
+      "archestra-context.json",
+    );
+  });
+});
 
 describe("programVersionAtLeast", () => {
   it("compares major, minor and patch as numbers", () => {

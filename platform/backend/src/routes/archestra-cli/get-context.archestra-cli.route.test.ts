@@ -49,14 +49,16 @@ describe("GET /api/archestra-cli/context", () => {
     expect(response.json().baseUrl).toBe("http://connect-test.example.net");
   });
 
-  test("is saved as archestra-context.json, never cached, and read as JSON only", async () => {
+  test("is saved under a name with the deployment's host, never cached, and read as JSON only", async () => {
     const response = await ctx.app.inject({
       url: "/api/archestra-cli/context",
+      headers: { host: "connect-test.example.net:3611" },
     });
 
     expect(response.statusCode, response.body).toBe(200);
+    // The port is joined with `-`: Windows allows no `:` in a file name.
     expect(response.headers["content-disposition"]).toBe(
-      'attachment; filename="archestra-context.json"',
+      'attachment; filename="archestra-context-connect-test.example.net-3611.json"',
     );
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.headers["x-content-type-options"]).toBe("nosniff");

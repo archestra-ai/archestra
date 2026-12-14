@@ -2390,7 +2390,7 @@ export const checkArchestraCliKnownOrigins = <ThrowOnError extends boolean = fal
 });
 
 /**
- * The file archestra-context.json, which the Connect page saves beside the downloaded archestra program: the address the browser reached this deployment at, with its name and id. The program reads it on its first run from that folder, so no command needs the address.
+ * The context file, which the Connect page saves beside the downloaded archestra program as archestra-context-<host>.json: the address the browser reached this deployment at, with its name and id. The program reads it on its first run from that folder, so no command needs the address.
  *
  * Authentication:
  *

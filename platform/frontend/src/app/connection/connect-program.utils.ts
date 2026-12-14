@@ -8,6 +8,7 @@
 import {
   CONNECT_LINKS_MIN_PROGRAM_VERSION,
   connectCommandReady,
+  connectContextFileName,
   programAcceptsDeploymentUrl,
   programVersionAtLeast,
 } from "@archestra/shared/connect";
@@ -108,13 +109,22 @@ export function defaultProgramTarget(params: {
 }
 
 /**
- * The download of `archestra-context.json` on this deployment: the file that
+ * The download of the context file on this deployment: the file that
  * names it, which the page calls its profile. The page saves it to the
  * Downloads folder, beside the program, when the person copies the command
  * that starts a downloaded file, and a person who has the program adds the
  * deployment with it (`archestra context add`).
  */
 export const CONTEXT_FILE_DOWNLOAD_PATH = "/api/archestra-cli/context";
+
+/**
+ * The name of that file in the Downloads folder: it carries the host of this
+ * page (`archestra-context-acme.example.com.json`), so a person with the
+ * profiles of two deployments sees which is which.
+ */
+export function contextFileName(): string {
+  return connectContextFileName(window.location.origin);
+}
 
 /**
  * The `archestra connect` command for one app: the one command of the setup
@@ -136,7 +146,7 @@ export function connectProgramCommand(clientId: string, host: string): string {
  * folder, on macOS and Linux: a click opens no downloaded program there, so
  * one line makes it executable and runs its setup, which copies the program
  * to the home folder and puts it on the PATH. It carries no address: the
- * setup finds the deployment in `archestra-context.json` beside the file.
+ * setup finds the deployment in the context file beside the file.
  * Windows has no such line: the person opens the downloaded file.
  */
 export const PROGRAM_FIRST_START_COMMAND =

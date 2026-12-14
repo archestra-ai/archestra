@@ -433,7 +433,8 @@ export const ConnectResultDetailsSchema = z.object({
 export type ConnectResultDetails = z.infer<typeof ConnectResultDetailsSchema>;
 
 /**
- * `archestra-context.json`: the file the Connect page saves beside the
+ * The context file (`archestra-context-<host>.json`,
+ * {@link connectContextFileName}): the file the Connect page saves beside the
  * downloaded program. It names the deployment the download came from, so no
  * command the page shows carries an address. On its first run from the
  * download folder the program reads the file beside it and makes the
@@ -452,8 +453,36 @@ export const ConnectContextFileSchema = z.object({
 
 export type ConnectContextFile = z.infer<typeof ConnectContextFileSchema>;
 
-/** The name the Connect page and the deployment give the context file. */
-export const CONNECT_CONTEXT_FILE_NAME = "archestra-context.json";
+/**
+ * The start of the name of every context file. The program reads each
+ * `archestra-context*.json` beside it, so a file with the name of before
+ * (`archestra-context.json`) still counts.
+ */
+const CONNECT_CONTEXT_FILE_NAME_START = "archestra-context";
+
+/**
+ * The name the Connect page and the deployment give the context file. It
+ * carries the host of the deployment at `origin`, with its port when it has
+ * one (`archestra-context-acme.example.com.json`,
+ * `archestra-context-127.0.0.1-3611.json`), so the files of two deployments
+ * in one folder say which is which. The port is joined with `-`: Windows
+ * allows no `:` in a file name.
+ */
+export function connectContextFileName(origin: string): string {
+  let host = "";
+  try {
+    host = new URL(origin).host;
+  } catch {
+    host = "";
+  }
+  const slug = host
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  return slug
+    ? `${CONNECT_CONTEXT_FILE_NAME_START}-${slug}.json`
+    : `${CONNECT_CONTEXT_FILE_NAME_START}.json`;
+}
 
 // ===================================================================
 // Constants

@@ -2644,7 +2644,10 @@ describe("ConnectPage with the archestra program", () => {
   /** The link that saves the file that names this deployment: its profile. */
   const expectSavesProfile = (link: HTMLElement) => {
     expect(link).toHaveAttribute("href", "/api/archestra-cli/context");
-    expect(link).toHaveAttribute("download", "archestra-context.json");
+    expect(link).toHaveAttribute(
+      "download",
+      "archestra-context-localhost-3000.json",
+    );
   };
   /** Under the command: how a computer that has the app gets this deployment. */
   const expectFirstTimeLine = () => {
@@ -2661,9 +2664,11 @@ describe("ConnectPage with the archestra program", () => {
   const addDeploymentLink = () =>
     within(tile()).queryByRole("link", { name: "Add this deployment to it" });
   const contextFileLink = () =>
-    screen.queryByRole("link", { name: "Download archestra-context.json" });
+    screen.queryByRole("link", {
+      name: "Download archestra-context-localhost-3000.json",
+    });
   const contextFileNote =
-    "Copying the command also saves archestra-context.json to your Downloads folder. It tells the app which Example Platform this is.";
+    "Copying the command also saves archestra-context-localhost-3000.json to your Downloads folder. It tells the app which Example Platform this is.";
   const copyCommand = (card = band()) =>
     userEvent.click(
       within(card).getByRole("button", { name: /^(Copy|Copied)$/ }),
@@ -2674,7 +2679,7 @@ describe("ConnectPage with the archestra program", () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
   const contextFile = {
     href: "/api/archestra-cli/context",
-    download: "archestra-context.json",
+    download: "archestra-context-localhost-3000.json",
   };
   const status = () =>
     screen.queryByRole("region", { name: "Connection status" });
@@ -2838,7 +2843,7 @@ describe("ConnectPage with the archestra program", () => {
     );
     expect(contextFileLink()).toHaveAttribute(
       "download",
-      "archestra-context.json",
+      "archestra-context-localhost-3000.json",
     );
     expect(saved).toEqual([]);
     // The setup card keeps its one short command.
@@ -3423,7 +3428,7 @@ describe("ConnectPage with the archestra program", () => {
     expect(command()).toBe(programCommand);
   });
 
-  it("saves archestra-context.json with the first copy of the line that starts the file, once", async () => {
+  it("saves archestra-context-localhost-3000.json with the first copy of the line that starts the file, once", async () => {
     onSystem(macBrowser);
     mockProgram({ manifest: programManifest() });
     show();
@@ -3439,7 +3444,7 @@ describe("ConnectPage with the archestra program", () => {
     expect(saved).toEqual([contextFile]);
   });
 
-  it("saves archestra-context.json when that line is copied by hand", async () => {
+  it("saves archestra-context-localhost-3000.json when that line is copied by hand", async () => {
     onSystem(macBrowser);
     mockProgram({ manifest: programManifest() });
     show();

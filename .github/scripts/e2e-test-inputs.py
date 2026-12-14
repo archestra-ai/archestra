@@ -20,6 +20,7 @@ def run_e2e(paths):
             ".github/workflows/close-external-prs.yml",
             ".github/workflows/random-issue-pr-assignee.yml",
             ".github/workflows/trigger-website-deploy.yml",
+            ".github/workflows/database-migration-checks.yml",
         ):
             continue
         return True

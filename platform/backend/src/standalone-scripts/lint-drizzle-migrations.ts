@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
   findChangedMigrationFiles,
@@ -5,12 +6,14 @@ import {
   lintMigrationFile,
   summarizeIssues,
 } from "@drizzle-migration-linter";
+import { resolveMigrationBaseRef } from "./check-drizzle-migration-journal";
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), "src/database/migrations");
 
 function main(): void {
-  const baseRef =
-    process.env.ARCHESTRA_MIGRATION_LINTER_BASE_REF ?? "origin/main";
+  const baseRef = resolveMigrationBaseRef({
+    currentBranch: detectCurrentGitBranch(),
+  });
   const files = getChangedMigrationFiles(baseRef);
   const results = files.map((file) => lintMigrationFile(file));
   const summary = summarizeIssues(results);
@@ -67,6 +70,19 @@ function printResults(
   process.stdout.write(
     `Drizzle migration linter found ${summary.errors} error${summary.errors === 1 ? "" : "s"} and ${summary.warnings} warning${summary.warnings === 1 ? "" : "s"}.\n`,
   );
+}
+
+function detectCurrentGitBranch(): string | null {
+  try {
+    return (
+      execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim() || null
+    );
+  } catch {
+    return null;
+  }
 }
 
 main();

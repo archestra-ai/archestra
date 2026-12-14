@@ -12,6 +12,10 @@ const config: KnipConfig = {
     "src/standalone-scripts/**/*.ts!",
     // Container/Helm entrypoint; referenced outside the TypeScript module graph.
     "scripts/migrate-with-lock.mjs!",
+    // Developer/agent CLI for regenerating branch-local Drizzle snapshots on release/1.3+ backports.
+    "scripts/backport-migration.mjs!",
+    // Real-PostgreSQL PR & merge-queue migration and backport compatibility verifier.
+    "scripts/verify-pr-migration-backport.mjs!",
     // Operator-run concurrent DDL, also shipped in the production image.
     "scripts/create-statistics-index.mjs!",
     // GitHub Actions runs these CLIs to propose stable client version updates.

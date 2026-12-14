@@ -53,11 +53,6 @@ pub struct Manifest {
     pub platform_version: Option<String>,
     #[serde(default)]
     pub apps: Vec<ManifestApp>,
-    /// The ids of the agents that the admin shows on the Connect page,
-    /// also of those that are not in `apps` (the page sets them up by
-    /// hand). `None`: every agent shows, or the deployment does not say.
-    #[serde(default)]
-    pub shown_client_ids: Option<Vec<String>>,
     /// The optional fields that the result route of the deployment takes
     /// (`parts`, `signIn`). A deployment of before has none, and its route
     /// gets `token` and `outcome` only.

@@ -1,6 +1,5 @@
-// Makes `app-logos.pixmaps`: the logo of each app and of each agent of the
-// Connect page that `src/connect/apps.rs` lists (`app(…)`, `page_app(…)`),
-// as the Connect page of the web UI draws it, at each size that a menu asks
+// Makes `app-logos.pixmaps`: the logo of each app that `src/connect/apps.rs`
+// lists (`app(…)`), as the Connect page of the web UI draws it, at each size that a menu asks
 // for. A dev tool, not a part of the build: run it again when a logo of the
 // Connect page changes.
 //
@@ -31,7 +30,7 @@ const out = path.resolve(process.argv[3] ?? path.join(crate, "assets/app-logos.p
 
 const apps = [
   ...readFileSync(path.join(crate, "src/connect/apps.rs"), "utf8").matchAll(
-    /\b(?:page_)?app\(\s*"([a-z0-9-]+)"/g,
+    /\bapp\(\s*"([a-z0-9-]+)"/g,
   ),
 ].map((match) => match[1]);
 if (apps.length === 0) {

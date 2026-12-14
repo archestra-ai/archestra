@@ -14,7 +14,7 @@ use super::model::{
 use super::status::{NO_APP, setup_steps};
 use crate::bridge::control_plane::ServedProgram;
 use crate::bridge::{state_file, update};
-use crate::connect::apps::{APPS, GENERIC_PAGE_APP, PAGE_APPS};
+use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
 use crate::connect::manifest::{self, ManifestError};
 use crate::connect::paths::Environment;
@@ -55,9 +55,6 @@ pub struct Check {
     pub offered: Option<Vec<String>>,
     /// The apps that it shows on its Connect page and has no plan for.
     pub page_only: Vec<String>,
-    /// The agents that its admin shows on the Connect page, also those
-    /// that the page sets up by hand. `None`: all, or it does not say.
-    pub shown: Option<Vec<String>>,
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
@@ -69,7 +66,6 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         update: None,
         offered: None,
         page_only: Vec::new(),
-        shown: None,
     };
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
@@ -109,7 +105,6 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                     .filter(|app| app.enabled && !app.has_plan)
                     .map(|app| app.id.clone())
                     .collect(),
-                shown: manifest.shown_client_ids,
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
@@ -417,12 +412,15 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                         let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
                         let offered = check.and_then(|check| check.offered.as_deref());
                         let page_only = check.is_some_and(|check| names(&check.page_only));
-                        if offered.is_some_and(|offered| !names(offered)) && !page_only {
+                        // What the deployment does not let the program
+                        // connect comes first: the menu has no line for
+                        // it, on this computer or not.
+                        if page_only {
+                            AppStatus::PageOnly
+                        } else if offered.is_some_and(|offered| !names(offered)) {
                             AppStatus::Disabled
                         } else if !app.is_found(sources.env, sources.runner) {
                             AppStatus::NotInstalled
-                        } else if page_only {
-                            AppStatus::PageOnly
                         } else if remembered.iter().any(|kept| kept.id == app.id) {
                             AppStatus::Remembered
                         } else {
@@ -440,24 +438,6 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 run: run_steps(sources.runs, app.id),
             }
         })
-        .chain(PAGE_APPS.iter().map(|app| {
-            let hidden = app.id != GENERIC_PAGE_APP
-                && check
-                    .and_then(|check| check.shown.as_deref())
-                    .is_some_and(|shown| !shown.iter().any(|id| id == app.id));
-            AppLine {
-                id: app.id,
-                label: app.label,
-                status: if hidden {
-                    AppStatus::Disabled
-                } else {
-                    AppStatus::Manual
-                },
-                setup: None,
-                last_run: false,
-                run: Vec::new(),
-            }
-        }))
         .collect()
 }
 
@@ -652,9 +632,8 @@ mod tests {
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
 
         assert_eq!(state.product, "Acme AI");
-        // Every app of the program, then every agent that the Connect page
-        // sets up by hand, in their order: this computer has Cursor (its
-        // folder) and none of the others without a setup.
+        // Every app of the program, in their order: this computer has
+        // Cursor (its folder) and none of the others without a setup.
         let line = |id: &str| {
             let app = state.apps.iter().find(|app| app.id == id).expect("app");
             (app.label, app.status.clone(), app.setup.clone())
@@ -663,7 +642,6 @@ mod tests {
             state.apps.iter().map(|app| app.id).collect::<Vec<_>>(),
             crate::connect::apps::listed_ids().collect::<Vec<_>>()
         );
-        assert_eq!(line("amp"), ("Amp", AppStatus::Manual, None));
         assert_eq!(
             line("claude-code"),
             ("Claude Code", AppStatus::Connected, Some(Setup::default()))
@@ -774,11 +752,6 @@ mod tests {
             update: Some(None),
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
-            shown: Some(
-                ["claude-code", "opencode", "cursor", "chatgpt", "amp"]
-                    .map(str::to_owned)
-                    .to_vec(),
-            ),
         };
         let stopped = Status {
             running: false,
@@ -796,23 +769,16 @@ mod tests {
                 .status
                 .clone()
         };
-        // Every app stays in the list. Offered and on this computer; offered
+        // Every app has its status. Offered and on this computer; offered
         // and not on it; on the Connect page only, on this computer and not;
         // not offered.
-        assert_eq!(state.apps.len(), APPS.len() + PAGE_APPS.len());
+        assert_eq!(state.apps.len(), APPS.len());
         assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
         assert_eq!(status(&state, "opencode"), AppStatus::NotInstalled);
         assert_eq!(status(&state, "cursor"), AppStatus::PageOnly);
-        assert_eq!(status(&state, "chatgpt"), AppStatus::NotInstalled);
+        assert_eq!(status(&state, "chatgpt"), AppStatus::PageOnly);
         assert_eq!(status(&state, "codex"), AppStatus::Disabled);
         assert_eq!(status(&state, "kilo"), AppStatus::Disabled);
-        // The agents that the Connect page sets up by hand come after the
-        // apps: shown by the admin, hidden by the admin, and the entry that
-        // the page always shows.
-        assert_eq!(state.apps[APPS.len()].id, "amp");
-        assert_eq!(status(&state, "amp"), AppStatus::Manual);
-        assert_eq!(status(&state, "kiro"), AppStatus::Disabled);
-        assert_eq!(status(&state, "generic"), AppStatus::Manual);
         assert_eq!(state.bridge, Bridge::Stopped { at_login: false });
 
         // It answers again.
@@ -831,7 +797,6 @@ mod tests {
         let state = read_with(home.path(), stopped, Some(&other), &Runs::default());
         assert_eq!(state.reach, Reach::Unknown);
         assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
-        assert_eq!(status(&state, "kiro"), AppStatus::Manual);
     }
 
     #[test]
@@ -848,7 +813,6 @@ mod tests {
             update: None,
             offered: None,
             page_only: Vec::new(),
-            shown: None,
         };
         assert_eq!(
             face(home.path(), Some(&check)),
@@ -954,7 +918,6 @@ mod tests {
             update: None,
             offered: None,
             page_only: Vec::new(),
-            shown: None,
         };
         assert_eq!(
             face(home.path(), Some(&answered)),

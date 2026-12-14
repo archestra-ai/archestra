@@ -161,14 +161,13 @@ pub enum AppStatus {
     Remembered,
     /// Not on this computer: the menu opens the page that installs it.
     NotInstalled,
-    /// The Archestra of the context does not offer the app.
+    /// The Archestra of the context does not offer the app. The menu has
+    /// no line for it.
     Disabled,
     /// The Archestra of the context sets the app up on its Connect page
-    /// only.
+    /// only: the program does not connect it there. The menu has no line
+    /// for it.
     PageOnly,
-    /// An agent that the Connect page sets up by hand: the program does
-    /// not know whether it is connected.
-    Manual,
     /// Connected to the current context.
     Connected,
     /// Connected to another context: its name, else the host.
@@ -268,10 +267,8 @@ pub enum Action {
     Install {
         app: &'static str,
     },
-    /// The Connect page of the current context, at the app.
-    OpenConnectPage {
-        app: &'static str,
-    },
+    /// The Connect page of the current context.
+    OpenConnectPage,
     Update,
     /// "Check for updates": asks the Archestra of the current context for
     /// its program now, and offers the update when it serves another one.
@@ -310,13 +307,6 @@ pub enum Entry {
         detail: Option<String>,
         icon: Option<&'static str>,
         entries: Vec<Entry>,
-    },
-    /// The line of an app that cannot be used here: greyed, with its logo
-    /// and the reason at its right edge.
-    Off {
-        label: String,
-        detail: String,
-        icon: &'static str,
     },
 }
 
@@ -364,7 +354,7 @@ pub fn menu(state: &State) -> Vec<Entry> {
             label: format!("{CLIENTS} · {}", clients_detail(&state.apps)),
             detail: None,
             icon: None,
-            entries: state.apps.iter().map(app_entry).collect(),
+            entries: clients_entries(state),
         });
         entries.push(Entry::Submenu {
             label: "Local MCP bridge".to_owned(),
@@ -568,7 +558,33 @@ fn any_in_work(apps: &[AppLine]) -> bool {
     })
 }
 
-fn app_entry(app: &AppLine) -> Entry {
+/// The lines of the clients: one for each client that the program
+/// connects here, then the line that opens the Connect page, where the
+/// other clients are set up. A client that the program cannot connect to
+/// the current deployment has no line: one that the deployment does not
+/// offer, and one that it sets up on its Connect page only.
+fn clients_entries(state: &State) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = state.apps.iter().filter_map(app_entry).collect();
+    if !entries.is_empty() {
+        entries.push(Entry::Separator);
+    }
+    entries.push(item(
+        more_clients_label(&state.product),
+        Action::OpenConnectPage,
+        Mark::None,
+    ));
+    entries
+}
+
+/// The last line of the clients, with the product name of the current
+/// context.
+pub fn more_clients_label(product: &str) -> String {
+    format!("Connect more clients on the {product} Connect page")
+}
+
+/// The line of a client. `None`: the program cannot connect it to the
+/// current deployment, so the menu does not list it.
+fn app_entry(app: &AppLine) -> Option<Entry> {
     let action = |label: &str, action: Action| item(label.to_owned(), action, Mark::None);
     let connect = |label: &str| action(label, Action::Connect { app: app.id });
     let disconnect = || action("Disconnect", Action::Disconnect { app: app.id });
@@ -591,24 +607,7 @@ fn app_entry(app: &AppLine) -> Entry {
             entries.push(action("Install", Action::Install { app: app.id }));
             "Not installed".to_owned()
         }
-        // The program connects neither kind, and does not know whether one
-        // is connected: "Not connected" is for a client that "Connect all"
-        // connects, so that a greyed "Connect all" never stands over
-        // clients that read as its work.
-        AppStatus::PageOnly | AppStatus::Manual => {
-            entries.push(action(
-                "Set it up on the Connect page",
-                Action::OpenConnectPage { app: app.id },
-            ));
-            "Manual setup".to_owned()
-        }
-        AppStatus::Disabled => {
-            return Entry::Off {
-                label: app.label.to_owned(),
-                detail: "Disabled".to_owned(),
-                icon: app.id,
-            };
-        }
+        AppStatus::Disabled | AppStatus::PageOnly => return None,
         AppStatus::ConnectedElsewhere(context) => {
             // Not connected to the current context. Its lines say where
             // it is connected: Connect replaces that setup, Disconnect
@@ -677,12 +676,12 @@ fn app_entry(app: &AppLine) -> Entry {
             "Disconnecting…".to_owned()
         }
     };
-    Entry::Submenu {
+    Some(Entry::Submenu {
         label: app.label.to_owned(),
         detail: Some(detail),
         icon: Some(app.id),
         entries,
-    }
+    })
 }
 
 /// The steps of a run in work, as lines that only say something: each
@@ -957,21 +956,29 @@ mod tests {
                     lines.push(format!("{indent}{icon}{label}{detail} >"));
                     draw(entries, &format!("{indent}    "), lines);
                 }
-                Entry::Off {
-                    label,
-                    detail,
-                    icon,
-                } => lines.push(format!("{indent}[{icon}] {label} | {detail} (off)")),
             }
         }
     }
 
-    /// The lines behind the line of the clients, and what that line says
-    /// at its right edge.
     /// What the line of the clients says, and the lines of the clients
-    /// under it, without the items for all of them.
+    /// under it, without the last one, which opens the Connect page (and
+    /// the separator over it).
     fn clients(state: &State) -> (String, Vec<String>) {
-        let (detail, entries) = clients_menu(state);
+        let (detail, mut entries) = clients_menu(state);
+        let last = entries.pop().expect("the line of the Connect page");
+        assert!(
+            matches!(
+                &last,
+                Entry::Item {
+                    action: Some(Action::OpenConnectPage),
+                    ..
+                }
+            ),
+            "{last:?}"
+        );
+        if entries.last() == Some(&Entry::Separator) {
+            entries.pop();
+        }
         (detail, drawn(&entries))
     }
 
@@ -1049,6 +1056,8 @@ mod tests {
                 "        Disconnect -> Disconnect { app: \"claude-code\" }",
                 "    [codex] Codex | Not connected >",
                 "        Connect -> Connect { app: \"codex\" }",
+                "    ---",
+                "    Connect more clients on the Archestra Connect page -> OpenConnectPage",
                 "Local MCP bridge >",
                 "    Running · 1 server",
                 "    files: running",
@@ -1225,7 +1234,6 @@ mod tests {
             AppStatus::NotInstalled,
             AppStatus::Disabled,
             AppStatus::PageOnly,
-            AppStatus::Manual,
             AppStatus::Connected,
             AppStatus::ConnectedElsewhere("staging".to_owned()),
             AppStatus::EarlierVersion,
@@ -1491,21 +1499,23 @@ mod tests {
             app("goose", "Goose", AppStatus::PageOnly),
         ]);
         assert!(!connect_all(&nothing) && !reconnect_all(&nothing) && !reconnect(&nothing));
-        // A greyed "Connect all" never stands over a client that says
-        // "Not connected": the clients that the program does not connect
-        // say what they are.
+        // A greyed "Connect all" stands over no client that it could not
+        // connect: the menu lists none of those.
         let page_only = with(vec![
             connected(),
             app("cursor", "Cursor", AppStatus::PageOnly),
-            app("amp", "Amp", AppStatus::Manual),
+            app("pi", "Pi", AppStatus::Disabled),
         ]);
         assert!(!connect_all(&page_only));
-        let lines = clients(&page_only).1;
-        assert!(
-            !lines.iter().any(|line| line.contains("Not connected")),
-            "{lines:?}"
+        assert_eq!(
+            clients(&page_only).1[0],
+            "[claude-code] Claude Code | Connected >"
         );
-        assert!(lines.contains(&"[cursor] Cursor | Manual setup >".to_owned()));
+        assert!(
+            !drawn(&clients_menu(&page_only).1)
+                .iter()
+                .any(|line| line.contains("Cursor") || line.contains("Pi")),
+        );
         // The lines of the clients are the clients only.
         assert_eq!(
             clients(&with(vec![connected()])).1[0],
@@ -1696,33 +1706,50 @@ mod tests {
         assert_eq!(tooltip(&state), "Archestra\nConnected to 127.0.0.1:3611");
     }
 
-    /// Every app stays in the list: one that this computer does not have
-    /// opens the page that installs it, one that the Connect page sets up
-    /// opens that page, and one that Archestra does not offer is greyed.
+    /// The clients are the ones that the program connects to the current
+    /// deployment. One that this computer does not have opens the page
+    /// that installs it. One that the deployment does not offer, or sets up
+    /// on its Connect page only, has no line: the last line opens the
+    /// Connect page, where the other clients are set up.
     #[test]
-    fn an_app_that_cannot_be_connected_here_says_why() {
+    fn a_client_that_the_program_cannot_connect_here_has_no_line() {
         let state = State {
+            product: "Acme AI".to_owned(),
             apps: vec![
+                app("claude-code", "Claude Code", AppStatus::NotConnected),
                 app("opencode", "OpenCode", AppStatus::NotInstalled),
                 app("chatgpt", "ChatGPT", AppStatus::PageOnly),
-                app("amp", "Amp", AppStatus::Manual),
                 app("kilo", "Kilo Code", AppStatus::Disabled),
             ],
             ..state()
         };
-        let (detail, lines) = clients(&state);
+        let (detail, entries) = clients_menu(&state);
         assert_eq!(detail, "None connected");
         assert_eq!(
-            lines,
+            drawn(&entries),
             [
+                "[claude-code] Claude Code | Not connected >",
+                "    Connect -> Connect { app: \"claude-code\" }",
                 "[opencode] OpenCode | Not installed >",
                 "    Install -> Install { app: \"opencode\" }",
-                "[chatgpt] ChatGPT | Manual setup >",
-                "    Set it up on the Connect page -> OpenConnectPage { app: \"chatgpt\" }",
-                "[amp] Amp | Manual setup >",
-                "    Set it up on the Connect page -> OpenConnectPage { app: \"amp\" }",
-                "[kilo] Kilo Code | Disabled (off)",
+                "---",
+                "Connect more clients on the Acme AI Connect page -> OpenConnectPage",
             ]
+        );
+
+        // No client that the program connects here: the line of the
+        // Connect page alone, under no separator.
+        let none = State {
+            product: PRODUCT.to_owned(),
+            apps: vec![
+                app("chatgpt", "ChatGPT", AppStatus::PageOnly),
+                app("kilo", "Kilo Code", AppStatus::Disabled),
+            ],
+            ..state
+        };
+        assert_eq!(
+            drawn(&clients_menu(&none).1),
+            ["Connect more clients on the Archestra Connect page -> OpenConnectPage"]
         );
     }
 

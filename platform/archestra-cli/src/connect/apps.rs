@@ -126,43 +126,10 @@ pub const APPS: &[App] = &[
     ),
 ];
 
-/// An agent that the Connect page sets up by hand: Archestra has no setup
-/// of its own for it, so the program neither connects it nor knows whether
-/// it is connected. The tray icon lists it after the apps, with a line that
-/// opens the Connect page at it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageApp {
-    pub id: &'static str,
-    pub label: &'static str,
-}
-
-/// The id of the entry that the Connect page always shows: an admin cannot
-/// hide it.
-pub const GENERIC_PAGE_APP: &str = "generic";
-
-/// In the order the Connect page lists them, with its ids and labels
-/// (`frontend/src/app/connection/clients.ts`).
-pub const PAGE_APPS: &[PageApp] = &[
-    page_app("amp", "Amp"),
-    page_app("antigravity", "Antigravity"),
-    page_app("droid", "Droid"),
-    page_app("hermes-agent", "Hermes Agent"),
-    page_app("kiro", "Kiro"),
-    page_app("n8n", "n8n"),
-    page_app("openclaw", "OpenClaw"),
-    page_app("generic", "Generic client"),
-];
-
-/// The ids of every line of the list of the tray icon, in its order: the
-/// apps, then the agents of the Connect page. Each has a logo.
+/// The ids of every line of the list of the tray icon, in its order. Each
+/// has a logo.
 pub fn listed_ids() -> impl Iterator<Item = &'static str> {
-    APPS.iter()
-        .map(|app| app.id)
-        .chain(PAGE_APPS.iter().map(|app| app.id))
-}
-
-const fn page_app(id: &'static str, label: &'static str) -> PageApp {
-    PageApp { id, label }
+    APPS.iter().map(|app| app.id)
 }
 
 /// The page of the app's maker that installs it: the tray icon opens it
@@ -277,52 +244,6 @@ mod tests {
             Some("claude".to_owned())
         );
         assert_eq!(find("emacs"), None);
-    }
-
-    /// The Connect page and the two lists here name the same agents: the
-    /// tray icon lists every agent of the page. The test reads the page's
-    /// list where the checkout has it.
-    #[test]
-    fn the_apps_and_the_page_apps_are_the_agents_of_the_connect_page() {
-        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../frontend/src/app/connection/clients.ts");
-        let Ok(text) = std::fs::read_to_string(page) else {
-            return;
-        };
-        let known = |id: &str| {
-            APPS.iter().any(|app| app.id == id) || PAGE_APPS.iter().any(|app| app.id == id)
-        };
-        // Each agent of the page is an object that starts with its id and
-        // its label.
-        let mut on_the_page = Vec::new();
-        let mut lines = text.lines().map(str::trim);
-        while let Some(line) = lines.next() {
-            let Some(id) = line
-                .strip_prefix("id: \"")
-                .and_then(|rest| rest.strip_suffix("\","))
-            else {
-                continue;
-            };
-            assert!(
-                known(id),
-                "the Connect page has the agent `{id}`: add it to APPS or PAGE_APPS, \
-                 and its logo with assets/app-logos.mjs"
-            );
-            let label = lines
-                .next()
-                .and_then(|line| line.strip_prefix("label: \""))
-                .and_then(|rest| rest.strip_suffix("\","));
-            on_the_page.push((id.to_owned(), label.map(str::to_owned)));
-        }
-        for app in PAGE_APPS {
-            assert!(
-                on_the_page.contains(&(app.id.to_owned(), Some(app.label.to_owned()))),
-                "the Connect page has no agent `{}` with the label \"{}\"",
-                app.id,
-                app.label
-            );
-        }
-        assert!(PAGE_APPS.iter().all(|app| find(app.id).is_none()));
     }
 
     /// `tests/fixtures/apps.json` is what the backend's manifest lists (a

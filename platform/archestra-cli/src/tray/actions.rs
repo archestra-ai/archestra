@@ -564,10 +564,10 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 open_page(page, seams);
             }
         }
-        Action::OpenConnectPage { app } => {
+        Action::OpenConnectPage => {
             if let Some(context) = current(home) {
                 let base_url = context.base_url.trim_end_matches('/');
-                open_page(&format!("{base_url}/connection?clientId={app}"), seams);
+                open_page(&format!("{base_url}/connection"), seams);
             }
         }
         Action::Update => return update(seams),
@@ -2708,7 +2708,7 @@ mod tests {
     }
 
     /// An app that this computer does not have opens the page of its maker;
-    /// one that only the Connect page sets up opens that page at the app.
+    /// the last line of the clients opens the Connect page of the deployment.
     #[test]
     fn install_and_the_connect_page_open_in_the_browser() {
         let home = home();
@@ -2717,12 +2717,12 @@ mod tests {
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::Install { app: "opencode" }, &seams);
-        perform(&Action::OpenConnectPage { app: "chatgpt" }, &seams);
+        perform(&Action::OpenConnectPage, &seams);
         assert_eq!(
             *person.opened.lock().unwrap(),
             [
                 "https://opencode.ai/docs",
-                "https://acme.example.com/connection?clientId=chatgpt"
+                "https://acme.example.com/connection"
             ]
         );
         assert!(program.runs().is_empty());

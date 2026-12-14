@@ -337,8 +337,7 @@ impl World {
     }
 
     /// The lines in the menu now of the apps that this computer has: the
-    /// menu lists the others too, as not installed, and after them the
-    /// agents that the Connect page sets up by hand.
+    /// menu lists the others too, as not installed.
     fn app_lines(&self, machine: &Machine) -> Vec<(&'static str, AppStatus)> {
         let env = self.computer.env(false);
         let state = snapshot::read(&Sources {
@@ -358,7 +357,7 @@ impl World {
             .apps
             .into_iter()
             .map(|app| (app.id, app.status))
-            .filter(|(_, status)| !matches!(status, AppStatus::NotInstalled | AppStatus::Manual))
+            .filter(|(_, status)| !matches!(status, AppStatus::NotInstalled))
             .collect()
     }
 
@@ -399,7 +398,6 @@ impl World {
                         Entry::Separator => "---".to_owned(),
                         Entry::Item { label, .. } => format!("[{label}]"),
                         Entry::Submenu { label, .. } => format!("{label} >"),
-                        Entry::Off { label, .. } => format!("{label} (off)"),
                     }));
                     Some(lines)
                 }

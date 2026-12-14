@@ -55,15 +55,14 @@ impl MenuIcons {
         }
     }
 
-    /// Puts the logo of `app` before the label of the last item of `menu`;
-    /// `dimmed` for a greyed line. An app with no logo, or a bitmap that
-    /// cannot be made, leaves the line as it is.
-    pub(super) fn set_on_last(&mut self, menu: HMENU, app: &str, dimmed: bool) {
+    /// Puts the logo of `app` before the label of the last item of `menu`.
+    /// An app with no logo, or a bitmap that cannot be made, leaves the
+    /// line as it is.
+    pub(super) fn set_on_last(&mut self, menu: HMENU, app: &str) {
         let Some(logo) = app_icons::logo(app, self.size) else {
             return;
         };
         let logo = logo.fitted(self.size);
-        let logo = if dimmed { logo.dimmed() } else { logo };
         let Some(bitmap) = bitmap(&logo) else {
             return;
         };

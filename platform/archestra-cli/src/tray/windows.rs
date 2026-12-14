@@ -805,16 +805,6 @@ fn build_menu(
                 };
                 append(MF_STRING | checked, id, Some(&menu_text(label)));
             }
-            Entry::Off {
-                label,
-                detail,
-                icon,
-            } => {
-                let text = format!("{}\t{}", menu_text(label), menu_text(detail));
-                append(MF_STRING | MF_GRAYED, 0, Some(&text));
-                // Greyed as its line is.
-                icons.set_on_last(menu, icon, true);
-            }
             Entry::Submenu {
                 label,
                 detail,
@@ -831,7 +821,7 @@ fn build_menu(
                 };
                 append(MF_STRING | MF_POPUP, submenu as usize, Some(&text));
                 if let Some(icon) = icon {
-                    icons.set_on_last(menu, icon, false);
+                    icons.set_on_last(menu, icon);
                 }
             }
         }

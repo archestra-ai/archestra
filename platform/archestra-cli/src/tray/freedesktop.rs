@@ -291,18 +291,6 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.children = children(entries, &name, ids);
                 node
             }
-            Entry::Off {
-                label,
-                detail,
-                icon,
-            } => {
-                let mut node = Node::new(ids.of(key(format!("{parent}/off {label}"))));
-                node.label = label_text(&submenu_label(label, Some(detail)));
-                // The desktop greys the logo of a line that is off itself.
-                node.icon = Some(*icon);
-                node.enabled = false;
-                node
-            }
         })
         .collect()
 }
@@ -341,9 +329,8 @@ pub const MENU_ICON_SIZE: u32 = 32;
 
 /// Whether the menu of the desktop that `XDG_CURRENT_DESKTOP` names shows
 /// the logos. The AppIndicator extension of GNOME draws no image on a line
-/// that opens a submenu, and puts the image of a plain line at its right
-/// end: only the lines of the apps that are off would have a logo there,
-/// at the wrong end. So a menu on GNOME has none.
+/// that opens a submenu, and the line of each client opens one. So a menu
+/// on GNOME has none.
 pub fn shows_logos(current_desktop: Option<&str>) -> bool {
     !current_desktop.is_some_and(|desktops| {
         desktops
@@ -907,15 +894,17 @@ mod tests {
                 "      29 Cancel []",
                 "    30 Codex\tNot connected [icon-data=codex children-display=submenu]",
                 "      31 Connect []",
-                "  32 Local MCP bridge [children-display=submenu]",
-                "    33 Stopped [enabled=false]",
-                "    34 Start []",
-                "    35 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  36 Open Archestra web []",
-                "  37  [type=separator]",
-                "  38 Check for updates []",
-                "  39 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  40 Quit []",
+                "    32  [type=separator]",
+                "    33 Connect more clients on the Archestra Connect page []",
+                "  34 Local MCP bridge [children-display=submenu]",
+                "    35 Stopped [enabled=false]",
+                "    36 Start []",
+                "    37 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  38 Open Archestra web []",
+                "  39  [type=separator]",
+                "  40 Check for updates []",
+                "  41 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  42 Quit []",
             ]
         );
         assert_eq!(
@@ -924,7 +913,7 @@ mod tests {
         );
         // A deployment opens its lines, and does nothing by itself; while
         // a run is in work, its lines and the notes do nothing either.
-        for id in [2, 3, 5, 9, 12, 19, 20, 21, 33] {
+        for id in [2, 3, 5, 9, 12, 19, 20, 21, 35] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
 
@@ -995,9 +984,8 @@ mod tests {
         assert_eq!(tree.find(1).expect("the line").label, "Can't reach prod");
     }
 
-    /// The line of an app that is off is greyed and has its logo too; a
-    /// line keeps its id and its logo when its state changes, so the logo
-    /// is no change of the menu.
+    /// The line of an app has its logo, and keeps its id and its logo when
+    /// its state changes, so the logo is no change of the menu.
     #[test]
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
@@ -1012,23 +1000,6 @@ mod tests {
         );
 
         let mut changed = state();
-        changed.apps[1].status = AppStatus::Disabled;
-        let after = layout(&model::menu(&changed), &mut ids);
-        let off = after
-            .find(23)
-            .expect("the clients")
-            .children
-            .iter()
-            .find(|node| node.label == "Codex\tDisabled")
-            .expect("the line of Codex");
-        assert_eq!(
-            off.properties(),
-            [
-                ("label", Property::Text("Codex\tDisabled".to_owned())),
-                ("enabled", Property::Flag(false)),
-                ("icon-data", Property::Bytes(png)),
-            ]
-        );
         // The same line in another state: no item of both trees lost or
         // changed its logo.
         changed.apps[1].status = AppStatus::Connecting;
@@ -1043,8 +1014,8 @@ mod tests {
         );
         assert_eq!(lost, Vec::new());
 
-        // On GNOME no line has one: its menu would show a logo only on the
-        // lines of the apps that are off.
+        // On GNOME no line has one: its menu draws none on a line that
+        // opens a submenu.
         assert!(shows_logos(None));
         assert!(shows_logos(Some("KDE")));
         assert!(shows_logos(Some("X-Cinnamon")));
@@ -1215,7 +1186,7 @@ mod tests {
             .action
             .clone()
             .expect("an action");
-        let quit = 40;
+        let quit = 42;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1240,7 +1211,7 @@ mod tests {
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(39).expect("the start at login");
+        let switch = after.find(41).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1270,7 +1241,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(39, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(41, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());

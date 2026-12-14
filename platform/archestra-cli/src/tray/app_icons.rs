@@ -75,11 +75,6 @@ fn images_of<'f>(file: &'f [u8], app: &str) -> Option<&'f [u8]> {
     None
 }
 
-/// How much of a logo stays on the line of an app that cannot be used, of
-/// 255: the line is greyed, and so is its logo.
-#[cfg(any(windows, test))]
-const DIMMED: u32 = 102;
-
 #[cfg(any(windows, test))]
 impl Logo {
     /// The logo at `size` pixels, made smaller when it is larger: each new
@@ -139,15 +134,6 @@ impl Logo {
             rounded(colour[2], alpha),
             rounded(alpha, area),
         ]
-    }
-
-    /// The logo of a greyed line: the same colours, with less alpha, so it
-    /// fades into a light and a dark menu alike.
-    pub fn dimmed(mut self) -> Self {
-        for pixel in self.rgba.chunks_exact_mut(4) {
-            pixel[3] = ((u32::from(pixel[3]) * DIMMED + 127) / 255) as u8;
-        }
-        self
     }
 
     /// The pixels as a 32-bit bitmap of Windows with alpha: the rows from
@@ -363,18 +349,5 @@ mod tests {
             !rows.is_empty() && rows.iter().all(|row| *row >= 10),
             "{rows:?}"
         );
-
-        // A greyed line: the same colours, two fifths of the alpha.
-        let dimmed = logo.dimmed();
-        assert_eq!(
-            dimmed.rgba,
-            [
-                10, 20, 30, 102, //
-                255, 128, 0, 51, //
-                200, 100, 50, 0, //
-                255, 255, 255, 0,
-            ]
-        );
-        assert_eq!(&dimmed.premultiplied_bgra()[8..12], [12, 8, 4, 102]);
     }
 }

@@ -13,7 +13,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
       payload,
     });
 
-  /** A team insight of Alice's session, which Carol sees too. */
+  /** A shared insight of Alice's session, which everyone sees. */
   async function seedInsight() {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     return ctx.makeInsight({
@@ -94,7 +94,18 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
   });
 
   test("only someone who sees the item may label it or clear its label", async () => {
-    const insightId = await seedInsight();
+    // Personal: from Alice's sessions in two repos, so only Alice sees it.
+    await ctx.send(ctx.alice, [
+      { sessionId: "s1", repo: "archestra" },
+      { sessionId: "s2", repo: "docs" },
+    ]);
+    const insightId = await ctx.makeInsight({
+      runId: await ctx.makeRun(),
+      entries: [
+        { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+        { recordId: await ctx.recordId(ctx.alice, "s2"), entryId: "p0" },
+      ],
+    });
     await put(ctx.alice, {
       targetType: "insight",
       targetId: insightId,
@@ -117,7 +128,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
     const cleared = await ctx.app.inject({
       method: "DELETE",
       url: `/api/dreamer/labels/insight/${insightId}`,
-      headers: ctx.as(ctx.carol),
+      headers: ctx.as(ctx.alice),
     });
     expect(cleared.statusCode, cleared.body).toBe(200);
     expect(await db.select().from(schema.dreamerLabelsTable)).toEqual([]);

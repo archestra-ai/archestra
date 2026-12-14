@@ -47,14 +47,15 @@ describe("GET /api/dreamer/proposals", () => {
     return { runId, insightId, team, personal };
   }
 
-  test("a teammate sees a team proposal but not a personal one", async () => {
+  test("everyone sees a team proposal; a personal one only its person", async () => {
     const { team, personal } = await seedAliceProposals();
 
     expect(ids(await get(ctx.alice, "/api/dreamer/proposals"))).toEqual(
       [team, personal].sort(),
     );
-    expect(ids(await get(ctx.carol, "/api/dreamer/proposals"))).toEqual([team]);
-    expect(ids(await get(ctx.bob, "/api/dreamer/proposals"))).toEqual([]);
+    for (const user of [ctx.bob, ctx.carol, ctx.member]) {
+      expect(ids(await get(user, "/api/dreamer/proposals"))).toEqual([team]);
+    }
 
     const personalForCarol = await get(
       ctx.carol,
@@ -63,10 +64,57 @@ describe("GET /api/dreamer/proposals", () => {
     expect(personalForCarol.statusCode).toBe(404);
   });
 
-  test("an admin sees only their own and their teams' items", async ({
-    makeTeam,
-    makeTeamMember,
-  }) => {
+  test("another member sees a shared proposal with every case, but not a personal one or the record, and cannot delete it", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    const record = await ctx.recordId(ctx.alice, "s1");
+    const cases = [
+      { recordId: record, entryId: "t0" },
+      { recordId: record, entryId: "p0" },
+    ];
+    const runId = await ctx.makeRun();
+    const insightId = await ctx.makeInsight({ runId, entries: cases });
+    const proposal = async (scope: "team" | "personal") =>
+      ctx.makeProposal({
+        runId,
+        scope,
+        lessonIds: [
+          await ctx.makeLesson({
+            runId,
+            scope,
+            insightIds: [insightId],
+            entries: cases,
+          }),
+        ],
+      });
+    const team = await proposal("team");
+    const personal = await proposal("personal");
+    const asMember = (url: string) => get(ctx.member, url);
+
+    const shared = await asMember(`/api/dreamer/proposals/${team}`);
+    expect(shared.statusCode, shared.body).toBe(200);
+    const [lesson] = shared.json().insights[0].lessons;
+    expect(lesson.entries).toEqual([
+      expect.objectContaining({ entryId: "p0", userName: "Alice" }),
+      expect.objectContaining({ entryId: "t0", userName: "Alice" }),
+    ]);
+    expect(
+      (await asMember(`/api/dreamer/proposals/${personal}`)).statusCode,
+    ).toBe(404);
+    expect((await asMember(`/api/dreamer/records/${record}`)).statusCode).toBe(
+      404,
+    );
+    const deleted = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/dreamer/records/${record}`,
+      headers: ctx.as(ctx.member),
+    });
+    expect(deleted.statusCode).toBe(404);
+    expect(
+      (await get(ctx.alice, `/api/dreamer/records/${record}`)).statusCode,
+    ).toBe(200);
+  });
+
+  test("an admin sees what anyone sees: their own items and the shared ones", async () => {
     const { runId, team, personal } = await seedAliceProposals();
     await ctx.send(ctx.admin, [{ sessionId: "a1" }]);
     const adminRecord = await ctx.recordId(ctx.admin, "a1");
@@ -86,9 +134,6 @@ describe("GET /api/dreamer/proposals", () => {
         }),
       ],
     });
-    const shared = await makeTeam(ctx.organizationId, ctx.admin.id);
-    await makeTeamMember(shared.id, ctx.admin.id);
-    await makeTeamMember(shared.id, ctx.alice.id);
 
     // A leftover all=true from an older page widens nothing.
     for (const query of ["", "?all=true"]) {

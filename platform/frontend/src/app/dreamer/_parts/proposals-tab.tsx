@@ -9,8 +9,8 @@ import { MonoChip, RatingCell, TitleCell } from "./dreamer-ui";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
 import {
   CHANGE_KIND_LABELS,
-  type DreamerAccess,
-  matchesAccess,
+  type DreamerScopeFilter,
+  matchesScopeFilter,
   proposalTitle,
   SCOPE_LABELS,
   sessionsLabel,
@@ -18,13 +18,13 @@ import {
 
 export function ProposalsTab({
   runId,
-  access,
+  scopes,
   ready,
   hasActiveFilters,
   onClearFilters,
 }: {
   runId: string | undefined;
-  access: DreamerAccess;
+  scopes: DreamerScopeFilter;
   /** False until the run to show is known. */
   ready: boolean;
   hasActiveFilters: boolean;
@@ -49,7 +49,7 @@ export function ProposalsTab({
     <DataTable
       columns={columns}
       data={(proposals.data ?? []).filter((item) =>
-        matchesAccess(item, access),
+        matchesScopeFilter(item, scopes),
       )}
       flexibleColumnIds={["proposal"]}
       hideSelectedCount

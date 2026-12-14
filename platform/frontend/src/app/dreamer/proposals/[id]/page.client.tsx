@@ -70,7 +70,7 @@ export function ProposalPage({ id }: { id: string }) {
         <DreamerSection label="Change">
           <ChangeDiff proposal={data} />
         </DreamerSection>
-        <DreamerSection label="Your rating, seen by everyone">
+        <DreamerSection label="Rating">
           <RatingCard
             targetType="proposal"
             targetId={data.id}

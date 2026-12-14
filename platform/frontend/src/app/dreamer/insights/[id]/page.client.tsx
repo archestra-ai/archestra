@@ -57,7 +57,7 @@ export function InsightPage({ id }: { id: string }) {
       stackHeaderOnMobile
     >
       <div className="flex flex-col gap-6">
-        <DreamerSection label="Your rating, seen by everyone">
+        <DreamerSection label="Rating">
           <RatingCard
             targetType="insight"
             targetId={data.id}

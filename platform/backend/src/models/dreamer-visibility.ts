@@ -9,19 +9,19 @@ export type DreamerViewer = {
 };
 
 /**
- * What a viewer may see of dreamer data is decided here, and only here.
+ * What a viewer may see of dreamer data is decided here, and only here, by
+ * whose records it comes from and by an item's scope; there are no dreamer
+ * permissions and no teams.
  *
  * - A record is visible to the person whose session it is.
- * - An insight or proposal is visible when one of its entries (the tasks and
- *   problems it cites; a proposal's through its lessons and their insights)
- *   comes from a record visible through the item: the viewer's own, or, when
- *   the item's scope is `team`, one of a person who shares a team with the
- *   viewer. An insight's scope is `team` when all its entries come from
+ * - A personal insight or proposal is visible to the people its entries (the
+ *   tasks and problems it cites; a proposal's through its lessons and their
+ *   insights) come from; inside it each of them sees their own entries. A
+ *   `team` (shared) one is visible to everyone in the organization, with all
+ *   its entries. An insight's scope is `team` when all its entries come from
  *   records of one repo; a proposal carries its scope.
  * - Lessons are read only inside a proposal, so the proposal's rule covers
  *   them.
- * - Inside an item the viewer opens, they see the entries that rule lets
- *   through, and no others.
  */
 export const dreamerVisibility = {
   /** A row of the records table the viewer may read as a record. */
@@ -99,39 +99,27 @@ export function qualified(column: AnyPgColumn): SQL {
 
 // === internal ===
 
-/** Some record among `recordIds` lets the viewer see the item. */
+/** The item is shared, or one of the records among `recordIds` is the viewer's. */
 function itemHasVisibleEntry(
   viewer: DreamerViewer,
   params: { recordIds: SQL; team: SQL },
 ): SQL {
-  return sql`exists (
+  return sql`(${params.team} or exists (
     select 1 from ${schema.dreamerRecordsTable} vr
     where vr.id in (${params.recordIds})
-      and ${entryOwnerVisible(viewer, { owner: sql`vr.user_id`, team: params.team })}
-  )`;
+      and vr.user_id = ${viewer.userId}
+  ))`;
 }
 
 /**
- * An entry whose record belongs to `owner` is visible through an item of
- * scope `team`: the record is the viewer's, or the item is a team item and
- * the owner shares a team with the viewer.
+ * An entry whose record belongs to `owner` is visible through an item when
+ * the record is the viewer's or the item is shared (`team`).
  */
 function entryOwnerVisible(
   viewer: DreamerViewer,
   params: { owner: SQL; team: SQL },
 ): SQL {
-  return sql`(
-    ${params.owner} = ${viewer.userId}
-    or (${params.team} and exists (
-      select 1
-      from ${schema.teamMembersTable} mine
-      join ${schema.teamMembersTable} theirs on theirs.team_id = mine.team_id
-      join ${schema.teamsTable} shared on shared.id = mine.team_id
-      where mine.user_id = ${viewer.userId}
-        and theirs.user_id = ${params.owner}
-        and shared.organization_id = ${viewer.organizationId}
-    ))
-  )`;
+  return sql`(${params.owner} = ${viewer.userId} or ${params.team})`;
 }
 
 /** The records an insight's entries come from. */

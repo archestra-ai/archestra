@@ -26,13 +26,13 @@ type EntryRef = { recordId: string; entryId: string };
 export interface DreamerTestApp {
   app: FastifyInstanceWithZod;
   organizationId: string;
-  /** Editors (dreamer:read). Alice and Carol share a team; Bob shares none. */
+  /** Editors of the organization. */
   alice: User;
   bob: User;
   carol: User;
-  /** An organization admin. In no team. */
+  /** An organization admin. */
   admin: User;
-  /** A plain member: dreamer:read, like everyone. In no team. */
+  /** A plain member: Dreamer is open to every member. */
   member: User;
   /** The headers that make a request act as the user. */
   as(user: { id: string }): Record<string, string>;
@@ -214,41 +214,30 @@ export function useDreamerTestApp(): DreamerTestApp {
   };
   const ctx: DreamerTestApp = Object.assign(state, helpers);
 
-  beforeEach(
-    async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeTeam,
-      makeTeamMember,
-    }) => {
-      ctx.organizationId = (await makeOrganization()).id;
-      ctx.alice = await makeUser({ name: "Alice" });
-      ctx.bob = await makeUser({ name: "Bob" });
-      ctx.carol = await makeUser({ name: "Carol" });
-      ctx.admin = await makeUser({ name: "Ada" });
-      ctx.member = await makeUser({ name: "Max" });
-      for (const user of [ctx.alice, ctx.bob, ctx.carol]) {
-        await makeMember(user.id, ctx.organizationId, {
-          role: EDITOR_ROLE_NAME,
-        });
-      }
-      await makeMember(ctx.admin.id, ctx.organizationId, {
-        role: ADMIN_ROLE_NAME,
+  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
+    ctx.organizationId = (await makeOrganization()).id;
+    ctx.alice = await makeUser({ name: "Alice" });
+    ctx.bob = await makeUser({ name: "Bob" });
+    ctx.carol = await makeUser({ name: "Carol" });
+    ctx.admin = await makeUser({ name: "Ada" });
+    ctx.member = await makeUser({ name: "Max" });
+    for (const user of [ctx.alice, ctx.bob, ctx.carol]) {
+      await makeMember(user.id, ctx.organizationId, {
+        role: EDITOR_ROLE_NAME,
       });
-      await makeMember(ctx.member.id, ctx.organizationId, {
-        role: MEMBER_ROLE_NAME,
-      });
-      const team = await makeTeam(ctx.organizationId, ctx.admin.id);
-      await makeTeamMember(team.id, ctx.alice.id);
-      await makeTeamMember(team.id, ctx.carol.id);
-      ctx.app = await authenticatedRouteApp({
-        organizationId: ctx.organizationId,
-        routes: [dreamerRoutes],
-        auditLog: true,
-      });
-    },
-  );
+    }
+    await makeMember(ctx.admin.id, ctx.organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    await makeMember(ctx.member.id, ctx.organizationId, {
+      role: MEMBER_ROLE_NAME,
+    });
+    ctx.app = await authenticatedRouteApp({
+      organizationId: ctx.organizationId,
+      routes: [dreamerRoutes],
+      auditLog: true,
+    });
+  });
 
   afterEach(async () => {
     await ctx.app.close();

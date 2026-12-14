@@ -18,7 +18,7 @@ import {
 type RatingFormValues = { label: DreamerLabelValue | null; feedback: string };
 
 /**
- * The one rating of an insight or proposal, which everyone sees: Good or Bad,
+ * The one rating of an insight or proposal, the last one set: Good or Bad,
  * with feedback. Bad is not saved without feedback that says what is wrong.
  */
 export function RatingCard({

@@ -17,8 +17,11 @@ export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
 
 export const SCOPE_LABELS: Record<DreamerScope, string> = {
   personal: "Personal",
-  team: "Team",
+  team: "Shared",
 };
+
+/** The scopes in the order the UI lists them. */
+export const SCOPES: DreamerScope[] = ["personal", "team"];
 
 /** A commit as the UI shows it: its first seven characters. */
 export function shortSha(sha: string): string {
@@ -171,50 +174,46 @@ export function dreamerSendPrompt(
   ].join("\n");
 }
 
-// === The access filter ===
+// === The scope filter ===
 
-export type DreamerAccess = {
-  /** Personal items: from the viewer's own sessions. */
-  mine: boolean;
-  /** Team items: from the sessions of people who share a team with the viewer. */
-  team: boolean;
-};
+/** Which items a Dreamer list shows, by their scope: Personal and Shared. */
+export type DreamerScopeFilter = Record<DreamerScope, boolean>;
 
-export const DEFAULT_ACCESS: DreamerAccess = {
-  mine: true,
+export const DEFAULT_SCOPE_FILTER: DreamerScopeFilter = {
+  personal: true,
   team: true,
 };
 
-/** The `access` URL parameter ("mine,team"); missing or empty is the default. */
-export function parseAccess(raw: string | null): DreamerAccess {
+/** The `scope` URL parameter ("personal,team"); missing or empty is the default. */
+export function parseScopeFilter(raw: string | null): DreamerScopeFilter {
   const picked = new Set((raw ?? "").split(",").filter(Boolean));
-  const access = {
-    mine: picked.has("mine"),
+  const filter = {
+    personal: picked.has("personal"),
     team: picked.has("team"),
   };
-  return access.mine || access.team ? access : DEFAULT_ACCESS;
+  return filter.personal || filter.team ? filter : DEFAULT_SCOPE_FILTER;
 }
 
-/** The URL parameter for `access`, or null for the default. */
-export function serializeAccess(access: DreamerAccess): string | null {
-  const ids = (["mine", "team"] as const).filter((id) => access[id]);
-  const value = ids.join(",");
-  return value === "mine,team" ? null : value;
+/** The URL parameter for the filter, or null for the default. */
+export function serializeScopeFilter(
+  filter: DreamerScopeFilter,
+): string | null {
+  const value = SCOPES.filter((scope) => filter[scope]).join(",");
+  return value === SCOPES.join(",") ? null : value;
 }
 
-/** "Mine · Team", "Mine" */
-export function accessSummary(access: DreamerAccess): string {
-  return [access.mine && "Mine", access.team && "Team"]
-    .filter(Boolean)
+/** "Personal · Shared", "Personal" */
+export function scopeFilterSummary(filter: DreamerScopeFilter): string {
+  return SCOPES.filter((scope) => filter[scope])
+    .map((scope) => SCOPE_LABELS[scope])
     .join(" · ");
 }
 
-/** Mine keeps the personal items, Team the team ones. */
-export function matchesAccess(
+export function matchesScopeFilter(
   item: { scope: DreamerScope },
-  access: DreamerAccess,
+  filter: DreamerScopeFilter,
 ): boolean {
-  return item.scope === "personal" ? access.mine : access.team;
+  return filter[item.scope];
 }
 
 // === internal ===

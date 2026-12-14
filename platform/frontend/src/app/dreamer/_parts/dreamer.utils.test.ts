@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { DreamerProposal } from "./dreamer.query";
 import {
   dreamerSendPrompt,
-  parseAccess,
+  parseScopeFilter,
   proposalDiff,
-  serializeAccess,
+  scopeFilterSummary,
+  serializeScopeFilter,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -46,13 +47,23 @@ describe("proposalDiff", () => {
   });
 });
 
-describe("access filter", () => {
-  it("reads an empty or unknown selection as Mine and Team", () => {
-    expect(parseAccess(null)).toEqual({ mine: true, team: true });
-    // An "admin" left in an old link is ignored.
-    expect(parseAccess("admin")).toEqual({ mine: true, team: true });
-    expect(parseAccess("mine,admin")).toEqual({ mine: true, team: false });
-    expect(serializeAccess({ mine: true, team: true })).toBeNull();
+describe("scope filter", () => {
+  it("reads an empty or unknown selection as Personal and Shared", () => {
+    expect(parseScopeFilter(null)).toEqual({ personal: true, team: true });
+    expect(parseScopeFilter("mine")).toEqual({ personal: true, team: true });
+    expect(parseScopeFilter("team,mine")).toEqual({
+      personal: false,
+      team: true,
+    });
+    expect(serializeScopeFilter({ personal: true, team: true })).toBeNull();
+    expect(serializeScopeFilter({ personal: false, team: true })).toBe("team");
+  });
+
+  it("names the team scope Shared", () => {
+    expect(scopeFilterSummary({ personal: true, team: true })).toBe(
+      "Personal · Shared",
+    );
+    expect(scopeFilterSummary({ personal: false, team: true })).toBe("Shared");
   });
 });
 

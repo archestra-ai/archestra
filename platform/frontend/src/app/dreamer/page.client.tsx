@@ -11,21 +11,21 @@ import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
-import { DreamerAccessFilter } from "./_parts/dreamer-access-filter";
 import {
   DreamerHowToSendDialog,
   HowToSendButton,
 } from "./_parts/dreamer-help-dialog";
+import { DreamerScopeFilterButton } from "./_parts/dreamer-scope-filter";
 import {
   isRunActive,
   useDreamerRuns,
   useStartDreamerRun,
 } from "./_parts/dreamer.query";
 import {
-  type DreamerAccess,
-  parseAccess,
+  type DreamerScopeFilter,
+  parseScopeFilter,
   runLabel,
-  serializeAccess,
+  serializeScopeFilter,
 } from "./_parts/dreamer.utils";
 import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab } from "./_parts/proposals-tab";
@@ -38,19 +38,19 @@ export default function DreamerPage() {
   const [howToSend, setHowToSend] = useState(false);
 
   const tab = tabOf(searchParams.get("tab"));
-  const access = parseAccess(searchParams.get("access"));
+  const scopes = parseScopeFilter(searchParams.get("scope"));
   const latestRunId = runs.data?.[0]?.id;
   const runId =
     runs.data?.find((run) => run.id === searchParams.get("run"))?.id ??
     latestRunId;
   const runActive = runs.data?.some(isRunActive) ?? false;
   const hasActiveFilters =
-    serializeAccess(access) !== null || runId !== latestRunId;
-  const clearFilters = () => setFilters({ access: null, run: null });
-  const setAccess = (next: DreamerAccess) =>
-    setFilters({ access: serializeAccess(next) });
+    serializeScopeFilter(scopes) !== null || runId !== latestRunId;
+  const clearFilters = () => setFilters({ scope: null, run: null });
+  const setScopes = (next: DreamerScopeFilter) =>
+    setFilters({ scope: serializeScopeFilter(next) });
 
-  // Each tab keeps the run and access picked, and starts at its first page.
+  // Each tab keeps the run and scopes picked, and starts at its first page.
   const tabHref = (id: TabId) => {
     const params = new URLSearchParams(searchParams.toString());
     for (const key of ["tab", "page", "pageSize"]) params.delete(key);
@@ -82,9 +82,9 @@ export default function DreamerPage() {
         </div>
       }
     >
-      <CollectionFilters>
-        <FilterBar leading>
-          {tab !== "records" && (
+      {tab !== "records" && (
+        <CollectionFilters>
+          <FilterBar leading>
             <FilterSelect
               value={runId ?? ""}
               inactiveValue={latestRunId ?? ""}
@@ -100,14 +100,10 @@ export default function DreamerPage() {
               }))}
               searchPlaceholder="Search runs…"
             />
-          )}
-          <DreamerAccessFilter
-            access={access}
-            mineOnly={tab === "records"}
-            onChange={setAccess}
-          />
-        </FilterBar>
-      </CollectionFilters>
+            <DreamerScopeFilterButton filter={scopes} onChange={setScopes} />
+          </FilterBar>
+        </CollectionFilters>
+      )}
       {tab !== "records" && runs.isLoadingError && (
         <QueryLoadError
           title="Couldn't load runs"
@@ -117,7 +113,7 @@ export default function DreamerPage() {
       {tab === "proposals" && !runs.isLoadingError && (
         <ProposalsTab
           runId={runId}
-          access={access}
+          scopes={scopes}
           ready={runs.isSuccess}
           hasActiveFilters={hasActiveFilters}
           onClearFilters={clearFilters}
@@ -126,7 +122,7 @@ export default function DreamerPage() {
       {tab === "insights" && !runs.isLoadingError && (
         <InsightsTab
           runId={runId}
-          access={access}
+          scopes={scopes}
           ready={runs.isSuccess}
           hasActiveFilters={hasActiveFilters}
           onClearFilters={clearFilters}

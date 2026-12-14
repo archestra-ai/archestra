@@ -40,9 +40,10 @@ describe("GET /api/dreamer/records", () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
 
-    expect((await list(ctx.bob)).json().data).toEqual([]);
-    // A teammate does not see it either: records are their person's only.
-    expect((await list(ctx.carol)).json().data).toEqual([]);
+    // Records are their person's only, an admin's included.
+    for (const user of [ctx.bob, ctx.carol, ctx.admin]) {
+      expect((await list(user)).json().data).toEqual([]);
+    }
     const read = await ctx.app.inject({
       method: "GET",
       url: `/api/dreamer/records/${id}`,

@@ -11,22 +11,22 @@ import {
   useDreamerInsights,
 } from "./dreamer.query";
 import {
-  type DreamerAccess,
+  type DreamerScopeFilter,
   entryCountsLabel,
   formatDay,
-  matchesAccess,
+  matchesScopeFilter,
   sessionsLabel,
 } from "./dreamer.utils";
 
 export function InsightsTab({
   runId,
-  access,
+  scopes,
   ready,
   hasActiveFilters,
   onClearFilters,
 }: {
   runId: string | undefined;
-  access: DreamerAccess;
+  scopes: DreamerScopeFilter;
   /** False until the run to show is known. */
   ready: boolean;
   hasActiveFilters: boolean;
@@ -50,7 +50,9 @@ export function InsightsTab({
   return (
     <DataTable
       columns={columns}
-      data={(insights.data ?? []).filter((item) => matchesAccess(item, access))}
+      data={(insights.data ?? []).filter((item) =>
+        matchesScopeFilter(item, scopes),
+      )}
       flexibleColumnIds={["insight"]}
       hideSelectedCount
       urlPagination

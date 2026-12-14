@@ -11,7 +11,7 @@ import { formatDay } from "./dreamer.utils";
 
 /**
  * The tasks and problems an insight or lesson cites. A session links to its
- * record where the reader may open it: their own.
+ * record when the record is the reader's.
  */
 export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
   const { data: session } = useSession();
@@ -89,7 +89,7 @@ export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
       hideSelectedCount
       hidePaginationWhenSinglePage
       resetPageKey={entries.length}
-      emptyMessage="No tasks or problems you can see"
+      emptyMessage="No tasks or problems"
     />
   );
 }

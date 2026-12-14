@@ -63,9 +63,6 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
   log: ["read", "admin"],
-  // "read" sends your own session records, starts runs, and shows what
-  // dreamer found in them (and in your teammates' records, for team items).
-  dreamer: ["read"],
   // "read" shows the consults and yells of your own sessions, and resolves
   // those yells; "admin" widens that to the whole organization. Separate from
   // `log`, so triaging Guardrails does not also open every member's LLM and
@@ -130,7 +127,6 @@ export const editorPermissions: Record<Resource, Action[]> = {
   // resource's `admin`, reserved for admin-tier roles.
   log: ["read"],
   guardrailsLog: ["read"],
-  dreamer: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -195,8 +191,6 @@ export const memberPermissions: Record<Resource, Action[]> = {
   project: ["read", "create", "update", "delete"],
   log: [],
   guardrailsLog: [],
-  // Everyone sends their own sessions and sees their own and team findings.
-  dreamer: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -431,8 +425,6 @@ export const permissionDescriptions: Record<string, string> = {
   "project:delete": "Delete projects and schedules",
   "log:read":
     "View your own LLM proxy and MCP tool call logs in the active organization",
-  "dreamer:read":
-    "Send your session records to dreamer, start dreamer runs, and view and rate what it found in them and, for team items, in your teammates' records",
 
   // Administration
   "member:read": "View organization members and their roles",
@@ -2201,22 +2193,23 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
-  // Dreamer: dreamer:read; the models decide which items a caller sees.
-  [RouteId.PostDreamerRecords]: { dreamer: ["read"] },
-  [RouteId.GetDreamerRecords]: { dreamer: ["read"] },
-  [RouteId.GetDreamerRecord]: { dreamer: ["read"] },
-  [RouteId.PutDreamerSetup]: { dreamer: ["read"] },
-  [RouteId.StartDreamerRun]: { dreamer: ["read"] },
-  [RouteId.GetDreamerRuns]: { dreamer: ["read"] },
-  [RouteId.GetDreamerRun]: { dreamer: ["read"] },
-  [RouteId.GetDreamerInsights]: { dreamer: ["read"] },
-  [RouteId.GetDreamerInsight]: { dreamer: ["read"] },
-  [RouteId.GetDreamerProposals]: { dreamer: ["read"] },
-  [RouteId.GetDreamerProposal]: { dreamer: ["read"] },
-  [RouteId.PutDreamerLabel]: { dreamer: ["read"] },
-  [RouteId.DeleteDreamerLabel]: { dreamer: ["read"] },
+  // Dreamer: open to every member, where the deployment turns it on; the
+  // models decide which items a caller sees.
+  [RouteId.PostDreamerRecords]: {},
+  [RouteId.GetDreamerRecords]: {},
+  [RouteId.GetDreamerRecord]: {},
+  [RouteId.PutDreamerSetup]: {},
+  [RouteId.StartDreamerRun]: {},
+  [RouteId.GetDreamerRuns]: {},
+  [RouteId.GetDreamerRun]: {},
+  [RouteId.GetDreamerInsights]: {},
+  [RouteId.GetDreamerInsight]: {},
+  [RouteId.GetDreamerProposals]: {},
+  [RouteId.GetDreamerProposal]: {},
+  [RouteId.PutDreamerLabel]: {},
+  [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
-  [RouteId.DeleteDreamerRecord]: { dreamer: ["read"] },
+  [RouteId.DeleteDreamerRecord]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.
@@ -2387,11 +2380,12 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
 
-  // Dreamer: shown only where the deployment turns it on.
-  "/dreamer": { dreamer: ["read"] },
-  "/dreamer/proposals/[id]": { dreamer: ["read"] },
-  "/dreamer/insights/[id]": { dreamer: ["read"] },
-  "/dreamer/records/[id]": { dreamer: ["read"] },
+  // Dreamer: open to every member, shown only where the deployment turns it
+  // on.
+  "/dreamer": {},
+  "/dreamer/proposals/[id]": {},
+  "/dreamer/insights/[id]": {},
+  "/dreamer/records/[id]": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

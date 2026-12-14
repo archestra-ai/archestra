@@ -7,7 +7,7 @@ describe("GET /api/dreamer/insights", () => {
   const get = (user: { id: string }, url: string) =>
     ctx.app.inject({ method: "GET", url, headers: ctx.as(user) });
 
-  test("an insight from one repo is a team insight; from several, personal", async () => {
+  test("an insight from one repo is shared (team); from several, personal and its people's only", async () => {
     await ctx.send(ctx.alice, [
       { sessionId: "s1", repo: "archestra" },
       { sessionId: "s2", repo: "docs" },
@@ -46,7 +46,7 @@ describe("GET /api/dreamer/insights", () => {
     ).toBe(404);
   });
 
-  test("an insight shows a teammate's entries to a teammate, and nothing to anyone else", async () => {
+  test("a shared insight shows another person's entries to everyone in the organization", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     const insightId = await ctx.makeInsight({
       runId: await ctx.makeRun(),
@@ -55,22 +55,21 @@ describe("GET /api/dreamer/insights", () => {
       ],
     });
 
-    const carols = await get(ctx.carol, `/api/dreamer/insights/${insightId}`);
-    expect(carols.statusCode, carols.body).toBe(200);
-    expect(carols.json().entries).toEqual([
-      expect.objectContaining({
-        kind: "problem",
-        quote: "why is it so slow again",
-        userName: "Alice",
-      }),
-    ]);
-    expect(
-      (await get(ctx.bob, `/api/dreamer/insights/${insightId}`)).statusCode,
-    ).toBe(404);
+    for (const user of [ctx.bob, ctx.member]) {
+      const response = await get(user, `/api/dreamer/insights/${insightId}`);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().entries).toEqual([
+        expect.objectContaining({
+          kind: "problem",
+          quote: "why is it so slow again",
+          userName: "Alice",
+        }),
+      ]);
+    }
   });
 
   /**
-   * One team insight (every entry from repo archestra) with Alice's task and
+   * One shared insight (every entry from repo archestra) with Alice's task and
    * problem and Bob's task; a team proposal and a personal one made from it.
    */
   async function seedCountedInsight() {
@@ -119,30 +118,14 @@ describe("GET /api/dreamer/insights", () => {
       };
     };
 
-    // The proposals' run went through 5 sessions (makeProposal).
-    expect(await counts(ctx.alice)).toEqual({
-      taskCount: 1,
-      problemCount: 1,
-      sessionsN: 1,
-      sessionsM: 5,
-      proposalCount: 2,
-    });
-    // Carol sees Alice's entries through the team insight, and only the team proposal.
-    expect(await counts(ctx.carol)).toEqual({
-      taskCount: 1,
-      problemCount: 1,
-      sessionsN: 1,
-      sessionsM: 5,
-      proposalCount: 1,
-    });
-    // Bob shares no team: only his own task; his entry is behind both proposals.
-    expect(await counts(ctx.bob)).toEqual({
-      taskCount: 1,
-      problemCount: 0,
-      sessionsN: 1,
-      sessionsM: 5,
-      proposalCount: 2,
-    });
+    // The insight is shared, so everyone counts all its entries. The
+    // proposals' run went through 5 sessions (makeProposal).
+    const all = { taskCount: 2, problemCount: 1, sessionsN: 2, sessionsM: 5 };
+    // Alice's and Bob's entries are behind both proposals.
+    expect(await counts(ctx.alice)).toEqual({ ...all, proposalCount: 2 });
+    expect(await counts(ctx.bob)).toEqual({ ...all, proposalCount: 2 });
+    // Carol has no entry in it: she counts only the team proposal.
+    expect(await counts(ctx.carol)).toEqual({ ...all, proposalCount: 1 });
   });
 
   test("an insight whose run made no proposal has no session total", async () => {
@@ -176,7 +159,7 @@ describe("GET /api/dreamer/insights", () => {
 
     const alices = await read(ctx.alice);
     expect(proposalIds(alices)).toEqual([team, personal].sort());
-    expect(alices).toMatchObject({ sessionsN: 1, sessionsM: 5 });
+    expect(alices).toMatchObject({ sessionsN: 2, sessionsM: 5 });
     expect(alices.proposals[0]).toMatchObject({
       changeKind: "rule",
       target: "CLAUDE.md",

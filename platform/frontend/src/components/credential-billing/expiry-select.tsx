@@ -17,11 +17,17 @@ export function ExpirySelect({
   value,
   onChange,
   disabledDate,
+  inlineLabel = false,
 }: {
   id?: string;
   value: Date | null;
   onChange: (value: Date | null) => void;
   disabledDate?: (date: Date) => boolean;
+  /**
+   * Says "Expires Jan 13, 2027" (or "Never expires") on the control itself,
+   * for a form that shows no label above it.
+   */
+  inlineLabel?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
@@ -43,22 +49,33 @@ export function ExpirySelect({
           className="w-full min-w-0 justify-between font-normal"
           aria-label="Expires"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
-            {/* A preset's name never shrinks; the date beside it gives way. */}
-            <span className={preset ? "shrink-0" : "truncate"}>
-              {!value
-                ? "Never"
-                : preset
-                  ? `${preset.days} days`
-                  : format(value, "MMM d, yyyy · HH:mm")}
-            </span>
-            {preset && value && (
-              <span className="truncate text-muted-foreground">
-                · {format(value, "MMM d, yyyy")}
+          {inlineLabel ? (
+            <span className="flex min-w-0 items-center gap-2">
+              <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">
+                {!value
+                  ? "Never expires"
+                  : `Expires ${format(value, preset ? "MMM d, yyyy" : "MMM d, yyyy · HH:mm")}`}
               </span>
-            )}
-          </span>
+            </span>
+          ) : (
+            <span className="flex min-w-0 items-center gap-2">
+              <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
+              {/* A preset's name never shrinks; the date beside it gives way. */}
+              <span className={preset ? "shrink-0" : "truncate"}>
+                {!value
+                  ? "Never"
+                  : preset
+                    ? `${preset.days} days`
+                    : format(value, "MMM d, yyyy · HH:mm")}
+              </span>
+              {preset && value && (
+                <span className="truncate text-muted-foreground">
+                  · {format(value, "MMM d, yyyy")}
+                </span>
+              )}
+            </span>
+          )}
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>

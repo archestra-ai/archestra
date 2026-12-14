@@ -213,9 +213,7 @@ describe("CreateVirtualKeyDialog", () => {
         await screen.findByRole("option", { name: /subscription-pool/ }),
       );
       if (includeFutureProviders) {
-        await user.click(
-          screen.getByRole("radio", { name: /Current and future providers/ }),
-        );
+        await pickAllOrganizationProviders(user);
       }
       mutateAsync.mockResolvedValueOnce({
         ...createdKey("standard", []),
@@ -232,6 +230,9 @@ describe("CreateVirtualKeyDialog", () => {
         }),
       });
       expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+      await user.click(
+        screen.getByRole("button", { name: "See how to use it" }),
+      );
       expect(
         screen.getByRole("radio", { name: /Unified Model API/ }),
       ).toBeChecked();
@@ -284,7 +285,7 @@ describe("CreateVirtualKeyDialog", () => {
     expect(screen.queryByText("Passthrough")).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Name"), "My passthrough key");
-    await createFromAnyStep(user);
+    await user.click(screen.getByRole("button", { name: "Create key" }));
 
     expect(mutateAsync).toHaveBeenCalledWith({
       data: {
@@ -450,9 +451,7 @@ describe("CreateVirtualKeyDialog", () => {
         parentableKeys: [],
         initialProviderApiKeys: [],
       });
-      await user.click(
-        screen.getByRole("radio", { name: /Current and future providers/ }),
-      );
+      await pickAllOrganizationProviders(user);
       // Every shared provider is already in, so the picker offers no keys.
       await user.click(
         screen.getByRole("combobox", {
@@ -472,6 +471,9 @@ describe("CreateVirtualKeyDialog", () => {
         }),
       });
       expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+      await user.click(
+        screen.getByRole("button", { name: "See how to use it" }),
+      );
       expect(
         screen.getByText(
           canReadAllProviders
@@ -497,12 +499,9 @@ describe("CreateVirtualKeyDialog", () => {
       initialProviderApiKeys: null,
     });
 
-    expect(screen.getByRole("region", { name: "Access" })).toHaveTextContent(
-      "2 providers",
-    );
-    expect(screen.getByRole("region", { name: "Providers" })).toHaveTextContent(
-      "Team key",
-    );
+    const providers = screen.getByRole("region", { name: "Providers" });
+    expect(providers).toHaveTextContent("Team key");
+    expect(providers).toHaveTextContent("Zhipu key");
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
     expect(mutateAsync).toHaveBeenCalledWith({
@@ -539,7 +538,7 @@ describe("CreateVirtualKeyDialog", () => {
     );
     // The picker adds the provider on the key picked.
     await user.click(
-      await screen.findByRole("option", { name: /^OpenAI\s*Staging key/ }),
+      await screen.findByRole("option", { name: /OpenAI\s*· Staging key/ }),
     );
     expect(screen.getByRole("region", { name: "Providers" })).toHaveTextContent(
       "Staging key",
@@ -556,27 +555,27 @@ describe("CreateVirtualKeyDialog", () => {
       name: "Add a provider, model pool or auto router",
     });
 
-    // Both providers are listed, so the picker has nothing left to add.
+    // Both providers are listed, so only all providers is left to add.
     await user.click(picker);
     expect(
-      await screen.findByText("Everything is already added."),
+      await screen.findByRole("option", { name: /All organization providers/ }),
     ).toBeVisible();
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
     await user.keyboard("{Escape}");
 
-    // Rows are read-only: no key dropdown to switch in place.
+    // A provider with one key has nothing to switch to.
     expect(
-      screen.queryByRole("combobox", { name: "OpenAI key" }),
+      screen.queryByRole("combobox", { name: "Zhipu AI key" }),
     ).not.toBeInTheDocument();
 
     // A removed provider offers each of its keys again, under Providers.
     await user.click(screen.getByRole("button", { name: "Stop using OpenAI" }));
     await user.click(picker);
     expect(
-      await screen.findByRole("option", { name: /^OpenAI\s*Team key/ }),
+      await screen.findByRole("option", { name: /OpenAI\s*· Team key/ }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("option", { name: /^OpenAI\s*Staging key/ }),
+      screen.getByRole("option", { name: /OpenAI\s*· Staging key/ }),
     );
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
@@ -590,9 +589,8 @@ describe("CreateVirtualKeyDialog", () => {
 
     // Picking one key takes the whole provider out of the picker.
     await user.click(picker);
-    expect(
-      await screen.findByText("Everything is already added."),
-    ).toBeVisible();
+    await screen.findByRole("option", { name: /All organization providers/ });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
   it("closes the picker after a pick and shows what was added", async () => {
@@ -632,10 +630,10 @@ describe("CreateVirtualKeyDialog", () => {
     // Providers are offered key by key.
     await screen.findByRole("option", { name: /subscription-pool/ });
     expect(
-      screen.getByRole("option", { name: /^OpenAI\s*Staging key/ }),
+      screen.getByRole("option", { name: /OpenAI\s*· Staging key/ }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("option", { name: /^OpenAI\s*Team key/ }),
+      screen.getByRole("option", { name: /OpenAI\s*· Team key/ }),
     );
     expect(picker).toHaveAttribute("aria-expanded", "false");
     expect(
@@ -654,13 +652,139 @@ describe("CreateVirtualKeyDialog", () => {
     );
     expect(pools).toHaveTextContent("gpt-4.1");
 
-    // A provider opens to its key's details, read-only.
-    await user.click(
-      screen.getByRole("button", { name: "Show OpenAI details" }),
-    );
+    // A provider with several keys switches between them in its row.
+    expect(
+      screen.getByRole("combobox", { name: "OpenAI key" }),
+    ).toHaveTextContent("Team key");
+  });
+
+  it("switches a provider's key in its row and marks the primary one", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard", {
+      parentableKeys: SEVERAL_KEYS,
+      initialProviderApiKeys: null,
+    });
     const providers = screen.getByRole("region", { name: "Providers" });
-    expect(providers).toHaveTextContent("Owner");
-    expect(within(providers).queryByRole("combobox")).not.toBeInTheDocument();
+    // Primary is marked only where the provider has a choice of keys.
+    expect(within(providers).getAllByText("Primary")).toHaveLength(1);
+
+    await user.click(screen.getByRole("combobox", { name: "OpenAI key" }));
+    await user.click(
+      await screen.findByRole("option", { name: /^Staging key/ }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "OpenAI key" }),
+    ).toHaveTextContent("Staging key");
+    expect(within(providers).queryByText("Primary")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        providerApiKeys: [
+          { provider: "openai", providerApiKeyId: "openai-staging" },
+          { provider: "zhipuai", providerApiKeyId: "zhipu-key" },
+        ],
+      }),
+    });
+  });
+
+  it("offers all organization providers only to someone who can use every provider key", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard");
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Add a provider, model pool or auto router",
+      }),
+    );
+    const option = await screen.findByRole("option", {
+      name: /All organization providers/,
+    });
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    expect(option).toHaveTextContent("Needs access to every provider key");
+  });
+
+  it("replaces the listed providers with all organization providers, and back", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [{ resource: "llmProviderApiKey", action: "use", scope: "*" }],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    renderDialog("standard", {
+      parentableKeys: SEVERAL_KEYS,
+      initialProviderApiKeys: null,
+    });
+    await pickAllOrganizationProviders(user);
+    const providers = screen.getByRole("region", { name: "Providers" });
+    expect(providers).toHaveTextContent("All organization providers");
+    expect(providers).not.toHaveTextContent("Team key");
+    expect(
+      screen.getByRole("combobox", { name: "Add a model pool or auto router" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        includeFutureProviders: true,
+        providerApiKeys: [],
+      }),
+    });
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Stop using all organization providers",
+      }),
+    );
+    expect(screen.getByText("No providers yet. Add one above.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
+  });
+
+  it("shows the created key with Copy, and the connection guide on request", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "openai", providerApiKeyId: "provider-key-1" },
+      ]),
+    );
+    renderDialog("standard", { onOpenChange });
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Laptop key created" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Use it in your app in place of a provider key. You can copy it again later from Virtual Keys.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId("virtual-key-value")).toHaveTextContent(
+      "arch_created",
+    );
+    expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+    expect(screen.queryByText("Copy your key")).not.toBeInTheDocument();
+    // Done closes; no corner close button competes with it.
+    expect(
+      screen.queryByRole("button", { name: "Close" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "See how to use it" }));
+    expect(screen.getByText("Copy your key")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "See how to use it" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("closes from the created view with Done", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    mutateAsync.mockResolvedValue(createdKey("passthrough", []));
+    renderDialog("passthrough", { onOpenChange });
+    await user.type(screen.getByLabelText("Name"), "Laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(
+      await screen.findByText(
+        "Send it alongside your own provider key so requests are attributed to you. You can copy it again later from Virtual Keys.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("shows a provider's several endpoint keys as one row", async () => {
@@ -678,7 +802,6 @@ describe("CreateVirtualKeyDialog", () => {
 
     const providers = screen.getByRole("region", { name: "Providers" });
     expect(providers).toHaveTextContent("2 keys");
-    await user.click(screen.getByRole("button", { name: /^Show .* details$/ }));
     expect(providers).toHaveTextContent("Laptop");
     expect(providers).toHaveTextContent("GPU box");
     await user.click(screen.getByRole("button", { name: "Create key" }));
@@ -699,7 +822,7 @@ describe("CreateVirtualKeyDialog", () => {
       initialProviderApiKeys: [],
     });
 
-    expect(screen.getByText("No providers yet — add one above.")).toBeVisible();
+    expect(screen.getByText("No providers yet. Add one above.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
     await user.click(
       screen.getByRole("combobox", {
@@ -719,7 +842,7 @@ describe("CreateVirtualKeyDialog", () => {
       ]),
     );
     renderDialog("standard");
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
 
     const dialog = await screen.findByTestId("virtual-key-create-dialog");
     expect(within(dialog).getByText("Copy your key")).toBeVisible();
@@ -759,7 +882,7 @@ describe("CreateVirtualKeyDialog", () => {
       includeFutureProviders: true,
     });
     renderDialog("standard");
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
 
     const dialog = await screen.findByTestId("virtual-key-create-dialog");
     expect(dialog).toHaveTextContent('"model": "openai:gpt-5.6-sol"');
@@ -789,7 +912,7 @@ describe("CreateVirtualKeyDialog", () => {
       ]),
     );
     renderDialog("standard");
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
     const dialog = await screen.findByTestId("virtual-key-create-dialog");
     expect(dialog).not.toHaveTextContent("/unified-model/images");
     expect(dialog).toHaveTextContent(
@@ -836,7 +959,7 @@ describe("CreateVirtualKeyDialog", () => {
       ]),
     );
     renderDialog("standard");
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
 
     const dialog = await screen.findByTestId("virtual-key-create-dialog");
     await user.click(within(dialog).getByText("Native provider API"));
@@ -851,7 +974,7 @@ describe("CreateVirtualKeyDialog", () => {
     mutateAsync.mockResolvedValue(createdKey("passthrough", []));
     renderDialog("passthrough");
     await user.type(screen.getByLabelText("Name"), "Laptop");
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
 
     const dialog = await screen.findByTestId("virtual-key-create-dialog");
     expect(
@@ -875,7 +998,7 @@ describe("CreateVirtualKeyDialog", () => {
       "Self Admin's virtual key (2)",
     );
     expect(screen.queryByLabelText("Owner")).not.toBeInTheDocument();
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
 
     expect(mutateAsync).toHaveBeenCalledWith({
       data: expect.not.objectContaining({ ownerId: expect.anything() }),
@@ -891,8 +1014,25 @@ describe("CreateVirtualKeyDialog", () => {
   });
 });
 
-async function createFromAnyStep(user: ReturnType<typeof userEvent.setup>) {
+/** Creates the key, then opens the connection guide from the created view. */
+async function createAndOpenGuide(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Create key" }));
+  await user.click(
+    await screen.findByRole("button", { name: "See how to use it" }),
+  );
+}
+
+async function pickAllOrganizationProviders(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.click(
+    screen.getByRole("combobox", {
+      name: "Add a provider, model pool or auto router",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("option", { name: /All organization providers/ }),
+  );
 }
 
 const SEVERAL_KEYS = [

@@ -134,6 +134,7 @@ Migration `0471_openappa_native.sql` creates the event and receipt tables. Migra
 | Table | Owner / purpose |
 | --- | --- |
 | `openappa_events` | Rust-encoded ordered event batches by root and sequence |
+| `openappa_view_checkpoints` | Latest body-detached projection checkpoint per root for cold-pod hydration (migration `0682`) |
 | `openappa_policy_files` | Original policy bytes addressed by their hash |
 | `openappa_sessions` | Scoped actor/root/parent mapping, start decision, and fork lineage (`forked_from`, `forked_at`) |
 | `openappa_operations` | Call, lifecycle, and remedy receipts |
@@ -147,6 +148,19 @@ store keeps a pool of PostgreSQL connections, each on its own thread, sized by
 or a lock while it works: each claim, renewal, event write and completion
 checks a connection out for one short transaction. The pool replaces a
 connection the server has ended.
+
+The metrics endpoint also exposes
+`appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`
+for the binding's own host SQL:
+
+- `checkout` is the wait for a pooled connection, including opening or
+  checking one.
+- `query` is the host SQL closure on that connection, including database
+  execution and lock waits.
+
+A long checkout with short queries points at the pool; long queries point at
+the database or a lock. The runtime's own event-store queries and connection
+leases are not measured.
 
 Dispatches run concurrently, including dispatches of one trajectory family.
 The event log takes each family's read-decide-append steps in turn on the

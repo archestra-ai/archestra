@@ -1,6 +1,15 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
+  openPlainJson,
+  openPlainText,
+  sealPlainJson,
+} from "@/openappa/plaintext-envelope";
+import {
+  type InlineSpawnReturnFields,
+  InlineSpawnReturnFieldsSchema,
+} from "@/types/openappa-inline-spawn-return";
+import {
   type RuntimeLaunchOutcome,
   RuntimeLaunchOutcomeSchema,
 } from "@/types/openappa-runtime-launch";
@@ -10,6 +19,7 @@ const operations = schema.openappaOperationsTable;
 const sessions = schema.openappaSessionsTable;
 const unenforcedCalls = schema.openappaUnenforcedCallsTable;
 const RUNTIME_LAUNCH_PREFIX = "runtime-launch:";
+const INLINE_SPAWN_RETURN_PREFIX = "inline-spawn-return:";
 
 export type AllowedSpawnAlias = {
   spawnCallId: string;
@@ -88,15 +98,22 @@ class OpenAppaSpawnCorrelationModel {
     sessionId: string;
     toolCallIds: string[];
   }): Promise<
-    Map<string, { spawn: boolean; tool: string; defersReturn: boolean }>
+    Map<
+      string,
+      {
+        spawn: boolean;
+        tool: string;
+        defersReturn: boolean;
+        noReturn: boolean;
+      }
+    >
   > {
     if (params.toolCallIds.length === 0) return new Map();
     const rows = await db
       .select({
         operationId: operations.operationId,
-        tool: sql<string>`COALESCE(${operations.input}->'semantic'->>'tool', ${operations.input}->'context'->>'tool', ${operations.input}->>'tool', '')`,
-        spawn: sql<string>`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn', 'false')`,
-        defersReturn: sql<string>`COALESCE(${operations.decision}->>'defers_return', 'false')`,
+        input: operations.input,
+        decision: operations.decision,
       })
       .from(operations)
       .where(
@@ -111,19 +128,45 @@ class OpenAppaSpawnCorrelationModel {
             params.toolCallIds.map((id) => `call:${id}`),
           ),
           eq(operations.status, "complete"),
-          sql`${operations.decision}->>'decision' = 'allow_call'`,
         ),
       );
-    return new Map(
-      rows.map((row) => [
-        row.operationId.slice(5),
-        {
-          spawn: row.spawn === "true",
-          tool: row.tool,
-          defersReturn: row.defersReturn === "true",
-        },
-      ]),
-    );
+    const released = new Map<
+      string,
+      {
+        spawn: boolean;
+        tool: string;
+        defersReturn: boolean;
+        noReturn: boolean;
+      }
+    >();
+    for (const row of rows) {
+      const decision = openPlainJson(row.decision);
+      if (!isRecord(decision) || decision.decision !== "allow_call") continue;
+      const input = openPlainJson(row.input);
+      const semantic =
+        isRecord(input) && isRecord(input.semantic)
+          ? input.semantic
+          : undefined;
+      const context =
+        isRecord(input) && isRecord(input.context) ? input.context : undefined;
+      const declares =
+        semantic && isRecord(semantic.declares) ? semantic.declares : undefined;
+      const tool =
+        rawString(semantic?.tool) ??
+        rawString(context?.tool) ??
+        (isRecord(input) ? rawString(input.tool) : undefined) ??
+        "";
+      released.set(row.operationId.slice(5), {
+        spawn: isSpawnInput(input),
+        tool,
+        defersReturn: booleanFlag(decision.defers_return),
+        noReturn:
+          decision.no_return !== undefined && decision.no_return !== null
+            ? booleanFlag(decision.no_return)
+            : booleanFlag(declares?.no_return),
+      });
+    }
+    return released;
   }
 
   /**
@@ -194,6 +237,193 @@ class OpenAppaSpawnCorrelationModel {
       }
     }
     return launches;
+  }
+
+  /**
+   * Records the exact inline `return_label`, `return_schema`, and `no_return`
+   * arguments stripped from released native spawn calls so provider-bound
+   * history can restore them verbatim on subsequent turns.
+   */
+  static async recordInlineSpawnReturns(params: {
+    organizationId: string;
+    callerId: string | undefined;
+    sessionId: string;
+    entries: ReadonlyArray<{
+      toolCallId: string;
+      fields: InlineSpawnReturnFields;
+    }>;
+  }): Promise<void> {
+    const normalized = params.entries.flatMap((entry) => {
+      const fields = definedInlineFields(entry.fields);
+      return fields ? [{ toolCallId: entry.toolCallId, fields }] : [];
+    });
+    if (normalized.length === 0) return;
+
+    const existingCalls = await db
+      .select({
+        operationId: operations.operationId,
+        status: operations.status,
+        decision: operations.decision,
+      })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.sessionId),
+          params.callerId
+            ? eq(operations.callerId, params.callerId)
+            : isNull(operations.callerId),
+          inArray(
+            operations.operationId,
+            normalized.map((entry) => `call:${entry.toolCallId}`),
+          ),
+        ),
+      );
+    const verifiedAllowed = new Set<string>();
+    const nonAllowed = new Set<string>();
+    for (const row of existingCalls) {
+      const toolCallId = row.operationId.slice("call:".length);
+      const decision = openPlainJson(row.decision);
+      if (
+        row.status === "complete" &&
+        isRecord(decision) &&
+        decision.decision === "allow_call"
+      ) {
+        verifiedAllowed.add(toolCallId);
+      } else {
+        nonAllowed.add(toolCallId);
+      }
+    }
+
+    for (const entry of normalized) {
+      if (nonAllowed.has(entry.toolCallId)) continue;
+      const sealedInput = sealPlainJson({
+        event: "inline_spawn_return",
+        tool_call_id: entry.toolCallId,
+        fields: entry.fields,
+      });
+      const alreadyVerified = verifiedAllowed.has(entry.toolCallId);
+      await db.execute(sql`
+        WITH target AS (
+          SELECT released.organization_id, released.session_id, released.caller_id, released.root
+          FROM ${operations} AS released
+          WHERE released.organization_id = ${params.organizationId}
+            AND released.session_id = ${params.sessionId}
+            AND released.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
+            AND released.operation_id = ${`call:${entry.toolCallId}`}
+            AND released.status = 'complete'
+            AND (${alreadyVerified} OR released.decision->>'decision' = 'allow_call')
+          UNION ALL
+          SELECT source.organization_id, source.session_id, source.caller_id, source.root
+          FROM ${sessions} AS source
+          WHERE source.organization_id = ${params.organizationId}
+            AND source.session_id = ${params.sessionId}
+            AND source.caller_id IS NOT DISTINCT FROM ${params.callerId ?? null}
+            AND NOT EXISTS (
+              SELECT 1 FROM ${operations} AS existing
+              WHERE existing.organization_id = source.organization_id
+                AND existing.session_id = source.session_id
+                AND existing.caller_id IS NOT DISTINCT FROM source.caller_id
+                AND existing.operation_id = ${`call:${entry.toolCallId}`}
+            )
+          LIMIT 1
+        )
+        INSERT INTO ${operations} (organization_id, session_id, caller_id, root, operation_id, status, input, decision)
+        SELECT organization_id, session_id, caller_id, root,
+          ${`${INLINE_SPAWN_RETURN_PREFIX}${entry.toolCallId}`}, 'complete',
+          ${JSON.stringify(sealedInput)}::jsonb,
+          '{"decision":"ack"}'::jsonb
+        FROM target
+        ON CONFLICT DO NOTHING
+      `);
+    }
+  }
+
+  /**
+   * Loads the inline return-contract fields consumed from released spawn calls
+   * in this session, preferring the verbatim `inline-spawn-return:<id>` record
+   * and falling back to non-default `semantic.declares` on `call:<id>`.
+   */
+  static async inlineSpawnReturns(params: {
+    organizationId: string;
+    callerId: string | undefined;
+    sessionId: string;
+    toolCallIds: readonly string[];
+  }): Promise<Map<string, InlineSpawnReturnFields>> {
+    const uniqueIds = [...new Set(params.toolCallIds)];
+    if (uniqueIds.length === 0) return new Map();
+    const rows = await db
+      .select({
+        operationId: operations.operationId,
+        input: operations.input,
+        decision: operations.decision,
+      })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.organizationId, params.organizationId),
+          eq(operations.sessionId, params.sessionId),
+          params.callerId
+            ? eq(operations.callerId, params.callerId)
+            : isNull(operations.callerId),
+          inArray(
+            operations.operationId,
+            uniqueIds.flatMap((id) => [
+              `${INLINE_SPAWN_RETURN_PREFIX}${id}`,
+              `call:${id}`,
+            ]),
+          ),
+          eq(operations.status, "complete"),
+        ),
+      );
+    const verbatim = new Map<string, InlineSpawnReturnFields>();
+    const fallback = new Map<string, InlineSpawnReturnFields>();
+    for (const row of rows) {
+      const input = openPlainJson(row.input);
+      if (row.operationId.startsWith(INLINE_SPAWN_RETURN_PREFIX)) {
+        const rawFields = isRecord(input) ? input.fields : undefined;
+        const normalized =
+          typeof rawFields === "string" ? parseJson(rawFields) : rawFields;
+        const parsed = InlineSpawnReturnFieldsSchema.safeParse(normalized);
+        const fields = parsed.success
+          ? definedInlineFields(parsed.data)
+          : undefined;
+        if (fields) {
+          verbatim.set(
+            row.operationId.slice(INLINE_SPAWN_RETURN_PREFIX.length),
+            fields,
+          );
+        }
+        continue;
+      }
+      const decision = openPlainJson(row.decision);
+      if (
+        row.operationId.startsWith("call:") &&
+        isRecord(decision) &&
+        decision.decision === "allow_call" &&
+        isSpawnInput(input)
+      ) {
+        const semantic =
+          isRecord(input) && isRecord(input.semantic)
+            ? input.semantic
+            : undefined;
+        const rawDeclares =
+          semantic && "declares" in semantic
+            ? semantic.declares
+            : isRecord(input)
+              ? input.declares
+              : undefined;
+        const fields = inlineFieldsFromDeclares(rawDeclares);
+        if (fields) {
+          fallback.set(row.operationId.slice("call:".length), fields);
+        }
+      }
+    }
+    const result = new Map<string, InlineSpawnReturnFields>(fallback);
+    for (const [callId, fields] of verbatim) {
+      result.set(callId, fields);
+    }
+    return result;
   }
 
   /**
@@ -298,7 +528,8 @@ class OpenAppaSpawnCorrelationModel {
     const rows = await db
       .select({
         operationId: operations.operationId,
-        arguments: allowedArguments,
+        input: operations.input,
+        decision: operations.decision,
         launchText: results.approvedOutput,
       })
       .from(operations)
@@ -325,20 +556,23 @@ class OpenAppaSpawnCorrelationModel {
           params.callerId
             ? eq(operations.callerId, params.callerId)
             : isNull(operations.callerId),
-          sql`COALESCE(${operations.input}->'semantic'->>'spawn', ${operations.input}->>'spawn') = 'true'`,
-          sql`${operations.decision}->>'decision' = 'allow_call'`,
           sql`${operations.operationId} LIKE 'call:%'`,
         ),
       );
     return rows.flatMap((row) => {
-      const alias = aliasFromArguments(row.arguments);
-      if (!alias.name && !alias.description && !row.launchText) return [];
+      const decision = openPlainJson(row.decision);
+      if (!isRecord(decision) || decision.decision !== "allow_call") return [];
+      const input = openPlainJson(row.input);
+      if (!isSpawnInput(input)) return [];
+      const alias = aliasFromArguments(extractAllowedArguments(input));
+      const launchText = openPlainText(row.launchText);
+      if (!alias.name && !alias.description && !launchText) return [];
       return [
         {
           spawnCallId: row.operationId.slice("call:".length),
           ...(alias.name ? { name: alias.name } : {}),
           ...(alias.description ? { description: alias.description } : {}),
-          ...(row.launchText ? { launchText: row.launchText } : {}),
+          ...(launchText ? { launchText } : {}),
         },
       ];
     });
@@ -444,10 +678,109 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function rawString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function booleanFlag(value: unknown): boolean {
+  return value === true || value === "true";
+}
+
+function isSpawnInput(input: unknown): boolean {
+  if (!isRecord(input)) return false;
+  const semantic = isRecord(input.semantic) ? input.semantic : undefined;
+  const raw = semantic && "spawn" in semantic ? semantic.spawn : input.spawn;
+  return booleanFlag(raw);
+}
+
+function extractAllowedArguments(input: unknown): unknown {
+  if (!isRecord(input)) return undefined;
+  if (isRecord(input.semantic) && "arguments" in input.semantic) {
+    return input.semantic.arguments;
+  }
+  if (isRecord(input.context) && "arguments" in input.context) {
+    return input.context.arguments;
+  }
+  return input.arguments;
+}
+
 function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0
     ? value.trim()
     : undefined;
+}
+
+function definedInlineFields(
+  fields: InlineSpawnReturnFields,
+): InlineSpawnReturnFields | undefined {
+  const next: InlineSpawnReturnFields = {};
+  let hasAny = false;
+  if (
+    Object.hasOwn(fields, "return_mode") &&
+    fields.return_mode !== undefined
+  ) {
+    next.return_mode = fields.return_mode;
+    hasAny = true;
+  }
+  if (
+    Object.hasOwn(fields, "return_label") &&
+    fields.return_label !== undefined
+  ) {
+    next.return_label = fields.return_label;
+    hasAny = true;
+  }
+  if (
+    Object.hasOwn(fields, "return_schema") &&
+    fields.return_schema !== undefined
+  ) {
+    next.return_schema = fields.return_schema;
+    hasAny = true;
+  }
+  if (Object.hasOwn(fields, "no_return") && fields.no_return !== undefined) {
+    next.no_return = fields.no_return;
+    hasAny = true;
+  }
+  return hasAny ? next : undefined;
+}
+
+function inlineFieldsFromDeclares(
+  rawDeclares: unknown,
+): InlineSpawnReturnFields | undefined {
+  const declares =
+    typeof rawDeclares === "string"
+      ? parseJson(rawDeclares)
+      : isRecord(rawDeclares)
+        ? rawDeclares
+        : undefined;
+  if (!declares) return undefined;
+  if (declares.no_return === true) {
+    return { no_return: true };
+  }
+  const labelRecord = isRecord(declares.label) ? declares.label : undefined;
+  const trust = stringField(labelRecord?.trust);
+  const audience = Array.isArray(labelRecord?.audience)
+    ? labelRecord.audience.filter(
+        (item): item is string =>
+          typeof item === "string" && item.trim().length > 0,
+      )
+    : undefined;
+  const nonEmptyLabel =
+    trust !== undefined || (audience !== undefined && audience.length > 0)
+      ? {
+          ...(trust !== undefined ? { trust } : {}),
+          ...(audience !== undefined && audience.length > 0
+            ? { audience }
+            : {}),
+        }
+      : undefined;
+  const returnSchema = isRecord(declares.return_schema)
+    ? declares.return_schema
+    : undefined;
+  if (!nonEmptyLabel && !returnSchema) return undefined;
+  return {
+    ...(nonEmptyLabel ? { return_label: nonEmptyLabel } : {}),
+    ...(returnSchema ? { return_schema: returnSchema } : {}),
+  };
 }
 
 export default OpenAppaSpawnCorrelationModel;

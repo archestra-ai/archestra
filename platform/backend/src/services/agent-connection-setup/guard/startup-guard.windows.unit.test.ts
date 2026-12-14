@@ -7,11 +7,8 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import {
-  createServer as createHttpServer,
-  type Server as HttpServer,
-} from "node:http";
-import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -889,7 +886,7 @@ describe.skipIf(!powershellAvailable)(
   "PowerShell outage panel (requires pwsh)",
   () => {
     const roots: string[] = [];
-    const servers: HttpServer[] = [];
+    const servers: Server[] = [];
     afterEach(async () => {
       await Promise.all(
         servers
@@ -907,8 +904,8 @@ describe.skipIf(!powershellAvailable)(
     });
 
     /**
-     * A throwaway profile whose connection points at a port nothing listens
-     * on, so every health request is refused at once. The retries are cut to
+     * A throwaway profile whose connection points at a port that answers
+     * nothing, so every health request fails at once. The retries are cut to
      * zero unless `retries` keeps them: the panel is then the closing prompt.
      */
     async function runOutage(params: {
@@ -935,7 +932,7 @@ describe.skipIf(!powershellAvailable)(
       await mkdir(bin);
       await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n");
       await chmod(path.join(bin, "claude"), 0o755);
-      let origin = `http://127.0.0.1:${await closedPort()}`;
+      let origin = `http://127.0.0.1:${await deadPort(servers)}`;
       if (params.healthBody !== undefined) {
         const body = params.healthBody;
         const server = createHttpServer((_req, res) => {
@@ -1112,12 +1109,17 @@ describe.skipIf(!powershellAvailable)(
   },
 );
 
-/** A local port that refuses connections: opened, read, then closed again. */
-async function closedPort(): Promise<number> {
-  const server = createServer();
+/**
+ * A local port where every request fails at once: its server drops each
+ * connection without an answer. The server stays open until the test ends
+ * (pushed to `servers`), so no other process can take the port and answer
+ * the request, which a port that was opened and closed again allows.
+ */
+async function deadPort(servers: Server[]): Promise<number> {
+  const server = createServer((socket) => socket.resetAndDestroy());
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push(server);
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("missing port");
-  await new Promise<void>((resolve) => server.close(() => resolve()));
   return address.port;
 }

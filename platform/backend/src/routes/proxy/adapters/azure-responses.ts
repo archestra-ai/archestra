@@ -144,7 +144,10 @@ export const azureResponsesAdapterFactory: LLMProvider<
     if (!apiKey && isAzureOpenAiEntraIdEnabled()) {
       return new OpenAIProvider({
         maxRetries: PROXY_SDK_MAX_RETRIES,
-        apiKey: getAzureOpenAiBearerTokenProvider(options.baseUrl),
+        apiKey: getAzureOpenAiBearerTokenProvider(
+          options.baseUrl,
+          options.azureIdentity,
+        ),
         baseURL: resolvedBaseUrl,
         defaultQuery: getAzureResponsesDefaultQuery(options.baseUrl),
         fetch: customFetch,

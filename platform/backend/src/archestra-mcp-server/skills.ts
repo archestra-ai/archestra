@@ -10,6 +10,7 @@ import {
   TOOL_DELETE_SKILL_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getMcpCatalogPermissionChecker } from "@/auth/mcp-catalog-permissions";
 import logger from "@/logging";
 import {
@@ -1094,8 +1095,13 @@ async function checkSkillModifyPermission(
   skill: Skill,
 ): Promise<string | null> {
   try {
-    // The check PUT /api/skills/:id makes.
+    // The checks PUT /api/skills/:id makes.
     await authorizeSkillModify({ ...ctx, skill });
+    await assertNotManaged({
+      organizationId: ctx.organizationId,
+      kind: "skill",
+      ids: [skill.id],
+    });
     return null;
   } catch (error) {
     if (error instanceof ApiError) return error.message;

@@ -54,6 +54,7 @@ import {
 } from "drizzle-orm";
 import { type AnyPgColumn, alias, unionAll } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { assertLabelsWritable, labelsForCopy } from "@/auth/iac-managed-lock";
 import {
   canUseAgent,
   dropHiddenAgents,
@@ -871,6 +872,13 @@ class AgentModel {
         .limit(1);
       organizationId = firstOrg?.id || "";
     }
+    // Before any write, so a refused create leaves nothing behind.
+    await assertLabelsWritable({
+      organizationId,
+      kind: "agent",
+      currentIds: [],
+      nextLabels: labels,
+    });
 
     // Dynamic tool access only works through the search/run dispatch surface, so
     // an all-tools agent must use progressive loading. Coerce here so every
@@ -1720,94 +1728,6 @@ class AgentModel {
           notDeleted(schema.agentsTable),
         ),
       );
-  }
-
-  /**
-   * Find all agents for an organization filtered by accessible agent IDs
-   * Returns only agents the user has access to via team membership
-   */
-  static async findByOrganizationIdAndAccessibleTeams(
-    organizationId: string,
-    accessibleAgentIds: string[],
-    options?: { agentType?: AgentType },
-  ): Promise<Agent[]> {
-    if (accessibleAgentIds.length === 0) {
-      return [];
-    }
-
-    const whereConditions: SQL[] = [
-      eq(schema.agentsTable.organizationId, organizationId),
-      inArray(schema.agentsTable.id, accessibleAgentIds),
-      notDeleted(schema.agentsTable),
-    ];
-
-    if (options?.agentType !== undefined) {
-      whereConditions.push(eq(schema.agentsTable.agentType, options.agentType));
-    }
-
-    const agents = await db
-      .select()
-      .from(schema.agentsTable)
-      .where(and(...whereConditions))
-      .orderBy(desc(schema.agentsTable.createdAt), desc(schema.agentsTable.id));
-
-    const agentIds = agents.map((a) => a.id);
-
-    if (agentIds.length === 0) {
-      return [];
-    }
-
-    const [
-      teamsMap,
-      usersMap,
-      labelsMap,
-      kbMap,
-      connectorMap,
-      suggestedPromptsMap,
-      toolsResult,
-    ] = await Promise.all([
-      AgentTeamModel.getTeamDetailsForAgents(agentIds),
-      AgentUserModel.getUserDetailsForAgents(agentIds),
-      AgentLabelModel.getLabelsForAgents(agentIds),
-      AgentKnowledgeBaseModel.getKnowledgeBaseIdsForAgents(agentIds),
-      AgentConnectorAssignmentModel.getConnectorIdsForAgents(agentIds),
-      AgentSuggestedPromptModel.getForAgents(agentIds),
-      db
-        .select({
-          agentId: schema.agentToolsTable.agentId,
-          tool: agentToolRefColumns,
-        })
-        .from(schema.agentToolsTable)
-        .innerJoin(
-          schema.toolsTable,
-          eq(schema.agentToolsTable.toolId, schema.toolsTable.id),
-        )
-        .where(idArrayCondition(schema.agentToolsTable.agentId, agentIds)),
-    ]);
-
-    // Group tools by agent
-    const toolsByAgent = new Map<string, AgentToolRef[]>();
-    for (const row of toolsResult) {
-      const existing = toolsByAgent.get(row.agentId) || [];
-      existing.push(row.tool);
-      toolsByAgent.set(row.agentId, existing);
-    }
-
-    const results = agents.map((agent) => ({
-      ...agent,
-      tools: toolsByAgent.get(agent.id) || [],
-      teams: teamsMap.get(agent.id) || [],
-      users: usersMap.get(agent.id) || [],
-      labels: labelsMap.get(agent.id) || [],
-      knowledgeBaseIds: kbMap.get(agent.id) || [],
-      connectorIds: connectorMap.get(agent.id) || [],
-      suggestedPrompts: suggestedPromptsMap.get(agent.id) || [],
-    }));
-    await AgentModel.populateGrantedScope(results);
-    await AgentModel.populateResolvedLlm(results);
-    AgentModel.filterUnavailableKnowledgeTools(results);
-
-    return results;
   }
 
   /**
@@ -4725,6 +4645,13 @@ class AgentModel {
     if (!existingAgent) {
       return null;
     }
+    // Before any write, so a refused label change leaves the agent untouched.
+    await assertLabelsWritable({
+      organizationId: existingAgent.organizationId,
+      kind: "agent",
+      currentIds: [id],
+      nextLabels: labels,
+    });
 
     // Keep the all-tools ⇒ progressive-loading invariant on every update path:
     // if the agent's effective accessAllTools is on, force search_and_run_only.
@@ -5769,7 +5696,10 @@ class AgentModel {
           agentType: sourceAgent.agentType,
           scope: cloneScope,
           teams: cloneTeams,
-          labels: sourceAgent.labels,
+          labels: await labelsForCopy(
+            sourceAgent.organizationId,
+            sourceAgent.labels,
+          ),
           knowledgeBaseIds: sourceAgent.knowledgeBaseIds ?? [],
           connectorIds: sourceAgent.connectorIds ?? [],
           suggestedPrompts: sourceAgent.suggestedPrompts ?? [],

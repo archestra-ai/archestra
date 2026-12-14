@@ -571,6 +571,7 @@ describe("fetchAzureModels", () => {
     );
     expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
       "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
+      undefined,
     );
 
     mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
@@ -900,6 +901,64 @@ describe("fetchAzureModels", () => {
       "http://localhost:9092/azure/openai/deployments?api-version=2023-03-15-preview",
       expect.any(Object),
     );
+
+    vi.unstubAllGlobals();
+  });
+
+  test("signs in as the connection's identity and searches only its subscription", async () => {
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+    const azureIdentity = {
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+      subscriptionId: "33333333-3333-3333-3333-333333333333",
+    };
+    const accountId = `/subscriptions/${azureIdentity.subscriptionId}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/my-resource`;
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () => "not found",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ value: [{ id: accountId }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          value: [
+            {
+              name: "gpt-5.2-chat",
+              properties: { provisioningState: "Succeeded" },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal("fetch", mockFetch);
+
+    const result = await fetchAzureModels(
+      "",
+      "https://my-resource.openai.azure.com/openai",
+      null,
+      { azureIdentity },
+    );
+
+    expect(result.map((model) => model.id)).toEqual(["gpt-5.2-chat"]);
+    expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenLastCalledWith(
+      "https://my-resource.openai.azure.com/openai",
+      azureIdentity,
+    );
+    expect(mockGetAzureManagementBearerTokenProvider).toHaveBeenLastCalledWith(
+      azureIdentity,
+    );
+    // No subscription listing: the search starts in the named subscription.
+    const urls = mockFetch.mock.calls.map(([url]) => String(url));
+    expect(urls).toHaveLength(3);
+    expect(urls[1]).toContain(
+      `https://management.azure.com/subscriptions/${azureIdentity.subscriptionId}/resources?`,
+    );
+    expect(urls[2]).toContain(`${accountId}/deployments?`);
 
     vi.unstubAllGlobals();
   });

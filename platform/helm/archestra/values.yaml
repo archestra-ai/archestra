@@ -9,7 +9,7 @@ archestra:
   # We use the "generic" updater with inline annotation to preserve YAML comments throughout the file.
   # See: https://github.com/googleapis/release-please/blob/main/docs/customizing.md#updating-arbitrary-files
   # See: https://github.com/googleapis/release-please/issues/2195
-  imageTag: "1.5.0-rc.51" # x-release-please-version
+  imageTag: "1.6.0-rc.1" # x-release-please-version
 
   # Which build of the image the chart runs, as a suffix on imageTag.
   # `slim` (the default) is the Kubernetes image: no bundled PostgreSQL and no
@@ -44,7 +44,10 @@ archestra:
   database:
     # null preserves existing pool configuration or the backend default of 50
     # query connections per pod. Set a budget to enable automatic pool sizing.
-    # Each peak pod needs at least 13 connections: 1 query, 10 cache, 2 listeners.
+    # With the default Guardrails limit, each peak pod needs at least 25 connections:
+    # 1 query, 10 cache, 2 listeners, and 12 Guardrails. To budget a different
+    # limit, set archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS.
+    # When the limit can come from a runtime reference, Helm reserves 64.
     # Explicitly undersized budgets fail Helm rendering.
     # Keep the budget below PostgreSQL max_connections, reserving capacity for
     # migrations, monitoring, administration, and other database clients.
@@ -773,7 +776,7 @@ archestra:
     enabled: true
 
     # Base image for MCP server containers
-    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.5.0-rc.51" # x-release-please-version
+    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.1" # x-release-please-version
     # (released charts pin it to its digest; see releaseImageDigests)
     baseImage: ""
 
@@ -1371,7 +1374,7 @@ postgresql:
         grant-superuser.sql: |
           ALTER USER archestra WITH SUPERUSER;
     # Appended to postgresql.conf. max_connections must cover every backend
-    # pod's query and cache pools, notification listeners, and non-app clients.
+    # pod's query, cache and Guardrails pools, notification listeners, and non-app clients.
     # When set, Helm allocates database.connectionBudget across rollout pods, leaving
     # the remainder for migrations, administration, and monitoring.
     # Raise this ceiling before increasing database.connectionBudget.

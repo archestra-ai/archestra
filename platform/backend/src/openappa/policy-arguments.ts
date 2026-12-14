@@ -1,19 +1,30 @@
-import { TOOL_PREVIEW_APP_TOOL_SHORT_NAME } from "@archestra/shared";
+import {
+  AGENT_TOOL_PREFIX,
+  SELF_FORK_TOOL_NAME,
+  TOOL_PREVIEW_APP_TOOL_SHORT_NAME,
+  TOOL_START_AGENT_RUN_SHORT_NAME,
+} from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import logger from "@/logging";
 import { gateAppToolCall } from "@/services/apps/app-tool-runtime-gate";
 import { normalizeToolArgumentsForPolicy } from "./command-normalization";
 import { withDerivedArguments } from "./derived-arguments";
+import { withoutInlineSpawnReturnFields } from "./spawn-return-contract";
 
 /**
  * The arguments OpenAPPA rules a call on: a tool that shares a resource or
  * transfers a credential also gets the string array `withDerivedArguments`
- * derives. Execution keeps the call's own arguments.
+ * derives. Gateway delegation tools preserve inline return-contract fields on
+ * the client wire, while policy parameter checks rule the call's own arguments
+ * separately from `declares`. Execution keeps the call's own arguments.
  */
 export function policyArguments(toolName: string, args: unknown): unknown {
+  const cleaned = isGatewaySpawnPolicyTool(toolName)
+    ? withoutInlineSpawnReturnFields(args)
+    : args;
   return normalizeToolArgumentsForPolicy(
     toolName,
-    withDerivedArguments(toolName, args),
+    withDerivedArguments(toolName, cleaned),
   );
 }
 
@@ -68,6 +79,15 @@ export async function previewAppToolTarget(
 }
 
 // ===
+
+function isGatewaySpawnPolicyTool(toolName: string): boolean {
+  if (toolName === "Agent" || toolName === SELF_FORK_TOOL_NAME) return true;
+  if (toolName.startsWith(AGENT_TOOL_PREFIX)) return true;
+  return (
+    archestraMcpBranding.getToolShortName(toolName) ===
+    TOOL_START_AGENT_RUN_SHORT_NAME
+  );
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

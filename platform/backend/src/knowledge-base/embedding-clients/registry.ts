@@ -4,6 +4,7 @@ import type {
 } from "@archestra/shared";
 import { openRouterAttributionHeaders } from "@/clients/openrouter-attribution";
 import { getOpenRouterReportedCost } from "@/clients/openrouter-reported-cost";
+import type { AzureIdentity } from "@/types";
 import { callAzureEmbedding } from "./azure";
 import { callBedrockEmbedding } from "./bedrock";
 import { callCohereEmbedding } from "./cohere";
@@ -21,6 +22,8 @@ type EmbeddingCall = (params: {
   model: string;
   apiKey: string | null;
   baseUrl?: string | null;
+  /** Azure AI Foundry only: the identity a keyless connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
   dimensions?: number;
   /** Forwarded to clients that condition the vector on it (Bedrock/Cohere). */
   purpose?: EmbeddingPurpose;

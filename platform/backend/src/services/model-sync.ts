@@ -113,6 +113,7 @@ class ModelSyncService {
             ...credentialRow,
             baseUrl: baseUrl || config.llm.azure.baseUrl,
             extraHeaders: extraHeaders ?? credentialRow.extraHeaders,
+            azureIdentity: credentialRow.azureIdentity,
           })
         : null;
     const azureConfiguration =
@@ -132,6 +133,7 @@ class ModelSyncService {
       // fetchers persist a rotated refresh token back to this key.
       const providerModels = await fetcher(apiKeyValue, baseUrl, extraHeaders, {
         providerApiKeyId: apiKeyId,
+        azureIdentity: credentialRow?.azureIdentity,
       });
       if (credentialRow?.requiresReauthentication) {
         await LlmProviderApiKeyModel.setRequiresReauthentication({

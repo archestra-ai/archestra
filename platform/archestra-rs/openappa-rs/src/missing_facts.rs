@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-//! A missing fact the runtime decided in this dispatch, for the host's logs. The ruling
-//! the model reads names no source by design, and a refusal answered from a receipt
-//! decided nothing now: only the place that drove the runtime knows a fresh one.
+//! A missing fact the runtime decided in this dispatch, for the host's logs. A refusal
+//! answered from a receipt decided nothing now: only the place that drove the runtime
+//! knows a fresh one.
 use appa_runtime_api::{HookDecision, RetryHint};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -94,7 +94,7 @@ impl MissingFacts {
             "refused": noted.refused,
             "tool": noted.tool,
             "retry": noted.retry,
-            "unobtained": consults.unobtained(),
+            "unobtained": consults.unobtained(None),
         }))
     }
 }

@@ -147,6 +147,7 @@ describe("callAzureEmbedding", () => {
 
     expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
       "https://resource.openai.azure.com/openai",
+      undefined,
     );
 
     const [req] = capturedRequests;

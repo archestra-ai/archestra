@@ -46312,6 +46312,10 @@ export type GetBootstrapResponses = {
             mcpIdleHibernationEnabled: boolean;
             newAppsDisabledByDefault: boolean;
             newAppsLockedByDefault: boolean;
+            iacManagedLabel: {
+                key: string;
+                value: string;
+            } | null;
         } | null;
         config: {
             version: string;
@@ -46602,6 +46606,11 @@ export type GetNewChatBootstrapResponses = {
             extraHeaders: {
                 [key: string]: string;
             } | null;
+            azureIdentity: {
+                tenantId?: string;
+                clientId?: string;
+                subscriptionId?: string;
+            } | null;
             isSystem: boolean;
             isPrimary: boolean;
             requiresReauthentication?: boolean;
@@ -46644,6 +46653,11 @@ export type GetNewChatBootstrapResponses = {
             inferenceBaseUrl: string | null;
             extraHeaders: {
                 [key: string]: string;
+            } | null;
+            azureIdentity: {
+                tenantId?: string;
+                clientId?: string;
+                subscriptionId?: string;
             } | null;
             isSystem: boolean;
             isPrimary: boolean;
@@ -47220,6 +47234,11 @@ export type GetConversationBootstrapResponses = {
                 extraHeaders: {
                     [key: string]: string;
                 } | null;
+                azureIdentity: {
+                    tenantId?: string;
+                    clientId?: string;
+                    subscriptionId?: string;
+                } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
                 requiresReauthentication?: boolean;
@@ -47262,6 +47281,11 @@ export type GetConversationBootstrapResponses = {
                 inferenceBaseUrl: string | null;
                 extraHeaders: {
                     [key: string]: string;
+                } | null;
+                azureIdentity: {
+                    tenantId?: string;
+                    clientId?: string;
+                    subscriptionId?: string;
                 } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
@@ -110754,6 +110778,11 @@ export type GetLlmProviderApiKeysResponses = {
         extraHeaders: {
             [key: string]: string;
         } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -110796,6 +110825,14 @@ export type CreateLlmProviderApiKeyData = {
         inferenceBaseUrl?: string | null;
         extraHeaders?: {
             [key: string]: string;
+        } | null;
+        /**
+         * Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.
+         */
+        azureIdentity?: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         /**
          * Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.
@@ -110928,6 +110965,11 @@ export type CreateLlmProviderApiKeyResponses = {
         extraHeaders: {
             [key: string]: string;
         } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -111056,6 +111098,11 @@ export type GetAvailableLlmProviderApiKeysResponses = {
         inferenceBaseUrl: string | null;
         extraHeaders: {
             [key: string]: string;
+        } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -111273,6 +111320,11 @@ export type GetLlmProviderApiKeyResponses = {
         extraHeaders: {
             [key: string]: string;
         } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -111314,6 +111366,14 @@ export type UpdateLlmProviderApiKeyData = {
         inferenceBaseUrl?: string | null;
         extraHeaders?: {
             [key: string]: string;
+        } | null;
+        /**
+         * Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.
+         */
+        azureIdentity?: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isPrimary?: boolean;
         awsAccessKeyId?: string;
@@ -111421,6 +111481,11 @@ export type UpdateLlmProviderApiKeyResponses = {
         inferenceBaseUrl: string | null;
         extraHeaders: {
             [key: string]: string;
+        } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -111551,6 +111616,11 @@ export type ReconnectLlmProviderApiKeyResponses = {
         inferenceBaseUrl: string | null;
         extraHeaders: {
             [key: string]: string;
+        } | null;
+        azureIdentity: {
+            tenantId?: string;
+            clientId?: string;
+            subscriptionId?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -127870,7 +127940,7 @@ export type GetOpenappaGuardrailEventsData = {
         /**
          * Only consults with this outcome; leaves yells out
          */
-        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
          * Only consults of this external; leaves yells out
          */
@@ -127972,7 +128042,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 externalName: string;
                 backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
                 request: unknown;
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 answer: unknown;
                 rawResponse: string | null;
                 httpStatus: number | null;
@@ -128133,7 +128203,7 @@ export type GetOpenappaExternalConsultsData = {
     query?: {
         externalName?: string;
         role?: 'authority' | 'sanitizer' | 'annotator' | 'audience_source' | 'input' | 'context_provider';
-        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+        outcome?: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
         /**
          * Recorded on or after this time (ISO 8601)
          */
@@ -128247,7 +128317,7 @@ export type GetOpenappaExternalConsultsResponses = {
             externalName: string;
             backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
             request: unknown;
-            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
             answer: unknown;
             rawResponse: string | null;
             httpStatus: number | null;
@@ -128363,7 +128433,7 @@ export type GetOpenappaExternalConsultResponses = {
             externalName: string;
             backend: 'url' | 'command' | 'module' | 'llm' | 'jev' | 'claude_code' | 'hitl' | 'archestra' | 'stock';
             request: unknown;
-            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+            outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
             answer: unknown;
             rawResponse: string | null;
             httpStatus: number | null;
@@ -131309,7 +131379,7 @@ export type GetOpenappaRemediesResponses = {
             } | null;
             tags: Array<string>;
             lastConsult: {
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 at: string;
             } | null;
             kind: 'authority';
@@ -131333,7 +131403,7 @@ export type GetOpenappaRemediesResponses = {
             } | null;
             tags: Array<string>;
             lastConsult: {
-                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                 at: string;
             } | null;
             kind: 'sanitizer';
@@ -131552,7 +131622,7 @@ export type GetOpenappaTrustAudienceResponses = {
                     battery: string;
                     runBy: 'archestra' | 'helper';
                     lastConsult: {
-                        outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
+                        outcome: 'answered' | 'unregistered' | 'unreachable' | 'dismissed' | 'non_success' | 'timeout' | 'saturated' | 'transport' | 'malformed' | 'oversized' | 'unsupported_version' | 'module_error' | 'module_panicked';
                         at: string;
                     } | null;
                 } | null;
@@ -133009,6 +133079,10 @@ export type GetOrganizationResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -133498,6 +133572,10 @@ export type UpdateAppearanceSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -133751,6 +133829,10 @@ export type UpdateSecuritySettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -134000,6 +134082,10 @@ export type UpdateMcpSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -134248,6 +134334,10 @@ export type UpdateSkillsSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -134920,6 +135010,10 @@ export type UpdateAgentSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135192,6 +135286,10 @@ export type UpdateConnectionSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135504,6 +135602,10 @@ export type UpdateIntegrationSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135762,6 +135864,10 @@ export type UpdateDefaultEnvironmentResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135777,6 +135883,10 @@ export type UpdateAuthSettingsData = {
          */
         defaultMemberRole?: string | null;
         departingMemberOwnerId?: string | null;
+        iacManagedLabel?: {
+            key: string;
+            value: string;
+        } | null;
     };
     path?: never;
     query?: never;
@@ -136016,6 +136126,10 @@ export type UpdateAuthSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -136271,6 +136385,10 @@ export type UpdateKnowledgeSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -136516,6 +136634,10 @@ export type DropEmbeddingConfigResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -137123,6 +137245,10 @@ export type CompleteOnboardingResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -153681,9 +153807,9 @@ export type GetLlmUsageData = {
         limit?: number;
         offset?: number;
         /**
-         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort. Defaults to teamId,provider,model.
+         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort, invocation, parentAgentId, rootAgentId. Defaults to teamId,provider,model.
          */
-        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source' | 'reasoningEffort'>;
+        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source' | 'reasoningEffort' | 'invocation' | 'parentAgentId' | 'rootAgentId'>;
         /**
          * Only this team's usage.
          */
@@ -153704,6 +153830,10 @@ export type GetLlmUsageData = {
          * Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one.
          */
         reasoningEffort?: string;
+        /**
+         * Only requests agents made as subagents (`delegated`), or only the rest (`direct`).
+         */
+        invocation?: 'direct' | 'delegated';
     };
     url: '/api/statistics/llm-usage';
 };
@@ -153826,6 +153956,26 @@ export type GetLlmUsageResponses = {
              * Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.
              */
             reasoningEffort?: string | null;
+            /**
+             * `delegated` for requests an agent made while running as a subagent of another agent, `direct` for everything else. Present when grouped by invocation.
+             */
+            invocation?: 'direct' | 'delegated';
+            /**
+             * Agent that delegated to the one that made the requests: its immediate caller. An agent that forked itself is its own parent. Null for direct requests. Present when grouped by parentAgentId.
+             */
+            parentAgentId?: string | null;
+            /**
+             * Null for direct requests, and when the agent no longer exists.
+             */
+            parentAgentName?: string | null;
+            /**
+             * Agent whose run the requests belong to: for delegated requests the agent at the start of the delegation chain, otherwise the same agent as `agentId`. Grouping by it rolls every subagent's usage up into the agent that started the run. Present when grouped by rootAgentId.
+             */
+            rootAgentId?: string;
+            /**
+             * Null when the agent no longer exists.
+             */
+            rootAgentName?: string | null;
             requests: number;
             /**
              * Requests whose response was an error.

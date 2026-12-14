@@ -365,9 +365,12 @@ describe("DELETE /api/llm-models/:id", () => {
       .values({ value: "configured" })
       .returning();
     const labelled = await createModel("labelled");
-    await db
-      .insert(schema.modelLabelsTable)
-      .values({ modelId: labelled.id, keyId: key.id, valueId: value.id });
+    await db.insert(schema.modelLabelsTable).values({
+      modelId: labelled.id,
+      organizationId,
+      keyId: key.id,
+      valueId: value.id,
+    });
     const teamShared = await createModel("team-shared");
     await db
       .insert(schema.modelTeamsTable)

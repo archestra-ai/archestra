@@ -6,6 +6,7 @@ import {
   type archestraApiTypes,
   E2eTestId,
   MAX_BULK_IDS,
+  hasIacManagedLabel,
 } from "@archestra/shared";
 import type {
   CellContext,
@@ -135,6 +136,7 @@ import { useEnvironments } from "@/lib/environment.query";
 import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIacManagedLabel } from "@/lib/hooks/use-iac-managed-lock";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
 import { useRouter } from "@/lib/navigation";
 import {
@@ -491,6 +493,7 @@ function Agents() {
   const filterSignature = JSON.stringify(catalogFilters);
   const [escalatedFor, setEscalatedFor] = useState<string | null>(null);
   const allMatchingSelected = escalatedFor === filterSignature;
+  const iacManagedLabel = useIacManagedLabel();
   const allMatchingContextRef = useRef({
     filterSignature,
     selected: allMatchingSelected,
@@ -500,10 +503,12 @@ function Agents() {
     selected: allMatchingSelected,
   };
   // Delete is the only bulk action, so an external agent is selectable only
-  // where its own grants allow deleting it.
+  // where its own grants allow deleting it, and an agent managed as code not
+  // at all.
   const canSelectRow = (row: AgentListRow) =>
-    row.type === "agent" ||
-    externalAgentCapabilities.can(row.value.id, "delete");
+    row.type === "agent"
+      ? !hasIacManagedLabel(row.value.labels, iacManagedLabel)
+      : externalAgentCapabilities.can(row.value.id, "delete");
   const { effectiveRowSelection, onRowSelectionChange, rangeSelection } =
     useControlledRowSelection({
       rowSelection,

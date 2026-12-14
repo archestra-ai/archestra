@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vitest";
 import db, { schema } from "@/database";
-import { ApiError } from "@/types";
 import { openappaActor } from "./actor";
-import { forkedSession } from "./lineage";
+import { sessionLineage } from "./lineage";
 
 const organizationId = "org-lineage";
 const scope = (session: string) => `user:alice|${session}`;
@@ -21,81 +20,104 @@ async function started(session: string, forkedFrom?: string) {
 }
 
 const place = (sessionId: string, traced: string[]) =>
-  forkedSession({ organizationId, sessionId, traced, scope });
+  sessionLineage({ organizationId, sessionId, traced, scope });
+
+const lineage = (forkOf: string | undefined, imports: string[] = []) => ({
+  forkOf: forkOf && scope(forkOf),
+  imports: imports.map(scope),
+});
 
 describe("where a traced stamped history belongs", () => {
   test("a new session replaying another session's calls forks it", async () => {
     await started("parent");
 
-    expect(await place("summarizer", ["parent"])).toBe("parent");
+    expect(await place("summarizer", ["parent"])).toEqual(lineage("parent"));
   });
 
   test("a session whose own calls are in its history continues itself", async () => {
     await started("parent");
     await started("fork", "parent");
 
-    expect(await place("parent", ["parent"])).toBeUndefined();
-    expect(await place("fork", ["parent", "fork"])).toBeUndefined();
+    expect(await place("parent", ["parent"])).toEqual(lineage(undefined));
+    expect(await place("fork", ["parent", "fork"])).toEqual(lineage(undefined));
   });
 
   test("a fork of a fork forks the session with the latest calls", async () => {
     await started("parent");
     await started("fork", "parent");
 
-    expect(await place("grandchild", ["parent", "fork"])).toBe("fork");
+    expect(await place("grandchild", ["parent", "fork"])).toEqual(
+      lineage("fork"),
+    );
   });
 
-  test("chooses the deepest coherent source regardless of carrier scan order", async () => {
+  test("chooses the deepest source regardless of carrier scan order", async () => {
     await started("parent");
     await started("fork", "parent");
 
     // Text receipts and tool IDs are discovered by independent walkers. Their
     // concatenation order must never demote the child trajectory to its parent.
-    expect(await place("grandchild", ["fork", "parent"])).toBe("fork");
+    expect(await place("grandchild", ["fork", "parent"])).toEqual(
+      lineage("fork"),
+    );
   });
 
   test("a fork that has made no calls of its own yet keeps its parent", async () => {
     await started("parent");
     await started("fork", "parent");
 
-    expect(await place("fork", ["parent"])).toBe("parent");
+    expect(await place("fork", ["parent"])).toEqual(lineage("parent"));
   });
 
-  test("a history mixing unrelated sessions is refused", async () => {
+  test("an unrelated session of equal depth is imported; the newest is the head", async () => {
     await started("first");
     await started("second");
 
-    await expect(place("merged", ["first", "second"])).rejects.toMatchObject({
-      statusCode: 400,
-    });
+    expect(await place("merged", ["first", "second"])).toEqual(
+      lineage("second", ["first"]),
+    );
+    expect(await place("merged", ["second", "first"])).toEqual(
+      lineage("first", ["second"]),
+    );
   });
 
-  test("a session with a trajectory of its own never becomes a fork", async () => {
+  test("the deepest session is the head even when a shallower one is newer", async () => {
+    await started("parent");
+    await started("fork", "parent");
+    await started("other");
+
+    expect(await place("merged", ["parent", "fork", "other"])).toEqual(
+      lineage("fork", ["other"]),
+    );
+  });
+
+  test("a session with a trajectory of its own keeps it and imports the other", async () => {
     await started("parent");
     await started("own");
 
-    const refusal = await place("own", ["parent"]).catch((error) => error);
-
-    expect(refusal).toBeInstanceOf(ApiError);
-    expect(refusal.statusCode).toBe(409);
+    expect(await place("own", ["parent"])).toEqual(
+      lineage(undefined, ["parent"]),
+    );
   });
 
-  test("refuses a traced session whose runtime never started", async () => {
+  test("a fork keeps its origin and imports a session outside its line", async () => {
+    await started("parent");
+    await started("other");
+    await started("fork", "parent");
+
+    expect(await place("fork", ["parent", "other"])).toEqual(
+      lineage("parent", ["other"]),
+    );
+  });
+
+  test("a traced session whose runtime never started is imported, not refused", async () => {
     await started("parent");
 
-    await expect(
-      place("replaying", ["parent", "tool-less"]),
-    ).rejects.toMatchObject({ statusCode: 400 });
-  });
-
-  test("refuses a receipt whose claimed source never started", async () => {
-    await expect(
-      forkedSession({
-        organizationId,
-        sessionId: "replaying",
-        traced: ["missing"],
-        scope,
-      }),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(await place("replaying", ["parent", "tool-less"])).toEqual(
+      lineage("parent", ["tool-less"]),
+    );
+    expect(await place("replaying", ["missing"])).toEqual(
+      lineage(undefined, ["missing"]),
+    );
   });
 });

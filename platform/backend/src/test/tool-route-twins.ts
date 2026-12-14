@@ -86,6 +86,8 @@ export const TOOL_ROUTE_TWINS: Partial<
   list_llm_interactions: [RouteId.GetLlmProxyLogSummaries],
   get_llm_interaction: [RouteId.GetLlmProxyLog],
   list_llm_sessions: [RouteId.GetLlmProxyLogSessions],
+  get_team_statistics: [RouteId.GetTeamStatistics],
+  get_llm_usage: [RouteId.GetLlmUsage],
   get_llm_session_logs: [RouteId.GetLlmProxyLogs],
   list_plugins: [RouteId.GetPlugins],
   get_plugin: [RouteId.GetPlugin],

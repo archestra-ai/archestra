@@ -1,6 +1,10 @@
 "use client";
 
-import { type archestraApiTypes, E2eTestId } from "@archestra/shared";
+import {
+  type archestraApiTypes,
+  E2eTestId,
+  hasIacManagedLabel,
+} from "@archestra/shared";
 import type {
   ColumnDef,
   RowSelectionState,
@@ -81,6 +85,7 @@ import { BulkRangeSelectionScope } from "@/lib/bulk-range-selection-context";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIacManagedLabel } from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter } from "@/lib/navigation";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
@@ -364,6 +369,7 @@ function McpGateways() {
   // another page drop out of both the count and the request.
   const [escalatedFor, setEscalatedFor] = useState<string | null>(null);
   const allMatchingSelected = escalatedFor === filterSignature;
+  const iacManagedLabel = useIacManagedLabel();
   const { effectiveRowSelection, onRowSelectionChange, rangeSelection } =
     useControlledRowSelection({
       rowSelection,
@@ -372,6 +378,8 @@ function McpGateways() {
       getRowId: (row) => row.id,
       allMatchingSelected,
       clearEscalation: () => setEscalatedFor(null),
+      // Delete is the only bulk action; a gateway managed as code refuses it.
+      canSelect: (row) => !hasIacManagedLabel(row.labels, iacManagedLabel),
     });
   const { data: allMatching, isFetching: isFetchingAllMatching } =
     useAllMatchingProfiles(

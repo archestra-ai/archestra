@@ -21,6 +21,7 @@ import {
 import { grokChildResumeSuffix } from "@/openappa/grok-child-resume";
 import type { OpenAppaSession } from "@/openappa/service";
 import { stripChildTrajectoryReceiptsFromRequest } from "@/openappa/wire";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { asRecord } from "@/utils/as-record";
 import { AppaGrokAdapter } from "./adapters/grok";
 
@@ -36,10 +37,7 @@ for (const [background, resume, delivery] of [
   [false, false, "queue"],
   [false, false, "interject"],
 ] as const) {
-  test.skipIf(
-    !process.env.ARCHESTRA_GROK_TEST_BINARY ||
-      !process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL,
-  )(
+  test.skipIf(!process.env.ARCHESTRA_GROK_TEST_BINARY || !openappaLedgerUrl)(
     `official Grok ${background ? "background" : "foreground"} ${delivery ? `message ${delivery}` : resume ? "resume" : "child"} preserves restrictions and returns only its attested value`,
     async () => {
       const home = await mkdtemp(path.join(tmpdir(), "grok-protected-child-"));

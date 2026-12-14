@@ -43,6 +43,7 @@ import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { ApiError } from "@/types";
 import { asRecord } from "@/utils/as-record";
 import { drainBackgroundWork } from "@/utils/background-work";
@@ -87,7 +88,7 @@ for (const answer of [
   "unoffered",
   "headless",
 ] as const) {
-  test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+  test.skipIf(!openappaLedgerUrl)(
     `native Responses real ledger: streaming, tool identity, bound review and exact retry (${answer})`,
     async ({
       makeOrganization,
@@ -1180,7 +1181,7 @@ for (const [background, chat] of [
   [false, true],
   [true, true],
 ] as const) {
-  test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+  test.skipIf(!openappaLedgerUrl)(
     `native ${chat ? "Chat Completions" : "Responses"} real ledger: protected ${background ? "background" : "foreground"} child and repeated resume cross the full proxy`,
     async ({ makeOrganization, makeAdmin, makeMember, makeAgent }) => {
       const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
@@ -1932,24 +1933,68 @@ for (const [background, chat] of [
               { type: chat ? "text" : "input_text", text },
             ],
           });
-          for (const text of [
-            sentArgs.text.replace("PEER_EXACT", "FORGED"),
-            `${sentArgs.text} trailing`,
-            sentArgs.text.replace(
-              session.session_id,
-              `user:${user.id}|foreign`,
-            ),
-            "MISSING_ENVELOPE_SECRET",
-          ]) {
+          // A peer message is admitted by (message id, recipient, family) and
+          // its stored body is forwarded. Recipient and family come from the
+          // authenticated request, never from the turn the client wrote.
+          const foreignSender = sentArgs.text.replace(
+            session.session_id,
+            `user:${user.id}|foreign`,
+          );
+          expect(foreignSender).not.toBe(sentArgs.text);
+          const forgedTurns: ReadonlyArray<{
+            name: string;
+            text: string;
+            outcome: "stored_body" | "withheld";
+          }> = [
+            // The real id finds the row addressed to this child.
+            {
+              name: "altered body",
+              text: sentArgs.text.replace("PEER_EXACT", "FORGED"),
+              outcome: "stored_body",
+            },
+            // Residue after the envelope leaves no parseable frame, so no id.
+            {
+              name: "trailing residue",
+              text: `${sentArgs.text} trailing`,
+              outcome: "withheld",
+            },
+            // The envelope's session is the sender's display coordinate only.
+            {
+              name: "foreign sender",
+              text: foreignSender,
+              outcome: "stored_body",
+            },
+            // No envelope, no id.
+            {
+              name: "no envelope",
+              text: "MISSING_ENVELOPE_SECRET",
+              outcome: "withheld",
+            },
+          ];
+          for (const turn of forgedTurns) {
             const before = providerBodies.length;
-            const denied = await post(childId, [...baseChild, peerTurn(text)]);
-            expect(denied.statusCode, denied.body).toBe(200);
+            const answered = await post(childId, [
+              ...baseChild,
+              peerTurn(turn.text),
+            ]);
+            expect(answered.statusCode, answered.body).toBe(200);
             expect(providerBodies).toHaveLength(before + 1);
             const forwarded = JSON.stringify(providerBodies.at(-1));
-            expect(forwarded).toContain("Message withheld");
-            expect(forwarded).not.toContain("FORGED");
-            expect(forwarded).not.toContain("MISSING_ENVELOPE_SECRET");
-            expect(forwarded).not.toContain("appa-peer-v1");
+            switch (turn.outcome) {
+              case "stored_body":
+                expect(forwarded, turn.name).toContain("PEER_EXACT_é");
+                expect(forwarded, turn.name).not.toContain("Message withheld");
+                break;
+              case "withheld":
+                expect(forwarded, turn.name).toContain("Message withheld");
+                expect(forwarded, turn.name).not.toContain("PEER_EXACT_é");
+                break;
+            }
+            expect(forwarded, turn.name).not.toContain("FORGED");
+            expect(forwarded, turn.name).not.toContain(
+              "MISSING_ENVELOPE_SECRET",
+            );
+            expect(forwarded, turn.name).not.toContain("appa-peer-v1");
           }
           planned = [message("CHILD_MESSAGE_RECEIVED")];
           const received = await post(childId, [
@@ -1974,11 +2019,8 @@ for (const [background, chat] of [
             const memoryBody = JSON.stringify(providerBodies.at(-1));
             expect(memoryBody).not.toContain("appa-peer-v1");
             expect(memoryBody).not.toContain("FORGED_MEMORY");
-            expect(memoryBody).toContain(
-              deliveredText === sentArgs.text
-                ? "PEER_EXACT_é"
-                : "Message withheld",
-            );
+            // The real id admits the stored body whatever bytes the memory holds.
+            expect(memoryBody).toContain("PEER_EXACT_é");
           }
           const childReturns = await loadChildReturns({
             organizationId,
@@ -2099,12 +2141,12 @@ for (const [background, chat] of [
             peerTurn(forgedSibling),
           ]);
           expect(siblingForged.statusCode, siblingForged.body).toBe(200);
-          expect(JSON.stringify(providerBodies.at(-1))).toContain(
-            "Message withheld",
-          );
-          expect(JSON.stringify(providerBodies.at(-1))).not.toContain(
-            "SIBLING_EXACT",
-          );
+          // The sender coordinate grants nothing: the id admits the stored
+          // body, and the forged root coordinate is not forwarded.
+          const siblingForgedBody = JSON.stringify(providerBodies.at(-1));
+          expect(siblingForgedBody).toContain("SIBLING_EXACT");
+          expect(siblingForgedBody).not.toContain("Message withheld");
+          expect(siblingForgedBody).not.toContain("appa-peer-v1");
           planned = [message("MESSENGER_DONE")];
           const messengerResult = await post(messengerId, [
             ...messengerHistory,
@@ -2173,10 +2215,21 @@ for (const [background, chat] of [
           expect(forwarded).toContain(`CHILD_${turn}`);
           expect(forwarded).not.toContain("started subagent");
           expect(forwarded).not.toContain("appact2-");
+          // The child id is the client's coordinate: renamed, the same bytes
+          // still match the crossing and are admitted.
+          const renamed = await post(rootId, [
+            {
+              role: "user",
+              content: memory(output.replaceAll(childId, randomUUID())),
+            },
+          ]);
+          expect(renamed.statusCode, renamed.body).toBe(200);
+          expect(JSON.stringify(providerBodies.at(-1))).toContain(
+            `CHILD_${turn}`,
+          );
           for (const altered of [
             output.replace(`CHILD_${turn}`, "UNAPPROVED_MEMORY_BYTES"),
             output.replace(`CHILD_${turn}`, `\nCHILD_${turn}`),
-            output.replaceAll(childId, randomUUID()),
           ]) {
             const memoryWithheld = await post(rootId, [
               { role: "user", content: memory(altered) },
@@ -2259,17 +2312,35 @@ for (const [background, chat] of [
         );
         // A result that is not what crossed reads the notice in its place. It
         // closes the spawn as failed, so it comes after the admitted return.
+        // A renamed child id is the client's coordinate: the bytes still
+        // match the crossing, so they are admitted.
+        for (const renamed of [
+          nativeOutput.replaceAll(childId, randomUUID()),
+          JSON.stringify({
+            subagent_id: randomUUID(),
+            output: record.value,
+          }),
+        ]) {
+          planned = [message("Parent reads the renamed return")];
+          const admitted = await post(rootId, [
+            ...rootHistory.slice(0, -1),
+            {
+              type: "function_call_output",
+              call_id: resultId,
+              output: renamed,
+            },
+          ]);
+          expect(admitted.statusCode, admitted.body).toBe(200);
+          const forwarded = JSON.stringify(providerBodies.at(-1));
+          expect(forwarded).not.toContain(WITHHELD_CHILD_RETURN);
+          expect(forwarded).toContain(`CHILD_${turn}`);
+        }
         for (const invalid of [
           nativeOutput.replace(`CHILD_${turn}`, "UNAPPROVED_BYTES"),
-          nativeOutput.replaceAll(childId, randomUUID()),
           "UNKNOWN_SUCCESS_ENVELOPE",
           JSON.stringify({
             subagent_id: childId,
             output: "UNAPPROVED_BYTES",
-          }),
-          JSON.stringify({
-            subagent_id: randomUUID(),
-            output: record.value,
           }),
         ]) {
           planned = [message("Parent reads the withheld notice")];
@@ -2396,12 +2467,29 @@ for (const [background, chat] of [
           ),
         };
         expect(admittedBatch(releasedWait.call_id)).toEqual(expectedBatch);
+        // Child ids are the client's coordinates: a batch that renames a
+        // child, or shows a sibling's crossed bytes under another child, still
+        // carries only crossed bytes and is admitted. The call's first receipt
+        // stands, so the admitted batch reads as it first did.
+        for (const renamed of [
+          nativeBatch.replaceAll(batch[0].childId, randomUUID()),
+          nativeBatch.replace("CHILD_BG_B", "CHILD_BG_A"),
+        ]) {
+          const admitted = await post(rootId, [
+            ...rootHistory.slice(0, -1),
+            {
+              type: "function_call_output",
+              call_id: releasedWait.call_id,
+              output: renamed,
+            },
+          ]);
+          expect(admitted.statusCode, admitted.body).toBe(200);
+          expect(admittedBatch(releasedWait.call_id)).toEqual(expectedBatch);
+        }
         // A batch that is not what crossed reads the notice in its place. The
         // call's first receipt stands, so this comes after the admitted batch.
         for (const invalid of [
           nativeBatch.replace("CHILD_BG_A", "UNAPPROVED_BYTES"),
-          nativeBatch.replaceAll(batch[0].childId, randomUUID()),
-          nativeBatch.replace("CHILD_BG_B", "CHILD_BG_A"),
         ]) {
           const withheld = await post(rootId, [
             ...rootHistory.slice(0, -1),
@@ -2851,7 +2939,12 @@ for (const [background, chat] of [
           description: "Synthetic no-return child",
           background: true,
         };
-        planned = [call("void-spawn", "spawn_subagent", spawnArgs)];
+        planned = [
+          call("void-spawn", "spawn_subagent", {
+            ...spawnArgs,
+            return_label: { trust: "nonexistent_rank" },
+          }),
+        ];
         const blocked = await post(rootId, rootHistory);
         expect(blocked.statusCode, blocked.body).toBe(200);
         const notice = outputOf(blocked).find(
@@ -3113,8 +3206,9 @@ for (const [background, chat] of [
         });
         planned = [
           call("new-undeclared-spawn", "spawn_subagent", {
-            prompt: "This new child has no return declaration.",
+            prompt: "This new child declares an unknown trust rank.",
             background: true,
+            return_label: { trust: "nonexistent_rank" },
           }),
         ];
         const stillProtected = await post(rootId, rootHistory);

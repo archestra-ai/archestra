@@ -1,4 +1,8 @@
 import { TimeInMs } from "@archestra/shared";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { LRUCacheManager } from "@/cache-manager";
 import AgentModel from "@/models/agent";
 import LimitModel from "@/models/limit";
@@ -173,6 +177,12 @@ export async function createLimitForCaller(params: {
   if (!inOrg) {
     throw new ApiError(404, `${body.entityType} not found`);
   }
+  await assertLabelsWritable({
+    organizationId: caller.organizationId,
+    kind: "limit",
+    currentIds: [],
+    nextLabels: body.labels,
+  });
 
   return createLimit({ ...body, teamManaged: !!teamIds });
 }
@@ -191,6 +201,11 @@ async function findLimitForChange(params: {
     throw new ApiError(404, "Limit not found");
   }
   assertLimitTarget(teamIds, existing);
+  await assertNotManaged({
+    organizationId: params.caller.organizationId,
+    kind: "limit",
+    ids: [existing.id],
+  });
   return existing;
 }
 
@@ -200,6 +215,12 @@ export async function updateLimitForCaller(params: {
   changes: LimitChanges;
 }) {
   await findLimitForChange({ ...params, action: "update" });
+  await assertLabelsWritable({
+    organizationId: params.caller.organizationId,
+    kind: "limit",
+    currentIds: [params.id],
+    nextLabels: params.changes.labels,
+  });
   const limit = await LimitModel.patch(params.id, params.changes);
   if (!limit) {
     throw new ApiError(404, "Limit not found");

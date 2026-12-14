@@ -5,12 +5,16 @@ use crate::{
     input::Input,
     sealed,
 };
-use appa_eventlog::{encryption::StorageCipher, postgres::PostgresError};
+use appa_eventlog::{
+    encryption::{StorageCipher, field_context},
+    postgres::PostgresError,
+};
 use appa_runtime_api::{HookEvent, SpawnBinding, SpawnRef, TrajectoryId};
 use futures_util::FutureExt;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 use std::time::SystemTime;
 
@@ -404,38 +408,389 @@ pub(crate) fn released_spawn_binding(
     let organization_id = organization_id.to_owned();
     let parent_session_id = parent_session_id.to_owned();
     let operation_id = spawn_operation_id(spawn_call_id);
+    let cipher = pg.0.cipher().clone();
     pg.with_client(move |client| {
-        let Some(row) = client.query_opt(
-            "SELECT input, status, decision FROM openappa_operations \
-             WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+        let opened = sealed::read(
+            client,
+            &cipher,
+            sealed::Receipts::All,
+            "o.organization_id=$1 AND o.session_id=$2 AND o.operation_id=$3",
             &[&organization_id, &parent_session_id, &operation_id],
-        )?
-        else {
+        )?;
+        let Some(receipt) = opened.into_iter().next() else {
             return Ok(None);
         };
-        let status: String = row.get("status");
-        if status != "complete" {
-            return Ok(None);
-        }
-        let input = sealed::unescape(row.get("input"))?;
-        let decision: Option<Value> = row.get("decision");
-        let Some(decision) = decision.map(sealed::unescape).transpose()? else {
-            return Ok(None);
-        };
-        let semantic = input.get("semantic").unwrap_or(&input);
+        let semantic = receipt.input.get("semantic").unwrap_or(&receipt.input);
         if semantic.get("spawn").and_then(Value::as_bool) != Some(true) {
             return Ok(None);
         }
-        if decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
+        if receipt.decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
             return Ok(None);
         }
-        Ok(decision
+        Ok(receipt
+            .decision
             .get("spawn_binding")
             .and_then(Value::as_str)
             .filter(|binding| !binding.is_empty())
             .map(str::to_owned))
     })
     .map_err(sql_failure)
+}
+
+const NON_TERMINAL_CHILD_OPERATION_PREFIXES: &[&str] = &[
+    "call:%",
+    "remedy:%",
+    "cancel:%",
+    "peer_send:%",
+    "yell:%",
+    "prompt:%",
+    "turn_end:%",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChildTerminalStopKind {
+    Return,
+    TurnEnd,
+}
+
+impl ChildTerminalStopKind {
+    const fn start_decision_flag(self) -> &'static str {
+        match self {
+            Self::Return => "terminal_return",
+            Self::TurnEnd => "terminal_turn_end",
+        }
+    }
+}
+
+pub(crate) fn child_terminal_stop_kind(
+    event: crate::input::HookEventKind,
+    decision: &Value,
+) -> Option<ChildTerminalStopKind> {
+    if decision.get("busy").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let decision_name = decision.get("decision").and_then(Value::as_str);
+    match event {
+        crate::input::HookEventKind::ChildEnd
+            if matches!(decision_name, Some("ack" | "child_return" | "defer_return")) =>
+        {
+            Some(ChildTerminalStopKind::Return)
+        }
+        crate::input::HookEventKind::ChildReturn
+            if matches!(decision_name, Some("ack" | "defer_return")) =>
+        {
+            Some(ChildTerminalStopKind::Return)
+        }
+        crate::input::HookEventKind::ChildTurnEnd if decision_name == Some("ack") => {
+            Some(ChildTerminalStopKind::TurnEnd)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn strip_internal_session_start_flags(mut start_decision: Value) -> Value {
+    if let Some(obj) = start_decision.as_object_mut() {
+        obj.remove("terminal_return");
+        obj.remove("terminal_turn_end");
+    }
+    start_decision
+}
+
+pub(crate) fn record_child_terminal_stop(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    actor: &str,
+    kind: ChildTerminalStopKind,
+) -> napi::Result<()> {
+    let organization_id = organization_id.to_owned();
+    let actor = actor.to_owned();
+    let flag = kind.start_decision_flag();
+    let cipher = pg.0.cipher().clone();
+    pg.with_client(move |client| {
+        let mut tx = client.transaction()?;
+        let Some(row) = tx.query_opt(
+            "SELECT start_decision FROM openappa_sessions \
+             WHERE organization_id = $1 AND actor = $2 \
+             FOR UPDATE",
+            &[&organization_id, &actor],
+        )?
+        else {
+            return Ok(());
+        };
+        let context = field_context(&[
+            "openappa_sessions",
+            &organization_id,
+            &actor,
+            "start_decision",
+        ]);
+        let mut start_decision = cipher
+            .open_json(&context, row.get(0))
+            .map_err(|err| PostgresError(err.to_string()))?;
+        if start_decision.get(flag).and_then(Value::as_bool) == Some(true) {
+            return Ok(());
+        }
+        if let Some(obj) = start_decision.as_object_mut() {
+            obj.insert(flag.to_owned(), Value::Bool(true));
+            let sealed = cipher
+                .seal_json(&context, &start_decision)
+                .map_err(|err| PostgresError(err.to_string()))?;
+            tx.execute(
+                "UPDATE openappa_sessions SET start_decision = $3 \
+                 WHERE organization_id = $1 AND actor = $2",
+                &[&organization_id, &actor, &sealed],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    })
+    .map_err(sql_failure)
+}
+
+fn is_terminal_child_receipt(receipt: &sealed::OpenedReceipt, no_return: bool) -> bool {
+    if receipt.decision.get("busy").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let decision = receipt.decision_text("decision");
+    match receipt.input_text("event").as_deref() {
+        Some("child_end") => matches!(
+            decision.as_deref(),
+            Some("ack" | "child_return" | "defer_return")
+        ),
+        Some("child_return") => matches!(decision.as_deref(), Some("ack" | "defer_return")),
+        Some("child_turn_end") if no_return => decision.as_deref() == Some("ack"),
+        _ => false,
+    }
+}
+
+pub(crate) struct ReleasedFanOutSpawn {
+    pub(crate) no_return: bool,
+    pub(crate) ready_to_settle: bool,
+}
+
+/// Checks whether `spawn_call_id` on `parent_session_id` is a completed `allow_call`
+/// receipt for a `fan_out_spawn`, returning its `no_return` declaration status and
+/// whether every started fan-out member reached a terminal stop receipt (or, when
+/// zero members started, whether `verified_task_id` matches the parent's durable
+/// `async_launched` processed-result receipt for `spawn_call_id`).
+pub(crate) fn released_fan_out_spawn(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    parent_session_id: &str,
+    spawn_call_id: &str,
+    verified_task_id: Option<&str>,
+) -> napi::Result<Option<ReleasedFanOutSpawn>> {
+    let organization_id = organization_id.to_owned();
+    let parent_session_id = parent_session_id.to_owned();
+    let target_spawn_id = spawn_call_id.to_owned();
+    let verified_task_id = verified_task_id.map(str::to_owned);
+    let operation_id = spawn_operation_id(spawn_call_id);
+    let cipher = pg.0.cipher().clone();
+    pg.with_client(move |client| {
+        let opened = sealed::read(
+            client,
+            &cipher,
+            sealed::Receipts::All,
+            "o.organization_id=$1 AND o.session_id=$2 AND o.operation_id=$3",
+            &[&organization_id, &parent_session_id, &operation_id],
+        )?;
+        let Some(receipt) = opened.into_iter().next() else {
+            return Ok(None);
+        };
+        let semantic = receipt.input.get("semantic").unwrap_or(&receipt.input);
+        if semantic.get("spawn").and_then(Value::as_bool) != Some(true)
+            || semantic.get("fan_out_spawn").and_then(Value::as_bool) != Some(true)
+        {
+            return Ok(None);
+        }
+        if receipt.decision.get("decision").and_then(Value::as_str) != Some("allow_call") {
+            return Ok(None);
+        }
+        let no_return = receipt.decision.get("no_return").and_then(Value::as_bool) == Some(true)
+            || semantic
+                .get("declares")
+                .and_then(|declares| declares.get("no_return"))
+                .and_then(Value::as_bool)
+                == Some(true);
+
+        let mut bound_children_count = 0usize;
+        let mut unresolved_children: Vec<String> = Vec::new();
+        for row in client.query(
+            "SELECT actor, session_id, start_decision \
+             FROM openappa_sessions \
+             WHERE organization_id = $1 AND parent_id = $2",
+            &[&organization_id, &parent_session_id],
+        )? {
+            let actor: String = row.get(0);
+            let child_session_id: String = row.get(1);
+            let stored_start: Value = row.get(2);
+            let start_decision = cipher
+                .open_json(
+                    &field_context(&[
+                        "openappa_sessions",
+                        &organization_id,
+                        &actor,
+                        "start_decision",
+                    ]),
+                    stored_start,
+                )
+                .map_err(|err| PostgresError(err.to_string()))?;
+            if start_decision.get("fan_out").and_then(Value::as_bool) == Some(true)
+                && start_decision.get("spawn_call_id").and_then(Value::as_str)
+                    == Some(target_spawn_id.as_str())
+            {
+                bound_children_count += 1;
+                let stamped_terminal = start_decision
+                    .get("terminal_return")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    || (no_return
+                        && start_decision
+                            .get("terminal_turn_end")
+                            .and_then(Value::as_bool)
+                            == Some(true));
+                if !stamped_terminal {
+                    unresolved_children.push(child_session_id);
+                }
+            }
+        }
+
+        let durable_task_id = durable_async_launch_task_id(
+            client,
+            &cipher,
+            &organization_id,
+            &parent_session_id,
+            &target_spawn_id,
+        )?;
+        let task_id_mismatch = durable_task_id
+            .as_deref()
+            .zip(verified_task_id.as_deref())
+            .is_some_and(|(durable, provided)| durable != provided);
+
+        let ready_to_settle = if task_id_mismatch {
+            false
+        } else if bound_children_count == 0 {
+            durable_task_id.is_some() && durable_task_id.as_deref() == verified_task_id.as_deref()
+        } else if unresolved_children.is_empty() {
+            true
+        } else {
+            let mut finished_children: HashSet<String> = HashSet::new();
+            if !cipher.is_encrypted() {
+                for row in client.query(
+                    &format!(
+                        "SELECT DISTINCT o.session_id \
+                         FROM openappa_operations o \
+                         WHERE o.organization_id = $1 \
+                           AND o.session_id = ANY($2) \
+                           AND o.status = 'complete' \
+                           AND NOT {ESCAPED} \
+                           AND NOT (o.operation_id LIKE ANY($3)) \
+                           AND COALESCE(o.decision->'busy', 'false'::jsonb) <> 'true'::jsonb \
+                           AND ( \
+                             (COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'child_end' \
+                               AND o.decision->>'decision' IN ('ack', 'child_return', 'defer_return')) \
+                             OR (COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'child_return' \
+                               AND o.decision->>'decision' IN ('ack', 'defer_return')) \
+                             OR ($4::boolean \
+                               AND COALESCE(o.input->'semantic'->>'event', o.input->>'event') = 'child_turn_end' \
+                               AND o.decision->>'decision' = 'ack') \
+                           )",
+                        ESCAPED = sealed::ESCAPED,
+                    ),
+                    &[
+                        &organization_id,
+                        &unresolved_children,
+                        &NON_TERMINAL_CHILD_OPERATION_PREFIXES,
+                        &no_return,
+                    ],
+                )? {
+                    finished_children.insert(row.get::<_, String>(0));
+                }
+                unresolved_children.retain(|child| !finished_children.contains(child));
+            }
+            if !unresolved_children.is_empty() {
+                let mode = if cipher.is_encrypted() {
+                    sealed::Receipts::All
+                } else {
+                    sealed::Receipts::Escaped
+                };
+                let child_receipts = sealed::read(
+                    client,
+                    &cipher,
+                    mode,
+                    "o.organization_id = $1 \
+                     AND o.session_id = ANY($2) \
+                     AND NOT (o.operation_id LIKE ANY($3))",
+                    &[
+                        &organization_id,
+                        &unresolved_children,
+                        &NON_TERMINAL_CHILD_OPERATION_PREFIXES,
+                    ],
+                )?;
+                for child_receipt in child_receipts {
+                    if is_terminal_child_receipt(&child_receipt, no_return) {
+                        finished_children.insert(child_receipt.session_id);
+                    }
+                }
+            }
+            unresolved_children
+                .iter()
+                .all(|child| finished_children.contains(child))
+        };
+
+        Ok(Some(ReleasedFanOutSpawn {
+            no_return,
+            ready_to_settle,
+        }))
+    })
+    .map_err(sql_failure)
+}
+
+fn durable_async_launch_task_id(
+    client: &mut postgres::Client,
+    cipher: &StorageCipher,
+    organization_id: &str,
+    session_id: &str,
+    tool_call_id: &str,
+) -> Result<Option<String>, PostgresError> {
+    let Some(row) = client.query_opt(
+        "SELECT approved_output \
+         FROM openappa_processed_results \
+         WHERE organization_id = $1 \
+           AND session_id = $2 \
+           AND tool_call_id = $3 \
+           AND status = 'complete'",
+        &[&organization_id, &session_id, &tool_call_id],
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(stored_output) = row.get::<_, Option<String>>(0) else {
+        return Ok(None);
+    };
+    let opened = cipher
+        .open_text(
+            &field_context(&[
+                "openappa_processed_results",
+                organization_id,
+                session_id,
+                tool_call_id,
+                "approved_output",
+            ]),
+            stored_output,
+        )
+        .map_err(|err| PostgresError(err.to_string()))?;
+    let Ok(parsed) = serde_json::from_str::<Value>(&opened) else {
+        return Ok(None);
+    };
+    if parsed.get("status").and_then(Value::as_str) != Some("async_launched") {
+        return Ok(None);
+    }
+    Ok(parsed
+        .get("taskId")
+        .or_else(|| parsed.get("task_id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned))
 }
 
 pub(crate) enum AddressedChild {

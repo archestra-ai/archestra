@@ -323,6 +323,7 @@ function createFileClient(
   ingress: ReturnType<typeof getAzureProxyIngress>,
 ) {
   const azure = azureAdapterFactory.createClient(credential.apiKey, {
+    azureIdentity: credential.azureIdentity,
     baseUrl: credential.providerAccount.baseUrl,
     source: "api",
     defaultHeaders: credential.defaultHeaders,

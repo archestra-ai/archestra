@@ -8,8 +8,8 @@ use crate::{
     remedy::sha256_hex,
 };
 use appa_eventlog::{OperationKey, ProcessedResultKey, ReceiptBinding, SessionScope};
-use appa_runtime::api::EmbeddedPresentationOptions;
-use appa_runtime_api::{HookDecision, TrajectoryId, WireDecision};
+use appa_runtime::api::{EmbeddedPresentationOptions, ImportSource};
+use appa_runtime_api::{HookDecision, RefusalClass, TrajectoryId, WireDecision};
 use serde_json::Value;
 
 /// The engine's reason for holding a child return while one of the child's
@@ -44,6 +44,31 @@ pub(crate) fn require_decision(decision: &HookDecision) -> napi::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// A cancellation has no output to admit. Preserve a failed storage step so
+/// the caller can retry it without completing the pending receipt.
+pub(crate) fn require_cancellation_ack(decision: &HookDecision, spawn: bool) -> napi::Result<()> {
+    let answered = match decision {
+        HookDecision::Ack => return Ok(()),
+        HookDecision::Refuse {
+            class: RefusalClass::Storage | RefusalClass::Contended,
+            ..
+        } => {
+            return require_decision(decision);
+        }
+        HookDecision::Refuse { class, detail, .. } => format!("a refusal ({class:?}): {detail}"),
+        HookDecision::Block { reason, .. } => format!("a block: {reason}"),
+        other => wire(other)?
+            .get("decision")
+            .and_then(Value::as_str)
+            .unwrap_or("an unnamed decision")
+            .to_owned(),
+    };
+    let withheld = if spawn { "spawn" } else { "call" };
+    Err(invariant(format!(
+        "OpenAPPA could not settle a withheld tool call: the runtime answered the cancelled {withheld} with {answered}"
+    )))
 }
 
 fn session_scope(input: &Input) -> SessionScope {
@@ -193,6 +218,41 @@ pub(crate) fn recorded_root(pg: &Sql<'_>, key: &SessionKey) -> napi::Result<Opti
     .map_err(sql_failure)
 }
 
+/// The root and trajectory of this caller's session `session_id`, or `None` before it
+/// started.
+pub(crate) fn started_trajectory(
+    pg: &Sql<'_>,
+    input: &Input,
+    session_id: &str,
+) -> napi::Result<Option<(TrajectoryId, TrajectoryId)>> {
+    let key = SessionKey::new(&input.organization_id, session_id);
+    let (lookup, caller_id) = (key.clone(), input.caller_id.clone());
+    let row = pg
+        .with_client(move |client| {
+            Ok(client
+                .query_opt(
+                    "SELECT root, parent_id IS NOT NULL FROM openappa_sessions WHERE organization_id = $1 AND actor = $2 AND caller_id IS NOT DISTINCT FROM $3",
+                    &[&lookup.organization_id, &lookup.actor, &caller_id],
+                )?
+                .map(|row| (row.get::<_, String>(0), row.get::<_, bool>(1))))
+        })
+        .map_err(sql_failure)?;
+    // A top-level session's trajectory is its root, a child's is its actor.
+    Ok(row.map(|(root, is_child)| match is_child {
+        true => (TrajectoryId(root), TrajectoryId(key.actor)),
+        false => (TrajectoryId(root.clone()), TrajectoryId(root)),
+    }))
+}
+
+/// A session that never started has no label to read: it imports at the floor, so the
+/// context it left in the history narrows the session instead of refusing it.
+pub(crate) fn import_source(started: Option<(TrajectoryId, TrajectoryId)>) -> ImportSource {
+    match started {
+        Some((root, trajectory)) => ImportSource::Session { root, trajectory },
+        None => ImportSource::Floor,
+    }
+}
+
 /// The label of the session `key` names, read through `state`'s pinned view.
 pub(crate) async fn session_status(
     state: State,
@@ -229,6 +289,37 @@ pub(crate) async fn session_status(
 
 #[cfg(test)]
 mod tests {
+    use super::{HookDecision, RefusalClass, require_cancellation_ack};
+    use serde_json::Value;
+
+    #[test]
+    fn cancellation_preserves_storage_detail_and_rejects_unexpected_decisions() {
+        require_cancellation_ack(&HookDecision::Ack, false).unwrap();
+        let detail = "PostgreSQL ERROR (SQLSTATE 55P03)";
+        for (class, code) in [
+            (RefusalClass::Storage, "storage"),
+            (RefusalClass::Contended, "contended"),
+            (RefusalClass::Dispatch, "engine_invariant"),
+        ] {
+            let decision = HookDecision::Refuse {
+                class,
+                detail: detail.into(),
+                retry: None,
+            };
+            let error = require_cancellation_ack(&decision, false).unwrap_err();
+            let body: Value = serde_json::from_str(&error.reason).unwrap();
+            assert_eq!(body["code"], code);
+            assert!(body["message"].as_str().unwrap().contains(detail));
+        }
+        let block = HookDecision::Block {
+            reason: "withheld".into(),
+            outcomes: None,
+        };
+        let error = require_cancellation_ack(&block, true).unwrap_err();
+        let body: Value = serde_json::from_str(&error.reason).unwrap();
+        assert_eq!(body["code"], "engine_invariant");
+    }
+
     #[test]
     fn session_actor_preserves_existing_sha256_identifiers() {
         assert_eq!(

@@ -30,6 +30,10 @@ import {
 } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ZodError, type ZodType, z } from "zod";
+import {
+  mutationCaller,
+  mutationCallerForToolCall,
+} from "@/auth/mutation-caller";
 import config from "@/config";
 import logger from "@/logging";
 import A2ATaskFileModel from "@/models/a2a/task-file";
@@ -200,6 +204,10 @@ import {
 import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
 import {
+  toolEntries as usageStatisticsToolEntries,
+  tools as usageStatisticsTools,
+} from "./usage-statistics";
+import {
   toolEntries as virtualKeyToolEntries,
   tools as virtualKeyTools,
 } from "./virtual-keys";
@@ -274,6 +282,7 @@ function getToolEntries(): Partial<
       ...auditLogToolEntries,
       ...environmentToolEntries,
       ...logToolEntries,
+      ...usageStatisticsToolEntries,
       ...llmModelToolEntries,
       ...providerKeyToolEntries,
       ...virtualKeyToolEntries,
@@ -327,6 +336,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...auditLogTools,
       ...environmentTools,
       ...logTools,
+      ...usageStatisticsTools,
       ...llmModelTools,
       ...providerKeyTools,
       ...virtualKeyTools,
@@ -450,6 +460,18 @@ function findToolEntry(
 }
 
 export async function executeArchestraTool(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  context: ArchestraContext,
+): Promise<CallToolResult> {
+  // Every built-in tool call names its caller for the IaC lock,
+  // whatever path reached it (gateway, chat, A2A, agent runs, schedules).
+  return mutationCaller.run(mutationCallerForToolCall(context.tokenAuth), () =>
+    executeArchestraToolAsCaller(toolName, args, context),
+  );
+}
+
+async function executeArchestraToolAsCaller(
   toolName: string,
   args: Record<string, unknown> | undefined,
   context: ArchestraContext,
@@ -1056,7 +1078,11 @@ async function admitRuntimeProof(params: {
   }
   return {
     kind: "accepted",
-    call: release.defersReturn ? { ...verified, defersReturn: true } : verified,
+    call: {
+      ...verified,
+      ...(release.defersReturn ? { defersReturn: true as const } : {}),
+      ...(release.noReturn ? { noReturn: true as const } : {}),
+    },
   };
 }
 

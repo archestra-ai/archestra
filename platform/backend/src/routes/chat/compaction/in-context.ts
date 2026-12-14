@@ -3,6 +3,7 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import type { ToolSet } from "ai";
+import { once } from "lodash-es";
 import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import { createLLMModel, isApiKeyRequired } from "@/clients/llm-client";
 import { orderToolResultsByCall } from "@/clients/tool-result-order";
@@ -102,11 +103,13 @@ export async function summarizeInContext(params: {
     // can run the sandbox, so a faithful summary must reflect that the file is
     // reachable there. When the agent can't use the sandbox, the pointer is
     // suppressed just like on the main path.
-    const sandboxAvailable = await isSkillSandboxAvailableForAgent({
-      userId: params.userId,
-      organizationId: params.organizationId,
-      agentId: params.agentId ?? undefined,
-    });
+    const resolveSandboxAvailable = once(() =>
+      isSkillSandboxAvailableForAgent({
+        userId: params.userId,
+        organizationId: params.organizationId,
+        agentId: params.agentId ?? undefined,
+      }),
+    );
     const compactable: ChatMessage[] = [
       ...(params.previousSummary
         ? [buildSummaryMessage(params.previousSummary)]
@@ -139,7 +142,7 @@ export async function summarizeInContext(params: {
         params.provider,
       ),
       anthropicNativeEndpoint,
-      sandboxAvailable,
+      resolveSandboxAvailable,
     });
     const summary = await generateInContextSummary({
       model,

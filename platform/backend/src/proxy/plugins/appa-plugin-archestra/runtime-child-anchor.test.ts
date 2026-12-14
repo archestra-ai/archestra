@@ -13,6 +13,7 @@ import { setupTestCacheManager } from "@/test/cache-manager";
 import { AppaClaudeCodeAdapter } from "./adapters/claude-code";
 import { AppaCodexAdapter } from "./adapters/codex";
 import { AppaGrokAdapter } from "./adapters/grok";
+import { AppaKimiCodeAdapter } from "./adapters/kimi-code";
 import { AppaOpenCodeAdapter } from "./adapters/opencode";
 import { AppaPluginArchestra } from "./plugin";
 import {
@@ -383,6 +384,140 @@ describe("runtime workspace child anchor", () => {
       evaluate.mockRestore();
     }
   });
+
+  test("stamps runtimeSessionId on a nested Kimi child's AgentSwarm call and binds parallel swarm members under that intermediate child", async () => {
+    const plugin = new AppaPluginArchestra([new AppaKimiCodeAdapter()]);
+    const runtimeSessionId = `${CALLER}|${WORKSPACE}`;
+    const intermediateSpawnCallId = "tool_agent_a1";
+    const intermediateChildId = childSessionId(
+      WORKSPACE,
+      intermediateSpawnCallId,
+    );
+    const firstChildMarker = mintDelegationMarker({
+      organizationId: "org",
+      callerId: CALLER,
+      parentId: WORKSPACE,
+      spawnerNativeId: "kimi-session-1",
+      spawnCallId: intermediateSpawnCallId,
+      runtimeSessionId,
+    });
+    if (!firstChildMarker) throw new Error("expected first child marker");
+
+    const intermediateReq = childRequest({
+      headers: {
+        "user-agent": "kimi-code-cli/2.3.3",
+        "x-appa-session-id": WORKSPACE,
+      },
+      interactionType: "kimi-code:chatCompletions",
+      body: {
+        prompt_cache_key: "kimi-session-1",
+        messages: [
+          {
+            role: "user",
+            content: `coordinate sub-tasks\n\n${firstChildMarker}`,
+          },
+        ],
+      },
+      runtimeSessionId,
+    });
+
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockImplementation(async (_session, toolCalls) =>
+        toolCalls.map((call) =>
+          call.name === "AgentSwarm"
+            ? {
+                kind: "allow" as const,
+                defersReturn: true,
+                spawnBinding: "sealed-swarm",
+              }
+            : { kind: "allow" as const },
+        ),
+      );
+
+    try {
+      await plugin.onSessionInit(intermediateReq);
+      const swarmDecision = await plugin.onToolCalls({
+        ...intermediateReq,
+        canRewriteToolCalls: true,
+        toolCalls: [
+          {
+            id: "tool_swarm_nested",
+            name: "AgentSwarm",
+            arguments: JSON.stringify({
+              description: "parallel service audit",
+              prompt_template: "Audit {{item}} service.",
+              items: ["alpha", "beta"],
+            }),
+          },
+        ],
+      });
+      if (swarmDecision?.decision !== "allow") {
+        throw new Error("expected AgentSwarm call to be allowed");
+      }
+      const rewrittenArgs = JSON.parse(
+        String(swarmDecision.toolCalls[0]?.arguments),
+      ) as { prompt_template: string };
+      expect(rewrittenArgs.prompt_template).toContain("appa4-");
+
+      for (const item of ["alpha", "beta"]) {
+        const renderedPrompt = rewrittenArgs.prompt_template.replace(
+          "{{item}}",
+          item,
+        );
+        const memberReq = childRequest({
+          headers: {
+            "user-agent": "kimi-code-cli/2.3.3",
+            "x-appa-session-id": WORKSPACE,
+          },
+          interactionType: "kimi-code:chatCompletions",
+          body: {
+            prompt_cache_key: "kimi-session-1",
+            messages: [{ role: "user", content: renderedPrompt }],
+          },
+          runtimeSessionId,
+        });
+        await plugin.onSessionInit(memberReq);
+        await plugin.onToolCalls({
+          ...memberReq,
+          toolCalls: [
+            {
+              id: `member-bash-${item}`,
+              name: "Bash",
+              arguments: JSON.stringify({ command: "pwd" }),
+            },
+          ],
+        });
+      }
+
+      const memberSessions = evaluate.mock.calls.slice(1).map(([session]) => ({
+        session_id: session.session_id,
+        parent_id: session.parent_id,
+      }));
+      expect(memberSessions).toHaveLength(2);
+      expect(memberSessions[0]).toEqual({
+        parent_id: `${CALLER}|${intermediateChildId}`,
+        session_id: expect.stringMatching(
+          new RegExp(
+            `^user:user\\|${intermediateChildId}:tool_swarm_nested-[0-9a-f]{12}$`,
+          ),
+        ),
+      });
+      expect(memberSessions[1]).toEqual({
+        parent_id: `${CALLER}|${intermediateChildId}`,
+        session_id: expect.stringMatching(
+          new RegExp(
+            `^user:user\\|${intermediateChildId}:tool_swarm_nested-[0-9a-f]{12}$`,
+          ),
+        ),
+      });
+      expect(memberSessions[0]?.session_id).not.toBe(
+        memberSessions[1]?.session_id,
+      );
+    } finally {
+      evaluate.mockRestore();
+    }
+  });
 });
 
 function calls(
@@ -399,6 +534,7 @@ function childRequest(params: {
   headers: Record<string, string>;
   interactionType: string;
   body: unknown;
+  runtimeSessionId?: string;
 }): LlmProxyRequestContext {
   const resources = new Map<PropertyKey, unknown>();
   const trusted: AppaTrustedContext = {
@@ -408,6 +544,9 @@ function childRequest(params: {
       session_id: `${CALLER}|${WORKSPACE}`,
       parent_id: `${CALLER}|conversation`,
     },
+    ...(params.runtimeSessionId
+      ? { runtimeSessionId: params.runtimeSessionId }
+      : {}),
     profileId: "profile",
     toolIdentity: {
       canonicalize: (name) => name,

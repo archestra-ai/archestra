@@ -88,6 +88,7 @@ import {
 } from "./declarations";
 import {
   withHostClientCodingAliases,
+  withHostClientToolRules,
   withHostToolRules,
 } from "./host-tool-rules";
 
@@ -1449,9 +1450,13 @@ class OpenAppaBatteriesService {
     } = params;
     const native = await loadNative();
     const rosters = memberRosters(params.roster);
-    const augmentedRoot = withHostClientCodingAliases({
-      root: root.content,
+    const augmentedRoot = withHostClientToolRules({
+      root: withHostClientCodingAliases({
+        root: root.content,
+        batteries: composed,
+      }),
       batteries: composed,
+      originalRoot: root.content,
     });
     let result = await native.composeOpenappaPolicy({
       root: augmentedRoot,
@@ -2397,10 +2402,13 @@ function heldBackRemedy(battery: HeldBackBattery): string {
 // name live opening policies bound differently (v10), rows that keep
 // retired annotators for conversations opened under earlier policies (v11),
 // rows without the empty peer read rule (v12), rows that rule the peer read
-// under the default server name on a white-labeled deployment (v13), and rows
+// under the default server name on a white-labeled deployment (v13), rows
 // composed before host client coding tool aliases were supplied to saved
-// revisions (v14).
-const COMPOSITION_VERSION = "v14:";
+// revisions (v14), rows composed before client web_search aliases and
+// session-local built-in rules were supplied to saved revisions (v15), and
+// rows composed before Kilo Code built-ins, background_process management
+// selectors and posture-gated subagent parity rules were supplied (v16).
+const COMPOSITION_VERSION = "v16:";
 
 /**
  * Whether a stored composition answers `root`. Revision zero is shipped policy

@@ -1147,6 +1147,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "OpenAPPA owns its immutable policy event history",
   },
+  openappaViewCheckpointsTable: {
+    audited: false,
+    reason:
+      "derived OpenAPPA projection checkpoint cache rebuilt from immutable event history",
+  },
   openappaPolicyFilesTable: {
     audited: false,
     reason: "OpenAPPA owns content-addressed policy history",

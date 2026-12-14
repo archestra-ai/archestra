@@ -4,6 +4,7 @@ import { DrizzleQueryError } from "drizzle-orm/errors";
 import { errors as undiciErrors } from "undici";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { openappaFailure } from "@/openappa/failure";
 import * as proxyPlugins from "@/proxy/plugins/registry";
 import { ApiError } from "@/types";
 
@@ -118,12 +119,49 @@ describe("createFastifyInstance", () => {
       const response = await app.inject({
         method: "GET",
         url: "/test-throttled",
+        headers: { "x-stainless-retry-count": "2" },
       });
 
       expect(response.statusCode).toBe(429);
       // Rounded up: Retry-After is whole seconds, and rounding down would
       // invite a retry that is still inside the window.
       expect(response.headers["retry-after"]).toBe("13");
+    });
+
+    test("sets the root contention retry window from the incoming SDK attempt", async () => {
+      const app = createFastifyInstance();
+      app.get("/test-root-busy", async () => {
+        throw openappaFailure(
+          Object.assign(new Error("PostgreSQL ERROR (SQLSTATE 55P03)"), {
+            code: "storage",
+          }),
+        );
+      });
+      try {
+        for (const [count, min, max] of [
+          [undefined, 5, 9],
+          ["0", 5, 9],
+          ["-1", 5, 9],
+          ["1.5", 5, 9],
+          ["2bad", 5, 9],
+          ["1", 10, 19],
+          ["2", 20, 39],
+          ["9".repeat(320), 40, 59],
+        ] as const) {
+          const response = await app.inject({
+            url: "/test-root-busy",
+            headers: count ? { "x-stainless-retry-count": count } : {},
+          });
+          expect(response.statusCode).toBe(503);
+          expect(response.headers["x-should-retry"]).toBe("true");
+          const delay = Number(response.headers["retry-after"]);
+          expect(Number.isInteger(delay)).toBe(true);
+          expect(delay).toBeGreaterThanOrEqual(min);
+          expect(delay).toBeLessThanOrEqual(max);
+        }
+      } finally {
+        await app.close();
+      }
     });
 
     test("tells SDK clients not to retry a failure that repeats on every request", async () => {

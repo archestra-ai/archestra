@@ -1,62 +1,73 @@
 import { OpenAppaSessionModel } from "@/models";
-import { ApiError } from "@/types";
+
+/** Where a traced history places the acting session, in scoped session ids. */
+export type SessionLineage = {
+  /** The session the acting one forks. A session's stored origin never changes. */
+  forkOf?: string;
+  /**
+   * Traced sessions outside the acting session's fork line. Their current
+   * labels join the acting root; one that never started joins at the floor.
+   */
+  imports: string[];
+};
+
+/** Distinct values, each at its last occurrence, so the newest comes last. */
+export function newestLast<T>(values: readonly T[]): T[] {
+  return [...new Set([...values].reverse())].reverse();
+}
 
 /**
- * Determines parent session lineage for incoming conversation history.
+ * Places incoming conversation history. `traced` names the sessions whose
+ * receipts or stamps the history carries, the newest last.
  *
- * The deepest verified source is the history head. All other sources must be
- * ancestors along a single fork line. If a history mixes unrelated sessions,
- * the request is rejected because it lacks a single trajectory.
- *
- * Returns the parent session ID for a new fork, or undefined if the request
- * continues its own session. A session that already governs its own trajectory
- * never becomes a fork.
+ * The head is the started traced session with the most traced ancestors; a
+ * tie goes to the newest. A new session forks the head. Every traced session
+ * outside the acting session's line is imported rather than refused: history
+ * coordinates are written by the client, so they locate records and narrow the
+ * session, but never stop it.
  */
-export async function forkedSession(params: {
+export async function sessionLineage(params: {
   organizationId: string;
   sessionId: string;
   traced: readonly string[];
   scope: (sessionId: string) => string;
-}): Promise<string | undefined> {
-  const started = await OpenAppaSessionModel.startedSessionIds({
-    organizationId: params.organizationId,
-    sessionIds: params.traced.map(params.scope),
-  });
-  if (params.traced.some((session) => !started.has(params.scope(session)))) {
-    throw new ApiError(
-      400,
-      "OpenAPPA cannot continue context whose source session is unavailable",
+}): Promise<SessionLineage> {
+  const self = params.scope(params.sessionId);
+  const traced = [...new Set(params.traced.map(params.scope))];
+  const [started, lines, existing] = await Promise.all([
+    OpenAppaSessionModel.startedSessionIds({
+      organizationId: params.organizationId,
+      sessionIds: traced,
+    }),
+    OpenAppaSessionModel.forkLines({
+      organizationId: params.organizationId,
+      sessionIds: [...traced, self],
+    }),
+    OpenAppaSessionModel.find({
+      organizationId: params.organizationId,
+      sessionId: self,
+    }),
+  ]);
+  const ancestors = (session: string) => lines.get(session) ?? [];
+  const depth = (session: string) =>
+    ancestors(session).filter((ancestor) => traced.includes(ancestor)).length;
+  const head = traced
+    .filter((session) => started.has(session))
+    .reduce<string | undefined>(
+      (best, session) =>
+        best === undefined || depth(session) >= depth(best) ? session : best,
+      undefined,
     );
-  }
-  const traced = [...new Set(params.traced)];
-  const lines = await OpenAppaSessionModel.forkLines({
-    organizationId: params.organizationId,
-    sessionIds: traced.map(params.scope),
-  });
-  const head = traced.find((candidate) => {
-    const ancestors = new Set(lines.get(params.scope(candidate)));
-    return traced.every(
-      (session) =>
-        session === candidate || ancestors.has(params.scope(session)),
-    );
-  });
-  if (head === undefined) {
-    if (traced.length === 0) return undefined;
-    throw new ApiError(
-      400,
-      "OpenAPPA cannot continue a history that mixes context from unrelated sessions. Resume one of those sessions instead.",
-    );
-  }
-  if (head === params.sessionId) return undefined;
-  const existing = await OpenAppaSessionModel.find({
-    organizationId: params.organizationId,
-    sessionId: params.scope(params.sessionId),
-  });
-  if (existing && existing.forkedFrom !== params.scope(head)) {
-    throw new ApiError(
-      409,
-      "OpenAPPA cannot continue another session's history in a session that governs its own trajectory. Start a new session or resume the source session.",
-    );
-  }
-  return head;
+  const forkOf =
+    head === self ? undefined : existing ? existing.forkedFrom : head;
+  // An existing session keeps the line it opened with; a new one takes the head's.
+  const line = existing
+    ? [self, ...ancestors(self)]
+    : head
+      ? [self, head, ...ancestors(head)]
+      : [self];
+  return {
+    forkOf: forkOf ?? undefined,
+    imports: traced.filter((session) => !line.includes(session)),
+  };
 }

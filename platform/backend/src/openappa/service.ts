@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { DispatchPolicy } from "@archestra/openappa-rs";
+import type {
+  ContentEncryption,
+  DispatchPolicy,
+  ParentDeferredReturn,
+  ParentDeferredReturnsLookup,
+} from "@archestra/openappa-rs";
 import {
   APPA_PARENT_HEADER,
   APPA_SESSION_HEADER,
@@ -62,15 +67,18 @@ import {
   unansweredAnnotationNotice,
   undeclaredToolNotice,
 } from "@/openappa/failure";
-import { retryWhilePolicyMoved } from "@/openappa/policy-moved";
-import { toolEntries } from "@/openappa/policy-text";
+import { isPolicyMoved, retryWhilePolicyMoved } from "@/openappa/policy-moved";
+import {
+  archestraBuiltinAnnotators,
+  toolEntries,
+} from "@/openappa/policy-text";
 import {
   parseReviewScope,
   type ReviewScopeItem,
 } from "@/openappa/review-scope";
 import { startedUnenforced } from "@/openappa/unenforced";
 import { captureYellReport } from "@/openappa/yell-receiver";
-import { readYellResult } from "@/openappa/yell-session";
+import { readYellResult, type YellArguments } from "@/openappa/yell-session";
 import { normalizeToolCallsForPolicy } from "@/routes/proxy/llm-proxy-helpers";
 import {
   FOREIGN_TOOL_NAME_PREFIX,
@@ -91,7 +99,14 @@ import type {
 import { policyCallId } from "./call-id";
 import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
+import type {
+  SpawnReturnDeclaration,
+  SpawnReturnLabel,
+} from "./spawn-return-contract";
+
+export type { SpawnReturnDeclaration };
 import {
+  archestraAnnotatorMissingFactNotice,
   MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
@@ -107,11 +122,11 @@ import { toolCallArgumentsText } from "./tool-call-arguments";
 import { isUnenforcedSession } from "./unenforced";
 import type { DeclaredToolSpelling } from "./wire";
 
-export { APPA_PARENT_HEADER, APPA_SESSION_HEADER };
 export type {
   OpenAppaPresenter,
   OpenAppaSession,
 } from "@/types/openappa-session";
+export { APPA_PARENT_HEADER, APPA_SESSION_HEADER };
 export const APPA_CHAT_SOURCES = [
   "chat",
   "chat:tool_call_repair",
@@ -132,6 +147,17 @@ const ResultDecisionFields = {
   code: z.string().optional(),
 };
 
+/**
+ * Where the runtime released the call a withheld result answers, when not in
+ * the session the result arrived in. For the log only, never shown.
+ */
+const UnreleasedCallSchema = z.enum([
+  "other_trajectory",
+  "fork_origin",
+  "unknown",
+]);
+type UnreleasedCall = z.infer<typeof UnreleasedCallSchema>;
+
 /** Structured remedy offers from the native runtime. */
 const NativeOfferSchema = z
   .object({ offer_id: z.string().min(1) })
@@ -149,6 +175,10 @@ const NativeDecisionSchema = z
   .discriminatedUnion("decision", [
     z.object({
       decision: z.literal("ack"),
+      fan_out: z.literal(true).optional(),
+      spawn_call_id: z.string().min(1).optional(),
+      fan_out_settled: z.boolean().optional(),
+      no_return: z.boolean().optional(),
       ...ResultDecisionFields,
       ...NoRefusalOutcomeFields,
     }),
@@ -158,6 +188,7 @@ const NativeDecisionSchema = z
       spawn_binding: z.string().min(1).optional(),
       // The spawn was released under the deferred return its call declared.
       defers_return: z.literal(true).optional(),
+      no_return: z.boolean().optional(),
     }),
     // A subagent's answer the runtime kept for its parent's decision; no body.
     z.object({
@@ -195,6 +226,7 @@ const NativeDecisionSchema = z
       // Set by the binding on a child return held only because the child
       // has a call open: retryable, not a ruling.
       busy: z.literal(true).optional(),
+      unreleased: UnreleasedCallSchema.optional(),
       ...ResultDecisionFields,
     }),
     z.object({
@@ -219,6 +251,8 @@ const NativeDecisionSchema = z
     z.object({
       decision: z.literal("context"),
       text: z.string().optional(),
+      fan_out: z.literal(true).optional(),
+      spawn_call_id: z.string().min(1).optional(),
       ...NoRefusalOutcomeFields,
     }),
     z.object({
@@ -287,6 +321,8 @@ type ProcessedToolResult = {
   outputSource: OutputSource;
   reason?: RuntimeReason;
   code?: string;
+  /** Set with `UNRELEASED_CALL_CODE`. */
+  unreleased?: UnreleasedCall;
   /** Current denial metadata; omitted offers are unknown, not an empty list. */
   offers?: string[];
   review?: Array<{ offer_id: string; text: string }>;
@@ -388,6 +424,37 @@ export async function getOpenappaStatus(params: {
 }
 
 /**
+ * Read the immutable deployment line variant (`"enforce"`, `"observe"`, or
+ * `"enforce-approved"`) that a started session opened on, without mutating its
+ * trajectory or publishing any deployment.
+ */
+export async function getOpenappaSessionLineVariant(params: {
+  organizationId: string;
+  sessionId: string;
+}): Promise<"enforce" | "observe" | "enforce-approved" | null> {
+  if (!openappaEnabled()) return null;
+  try {
+    const module = await binding();
+    if (typeof module.getOpenappaSessionLineVariant !== "function") return null;
+    const variant = await withNativeStorageRetry(() =>
+      withOpenappaContentEncryption(
+        params.organizationId,
+        params.sessionId,
+        (encryption) =>
+          module.getOpenappaSessionLineVariant(
+            params.organizationId,
+            params.sessionId,
+            encryption,
+          ),
+      ),
+    );
+    return variant ?? null;
+  } catch (error) {
+    throw openappaFailure(error);
+  }
+}
+
+/**
  * Carry the legacy `openappa_battery_installs` rows into the policy text every
  * composition now reads from, and seed the credential binding table from the
  * text's `[credentials]` lines. Runs before the runtime opens and before the
@@ -482,7 +549,12 @@ export async function executeYell(params: {
   session: OpenAppaSession;
   agentId?: string;
   toolCallId: string;
-  args: { message: string; with_trajectory: boolean };
+  args: YellArguments;
+  /**
+   * The session `args.session_id` names, as `openappa_sessions` holds it,
+   * after the host checked the caller may read it.
+   */
+  subject?: string;
   /** The authenticated host saw this call without a proxy reporting receipt. */
   needsAdmission?: boolean;
 }): Promise<CallToolResult> {
@@ -571,6 +643,7 @@ export async function executeYell(params: {
             operation_id: `yell:${params.toolCallId}`,
             arguments: params.args,
             yell_receiver: receiver,
+            ...(params.subject ? { yell_subject: params.subject } : {}),
           }),
         ),
     });
@@ -657,6 +730,7 @@ async function binding() {
             hostname: new URL(config.frontendBaseUrl).hostname,
           }
         : undefined,
+      config.openappa.cacheMaxBytes,
     );
     setOpenappaEngineMetricsCollector(module.collectOpenappaMetrics);
     return module;
@@ -743,19 +817,76 @@ async function dispatchWithPrincipal(params: {
  */
 function sessionDispatch(session: OpenAppaSession, policy: SharedPolicy) {
   let principal: ReturnType<typeof sessionPrincipal> | undefined;
-  return async (event: Record<string, unknown>) => {
+  const context = async () => {
     principal ??= sessionPrincipal(session);
     const [batchPolicy, batchPrincipal] = await Promise.all([
       policy(),
       principal,
     ]);
-    return dispatchWithPrincipal({
-      session,
-      event,
-      policy: batchPolicy,
-      principal: batchPrincipal,
-    });
+    return { session, policy: batchPolicy, principal: batchPrincipal };
   };
+  const one = async (event: Record<string, unknown>) =>
+    dispatchWithPrincipal({ ...(await context()), event });
+  const batch = async (
+    events: Record<string, unknown>[],
+    onAdmission: (position: number) => void,
+  ) => {
+    const ctx = await context();
+    const input = JSON.stringify({
+      session: {
+        ...session,
+        presenter: session.presenter ?? "unknown",
+        ...ctx.principal,
+        withhold_consult_content: withholdConsultContent(),
+      },
+      calls: events,
+    });
+    return withRuntimeResult(
+      session.organization_id,
+      (module, policy) =>
+        withOpenappaContentEncryption(
+          session.organization_id,
+          session.session_id,
+          (encryption) => module.dispatchToolCalls(input, policy, encryption),
+        ),
+      ctx.policy,
+      (raw) => {
+        const replies = z
+          .array(
+            z.union([
+              NativeDecisionSchema,
+              z.object({
+                error: z.object({ code: z.string(), message: z.string() }),
+                admitted: z.boolean().optional(),
+                missing_fact: MissingFactSchema.optional(),
+              }),
+            ]),
+          )
+          .length(events.length)
+          .parse(raw);
+        for (const [index, reply] of replies.entries()) {
+          if (
+            "error" in reply
+              ? reply.admitted
+              : reply.decision === "allow_call" ||
+                reply.decision === "pass_control"
+          )
+            onAdmission(index);
+          logMissingFact(
+            "missing_fact" in reply ? reply.missing_fact : undefined,
+            {
+              organizationId: session.organization_id,
+              sessionId: session.session_id,
+              hook: "tool_call",
+              toolCallId: events[index].operation_id,
+            },
+          );
+        }
+        return replies;
+      },
+    );
+  };
+  return Object.assign(one, { batch });
 }
 // SPDX-SnippetEnd
 
@@ -806,22 +937,35 @@ async function withRuntime(
   ) => Promise<string>,
   batchPolicy?: DispatchPolicy,
 ) {
+  return withRuntimeResult(organizationId, call, batchPolicy, (raw) =>
+    NativeDecisionSchema.parse(raw),
+  );
+}
+
+async function withRuntimeResult<T>(
+  organizationId: string,
+  call: (
+    module: Awaited<ReturnType<typeof binding>>,
+    policy: DispatchPolicy,
+  ) => Promise<string>,
+  batchPolicy: DispatchPolicy | undefined,
+  parse: (raw: unknown) => T,
+) {
   let policy =
     batchPolicy ??
     (await effectivePolicy(organizationId, { source: "dispatch" }));
   try {
     const module = await binding();
-    const rawResult = await retryWhilePolicyMoved({
+    return await retryWhilePolicyMoved({
       run: async (attempt) => {
         if (attempt > 0)
           policy = await effectivePolicy(organizationId, {
             source: "dispatch",
             attempt,
           });
-        return call(module, policy);
+        return parse(JSON.parse(await call(module, policy)));
       },
     });
-    return NativeDecisionSchema.parse(JSON.parse(rawResult));
   } catch (error) {
     throw await dispatchFailure({ organizationId, error });
   }
@@ -996,8 +1140,16 @@ async function startSession(params: {
   policy?: DispatchPolicy;
   deliverReturnContract?: (text: string) => void;
   principal: { principal?: string };
-  lineage?: { spawnCallId?: string; childNativeId?: string };
-}): Promise<string | undefined> {
+  lineage?: {
+    spawnCallId?: string;
+    childNativeId?: string;
+    fanOut?: boolean;
+  };
+}): Promise<{
+  contract?: string;
+  fanOut?: boolean;
+  spawnCallId?: string;
+}> {
   const event = {
     event: "session_start",
     ...(params.lineage?.spawnCallId
@@ -1006,6 +1158,7 @@ async function startSession(params: {
     ...(params.lineage?.childNativeId
       ? { child_native_id: params.lineage.childNativeId }
       : {}),
+    ...(params.lineage?.fanOut ? { fan_out_child: true } : {}),
   };
   const decision = await dispatchWithPrincipal({
     session: params.session,
@@ -1022,13 +1175,22 @@ async function startSession(params: {
     ) {
       validateReturnContract(text);
       params.deliverReturnContract?.(text);
-      return text;
+      return {
+        contract: text,
+        ...(decision.fan_out ? { fanOut: true } : {}),
+        ...(decision.spawn_call_id
+          ? { spawnCallId: decision.spawn_call_id }
+          : {}),
+      };
     }
     throw new ApiError(409, UNDELIVERABLE_RETURN_CONTRACT);
   }
   if (decision.decision !== "ack")
     throw new ApiError(409, decisionMessage(decision));
-  return undefined;
+  return {
+    ...(decision.fan_out ? { fanOut: true } : {}),
+    ...(decision.spawn_call_id ? { spawnCallId: decision.spawn_call_id } : {}),
+  };
 }
 // SPDX-SnippetEnd
 
@@ -1037,7 +1199,12 @@ export async function startRuntimeChild(params: {
   session: OpenAppaSession;
   spawnCallId?: string;
   childNativeId?: string;
-}): Promise<{ contract?: string }> {
+  fanOut?: boolean;
+}): Promise<{
+  contract?: string;
+  fanOut?: boolean;
+  spawnCallId?: string;
+}> {
   if (!params.session.parent_id) {
     throw new ApiError(
       409,
@@ -1048,13 +1215,52 @@ export async function startRuntimeChild(params: {
     event: "session_start",
     ...(params.spawnCallId ? { spawn_call_id: params.spawnCallId } : {}),
     ...(params.childNativeId ? { child_native_id: params.childNativeId } : {}),
+    ...(params.fanOut ? { fan_out_child: true } : {}),
   });
-  if (decision.decision === "ack") return {};
+  if (decision.decision === "ack") {
+    return {
+      ...(decision.fan_out ? { fanOut: true } : {}),
+      ...(decision.spawn_call_id
+        ? { spawnCallId: decision.spawn_call_id }
+        : {}),
+    };
+  }
   if (decision.decision === "context" && decision.text?.trim()) {
     validateReturnContract(decision.text);
-    return { contract: decision.text };
+    return {
+      contract: decision.text,
+      ...(decision.fan_out ? { fanOut: true } : {}),
+      ...(decision.spawn_call_id
+        ? { spawnCallId: decision.spawn_call_id }
+        : {}),
+    };
   }
   throw new ApiError(409, decisionMessage(decision));
+}
+
+/**
+ * Verifies whether `toolCallId` is an allowed fan-out spawn on `session` and
+ * settles its fan-out window in the runtime log.
+ */
+export async function settleFanOutCall(params: {
+  session: OpenAppaSession;
+  toolCallId: string;
+  verifiedTaskId?: string;
+}): Promise<{ settled: boolean; noReturn: boolean }> {
+  const decision = await dispatch(params.session, {
+    event: "settle_call",
+    tool_call_id: params.toolCallId,
+    ...(params.verifiedTaskId
+      ? { verified_task_id: params.verifiedTaskId }
+      : {}),
+  });
+  if (decision.decision !== "ack") {
+    throw new ApiError(409, decisionMessage(decision));
+  }
+  return {
+    settled: decision.fan_out_settled === true,
+    noReturn: decision.no_return === true,
+  };
 }
 
 /** Refreshes a registered child's inherited label before new bytes arrive. */
@@ -1123,6 +1329,7 @@ async function approveToolResult(params: {
   output: string;
   outcome: ExecutionOutcome;
   controlToolName?: string;
+  settleFanOut?: boolean;
   policy?: DispatchPolicy;
   principal: { principal?: string };
 }): Promise<ProcessedToolResult> {
@@ -1133,6 +1340,7 @@ async function approveToolResult(params: {
       tool_call_id: params.toolCallId,
       output: params.output,
       outcome: params.outcome,
+      ...(params.settleFanOut ? { settle_fan_out: true } : {}),
       ...(params.controlToolName
         ? { presentation: nativePresentation(params.controlToolName) }
         : {}),
@@ -1194,6 +1402,9 @@ function processedResult(
       : {}),
     ...(reason ? { reason } : {}),
     ...(code ? { code } : {}),
+    ...(decision.decision === "block" && decision.unreleased
+      ? { unreleased: decision.unreleased }
+      : {}),
   };
 }
 // SPDX-SnippetEnd
@@ -1430,8 +1641,14 @@ export async function processProxyResults(params: {
   classifySpawnResult?: (
     result: CommonToolResult,
   ) => "pending" | "detached" | "failed" | undefined;
+  /** True when a synchronous fan-out spawn settles its fan-out window on result. */
+  settleFanOut?: (result: CommonToolResult) => boolean;
   /** Signed lineage retained with a child session for fork binding at session start. */
-  lineage?: { spawnCallId?: string; childNativeId?: string };
+  lineage?: {
+    spawnCallId?: string;
+    childNativeId?: string;
+    fanOut?: boolean;
+  };
 }) {
   // One policy and membership snapshot serve this ordered result batch.
   // Nothing persists across batches: the next one sees membership revocation.
@@ -1439,13 +1656,14 @@ export async function processProxyResults(params: {
     effectivePolicy(params.session.organization_id, { source: "tool_results" }),
     sessionPrincipal(params.session),
   ]);
-  const returnContract = await startSession({
+  const started = await startSession({
     session: params.session,
     policy,
     deliverReturnContract: params.deliverReturnContract,
     principal,
     lineage: params.lineage,
   });
+  const returnContract = started.contract;
   const updates: Record<string, ProcessedToolResult> = {};
   for (const result of params.results) {
     const reportingName = archestraMcpBranding.getToolShortName(
@@ -1491,6 +1709,7 @@ export async function processProxyResults(params: {
       output: resultOutput(result),
       outcome,
       controlToolName: params.controlToolName,
+      settleFanOut: params.settleFanOut?.(result) === true,
       policy,
       principal,
     });
@@ -1514,6 +1733,8 @@ export async function processProxyResults(params: {
   return {
     toolResultUpdates: updates,
     ...(returnContract ? { returnContract } : {}),
+    ...(started.fanOut ? { fanOut: true } : {}),
+    ...(started.spawnCallId ? { spawnCallId: started.spawnCallId } : {}),
   };
 }
 // SPDX-SnippetEnd
@@ -1569,6 +1790,10 @@ export async function evaluateToolCalls(
     isSpawn?: (name: string, namespace?: string, args?: unknown) => boolean;
     /** Runtime launches are resolved per call, including run_tool targets. */
     spawnCallIds?: ReadonlySet<string>;
+    /** Fan-out spawns whose children bind concurrently under a shared return floor (`SpawnKind::FanOut`). */
+    fanOutSpawnCallIds?: ReadonlySet<string>;
+    /** Keyed fan-out spawns whose children carry the spawn call id in a signed fan-out marker. */
+    keyedFanOutSpawnCallIds?: ReadonlySet<string>;
     /** Whether this client can carry child-return declarations. */
     supportsDelegation?: boolean;
     /** The calls already ran: the provider runs these tools itself. */
@@ -1586,6 +1811,17 @@ export async function evaluateToolCalls(
       namespace?: string;
       arguments: string | object;
     }) => SpawnReturnDeclaration | undefined;
+    /**
+     * True when `call` carries an explicit inline return contract on this spawn
+     * call itself, clearing any unspent ahead declaration before evaluation so
+     * the explicit inline contract takes precedence over an older ahead one.
+     */
+    clearsAheadDeclaration?: (call: {
+      id: string;
+      name: string;
+      namespace?: string;
+      arguments: string | object;
+    }) => boolean;
     /** How a spawn's child names it; unnamed when absent. */
     spawnNaming?: (call: {
       id: string;
@@ -1615,9 +1851,9 @@ export async function evaluateToolCalls(
     nativeDispatch: options.nativeDispatch,
     looseRunToolDispatch: options.looseRunToolDispatch === true,
   });
-  const admitted: string[] = [];
+  const admitted = new Set<string>();
   const dispatchCall = sessionDispatch(session, policy);
-  const results = await Promise.allSettled(
+  const prepared = await Promise.all(
     calls.map(async (call, index) => {
       // Malformed arguments (often a truncated stream) are denied before any
       // bypass or dispatch, so nothing runs on them and the batch stands.
@@ -1737,142 +1973,259 @@ export async function evaluateToolCalls(
         ),
         arguments: policyArguments(tool, JSON.parse(target.toolCallArgs)),
         spawn,
+        ...(spawn && options.fanOutSpawnCallIds?.has(call.id)
+          ? {
+              fan_out_spawn: true,
+              ...(options.keyedFanOutSpawnCallIds?.has(call.id)
+                ? { fan_out_keyed: true }
+                : {}),
+            }
+          : spawn && options.spawnNaming?.(call) === "named"
+            ? { spawn_naming: "named" }
+            : {}),
         ...(options.lineage?.spawnCallId
           ? { spawn_call_id: options.lineage.spawnCallId }
           : {}),
         ...(options.lineage?.childNativeId
           ? { child_native_id: options.lineage.childNativeId }
           : {}),
-        ...(declaration ? { declares: spawnReturnDeclares(declaration) } : {}),
-        ...(spawn && options.spawnNaming?.(call) === "named"
-          ? { spawn_naming: "named" }
+        ...(declaration
+          ? {
+              declares: spawnReturnDeclares(declaration),
+              ...(options.clearsAheadDeclaration?.(call) === true
+                ? { clears_ahead: true }
+                : {}),
+            }
           : {}),
       };
-      let decision: Awaited<ReturnType<typeof dispatchCall>>;
-      try {
-        decision = await dispatchCall(event);
-      } catch (error) {
-        // These unrecorded refusals apply only to this call. Failing the batch
-        // would cancel admitted siblings, including spent approvals.
-        const stage = options.executed ? "executed" : "proposed";
-        const undeclared = undeclaredToolNotice(error, stage);
-        const unanswered = unansweredAnnotationNotice(error, stage);
-        const notice: { feedback: string; outcome: RefusalOutcome } | null =
-          undeclared !== null
-            ? { feedback: undeclared, outcome: INTEGRITY }
-            : unanswered !== null
-              ? {
-                  feedback: unanswered.notice,
-                  outcome: { kind: "missing_fact", retry: unanswered.retry },
-                }
-              : null;
-        if (notice === null) throw error;
-        logger.warn(
-          {
-            err: error,
-            toolCallId: call.id,
-            sessionId: session.session_id,
-            tool,
-          },
-          "OpenAPPA refused a tool call before recording it; the call is returned as a notice",
-        );
-        return {
-          kind: "deny" as const,
-          ...notice,
-          proxyNotice: true as const,
-        };
-      }
-      if (
-        spawn &&
-        (decision.decision === "pass_control" ||
-          (decision.decision === "allow_call" && !decision.spawn_binding))
-      ) {
-        if (decision.decision === "allow_call")
-          await dispatchCall({ event: "cancel_call", tool_call_id: call.id });
-        return {
-          kind: "deny" as const,
-          feedback:
-            "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
-          outcome: INTEGRITY,
-        };
-      }
-      if (
-        decision.decision === "allow_call" ||
-        decision.decision === "pass_control"
-      ) {
-        admitted.push(call.id);
-        return { kind: "allow" as const };
-      }
-      // Denied calls return as notices; other calls in the batch stand.
-      const outcome = refusalOutcomeOf(decision);
-      // A denial for a fact the runtime could not obtain decided nothing, and
-      // the runtime kept no record of the call: the proxy answers it, and its
-      // notice says itself whether to retry. A call that already ran is never
-      // asked for again.
-      const unjudged =
-        decision.decision === "deny_call" && outcome?.kind === "missing_fact"
-          ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
-              refusalAction({ outcome, offers: undefined, review: undefined }),
-            )
-          : undefined;
       return {
-        kind: "deny" as const,
-        ...(outcome ? { outcome } : {}),
-        feedback:
-          (unofferedAttestation(decision, declaration)
-            ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
-            : decisionMessage(decision)) + (unjudged ?? ""),
-        offers:
-          decision.decision === "deny_call"
-            ? decision.offers
-                ?.map((offer) => offer.offer_id)
-                .filter((id) => id.length > 0)
-            : [],
-        review:
-          decision.decision === "deny_call"
-            ? "review" in decision
-              ? decision.review
-              : undefined
-            : undefined,
-        ...(decision.decision === "deny_call"
-          ? unjudged !== undefined
-            ? { proxyNotice: true as const }
-            : { recorded: true as const }
-          : {}),
+        kind: "proposal" as const,
+        index,
+        event,
+        singleton:
+          spawn ||
+          shortName === "yell" ||
+          shortName === TOOL_READ_PEER_MESSAGE_SHORT_NAME,
+        async decide(
+          run: () => Promise<NativeDecision>,
+        ): Promise<AppaCallDecision> {
+          let decision: Awaited<ReturnType<typeof dispatchCall>>;
+          try {
+            decision = await run();
+          } catch (error) {
+            // These unrecorded refusals apply only to this call. Failing the batch
+            // would cancel admitted siblings, including spent approvals.
+            const stage = options.executed ? "executed" : "proposed";
+            const undeclared = undeclaredToolNotice(error, stage);
+            const archestraAnnotators =
+              undeclared === null
+                ? await resolveArchestraAnnotators(policy)
+                : undefined;
+            const unanswered = unansweredAnnotationNotice(
+              error,
+              stage,
+              archestraAnnotators,
+            );
+            const notice: { feedback: string; outcome: RefusalOutcome } | null =
+              undeclared !== null
+                ? { feedback: undeclared, outcome: INTEGRITY }
+                : unanswered !== null
+                  ? {
+                      feedback: unanswered.notice,
+                      outcome: {
+                        kind: "missing_fact",
+                        retry: unanswered.retry,
+                      },
+                    }
+                  : null;
+            if (notice === null) throw error;
+            logger.warn(
+              {
+                err: error,
+                toolCallId: call.id,
+                sessionId: session.session_id,
+                tool,
+              },
+              "OpenAPPA refused a tool call before recording it; the call is returned as a notice",
+            );
+            return {
+              kind: "deny" as const,
+              ...notice,
+              proxyNotice: true as const,
+            };
+          }
+          if (
+            spawn &&
+            (decision.decision === "pass_control" ||
+              (decision.decision === "allow_call" && !decision.spawn_binding))
+          ) {
+            if (decision.decision === "allow_call")
+              await dispatchCall({
+                event: "cancel_call",
+                tool_call_id: call.id,
+              });
+            return {
+              kind: "deny" as const,
+              feedback:
+                "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
+              outcome: INTEGRITY,
+            };
+          }
+          if (
+            decision.decision === "allow_call" ||
+            decision.decision === "pass_control"
+          ) {
+            admitted.add(call.id);
+            return { kind: "allow" as const };
+          }
+          // Denied calls return as notices; other calls in the batch stand.
+          const outcome = refusalOutcomeOf(decision);
+          // A denial for a fact the runtime could not obtain decided nothing, and
+          // the runtime kept no record of the call: the proxy answers it, and its
+          // notice says itself whether to retry. A call that already ran is never
+          // asked for again.
+          const stage = options.executed ? "executed" : "proposed";
+          const isUnjudgedMissingFact =
+            decision.decision === "deny_call" &&
+            outcome?.kind === "missing_fact";
+          const archestraAnnotatorNotice =
+            decision.decision === "deny_call" &&
+            outcome?.kind === "missing_fact"
+              ? archestraAnnotatorMissingFactNotice({
+                  missingFact: decision.missing_fact,
+                  stage,
+                  archestraAnnotators: await resolveArchestraAnnotators(policy),
+                })
+              : null;
+          const unjudged =
+            isUnjudgedMissingFact && archestraAnnotatorNotice === null
+              ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
+                  refusalAction({
+                    outcome,
+                    offers: undefined,
+                    review: undefined,
+                  }),
+                )
+              : undefined;
+          return {
+            kind: "deny" as const,
+            ...(outcome ? { outcome } : {}),
+            feedback:
+              archestraAnnotatorNotice ??
+              (unofferedAttestation(decision, declaration)
+                ? `No plan for this call returns through \`${ATTEST_SCHEMA_SANITIZER}\`, so \`return_schema\` is not enforced: a return declared by a plan below crosses unchecked against it. Call the subagent again without \`return_schema\`.\n\n${decisionMessage(decision)}`
+                : decisionMessage(decision)) + (unjudged ?? ""),
+            offers:
+              decision.decision === "deny_call"
+                ? decision.offers
+                    ?.map((offer) => offer.offer_id)
+                    .filter((id) => id.length > 0)
+                : [],
+            review:
+              decision.decision === "deny_call"
+                ? "review" in decision
+                  ? decision.review
+                  : undefined
+                : undefined,
+            ...(decision.decision === "deny_call"
+              ? isUnjudgedMissingFact
+                ? { proxyNotice: true as const }
+                : { recorded: true as const }
+              : {}),
+          };
+        },
       };
     }),
   );
-
-  const firstFailure = results.find(
-    (result): result is PromiseRejectedResult => result.status === "rejected",
-  );
-  if (firstFailure) {
-    if (admitted.length > 0) {
-      // Cancel admitted calls from this batch if evaluation failed mid-batch.
-      const cancelResults = await Promise.allSettled(
-        admitted.map((id) =>
-          dispatchCall({ event: "cancel_call", tool_call_id: id }),
-        ),
+  const decisions: AppaCallDecision[] = [];
+  const proposals = prepared.filter((item) => item.kind === "proposal");
+  for (const [index, item] of prepared.entries()) {
+    if (item.kind !== "proposal") decisions[index] = item;
+  }
+  const ordinary = proposals.filter((item) => !item.singleton);
+  const singletons = proposals.filter((item) => item.singleton);
+  try {
+    if (ordinary.length > 1) {
+      const batch = dispatchCall.batch(
+        ordinary.map((item) => item.event),
+        (position) => admitted.add(calls[ordinary[position].index].id),
       );
-      for (const [index, cancelResult] of cancelResults.entries()) {
-        if (cancelResult.status === "rejected") {
-          logger.warn(
-            {
-              err: cancelResult.reason,
-              toolCallId: admitted[index],
-              sessionId: session.session_id,
-            },
-            "OpenAPPA could not cancel an admitted call during batch failure cleanup",
+      const retryOne = new Error(
+        "Retry this unreleased proposal under the current policy",
+      );
+      const settled = await Promise.allSettled(
+        ordinary.map(async (item, position) => {
+          decisions[item.index] = await item.decide(() =>
+            traceOpenappaDispatch(
+              getActiveSessionId() ?? clientSessionId(session.session_id),
+              "tool_call",
+              () =>
+                observeOpenappaDispatch("tool_call", async () => {
+                  const reply = (await batch)[position];
+                  if (
+                    "error" in reply &&
+                    reply.error.code === "policy_moved" &&
+                    !reply.admitted
+                  )
+                    throw retryOne;
+                  if ("error" in reply)
+                    throw await dispatchFailure({
+                      organizationId: session.organization_id,
+                      error: Object.assign(
+                        new Error(reply.error.message),
+                        reply.error,
+                      ),
+                    });
+                  return reply;
+                }),
+            ),
           );
+        }),
+      );
+      const moved: typeof ordinary = [];
+      for (const [position, result] of settled.entries()) {
+        if (result.status === "fulfilled") continue;
+        if (result.reason !== retryOne) throw result.reason;
+        moved.push(ordinary[position]);
+      }
+      // These receipts were discarded before release. Retry only their calls
+      // under the current policy, leaving committed siblings alone.
+      if (moved.length) {
+        const retryDispatch = sessionDispatch(session, () =>
+          effectivePolicy(session.organization_id, {
+            source: "dispatch",
+            attempt: 1,
+          }),
+        );
+        for (const item of moved) {
+          try {
+            decisions[item.index] = await item.decide(() =>
+              retryDispatch(item.event),
+            );
+          } catch (error) {
+            if (!isPolicyMoved(error instanceof ApiError ? error.cause : error))
+              throw error;
+            decisions[item.index] = {
+              kind: "deny",
+              outcome: { kind: "missing_fact", retry: "later" },
+              feedback: options.executed
+                ? "The policy changed while checking this call. Its result is withheld. Do not repeat the call."
+                : "The policy changed while checking this call. The call did not run. Retry it under the current policy.",
+              proxyNotice: true,
+            };
+          }
         }
       }
+    } else {
+      singletons.unshift(...ordinary);
     }
-    throw firstFailure.reason;
+    for (const item of singletons)
+      decisions[item.index] = await item.decide(() => dispatchCall(item.event));
+    return decisions;
+  } catch (error) {
+    await cancelAdmittedCalls(session, [...admitted], dispatchCall);
+    throw error;
   }
-
-  return results.map(
-    (result) => (result as PromiseFulfilledResult<AppaCallDecision>).value,
-  );
 }
 
 function isJson(text: string): boolean {
@@ -1973,18 +2326,20 @@ export async function cancelCalls(
   ids: readonly string[],
   policy: SharedPolicy = sharedPolicy(session.organization_id),
 ): Promise<void> {
-  const dispatchCall = sessionDispatch(session, policy);
-  const results = await Promise.allSettled(
-    ids.map((id) => dispatchCall({ event: "cancel_call", tool_call_id: id })),
-  );
-  for (const [index, result] of results.entries()) {
-    if (result.status === "rejected") {
+  await cancelAdmittedCalls(session, ids, sessionDispatch(session, policy));
+}
+
+async function cancelAdmittedCalls(
+  session: OpenAppaSession,
+  ids: readonly string[],
+  dispatchCall: ReturnType<typeof sessionDispatch>,
+): Promise<void> {
+  for (const id of ids) {
+    try {
+      await dispatchCall({ event: "cancel_call", tool_call_id: id });
+    } catch (error) {
       logger.warn(
-        {
-          err: result.reason,
-          toolCallId: ids[index],
-          sessionId: session.session_id,
-        },
+        { err: error, toolCallId: id, sessionId: session.session_id },
         "OpenAPPA could not cancel an admitted call",
       );
     }
@@ -2266,25 +2621,27 @@ function unjudgedAction(
  */
 export type SpawnNaming = "named" | "unnamed";
 
-/** How a spawn's child may return, when the platform declares it. */
-export type SpawnReturnDeclaration =
-  | { kind: "attested"; schema: Record<string, unknown> }
-  | { kind: "deferred" };
-
 /** The `declares` a spawn's tool call carries, as the runtime reads it. */
 type SpawnReturnDeclares =
-  | { label: Record<string, never>; return_schema: unknown }
+  | { label: SpawnReturnLabel; return_schema?: unknown }
+  | { no_return: true }
   | { deferred: true };
 
 function spawnReturnDeclares(
   declaration: SpawnReturnDeclaration,
 ): SpawnReturnDeclares {
   switch (declaration.kind) {
+    case "as_spoken":
+      return { label: {} };
+    case "floor":
+      return { label: declaration.label };
     case "attested":
       return {
-        label: {},
-        return_schema: normalizeReturnSchemaNode(declaration.schema),
+        label: declaration.label ?? {},
+        return_schema: declaration.schema,
       };
+    case "no_return":
+      return { no_return: true };
     case "deferred":
       return { deferred: true };
   }
@@ -2292,6 +2649,7 @@ function spawnReturnDeclares(
 
 const OfferedReturnSchema = z.union([
   z.literal("as_spoken"),
+  z.literal("void"),
   z.object({ sanitizer: z.string() }),
 ]);
 
@@ -2316,56 +2674,10 @@ function unofferedAttestation(
     routes.length > 0 &&
     !routes.some(
       (route) =>
-        route !== "as_spoken" && route.sanitizer === ATTEST_SCHEMA_SANITIZER,
+        typeof route === "object" &&
+        route.sanitizer === ATTEST_SCHEMA_SANITIZER,
     )
   );
-}
-
-function normalizeReturnSchemaNode(node: unknown): unknown {
-  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
-  const record = node as Record<string, unknown>;
-  let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (
-      key === "additionalProperties" &&
-      record.type === "object" &&
-      value === false
-    ) {
-      changed = true;
-      continue;
-    }
-    if (
-      key === "properties" &&
-      value &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
-      let propsChanged = false;
-      const nextProps: Record<string, unknown> = {};
-      for (const [propKey, propSchema] of Object.entries(
-        value as Record<string, unknown>,
-      )) {
-        const normalizedProp = normalizeReturnSchemaNode(propSchema);
-        if (normalizedProp !== propSchema) propsChanged = true;
-        nextProps[propKey] = normalizedProp;
-      }
-      if (propsChanged) {
-        changed = true;
-        next[key] = nextProps;
-        continue;
-      }
-    } else if (key === "items") {
-      const normalizedItems = normalizeReturnSchemaNode(value);
-      if (normalizedItems !== value) {
-        changed = true;
-        next[key] = normalizedItems;
-        continue;
-      }
-    }
-    next[key] = value;
-  }
-  return changed ? next : node;
 }
 
 /**
@@ -2392,6 +2704,16 @@ function decisionMessage(decision: NativeDecision): string {
       return decision.detail;
     default:
       return "OpenAPPA refused this operation";
+  }
+}
+
+async function resolveArchestraAnnotators(
+  policy: SharedPolicy,
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    return archestraBuiltinAnnotators((await policy()).content);
+  } catch {
+    return undefined;
   }
 }
 
@@ -2572,38 +2894,15 @@ export async function loadDeferredReturn(params: {
 }): Promise<string | null> {
   const { session } = params;
   try {
-    const module = await binding();
-    const presentation = nativePresentation(params.controlToolName, true);
-    const deferred = await retryWhilePolicyMoved({
-      run: async (attempt) => {
-        const policy = await effectivePolicy(session.organization_id, {
-          source: "deferred_return",
-          attempt,
-        });
-        return withNativeStorageRetry(() =>
-          withOpenappaContentEncryption(
-            session.organization_id,
-            session.session_id,
-            (encryption) =>
-              module.loadDeferredReturn(
-                {
-                  organizationId: session.organization_id,
-                  sessionId: session.session_id,
-                  spawnCallId: params.spawnCallId,
-                  presenter: session.presenter ?? "unknown",
-                  controlTool: presentation.control_tool,
-                  supportsDelegation: presentation.supports_delegation,
-                  ...(presentation.yell_tool
-                    ? { yellTool: presentation.yell_tool }
-                    : {}),
-                },
-                policy,
-                encryption,
-              ),
-          ),
-        );
-      },
-    });
+    const deferred = await readDeferredReturns(
+      params,
+      (module, lookup, policy, encryption) =>
+        module.loadDeferredReturn(
+          { ...lookup, spawnCallId: params.spawnCallId },
+          policy,
+          encryption,
+        ),
+    );
     return deferred?.notice ?? null;
   } catch (error) {
     logger.warn(
@@ -2612,6 +2911,72 @@ export async function loadDeferredReturn(params: {
     );
     throw openappaFailure(error);
   }
+}
+
+export type AppaParentDeferredReturnRecord = ParentDeferredReturn;
+
+/**
+ * All deferred returns owned by `session` (across single and fan-out spawns,
+ * pending and settled), with each child's scoped session id, native child id,
+ * bound spawn call id, and byte-stable deferral notice.
+ */
+export async function loadParentDeferredReturns(params: {
+  session: OpenAppaSession;
+  controlToolName?: string;
+}): Promise<AppaParentDeferredReturnRecord[]> {
+  const { session } = params;
+  try {
+    return await readDeferredReturns(
+      params,
+      (module, lookup, policy, encryption) =>
+        module.loadParentDeferredReturns(lookup, policy, encryption),
+    );
+  } catch (error) {
+    logger.warn(
+      { err: error, sessionId: session.session_id },
+      "OpenAPPA could not load parent deferred returns",
+    );
+    throw openappaFailure(error);
+  }
+}
+
+async function readDeferredReturns<T>(
+  {
+    session,
+    controlToolName,
+  }: { session: OpenAppaSession; controlToolName?: string },
+  read: (
+    module: typeof import("@archestra/openappa-rs"),
+    lookup: ParentDeferredReturnsLookup,
+    policy: DispatchPolicy,
+    encryption?: ContentEncryption,
+  ) => Promise<T>,
+): Promise<T> {
+  const module = await binding();
+  const presentation = nativePresentation(controlToolName, true);
+  const lookup: ParentDeferredReturnsLookup = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    presenter: session.presenter ?? "unknown",
+    controlTool: presentation.control_tool,
+    supportsDelegation: presentation.supports_delegation,
+    ...(presentation.yell_tool ? { yellTool: presentation.yell_tool } : {}),
+  };
+  return retryWhilePolicyMoved({
+    run: async (attempt) => {
+      const policy = await effectivePolicy(lookup.organizationId, {
+        source: "deferred_return",
+        attempt,
+      });
+      return withNativeStorageRetry(() =>
+        withOpenappaContentEncryption(
+          lookup.organizationId,
+          lookup.sessionId,
+          (encryption) => read(module, lookup, policy, encryption),
+        ),
+      );
+    },
+  });
 }
 
 /** Rejections are host status, not child crossings; never pass them to approveSpawnReturn. */
@@ -2651,7 +3016,7 @@ export async function loadChildAddresses(params: {
       { err: error, childSessionId: params.childSessionId },
       "OpenAPPA could not load child addresses",
     );
-    throw openappaFailure(error);
+    throw lookupFailure(error);
   }
 }
 
@@ -2718,6 +3083,8 @@ export async function admitPeerMessage(params: {
   value?: string;
   digest?: string;
   structured?: boolean;
+  /** Only replay a delivery already made; an unread message answers held. */
+  replay?: boolean;
 }): Promise<
   | { kind: "admitted"; messageId: string; value: string }
   | { kind: "held"; notices: PeerNotice[] }
@@ -2738,6 +3105,7 @@ export async function admitPeerMessage(params: {
           ...(params.structured !== undefined
             ? { structured: params.structured }
             : {}),
+          ...(params.replay ? { replay: true } : {}),
         }),
         policy,
       ),
@@ -2929,15 +3297,7 @@ function validateReturnContract(text: string): void {
   }
 }
 
-async function crossChildValue(
-  params: Parameters<typeof governedCrossChildValue>[0],
-): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
-  if (await isUnenforcedSession(params.session))
-    return { decision: "release", crossed: true };
-  return governedCrossChildValue(params);
-}
-
-async function governedCrossChildValue(params: {
+async function crossChildValue(params: {
   session: OpenAppaSession;
   operationId: string;
   output: string;
@@ -2946,6 +3306,8 @@ async function governedCrossChildValue(params: {
   childNativeId?: string;
   answeredCallIds?: readonly string[];
 }): Promise<ChildEndOutcome | HeldStop | DeferredStop> {
+  if (await isUnenforcedSession(params.session))
+    return { decision: "release", crossed: true };
   if (!params.session.parent_id) {
     throw new ApiError(409, "OpenAPPA cannot end a non-child trajectory");
   }

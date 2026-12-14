@@ -20,6 +20,7 @@ import {
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
+  serializeAzureIdentity,
 } from "./llm-provider-api-key-form";
 
 Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
@@ -838,5 +839,45 @@ describe("LlmProviderApiKeyForm", () => {
         ).toBeInTheDocument();
       });
     });
+  });
+});
+
+describe("serializeAzureIdentity", () => {
+  const identity = {
+    tenantId: " 11111111-1111-1111-1111-111111111111 ",
+    clientId: "22222222-2222-2222-2222-222222222222",
+    subscriptionId: "",
+  };
+
+  it("sends the values a keyless Azure connection names", () => {
+    expect(
+      serializeAzureIdentity({
+        provider: "azure",
+        apiKey: null,
+        azureIdentity: identity,
+      }),
+    ).toEqual({
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+    });
+  });
+
+  it.each([
+    { name: "an API key is set", provider: "azure", apiKey: "key" },
+    { name: "the provider is not Azure", provider: "openai", apiKey: null },
+  ] as const)("sends none when $name", ({ provider, apiKey }) => {
+    expect(
+      serializeAzureIdentity({ provider, apiKey, azureIdentity: identity }),
+    ).toBeNull();
+  });
+
+  it("sends none when every field is empty", () => {
+    expect(
+      serializeAzureIdentity({
+        provider: "azure",
+        apiKey: null,
+        azureIdentity: { tenantId: "", clientId: " ", subscriptionId: "" },
+      }),
+    ).toBeNull();
   });
 });

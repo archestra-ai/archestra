@@ -284,8 +284,8 @@
     "searchText": "enable scheduled task trigger by id, resume reactivate turn on paused disabled schedule, cron job recurring automation, restart scheduled runs when due, unpause schedule"
   },
   "execute_remedy_plan": {
-    "definitionHash": "fd43eb1f9beeb7c88cd0f0088e39d17fad4d436cd5f77167bd50c6ee8499ea3a",
-    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return label trust audience, declare return schema, security policy override"
+    "definitionHash": "cb457be01ca486f87a4f3139023feff64e96d80ae3d5d10de3722c79f49082ff",
+    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return mode deferred as spoken no return, subagent return label trust audience, declare return schema, accept discard subagent answer"
   },
   "get_agent": {
     "definitionHash": "e6cbadb7426f51864c0ce63bb09f894718660a417d26782bcd1bad41018446ae",
@@ -371,6 +371,10 @@
     "definitionHash": "10646837180436605762e10419d0a0a008a479427907aa5ede551e86c7967bd3",
     "searchText": "get LLM session logs, gateway request and response history, conversation interactions, prompts and completions, paginated by limit offset, session ID or interaction ID, debug AI model calls, audit LLM traffic, inspect chat transcript"
   },
+  "get_llm_usage": {
+    "definitionHash": "0a055afee90e0a7614d4af7358110c1af92085fe281e89629c86066627d015fe",
+    "searchText": "LLM usage and spend report grouped by day, team, agent, user, virtual key credential, provider, model, source, reasoning effort; requests, failed requests, tokens, billed cost totals; daily time series, cost breakdown per team and model, usage analytics dashboard, chargeback"
+  },
   "get_mcp_gateway": {
     "definitionHash": "fbf4b444cf2dda0015f1a43c6fea304051cdee7a05b6c9b3b0b5cfc49a6af1c1",
     "searchText": "get MCP gateway details by ID or exact name, look up personal gateway, fetch gateway configuration, find Model Context Protocol server gateway, inspect gateway settings"
@@ -454,6 +458,10 @@
   "get_team": {
     "definitionHash": "4aa110f171171e783f89142b4cf141a8a575ccf1242fc957e2168c025e0151b6",
     "searchText": "get team details by ID or name, lookup group in organization, team info, member count, how many members, find team, view team"
+  },
+  "get_team_statistics": {
+    "definitionHash": "0977e346df8d497f00200fbf483b69c3c4c72d166b674612f2a25cc94c4f6530",
+    "searchText": "team usage statistics, per team LLM spend and cost report, requests, tokens, member and agent counts, cost over time chart, timeframe or custom date range, filter one team, department chargeback, which team spends most, usage dashboard, costs page data"
   },
   "get_virtual_key": {
     "definitionHash": "875f27a0d1eead41d968c80d9bd94b18ff3d3b92984c92afd3ada5ca6eb014a1",
@@ -944,7 +952,7 @@
     "searchText": "write create file agent runtime workspace run id, save note or config text, upload base64 binary content, overwrite existing file, relative path, compose new file in sandbox filesystem"
   },
   "yell": {
-    "definitionHash": "6ef3be1d8a6c824c14e3ce233922a7b169a98af1e124da4ab9414a2f5f05fbce",
-    "searchText": "send feedback complaint report about OpenAPPA guardrails, blocked tool calls, repeated approval prompts, confusing remedy plan, user frustration, diagnostic archive, policy decisions trajectory, escalate issue to guardrails log"
+    "definitionHash": "d0d8e31ad78329f62cc382f59e72b3fe2b826b1ac1c6f26731f4eb8edac5a73f",
+    "searchText": "send feedback complaint report about OpenAPPA guardrails, blocked tool calls, repeated approval prompts, confusing remedy plan, user frustration, diagnostic archive, policy decisions trajectory, report on another investigated session or failed subagent by session id, escalate issue to guardrails log"
   }
 }

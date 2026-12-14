@@ -2,15 +2,21 @@ import {
   AGENT_TOOL_PREFIX,
   SKILL_TOOL_PREFIX,
   slugify,
+  TOOL_GET_SCHEDULE_TRIGGER_RUN_TRANSCRIPT_SHORT_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_SEARCH_TOOLS_FULL_NAME,
 } from "@archestra/shared";
+import type { ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   serializerCompiler,
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
+import {
+  archestraMcpBranding,
+  getArchestraMcpTools,
+} from "@/archestra-mcp-server";
 import {
   AgentConnectorAssignmentModel,
   AgentKnowledgeBaseModel,
@@ -451,5 +457,92 @@ describe("MCP gateway tools/list query budget", () => {
           query.includes('from "user" where "user"."id" = ANY'),
       ),
     ).toHaveLength(0);
+  });
+
+  test("tools/list takes built-in titles and annotations from the registry and keeps upstream annotations", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+    makeAgentTool,
+    seedAndAssignArchestraTools,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "mcp_gateway",
+      toolExposureMode: "full",
+    });
+    await seedAndAssignArchestraTools(agent.id);
+    const catalog = await makeInternalMcpCatalog({
+      name: "annotated",
+      organizationId: org.id,
+      serverType: "remote",
+      serverUrl: "https://annotated.example/mcp",
+    });
+    const server = await makeMcpServer({
+      catalogId: catalog.id,
+      serverType: "remote",
+      scope: "personal",
+      ownerId: user.id,
+    });
+    const upstreamAnnotations = { readOnlyHint: false, destructiveHint: true };
+    const upstream = await makeTool({
+      name: "annotated__delete",
+      catalogId: catalog.id,
+      meta: { annotations: upstreamAnnotations },
+    });
+    await makeAgentTool(agent.id, upstream.id, { mcpServerId: server.id });
+    const token = await UserTokenModel.create(user.id, org.id);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/mcp/${agent.id}`,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token.value}`,
+      },
+      payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+    });
+    expect(response.statusCode).toBe(200);
+    const listed = response.json().result.tools as ListToolsResult["tools"];
+    const registry = new Map(
+      getArchestraMcpTools().map((tool) => [tool.name, tool]),
+    );
+    const builtIns = listed.filter((tool) => registry.has(tool.name));
+    expect(builtIns.length).toBeGreaterThan(0);
+    expect(
+      builtIns.map(({ name, title, annotations }) => ({
+        name,
+        title,
+        annotations,
+      })),
+    ).toEqual(
+      builtIns.map(({ name }) => ({
+        name,
+        title: registry.get(name)?.title || name,
+        annotations: registry.get(name)?.annotations ?? {},
+      })),
+    );
+    // A registry default that is not empty, so the comparison above is not
+    // satisfied by every entry falling back to `{}`.
+    expect(
+      listed.find(
+        (tool) =>
+          tool.name ===
+          archestraMcpBranding.getToolName(
+            TOOL_GET_SCHEDULE_TRIGGER_RUN_TRANSCRIPT_SHORT_NAME,
+          ),
+      )?.annotations,
+    ).toEqual({ readOnlyHint: true });
+    expect(
+      listed.find((tool) => tool.name === "annotated__delete")?.annotations,
+    ).toEqual(upstreamAnnotations);
   });
 });

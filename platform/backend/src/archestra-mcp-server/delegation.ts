@@ -28,9 +28,14 @@ import ResourcePermissionSubjectModel from "@/models/resource-permission-subject
 import {
   loadChildReturns,
   loadDeferredReturn,
+  returnSubagentValue,
   startRuntimeChild,
   withCapturedGuardrailsActivation,
 } from "@/openappa/service";
+import {
+  advertiseSpawnReturnProperties,
+  NO_RETURN_SUBAGENT_COMPLETED,
+} from "@/openappa/spawn-return-contract";
 import {
   mintSubagentBinding,
   type SubagentBinding,
@@ -663,6 +668,11 @@ export async function handleDelegation(
     // crossed at its end; what it said otherwise stays with the child. A held
     // answer goes back to the same child, with everything it already read,
     // to be revised against the reason it was held.
+    const takesNoReturn =
+      context.openappaRuntimeCall?.noReturn === true ||
+      spawn.binding.contract?.includes(
+        "Your parent takes no return from you",
+      ) === true;
     let history: ModelMessage[] = [];
     let turn = task;
     // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop runs at most SUBAGENT_RETURN_REVISIONS + 1 times
@@ -673,6 +683,15 @@ export async function handleDelegation(
         ...(history.length > 0 ? { messages: history } : {}),
       });
       const admitted = await admittedSubagentReturn(spawn.binding.child);
+      if (takesNoReturn) {
+        if (
+          admitted === undefined &&
+          !(await settleNoReturnSubagent(spawn.binding.child))
+        ) {
+          return errorResult(WITHHELD_SUBAGENT_RETURN);
+        }
+        return successResult(NO_RETURN_SUBAGENT_COMPLETED);
+      }
       if (admitted !== undefined) return successResult(admitted);
       // The answer stays with the runtime until the caller decides; the
       // caller's next request reads the runtime's notice in place of this.
@@ -832,6 +851,19 @@ async function admittedSubagentReturn(
     }),
   );
   return latest?.value;
+}
+
+async function settleNoReturnSubagent(
+  child: SubagentBinding,
+): Promise<boolean> {
+  const outcome = await withCapturedGuardrailsActivation("active", () =>
+    returnSubagentValue({
+      session: child.session,
+      operationId: `${subagentReturnPrefix(child.spawnCallId)}no-return`,
+      value: "",
+    }),
+  );
+  return outcome.kind === "admitted";
 }
 
 /**
@@ -1428,19 +1460,10 @@ function advertiseRuntimeProof(
   };
 }
 
-const RETURN_SCHEMA_DESCRIPTION =
-  "Optional. When you need structured facts back rather than prose, the JSON Schema the subagent's final answer must match. A match returns at your own trust, even when the subagent read untrusted data. Root: an object whose `properties` are all listed in `required`. Every leaf must be bounded: boolean; integer with `minimum` and `maximum`; number with `minimum`, `maximum` and `multipleOf` 10^-k; string with `enum`, `const` or `format`; array with `items` and `maxItems`. No free strings, optional fields, `additionalProperties` or combinators. Declare it before the subagent reads anything; omit it for a prose answer.";
-
 function advertiseReturnSchema(
   schema: Tool["inputSchema"],
 ): Tool["inputSchema"] {
-  return {
-    ...schema,
-    properties: {
-      ...schema.properties,
-      return_schema: { type: "object", description: RETURN_SCHEMA_DESCRIPTION },
-    },
-  };
+  return advertiseSpawnReturnProperties(schema);
 }
 
 /** The calling agent's own fork, offered first so a same-named agent never shadows it. */

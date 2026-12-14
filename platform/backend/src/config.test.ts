@@ -3890,7 +3890,8 @@ describe("OpenAPPA feature configuration", () => {
       yellEnabled: true,
       yellForwardingEnabled: false,
       offerSigningSecret: "",
-      postgresMaxConnections: 4,
+      cacheMaxBytes: 256 * 1024 * 1024,
+      postgresMaxConnections: 12,
     });
     expect(
       parseOpenAppaConfig({
@@ -3948,17 +3949,36 @@ describe("OpenAPPA feature configuration", () => {
   });
 
   test.each([
-    [undefined, 4],
-    ["", 4],
+    [undefined, 12],
+    ["", 12],
     ["8", 8],
-    ["0", 4],
-    ["65", 4],
-    ["many", 4],
+    ["0", 12],
+    ["65", 12],
+    ["many", 12],
   ])("reads the ledger pool size (value=%s)", (value, expected) => {
     expect(
       parseOpenAppaConfig({ postgresMaxConnections: value })
         .postgresMaxConnections,
     ).toBe(expected);
+  });
+
+  test.each([
+    ["0", 0],
+    ["67108864", 67108864],
+    ["4294967295", 4294967295],
+    ["12MB", 268435456],
+    ["4294967296", 268435456],
+  ])("reads the OpenAPPA cache budget (value=%s)", (value, expected) => {
+    expect(parseOpenAppaConfig({ cacheMaxBytes: value }).cacheMaxBytes).toBe(
+      expected,
+    );
+  });
+
+  test("warns when an invalid cache budget falls back to the default", () => {
+    parseOpenAppaConfig({ cacheMaxBytes: "8GiB" });
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Invalid ARCHESTRA_OPENAPPA_CACHE_MAX_BYTES, using default 268435456",
+    );
   });
 
   describe("review summary model (explicit opt-in)", () => {

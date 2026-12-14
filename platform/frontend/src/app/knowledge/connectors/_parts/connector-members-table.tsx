@@ -82,9 +82,12 @@ type MemberFilter = "all" | "automatic" | "manual" | "unassigned";
 export function ConnectorMembersTable({
   connectorId,
   noun = GROUP_ROSTER_NOUN,
+  lockedReason,
 }: {
   connectorId: string;
   noun?: RosterNoun;
+  /** Set when the connector is managed as code: assignments are its config. */
+  lockedReason?: string;
 }) {
   const appName = useAppName();
   const { data: userGroups, isFetching } = useConnectorUserGroups({
@@ -283,8 +286,9 @@ export function ConnectorMembersTable({
                 {
                   icon: <UserCog className="h-4 w-4" />,
                   label: `Assign ${appName} user`,
-                  disabled: isEmailMatch,
+                  disabled: isEmailMatch || !!lockedReason,
                   disabledTooltip:
+                    lockedReason ??
                     "Assigned automatically by email. Can't reassign",
                   onClick: () => openAssignDialog(member),
                 },
@@ -294,7 +298,7 @@ export function ConnectorMembersTable({
         },
       },
     ],
-    [appName, openAssignDialog, groupLabel, noun],
+    [appName, openAssignDialog, groupLabel, noun, lockedReason],
   );
 
   return (

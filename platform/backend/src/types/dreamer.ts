@@ -313,6 +313,11 @@ export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
   sessionsM: z.number().int().nullable(),
   /** The proposals made from it. */
   proposalCount: z.number().int(),
+  /**
+   * The people its entries come from: all of them, not only those the viewer
+   * may see.
+   */
+  peopleCount: z.number().int(),
 });
 export type DreamerInsightSummary = z.infer<typeof DreamerInsightSummarySchema>;
 
@@ -345,6 +350,11 @@ export const DreamerProposalSchema = z.object({
   body: DreamerProposalBodySchema,
   sessionsN: z.number().int(),
   sessionsM: z.number().int(),
+  /**
+   * The people its entries come from, through its lessons and their
+   * insights: all of them, not only those the viewer may see.
+   */
+  peopleCount: z.number().int(),
   lessonIds: z.array(z.string().uuid()),
   label: DreamerLabelSchema.nullable(),
 });

@@ -260,6 +260,63 @@ describe("GET /api/dreamer/proposals", () => {
     ]);
   });
 
+  test("a proposal counts the people all its entries come from, through its lessons and their insights", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    const alices = await ctx.recordId(ctx.alice, "s1");
+    const bobs = await ctx.recordId(ctx.bob, "s2");
+    const runId = await ctx.makeRun();
+    const bobsInsight = await ctx.makeInsight({
+      runId,
+      entries: [{ recordId: bobs, entryId: "t0" }],
+    });
+    const alicesInsight = await ctx.makeInsight({
+      runId,
+      entries: [{ recordId: alices, entryId: "t0" }],
+    });
+    // Alice's case is the lesson's own; Bob's comes through its insight.
+    const fromBoth = await ctx.makeProposal({
+      runId,
+      scope: "personal",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "personal",
+          insightIds: [bobsInsight],
+          entries: [{ recordId: alices, entryId: "p0" }],
+        }),
+      ],
+    });
+    const fromAlice = await ctx.makeProposal({
+      runId,
+      scope: "personal",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "personal",
+          insightIds: [alicesInsight],
+        }),
+      ],
+    });
+
+    // Alice may not see Bob's case, but he counts.
+    const response = await get(ctx.alice, "/api/dreamer/proposals");
+    expect(response.statusCode, response.body).toBe(200);
+    expect(
+      Object.fromEntries(
+        response
+          .json()
+          .map((item: { id: string; peopleCount: number }) => [
+            item.id,
+            item.peopleCount,
+          ]),
+      ),
+    ).toEqual({ [fromBoth]: 2, [fromAlice]: 1 });
+    expect(
+      (await get(ctx.alice, `/api/dreamer/proposals/${fromBoth}`)).json(),
+    ).toMatchObject({ peopleCount: 2 });
+  });
+
   test("runId lists the proposals of that run", async () => {
     const { runId, insightId, team, personal } = await seedAliceProposals();
     const later = await ctx.makeRun();

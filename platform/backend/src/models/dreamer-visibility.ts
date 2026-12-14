@@ -89,6 +89,27 @@ export function insightTeamRepo(): SQL<string | null> {
 }
 
 /**
+ * How many people the entries of the insights row come from: all its
+ * entries, not only those the viewer may see.
+ */
+export function insightPeopleCount(): SQL<number> {
+  return peopleCount(
+    insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
+  );
+}
+
+/**
+ * How many people the entries of the proposals row come from, through its
+ * lessons and their insights: all its entries, not only those the viewer may
+ * see.
+ */
+export function proposalPeopleCount(): SQL<number> {
+  return peopleCount(
+    proposalRecordIds(qualified(schema.dreamerProposalsTable.id)),
+  );
+}
+
+/**
  * The column with its table's name, for a subquery that refers to the outer
  * row. Drizzle leaves a column of a one-table select unqualified in the select
  * list, where it would bind to a table of the subquery instead.
@@ -120,6 +141,14 @@ function entryOwnerVisible(
   params: { owner: SQL; team: SQL },
 ): SQL {
   return sql`(${params.owner} = ${viewer.userId} or ${params.team})`;
+}
+
+/** How many people the records among `recordIds` belong to. */
+function peopleCount(recordIds: SQL): SQL<number> {
+  return sql<number>`(
+    select count(distinct pr.user_id)::int from ${schema.dreamerRecordsTable} pr
+    where pr.id in (${recordIds})
+  )`.mapWith(Number);
 }
 
 /** The records an insight's entries come from. */

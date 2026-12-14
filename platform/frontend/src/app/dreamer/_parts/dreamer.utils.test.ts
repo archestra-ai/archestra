@@ -107,6 +107,7 @@ function proposal(
     repo: null,
     sessionsN: 1,
     sessionsM: 10,
+    peopleCount: 1,
     lessonIds: [],
     label: null,
     ...fields,

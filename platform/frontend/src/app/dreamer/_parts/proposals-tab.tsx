@@ -109,5 +109,11 @@ const columns: ColumnDef<DreamerProposal>[] = [
       </span>
     ),
   },
+  {
+    id: "people",
+    header: "People",
+    size: 110,
+    cell: ({ row }) => <span>{row.original.peopleCount}</span>,
+  },
   ratingColumn,
 ];

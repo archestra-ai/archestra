@@ -79,6 +79,8 @@ export type DreamerInsightSummary = DreamerInsight & {
   sessionsM: number | null;
   /** The proposals made from it. */
   proposalCount: number;
+  /** The people its entries come from: all of them, not only those the viewer may see. */
+  peopleCount: number;
 };
 
 type DreamerInsightDetail = DreamerInsightSummary & {
@@ -109,6 +111,8 @@ export type DreamerProposal = {
   body: Record<string, unknown>;
   sessionsN: number;
   sessionsM: number;
+  /** The people its entries come from, through its lessons and their insights: all of them. */
+  peopleCount: number;
   lessonIds: string[];
   label: DreamerLabel | null;
 };

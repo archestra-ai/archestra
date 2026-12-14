@@ -92,6 +92,12 @@ const columns: ColumnDef<DreamerInsightSummary>[] = [
     ),
   },
   {
+    id: "people",
+    header: "People",
+    size: 110,
+    cell: ({ row }) => <span>{row.original.peopleCount}</span>,
+  },
+  {
     id: "proposals",
     header: "Proposals",
     size: 100,

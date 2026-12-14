@@ -3,6 +3,7 @@ import db, { schema } from "@/database";
 import {
   type DreamerViewer,
   dreamerVisibility,
+  insightPeopleCount,
   insightTeamRepo,
   qualified,
 } from "./dreamer-visibility";
@@ -76,8 +77,8 @@ class DreamerInsightModel {
    * What the insights list shows of each insight, as the viewer may see it:
    * its tasks, problems and sessions among the entries the viewer may see
    * (as on the insight's page), the proposals made from it that the viewer
-   * may see, and the sessions the run that last changed it went through.
-   * An insight with a `repo` is a team insight.
+   * may see, the sessions the run that last changed it went through, and
+   * the people all its entries come from. An insight with a `repo` is a team insight.
    */
   static async findCounts(params: {
     viewer: DreamerViewer;
@@ -93,6 +94,7 @@ class DreamerInsightModel {
           sessionsN: 0,
           sessionsM: null,
           proposalCount: 0,
+          peopleCount: 0,
         },
       ]),
     );
@@ -113,7 +115,7 @@ class DreamerInsightModel {
     const isTask = sql`${records.tasks} @> jsonb_build_array(jsonb_build_object('id', ${entries.entryId}))`;
     const isProblem = sql`${records.problems} @> jsonb_build_array(jsonb_build_object('id', ${entries.entryId}))`;
 
-    const [entryRows, proposalRows, runRows] = await Promise.all([
+    const [entryRows, proposalRows, runRows, peopleRows] = await Promise.all([
       db
         .select({
           insightId: entries.insightId,
@@ -171,6 +173,13 @@ class DreamerInsightModel {
         .innerJoin(proposals, eq(proposals.runId, insightsTable.updatedRunId))
         .where(inArray(insightsTable.id, ids))
         .groupBy(insightsTable.id),
+      db
+        .select({
+          insightId: insightsTable.id,
+          peopleCount: insightPeopleCount(),
+        })
+        .from(insightsTable)
+        .where(inArray(insightsTable.id, ids)),
     ]);
 
     for (const row of entryRows) {
@@ -188,6 +197,10 @@ class DreamerInsightModel {
       const item = counts.get(row.insightId);
       if (item)
         item.sessionsM = row.sessionsM === null ? null : Number(row.sessionsM);
+    }
+    for (const row of peopleRows) {
+      const item = counts.get(row.insightId);
+      if (item) item.peopleCount = row.peopleCount;
     }
     return counts;
   }
@@ -272,6 +285,7 @@ type InsightCounts = {
   sessionsN: number;
   sessionsM: number | null;
   proposalCount: number;
+  peopleCount: number;
 };
 
 function insightColumns() {

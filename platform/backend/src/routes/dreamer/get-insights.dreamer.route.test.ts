@@ -101,7 +101,7 @@ describe("GET /api/dreamer/insights", () => {
     return { insightId, team, personal };
   }
 
-  test("the list counts the tasks, problems, sessions and proposals each viewer may see", async () => {
+  test("the list counts the tasks, problems, sessions and proposals each viewer may see, and the people behind it", async () => {
     const { insightId } = await seedCountedInsight();
     const counts = async (user: { id: string }) => {
       const response = await get(user, "/api/dreamer/insights");
@@ -115,12 +115,20 @@ describe("GET /api/dreamer/insights", () => {
         sessionsN: item.sessionsN,
         sessionsM: item.sessionsM,
         proposalCount: item.proposalCount,
+        peopleCount: item.peopleCount,
       };
     };
 
     // The insight is shared, so everyone counts all its entries. The
-    // proposals' run went through 5 sessions (makeProposal).
-    const all = { taskCount: 2, problemCount: 1, sessionsN: 2, sessionsM: 5 };
+    // proposals' run went through 5 sessions (makeProposal). Its entries come
+    // from Alice and Bob.
+    const all = {
+      taskCount: 2,
+      problemCount: 1,
+      sessionsN: 2,
+      sessionsM: 5,
+      peopleCount: 2,
+    };
     // Alice's and Bob's entries are behind both proposals.
     expect(await counts(ctx.alice)).toEqual({ ...all, proposalCount: 2 });
     expect(await counts(ctx.bob)).toEqual({ ...all, proposalCount: 2 });
@@ -144,6 +152,7 @@ describe("GET /api/dreamer/insights", () => {
       sessionsN: 1,
       sessionsM: null,
       proposalCount: 0,
+      peopleCount: 1,
     });
   });
 

@@ -3,6 +3,7 @@ import db, { schema } from "@/database";
 import {
   type DreamerViewer,
   dreamerVisibility,
+  proposalPeopleCount,
   qualified,
 } from "./dreamer-visibility";
 
@@ -73,6 +74,7 @@ function proposalColumns() {
     body: table.body,
     sessionsN: table.sessionsN,
     sessionsM: table.sessionsM,
+    peopleCount: proposalPeopleCount(),
     lessonIds: sql<string[]>`coalesce((
       select json_agg(pl.lesson_id order by pl.lesson_id)
       from ${schema.dreamerProposalLessonsTable} pl

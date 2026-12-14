@@ -149,6 +149,19 @@ or a lock while it works: each claim, renewal, event write and completion
 checks a connection out for one short transaction. The pool replaces a
 connection the server has ended.
 
+The metrics endpoint also exposes
+`appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`
+for the binding's own host SQL:
+
+- `checkout` is the wait for a pooled connection, including opening or
+  checking one.
+- `query` is the host SQL closure on that connection, including database
+  execution and lock waits.
+
+A long checkout with short queries points at the pool; long queries point at
+the database or a lock. The runtime's own event-store queries and connection
+leases are not measured.
+
 Dispatches run concurrently, including dispatches of one trajectory family.
 The event log takes each family's read-decide-append steps in turn on the
 family's row, and each operation's receipt lets one dispatch work on it at a

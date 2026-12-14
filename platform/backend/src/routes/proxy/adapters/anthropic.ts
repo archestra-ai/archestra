@@ -1883,41 +1883,34 @@ export function withAnthropicToolCallIds(
   });
 }
 
-/**
- * Removes empty text blocks so Anthropic API does not reject the request
- * with "messages: text content blocks must be non-empty" (HTTP 400).
- */
+/** Removing proxy markers can leave a whole turn empty. Anthropic rejects
+ * whitespace-only text too, so omit the turn when no other blocks remain. */
 function stripEmptyTextBlocks(messages: AnthropicMessages): AnthropicMessages {
   if (!Array.isArray(messages)) return messages;
-  return messages.flatMap((message) => {
+  const cleaned = messages.flatMap((message) => {
     if (!Array.isArray(message.content)) {
-      return message.role === "system" &&
-        typeof message.content === "string" &&
-        !message.content.trim()
+      return typeof message.content === "string" && !message.content.trim()
         ? []
         : [message];
     }
     const filtered = message.content.filter((part) => {
       const record = part as Record<string, unknown>;
-      if (
+      return !(
         record.type === "text" &&
         typeof record.text === "string" &&
         record.text.trim().length === 0
-      ) {
-        return false;
-      }
-      return true;
+      );
     });
-    // Compaction can leave an empty system placeholder. A whitespace filler is
-    // valid for some conversational turns, but never for a system text block.
-    if (message.role === "system" && filtered.length === 0) return [];
-    return [
-      {
-        ...message,
-        content: filtered.length > 0 ? filtered : [{ type: "text", text: " " }],
-      },
-    ];
+    return filtered.length > 0 ? [{ ...message, content: filtered }] : [];
   });
+  const first = cleaned.findIndex((message) => message.role !== "system");
+  if (
+    cleaned[first]?.role === "assistant" &&
+    messages.find((message) => message.role !== "system")?.role === "user"
+  ) {
+    cleaned.splice(first, 0, { role: "user", content: "[Empty user message]" });
+  }
+  return cleaned;
 }
 
 /**

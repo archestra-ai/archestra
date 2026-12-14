@@ -12,6 +12,28 @@ const { test } = require('node:test');
 const native = require('./index.cjs');
 const { databaseUrl } = require('./test-database.cjs');
 
+test('deferred return reads measure native checkout and host query execution separately', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  const count = (component) => native.collectOpenappaMetrics().split('\n')
+    .filter((line) => line.startsWith('appa_host_postgres_duration_seconds_count{') && line.includes(`component="${component}"`))
+    .reduce((total, line) => total + Number(line.split(' ').at(-1)), 0);
+  const before = { checkout: count('checkout'), query: count('query') };
+  const readCount = 8;
+  const results = await Promise.all(Array.from({ length: readCount }, (_, index) => native.loadDeferredReturn({
+    organizationId: run.organization,
+    sessionId: run.parent.session_id,
+    presenter: 'attended',
+    spawnCallId: `synthetic-${index}`,
+    controlTool: 'execute_remedy_plan',
+    supportsDelegation: true,
+  }, policy)));
+  assert.deepEqual(results, Array(readCount).fill(null));
+  assert.equal(count('checkout') - before.checkout, readCount * 2, 'each lookup measures both its preliminary checkout and its explicit lease');
+  assert.equal(count('query') - before.query, readCount * 2, 'each lookup measures both its preliminary query and its leased query');
+  assert.ok(!native.collectOpenappaMetrics().includes(run.organization), 'metrics never label session or organization identity');
+});
+
 const policy = {
   content: `[policy]
 version = 2

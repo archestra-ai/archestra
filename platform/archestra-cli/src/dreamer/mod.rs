@@ -187,8 +187,7 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
     };
 
     let todo = pick(home, &store, limit);
-    let calls = todo.iter().map(|item| item.parts.len()).sum();
-    if !confirm(&plan(todo.len(), calls, jobs, &connection.url))? {
+    if !confirm(&plan(&connection.url))? {
         eprintln!("Stopped: nothing was reviewed or sent.");
         return Ok(ExitCode::SUCCESS);
     }
@@ -215,13 +214,9 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
 }
 
 /// What `mine` is about to do, said before it starts.
-fn plan(sessions: usize, calls: usize, jobs: usize, url: &str) -> String {
-    let send = format!("your agent setup (CLAUDE.md files and skills) to {url}");
-    if sessions == 0 {
-        return format!("No session to review. Will send the records not sent yet and {send}.");
-    }
+fn plan(url: &str) -> String {
     format!(
-        "Will review {sessions} sessions of ~/.claude/projects with {calls} `claude -p` calls (Sonnet), {jobs} at a time. Then will send their records and {send}."
+        "Will review your Claude Code sessions and send their records and your agent setup (CLAUDE.md files and skills) to {url}.\nSkipped and never sent: sessions about health or medical data, personal data, personal or family life, or personal or company finances."
     )
 }
 
@@ -421,15 +416,10 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn plan_says_what_is_reviewed_and_where_it_goes() {
-        assert_eq!(
-            super::plan(3, 7, 8, "https://a.example"),
-            "Will review 3 sessions of ~/.claude/projects with 7 `claude -p` calls (Sonnet), 8 at a time. Then will send their records and your agent setup (CLAUDE.md files and skills) to https://a.example."
-        );
-        assert_eq!(
-            super::plan(0, 0, 8, "https://a.example"),
-            "No session to review. Will send the records not sent yet and your agent setup (CLAUDE.md files and skills) to https://a.example."
-        );
+    fn plan_says_where_records_go_and_which_sessions_are_skipped() {
+        let plan = super::plan("https://a.example");
+        assert!(plan.contains("to https://a.example."));
+        assert!(plan.contains("Skipped and never sent: sessions about health or medical data"));
     }
 
     #[test]

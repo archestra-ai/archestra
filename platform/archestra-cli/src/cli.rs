@@ -249,8 +249,8 @@ Actions:
                           send Archestra their records and your agent setup:
                           your CLAUDE.md files and skills. A session reviewed
                           before is reviewed again only for its new prompts.
-                          It says what it will review and send, and asks
-                          y/n before it starts.
+                          It says what it sends and which sessions it skips,
+                          and asks y/n before it starts.
                           Options: --limit <n> (the newest sessions with a
                           record; 100 if not given), --jobs <n> (sessions
                           reviewed at the same time; 8 if not given).

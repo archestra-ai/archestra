@@ -638,7 +638,7 @@ fn the_menu_switches_the_context_as_the_command_does() {
     assert_eq!(current.as_deref(), Some("main"));
 }
 
-/// "Add host…" takes the profile that the Connect page of another
+/// "Load new profile…" takes the profile that the Connect page of another
 /// deployment downloaded: its deployment is added and used, and the file
 /// goes. "Remove…" then disconnects the app that is connected to the
 /// deployment, switches away from it and removes it.
@@ -717,7 +717,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
     );
     assert_eq!(
         *screen.told.as_ref().expect("told").borrow(),
-        ["This file is not the profile of a deployment."]
+        [archestra_cli::tray::actions::NO_PROFILE]
     );
 
     // The first deployment is not the current one, and no app is connected

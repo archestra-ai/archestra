@@ -295,7 +295,9 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
-                node.enabled = false;
+                // Not disabled: a desktop draws the picture of a disabled
+                // line in grey, and the sign is its colour. The line has
+                // no action, so a click does nothing.
                 node
             }
         })
@@ -889,7 +891,7 @@ mod tests {
                 "      14 Rename… [enabled=false]",
                 "      15 Remove… [enabled=false]",
                 "    16  [type=separator]",
-                "    17 Add host… []",
+                "    17 Load new profile… []",
                 "  18  [type=separator]",
                 "  19 Connect all [enabled=false]",
                 "  20 Reconnect all [enabled=false]",
@@ -1061,7 +1063,8 @@ mod tests {
 
     /// With signs, each line with a state has the picture of it and no
     /// word for it: a client its logo with the sign, a deployment and a
-    /// step the sign alone. A line of a step cannot be clicked. The
+    /// step the sign alone. The line of a step is not disabled, which
+    /// would grey its sign, and has no action: a click does nothing. The
     /// picture changes with the state, and the line keeps its id.
     #[test]
     fn a_line_with_a_state_has_the_picture_of_its_sign() {
@@ -1107,12 +1110,16 @@ mod tests {
                 ("my__staging", Icon::sign(Sign::Off), true),
                 ("Clients", Icon::sign(Sign::Working), true),
                 ("Claude Code", working, true),
-                ("Tools", Icon::sign(Sign::Working), false),
+                ("Tools", Icon::sign(Sign::Working), true),
                 ("Codex", off, true),
                 ("Local MCP bridge", Icon::sign(Sign::Off), true),
             ]
         );
 
+        assert_eq!(
+            labelled(&before, "Tools").and_then(|step| step.action.clone()),
+            None
+        );
         // The step is done: the same line, with another picture.
         fn labelled<'n>(node: &'n Node, label: &str) -> Option<&'n Node> {
             if node.label == label {

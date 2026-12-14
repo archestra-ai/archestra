@@ -286,7 +286,7 @@ pub enum Action {
     /// connected gets its setup anew, and every client that the
     /// deployment remembers is connected again.
     ReconnectAll,
-    /// "Add host…" and "Set up…": the dialog that opens
+    /// "Load new profile…" and "Set up…": the dialog that opens
     /// the profile of a deployment, which the Connect page downloads.
     AddContext,
     /// The window that asks for the new name of the context.
@@ -555,11 +555,37 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
     let sign_in_needed = connected
         .iter()
         .any(|app| app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed));
-    match connected.len() {
-        _ if busy => (Sign::Working, "Working…".to_owned()),
-        _ if sign_in_needed => (Sign::Needs, "Sign-in needed".to_owned()),
-        0 => (Sign::Off, "None connected".to_owned()),
-        count => (Sign::On, format!("{count} connected")),
+    // The sign is the one of the client that most needs a look.
+    let has = |sign: Sign| connected.iter().any(|app| connected_sign(app) == sign);
+    let sign = match connected.len() {
+        _ if busy => Sign::Working,
+        _ if has(Sign::Failed) => Sign::Failed,
+        _ if has(Sign::Needs) => Sign::Needs,
+        0 => Sign::Off,
+        _ => Sign::On,
+    };
+    let words = match connected.len() {
+        _ if busy => "Working…".to_owned(),
+        _ if sign_in_needed => "Sign-in needed".to_owned(),
+        0 => "None connected".to_owned(),
+        count => format!("{count} connected"),
+    };
+    (sign, words)
+}
+
+/// The sign of a connected client, from its setup: red when a step
+/// failed, amber when a step or the sign-in needs the person, else green.
+/// It is never greener than the steps behind it.
+fn connected_sign(app: &AppLine) -> Sign {
+    let Some(setup) = &app.setup else {
+        return Sign::On;
+    };
+    if setup.steps.iter().any(|step| step.sign == Sign::Failed) {
+        Sign::Failed
+    } else if setup.needs_person || setup.sign_in_needed {
+        Sign::Needs
+    } else {
+        Sign::On
     }
 }
 
@@ -569,10 +595,10 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
 /// is in work.
 ///
 /// - The deployment is connected: "Connect all" connects every client that
-///   is not connected, "Reconnect all" gives each client that is connected
-///   its setup anew and brings back the ones that the deployment remembers,
-///   and "Disconnect all" disconnects the deployment with its clients and
-///   its MCP bridge.
+///   is not connected, "Reconnect all" sets up again each connected client
+///   whose setup is not whole and brings back the ones that the deployment
+///   remembers ([`reconnects`]), and "Disconnect all" disconnects the
+///   deployment with its clients and its MCP bridge.
 /// - The deployment is disconnected: "Connect all" connects it with every
 ///   client, and "Reconnect all" connects it with the clients that it had.
 fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
@@ -615,14 +641,23 @@ fn connects(state: &State) -> bool {
     })
 }
 
-/// The connected deployment has clients to connect again with no
-/// approval: the ones that are connected, and the ones that it remembers.
+/// The connected deployment has a client with a reason to connect again,
+/// which needs no approval: one whose setup is not whole, and one that the
+/// deployment remembers. With every client connected and whole there is
+/// nothing to reconnect.
 fn reconnects(state: &State) -> bool {
     state.keeps_setups
         && state
             .apps
             .iter()
-            .any(|app| matches!(app.status, AppStatus::Connected | AppStatus::Remembered))
+            .any(|app| app.status == AppStatus::Remembered || repairs(app))
+}
+
+/// A connected client has a reason to be set up again: a step of its setup
+/// needs the person or failed, or its last run failed.
+fn repairs(app: &AppLine) -> bool {
+    app.status == AppStatus::Connected
+        && (app.setup.as_ref().is_some_and(|setup| setup.needs_person) || app.failed_run)
 }
 
 /// A run is in work: of a deployment, or of one of the clients.
@@ -724,16 +759,19 @@ fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
             // The lines above are the window of the setup: "Show status…"
             // is there only when the window says more, what to do about a
             // step or why the last run failed.
-            if setup.is_some_and(|setup| setup.needs_person) || app.failed_run {
+            // "Reconnect" sets the client up again: it is there with the
+            // same reason, and a setup with every step done has none.
+            if repairs(app) {
                 entries.push(show());
+                entries.push(connect("Reconnect"));
             }
-            entries.push(connect("Connect again"));
             entries.push(disconnect());
-            if sign_in_needed {
-                (Sign::Needs, "Sign-in needed")
+            let words = if sign_in_needed {
+                "Sign-in needed"
             } else {
-                (Sign::On, "Connected")
-            }
+                "Connected"
+            };
+            (connected_sign(app), words)
         }
         AppStatus::EarlierVersion => {
             // The sign says "not connected" only: a note says the rest.
@@ -864,12 +902,33 @@ fn context_entries(contexts: &[ContextLine], state: &State) -> Vec<Entry> {
         })
         .collect();
     entries.push(Entry::Separator);
-    entries.push(item(ADD_HOST.to_owned(), Action::AddContext, Mark::None));
+    entries.push(item(
+        LOAD_PROFILE.to_owned(),
+        Action::AddContext,
+        Mark::None,
+    ));
     entries
 }
 
-/// The line that adds a deployment.
-pub const ADD_HOST: &str = "Add host…";
+/// The line that adds a deployment, from the profile that its Connect page
+/// downloads.
+pub const LOAD_PROFILE: &str = "Load new profile…";
+
+/// Where a person gets the profile of a deployment, as the path of the
+/// clicks. It names no product: the deployment to add has no name here
+/// yet.
+pub const PROFILE_SOURCE: &str = "web app of the deployment → Connect → Download its profile";
+
+/// What a line says more when the pointer rests on it, on a desktop whose
+/// menu shows such a text: what the person needs before the click.
+pub fn help(action: &Action) -> Option<String> {
+    match action {
+        Action::AddContext => Some(format!(
+            "A profile is the file of a deployment. Get it here: {PROFILE_SOURCE}."
+        )),
+        _ => None,
+    }
+}
 
 /// The lines of the MCP bridge, which is the connected deployment's: it
 /// starts when the deployment connects and stops when it disconnects. A
@@ -1195,20 +1254,18 @@ mod tests {
                 "        https://acme.example.com",
                 "        ---",
                 "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
-                "        Reconnect -> ReconnectAll",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
                 "    ---",
-                "    Add host… -> AddContext",
+                "    Load new profile… -> AddContext",
                 "---",
                 "Connect all -> ConnectAll",
-                "Reconnect all -> ReconnectAll",
+                "Reconnect all",
                 "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }",
                 "---",
                 "Clients · 1 connected >",
                 "    [claude-code] Claude Code | Connected >",
-                "        Connect again -> Connect { app: \"claude-code\" }",
                 "        Disconnect -> Disconnect { app: \"claude-code\" }",
                 "    [codex] Codex | Not connected >",
                 "        Connect -> Connect { app: \"codex\" }",
@@ -1270,14 +1327,13 @@ mod tests {
         let lines = drawn(&menu(&state));
         // The first line says the connection, and opens the contexts.
         assert_eq!(
-            lines[..19],
+            lines[..18],
             [
                 "Connected to acme.example.com >",
                 "    acme.example.com | Connected >",
                 "        https://acme.example.com",
                 "        ---",
                 "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
-                "        Reconnect -> ReconnectAll",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
@@ -1289,7 +1345,7 @@ mod tests {
                 "        Rename… -> RenameContext { name: \"staging\" }",
                 "        Remove… -> RemoveContext { name: \"staging\" }",
                 "    ---",
-                "    Add host… -> AddContext",
+                "    Load new profile… -> AddContext",
                 "---",
             ]
         );
@@ -1320,7 +1376,6 @@ mod tests {
                     "https://acme.example.com",
                     "---",
                     "Disconnect",
-                    "Reconnect",
                     "---",
                     "Rename…",
                     "Remove…"
@@ -1363,7 +1418,7 @@ mod tests {
                 "        Rename… -> RenameContext { name: \"staging\" }",
                 "        Remove… -> RemoveContext { name: \"staging\" }",
                 "    ---",
-                "    Add host… -> AddContext",
+                "    Load new profile… -> AddContext",
                 "---",
                 "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
@@ -1591,7 +1646,8 @@ mod tests {
     /// of the menu, over the line of the clients, always: one that has
     /// nothing to do is a line that only says something, and so are all
     /// three while a run is in work. "Reconnect" is also a line of the
-    /// connected deployment, while it has a client to connect again.
+    /// connected deployment, while it has a client with a reason to connect
+    /// again: nobody reconnects what is connected and whole.
     #[test]
     fn the_lines_for_all_clients_are_always_at_the_top() {
         let with = |apps: Vec<AppLine>| State { apps, ..state() };
@@ -1613,17 +1669,37 @@ mod tests {
         let reconnect = |state: &State| {
             deployment(state, "acme.example.com").contains(&"Reconnect -> ReconnectAll".to_owned())
         };
-        // Every client is connected: nothing to connect.
+        // Every client is connected and its setup is whole: nothing to
+        // connect, and nothing to connect again.
         let state = with(vec![connected()]);
         assert_eq!(
             all(&state),
-            [
-                "Connect all",
-                "Reconnect all -> ReconnectAll",
-                disconnect_all
-            ]
+            ["Connect all", "Reconnect all", disconnect_all]
         );
-        assert!(reconnect(&state));
+        assert!(!reconnect(&state));
+        // A connected client with a reason to be set up again: a step of
+        // its setup needs the person or failed, or its last run failed.
+        let unfinished = with(vec![AppLine {
+            setup: Some(setup("Signed in", true)),
+            ..connected()
+        }]);
+        let failed = with(vec![AppLine {
+            failed_run: true,
+            ..connected()
+        }]);
+        for state in [&unfinished, &failed] {
+            assert!(!connect_all(state) && reconnect_all(state) && reconnect(state));
+        }
+        // A setup with every step done is no reason.
+        let whole = with(vec![AppLine {
+            setup: Some(Setup {
+                steps: vec![Step::of("Tools", "Connected", Sign::On)],
+                sign_in_needed: false,
+                needs_person: false,
+            }),
+            ..connected()
+        }]);
+        assert!(!reconnect_all(&whole) && !reconnect(&whole));
         // None is connected, and the deployment remembers none: the
         // deployment itself is there to disconnect.
         let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
@@ -1639,7 +1715,7 @@ mod tests {
         // A deployment that keeps no setup connects none again.
         let keeps_none = State {
             keeps_setups: false,
-            ..with(vec![connected()])
+            ..failed.clone()
         };
         assert_eq!(
             all(&keeps_none),
@@ -1716,6 +1792,46 @@ mod tests {
         );
     }
 
+    /// The line that loads a profile says where a profile comes from, for
+    /// a menu that shows a help text; no other line has one.
+    #[test]
+    fn the_line_that_loads_a_profile_says_where_a_profile_comes_from() {
+        assert_eq!(
+            help(&Action::AddContext).as_deref(),
+            Some(
+                "A profile is the file of a deployment. Get it here: web app of the \
+                 deployment → Connect → Download its profile."
+            )
+        );
+        fn actions(entries: &[Entry], found: &mut Vec<Action>) {
+            for entry in entries {
+                match entry {
+                    Entry::Item {
+                        action: Some(action),
+                        ..
+                    } => found.push(action.clone()),
+                    Entry::Submenu { entries, .. } => actions(entries, found),
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        actions(&menu(&state()), &mut found);
+        let with_help: Vec<&Action> = found
+            .iter()
+            .filter(|action| help(action).is_some())
+            .collect();
+        assert_eq!(with_help, [&Action::AddContext]);
+        // The first deployment of a computer comes from a profile too.
+        let none = State {
+            contexts: Contexts::Ready(Vec::new()),
+            ..state()
+        };
+        let mut found = Vec::new();
+        actions(&menu(&none), &mut found);
+        assert!(found.contains(&Action::AddContext));
+    }
+
     #[test]
     fn one_context_is_not_renamed_or_removed_during_a_run() {
         let busy = State {
@@ -1723,18 +1839,17 @@ mod tests {
             ..state()
         };
         assert_eq!(
-            drawn(&menu(&busy))[1..11],
+            drawn(&menu(&busy))[1..10],
             [
                 "    acme.example.com | Connected >",
                 "        https://acme.example.com",
                 "        ---",
                 "        Disconnect",
-                "        Reconnect",
                 "        ---",
                 "        Rename…",
                 "        Remove…",
                 "    ---",
-                "    Add host… -> AddContext",
+                "    Load new profile… -> AddContext",
             ]
         );
     }
@@ -1878,20 +1993,18 @@ mod tests {
                 "        https://acme.example.com",
                 "        ---",
                 "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
-                "        Reconnect -> ReconnectAll",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
                 "    ---",
-                "    Add host… -> AddContext",
+                "    Load new profile… -> AddContext",
                 "---",
                 "Connect all -> ConnectAll",
-                "Reconnect all -> ReconnectAll",
+                "Reconnect all",
                 "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }",
                 "---",
                 "[On] Clients >",
                 "    [claude-code On] Claude Code >",
-                "        Connect again -> Connect { app: \"claude-code\" }",
                 "        Disconnect -> Disconnect { app: \"claude-code\" }",
                 "    [codex Off] Codex >",
                 "        Connect -> Connect { app: \"codex\" }",
@@ -1959,6 +2072,18 @@ mod tests {
             line(AppStatus::Connected, Some(setup("Needed", false))),
             of("[Needs] Clients >", "[codex Needs] Codex >")
         );
+        // A step that needs the person, with the sign-in done: the client
+        // is no greener than its steps. A step that failed is red.
+        assert_eq!(
+            line(AppStatus::Connected, Some(setup("Signed in", true))),
+            of("[Needs] Clients >", "[codex Needs] Codex >")
+        );
+        let mut failed = setup("Signed in", true);
+        failed.steps[0] = Step::of("Tools", "Failed", Sign::Failed);
+        assert_eq!(
+            line(AppStatus::Connected, Some(failed)),
+            of("[Failed] Clients >", "[codex Failed] Codex >")
+        );
         for status in [
             AppStatus::NotConnected,
             AppStatus::Remembered,
@@ -2014,7 +2139,7 @@ mod tests {
                 "    ---",
                 "    Sign in to the MCP gateway -> SignIn { app: \"claude-code\" }",
                 "    Show status… -> ShowStatus { app: \"claude-code\" }",
-                "    Connect again -> Connect { app: \"claude-code\" }",
+                "    Reconnect -> Connect { app: \"claude-code\" }",
                 "    Disconnect -> Disconnect { app: \"claude-code\" }",
                 "[codex Working] Codex >",
                 "    [Working] Approval in the browser",
@@ -2183,7 +2308,7 @@ mod tests {
                 "    ---",
                 "    Sign in to the MCP gateway -> SignIn { app: \"claude-code\" }",
                 "    Show status… -> ShowStatus { app: \"claude-code\" }",
-                "    Connect again -> Connect { app: \"claude-code\" }",
+                "    Reconnect -> Connect { app: \"claude-code\" }",
                 "    Disconnect -> Disconnect { app: \"claude-code\" }",
                 "[codex] Codex | Connected >",
                 "    Tools\tConnected",
@@ -2191,7 +2316,7 @@ mod tests {
                 "    Sign-in to the MCP gateway\tSigned in",
                 "    ---",
                 "    Show status… -> ShowStatus { app: \"codex\" }",
-                "    Connect again -> Connect { app: \"codex\" }",
+                "    Reconnect -> Connect { app: \"codex\" }",
                 "    Disconnect -> Disconnect { app: \"codex\" }",
                 "[cursor] Cursor | Not connected >",
                 "    Connected to staging",
@@ -2202,7 +2327,8 @@ mod tests {
         );
 
         // A setup with every step done: its lines say it all, so the menu
-        // has no "Show status…".
+        // has no "Show status…", and nothing to set up again, so it has no
+        // "Reconnect".
         let done = State {
             apps: vec![AppLine {
                 setup: Some(Setup {
@@ -2219,7 +2345,6 @@ mod tests {
                 "[claude-code] Claude Code | Connected >",
                 "    Tools\tConnected",
                 "    ---",
-                "    Connect again -> Connect { app: \"claude-code\" }",
                 "    Disconnect -> Disconnect { app: \"claude-code\" }",
             ]
         );
@@ -2243,7 +2368,6 @@ mod tests {
             clients(&others).1,
             [
                 "[claude-code] Claude Code | Connected >",
-                "    Connect again -> Connect { app: \"claude-code\" }",
                 "    Disconnect -> Disconnect { app: \"claude-code\" }",
                 "[codex] Codex | Not connected >",
                 "    Show status… -> ShowStatus { app: \"codex\" }",

@@ -26,6 +26,7 @@
 //! person's choice of light or dark for apps, while they run ([`theme`]).
 
 mod menu_icons;
+mod menu_tip;
 mod status_window;
 mod theme;
 
@@ -80,13 +81,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ES_MULTILINE, ES_READONLY, GetClientRect, GetCursorPos, GetDlgCtrlID, GetDlgItem, GetMessageW,
     GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL,
     IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON, IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW,
-    LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
-    MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    LoadIconW, LoadImageW, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SM_CXICON, SM_CXSMICON, SPI_GETNONCLIENTMETRICS, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON,
+    ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_LBUTTONUP, WM_MENUSELECT, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON,
     WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
     WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP,
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -528,7 +529,15 @@ unsafe extern "system" fn window_procedure(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        WM_TIMER => refresh(),
+        // The timer of the tooltip of a line of the menu, else the one
+        // that brings the icon up to date.
+        WM_TIMER => {
+            if !menu_tip::timer(wparam) {
+                refresh();
+            }
+        }
+        // The selection of the open menu moved: the tooltip follows it.
+        WM_MENUSELECT => menu_tip::selected(wparam, lparam),
         ICON_MESSAGE => {
             // The low word of `lparam` is the mouse message on the icon, or
             // the click on a balloon.
@@ -740,6 +749,15 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
     let menu = build_menu(entries, &mut actions, &mut icons)?;
+    // The lines with a help text, by their ids: the menu tells the window
+    // its selection, and the tooltip of such a line shows when the
+    // selection rests on it.
+    let tips: Vec<(u32, String)> = actions
+        .iter()
+        .zip(1u32..)
+        .filter_map(|(action, id)| Some((id, model::help(action)?)))
+        .collect();
+    menu_tip::begin(window, &tips, tray_dpi(window));
     // SAFETY: the menu and the window are valid. The window must be in the
     // foreground, or the menu does not close when the person clicks
     // elsewhere; the WM_NULL after it is the documented companion of that.
@@ -747,7 +765,7 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
         SetForegroundWindow(window);
         let picked = TrackPopupMenu(
             menu,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
             point.x,
             point.y,
             0,
@@ -759,6 +777,7 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
         DestroyMenu(menu);
         picked
     };
+    menu_tip::end();
     // The ids start at 1: 0 is "no item".
     let index = usize::try_from(picked).ok()?.checked_sub(1)?;
     actions.get(index).cloned()
@@ -827,7 +846,10 @@ fn build_menu(
                 }
             }
             Entry::Stated { label, sign } => {
-                append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(label)));
+                // Not greyed: Windows draws the bitmap of a greyed line in
+                // grey, and the sign is its colour. Disabled alone: the
+                // line looks as it is and a click does nothing.
+                append(MF_STRING | MF_DISABLED, 0, Some(&menu_text(label)));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
         }

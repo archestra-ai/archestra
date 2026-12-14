@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::model::{Action, AppStatus, PRODUCT, branded};
+use super::model::{Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
 use super::status::{Board, End, Found, Kind, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::command::CommandRunner;
@@ -39,7 +39,7 @@ const BUSY: &str = "Another run is in work. Try again when it ends.";
 /// it took itself back.
 const NOT_FINISHED: &str =
     "The run ended before it put everything back. Check your clients in the menu.";
-/// The files that the dialog of "Add host…" shows first: the
+/// The files that the dialog of "Load new profile…" shows first: the
 /// profile that a Connect page downloads, as a browser names it.
 pub const PROFILE_PATTERN: &str = "archestra-context*.json";
 
@@ -1384,13 +1384,14 @@ fn run_of(
     ran
 }
 
-/// "Add host…" and "Set up…": the person chooses the profile that
+/// "Load new profile…" and "Set up…": the person chooses the profile that
 /// a Connect page downloaded, and its deployment is added and used, as
-/// `archestra context add <file> --use` does.
+/// `archestra context add <file> --use` does. The title of the dialog says
+/// where a profile comes from, for a person who has none yet.
 fn add_from_file(seams: &Seams<'_>) {
     let product = product(seams.env.home());
     let question = FileQuestion {
-        title: "Choose the profile of the deployment".to_owned(),
+        title: profile_title(),
         filters: vec![
             (
                 format!("{product} profile ({PROFILE_PATTERN})"),
@@ -1496,11 +1497,21 @@ fn add_and_use(target: &str, file: Option<&Path>, seams: &Seams<'_>) {
     operate(&Operation::Connect(&context), Some(said), seams);
 }
 
+/// The title of the dialog that asks for a profile. It says where a
+/// profile comes from: a person who has none learns it where they look for
+/// the file.
+fn profile_title() -> String {
+    format!("Choose a profile. Get one here: {PROFILE_SOURCE}")
+}
+
+/// What a file that is no profile gets, with where a profile comes from.
+pub const NO_PROFILE: &str = "This file is not the profile of a deployment. Get one here: web app of the deployment → Connect → Download its profile.";
+
 /// Why a deployment was not added, in a message.
 fn not_added(reason: &str) -> String {
     let reason = reason.trim().trim_end_matches('.');
     if reason.ends_with("not a context file") || reason.ends_with("for a context file") {
-        "This file is not the profile of a deployment.".to_owned()
+        NO_PROFILE.to_owned()
     } else {
         plain(&format!("The deployment was not added: {reason}."))
     }
@@ -2797,7 +2808,7 @@ mod tests {
         assert_eq!(
             *person.file_questions.lock().unwrap(),
             [FileQuestion {
-                title: "Choose the profile of the deployment".to_owned(),
+                title: profile_title(),
                 filters: vec![
                     (
                         "Acme AI profile (archestra-context*.json)".to_owned(),
@@ -2869,8 +2880,8 @@ mod tests {
 
         // Not a profile, and one with an address that is refused: no run.
         for (text, told) in [
-            ("{}", "This file is not the profile of a deployment."),
-            ("not JSON", "This file is not the profile of a deployment."),
+            ("{}", NO_PROFILE),
+            ("not JSON", NO_PROFILE),
             (
                 r#"{ "format": 1, "kind": "archestra-context", "baseUrl": "http://new.example.com" }"#,
                 "The deployment was not added: http://new.example.com is not an address archestra can use. It must start with https:// (http:// works only for this computer).",

@@ -71,13 +71,13 @@ pub(super) fn stop(home: &Path) -> Result<bool, AutostartError> {
         .map_err(AutostartError::StopRunning)
 }
 
-/// `archestra bridge enable-auto-start` on Windows.
+/// `archestra enable-auto-start` on Windows.
 #[cfg(windows)]
 pub(super) fn enable(options: &super::Options<'_>) -> Result<(), AutostartError> {
     add_to_login(options, &mut SystemRunKey)
 }
 
-/// `archestra bridge disable-auto-start` on Windows.
+/// `archestra disable-auto-start` on Windows.
 #[cfg(windows)]
 pub(super) fn disable(_home: &Path) -> Result<bool, AutostartError> {
     remove_from_login(&mut SystemRunKey)
@@ -363,7 +363,7 @@ mod tests {
 
         fn run_value(&self) -> String {
             format!(
-                "\"{}\" bridge start --config \"{}\" --background",
+                "\"{}\" background --config \"{}\"",
                 layout::program_path(self.home.path()).display(),
                 self.config_path.display()
             )
@@ -388,7 +388,7 @@ mod tests {
             [
                 "stop".to_owned(),
                 format!(
-                    "start bridge start --config {} --background",
+                    "start background --config {}",
                     fixture.config_path.display()
                 ),
             ]
@@ -511,7 +511,7 @@ mod tests {
         let value = run_value(&command);
         assert_eq!(
             value,
-            r#""C:\Users\Anna Maria\.archestra\bin\archestra.exe" bridge start --config "C:\Users\Anna Maria\.archestra\mcp-bridge\config.yaml" --background"#
+            r#""C:\Users\Anna Maria\.archestra\bin\archestra.exe" background --config "C:\Users\Anna Maria\.archestra\mcp-bridge\config.yaml""#
         );
     }
 }

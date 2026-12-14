@@ -1,10 +1,11 @@
 //! `archestra`: the command line of the Archestra program for a user's
-//! computer. `archestra connect` and `archestra disconnect` for the apps,
-//! `archestra context` for the Archestras it knows, the actions of the MCP
-//! bridge (`archestra bridge start`, `stop`, `enable-auto-start`,
-//! `disable-auto-start`), `archestra tray`, `archestra setup`, `archestra
-//! update` and `archestra uninstall`.
-//! Where rooms are on, also `archestra rooms`.
+//! computer. `archestra install`, `archestra connect` and `archestra
+//! disconnect` for the apps, `archestra context` for the Archestras it
+//! knows, the actions of the MCP bridge (`archestra bridge start`, `stop`,
+//! `status`), `archestra enable-auto-start`, `archestra disable-auto-start`,
+//! `archestra tray`, `archestra setup`, `archestra update` and `archestra
+//! uninstall`. Where rooms are on, also `archestra rooms`; where the dreamer
+//! is on, also `archestra dreamer`. The OS runs `archestra background`.
 
 mod cli;
 
@@ -15,10 +16,13 @@ use archestra_cli::connect::commands::{self, Exit, Host, ThisComputer};
 use archestra_cli::connect::events::{Event, EventStream, EventTerminal};
 use archestra_cli::connect::progress::Quiet;
 use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
-use archestra_cli::connect::{Environment, Line, Options, Progress, SystemRunner, install};
+use archestra_cli::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_cli::windowless::{End, WindowlessTerminal};
-use archestra_cli::{bridge, contexts, links, rooms, startup_check, tray, uninstall, update};
-use cli::{Command, Invocation};
+use archestra_cli::{
+    background, bridge, contexts, dreamer, install, links, rooms, startup_check, tray, uninstall,
+    update,
+};
+use cli::{Command, Enabled, Invocation};
 use tracing::error;
 
 fn main() -> ExitCode {
@@ -29,12 +33,15 @@ fn main() -> ExitCode {
     if words.next().as_deref() == Some("startup-check") {
         return run_startup_check(words);
     }
-    // Rooms are off by default: where they are off, the command line does
-    // not know the word.
-    let rooms_enabled = rooms::enabled();
+    // Rooms and the dreamer are off by default: where one is off, the
+    // command line does not know its word.
+    let enabled = Enabled {
+        rooms: rooms::enabled(),
+        dreamer: dreamer::enabled(),
+    };
     // The hook of a device where rooms were turned off again says nothing.
     let mut words = std::env::args().skip(1);
-    if !rooms_enabled
+    if !enabled.rooms
         && words.next().as_deref() == Some("rooms")
         && words.next().as_deref() == Some("hook")
     {
@@ -53,18 +60,18 @@ fn main() -> ExitCode {
             by_double_click: true,
         }
     } else {
-        match cli::parse(arguments, rooms_enabled) {
+        match cli::parse(arguments, enabled) {
             Ok(Invocation::Run(command)) => command,
             Ok(Invocation::Help(help)) => {
-                println!("{}", help.shown(rooms_enabled));
+                println!("{}", help.shown(enabled));
                 return ExitCode::SUCCESS;
             }
             Ok(Invocation::Version) => {
-                println!("{}", install::version_text());
+                println!("{}", connect::install::version_text());
                 return ExitCode::SUCCESS;
             }
             Err(error) => {
-                eprintln!("{error}\n\n{}", error.help().shown(rooms_enabled));
+                eprintln!("{error}\n\n{}", error.help().shown(enabled));
                 return ExitCode::from(2);
             }
         }
@@ -86,20 +93,28 @@ fn main() -> ExitCode {
     match &command {
         _ if shown == Shown::NoWindow => archestra_cli::windowless::close_own_console(),
         // In the background: they show a tray icon or nothing.
-        Command::Tray(_) | Command::BridgeStart(_) => {}
+        Command::Tray(_) | Command::BridgeStart(_) | Command::Background(_) => {}
         // A command for a person, from the Run dialog or a shortcut: with
         // no console it would run where nobody sees it.
         _ => archestra_cli::windowless::open_console_for_a_person(),
     }
 
-    // The MCP bridge in the background writes to its log file. launchd sends
-    // the output there on macOS; on Windows and Linux the program does it.
+    // `archestra` in the background writes to the log file of the MCP
+    // bridge. launchd sends the output there on macOS; on Windows and Linux
+    // the program does it.
+    let background = matches!(
+        &command,
+        Command::Background(_)
+            | Command::BridgeStart(bridge::start::StartArgs {
+                background: true,
+                ..
+            })
+    );
     #[cfg(any(target_os = "linux", windows))]
-    let log_file = match &command {
-        Command::BridgeStart(args) if args.background => {
-            bridge::start::write_output_to_log_file().err()
-        }
-        _ => None,
+    let log_file = if background {
+        bridge::start::write_output_to_log_file().err()
+    } else {
+        None
     };
     // The tray icon writes to its own log file: it has no console. On Linux
     // the file opens at the first line, so that a desktop with no tray
@@ -119,10 +134,8 @@ fn main() -> ExitCode {
     #[cfg(not(any(windows, target_os = "linux")))]
     let tray_log: Option<std::fs::File> = None;
     // In a terminal the user reads plain sentences: only warnings and errors
-    // show there, without a time or a module. The log file of the MCP bridge
-    // in the background keeps everything from info up, and so does the one
-    // of the tray icon. RUST_LOG overrides.
-    let background = matches!(&command, Command::BridgeStart(args) if args.background);
+    // show there, without a time or a module. The log file keeps everything
+    // from info up, and so does the one of the tray icon. RUST_LOG overrides.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(if background || tray_log.is_some() {
             "info"
@@ -155,6 +168,11 @@ fn main() -> ExitCode {
     }
 
     match command {
+        Command::Install(args) => or_report(install::run(args)),
+        Command::Background(args) => background::run(args).unwrap_or_else(|error| {
+            error!(%error, "archestra cannot run in the background");
+            ExitCode::FAILURE
+        }),
         Command::Connect(args) => {
             let shown = Shown::events(args.events);
             let cancel = CancelRequest::default();
@@ -185,8 +203,8 @@ fn main() -> ExitCode {
         },
         Command::BridgeStop => or_report(bridge::stop::run()),
         Command::BridgeStatus => or_report(bridge::status::run()),
-        Command::BridgeEnableAutoStart => or_report(bridge::at_login::enable()),
-        Command::BridgeDisableAutoStart => or_report(bridge::at_login::disable()),
+        Command::EnableAutoStart => or_report(bridge::at_login::enable()),
+        Command::DisableAutoStart => or_report(bridge::at_login::disable()),
         Command::Context { command, events } => for_the_apps_with(Shown::events(events), |host| {
             contexts::commands::run(&command, host)
         }),
@@ -217,6 +235,7 @@ fn main() -> ExitCode {
             }
             result => or_report(result),
         },
+        Command::Dreamer(command) => or_report(dreamer::run(command)),
         #[cfg(feature = "dev-commands")]
         Command::DevApplyPlan(plan) => for_the_apps_with(Shown::Terminal, |host| {
             commands::dev::apply_plan(&plan, host)

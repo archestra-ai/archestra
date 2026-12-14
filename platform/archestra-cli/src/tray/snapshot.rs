@@ -13,7 +13,7 @@ use super::model::{
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::control_plane::ServedProgram;
-use crate::bridge::{state_file, update};
+use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
 use crate::connect::manifest::{self, ManifestError};
@@ -22,7 +22,7 @@ use crate::connect::receipt::{self, Receipt};
 use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, host_of};
-use crate::{layout, program};
+use crate::{layout, program, update};
 
 /// How long the check waits for Archestra: it runs again soon.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -565,13 +565,10 @@ mod tests {
         fn status(&self, _home: &Path) -> Result<Status, String> {
             Ok(self.0.get())
         }
-        fn stop(&self, _: &Path) -> Result<bool, String> {
-            unreachable!()
-        }
         fn disable(&self, _: &Path) -> Result<bool, String> {
             unreachable!()
         }
-        fn enable(&self, _: &Path, _: &Path) -> Result<(), String> {
+        fn enable(&self, _: &Path) -> Result<(), String> {
             unreachable!()
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {

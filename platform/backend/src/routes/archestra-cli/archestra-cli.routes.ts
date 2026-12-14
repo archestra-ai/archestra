@@ -36,9 +36,11 @@ import {
  * The `archestra` program that a user runs on their own computer, for
  * example `archestra bridge start` for the MCP bridge, the scripts that the
  * command of the MCP bridge setup dialog runs to download and start it, the
- * context file that the Connect page saves beside a downloaded program, and
- * the brand icon that the program's tray icon shows. Public: neither the
- * program, the scripts, the context file nor the icon are secret.
+ * install commands run to download and install it, what the program asks to
+ * update itself, the context file that the Connect page saves beside a
+ * downloaded program, and the brand icon that the program's tray icon shows.
+ * Public: neither the program, the scripts, the context file nor the icon
+ * are secret, and a device with no sign-in (rooms only) updates too.
  */
 const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // Before `/:target`: a fixed path wins over a parameter in Fastify, and
@@ -190,6 +192,43 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.get(
+    `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/:target/info`,
+    {
+      schema: {
+        operationId: RouteId.GetArchestraCliInfo,
+        description:
+          "The archestra program this deployment serves for one operating system and CPU: its version, the SHA-256 of its file, and whether the program may update itself. The program asks this to update itself.",
+        // white-label-ok: names the `archestra` program, which keeps its name in every deployment
+        tags: ["Archestra CLI"],
+        params: z.object({
+          target: z.string().regex(programTargetPattern()),
+        }),
+        response: {
+          200: z.object({
+            version: z.string().nullable(),
+            sha256: z.string(),
+            // The name the program reads, as in the tunnel data.
+            auto_update: z.boolean(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const program = await servedProgramService.getServedProgram(
+        request.params.target,
+      );
+      if (!program) {
+        throw new ApiError(404, PROGRAM_NOT_OFFERED);
+      }
+      return {
+        version: program.version,
+        sha256: program.sha256,
+        auto_update: true,
+      };
+    },
+  );
+
+  fastify.get(
     `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/:target`,
     {
       schema: {
@@ -242,14 +281,14 @@ const INSTALL_SCRIPTS = [
     name: "install.sh",
     operationId: RouteId.GetArchestraCliInstallScript,
     description:
-      "The shell script that sets up the MCP bridge on macOS and Linux: it downloads the archestra program and runs archestra bridge start with its arguments.",
+      "The shell script that installs the archestra program on macOS and Linux: it downloads the program and runs archestra install with the --url it is given.",
     text: INSTALL_SH,
   },
   {
     name: "install.ps1",
     operationId: RouteId.GetArchestraCliPowershellInstallScript,
     description:
-      "The PowerShell script that sets up the MCP bridge on Windows: it downloads the archestra program and runs archestra bridge start with ARCHESTRA_URL and ARCHESTRA_SETUP_CODE.",
+      "The PowerShell script that installs the archestra program on Windows: it downloads the program and runs archestra install with ARCHESTRA_URL.",
     text: INSTALL_PS1,
   },
 ] as const;

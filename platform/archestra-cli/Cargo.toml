@@ -25,6 +25,9 @@ dev-commands = []
 # The SHA-256 of the program file, for the update of the program. reqwest
 # has this crate already (rustls uses it), so it adds no crate.
 aws-lc-rs = { version = "1.18", default-features = false }
+# The Miner of the dreamer: reads Claude Code sessions, builds the prompts of
+# the model calls and reads their answers. It needs no crate the program lacks.
+dreamer_core = { path = "../archestra-rs/dreamer-core" }
 # jitter for the retry backoff, and the request id of a state report.
 fastrand = "2"
 # rustls with the OS trust store (a company CA works), no native-tls/openssl.

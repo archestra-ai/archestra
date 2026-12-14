@@ -48,12 +48,9 @@ pub struct Context {
     /// `~/.archestra`, with `/`. `None`: this computer is not linked there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_config: Option<String>,
-    /// How the person left this context's MCP bridge when they switched
-    /// away.
+    /// The MCP bridge of this context ran when the person switched away.
     #[serde(default, skip_serializing_if = "is_false")]
     pub bridge_was_running: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub bridge_at_login: bool,
     /// What the manifest of the deployment last said: it keeps the setup of
     /// a client that is disconnected here, and gives the setup's fresh plan
     /// for its token. A disconnect with no answer from the deployment goes
@@ -335,7 +332,6 @@ impl Contexts {
             app_name: None,
             bridge_config: None,
             bridge_was_running: false,
-            bridge_at_login: false,
             setup_refresh: false,
             platform_version: None,
             other: Map::new(),
@@ -644,7 +640,6 @@ mod tests {
         assert_eq!(context.name, "acme");
         assert_eq!(context.app_name.as_deref(), Some("Acme AI"));
         assert!(context.bridge_was_running);
-        assert!(!context.bridge_at_login);
         assert_eq!(
             context.bridge_config_path(home.path()),
             Some(

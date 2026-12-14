@@ -160,6 +160,8 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="steer_agent_run"></span>[`steer_agent_run`](/docs/reference/archestra-mcp-server/agents#steer_agent_run)
 - <span id="cancel_agent_run"></span>[`cancel_agent_run`](/docs/reference/archestra-mcp-server/agents#cancel_agent_run)
 - <span id="post_agent_run_message"></span>[`post_agent_run_message`](/docs/reference/archestra-mcp-server/agents#post_agent_run_message)
+- <span id="post_channel_message"></span>[`post_channel_message`](/docs/reference/archestra-mcp-server/agents#post_channel_message)
+- <span id="read_channel_messages"></span>[`read_channel_messages`](/docs/reference/archestra-mcp-server/agents#read_channel_messages)
 - <span id="post_agent_run_file"></span>[`post_agent_run_file`](/docs/reference/archestra-mcp-server/agents#post_agent_run_file)
 - <span id="transfer_credential"></span>[`transfer_credential`](/docs/reference/archestra-mcp-server/agents#transfer_credential)
 

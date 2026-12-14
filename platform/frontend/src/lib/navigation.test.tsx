@@ -1,9 +1,15 @@
 import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { createBrowserRouter, RouterProvider } from "react-router";
-import { beforeEach, describe, expect, it } from "vitest";
+import {
+  createBrowserRouter,
+  createMemoryRouter,
+  RouterProvider,
+} from "react-router";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type AppRouter,
+  configureNavigation,
+  isNavigationPending,
   usePathname,
   useRouter,
   useSearchParams,
@@ -36,6 +42,46 @@ function renderApp(url: string) {
 }
 
 const shown = () => screen.getByRole("status").textContent;
+
+afterEach(() => {
+  configureNavigation({ prefetch: () => undefined, isPending: () => false });
+});
+
+it("observes a loading destination even after its caller unmounts", async () => {
+  let finishLoading: (() => void) | undefined;
+  const pendingRouter = createMemoryRouter([
+    { path: "/", element: <output>chat</output> },
+    {
+      path: "/projects",
+      lazy: () =>
+        new Promise((resolve) => {
+          finishLoading = () =>
+            resolve({ Component: () => <output>projects</output> });
+        }),
+    },
+  ]);
+  configureNavigation({
+    prefetch: () => undefined,
+    isPending: () => pendingRouter.state.navigation.state !== "idle",
+  });
+  const view = render(<RouterProvider router={pendingRouter} />);
+  expect(isNavigationPending()).toBe(false);
+  let navigation: Promise<void> | undefined;
+  await act(async () => {
+    navigation = pendingRouter.navigate("/projects");
+  });
+  expect(pendingRouter.state.location.pathname).toBe("/");
+  expect(isNavigationPending()).toBe(true);
+  view.unmount();
+  expect(isNavigationPending()).toBe(true);
+  await act(async () => {
+    finishLoading?.();
+    await navigation;
+  });
+  expect(pendingRouter.state.location.pathname).toBe("/projects");
+  expect(isNavigationPending()).toBe(false);
+  pendingRouter.dispose();
+});
 
 describe("a URL written in place", () => {
   beforeEach(() => {

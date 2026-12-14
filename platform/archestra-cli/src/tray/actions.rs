@@ -453,16 +453,14 @@ pub struct Seams<'a> {
     pub runs: &'a Runs,
 }
 
-/// "Start at login" is one switch for everything: the MCP bridge of the
-/// connected deployment is in the start at login when the tray icon is
-/// (`on`), and out of it when the tray icon is not.
+/// "Start at login" is one switch for everything: `archestra` in the
+/// background, which runs the MCP bridge, is in the start at login when the
+/// tray icon is (`on`), and out of it when the tray icon is not.
 ///
-/// The tray icon calls this at its start and after each run. The runs put
-/// the MCP bridge there by themselves: the first link of a computer, and
-/// the connect of a deployment that had it there. A deployment that is
-/// disconnected, or that this computer is not linked to, has no MCP bridge
-/// at login: nothing to do. Nothing changes while a run moves the MCP
-/// bridge: that run ends with this call.
+/// The tray icon calls this at its start and after each run. The first link
+/// of a computer puts `archestra` there by itself. A deployment that this
+/// computer is not linked to has no MCP bridge: nothing to do. Nothing
+/// changes while a run moves the MCP bridge: that run ends with this call.
 pub fn keep_bridge_login(home: &Path, on: bool, bridge: &dyn BridgeControl, runs: &Runs) {
     if runs.switching() || runs.bridge() {
         return;
@@ -470,16 +468,13 @@ pub fn keep_bridge_login(home: &Path, on: bool, bridge: &dyn BridgeControl, runs
     let Ok(contexts) = contexts::load(home).ready() else {
         return;
     };
-    if contexts.disconnected {
-        return;
-    }
-    let Some(config) = contexts
+    let linked = contexts
         .current()
         .and_then(|context| context.bridge_config_path(home))
-        .filter(|config| config.is_file())
-    else {
+        .is_some_and(|config| config.is_file());
+    if !linked {
         return;
-    };
+    }
     let Ok(status) = bridge.status(home) else {
         return;
     };
@@ -487,7 +482,7 @@ pub fn keep_bridge_login(home: &Path, on: bool, bridge: &dyn BridgeControl, runs
         return;
     }
     let changed = if on {
-        bridge.enable(home, &config)
+        bridge.enable(home)
     } else {
         bridge.disable(home).map(drop)
     };
@@ -2729,14 +2724,11 @@ mod tests {
                 auto_start: self.at_login.get(),
             })
         }
-        fn stop(&self, _: &Path) -> Result<bool, String> {
-            unreachable!("the start at login stops nothing")
-        }
         fn disable(&self, _: &Path) -> Result<bool, String> {
             self.asked.borrow_mut().push("disable");
             Ok(self.at_login.replace(false))
         }
-        fn enable(&self, _: &Path, _: &Path) -> Result<(), String> {
+        fn enable(&self, _: &Path) -> Result<(), String> {
             self.asked.borrow_mut().push("enable");
             self.at_login.set(true);
             Ok(())
@@ -2746,11 +2738,10 @@ mod tests {
         }
     }
 
-    /// "Start at login" is one switch: the MCP bridge of the connected
-    /// deployment is in the start at login when the tray icon is, and only
-    /// then. A deployment that this computer is not linked to, or that is
-    /// disconnected, has no MCP bridge at login, and a run that moves the
-    /// MCP bridge is left alone.
+    /// "Start at login" is one switch: `archestra` in the background, which
+    /// runs the MCP bridge, is in the start at login when the tray icon is,
+    /// and only then. A deployment that this computer is not linked to has
+    /// no MCP bridge, and a run that moves the MCP bridge is left alone.
     #[test]
     fn the_mcp_bridge_starts_at_login_when_the_tray_icon_does() {
         let home = home();
@@ -2793,12 +2784,12 @@ mod tests {
             assert!(asked(&bridge).is_empty());
         }
 
-        // Disconnected: its MCP bridge is not at login, whatever the switch
-        // says. The connect puts it back.
+        // Disconnected: `archestra` in the background still updates the
+        // program, so it follows the switch as well.
         contexts.disconnected = true;
         contexts::save(home.path(), &contexts).expect("contexts");
         keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
+        assert_eq!(asked(&bridge), ["enable"]);
     }
 
     #[test]

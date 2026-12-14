@@ -3,9 +3,9 @@
 //! there before it sets up the first app: a program that was downloaded and
 //! run from another folder then stays usable after the download is gone.
 //!
-//! It also puts that folder on the user's `PATH`, as the first start of the
-//! MCP bridge does. It never starts the MCP bridge. A bridge that runs in
-//! the background is started again on the new program.
+//! It also puts that folder on the user's `PATH`, as `archestra install`
+//! does. It never starts the MCP bridge. `archestra` that runs in the
+//! background is started again on the new program.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use super::manifest::version;
 use super::plan::PROGRAM_VERSION;
-use crate::bridge::{autostart, update};
-use crate::{layout, shell_path};
+use crate::bridge::autostart;
+use crate::{layout, shell_path, update};
 
 /// How long the installed program may take to say its version.
 const VERSION_WAIT: Duration = Duration::from_secs(5);
@@ -80,21 +80,18 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
             return Ok(Installed::Kept);
         }
     }
-    let bridge_config = crate::contexts::current_bridge_config(home)
-        .filter(|config| config.is_file())
-        .filter(|_| autostart::status_at(home).is_ok_and(|status| status.running));
-    if let Some(bridge_config) = bridge_config {
-        // The start of the MCP bridge installs the program and starts the
-        // bridge again on it, as `archestra update` does.
+    if runs_in_the_background(home) {
+        // `archestra install` puts the program there and starts `archestra`
+        // in the background again on it, as `archestra update` does.
         let mut command = Command::new(current);
         command
-            .args(update::install_arguments(&bridge_config))
+            .args(update::install_arguments())
             .stdin(Stdio::null());
         crate::bridge::process_tree::share_console(&mut command);
         let status = command.status()?;
         if !status.success() {
             return Err(io::Error::other(format!(
-                "the MCP bridge did not start again on the new program ({status})"
+                "archestra did not start again in the background on the new program ({status})"
             )));
         }
         return Ok(Installed::Copied {
@@ -106,11 +103,32 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
     // The program works without it: the shell functions use its full path.
     let on_path_now = shell_path::add(home)
         .inspect_err(|error| tracing::warn!(%error, "archestra is not on the PATH"))
-        .is_ok_and(|added| added != shell_path::Added::AlreadyOnPath);
+        .is_ok_and(|added| newly_on_path(&added));
     Ok(Installed::Copied {
         to: target,
         on_path_now,
     })
+}
+
+/// The `PATH` of the user got the folder of the program with this run. A
+/// startup file of a shell does not say whether it had the lines before.
+fn newly_on_path(added: &shell_path::Added) -> bool {
+    #[cfg(windows)]
+    {
+        *added != shell_path::Added::AlreadyOnPath
+    }
+    #[cfg(unix)]
+    {
+        let _ = added;
+        true
+    }
+}
+
+/// `archestra` runs in the background, and `archestra install` can start it
+/// again: this computer knows the Archestra that its program comes from.
+pub(crate) fn runs_in_the_background(home: &Path) -> bool {
+    autostart::status_at(home).is_ok_and(|status| status.running)
+        && update::archestra_url(home).is_some()
 }
 
 /// Puts the program file `from` in the place of the installed program.

@@ -87,6 +87,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { agentAction, getAgentActionModel } from "./agent-actions-model";
+import { AgentChannelToolsNotice } from "./agent-channel-tools-notice";
 import { AgentConnectContent } from "./agent-connect-content";
 import {
   AGENT_PAGE_CONFIGS,
@@ -809,6 +810,15 @@ function AgentDetails({
           />
         </div>
       )}
+      {section === "general" &&
+        kind === "agent" &&
+        !isBuiltIn &&
+        !isGone &&
+        !agent.accessAllTools && (
+          <div className="mb-4 empty:hidden">
+            <AgentChannelToolsNotice agentId={agent.id} canAssign={canEdit} />
+          </div>
+        )}
       {section === "general" && kind === "agent" && !isBuiltIn && !isGone && (
         <div className="mb-4">
           <AgentWorkSources

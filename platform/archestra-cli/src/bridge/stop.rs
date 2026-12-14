@@ -1,25 +1,34 @@
-//! `archestra bridge stop`: stops the MCP bridge that runs in the background.
+//! `archestra bridge stop`: turns the MCP bridge off. `archestra` in the
+//! background stops it within a few seconds and keeps running, so the
+//! program still updates itself.
 //!
-//! Nothing else changes: the start at login stays as it is (`archestra
-//! bridge disable-auto-start` removes it), and the config file and the device key stay,
-//! so a later `archestra bridge start` continues with no sign-in. An MCP
-//! bridge that runs in a terminal (`--foreground`) is not in the background:
-//! stop it there with Ctrl-C.
+//! The MCP bridge stays off, also after a new login, until `archestra bridge
+//! start`. The config file and the device key stay, so that start continues
+//! with no sign-in. An MCP bridge that runs in a terminal (`--foreground`) is
+//! not in the background: stop it there with Ctrl-C.
 
 use std::process::ExitCode;
 
-use super::autostart::{self, AutostartError};
+use super::autostart::AutostartError;
+use crate::layout;
 
 /// Runs `archestra bridge stop`. Nothing to stop is a success.
 pub fn run() -> Result<ExitCode, AutostartError> {
-    println!("{}", report(autostart::stop()?));
+    let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
+    // The MCP bridge of the current context. With none: the config file of
+    // before contexts.
+    let config_path = crate::contexts::current_bridge_config(&home)
+        .unwrap_or_else(|| layout::bridge_config_path(&home));
+    let stopped = config_path.is_file()
+        && super::turn_off(&config_path).map_err(AutostartError::StopRunning)?;
+    println!("{}", report(stopped));
     Ok(ExitCode::SUCCESS)
 }
 
 fn report(stopped: bool) -> &'static str {
     if stopped {
         "Stopped the MCP bridge. `archestra bridge start` starts it again.\n\
-         Auto-start did not change: `archestra bridge disable-auto-start` turns it off."
+         archestra still runs in the background and keeps itself up to date."
     } else {
         "The MCP bridge does not run in the background."
     }
@@ -30,10 +39,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn report_says_what_stop_did_and_that_the_start_at_login_stays() {
+    fn report_says_what_stop_did_and_that_archestra_keeps_running() {
         assert!(report(false).starts_with("The MCP bridge does not run"));
         let stopped = report(true);
         assert!(stopped.starts_with("Stopped the MCP bridge"));
-        assert!(stopped.contains("Auto-start did not change"));
+        assert!(stopped.contains("archestra still runs in the background"));
     }
 }

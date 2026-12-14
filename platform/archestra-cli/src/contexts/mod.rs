@@ -157,45 +157,59 @@ impl Loaded {
     }
 }
 
-/// What a command needs of the MCP bridge to move it from one context to
-/// another. [`OsBridge`] is the real one; a test gives a recorder, so that
-/// no test touches launchd, systemd or the registry.
+/// What a command needs of the MCP bridge and of `archestra` in the
+/// background ([`crate::background`]), which runs it. [`OsBridge`] is the
+/// real one; a test gives a recorder, so that no test touches launchd,
+/// systemd or the registry.
+///
+/// `archestra` in the background runs the MCP bridge of the connected
+/// context, while that bridge is on. So a switch of context or a disconnect
+/// stops nothing here: the file of the contexts says which MCP bridge runs.
 pub trait BridgeControl {
-    /// What the OS says of the MCP bridge now.
+    /// `running`: `archestra` runs in the background, with the MCP bridge
+    /// of the connected context. `auto_start`: `archestra` starts at login.
     fn status(&self, home: &Path) -> Result<Status, String>;
-    /// Stops the MCP bridge in the background. `false`: none ran.
-    fn stop(&self, home: &Path) -> Result<bool, String>;
-    /// Takes the MCP bridge out of the start at login. `false`: it was not
-    /// there.
-    fn disable(&self, home: &Path) -> Result<bool, String>;
-    /// Puts the MCP bridge of `config` into the start at login.
-    fn enable(&self, home: &Path, config: &Path) -> Result<(), String>;
-    /// Starts the MCP bridge of `config` in the background.
+    /// Turns the MCP bridge of `config` on, and starts `archestra` in the
+    /// background when it does not run.
     fn start(&self, home: &Path, config: &Path) -> Result<(), String>;
+    /// Puts `archestra` in the background into the start at login.
+    fn enable(&self, home: &Path) -> Result<(), String>;
+    /// Takes `archestra` in the background out of the start at login.
+    /// `false`: it was not there.
+    fn disable(&self, home: &Path) -> Result<bool, String>;
 }
 
-/// The MCP bridge of this computer, through [`autostart`].
+/// `archestra` in the background on this computer, through [`autostart`].
 pub struct OsBridge;
 
 impl BridgeControl for OsBridge {
     fn status(&self, home: &Path) -> Result<Status, String> {
-        autostart::status_at(home).map_err(|error| error.to_string())
+        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
+        let on = bridge_config_to_run(home).is_some_and(|config| crate::bridge::is_on(&config));
+        Ok(Status {
+            running: os.running && on,
+            ..os
+        })
     }
 
-    fn stop(&self, home: &Path) -> Result<bool, String> {
-        autostart::stop_at(home).map_err(|error| error.to_string())
+    fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
+        crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
+        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
+        if os.running {
+            return Ok(());
+        }
+        // With the config file of before contexts, it follows the contexts.
+        autostart::start_at(home, &layout::bridge_config_path(home))
+            .map_err(|error| error.to_string())
+    }
+
+    fn enable(&self, home: &Path) -> Result<(), String> {
+        autostart::enable_at(home, &layout::bridge_config_path(home))
+            .map_err(|error| error.to_string())
     }
 
     fn disable(&self, home: &Path) -> Result<bool, String> {
         autostart::disable_at(home).map_err(|error| error.to_string())
-    }
-
-    fn enable(&self, home: &Path, config: &Path) -> Result<(), String> {
-        autostart::enable_at(home, config).map_err(|error| error.to_string())
-    }
-
-    fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
-        autostart::start_at(home, config).map_err(|error| error.to_string())
     }
 }
 
@@ -375,13 +389,12 @@ pub struct Switched {
 /// Makes `id` the connected context of `contexts`, writes the file, and
 /// moves the MCP bridge:
 ///
-/// 1. The context being left keeps how its MCP bridge was: running, and in
-///    the start at login.
-/// 2. That MCP bridge stops, and leaves the start at login.
-/// 3. `id` is the current one, and it is connected.
-/// 4. When `id` is linked: it goes back into the start at login as the
-///    person left it, and it starts ([`BridgeStart`]): the MCP bridge runs
-///    with the connected deployment.
+/// 1. The context being left keeps whether its MCP bridge ran.
+/// 2. `id` is the current one, and it is connected. `archestra` in the
+///    background stops the MCP bridge of the context before within a few
+///    seconds: it runs the one of the connected context only.
+/// 3. When `id` is linked, its MCP bridge starts ([`BridgeStart`]): the MCP
+///    bridge runs with the connected deployment.
 ///
 /// A current context that is disconnected gave its MCP bridge up already.
 /// A step of the MCP bridge that fails is a warning: the switch stands.
@@ -419,11 +432,11 @@ pub(crate) fn switch(
     Ok(switched)
 }
 
-/// The connected context gives its MCP bridge up: it keeps how the bridge
-/// was (running, and in the start at login), and the bridge stops and
-/// leaves the start at login. `true`: a bridge ran, or was in the start at
-/// login. A context that is disconnected gave it up before: nothing runs.
-/// The caller writes the contexts.
+/// The connected context gives its MCP bridge up: it keeps whether the
+/// bridge ran. `true`: it ran. A context that is disconnected gave it up
+/// before: nothing runs. The caller writes the contexts, and `archestra` in
+/// the background then stops the MCP bridge: it runs the one of the
+/// connected context only.
 fn park_bridge(
     home: &Path,
     contexts: &mut Contexts,
@@ -433,12 +446,13 @@ fn park_bridge(
     if contexts.disconnected {
         return false;
     }
-    let failed = |what: &str, error: String| format!("The MCP bridge {what}: {error}");
-    let (running, at_login) = match bridge.status(home) {
-        Ok(status) => (status.running, status.auto_start),
+    let running = match bridge.status(home) {
+        Ok(status) => status.running,
         Err(error) => {
-            warnings.push(failed("could not be asked how it runs", error));
-            (false, false)
+            warnings.push(format!(
+                "The MCP bridge could not be asked how it runs: {error}"
+            ));
+            false
         }
     };
     if let Some(leaving) = contexts.current.clone()
@@ -446,15 +460,8 @@ fn park_bridge(
         && leaving.bridge_config.is_some()
     {
         leaving.bridge_was_running = running;
-        leaving.bridge_at_login = at_login;
     }
-    if running && let Err(error) = bridge.stop(home) {
-        warnings.push(failed("did not stop", error));
-    }
-    if at_login && let Err(error) = bridge.disable(home) {
-        warnings.push(failed("is still in the start at login", error));
-    }
-    running || at_login
+    running
 }
 
 /// Whether the MCP bridge of a context starts when that context is the
@@ -469,9 +476,8 @@ pub(crate) enum BridgeStart {
     Caller,
 }
 
-/// The MCP bridge of a context that is connected again: back into the
-/// start at login as the person left it, and started (`start`). `false`:
-/// the context is not linked.
+/// The MCP bridge of a context that is connected again: started
+/// (`start`). `false`: the context is not linked.
 fn resume_bridge(
     home: &Path,
     target: &Context,
@@ -486,11 +492,6 @@ fn resume_bridge(
     else {
         return false;
     };
-    if target.bridge_at_login
-        && let Err(error) = bridge.enable(home, &config)
-    {
-        warnings.push(failed("is not in the start at login again", error));
-    }
     let start = match start {
         BridgeStart::Connect => true,
         BridgeStart::AsLeft => target.bridge_was_running,
@@ -827,17 +828,13 @@ fn to_remove(
 
 /// Removes the context `name`, as `archestra context remove <name>` does
 /// once the apps connected to it are disconnected. It refuses one that an
-/// app is still connected to. A linked context's MCP bridge stops,
+/// app is still connected to. A linked context's MCP bridge is turned off,
 /// Archestra removes this device, and its config file and folder go.
 ///
 /// Nothing else changes: the other contexts are what they were. When the
 /// current one goes, no context is the current one, and none is switched
 /// to: the person connects the next one.
-pub async fn remove(
-    home: &Path,
-    name: &str,
-    bridge: &dyn BridgeControl,
-) -> Result<Removed, ContextError> {
+pub async fn remove(home: &Path, name: &str) -> Result<Removed, ContextError> {
     let mut contexts = load(home).ready()?;
     let (context, apps) = to_remove(home, &contexts, name)?;
     if !apps.is_empty() {
@@ -846,7 +843,6 @@ pub async fn remove(
             apps,
         });
     }
-    let is_current = contexts.current.as_deref() == Some(context.id.as_str());
     let mut removed = Removed {
         name: context.name.clone(),
         base_url: context.base_url.clone(),
@@ -854,9 +850,14 @@ pub async fn remove(
         warnings: Vec::new(),
     };
     if let Some(config) = context.bridge_config_path(home) {
-        // The MCP bridge runs only for the current context.
-        if is_current {
-            stop_for_good(home, bridge, &mut removed.warnings);
+        // Off first: `archestra` in the background stops this MCP bridge,
+        // and does not sign in again when Archestra removed the device.
+        if config.is_file()
+            && let Err(error) = crate::bridge::turn_off(&config)
+        {
+            removed
+                .warnings
+                .push(format!("The MCP bridge could not be turned off: {error}"));
         }
         removed.device = Some(remove::unlink(&config).await);
         remove_bridge_config(&config);
@@ -867,37 +868,13 @@ pub async fn remove(
     Ok(removed)
 }
 
-/// Stops the MCP bridge and takes it out of the start at login: its config
-/// file goes.
-fn stop_for_good(home: &Path, bridge: &dyn BridgeControl, warnings: &mut Vec<String>) {
-    let status = match bridge.status(home) {
-        Ok(status) => status,
-        Err(error) => {
-            warnings.push(format!(
-                "The MCP bridge could not be asked how it runs: {error}"
-            ));
-            return;
-        }
-    };
-    if status.running
-        && let Err(error) = bridge.stop(home)
-    {
-        warnings.push(format!("The MCP bridge did not stop: {error}"));
-    }
-    if status.auto_start
-        && let Err(error) = bridge.disable(home)
-    {
-        warnings.push(format!(
-            "The MCP bridge is still in the start at login: {error}"
-        ));
-    }
-}
-
-/// Deletes an MCP bridge config file and the state file beside it. The
-/// folder `mcp-bridge` stays: the log files are there.
+/// Deletes an MCP bridge config file with the files beside it: its state,
+/// and that it is off. The folder `mcp-bridge` stays: the log files are
+/// there.
 fn remove_bridge_config(config: &Path) {
     let _ = fs::remove_file(config);
     let _ = fs::remove_file(crate::bridge::state_file::path_beside(config));
+    let _ = fs::remove_file(crate::bridge::stopped_path(config));
 }
 
 // ---- What the other commands keep ------------------------------------------
@@ -973,8 +950,32 @@ pub fn current_bridge_config(home: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The address of the current context, on a computer whose contexts are
+/// in `contexts.json`. `None`: no such file yet (a computer from before
+/// contexts), a file this program cannot read, or no current context.
+pub fn stored_current_address(home: &Path) -> Option<String> {
+    match load(home) {
+        Loaded::Ready(contexts) if contexts.is_stored() => {
+            contexts.current().map(|context| context.base_url.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The config file of the MCP bridge that `archestra` in the background
+/// runs: the one of the connected context. `None`: the current context is
+/// disconnected or has no link, or there is no current context.
+pub fn bridge_config_to_run(home: &Path) -> Option<PathBuf> {
+    if let Loaded::Ready(contexts) = load(home)
+        && contexts.disconnected
+    {
+        return None;
+    }
+    current_bridge_config(home)
+}
+
 /// The name of the current context when it is disconnected: its MCP bridge
-/// does not run, and does not start at login, until it is connected.
+/// does not run until it is connected.
 pub fn disconnected_current(home: &Path) -> Option<String> {
     match load(home) {
         Loaded::Ready(contexts) if contexts.disconnected => {

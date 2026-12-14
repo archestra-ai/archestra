@@ -11,11 +11,18 @@
 //! [`prepare`] signs the device in and does the first sync. [`Bridge::run`]
 //! does the work until Archestra rejects the device key. [`start`] and
 //! [`stop`] are the commands `archestra bridge start` and
-//! `archestra bridge stop`; [`at_login`] has `archestra bridge enable-auto-start` and
-//! `archestra bridge disable-auto-start`.
+//! `archestra bridge stop`; [`at_login`] has `archestra enable-auto-start` and
+//! `archestra disable-auto-start`.
+//!
+//! The MCP bridge in the background is a part of `archestra` in the
+//! background ([`crate::background`]): it runs while the bridge is on
+//! ([`is_on`]). `archestra bridge stop` turns it off and `archestra` keeps
+//! running, so the program still updates itself.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
@@ -49,14 +56,12 @@ pub mod stop;
 mod sync;
 mod template;
 pub(crate) mod timestamp;
-pub mod update;
 pub(crate) mod wait;
 #[cfg(windows)]
 pub(crate) mod win32;
 
 pub use backoff::Backoff;
 pub use state::{BridgeState, BridgeStatus, ServerState, ServerStatus, SyncState, Update};
-pub use update::AutoUpdate;
 
 use channels::{ChannelMap, Supervisor};
 use config::{Config, ConfigError, ControlPlaneConfig};
@@ -127,9 +132,7 @@ pub enum BridgeError {
     HttpClient(#[source] ControlPlaneError),
     #[error("cannot make the HTTP client for the local MCP servers: {0}")]
     LocalHttpClient(#[source] reqwest::Error),
-    #[error(
-        "no config file at {path}: run `archestra bridge start` with no --config to link this device first"
-    )]
+    #[error("no config file at {path}: give the address of Archestra with --url")]
     UrlRequired { path: PathBuf },
     #[error("--url must be an https:// address (http:// works only for localhost)")]
     InvalidUrl,
@@ -281,21 +284,43 @@ async fn sync_at_start(
     }
 }
 
-/// The error of [`served_program`].
-pub type ServedProgramError = ControlPlaneError;
-
 /// The HTTP client for the calls to Archestra.
 pub fn http_client() -> Result<reqwest::Client, ControlPlaneError> {
     control_plane::http_client()
 }
 
-/// Asks Archestra which `archestra` program it serves for this computer.
-/// `None`: it serves none.
-pub async fn served_program(
-    sign_in: &ControlPlaneConfig,
-) -> Result<Option<control_plane::ServedProgram>, ControlPlaneError> {
-    let control_plane = ControlPlane::new(control_plane::http_client()?, sign_in);
-    Ok(control_plane.tunnel_metadata().await?.program)
+/// The file that `archestra bridge stop` leaves next to the config file. While
+/// it is there, `archestra` in the background does not run the MCP bridge.
+pub fn stopped_path(config_path: &Path) -> PathBuf {
+    config_path.with_file_name("stopped")
+}
+
+/// The MCP bridge is on: the device is signed in (the config file is there)
+/// and `archestra bridge stop` did not turn it off.
+pub fn is_on(config_path: &Path) -> bool {
+    config_path.is_file() && !stopped_path(config_path).exists()
+}
+
+/// Turns the MCP bridge on: `archestra` in the background starts it within
+/// a few seconds.
+pub fn turn_on(config_path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(stopped_path(config_path)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Turns the MCP bridge off: `archestra` in the background stops it within a
+/// few seconds, and keeps it off, also after a new login, until `archestra
+/// bridge start`. `false`: it was off already.
+pub fn turn_off(config_path: &Path) -> io::Result<bool> {
+    let was_on = is_on(config_path);
+    let path = stopped_path(config_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, "")?;
+    Ok(was_on)
 }
 
 /// How a [`Bridge`] runs.
@@ -309,10 +334,9 @@ pub struct RunOptions {
     pub sync: SyncState,
     /// What the sync of [`prepare`] said of the program.
     pub update: Option<Update>,
-    /// `Some`: the MCP bridge updates itself. Only the MCP bridge that the
-    /// OS runs from `~/.archestra/bin/` gets it; a run in a terminal and a
-    /// test never replace a program.
-    pub auto_update: Option<AutoUpdate>,
+    /// How many commands of Archestra are in work. The update of the program
+    /// waits for none ([`crate::update::auto_update_loop`]).
+    pub in_flight: Arc<AtomicUsize>,
 }
 
 /// The tunnel client.
@@ -370,8 +394,7 @@ impl Bridge {
             channels: channels_rx.clone(),
         };
         let supervisor = Supervisor::new(local_http, timings, Variables::of_this_device());
-        // How many commands of Archestra are in work: an update waits for none.
-        let in_flight = std::sync::atomic::AtomicUsize::new(0);
+        let in_flight = options.in_flight.as_ref();
         let state_file = state_file::path_beside(&options.config_path);
 
         // All parts run in this one task. Only the poll loop ends: when the
@@ -379,7 +402,7 @@ impl Bridge {
         // servers.
         tokio::select! {
             () = supervisor.run(options.config_path.clone(), restarts_rx, channels_tx, state) => {}
-            () = dispatcher::poll_loop(Arc::clone(&control_plane), channels_rx, control, timings, state, &in_flight) => {}
+            () = dispatcher::poll_loop(Arc::clone(&control_plane), channels_rx, control, timings, state, in_flight) => {}
             () = sync::sync_loop(
                 &control_plane,
                 &options.control_plane,
@@ -394,17 +417,36 @@ impl Bridge {
                 state.subscribe(),
                 timings.state_report_delay,
             ) => {}
-            () = update::auto_update_loop(
-                options.auto_update.as_ref(),
-                &options.control_plane.base_url,
-                &options.config_path,
-                state.subscribe(),
-                &in_flight,
-                timings.sync_interval,
-            ) => {}
         }
         // No MCP server runs any more.
         state.send_modify(|state| state.servers.clear());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bridge_is_on_when_signed_in_until_a_stop_and_again_after_a_start() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config_path = dir.path().join("mcp-bridge/config.yaml");
+        // Not signed in: off, and a stop changes nothing that was on.
+        assert!(!is_on(&config_path));
+        std::fs::create_dir_all(config_path.parent().unwrap()).expect("mkdir");
+        std::fs::write(&config_path, "").expect("write");
+        assert!(is_on(&config_path));
+
+        assert!(turn_off(&config_path).expect("stop"));
+        assert!(!is_on(&config_path));
+        // A second stop: it was off already.
+        assert!(!turn_off(&config_path).expect("stop again"));
+
+        turn_on(&config_path).expect("start");
+        assert!(is_on(&config_path));
+        // A start of a bridge that is on is fine.
+        turn_on(&config_path).expect("start again");
+        assert!(is_on(&config_path));
     }
 }

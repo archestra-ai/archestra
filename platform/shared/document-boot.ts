@@ -34,6 +34,8 @@ export interface DocumentPublicEnv {
   fullWhiteLabeling: boolean;
   /** Present, and true, only where the deployment turns rooms on. */
   roomsEnabled?: true;
+  /** Present, and true, only where the deployment turns dreamer on. */
+  dreamerEnabled?: true;
 }
 
 /**

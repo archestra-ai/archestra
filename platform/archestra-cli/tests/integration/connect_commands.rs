@@ -159,18 +159,13 @@ impl BridgeControl for BridgeRecorder {
         })
     }
 
-    fn stop(&self, home: &Path) -> Result<bool, String> {
-        self.note("stop", None, home);
-        Ok(self.running.replace(false))
-    }
-
     fn disable(&self, home: &Path) -> Result<bool, String> {
         self.note("disable", None, home);
         Ok(self.at_login.replace(false))
     }
 
-    fn enable(&self, home: &Path, config: &Path) -> Result<(), String> {
-        self.note("enable", Some(config), home);
+    fn enable(&self, home: &Path) -> Result<(), String> {
+        self.note("enable", None, home);
         self.at_login.set(true);
         Ok(())
     }
@@ -2032,7 +2027,14 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
     let (code, out, err) = run(&installed, &["update"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(out.contains("nothing to update"), "{out}");
-    let newer = b"#!/bin/sh\necho 'archestra 9.9.9'\n";
+    // The new program installs itself, as `archestra install` does: it puts
+    // itself in the place of the installed one, which runs, with a rename.
+    // The PATH of the run has no `cp`.
+    let newer = format!(
+        "#!/bin/sh\nif [ \"$1\" = install ]; then /bin/cp \"$0\" '{0}.new' && /bin/mv '{0}.new' '{0}'; exit; fi\necho 'archestra 9.9.9'\n",
+        installed.display()
+    );
+    let newer = newer.as_bytes();
     world.mock.serve_program(newer);
     let mut serves = manifest();
     serves["programVersion"] = json!("9.9.9");

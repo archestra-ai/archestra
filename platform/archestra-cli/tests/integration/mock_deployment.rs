@@ -155,6 +155,7 @@ impl MockDeployment {
             .route("/api/archestra-cli/known-origins", post(known_origins))
             .route("/api/archestra-cli/icon", get(icon))
             .route("/api/archestra-cli/{target}", get(program))
+            .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/client-connections", post(start))
             .route("/api/client-connections/runs/take", post(take))
             .route("/api/client-connections/poll", post(poll))
@@ -458,6 +459,22 @@ async fn icon(State(inner): State<Shared>, RawQuery(query): RawQuery) -> Respons
 async fn program(State(inner): State<Shared>) -> Response {
     match &inner.lock().expect("the mock state").program {
         Some(file) => file.clone().into_response(),
+        None => error(StatusCode::NOT_FOUND, "No program for this system"),
+    }
+}
+
+/// The program that the deployment serves, for an update: what its manifest
+/// names, as the server takes both from the same file.
+async fn program_info(State(inner): State<Shared>) -> Response {
+    let inner = inner.lock().expect("the mock state");
+    let manifest = inner.manifest.as_ref();
+    match manifest.and_then(|manifest| manifest["programSha256"].as_str()) {
+        Some(sha256) => Json(json!({
+            "version": manifest.and_then(|manifest| manifest["programVersion"].as_str()),
+            "sha256": sha256,
+            "auto_update": false,
+        }))
+        .into_response(),
         None => error(StatusCode::NOT_FOUND, "No program for this system"),
     }
 }

@@ -5,6 +5,7 @@ const { resolve } = require("node:path");
 const requireBackend = createRequire(resolve("backend/package.json"));
 for (const name of [
   "@archestra/app-runtime-rs",
+  "@archestra/dreamer-rs",
   "@archestra/image-rs",
   "@archestra/openappa-rs",
   "@archestra/router-rs",

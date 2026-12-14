@@ -600,8 +600,9 @@ async fn bridge_start_with_no_address_links_the_current_context() {
     contexts.current = Some(id.clone());
     contexts::save(home, &contexts).expect("save");
 
+    // The first link of a computer: the config file of before contexts.
     let target = context_commands::bridge_target(home, None).expect("target");
-    let config = layout::contexts_dir(home).join(&id).join("mcp-bridge.yaml");
+    let config = layout::bridge_config_path(home);
     assert_eq!(target.config_path, config);
     assert_eq!(target.url.as_deref(), Some(mock.base_url.as_str()));
     let prepared = archestra_cli::bridge::prepare(&archestra_cli::bridge::StartOptions {
@@ -632,22 +633,17 @@ async fn removing_a_linked_context_unlinks_this_device() {
     let mock = MockControlPlane::start().await;
     let home = tempfile::tempdir().expect("home");
     let id = linked_context(home.path(), &mock, "lab");
-    let bridge = BridgeRecorder::default();
-    bridge.running.set(true);
-    bridge.at_login.set(true);
     let folder = layout::contexts_dir(home.path()).join(&id);
     std::fs::write(folder.join("state.json"), "{}").expect("state");
 
-    let removed = contexts::remove(home.path(), "lab", &bridge)
-        .await
-        .expect("removed");
+    let removed = contexts::remove(home.path(), "lab").await.expect("removed");
     assert_eq!(
         removed.device,
         Some(archestra_cli::bridge::remove::DeviceRemoval::Removed)
     );
     assert_eq!(mock.device_removals(), 1);
-    // It was the current one: its MCP bridge stopped for good.
-    assert_eq!(bridge.calls(), ["stop", "disable"]);
+    // Its config file is gone: `archestra` in the background stops its MCP
+    // bridge, and stays in the start at login.
     assert!(!folder.exists());
     assert!(!layout::contexts_path(home.path()).exists());
 }
@@ -693,13 +689,8 @@ fn bridge_start_with_the_address_of_another_archestra_switches_to_it() {
     // With no address and a current context that is not linked: it is
     // linked now, as with its address.
     let target = context_commands::bridge_target(&home, None).expect("target");
-    let current = world.contexts().current().cloned().expect("current");
-    assert_eq!(
-        target.config_path,
-        layout::contexts_dir(&home)
-            .join(&current.id)
-            .join("mcp-bridge.yaml")
-    );
+    // The first link of a computer: the config file of before contexts.
+    assert_eq!(target.config_path, layout::bridge_config_path(&home));
     assert_eq!(target.url.as_deref(), Some(world.mock.base_url.as_str()));
 
     // The address of the current context: its link, and no switch.
@@ -746,12 +737,11 @@ fn bridge_start_with_the_address_of_another_archestra_switches_to_it() {
         contexts::current_bridge_config(&home),
         Some(other_config.clone())
     );
-    // The MCP bridge of the first one stopped; the start then starts the
-    // new one itself.
-    assert_eq!(bridge.calls(), ["stop"]);
+    // The first one keeps that its MCP bridge ran; the start then starts
+    // the new one itself, and `archestra` in the background stops the old.
+    assert!(bridge.calls().is_empty());
     let first = world.contexts().contexts[0].clone();
     assert!(first.bridge_was_running);
-    assert!(!first.bridge_at_login);
 
     // An address archestra cannot use is refused before anything.
     let refused = context_commands::bridge_target(&home, Some("http://archestra.example.com"));
@@ -783,30 +773,22 @@ fn context_use_moves_the_mcp_bridge() {
     machine.bridge.running.set(true);
     machine.bridge.at_login.set(true);
 
-    // To b: a's MCP bridge stops and leaves the start at login; b is
-    // linked, so its MCP bridge starts with the connect. It was never in
-    // the start at login, so it does not go there.
+    // To b: a keeps that its MCP bridge ran; b is linked, so its MCP bridge
+    // starts with the connect. The start at login is not the matter of a
+    // switch: `archestra` in the background stays there.
     let mut person = Person::away();
     assert_eq!(
         world.context(use_context("b"), &mut person, &machine),
         Exit::Done
     );
     let b_config = format!(".archestra/contexts/{b}/mcp-bridge.yaml");
-    assert_eq!(
-        machine.bridge.calls(),
-        [
-            "stop".to_owned(),
-            "disable".to_owned(),
-            format!("start {b_config}")
-        ]
-    );
+    assert_eq!(machine.bridge.calls(), [format!("start {b_config}")]);
     let saved = world.contexts();
     let left = saved.by_id(&a).expect("a");
-    assert!(left.bridge_was_running && left.bridge_at_login);
+    assert!(left.bridge_was_running);
     assert_eq!(saved.current.as_deref(), Some(b.as_str()));
 
-    // Back to a: the MCP bridge of b stops, and the one of a starts and is
-    // in the start at login again.
+    // Back to a: the MCP bridge of a starts.
     machine.bridge.calls.borrow_mut().clear();
     let mut person = Person::away();
     assert_eq!(
@@ -814,45 +796,35 @@ fn context_use_moves_the_mcp_bridge() {
         Exit::Done
     );
     let a_config = format!(".archestra/contexts/{a}/mcp-bridge.yaml");
-    assert_eq!(
-        machine.bridge.calls(),
-        [
-            "stop".to_owned(),
-            format!("enable {a_config}"),
-            format!("start {a_config}")
-        ]
-    );
+    assert_eq!(machine.bridge.calls(), [format!("start {a_config}")]);
 
-    // A disconnect of a stops its MCP bridge, and a remembers the start at
-    // login; the connect starts it again.
+    // A disconnect of a: it keeps that its MCP bridge ran, and the connect
+    // starts it again.
     machine.bridge.calls.borrow_mut().clear();
     let mut person = Person::away();
     let disconnect = ContextCommand::Disconnect { name: None };
     assert_eq!(world.context(disconnect, &mut person, &machine), Exit::Done);
-    assert_eq!(machine.bridge.calls(), ["stop", "disable"]);
+    assert!(machine.bridge.calls().is_empty());
     let saved = world.contexts();
     let left = saved.by_id(&a).expect("a");
-    assert!(left.bridge_was_running && left.bridge_at_login);
+    assert!(left.bridge_was_running);
     assert!(saved.disconnected && saved.current.as_deref() == Some(a.as_str()));
     machine.bridge.calls.borrow_mut().clear();
     let mut person = Person::away();
     let connect = ContextCommand::Connect { name: None };
     assert_eq!(world.context(connect, &mut person, &machine), Exit::Done);
-    assert_eq!(
-        machine.bridge.calls(),
-        [format!("enable {a_config}"), format!("start {a_config}")]
-    );
+    assert_eq!(machine.bridge.calls(), [format!("start {a_config}")]);
     assert!(!world.contexts().disconnected);
 
-    // To c, which is not linked: the MCP bridge stops, and the line says
-    // how to link it.
+    // To c, which is not linked: `archestra` in the background stops the
+    // MCP bridge, and the line says how to link it.
     machine.bridge.calls.borrow_mut().clear();
     let mut person = Person::away();
     assert_eq!(
         world.context(use_context("c"), &mut person, &machine),
         Exit::Done
     );
-    assert_eq!(machine.bridge.calls(), ["stop", "disable"]);
+    assert!(machine.bridge.calls().is_empty());
     assert_eq!(
         person.said.last().map(String::as_str),
         Some(

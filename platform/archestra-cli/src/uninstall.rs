@@ -6,9 +6,9 @@
 //!    is signed out of the MCP gateway first. If an app stays connected,
 //!    nothing else is removed.
 //! 2. Closes the tray icon, and removes it from the start at login with its
-//!    folder (`~/.archestra/tray`). Then stops the MCP bridge and removes it
-//!    from the start at login. If one of them fails, nothing else is
-//!    removed.
+//!    folder (`~/.archestra/tray`). Then stops `archestra` in the
+//!    background, with the MCP bridge, and removes it from the start at
+//!    login. If one of them fails, nothing else is removed.
 //! 3. Asks each Archestra this computer is linked to (each linked context) to
 //!    remove the device of this computer, so that its Device tab does not
 //!    show it any more. If an Archestra does not answer, the uninstall goes
@@ -86,6 +86,13 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     // wrote into the files of the coding agents, and the connection.
     if let Err(error) = crate::rooms::remove_from_device(&home) {
         eprintln!("archestra: the files of the rooms were left as they are: {error}");
+    }
+    // What the updates keep: the address of Archestra and the last try.
+    for path in [
+        layout::archestra_url_path(&home),
+        crate::update::tried_path(&home),
+    ] {
+        let _ = std::fs::remove_file(path);
     }
     let program = remove_program(&home).map_err(|source| UninstallError::Program {
         path: layout::program_path(&home),

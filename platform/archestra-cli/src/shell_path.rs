@@ -1,13 +1,16 @@
 //! The `archestra` command on the `PATH` of the user, so that `archestra
 //! bridge stop` works in any terminal, with no `~/.archestra/bin/` before it.
 //!
-//! [`add`] runs at the first start on a computer, and [`remove`] at
-//! `archestra uninstall`.
+//! [`add`] runs at each `archestra install` and each `archestra bridge start`
+//! of the user, and [`remove`] at `archestra uninstall`.
 //!
 //! - macOS and Linux: two lines in the startup file of the shell of the user
 //!   (`$SHELL`): `~/.zshrc`, `~/.bashrc` (`~/.bash_profile` on macOS),
-//!   `~/.profile` for another shell, or a file of its own for fish. A
-//!   terminal that is open already does not see the change.
+//!   `~/.profile` for another shell, or a file of its own for fish. The file
+//!   decides, not the `PATH` of the terminal that runs the install: a
+//!   terminal that was open before an uninstall still has the folder on its
+//!   `PATH`, but new terminals do not. A terminal that is open already does
+//!   not see the change.
 //! - Windows: the folder of the program in the `Path` value of the user
 //!   (`HKEY_CURRENT_USER\Environment`), with no administrator rights. A
 //!   terminal that is open already does not see the change.
@@ -20,12 +23,14 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 
+#[cfg(windows)]
 use crate::layout;
 
 /// What [`add`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Added {
-    /// The folder of the program is on the `PATH` already: nothing changed.
+    /// The `Path` value of the user has the folder already: nothing changed.
+    #[cfg(windows)]
     AlreadyOnPath,
     /// A startup file of the shell has the lines now (or had them already).
     #[cfg(unix)]
@@ -47,6 +52,17 @@ pub fn add(home: &Path) -> io::Result<Added> {
     }
 }
 
+/// [`add`] for an install: a failure is only a warning, as the program works
+/// with its full path.
+pub fn put_the_program_on_the_path(home: &Path) {
+    match add(home) {
+        Ok(added) => tracing::info!(?added, "the `archestra` command is on the PATH"),
+        Err(error) => {
+            tracing::warn!(%error, "cannot put the `archestra` command on the PATH");
+        }
+    }
+}
+
 /// Takes the folder of the program off the `PATH` of the user. `false`:
 /// nothing was there.
 pub fn remove(home: &Path) -> io::Result<bool> {
@@ -65,7 +81,7 @@ mod unix {
     use std::ffi::OsString;
     use std::fs;
 
-    use super::{Added, Path, PathBuf, io, layout};
+    use super::{Added, Path, PathBuf, io};
 
     /// The first line: it says who added the lines, and how they go away.
     const MARKER: &str = "# Added by archestra: the `archestra` command. `archestra uninstall` removes these two lines.";
@@ -80,8 +96,6 @@ mod unix {
     /// real one; a test gives its own.
     #[derive(Debug, Default)]
     pub(super) struct Environment {
-        /// `$PATH`.
-        pub path: Option<OsString>,
         /// `$SHELL`: the shell of the user.
         pub shell: Option<OsString>,
         /// `$ZDOTDIR`: where zsh reads `.zshrc` from, when it is not the
@@ -95,7 +109,6 @@ mod unix {
     impl Environment {
         pub(super) fn of_this_process() -> Self {
             Self {
-                path: std::env::var_os("PATH"),
                 shell: std::env::var_os("SHELL"),
                 zdotdir: std::env::var_os("ZDOTDIR").filter(|value| !value.is_empty()),
                 macos: cfg!(target_os = "macos"),
@@ -104,14 +117,6 @@ mod unix {
     }
 
     pub(super) fn add(home: &Path, environment: &Environment) -> io::Result<Added> {
-        let bin_dir = layout::bin_dir(home);
-        let on_path = environment
-            .path
-            .as_deref()
-            .is_some_and(|path| std::env::split_paths(path).any(|folder| folder == bin_dir));
-        if on_path {
-            return Ok(Added::AlreadyOnPath);
-        }
         let (path, line) = startup_file(home, environment);
         let (text, marker) = match fs::read_to_string(&path) {
             Ok(text) => (text, MARKER),
@@ -248,10 +253,10 @@ mod unix {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::layout;
 
         fn environment(shell: &str) -> Environment {
             Environment {
-                path: Some(OsString::from("/usr/bin:/bin")),
                 shell: Some(OsString::from(shell)),
                 ..Environment::default()
             }
@@ -271,25 +276,6 @@ mod unix {
             // A second install does not add the lines again.
             add(home.path(), &environment("/bin/zsh")).expect("add again");
             assert_eq!(fs::read_to_string(&zshrc).expect("read"), expected);
-        }
-
-        #[test]
-        fn add_does_nothing_when_the_folder_is_on_the_path() {
-            let home = tempfile::tempdir().expect("temp home");
-            let environment = Environment {
-                path: Some(
-                    std::env::join_paths([PathBuf::from("/usr/bin"), layout::bin_dir(home.path())])
-                        .expect("join"),
-                ),
-                shell: Some(OsString::from("/bin/zsh")),
-                ..Environment::default()
-            };
-
-            assert_eq!(
-                add(home.path(), &environment).expect("add"),
-                Added::AlreadyOnPath
-            );
-            assert!(!home.path().join(".zshrc").exists());
         }
 
         #[test]

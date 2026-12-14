@@ -6,16 +6,16 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::System;
-use crate::bridge::{autostart, open_url, sign_in, update};
+use crate::bridge::{open_url, sign_in};
 use crate::connect::cancel::CancelRequest;
 use crate::connect::command::{self, CommandEnv, Limited};
 use crate::connect::install::{self, Installed};
 use crate::connect::manifest::{self, Manifest};
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::remote::Remote;
-use crate::contexts::{self, BridgeControl, OsBridge};
-use crate::layout;
+use crate::contexts::{BridgeControl, OsBridge};
 use crate::links::{self, register::Registered};
+use crate::{layout, update};
 
 /// Set for the run of a program that `archestra connect` just got from the
 /// deployment: a program that is still too old then stops, and does not
@@ -242,19 +242,16 @@ impl System for ThisComputer {
     }
 }
 
-/// Puts a downloaded program into `~/.archestra/bin`. With an MCP bridge in
-/// the background, the program does it itself and starts the bridge again
+/// Puts a downloaded program into `~/.archestra/bin`. With `archestra` in
+/// the background, the program does it itself and starts `archestra` again
 /// on it, as `archestra update` does.
 fn install_downloaded(home: &Path, downloaded: &Path) -> io::Result<()> {
-    let bridge_config = contexts::current_bridge_config(home)
-        .filter(|config| config.is_file())
-        .filter(|_| autostart::status_at(home).is_ok_and(|status| status.running));
-    let Some(bridge_config) = bridge_config else {
+    if !install::runs_in_the_background(home) {
         return install::replace_program(downloaded, &layout::program_path(home));
-    };
+    }
     let mut command = Command::new(downloaded);
     command
-        .args(update::install_arguments(&bridge_config))
+        .args(update::install_arguments())
         .stdin(std::process::Stdio::null());
     crate::bridge::process_tree::share_console(&mut command);
     let status = command.status()?;

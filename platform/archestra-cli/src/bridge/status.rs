@@ -1,8 +1,9 @@
 //! `archestra bridge status`: says what the MCP bridge on this device does
 //! now. It changes nothing.
 //!
-//! - Whether the MCP bridge runs in the background, and whether it starts at
-//!   each login: from the OS ([`super::autostart::status`]).
+//! - Whether the MCP bridge runs in the background: `archestra` runs there
+//!   ([`super::autostart::status`]) and the bridge is on ([`super::is_on`]).
+//!   Whether `archestra` starts at each login: from the OS.
 //! - Which Archestra this device is linked to: from the config file.
 //! - The version of this program, and where the log file is.
 //! - While the MCP bridge runs: the update that waits and the state of each
@@ -19,7 +20,14 @@ use crate::layout;
 /// Runs `archestra bridge status`.
 pub fn run() -> Result<ExitCode, AutostartError> {
     let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
-    let status = autostart::status_at(&home)?;
+    let os = autostart::status_at(&home)?;
+    // `archestra` in the background runs the MCP bridge of the connected
+    // context, while that bridge is on.
+    let status = Status {
+        running: os.running
+            && crate::contexts::bridge_config_to_run(&home).is_some_and(|path| super::is_on(&path)),
+        ..os
+    };
     // The current context's config file. One that is missing or not valid:
     // this device is not linked.
     let config_path = crate::contexts::current_bridge_config(&home);

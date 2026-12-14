@@ -8,8 +8,9 @@ use serde_json::json;
 use tokio::runtime::Runtime;
 
 use super::{
-    Added, BridgeControl, BridgeStart, ContextError, Contexts, Listed, Loaded, Removed, Switched,
-    context_file, host_of, line, load, same_address, save, sentence, switch, verified_manifest,
+    Added, BridgeControl, BridgeStart, ContextError, Contexts, LEGACY_BRIDGE_CONFIG, Listed,
+    Loaded, Removed, Switched, context_file, host_of, line, load, same_address, save, sentence,
+    switch, verified_manifest,
 };
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
 use crate::bridge::remove::DeviceRemoval;
@@ -17,6 +18,7 @@ use crate::connect::commands::{Exit, Host, shell_word};
 use crate::connect::manifest;
 use crate::connect::remote::{Remote, origin_of};
 use crate::connect::terminal::Terminal;
+use crate::layout;
 
 /// `archestra context …`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +151,7 @@ fn remove(home: &Path, name: &str, host: &mut Host<'_>) -> Result<Exit, ContextE
         }
     }
     let runtime = runtime()?;
-    let removed = runtime.block_on(super::remove(home, name, host.system.bridge()))?;
+    let removed = runtime.block_on(super::remove(home, name))?;
     say_removed(&removed, &mut *host.terminal);
     Ok(Exit::Done)
 }
@@ -478,7 +480,8 @@ pub struct BridgeTarget {
 ///   linked yet is linked now, as `--url` of its address does. With no
 ///   context, there is nothing to link to.
 /// - `--url` of the current context, or of the first one: its config file,
-///   a new one for a context with no link.
+///   a new one for a context with no link. The first link of a computer
+///   has the config file of before contexts.
 /// - `--url` of another Archestra: that context's (added first). Once it is
 ///   signed in, it becomes the current one, as `context use` does.
 ///
@@ -509,9 +512,21 @@ pub fn bridge_target(home: &Path, url: Option<&str>) -> Result<BridgeTarget, Con
         )));
     }
     let id = contexts.ensure(&origin_of(url));
+    // The first link of a computer has the config file of before contexts,
+    // as on a computer with one Archestra: a program of before contexts
+    // finds it there.
+    let first_link = !layout::bridge_config_path(home).exists()
+        && contexts
+            .contexts
+            .iter()
+            .all(|context| context.bridge_config.is_none());
     let context = contexts.by_id_mut(&id).expect("the context of the address");
     if context.bridge_config.is_none() {
-        context.bridge_config = Some(context.new_bridge_config());
+        context.bridge_config = Some(if first_link {
+            LEGACY_BRIDGE_CONFIG.to_owned()
+        } else {
+            context.new_bridge_config()
+        });
     }
     let config_path = context
         .bridge_config_path(home)

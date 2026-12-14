@@ -316,8 +316,9 @@ fn a_deployment_disconnects_with_its_clients_and_connects_again_with_no_approval
         world.outcomes(),
         ["applied", "applied", "disconnected", "disconnected"]
     );
-    // The MCP bridge is stopped, as a switch stops it.
-    assert!(machine.bridge.calls().contains(&"stop".to_owned()));
+    // The MCP bridge is not asked to stop: `archestra` in the background
+    // runs it only for a connected deployment.
+    assert!(machine.bridge.calls().is_empty());
 
     // The lists say it.
     let listed = world.context_done(ContextCommand::List { json: true });

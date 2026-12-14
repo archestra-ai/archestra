@@ -37,6 +37,9 @@ export const LLM_USAGE_DIMENSIONS = [
   "model",
   "source",
   "reasoningEffort",
+  "invocation",
+  "parentAgentId",
+  "rootAgentId",
 ] as const;
 export type LlmUsageDimension = (typeof LLM_USAGE_DIMENSIONS)[number];
 
@@ -52,6 +55,13 @@ export const AGENT_USAGE_DIMENSIONS = [
   "userId",
 ] as const;
 export type AgentUsageDimension = (typeof AGENT_USAGE_DIMENSIONS)[number];
+
+/**
+ * How an agent's requests came about: `direct` when the agent ran at the top
+ * of its run, `delegated` when another agent called it as a subagent.
+ */
+export const LlmUsageInvocationSchema = z.enum(["direct", "delegated"]);
+export type LlmUsageInvocation = z.infer<typeof LlmUsageInvocationSchema>;
 
 // ===== Rows =====
 
@@ -207,6 +217,32 @@ export const LlmUsageRowSchema = z.object({
     .describe(
       "Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.",
     ),
+  invocation: LlmUsageInvocationSchema.optional().describe(
+    "`delegated` for requests an agent made while running as a subagent of another agent, `direct` for everything else. Present when grouped by invocation.",
+  ),
+  parentAgentId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Agent that delegated to the one that made the requests: its immediate caller. An agent that forked itself is its own parent. Null for direct requests. Present when grouped by parentAgentId.",
+    ),
+  parentAgentName: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Null for direct requests, and when the agent no longer exists."),
+  rootAgentId: z
+    .string()
+    .optional()
+    .describe(
+      "Agent whose run the requests belong to: for delegated requests the agent at the start of the delegation chain, otherwise the same agent as `agentId`. Grouping by it rolls every subagent's usage up into the agent that started the run. Present when grouped by rootAgentId.",
+    ),
+  rootAgentName: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Null when the agent no longer exists."),
   requests: z.number(),
   failedRequests: z.number().describe("Requests whose response was an error."),
   inputTokens: z.number(),

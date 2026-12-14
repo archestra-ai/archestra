@@ -1,4 +1,9 @@
+import {
+  ARCHESTRA_MCP_CATALOG_ID,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+} from "@archestra/shared";
 import { HttpResponse, http } from "msw";
+import { AgentToolModel, ToolModel } from "@/models";
 import AuditLogModel from "@/models/audit-log";
 import ChatOpsConfigModel from "@/models/chatops-config";
 import { describe, expect, test } from "@/test";
@@ -23,12 +28,18 @@ describe("Jira ChatOps create-bot", () => {
       organizationId: ctx.organizationId,
     });
     await seedJiraConfig(ctx.organizationId);
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
     const response = await ctx.app.inject({
       method: "POST",
       url: "/api/chatops/jira/bots",
       payload: { agentId: agent.id, ...credentials },
     });
     expect(response.statusCode).toBe(200);
+    // A bot of the agent's own brings the tools to post and read with it.
+    const tool = await ToolModel.findByName(
+      `archestra__${TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME}`,
+    );
+    expect(tool && (await AgentToolModel.exists(agent.id, tool.id))).toBe(true);
     expect(response.json()).toMatchObject({
       agentId: agent.id,
       accountId: "jira-bot-account",

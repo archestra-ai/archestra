@@ -1320,6 +1320,7 @@ export async function createAgentServer(params: {
               callback: async (span) => {
                 const runArchestraTool = () =>
                   executeArchestraTool(name, args, {
+                    mcpGatewayCall: true,
                     openappaSession: params.openappaSession,
                     currentToolCallId: params.currentToolCallId,
                     agent: { id: agent.id, name: agent.name },

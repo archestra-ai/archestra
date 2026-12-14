@@ -151,6 +151,24 @@ export function recoveredShortNameNotice(
 }
 
 /**
+ * Refusal when a short name matches exactly one third-party tool. Nothing ran:
+ * the model calls again with the exact name, which is the name guardrails rule on.
+ */
+export function inexactShortNameMessage(
+  requestedName: string,
+  fullName: string,
+): string {
+  const runToolName = archestraMcpBranding.getToolName(
+    TOOL_RUN_TOOL_SHORT_NAME,
+  );
+  return (
+    `"${requestedName}" is not an exact tool name, so it was not run. Call ` +
+    `${runToolName} again with tool_name set to "${fullName}" (the ` +
+    "server__tool form) and the same tool_args."
+  );
+}
+
+/**
  * Recovery message when a short name matches more than one tool available to the
  * agent. Lists the candidate full names and asks the model to pick one rather
  * than guessing — the disambiguation half of the implicit short-name fallback.

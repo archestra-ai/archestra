@@ -41,7 +41,7 @@ use state::{Connection, Mined, Store, is_file_name, to_review};
 /// The variable `dreamer connect` reads the API key from, when it is set.
 const API_KEY_VARIABLE: &str = "ARCHESTRA_API_KEY";
 /// The newest sessions with a record that `mine` looks at.
-pub const DEFAULT_LIMIT: usize = 100;
+pub const DEFAULT_LIMIT: usize = 500;
 /// The sessions `mine` reviews at the same time.
 pub const DEFAULT_JOBS: usize = 8;
 

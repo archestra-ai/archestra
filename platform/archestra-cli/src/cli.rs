@@ -252,7 +252,7 @@ Actions:
                           It says what it sends and which sessions it skips,
                           and asks y/n before it starts.
                           Options: --limit <n> (the newest sessions with a
-                          record; 100 if not given), --jobs <n> (sessions
+                          record; 500 if not given), --jobs <n> (sessions
                           reviewed at the same time; 8 if not given).
 
 Options:
@@ -1224,7 +1224,7 @@ mod tests {
         assert_eq!(
             parse_dreamer_strs(&["dreamer", "mine"]),
             dreamer(DreamerCommand::Mine {
-                limit: 100,
+                limit: 500,
                 jobs: 8
             })
         );

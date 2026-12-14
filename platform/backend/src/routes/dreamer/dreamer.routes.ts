@@ -68,8 +68,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetDreamerRecords,
         hide: true,
-        description:
-          "List the caller's records, the newest session day first. With all=true, a dreamer admin gets everyone's.",
+        description: "List the caller's records, the newest session day first.",
         tags: ["Dreamer"],
         querystring: ListDreamerRecordsQuerySchema,
         response: constructResponseSchema(

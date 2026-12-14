@@ -30,7 +30,7 @@ export interface DreamerTestApp {
   alice: User;
   bob: User;
   carol: User;
-  /** Holds dreamer:admin. In no team. */
+  /** An organization admin. In no team. */
   admin: User;
   /** A plain member: dreamer:read, like everyone. In no team. */
   member: User;

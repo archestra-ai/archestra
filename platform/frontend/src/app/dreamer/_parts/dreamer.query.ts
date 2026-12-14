@@ -203,11 +203,10 @@ export function useStartDreamerRun() {
 
 export function useDreamerProposals(params: {
   runId: string | undefined;
-  all: boolean;
   enabled: boolean;
 }) {
   return useQuery({
-    queryKey: [...dreamerKeys.proposals, params.runId, params.all],
+    queryKey: [...dreamerKeys.proposals, params.runId],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: DreamerProposal[];
@@ -234,11 +233,10 @@ export function useDreamerProposal(id: string) {
 
 export function useDreamerInsights(params: {
   runId: string | undefined;
-  all: boolean;
   enabled: boolean;
 }) {
   return useQuery({
-    queryKey: [...dreamerKeys.insights, params.runId, params.all],
+    queryKey: [...dreamerKeys.insights, params.runId],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: DreamerInsightSummary[];
@@ -362,9 +360,8 @@ const dreamerKeys = {
   records: ["dreamer", "records"] as const,
 };
 
-function runItemsQuery(params: { runId: string | undefined; all: boolean }) {
+function runItemsQuery(params: { runId: string | undefined }) {
   return {
     ...(params.runId && { runId: params.runId }),
-    ...(params.all && { all: "true" }),
   };
 }

@@ -63,10 +63,9 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
   log: ["read", "admin"],
-  // "read" sends your own session records and shows what dreamer found in
-  // them (and in your teammates' records, for team items); "admin" widens
-  // that to the whole organization.
-  dreamer: ["read", "admin"],
+  // "read" sends your own session records, starts runs, and shows what
+  // dreamer found in them (and in your teammates' records, for team items).
+  dreamer: ["read"],
   // "read" shows the consults and yells of your own sessions, and resolves
   // those yells; "admin" widens that to the whole organization. Separate from
   // `log`, so triaging Guardrails does not also open every member's LLM and
@@ -280,7 +279,6 @@ export const platformAdminPermissions: Record<Resource, Action[]> = {
   log: ["read"],
   auditLog: ["read"],
   guardrailsLog: ["read"],
-  dreamer: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
   identityProvider: allAvailableActions.identityProvider.filter(
     (a) => a !== "create" && a !== "update",
@@ -434,7 +432,7 @@ export const permissionDescriptions: Record<string, string> = {
   "log:read":
     "View your own LLM proxy and MCP tool call logs in the active organization",
   "dreamer:read":
-    "Send your session records to dreamer, and view and rate what it found in them and, for team items, in your teammates' records",
+    "Send your session records to dreamer, start dreamer runs, and view and rate what it found in them and, for team items, in your teammates' records",
 
   // Administration
   "member:read": "View organization members and their roles",
@@ -469,8 +467,6 @@ export const permissionDescriptions: Record<string, string> = {
     "View the Guardrails consults and yells of your own sessions, and resolve those yells",
   "guardrailsLog:admin":
     "View and resolve every Guardrails consult and yell in your organization (also requires Read)",
-  "dreamer:admin":
-    "View every dreamer record, insight, lesson and proposal in your organization (also requires Read)",
   "accessPolicies:read": "View access policies for all resource types",
   "accessPolicies:update":
     "Edit access policies and grant access across all resource types",
@@ -2205,14 +2201,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
-  // Dreamer: dreamer:read; the models decide which items a caller sees, and
-  // dreamer:admin widens that to everyone's.
+  // Dreamer: dreamer:read; the models decide which items a caller sees.
   [RouteId.PostDreamerRecords]: { dreamer: ["read"] },
   [RouteId.GetDreamerRecords]: { dreamer: ["read"] },
   [RouteId.GetDreamerRecord]: { dreamer: ["read"] },
   [RouteId.PutDreamerSetup]: { dreamer: ["read"] },
-  // A run reads every record of the organization.
-  [RouteId.StartDreamerRun]: { dreamer: ["admin"] },
+  [RouteId.StartDreamerRun]: { dreamer: ["read"] },
   [RouteId.GetDreamerRuns]: { dreamer: ["read"] },
   [RouteId.GetDreamerRun]: { dreamer: ["read"] },
   [RouteId.GetDreamerInsights]: { dreamer: ["read"] },
@@ -2393,8 +2387,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
 
-  // Dreamer: shown only where the deployment turns it on; dreamer:admin
-  // widens what the pages list, not whether they open.
+  // Dreamer: shown only where the deployment turns it on.
   "/dreamer": { dreamer: ["read"] },
   "/dreamer/proposals/[id]": { dreamer: ["read"] },
   "/dreamer/insights/[id]": { dreamer: ["read"] },

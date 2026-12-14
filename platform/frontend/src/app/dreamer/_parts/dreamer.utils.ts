@@ -178,44 +178,33 @@ export type DreamerAccess = {
   mine: boolean;
   /** Team items: from the sessions of people who share a team with the viewer. */
   team: boolean;
-  /** Everyone's items; only for `dreamer:admin`. */
-  admin: boolean;
 };
 
 export const DEFAULT_ACCESS: DreamerAccess = {
   mine: true,
   team: true,
-  admin: false,
 };
 
-/** The `access` URL parameter ("mine,team,admin"); missing or empty is the default. */
-export function parseAccess(
-  raw: string | null,
-  canAdmin: boolean,
-): DreamerAccess {
+/** The `access` URL parameter ("mine,team"); missing or empty is the default. */
+export function parseAccess(raw: string | null): DreamerAccess {
   const picked = new Set((raw ?? "").split(",").filter(Boolean));
   const access = {
     mine: picked.has("mine"),
     team: picked.has("team"),
-    admin: canAdmin && picked.has("admin"),
   };
   return access.mine || access.team ? access : DEFAULT_ACCESS;
 }
 
 /** The URL parameter for `access`, or null for the default. */
 export function serializeAccess(access: DreamerAccess): string | null {
-  const ids = (["mine", "team", "admin"] as const).filter((id) => access[id]);
+  const ids = (["mine", "team"] as const).filter((id) => access[id]);
   const value = ids.join(",");
   return value === "mine,team" ? null : value;
 }
 
-/** "Mine · Team", "Mine · Admin access" */
+/** "Mine · Team", "Mine" */
 export function accessSummary(access: DreamerAccess): string {
-  return [
-    access.mine && "Mine",
-    access.team && "Team",
-    access.admin && "Admin access",
-  ]
+  return [access.mine && "Mine", access.team && "Team"]
     .filter(Boolean)
     .join(" · ");
 }

@@ -3,7 +3,6 @@
 import { Check, ChevronDown, Users } from "lucide-react";
 import { useState } from "react";
 import { filterControlClass } from "@/components/filter-bar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -21,30 +20,23 @@ import {
 
 /**
  * Whose items a Dreamer list shows, as the Agents page's access filter does:
- * "Mine" and "Team", and "Admin access" (everyone's) for a dreamer admin.
- * With `mineOnly` (records are only ever the person's own) it shows "Mine"
- * and nothing to change.
+ * "Mine" and "Team". With `mineOnly` (records are only ever the person's own)
+ * it shows "Mine" and nothing to change.
  */
 export function DreamerAccessFilter({
   access,
-  canAdmin,
   mineOnly = false,
   onChange,
 }: {
   access: DreamerAccess;
-  canAdmin: boolean;
   mineOnly?: boolean;
   onChange: (access: DreamerAccess) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const shown = mineOnly ? { mine: true, team: false, admin: false } : access;
-  const options = OPTIONS.filter(
-    (option) =>
-      (!mineOnly || option.id === "mine") &&
-      (option.id !== "admin" || canAdmin),
-  );
+  const shown = mineOnly ? { mine: true, team: false } : access;
+  const options = OPTIONS.filter((option) => !mineOnly || option.id === "mine");
   const lastOn = (id: OptionId) =>
-    id !== "admin" && shown[id] && !(id === "mine" ? shown.team : shown.mine);
+    shown[id] && !(id === "mine" ? shown.team : shown.mine);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -97,14 +89,6 @@ export function DreamerAccessFilter({
               </span>
               <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
                 <span className="shrink-0 font-medium">{option.label}</span>
-                {option.id === "admin" && (
-                  <Badge
-                    variant="outline"
-                    className="h-4 shrink-0 self-center px-1 text-[10px] font-normal"
-                  >
-                    Admin
-                  </Badge>
-                )}
                 <span className="truncate text-xs text-muted-foreground">
                   {mineOnly ? "your own sessions" : option.note}
                 </span>
@@ -135,5 +119,4 @@ type OptionId = keyof DreamerAccess;
 const OPTIONS: { id: OptionId; label: string; note: string }[] = [
   { id: "mine", label: "Mine", note: "from your own sessions" },
   { id: "team", label: "Team", note: "from your teams' sessions" },
-  { id: "admin", label: "Admin access", note: "everyone's" },
 ];

@@ -104,8 +104,8 @@ describe("GET /api/dreamer/insights", () => {
 
   test("the list counts the tasks, problems, sessions and proposals each viewer may see", async () => {
     const { insightId } = await seedCountedInsight();
-    const counts = async (user: { id: string }, query = "") => {
-      const response = await get(user, `/api/dreamer/insights${query}`);
+    const counts = async (user: { id: string }) => {
+      const response = await get(user, "/api/dreamer/insights");
       expect(response.statusCode, response.body).toBe(200);
       const item = response
         .json()
@@ -140,13 +140,6 @@ describe("GET /api/dreamer/insights", () => {
       taskCount: 1,
       problemCount: 0,
       sessionsN: 1,
-      sessionsM: 5,
-      proposalCount: 2,
-    });
-    expect(await counts(ctx.admin, "?all=true")).toEqual({
-      taskCount: 2,
-      problemCount: 1,
-      sessionsN: 2,
       sessionsM: 5,
       proposalCount: 2,
     });
@@ -192,8 +185,6 @@ describe("GET /api/dreamer/insights", () => {
     });
     expect(proposalIds(await read(ctx.carol))).toEqual([team]);
     expect(proposalIds(await read(ctx.bob))).toEqual([team, personal].sort());
-    // An admin opening the insight sees them all.
-    expect(proposalIds(await read(ctx.admin))).toEqual([team, personal].sort());
   });
 
   test("a run lists the insights it touched", async () => {

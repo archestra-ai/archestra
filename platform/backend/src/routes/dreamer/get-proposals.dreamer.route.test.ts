@@ -63,16 +63,46 @@ describe("GET /api/dreamer/proposals", () => {
     expect(personalForCarol.statusCode).toBe(404);
   });
 
-  test("all=true lists everyone's proposals only for dreamer:admin", async () => {
-    const { team, personal } = await seedAliceProposals();
+  test("an admin sees only their own and their teams' items", async ({
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const { runId, team, personal } = await seedAliceProposals();
+    await ctx.send(ctx.admin, [{ sessionId: "a1" }]);
+    const adminRecord = await ctx.recordId(ctx.admin, "a1");
+    const own = await ctx.makeProposal({
+      runId,
+      scope: "personal",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "personal",
+          insightIds: [
+            await ctx.makeInsight({
+              runId,
+              entries: [{ recordId: adminRecord, entryId: "t0" }],
+            }),
+          ],
+        }),
+      ],
+    });
+    const shared = await makeTeam(ctx.organizationId, ctx.admin.id);
+    await makeTeamMember(shared.id, ctx.admin.id);
+    await makeTeamMember(shared.id, ctx.alice.id);
 
-    expect(ids(await get(ctx.bob, "/api/dreamer/proposals?all=true"))).toEqual(
-      [],
-    );
-    expect(ids(await get(ctx.admin, "/api/dreamer/proposals"))).toEqual([]);
+    // A leftover all=true from an older page widens nothing.
+    for (const query of ["", "?all=true"]) {
+      expect(
+        ids(await get(ctx.admin, `/api/dreamer/proposals${query}`)),
+      ).toEqual([own, team].sort());
+    }
+    const read = (id: string) => get(ctx.admin, `/api/dreamer/proposals/${id}`);
+    expect((await read(team)).statusCode).toBe(200);
+    expect((await read(personal)).statusCode).toBe(404);
+    const aliceRecord = await ctx.recordId(ctx.alice, "s1");
     expect(
-      ids(await get(ctx.admin, "/api/dreamer/proposals?all=true")),
-    ).toEqual([team, personal].sort());
+      (await get(ctx.admin, `/api/dreamer/records/${aliceRecord}`)).statusCode,
+    ).toBe(404);
   });
 
   test("a proposal reads nested: each insight, its lessons of this proposal, each lesson's cases", async () => {

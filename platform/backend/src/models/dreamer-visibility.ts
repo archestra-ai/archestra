@@ -2,15 +2,10 @@ import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 
-/**
- * Who reads dreamer data. `seesAll` is set only for a holder of
- * `dreamer:admin`: on a list when they ask for everyone's items, on a single
- * item always.
- */
+/** Who reads dreamer data. */
 export type DreamerViewer = {
   userId: string;
   organizationId: string;
-  seesAll: boolean;
 };
 
 /**
@@ -27,16 +22,13 @@ export type DreamerViewer = {
  *   them.
  * - Inside an item the viewer opens, they see the entries that rule lets
  *   through, and no others.
- * - `seesAll` sees everything in the organization.
  */
 export const dreamerVisibility = {
   /** A row of the records table the viewer may read as a record. */
   record(viewer: DreamerViewer): SQL | undefined {
     return and(
       eq(schema.dreamerRecordsTable.organizationId, viewer.organizationId),
-      viewer.seesAll
-        ? undefined
-        : eq(schema.dreamerRecordsTable.userId, viewer.userId),
+      eq(schema.dreamerRecordsTable.userId, viewer.userId),
     );
   },
 
@@ -62,14 +54,10 @@ export const dreamerVisibility = {
   insight(viewer: DreamerViewer): SQL | undefined {
     return and(
       eq(schema.dreamerInsightsTable.organizationId, viewer.organizationId),
-      viewer.seesAll
-        ? undefined
-        : itemHasVisibleEntry(viewer, {
-            recordIds: insightRecordIds(
-              qualified(schema.dreamerInsightsTable.id),
-            ),
-            team: sql`coalesce(${insightTeamRepo()}, '') <> ''`,
-          }),
+      itemHasVisibleEntry(viewer, {
+        recordIds: insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
+        team: sql`coalesce(${insightTeamRepo()}, '') <> ''`,
+      }),
     );
   },
 
@@ -77,14 +65,12 @@ export const dreamerVisibility = {
   proposal(viewer: DreamerViewer): SQL | undefined {
     return and(
       eq(schema.dreamerProposalsTable.organizationId, viewer.organizationId),
-      viewer.seesAll
-        ? undefined
-        : itemHasVisibleEntry(viewer, {
-            recordIds: proposalRecordIds(
-              qualified(schema.dreamerProposalsTable.id),
-            ),
-            team: sql`${qualified(schema.dreamerProposalsTable.scope)} = 'team'`,
-          }),
+      itemHasVisibleEntry(viewer, {
+        recordIds: proposalRecordIds(
+          qualified(schema.dreamerProposalsTable.id),
+        ),
+        team: sql`${qualified(schema.dreamerProposalsTable.scope)} = 'team'`,
+      }),
     );
   },
 };
@@ -134,7 +120,6 @@ function entryOwnerVisible(
   viewer: DreamerViewer,
   params: { owner: SQL; team: SQL },
 ): SQL {
-  if (viewer.seesAll) return sql`true`;
   return sql`(
     ${params.owner} = ${viewer.userId}
     or (${params.team} and exists (

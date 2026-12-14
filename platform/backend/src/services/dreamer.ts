@@ -1,6 +1,5 @@
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
-import { userHasPermission } from "@/auth/utils";
 import config from "@/config";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
@@ -65,12 +64,11 @@ class DreamerService {
 
   async listRecords(params: {
     caller: DreamerCaller;
-    all?: boolean;
     limit: number;
     offset: number;
   }) {
     const { rows, total } = await DreamerRecordModel.findPage({
-      viewer: await this.viewer(params.caller, params.all === true),
+      viewer: params.caller,
       limit: params.limit,
       offset: params.offset,
     });
@@ -84,7 +82,7 @@ class DreamerService {
     caller: DreamerCaller;
     id: string;
   }): Promise<DreamerRecord> {
-    const viewer = await this.viewer(params.caller, true);
+    const viewer = params.caller;
     const record = await DreamerRecordModel.findById({ viewer, id: params.id });
     if (!record) throw new ApiError(404, "Record not found");
     const insights = await DreamerInsightModel.findForRecordEntries({
@@ -145,7 +143,7 @@ class DreamerService {
 
   /**
    * Delete the caller's own record. Only its person may; anyone else gets
-   * 404, admins included.
+   * 404.
    */
   async deleteRecord(params: {
     caller: DreamerCaller;
@@ -178,10 +176,9 @@ class DreamerService {
 
   async listInsights(params: {
     caller: DreamerCaller;
-    all?: boolean;
     runId?: string;
   }): Promise<DreamerInsightSummary[]> {
-    const viewer = await this.viewer(params.caller, params.all === true);
+    const viewer = params.caller;
     const rows = await DreamerInsightModel.findAll({
       viewer,
       runId: params.runId,
@@ -196,7 +193,7 @@ class DreamerService {
     caller: DreamerCaller;
     id: string;
   }): Promise<DreamerInsightDetail> {
-    const viewer = await this.viewer(params.caller, true);
+    const viewer = params.caller;
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
     const [[insight], proposalRows] = await Promise.all([
@@ -216,11 +213,10 @@ class DreamerService {
 
   async listProposals(params: {
     caller: DreamerCaller;
-    all?: boolean;
     runId?: string;
   }): Promise<DreamerProposal[]> {
     const rows = await DreamerProposalModel.findAll({
-      viewer: await this.viewer(params.caller, params.all === true),
+      viewer: params.caller,
       runId: params.runId,
     });
     return this.withLabels(params.caller.organizationId, "proposal", rows);
@@ -235,7 +231,7 @@ class DreamerService {
     caller: DreamerCaller;
     id: string;
   }): Promise<DreamerProposalDetail> {
-    const viewer = await this.viewer(params.caller, true);
+    const viewer = params.caller;
     const row = await DreamerProposalModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Proposal not found");
     const [proposal] = await this.withLabels(
@@ -321,32 +317,13 @@ class DreamerService {
     });
   }
 
-  /**
-   * The caller as a viewer. They see everyone's items only with
-   * `dreamer:admin`, and on a list only when they ask for them.
-   */
-  private async viewer(
-    caller: DreamerCaller,
-    wantsAll: boolean,
-  ): Promise<DreamerViewer> {
-    const seesAll =
-      wantsAll &&
-      (await userHasPermission(
-        caller.userId,
-        caller.organizationId,
-        "dreamer",
-        "admin",
-      ));
-    return { ...caller, seesAll };
-  }
-
   /** The item a label is set on, when the caller may see it. */
   private async requireLabelTarget(params: {
     caller: DreamerCaller;
     targetType: DreamerLabelTarget;
     targetId: string;
   }): Promise<void> {
-    const viewer = await this.viewer(params.caller, true);
+    const viewer = params.caller;
     const find = {
       insight: DreamerInsightModel.findById,
       proposal: DreamerProposalModel.findById,

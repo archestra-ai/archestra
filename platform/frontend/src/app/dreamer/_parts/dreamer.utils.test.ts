@@ -47,33 +47,12 @@ describe("proposalDiff", () => {
 });
 
 describe("access filter", () => {
-  it("drops Admin access for a reader who is not a dreamer admin", () => {
-    expect(parseAccess("mine,admin", false)).toEqual({
-      mine: true,
-      team: false,
-      admin: false,
-    });
-    expect(parseAccess("mine,admin", true)).toEqual({
-      mine: true,
-      team: false,
-      admin: true,
-    });
-  });
-
   it("reads an empty or unknown selection as Mine and Team", () => {
-    expect(parseAccess(null, true)).toEqual({
-      mine: true,
-      team: true,
-      admin: false,
-    });
-    expect(parseAccess("admin", true)).toEqual({
-      mine: true,
-      team: true,
-      admin: false,
-    });
-    expect(
-      serializeAccess({ mine: true, team: true, admin: false }),
-    ).toBeNull();
+    expect(parseAccess(null)).toEqual({ mine: true, team: true });
+    // An "admin" left in an old link is ignored.
+    expect(parseAccess("admin")).toEqual({ mine: true, team: true });
+    expect(parseAccess("mine,admin")).toEqual({ mine: true, team: false });
+    expect(serializeAccess({ mine: true, team: true })).toBeNull();
   });
 });
 

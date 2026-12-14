@@ -4,18 +4,17 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo } from "react";
 import Link from "@/components/link";
 import { DataTable } from "@/components/ui/data-table";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useSession } from "@/lib/auth/auth.query";
 import { MonoChip } from "./dreamer-ui";
 import type { DreamerEntry } from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
 /**
  * The tasks and problems an insight or lesson cites. A session links to its
- * record where the reader may open it: their own, or anyone's for an admin.
+ * record where the reader may open it: their own.
  */
 export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
   const { data: session } = useSession();
-  const { data: isAdmin } = useHasPermissions({ dreamer: ["admin"] });
   const userId = session?.user.id;
 
   const columns = useMemo<ColumnDef<DreamerEntry>[]>(
@@ -53,7 +52,7 @@ export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
         cell: ({ row }) => {
           const entry = row.original;
           const name = entry.title || entry.sessionId;
-          return isAdmin || entry.userId === userId ? (
+          return entry.userId === userId ? (
             <Link
               href={`/dreamer/records/${entry.recordId}`}
               className="block truncate underline-offset-4 hover:underline"
@@ -79,7 +78,7 @@ export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
         cell: ({ row }) => <span>{formatDay(row.original.day)}</span>,
       },
     ],
-    [isAdmin, userId],
+    [userId],
   );
 
   return (

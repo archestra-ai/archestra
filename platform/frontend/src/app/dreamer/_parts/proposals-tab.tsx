@@ -33,7 +33,6 @@ export function ProposalsTab({
   const router = useRouter();
   const proposals = useDreamerProposals({
     runId,
-    all: access.admin,
     enabled: ready,
   });
 

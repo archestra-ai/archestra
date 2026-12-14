@@ -65,9 +65,9 @@ describe("POST /api/dreamer/runs", () => {
     });
   });
 
-  test("only a dreamer admin starts a run: it reads everyone's records", async () => {
-    const response = await start(ctx.alice);
+  test("anyone who reads dreamer starts a run", async () => {
+    const response = await start(ctx.member);
 
-    expect(response.statusCode).toBe(403);
+    expect(response.statusCode, response.body).toBe(200);
   });
 });

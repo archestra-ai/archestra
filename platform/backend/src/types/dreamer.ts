@@ -374,16 +374,9 @@ export type DreamerProposalDetail = z.infer<typeof DreamerProposalDetailSchema>;
 
 // === Queries ===
 
-/** `all=true` lists everyone's items; it counts only for `dreamer:admin`. */
-const DreamerAllQuerySchema = z.object({
-  all: z.stringbool().optional(),
-});
-
-export const ListDreamerRecordsQuerySchema = DreamerAllQuerySchema.extend(
-  PaginationQuerySchema.shape,
-);
+export const ListDreamerRecordsQuerySchema = PaginationQuerySchema;
 
 /** Insights or proposals; with runId, those of that run. */
-export const ListDreamerRunItemsQuerySchema = DreamerAllQuerySchema.extend({
+export const ListDreamerRunItemsQuerySchema = z.object({
   runId: z.string().uuid().optional(),
 });

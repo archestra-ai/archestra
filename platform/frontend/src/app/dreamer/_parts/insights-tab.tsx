@@ -35,7 +35,6 @@ export function InsightsTab({
   const router = useRouter();
   const insights = useDreamerInsights({
     runId,
-    all: access.admin,
     enabled: ready,
   });
 

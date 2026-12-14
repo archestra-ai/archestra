@@ -10,7 +10,6 @@ import {
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
-import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { DreamerAccessFilter } from "./_parts/dreamer-access-filter";
 import {
@@ -34,15 +33,12 @@ import { RecordsTab } from "./_parts/records-tab";
 
 export default function DreamerPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
-  const { data: canAdmin = false } = useHasPermissions({
-    dreamer: ["admin"],
-  });
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
   const [howToSend, setHowToSend] = useState(false);
 
   const tab = tabOf(searchParams.get("tab"));
-  const access = parseAccess(searchParams.get("access"), canAdmin);
+  const access = parseAccess(searchParams.get("access"));
   const latestRunId = runs.data?.[0]?.id;
   const runId =
     runs.data?.find((run) => run.id === searchParams.get("run"))?.id ??
@@ -75,16 +71,14 @@ export default function DreamerPage() {
       actionButton={
         <div className="flex items-center gap-2">
           <HowToSendButton onClick={() => setHowToSend(true)} />
-          {canAdmin && (
-            <Button
-              size="sm"
-              disabled={runActive || startRun.isPending || runs.isPending}
-              onClick={() => startRun.mutate()}
-            >
-              <Play className="size-4" />
-              <span>Run</span>
-            </Button>
-          )}
+          <Button
+            size="sm"
+            disabled={runActive || startRun.isPending || runs.isPending}
+            onClick={() => startRun.mutate()}
+          >
+            <Play className="size-4" />
+            <span>Run</span>
+          </Button>
         </div>
       }
     >
@@ -109,7 +103,6 @@ export default function DreamerPage() {
           )}
           <DreamerAccessFilter
             access={access}
-            canAdmin={canAdmin}
             mineOnly={tab === "records"}
             onChange={setAccess}
           />

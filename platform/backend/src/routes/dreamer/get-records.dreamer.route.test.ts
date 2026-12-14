@@ -51,16 +51,6 @@ describe("GET /api/dreamer/records", () => {
     expect(read.statusCode).toBe(404);
   });
 
-  test("all=true lists everyone's records only for dreamer:admin", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-
-    expect((await list(ctx.bob, "?all=true")).json().data).toEqual([]);
-    expect((await list(ctx.admin)).json().data).toEqual([]);
-    const all = (await list(ctx.admin, "?all=true")).json().data;
-    expect(all).toHaveLength(1);
-    expect(all[0].userId).toBe(ctx.alice.id);
-  });
-
   test("the list counts each record's tasks and problems", async () => {
     await ctx.send(ctx.alice, [
       {
@@ -86,39 +76,35 @@ describe("GET /api/dreamer/records", () => {
       entries: [{ recordId: id, entryId: "t0" }],
     });
 
-    for (const user of [ctx.alice, ctx.admin]) {
-      const response = await ctx.app.inject({
-        method: "GET",
-        url: `/api/dreamer/records/${id}`,
-        headers: ctx.as(user),
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.json()).toMatchObject({
-        tasks: [
-          { id: "t0", insight: { id: insightId, what: "CI images drift" } },
-        ],
-        problems: [{ id: "p0", insight: null }],
-      });
-    }
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: `/api/dreamer/records/${id}`,
+      headers: ctx.as(ctx.alice),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      tasks: [
+        { id: "t0", insight: { id: insightId, what: "CI images drift" } },
+      ],
+      problems: [{ id: "p0", insight: null }],
+    });
   });
 
-  test("a record reads with its tasks and problems, for its person and for an admin", async () => {
+  test("a record reads with its tasks and problems for its person", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
 
-    for (const user of [ctx.alice, ctx.admin]) {
-      const response = await ctx.app.inject({
-        method: "GET",
-        url: `/api/dreamer/records/${id}`,
-        headers: ctx.as(user),
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.json()).toMatchObject({
-        id,
-        sessionId: "s1",
-        tasks: [{ id: "t0", did: "Fixed the flaky build", skill: "ci-debug" }],
-        problems: [{ id: "p0", quote: "why is it so slow again", skill: null }],
-      });
-    }
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: `/api/dreamer/records/${id}`,
+      headers: ctx.as(ctx.alice),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      id,
+      sessionId: "s1",
+      tasks: [{ id: "t0", did: "Fixed the flaky build", skill: "ci-debug" }],
+      problems: [{ id: "p0", quote: "why is it so slow again", skill: null }],
+    });
   });
 });

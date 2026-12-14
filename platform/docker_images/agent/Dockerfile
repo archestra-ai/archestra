@@ -446,14 +446,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=ce9d8ba2ba8b501d254ff247dd8817697a1b42a93f7acf1b8ce24a5a7ee3dd72 ;; \
-      arm64) grok_arch=arm64; checksum=df8e496e17e9f7fa28898fe79d50d46153e1acc560c67d06f24d17629feca189 ;; \
+      amd64) grok_arch=x64; checksum=191a132e113ecc5607537c2e2995db8dcb00c17b48d7f0f5bd471ada608e6a86 ;; \
+      arm64) grok_arch=arm64; checksum=8f381c63ac2c989f06f473e041a06aca1b12430858bc15a2b86daa10a321db56 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.105" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.105.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.106" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.106.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \

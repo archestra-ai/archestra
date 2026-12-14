@@ -1,5 +1,6 @@
 -- drizzle-migration-linter: allow-breaking
 -- drizzle-migration-linter: reason=model_labels is a small table that only catalog admins write, rarely. During the rollout an older pod's model label edit fails the new NOT NULL and succeeds once the rollout ends; the swapped primary key and the foreign key validate rows this migration has just backfilled from existing organizations.
+ALTER TABLE "organization" ADD COLUMN "iac_managed_label" jsonb;--> statement-breakpoint
 -- Model labels become per organization. The models catalog stays shared by the
 -- deployment, but one organization's labels (the IaC lock's among them) must
 -- never reach another.

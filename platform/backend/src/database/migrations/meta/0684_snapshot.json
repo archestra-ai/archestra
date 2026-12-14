@@ -1,5 +1,5 @@
 {
-  "id": "e6518ff3-977c-4c0e-8548-c180feb22f74",
+  "id": "c1404cbc-3c08-4c17-a14a-493cb996cfda",
   "prevId": "bab4aab2-5da5-4ff5-8f58-ff1b68e9c8b3",
   "version": "7",
   "dialect": "postgresql",
@@ -21945,6 +21945,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "key_id": {
           "name": "key_id",
           "type": "uuid",
@@ -21965,7 +21971,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "model_labels_organization_id_idx": {
+          "name": "model_labels_organization_id_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "model_labels_model_id_models_id_fk": {
           "name": "model_labels_model_id_models_id_fk",
@@ -21973,6 +21995,19 @@
           "tableTo": "models",
           "columnsFrom": [
             "model_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "model_labels_organization_id_organization_id_fk": {
+          "name": "model_labels_organization_id_organization_id_fk",
+          "tableFrom": "model_labels",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
           ],
           "columnsTo": [
             "id"
@@ -22008,10 +22043,11 @@
         }
       },
       "compositePrimaryKeys": {
-        "model_labels_model_id_key_id_pk": {
-          "name": "model_labels_model_id_key_id_pk",
+        "model_labels_model_id_organization_id_key_id_pk": {
+          "name": "model_labels_model_id_organization_id_key_id_pk",
           "columns": [
             "model_id",
+            "organization_id",
             "key_id"
           ]
         }

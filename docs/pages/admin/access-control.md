@@ -147,13 +147,3 @@ Choose **Make owner** on another person's row in the permissions editor. You nee
 The new owner receives **Full access**. The previous owner keeps their grant until you remove it separately. An owner's grant cannot be removed while they still own the resource.
 
 For request and audit-log access, see [Logs](/docs/insights/logs#who-can-read-them). For automated permission changes, use the [Permissions API](/docs/reference/api/organization).
-
-## Lock Objects Managed as Code
-
-When Terraform or Crossplane manages an object, such as an agent or a team, an edit made in the app is lost at the next apply, or makes the code and the app disagree. To stop that, enter a label in **Settings → Auth → Lock Objects Managed as Code** as `key:value`, for example `managed-by:terraform`, and put it on the objects your code manages.
-
-An object with the label is read-only in the app, for everyone, administrators included. Its buttons are disabled and their tooltips say why. Only a service account can change it, delete it, or remove the label, so give your Terraform or Crossplane setup a [service account](/docs/admin/identity/workload-identity) token. A person can still clone a locked object; the copy is theirs and has no label. The trash is not locked: a person can restore a deleted object, which brings back its label and the lock with it, or empty the trash.
-
-The lock covers every object that takes labels: agents, MCP gateways, MCP servers in the registry, skills, plugins, apps, projects, knowledge bases, connectors, files, environments, teams, service accounts, LLM provider keys, virtual keys, OAuth clients, models, and limits. It stops changes to an object and to what it owns, such as a team's members or a service account's keys. It never stops anyone from using one: chatting with an agent, sending requests through a key, syncing a connector, running an app, and resetting a limit's usage all keep working.
-
-Only an administrator or a service account can set or clear the label. Clearing it unlocks every object at once.

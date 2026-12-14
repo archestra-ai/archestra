@@ -345,10 +345,10 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
  # way as Python above. Digests from its SHASUMS256.txt.
  && case "${TARGETARCH}" in \
-      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
-      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+      amd64) set -- x64 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6 ;; \
+      arm64) set -- arm64 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af ;; \
     esac \
- && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
+ && set -- "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \

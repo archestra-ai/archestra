@@ -63,8 +63,7 @@ function generatePredefinedRolesSections(): string {
         "`guardrailsLog:admin`, `auditLog:admin`, " +
         "and `member:impersonate`. It manages users, roles, settings, and " +
         "resources, but sees only its own logs, Guardrails records, client " +
-        "connections and audit records, and cannot sign in as " +
-        "another member. " +
+        "connections, and audit records and cannot sign in as another member. " +
         "Because of " +
         "[No Privilege Escalation](/docs/admin/access-control#no-privilege-escalation), " +
         "it cannot grant a role that holds the withheld permissions.\n";

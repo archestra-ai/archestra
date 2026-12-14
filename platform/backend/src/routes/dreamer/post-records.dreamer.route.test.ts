@@ -54,18 +54,26 @@ describe("POST /api/dreamer/records", () => {
       {
         sessionId: "s1",
         tasks: [
-          { id: "t0", did: "one", skill: null, steps: [] },
-          { id: "t0", did: "two", skill: null, steps: [] },
+          { id: "t0", did: "one", skill: null, steps: "" },
+          { id: "t0", did: "two", skill: null, steps: "" },
         ],
       },
     ]);
     expect(repeated.statusCode).toBe(400);
   });
 
-  test("needs dreamer:read, which a plain member does not have", async () => {
+  test("a plain member sends records and reads their own", async () => {
     const response = await ctx.send(ctx.member, [{ sessionId: "s1" }]);
+    expect(response.statusCode, response.body).toBe(200);
 
-    expect(response.statusCode).toBe(403);
+    const listed = await ctx.app.inject({
+      method: "GET",
+      url: "/api/dreamer/records",
+      headers: ctx.as(ctx.member),
+    });
+    expect(listed.json().data).toEqual([
+      expect.objectContaining({ sessionId: "s1", userId: ctx.member.id }),
+    ]);
   });
 
   test("refuses a service account: records are a person's sessions", async ({

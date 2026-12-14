@@ -75,16 +75,57 @@ describe("GET /api/dreamer/proposals", () => {
     ).toEqual([team, personal].sort());
   });
 
-  test("a proposal reads with the whole chain: lessons, insights and entries", async () => {
-    const { runId, insightId, team } = await seedAliceProposals();
+  test("a proposal reads nested: each insight, its lessons of this proposal, each lesson's cases", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");
+    const t0 = { recordId: record, entryId: "t0" };
+    const p0 = { recordId: record, entryId: "p0" };
+    const runId = await ctx.makeRun();
+    const first = await ctx.makeInsight({
+      runId,
+      what: "first",
+      entries: [t0],
+    });
+    const second = await ctx.makeInsight({
+      runId,
+      what: "second",
+      entries: [p0],
+    });
+    const shared = await ctx.makeLesson({
+      runId,
+      scope: "team",
+      insightIds: [first, second],
+      entries: [t0, p0],
+    });
+    const onlyFirst = await ctx.makeLesson({
+      runId,
+      scope: "team",
+      insightIds: [first],
+      entries: [t0],
+    });
+    // A lesson of the same insight in another proposal is not this one's.
+    await ctx.makeProposal({
+      runId,
+      scope: "team",
+      lessonIds: [
+        await ctx.makeLesson({ runId, scope: "team", insightIds: [first] }),
+      ],
+    });
+    const proposalId = await ctx.makeProposal({
+      runId,
+      scope: "team",
+      lessonIds: [shared, onlyFirst],
+    });
 
-    const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
+    const response = await get(
+      ctx.carol,
+      `/api/dreamer/proposals/${proposalId}`,
+    );
 
     expect(response.statusCode, response.body).toBe(200);
     const proposal = response.json();
     expect(proposal).toMatchObject({
-      id: team,
+      id: proposalId,
       runId,
       changeKind: "rule",
       scope: "team",
@@ -94,15 +135,31 @@ describe("GET /api/dreamer/proposals", () => {
       sessionsM: 5,
       label: null,
     });
-    expect(proposal.lessons).toHaveLength(1);
-    expect(proposal.lessons[0].insights).toHaveLength(1);
-    const insight = proposal.lessons[0].insights[0];
+    const tree = Object.fromEntries(
+      proposal.insights.map(
+        (insight: { id: string; lessons: Array<{ id: string }> }) => [
+          insight.id,
+          insight.lessons.map((lesson) => lesson.id).sort(),
+        ],
+      ),
+    );
+    expect(tree).toEqual({
+      [first]: [shared, onlyFirst].sort(),
+      [second]: [shared],
+    });
+
+    const insight = proposal.insights.find(
+      (item: { id: string }) => item.id === second,
+    );
     expect(insight).toMatchObject({
-      id: insightId,
+      what: "second",
       scope: "team",
       repo: "archestra",
+      label: null,
     });
-    expect(insight.entries).toEqual([
+    const [lesson] = insight.lessons;
+    expect(lesson).not.toHaveProperty("label");
+    expect(lesson.entries).toEqual([
       expect.objectContaining({
         recordId: record,
         entryId: "p0",
@@ -110,7 +167,7 @@ describe("GET /api/dreamer/proposals", () => {
         text: "Tests timed out on the first run",
         quote: "why is it so slow again",
         needed: "A note on the slow suite",
-        steps: [],
+        steps: null,
       }),
       expect.objectContaining({
         recordId: record,
@@ -118,7 +175,7 @@ describe("GET /api/dreamer/proposals", () => {
         kind: "task",
         text: "Fixed the flaky build",
         quote: null,
-        steps: ["Read the failing log", "Pinned the runner image"],
+        steps: "Read the failing log, pinned the runner image. No trouble.",
         sessionId: "s1",
         day: "2026-12-01",
         repo: "archestra",
@@ -128,63 +185,26 @@ describe("GET /api/dreamer/proposals", () => {
     ]);
   });
 
-  test("compareRunId marks each proposal new, same or gone against that run", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    const record = await ctx.recordId(ctx.alice, "s1");
-    const before = await ctx.makeRun();
-    const after = await ctx.makeRun();
-    const [a, b, c] = await Promise.all(
-      ["t0", "p0", "t0"].map((entryId, index) =>
-        ctx.makeInsight({
-          runId: before,
-          what: `insight ${index}`,
-          entries: [{ recordId: record, entryId }],
+  test("runId lists the proposals of that run", async () => {
+    const { runId, insightId, team, personal } = await seedAliceProposals();
+    const later = await ctx.makeRun();
+    const laterProposal = await ctx.makeProposal({
+      runId: later,
+      scope: "personal",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId: later,
+          scope: "personal",
+          insightIds: [insightId],
         }),
-      ),
-    );
-    const proposal = async (
-      runId: string,
-      changeKind: "rule" | "skill_edit" | "new_skill",
-      insightId: string,
-    ) =>
-      ctx.makeProposal({
-        runId,
-        scope: "personal",
-        changeKind,
-        lessonIds: [
-          await ctx.makeLesson({
-            runId,
-            scope: "personal",
-            changeKind,
-            insightIds: [insightId],
-          }),
-        ],
-      });
-    await proposal(before, "rule", a);
-    const gone = await proposal(before, "skill_edit", b);
-    const same = await proposal(after, "rule", a);
-    const fresh = await proposal(after, "new_skill", c);
+      ],
+    });
 
-    const response = await get(
-      ctx.alice,
-      `/api/dreamer/proposals?runId=${after}&compareRunId=${before}`,
-    );
-
-    expect(response.statusCode, response.body).toBe(200);
-    const marks = Object.fromEntries(
-      response
-        .json()
-        .map((item: { id: string; comparison: string }) => [
-          item.id,
-          item.comparison,
-        ]),
-    );
-    expect(marks).toEqual({ [same]: "same", [fresh]: "new", [gone]: "gone" });
-
-    const withoutRun = await get(
-      ctx.alice,
-      `/api/dreamer/proposals?compareRunId=${before}`,
-    );
-    expect(withoutRun.statusCode).toBe(400);
+    expect(
+      ids(await get(ctx.alice, `/api/dreamer/proposals?runId=${runId}`)),
+    ).toEqual([team, personal].sort());
+    expect(
+      ids(await get(ctx.alice, `/api/dreamer/proposals?runId=${later}`)),
+    ).toEqual([laterProposal]);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "id": "c549b7a9-3a14-4470-a7e2-3979b0e9982a",
+  "id": "f7b13393-bf68-4b64-91af-e150bed9fbf3",
   "prevId": "abbd1dbd-b68d-46e1-b3c0-137abafe1ab7",
   "version": "7",
   "dialect": "postgresql",
@@ -12389,6 +12389,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
         "started_by_user_id": {
           "name": "started_by_user_id",
           "type": "text",
@@ -12449,6 +12455,27 @@
         }
       },
       "indexes": {
+        "dreamer_runs_org_seq_uidx": {
+          "name": "dreamer_runs_org_seq_uidx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "dreamer_runs_org_started_at_idx": {
           "name": "dreamer_runs_org_started_at_idx",
           "columns": [

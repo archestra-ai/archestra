@@ -440,6 +440,12 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
     expect(memberPermissions.auditLog).toEqual([]);
   });
 
+  test("everyone reads dreamer for their own items; only admin reads everyone's", () => {
+    expect(memberPermissions.dreamer).toEqual(["read"]);
+    expect(editorPermissions.dreamer).toEqual(["read"]);
+    expect(adminPermissions.dreamer).toEqual(["read", "admin"]);
+  });
+
   test("Guardrails records have their own resource, apart from log", () => {
     for (const resource of ["guardrailsLog"] as const) {
       expect(allAvailableActions[resource]).toEqual(["read", "admin"]);

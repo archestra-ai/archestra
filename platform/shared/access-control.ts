@@ -196,7 +196,8 @@ export const memberPermissions: Record<Resource, Action[]> = {
   project: ["read", "create", "update", "delete"],
   log: [],
   guardrailsLog: [],
-  dreamer: [],
+  // Everyone sends their own sessions and sees their own and team findings.
+  dreamer: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -2213,8 +2214,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerRun]: { dreamer: ["read"] },
   [RouteId.GetDreamerInsights]: { dreamer: ["read"] },
   [RouteId.GetDreamerInsight]: { dreamer: ["read"] },
-  [RouteId.GetDreamerLessons]: { dreamer: ["read"] },
-  [RouteId.GetDreamerLesson]: { dreamer: ["read"] },
   [RouteId.GetDreamerProposals]: { dreamer: ["read"] },
   [RouteId.GetDreamerProposal]: { dreamer: ["read"] },
   [RouteId.PutDreamerLabel]: { dreamer: ["read"] },

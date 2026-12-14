@@ -102,6 +102,7 @@ CREATE TABLE "dreamer_records" (
 CREATE TABLE "dreamer_runs" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"organization_id" text NOT NULL,
+	"seq" integer NOT NULL,
 	"started_by_user_id" text,
 	"pipeline_version" text NOT NULL,
 	"status" text DEFAULT 'queued' NOT NULL,
@@ -146,4 +147,5 @@ CREATE INDEX "dreamer_proposal_lessons_lesson_id_idx" ON "dreamer_proposal_lesso
 CREATE INDEX "dreamer_proposals_org_run_idx" ON "dreamer_proposals" USING btree ("organization_id","run_id");--> statement-breakpoint
 CREATE INDEX "dreamer_proposals_run_id_idx" ON "dreamer_proposals" USING btree ("run_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "dreamer_records_org_user_session_uidx" ON "dreamer_records" USING btree ("organization_id","user_id","session_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "dreamer_runs_org_seq_uidx" ON "dreamer_runs" USING btree ("organization_id","seq");--> statement-breakpoint
 CREATE INDEX "dreamer_runs_org_started_at_idx" ON "dreamer_runs" USING btree ("organization_id","started_at");

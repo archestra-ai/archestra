@@ -8,6 +8,7 @@ import type { LightMyRequestResponse } from "fastify";
 import { afterEach } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import DreamerRunModel from "@/models/dreamer-run";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
 import type { User } from "@/types";
 import type {
@@ -31,7 +32,7 @@ export interface DreamerTestApp {
   carol: User;
   /** Holds dreamer:admin. In no team. */
   admin: User;
-  /** A plain member: no dreamer permission. */
+  /** A plain member: dreamer:read, like everyone. In no team. */
   member: User;
   /** The headers that make a request act as the user. */
   as(user: { id: string }): Record<string, string>;
@@ -81,7 +82,7 @@ export function dreamerRecord(
         id: "t0",
         did: "Fixed the flaky build",
         skill: "ci-debug",
-        steps: ["Read the failing log", "Pinned the runner image"],
+        steps: "Read the failing log, pinned the runner image. No trouble.",
       },
     ],
     problems: [
@@ -133,16 +134,11 @@ export function useDreamerTestApp(): DreamerTestApp {
       return record.id;
     },
     async makeRun() {
-      const [run] = await db
-        .insert(schema.dreamerRunsTable)
-        .values({
-          organizationId: ctx.organizationId,
-          startedByUserId: ctx.admin.id,
-          pipelineVersion: "test",
-          status: "done",
-          finishedAt: new Date(),
-        })
-        .returning({ id: schema.dreamerRunsTable.id });
+      const run = await DreamerRunModel.create({
+        organizationId: ctx.organizationId,
+        startedByUserId: ctx.admin.id,
+        pipelineVersion: "4f2c9a1",
+      });
       return run.id;
     },
     async makeInsight(params) {

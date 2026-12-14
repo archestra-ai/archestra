@@ -1,47 +1,12 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import {
-  type DreamerViewer,
-  dreamerVisibility,
-  qualified,
-} from "./dreamer-visibility";
+import { qualified } from "./dreamer-visibility";
 
+/**
+ * Lessons are read only inside a proposal, which decides who sees them: see
+ * `dreamerVisibility.proposal`.
+ */
 class DreamerLessonModel {
-  /** The lessons of the runs (or of every run) the viewer may see. */
-  static async findAll(params: { viewer: DreamerViewer; runIds?: string[] }) {
-    if (params.runIds?.length === 0) return [];
-    return db
-      .select(lessonColumns())
-      .from(schema.dreamerLessonsTable)
-      .where(
-        and(
-          dreamerVisibility.lesson(params.viewer),
-          params.runIds === undefined
-            ? undefined
-            : inArray(schema.dreamerLessonsTable.runId, params.runIds),
-        ),
-      )
-      .orderBy(
-        asc(schema.dreamerLessonsTable.createdAt),
-        asc(schema.dreamerLessonsTable.id),
-      );
-  }
-
-  /** The lesson, when the viewer may see it. */
-  static async findById(params: { viewer: DreamerViewer; id: string }) {
-    const [lesson] = await db
-      .select(lessonColumns())
-      .from(schema.dreamerLessonsTable)
-      .where(
-        and(
-          eq(schema.dreamerLessonsTable.id, params.id),
-          dreamerVisibility.lesson(params.viewer),
-        ),
-      )
-      .limit(1);
-    return lesson ?? null;
-  }
-
   /** Lessons of a proposal the viewer already may see: they come with it. */
   static async findByIds(params: { organizationId: string; ids: string[] }) {
     if (params.ids.length === 0) return [];

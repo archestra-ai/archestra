@@ -10,7 +10,6 @@ import DreamerRunModel from "@/models/dreamer-run";
 import type { DreamerViewer } from "@/models/dreamer-visibility";
 import { ApiError } from "@/types";
 import type {
-  DreamerComparison,
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
@@ -18,7 +17,6 @@ import type {
   DreamerLabelTarget,
   DreamerLabelValue,
   DreamerLesson,
-  DreamerLessonDetail,
   DreamerProposal,
   DreamerProposalDetail,
   DreamerRecord,
@@ -34,12 +32,6 @@ type RecordRow = Awaited<
 >[number];
 type InsightRow = Awaited<
   ReturnType<typeof DreamerInsightModel.findByIds>
->[number];
-type LessonRow = Awaited<
-  ReturnType<typeof DreamerLessonModel.findByIds>
->[number];
-type ProposalRow = Awaited<
-  ReturnType<typeof DreamerProposalModel.findAll>
 >[number];
 type EntryRef = { recordId: string; entryId: string };
 
@@ -140,53 +132,23 @@ class DreamerService {
     return insight;
   }
 
-  async listLessons(params: {
-    caller: DreamerCaller;
-    all?: boolean;
-    runId?: string;
-    compareRunId?: string;
-  }): Promise<DreamerLesson[]> {
-    const viewer = await this.viewer(params.caller, params.all === true);
-    const runs = runsToRead(params);
-    const rows = await DreamerLessonModel.findAll({
-      viewer,
-      runIds: runs.read,
-    });
-    const lessons = compareRuns(rows, runs);
-    return this.withLabels(params.caller.organizationId, "lesson", lessons);
-  }
-
-  async getLesson(params: {
-    caller: DreamerCaller;
-    id: string;
-  }): Promise<DreamerLessonDetail> {
-    const viewer = await this.viewer(params.caller, true);
-    const row = await DreamerLessonModel.findById({ viewer, id: params.id });
-    if (!row) throw new ApiError(404, "Lesson not found");
-    const [lesson] = await this.lessonDetails({
-      viewer,
-      rows: [row],
-      team: row.scope === "team",
-    });
-    return lesson;
-  }
-
   async listProposals(params: {
     caller: DreamerCaller;
     all?: boolean;
     runId?: string;
-    compareRunId?: string;
   }): Promise<DreamerProposal[]> {
-    const viewer = await this.viewer(params.caller, params.all === true);
-    const runs = runsToRead(params);
     const rows = await DreamerProposalModel.findAll({
-      viewer,
-      runIds: runs.read,
+      viewer: await this.viewer(params.caller, params.all === true),
+      runId: params.runId,
     });
-    const proposals = compareRuns(rows, runs).map(withoutInsightIds);
-    return this.withLabels(params.caller.organizationId, "proposal", proposals);
+    return this.withLabels(params.caller.organizationId, "proposal", rows);
   }
 
+  /**
+   * A proposal with its chain, nested as it is read: each insight behind it,
+   * under it the proposal's lessons that came from it, and under each lesson
+   * its own cases. A lesson of several insights is under each of them.
+   */
   async getProposal(params: {
     caller: DreamerCaller;
     id: string;
@@ -195,19 +157,48 @@ class DreamerService {
     const row = await DreamerProposalModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Proposal not found");
     const [proposal] = await this.withLabels(
-      params.caller.organizationId,
+      viewer.organizationId,
       "proposal",
-      [withoutInsightIds(row)],
+      [row],
     );
-    const lessons = await this.lessonDetails({
+    const lessonRows = await DreamerLessonModel.findByIds({
+      organizationId: viewer.organizationId,
+      ids: row.lessonIds,
+    });
+    const refs = await DreamerLessonModel.findEntryRefs(
+      lessonRows.map((lesson) => lesson.id),
+    );
+    const entries = await this.resolveEntries({
       viewer,
-      rows: await DreamerLessonModel.findByIds({
-        organizationId: viewer.organizationId,
-        ids: row.lessonIds,
-      }),
+      refs,
       team: row.scope === "team",
     });
-    return { ...proposal, lessons };
+    const lessons = lessonRows.map(({ insightIds, ...lesson }) => ({
+      insightIds,
+      lesson: {
+        ...lesson,
+        entries: pickEntries(
+          entries,
+          refs.filter((ref) => ref.lessonId === lesson.id),
+        ),
+      } satisfies DreamerLesson,
+    }));
+    const insights = await this.insightsWithLabels(
+      viewer.organizationId,
+      await DreamerInsightModel.findByIds({
+        organizationId: viewer.organizationId,
+        ids: [...new Set(lessonRows.flatMap((lesson) => lesson.insightIds))],
+      }),
+    );
+    return {
+      ...proposal,
+      insights: insights.map((insight) => ({
+        ...insight,
+        lessons: lessons
+          .filter((item) => item.insightIds.includes(insight.id))
+          .map((item) => item.lesson),
+      })),
+    };
   }
 
   /**
@@ -276,7 +267,6 @@ class DreamerService {
     const viewer = await this.viewer(params.caller, true);
     const find = {
       insight: DreamerInsightModel.findById,
-      lesson: DreamerLessonModel.findById,
       proposal: DreamerProposalModel.findById,
     }[params.targetType];
     if (!(await find({ viewer, id: params.targetId }))) {
@@ -285,45 +275,9 @@ class DreamerService {
   }
 
   /**
-   * Lessons with their insights and entries. Entries are shown as an item of
-   * the given scope lets the viewer see them (the item the viewer opened).
+   * Insights with their entries. Entries are shown as an item of the given
+   * scope lets the viewer see them (the item the viewer opened).
    */
-  private async lessonDetails(params: {
-    viewer: DreamerViewer;
-    rows: LessonRow[];
-    team: boolean;
-  }): Promise<DreamerLessonDetail[]> {
-    const { viewer, rows, team } = params;
-    const lessons = await this.withLabels(
-      viewer.organizationId,
-      "lesson",
-      rows,
-    );
-    const insights = await this.insightDetails({
-      viewer,
-      rows: await DreamerInsightModel.findByIds({
-        organizationId: viewer.organizationId,
-        ids: [...new Set(rows.flatMap((row) => row.insightIds))],
-      }),
-      team,
-    });
-    const refs = await DreamerLessonModel.findEntryRefs(
-      rows.map((row) => row.id),
-    );
-    const entries = await this.resolveEntries({ viewer, refs, team });
-    return lessons.map((lesson) => ({
-      ...lesson,
-      insights: insights.filter((insight) =>
-        lesson.insightIds.includes(insight.id),
-      ),
-      entries: pickEntries(
-        entries,
-        refs.filter((ref) => ref.lessonId === lesson.id),
-      ),
-    }));
-  }
-
-  /** Insights with their entries, shown as an item of the given scope. */
   private async insightDetails(params: {
     viewer: DreamerViewer;
     rows: InsightRow[];
@@ -411,79 +365,6 @@ export const dreamerService = new DreamerService();
 
 // === internal ===
 
-/**
- * Which runs a lesson or proposal list reads: the run asked for (or every
- * run), and the run it is compared with.
- */
-function runsToRead(params: { runId?: string; compareRunId?: string }): {
-  read?: string[];
-  runId?: string;
-  compareRunId?: string;
-} {
-  if (params.compareRunId === undefined) {
-    return { read: params.runId === undefined ? undefined : [params.runId] };
-  }
-  if (params.runId === undefined) {
-    throw new ApiError(400, "Comparing needs the run to compare: set runId");
-  }
-  return {
-    read: [params.runId, params.compareRunId],
-    runId: params.runId,
-    compareRunId: params.compareRunId,
-  };
-}
-
-/**
- * Marks each lesson or proposal of the run against the compared run, and
- * adds the compared run's items that are gone.
- *
- * The rule, kept simple on purpose: two items are the same when they have
- * the same change kind and rest on the same set of insights (a proposal on
- * the insights of its lessons). Insights live across runs, so the same
- * insight id in two runs is the same group of evidence; the text a run
- * writes for a lesson or proposal is free to differ. An item of the run with
- * a same item in the compared run is `same`, one without is `new`, and an
- * item of the compared run with no same item in the run is `gone`.
- */
-function compareRuns<
-  T extends { runId: string; changeKind: string; insightIds: string[] },
->(
-  rows: T[],
-  runs: { runId?: string; compareRunId?: string },
-): Array<T & { comparison?: DreamerComparison }> {
-  if (runs.compareRunId === undefined) return rows;
-  const current = rows.filter((row) => row.runId === runs.runId);
-  const previous = rows.filter((row) => row.runId === runs.compareRunId);
-  const currentKeys = new Set(current.map(comparisonKey));
-  const previousKeys = new Set(previous.map(comparisonKey));
-  return [
-    ...current.map((row) => ({
-      ...row,
-      comparison: previousKeys.has(comparisonKey(row))
-        ? ("same" as const)
-        : ("new" as const),
-    })),
-    ...previous
-      .filter((row) => !currentKeys.has(comparisonKey(row)))
-      .map((row) => ({ ...row, comparison: "gone" as const })),
-  ];
-}
-
-function comparisonKey(row: {
-  changeKind: string;
-  insightIds: string[];
-}): string {
-  return `${row.changeKind}:${[...row.insightIds].sort().join(",")}`;
-}
-
-/** A proposal as the API shows it: its insights come through its lessons. */
-function withoutInsightIds<T extends ProposalRow>(
-  row: T,
-): Omit<T, "insightIds"> {
-  const { insightIds: _, ...proposal } = row;
-  return proposal;
-}
-
 function entryKey(ref: EntryRef): string {
   return `${ref.recordId}:${ref.entryId}`;
 }
@@ -520,7 +401,7 @@ function toEntry(record: RecordRow, entryId: string): DreamerEntry | null {
       quote: null,
       skill: task.skill ?? null,
       needed: null,
-      steps: task.steps ?? [],
+      steps: task.steps,
     };
   }
   const problem = record.problems.find((item) => item.id === entryId);
@@ -532,7 +413,7 @@ function toEntry(record: RecordRow, entryId: string): DreamerEntry | null {
       quote: problem.quote ?? null,
       skill: problem.skill ?? null,
       needed: problem.needed ?? null,
-      steps: [],
+      steps: null,
     };
   }
   return null;

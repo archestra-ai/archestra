@@ -17,12 +17,14 @@ export type DreamerViewer = {
  * What a viewer may see of dreamer data is decided here, and only here.
  *
  * - A record is visible to the person whose session it is.
- * - An insight, lesson or proposal is visible when one of its entries (the
- *   tasks and problems it cites, directly or through its insights and
- *   lessons) comes from a record visible through the item: the viewer's own,
- *   or, when the item's scope is `team`, one of a person who shares a team
- *   with the viewer. An insight's scope is `team` when all its entries come
- *   from records of one repo; lessons and proposals carry their scope.
+ * - An insight or proposal is visible when one of its entries (the tasks and
+ *   problems it cites; a proposal's through its lessons and their insights)
+ *   comes from a record visible through the item: the viewer's own, or, when
+ *   the item's scope is `team`, one of a person who shares a team with the
+ *   viewer. An insight's scope is `team` when all its entries come from
+ *   records of one repo; a proposal carries its scope.
+ * - Lessons are read only inside a proposal, so the proposal's rule covers
+ *   them.
  * - Inside an item the viewer opens, they see the entries that rule lets
  *   through, and no others.
  * - `seesAll` sees everything in the organization.
@@ -60,21 +62,6 @@ export const dreamerVisibility = {
               qualified(schema.dreamerInsightsTable.id),
             ),
             team: sql`coalesce(${insightTeamRepo()}, '') <> ''`,
-          }),
-    );
-  },
-
-  /** A row of the lessons table the viewer may see. */
-  lesson(viewer: DreamerViewer): SQL | undefined {
-    return and(
-      eq(schema.dreamerLessonsTable.organizationId, viewer.organizationId),
-      viewer.seesAll
-        ? undefined
-        : itemHasVisibleEntry(viewer, {
-            recordIds: lessonRecordIds(
-              qualified(schema.dreamerLessonsTable.id),
-            ),
-            team: sql`${qualified(schema.dreamerLessonsTable.scope)} = 'team'`,
           }),
     );
   },
@@ -158,17 +145,6 @@ function entryOwnerVisible(
 /** The records an insight's entries come from. */
 function insightRecordIds(insightId: SQL): SQL {
   return sql`select ie.record_id from ${schema.dreamerInsightEntriesTable} ie where ie.insight_id = ${insightId}`;
-}
-
-/** The records a lesson's entries come from: its own and its insights'. */
-function lessonRecordIds(lessonId: SQL): SQL {
-  return sql`
-    select le.record_id from ${schema.dreamerLessonEntriesTable} le
-    where le.lesson_id = ${lessonId}
-    union
-    select lie.record_id from ${schema.dreamerLessonInsightsTable} li
-    join ${schema.dreamerInsightEntriesTable} lie on lie.insight_id = li.insight_id
-    where li.lesson_id = ${lessonId}`;
 }
 
 /** The records a proposal's entries come from, through its lessons. */

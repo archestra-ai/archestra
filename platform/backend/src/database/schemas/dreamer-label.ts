@@ -10,7 +10,7 @@ import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
- * Dreamer: whether an insight, lesson or proposal is good or bad. One label
+ * Dreamer: whether an insight or proposal is good or bad. One label
  * per item, shared by everyone who sees it: the last writer's stands.
  */
 const dreamerLabelsTable = pgTable(
@@ -21,7 +21,7 @@ const dreamerLabelsTable = pgTable(
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     targetType: text("target_type").$type<DreamerLabelTarget>().notNull(),
-    /** The insight, lesson or proposal, by `targetType`. */
+    /** The insight or proposal, by `targetType`. */
     targetId: uuid("target_id").notNull(),
     label: text("label").$type<DreamerLabelValue>().notNull(),
     /** What is wrong with the item; never empty for `bad`. */

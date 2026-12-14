@@ -39,11 +39,8 @@ export type DreamerLessonChangeKind = z.infer<
 export const DreamerScopeSchema = z.enum(["personal", "team"]);
 export type DreamerScope = z.infer<typeof DreamerScopeSchema>;
 
-export const DreamerLabelTargetSchema = z.enum([
-  "insight",
-  "lesson",
-  "proposal",
-]);
+/** People rate insights and proposals; lessons are read inside a proposal. */
+export const DreamerLabelTargetSchema = z.enum(["insight", "proposal"]);
 export type DreamerLabelTarget = z.infer<typeof DreamerLabelTargetSchema>;
 
 export const DreamerLabelValueSchema = z.enum(["good", "bad"]);
@@ -56,7 +53,8 @@ export const DreamerTaskSchema = z.object({
   id: z.string().regex(/^t\d+$/),
   did: z.string().max(TEXT_MAX),
   skill: z.string().max(NAME_MAX).nullable().default(null),
-  steps: z.array(z.string().max(TEXT_MAX)).max(ITEMS_MAX).default([]),
+  /** Free text: the steps in order, the commands and files, the checks. */
+  steps: z.string().max(TEXT_MAX).default(""),
 });
 export type DreamerTask = z.infer<typeof DreamerTaskSchema>;
 
@@ -148,7 +146,10 @@ export type DreamerRecord = z.infer<typeof DreamerRecordSchema>;
 
 export const DreamerRunSchema = z.object({
   id: z.string().uuid(),
+  /** The run's number in its organization: 1, 2, 3, ... */
+  seq: z.number().int(),
   status: DreamerRunStatusSchema,
+  /** The commit of the pipeline that made the run. */
   pipelineVersion: z.string(),
   error: z.string().nullable(),
   startedByUserId: z.string().nullable(),
@@ -198,7 +199,8 @@ export const DreamerEntrySchema = z.object({
   quote: z.string().nullable(),
   skill: z.string().nullable(),
   needed: z.string().nullable(),
-  steps: z.array(z.string()),
+  /** A task's steps; null for a problem. */
+  steps: z.string().nullable(),
   sessionId: z.string(),
   title: z.string(),
   day: z.string(),
@@ -207,13 +209,6 @@ export const DreamerEntrySchema = z.object({
   userName: z.string(),
 });
 export type DreamerEntry = z.infer<typeof DreamerEntrySchema>;
-
-/**
- * How an item of the run being read compares with the run it is compared
- * with: `new` only in this run, `same` in both, `gone` only in the other.
- */
-export const DreamerComparisonSchema = z.enum(["new", "same", "gone"]);
-export type DreamerComparison = z.infer<typeof DreamerComparisonSchema>;
 
 export const DreamerInsightSchema = z.object({
   id: z.string().uuid(),
@@ -235,6 +230,7 @@ export const DreamerInsightDetailSchema = DreamerInsightSchema.extend({
 });
 export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
 
+/** A lesson, as a proposal shows it under each insight it came from. */
 export const DreamerLessonSchema = z.object({
   id: z.string().uuid(),
   runId: z.string().uuid(),
@@ -243,19 +239,10 @@ export const DreamerLessonSchema = z.object({
   skill: z.string().nullable(),
   scope: DreamerScopeSchema,
   whyNone: z.string().nullable(),
-  insightIds: z.array(z.string().uuid()),
-  label: DreamerLabelSchema.nullable(),
-  /** Present when the list was asked to compare with another run. */
-  comparison: DreamerComparisonSchema.optional(),
-});
-export type DreamerLesson = z.infer<typeof DreamerLessonSchema>;
-
-export const DreamerLessonDetailSchema = DreamerLessonSchema.extend({
-  insights: z.array(DreamerInsightDetailSchema),
-  /** Entries the lesson cites directly, besides those of its insights. */
+  /** The lesson's own cases: the tasks and problems it cites. */
   entries: z.array(DreamerEntrySchema),
 });
-export type DreamerLessonDetail = z.infer<typeof DreamerLessonDetailSchema>;
+export type DreamerLesson = z.infer<typeof DreamerLessonSchema>;
 
 /** The change itself; its fields depend on `changeKind`. */
 export const DreamerProposalBodySchema = z.record(z.string(), z.unknown());
@@ -274,13 +261,21 @@ export const DreamerProposalSchema = z.object({
   sessionsM: z.number().int(),
   lessonIds: z.array(z.string().uuid()),
   label: DreamerLabelSchema.nullable(),
-  /** Present when the list was asked to compare with another run. */
-  comparison: DreamerComparisonSchema.optional(),
 });
 export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
 
+/** An insight behind a proposal, with the proposal's lessons that came from it. */
+export const DreamerProposalInsightSchema = DreamerInsightSchema.extend({
+  lessons: z.array(DreamerLessonSchema),
+});
+
+/**
+ * A proposal with the chain behind it, nested as it is read: insight, then
+ * each lesson of the proposal that came from it, then that lesson's cases. A
+ * lesson that came from several insights is under each of them.
+ */
 export const DreamerProposalDetailSchema = DreamerProposalSchema.extend({
-  lessons: z.array(DreamerLessonDetailSchema),
+  insights: z.array(DreamerProposalInsightSchema),
 });
 export type DreamerProposalDetail = z.infer<typeof DreamerProposalDetailSchema>;
 
@@ -295,12 +290,7 @@ export const ListDreamerRecordsQuerySchema = DreamerAllQuerySchema.extend(
   PaginationQuerySchema.shape,
 );
 
-export const ListDreamerInsightsQuerySchema = DreamerAllQuerySchema.extend({
-  runId: z.string().uuid().optional(),
-});
-
+/** Insights or proposals; with runId, those of that run. */
 export const ListDreamerRunItemsQuerySchema = DreamerAllQuerySchema.extend({
   runId: z.string().uuid().optional(),
-  /** Mark each item `new`, `same` or `gone` against this run. Needs runId. */
-  compareRunId: z.string().uuid().optional(),
 });

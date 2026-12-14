@@ -12,14 +12,11 @@ import {
   DreamerInsightSchema,
   DreamerLabelTargetParamsSchema,
   DreamerLabelWithTargetSchema,
-  DreamerLessonDetailSchema,
-  DreamerLessonSchema,
   DreamerProposalDetailSchema,
   DreamerProposalSchema,
   DreamerRecordSchema,
   DreamerRecordSummarySchema,
   DreamerRunSchema,
-  ListDreamerInsightsQuerySchema,
   ListDreamerRecordsQuerySchema,
   ListDreamerRunItemsQuerySchema,
   PostDreamerRecordsBodySchema,
@@ -153,7 +150,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description:
           "List the insights the caller may see, each with its label. With runId, those the run made or changed.",
         tags: ["Dreamer"],
-        querystring: ListDreamerInsightsQuerySchema,
+        querystring: ListDreamerRunItemsQuerySchema,
         response: constructResponseSchema(z.array(DreamerInsightSchema)),
       },
     },
@@ -189,57 +186,13 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.get(
-    "/api/dreamer/lessons",
-    {
-      schema: {
-        operationId: RouteId.GetDreamerLessons,
-        hide: true,
-        description:
-          "List the lessons the caller may see, each with its label. With compareRunId, each is marked new, same or gone against that run.",
-        tags: ["Dreamer"],
-        querystring: ListDreamerRunItemsQuerySchema,
-        response: constructResponseSchema(z.array(DreamerLessonSchema)),
-      },
-    },
-    async (request, reply) =>
-      reply.send(
-        await dreamerService.listLessons({
-          caller: callerOf(request),
-          ...request.query,
-        }),
-      ),
-  );
-
-  fastify.get(
-    "/api/dreamer/lessons/:id",
-    {
-      schema: {
-        operationId: RouteId.GetDreamerLesson,
-        hide: true,
-        description:
-          "Get a lesson with its insights and the tasks and problems behind them",
-        tags: ["Dreamer"],
-        params: IdParamsSchema,
-        response: constructResponseSchema(DreamerLessonDetailSchema),
-      },
-    },
-    async (request, reply) =>
-      reply.send(
-        await dreamerService.getLesson({
-          caller: callerOf(request),
-          id: request.params.id,
-        }),
-      ),
-  );
-
-  fastify.get(
     "/api/dreamer/proposals",
     {
       schema: {
         operationId: RouteId.GetDreamerProposals,
         hide: true,
         description:
-          "List the proposals the caller may see, each with its label. With compareRunId, each is marked new, same or gone against that run.",
+          "List the proposals the caller may see, each with its label. With runId, those of that run.",
         tags: ["Dreamer"],
         querystring: ListDreamerRunItemsQuerySchema,
         response: constructResponseSchema(z.array(DreamerProposalSchema)),
@@ -261,7 +214,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetDreamerProposal,
         hide: true,
         description:
-          "Get a proposal with the whole chain behind it: its lessons, their insights, and the tasks and problems",
+          "Get a proposal with the chain behind it: each insight, the proposal's lessons that came from it, and each lesson's tasks and problems",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DreamerProposalDetailSchema),
@@ -283,7 +236,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PutDreamerLabel,
         hide: true,
         description:
-          "Mark an insight, lesson or proposal Good or Bad for everyone; Bad needs feedback. The last label set stands.",
+          "Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. The last label set stands.",
         tags: ["Dreamer"],
         body: PutDreamerLabelBodySchema,
         response: constructResponseSchema(DreamerLabelWithTargetSchema),
@@ -304,7 +257,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.DeleteDreamerLabel,
         hide: true,
-        description: "Clear the label of an insight, lesson or proposal",
+        description: "Clear the label of an insight or proposal",
         tags: ["Dreamer"],
         params: DreamerLabelTargetParamsSchema,
         response: constructResponseSchema(DeleteObjectResponseSchema),

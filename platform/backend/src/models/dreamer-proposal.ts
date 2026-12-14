@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
   type DreamerViewer,
@@ -7,18 +7,17 @@ import {
 } from "./dreamer-visibility";
 
 class DreamerProposalModel {
-  /** The proposals of the runs (or of every run) the viewer may see. */
-  static async findAll(params: { viewer: DreamerViewer; runIds?: string[] }) {
-    if (params.runIds?.length === 0) return [];
+  /** The proposals of the run (or of every run) the viewer may see. */
+  static async findAll(params: { viewer: DreamerViewer; runId?: string }) {
     return db
       .select(proposalColumns())
       .from(schema.dreamerProposalsTable)
       .where(
         and(
           dreamerVisibility.proposal(params.viewer),
-          params.runIds === undefined
+          params.runId === undefined
             ? undefined
-            : inArray(schema.dreamerProposalsTable.runId, params.runIds),
+            : eq(schema.dreamerProposalsTable.runId, params.runId),
         ),
       )
       .orderBy(
@@ -63,13 +62,6 @@ function proposalColumns() {
       select json_agg(pl.lesson_id order by pl.lesson_id)
       from ${schema.dreamerProposalLessonsTable} pl
       where pl.proposal_id = ${qualified(table.id)}
-    ), '[]'::json)`,
-    /** The insights of its lessons: what a run comparison matches on. */
-    insightIds: sql<string[]>`coalesce((
-      select json_agg(distinct pli.insight_id order by pli.insight_id)
-      from ${schema.dreamerProposalLessonsTable} ppl
-      join ${schema.dreamerLessonInsightsTable} pli on pli.lesson_id = ppl.lesson_id
-      where ppl.proposal_id = ${qualified(table.id)}
     ), '[]'::json)`,
   };
 }

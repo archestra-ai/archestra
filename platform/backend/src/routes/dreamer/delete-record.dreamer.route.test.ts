@@ -129,30 +129,4 @@ describe("DELETE /api/dreamer/records/:id", () => {
     ).toEqual([{ recordId: theirs }]);
     expect(await db.select().from(schema.dreamerLabelsTable)).toEqual([]);
   });
-
-  test("a deleted session sent again is ignored", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await remove(ctx.alice, await ctx.recordId(ctx.alice, "s1"));
-
-    const resent = await ctx.send(ctx.alice, [
-      { sessionId: "s1" },
-      { sessionId: "s2" },
-    ]);
-
-    expect(resent.statusCode, resent.body).toBe(200);
-    expect(resent.json()).toEqual({ created: 1, updated: 0, ignored: 1 });
-    expect(
-      (
-        await db
-          .select({ sessionId: schema.dreamerRecordsTable.sessionId })
-          .from(schema.dreamerRecordsTable)
-      ).map((row) => row.sessionId),
-    ).toEqual(["s2"]);
-    // Another person's session of the same id is theirs to send.
-    expect((await ctx.send(ctx.bob, [{ sessionId: "s1" }])).json()).toEqual({
-      created: 1,
-      updated: 0,
-      ignored: 0,
-    });
-  });
 });

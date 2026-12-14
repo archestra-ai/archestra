@@ -47,7 +47,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PostDreamerRecords,
         hide: true,
         description:
-          "Store the caller's session records, as their CLI sends them. A session sent again replaces its record; a session whose record its person deleted is ignored.",
+          "Store the caller's session records, as their CLI sends them. A session sent again replaces its record.",
         tags: ["Dreamer"],
         body: PostDreamerRecordsBodySchema,
         response: constructResponseSchema(PostDreamerRecordsResponseSchema),
@@ -152,7 +152,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.DeleteDreamerRecord,
         hide: true,
         description:
-          "Delete one of the caller's own records. Its tasks and problems leave every insight and lesson, items left empty are deleted, and the session is not stored again.",
+          "Delete one of the caller's own records. Its tasks and problems leave every insight and lesson, and items left empty are deleted.",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DeleteObjectResponseSchema),

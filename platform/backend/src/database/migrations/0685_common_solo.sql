@@ -1,13 +1,5 @@
 -- drizzle-migration-linter: allow-breaking
 -- drizzle-migration-linter: reason=All constraints and indexes target the dreamer_* tables, created empty in this migration. There are no existing rows to validate or deduplicate. Deleting an organization, a user or a run intentionally removes the dreamer rows that belong to it.
-CREATE TABLE "dreamer_deleted_sessions" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"organization_id" text NOT NULL,
-	"user_id" text NOT NULL,
-	"session_id" text NOT NULL,
-	"deleted_at" timestamp DEFAULT now() NOT NULL
-);
---> statement-breakpoint
 CREATE TABLE "dreamer_insight_entries" (
 	"insight_id" uuid NOT NULL,
 	"record_id" uuid NOT NULL,
@@ -121,8 +113,6 @@ CREATE TABLE "dreamer_runs" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "dreamer_deleted_sessions" ADD CONSTRAINT "dreamer_deleted_sessions_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "dreamer_deleted_sessions" ADD CONSTRAINT "dreamer_deleted_sessions_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_insight_entries" ADD CONSTRAINT "dreamer_insight_entries_insight_id_dreamer_insights_id_fk" FOREIGN KEY ("insight_id") REFERENCES "public"."dreamer_insights"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_insight_entries" ADD CONSTRAINT "dreamer_insight_entries_record_id_dreamer_records_id_fk" FOREIGN KEY ("record_id") REFERENCES "public"."dreamer_records"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_insight_entries" ADD CONSTRAINT "dreamer_insight_entries_added_run_id_dreamer_runs_id_fk" FOREIGN KEY ("added_run_id") REFERENCES "public"."dreamer_runs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -145,7 +135,6 @@ ALTER TABLE "dreamer_records" ADD CONSTRAINT "dreamer_records_organization_id_or
 ALTER TABLE "dreamer_records" ADD CONSTRAINT "dreamer_records_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_runs" ADD CONSTRAINT "dreamer_runs_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_runs" ADD CONSTRAINT "dreamer_runs_started_by_user_id_user_id_fk" FOREIGN KEY ("started_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "dreamer_deleted_sessions_org_user_session_uidx" ON "dreamer_deleted_sessions" USING btree ("organization_id","user_id","session_id");--> statement-breakpoint
 CREATE INDEX "dreamer_insight_entries_record_id_idx" ON "dreamer_insight_entries" USING btree ("record_id");--> statement-breakpoint
 CREATE INDEX "dreamer_insights_org_idx" ON "dreamer_insights" USING btree ("organization_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "dreamer_labels_org_target_uidx" ON "dreamer_labels" USING btree ("organization_id","target_type","target_id");--> statement-breakpoint

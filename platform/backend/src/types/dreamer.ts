@@ -126,8 +126,6 @@ export const PostDreamerRecordsResponseSchema = z.object({
   created: z.number().int(),
   /** Sessions sent before, whose record was replaced. */
   updated: z.number().int(),
-  /** Sessions their person deleted: they are not stored again. */
-  ignored: z.number().int(),
 });
 
 // === A person's agent setup, as their CLI sends it ===

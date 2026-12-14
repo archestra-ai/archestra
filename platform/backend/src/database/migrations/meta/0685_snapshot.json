@@ -1,5 +1,5 @@
 {
-  "id": "2b7de890-616e-4bca-bb94-6d910f0cf3fe",
+  "id": "cdc28c6f-8dcf-44ee-b744-33704d65beea",
   "prevId": "abbd1dbd-b68d-46e1-b3c0-137abafe1ab7",
   "version": "7",
   "dialect": "postgresql",
@@ -11298,106 +11298,6 @@
           "tableTo": "desktop_devices",
           "columnsFrom": [
             "device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.dreamer_deleted_sessions": {
-      "name": "dreamer_deleted_sessions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "dreamer_deleted_sessions_org_user_session_uidx": {
-          "name": "dreamer_deleted_sessions_org_user_session_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "dreamer_deleted_sessions_organization_id_organization_id_fk": {
-          "name": "dreamer_deleted_sessions_organization_id_organization_id_fk",
-          "tableFrom": "dreamer_deleted_sessions",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "dreamer_deleted_sessions_user_id_user_id_fk": {
-          "name": "dreamer_deleted_sessions_user_id_user_id_fk",
-          "tableFrom": "dreamer_deleted_sessions",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
           ],
           "columnsTo": [
             "id"

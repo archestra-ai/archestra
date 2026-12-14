@@ -177,11 +177,6 @@ export const AUDIT_DECISIONS = {
     reason:
       "internal dreamer, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
   },
-  dreamerDeletedSessionsTable: {
-    audited: false,
-    reason:
-      "internal dreamer; the sessions whose person deleted their record, so they are not stored again",
-  },
   dreamerRunsTable: {
     audited: false,
     reason: "dreamer job runs; execution state, not configuration",

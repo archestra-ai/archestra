@@ -131,8 +131,8 @@ class DreamerService {
   }
 
   /**
-   * Delete the caller's own record, for good: its session is not stored
-   * again. Only its person may; anyone else gets 404, admins included.
+   * Delete the caller's own record. Only its person may; anyone else gets
+   * 404, admins included.
    */
   async deleteRecord(params: {
     caller: DreamerCaller;

@@ -11,43 +11,18 @@ class DreamerRecordModel {
   /**
    * Store the caller's records. A session sent before replaces its record,
    * so one session keeps one row; counts tell new sessions from resent ones.
-   * A session whose record its person deleted is not stored again.
    */
   static async upsertMany(params: {
     organizationId: string;
     userId: string;
     records: DreamerRecordInput[];
-  }): Promise<{ created: number; updated: number; ignored: number }> {
-    const deleted = new Set(
-      (
-        await db
-          .select({ sessionId: schema.dreamerDeletedSessionsTable.sessionId })
-          .from(schema.dreamerDeletedSessionsTable)
-          .where(
-            and(
-              eq(
-                schema.dreamerDeletedSessionsTable.organizationId,
-                params.organizationId,
-              ),
-              eq(schema.dreamerDeletedSessionsTable.userId, params.userId),
-              inArray(
-                schema.dreamerDeletedSessionsTable.sessionId,
-                params.records.map((record) => record.sessionId),
-              ),
-            ),
-          )
-      ).map((row) => row.sessionId),
-    );
-    const records = params.records.filter(
-      (record) => !deleted.has(record.sessionId),
-    );
-    const ignored = params.records.length - records.length;
-    if (records.length === 0) return { created: 0, updated: 0, ignored };
+  }): Promise<{ created: number; updated: number }> {
+    if (params.records.length === 0) return { created: 0, updated: 0 };
     const table = schema.dreamerRecordsTable;
     const rows = await db
       .insert(table)
       .values(
-        records.map(({ skipped: _, ...record }) => ({
+        params.records.map(({ skipped: _, ...record }) => ({
           ...record,
           organizationId: params.organizationId,
           userId: params.userId,
@@ -70,7 +45,7 @@ class DreamerRecordModel {
       // xmax is 0 only on a row this statement inserted.
       .returning({ inserted: sql<boolean>`(xmax = 0)` });
     const created = rows.filter((row) => row.inserted).length;
-    return { created, updated: rows.length - created, ignored };
+    return { created, updated: rows.length - created };
   }
 
   /** A page of the records the viewer may read, newest session day first. */
@@ -124,9 +99,8 @@ class DreamerRecordModel {
   }
 
   /**
-   * Delete the person's own record, and keep its session from being stored
-   * again. Its tasks and problems leave every insight and lesson (the link
-   * rows cascade); an insight or lesson left with no entries is deleted, and
+   * Delete the person's own record. Its tasks and problems leave every
+   * insight and lesson (the link rows cascade); an insight or lesson left with no entries is deleted, and
    * so is a proposal left with no lessons, with their labels. Items that keep
    * other entries stay as they are until the next run. False when the record
    * is not the person's.
@@ -139,7 +113,7 @@ class DreamerRecordModel {
     return withDbTransaction(async (tx) => {
       const records = schema.dreamerRecordsTable;
       const [record] = await tx
-        .select({ sessionId: records.sessionId })
+        .select({ id: records.id })
         .from(records)
         .where(
           and(
@@ -175,14 +149,6 @@ class DreamerRecordModel {
                 .where(inArray(proposalLessons.lessonId, lessonIds))
             ).map((row) => row.id);
 
-      await tx
-        .insert(schema.dreamerDeletedSessionsTable)
-        .values({
-          organizationId: params.organizationId,
-          userId: params.userId,
-          sessionId: record.sessionId,
-        })
-        .onConflictDoNothing();
       await tx.delete(records).where(eq(records.id, params.id));
 
       const insights = schema.dreamerInsightsTable;

@@ -11,7 +11,7 @@ use crate::{
         RulingInput, validate,
     },
     operations::{
-        OperationState, UNRELEASED_CALL_CODE, canonical_tool, encrypted_receipts,
+        OperationState, UNRELEASED_CALL_CODE, UnreleasedCall, canonical_tool, encrypted_receipts,
         read_operation_state, routing_owner, spelled_tool, validate_trajectory,
     },
     retained_refusal, run, sealed,
@@ -1003,7 +1003,7 @@ fn raw_object_value(arguments: Option<&RawValue>, name: &str) -> napi::Result<Va
 
 /// How many forks up the line a result is looked for. A fork of a fork of … deeper than this
 /// sees an older result as unknown, which withholds it: the safe side.
-const MAX_FORK_DEPTH: usize = 32;
+pub(crate) const MAX_FORK_DEPTH: usize = 32;
 
 /// The decision the session this one forks from (or the parent session that spawned this child
 /// when the client copies pre-spawn parent history, such as Codex `fork_turns="all"`) processed
@@ -1125,15 +1125,19 @@ const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the
 /// comes back this way, and the proxy shows the model what the client returned
 /// instead of this text. It is a separate field because callers read `reason`
 /// as the text of a block.
-pub(crate) fn unknown_result_response() -> Value {
-    let approved_output =
-        "[appa] Tool output withheld: this result has no record of releasing a call.".to_owned();
+/// The notice names the call, which the model already knows, and not why it was withheld:
+/// `unreleased` carries that for the host's log.
+pub(crate) fn unknown_result_response(call_id: &str, unreleased: UnreleasedCall) -> Value {
+    let approved_output = format!(
+        "[appa] The output of tool call {call_id} was withheld; the call may have run. If you still need its output, run the tool again."
+    );
     json!({
         "decision": "block",
         "feedback": approved_output,
         "approved_output": approved_output,
         "output_source": OutputSource::Runtime,
         "code": UNRELEASED_CALL_CODE,
+        "unreleased": unreleased,
     })
 }
 
@@ -1144,7 +1148,7 @@ mod typed_tests {
         render_remedy_outcome, runtime_refusal, unknown_result_response, with_refusal_outcomes,
     };
     use crate::input::{OfferId, OfferOwner};
-    use crate::operations::presentation_from_context;
+    use crate::operations::{UnreleasedCall, presentation_from_context};
     use appa_runtime::api::{RemedyOutcome, RemedyPresentation};
     use appa_runtime_api::OfferedRemedy;
     use serde_json::Value;
@@ -1471,16 +1475,17 @@ mod typed_tests {
 
     #[test]
     fn an_unreleased_result_is_withheld_and_says_why() {
-        let response = unknown_result_response();
+        let response = unknown_result_response("toolu_01", UnreleasedCall::OtherTrajectory);
 
         assert_eq!(response["decision"], "block");
         assert_eq!(response["output_source"], "runtime");
         assert_eq!(response["code"], "unreleased_call");
+        assert_eq!(response["unreleased"], "other_trajectory");
         // Callers read `reason` as the text of a block, so the code stays out of it.
         assert!(response.get("reason").is_none());
         assert_eq!(
             response["approved_output"],
-            "[appa] Tool output withheld: this result has no record of releasing a call."
+            "[appa] The output of tool call toolu_01 was withheld; the call may have run. If you still need its output, run the tool again."
         );
     }
 

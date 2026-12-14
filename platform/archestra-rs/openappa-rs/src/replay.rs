@@ -23,7 +23,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "2478dcfdc31931548f57243e51afafaaef72747f:archestra-live-v3";
+    "bb2f91234b67ac8a96a68cb4161309a1978830fc:archestra-live-v3";
 const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 /// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.
@@ -208,9 +208,9 @@ struct StepResult {
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Why a blocked call was blocked: the reasons its feedback lists under `Why:`.
-    /// Empty for a block with no remedy: its feedback lists none, and the core keeps its
-    /// recorded cause private, appending it to `error` only as a `cause:` line.
+    /// Why a blocked call was blocked: the reasons its feedback lists under `Why:`, or for
+    /// a block with no remedy, whose feedback lists none, its recorded cause rendered as
+    /// the same lines. Those count literal readers and never name them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reasons: Vec<String>,
     /// For a step that could not run, the externals its consults asked without an answer.
@@ -277,11 +277,11 @@ async fn replay_trace(runtime: &Runtime, trace: &Trace) -> Vec<FileResult> {
     replay::run(runtime, std::slice::from_ref(trace))
         .await
         .into_iter()
-        .map(|report| result(trace, report))
+        .map(|report| result(runtime, trace, report))
         .collect()
 }
 
-fn result(trace: &Trace, report: TraceReport) -> FileResult {
+fn result(runtime: &Runtime, trace: &Trace, report: TraceReport) -> FileResult {
     let status = match report.verdict() {
         Verdict::Ok => Status::Passed,
         Verdict::Failed => Status::Failed,
@@ -292,7 +292,7 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
         .into_iter()
         .map(|step| {
             let expected = step.check.to_string();
-            let (status, actual, error) = match step.outcome {
+            let (status, actual, error, reasons) = match step.outcome {
                 StepOutcome::Passed { got, taken } | StepOutcome::Observed { got, taken } => {
                     let actual = match taken {
                         Some(kind) => {
@@ -300,12 +300,24 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
                         }
                         None => got.to_string(),
                     };
-                    (Status::Passed, Some(actual), None)
+                    (Status::Passed, Some(actual), None, Vec::new())
                 }
-                StepOutcome::Mismatch { got, feedback, .. } => {
-                    (Status::Failed, Some(got.to_string()), feedback)
+                StepOutcome::Mismatch {
+                    got,
+                    feedback,
+                    cause,
+                    ..
+                } => {
+                    let reasons = match &cause {
+                        Some(cause) => runtime.no_remedy_reasons(cause),
+                        None => feedback.as_deref().map(block_reasons).unwrap_or_default(),
+                    };
+                    (Status::Failed, Some(got.to_string()), feedback, reasons)
                 }
-                StepOutcome::CannotRun(detail) => (Status::CannotRun, None, Some(detail)),
+                StepOutcome::CannotRun(detail) => {
+                    let reasons = block_reasons(&detail);
+                    (Status::CannotRun, None, Some(detail), reasons)
+                }
             };
             StepResult {
                 line: step.line,
@@ -313,7 +325,7 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
                 expected,
                 actual,
                 status,
-                reasons: error.as_deref().map(block_reasons).unwrap_or_default(),
+                reasons,
                 error,
                 unanswered: step
                     .unanswered
@@ -562,13 +574,16 @@ mod tests {
         let step = &response.files[0].steps[1];
         assert_eq!(step.status, Status::Failed);
         assert_eq!(step.actual.as_deref(), Some("authority hitl"));
-        assert_eq!(step.reasons.len(), 1, "{:?}", step.reasons);
-        assert!(step.reasons[0].contains("trusted"), "{:?}", step.reasons);
+        assert_eq!(
+            step.reasons,
+            ["trust is suspicious, below the required floor trusted"]
+        );
     }
 
-    /// A block with no remedy gives the agent no reasons, so the report lists none.
+    /// A block with no remedy gives the agent no reasons; the report lists them from the
+    /// recorded cause, and `error` stays exactly the agent's text.
     #[tokio::test]
-    async fn a_blocked_mismatch_with_no_remedy_lists_no_reasons() {
+    async fn a_blocked_mismatch_with_no_remedy_lists_the_reasons_of_its_recorded_cause() {
         let response = run(request(
             POLICY,
             &[(
@@ -580,8 +595,16 @@ mod tests {
         let step = &response.files[0].steps[1];
         assert_eq!(step.status, Status::Failed);
         assert_eq!(step.actual.as_deref(), Some("deny"));
-        assert!(step.error.is_some());
-        assert!(step.reasons.is_empty(), "{:?}", step.reasons);
+        assert_eq!(
+            step.error.as_deref(),
+            Some(
+                "[appa] Blocked: mail__send cannot run.\n\nPolicy does not allow this call in this session, and there is no way to unblock it here. Do not retry it or try to work around it. Tell the user this action was blocked by policy, and continue with any permitted work."
+            )
+        );
+        assert_eq!(
+            step.reasons,
+            ["trust is suspicious, below the required floor trusted"]
+        );
     }
 
     #[test]

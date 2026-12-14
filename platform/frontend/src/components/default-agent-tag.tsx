@@ -1,4 +1,4 @@
-import { InlineTag } from "@/components/ui/inline-tag";
+import { Badge } from "@/components/ui/badge";
 import {
   Tooltip,
   TooltipContent,
@@ -95,9 +95,13 @@ export function DefaultAgentTag({ source }: { source: DefaultAgentSource }) {
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <InlineTag className="text-muted-foreground bg-muted cursor-help">
+          <Badge
+            variant="ghost"
+            size="xs"
+            className="text-muted-foreground bg-muted cursor-help"
+          >
             {tag}
-          </InlineTag>
+          </Badge>
         </TooltipTrigger>
         <TooltipContent>{tooltip}</TooltipContent>
       </Tooltip>

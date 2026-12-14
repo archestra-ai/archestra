@@ -1,4 +1,4 @@
-import { Inbox, type LucideIcon } from "lucide-react";
+import { Inbox, type LucideIcon, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/tailwind";
@@ -38,6 +38,12 @@ import { cn } from "@/lib/utils/tailwind";
  * at most one text link (ready-made examples, or the docs). Guardrails' own
  * first-run page set this layout. A filtered list that matched nothing keeps
  * the default variant: its reader already knows the feature.
+ * @param variant - `"inline"` is the empty state of an editable list inside a
+ * form: a dashed box holding a muted `title`, an optional `description`, and
+ * the `action` that fills it. It sits under the list's own heading, so the
+ * line stays muted rather than becoming a second heading. Once the list has
+ * rows, render {@link AddListItemButton} below them instead, so the action
+ * always sits where the next row goes rather than floating above the list.
  * @param canAct - `firstUse` only. `false` replaces both actions with
  * `readerMessage`, so a reader without permission sees who sets the feature
  * up rather than a disabled button. `undefined` (permissions still loading)
@@ -61,11 +67,28 @@ export function EmptyState({
   action?: ReactNode;
   onClearFilters?: () => void;
   className?: string;
-  variant?: "default" | "firstUse";
+  variant?: "default" | "firstUse" | "inline";
   secondaryAction?: ReactNode;
   canAct?: boolean;
   readerMessage?: ReactNode;
 }) {
+  if (variant === "inline") {
+    return (
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-3",
+          className,
+        )}
+      >
+        <div className="min-w-0 text-sm text-muted-foreground">
+          <p>{title}</p>
+          {description ? <p className="text-xs">{description}</p> : null}
+        </div>
+        {action}
+      </div>
+    );
+  }
+
   if (variant === "firstUse") {
     return (
       <div
@@ -134,5 +157,21 @@ export function EmptyState({
         </Button>
       ) : null}
     </div>
+  );
+}
+
+/** The add action under an editable list that already has rows. */
+export function AddListItemButton({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={onClick}>
+      <Plus className="h-4 w-4" />
+      <span>{label}</span>
+    </Button>
   );
 }

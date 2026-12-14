@@ -20,7 +20,7 @@ import {
   TURN_NOTICE_PART_TYPE,
 } from "@archestra/shared";
 import type { ChatStatus, DynamicToolUIPart, ToolUIPart } from "ai";
-import { BotIcon, CheckCircleIcon, ClockIcon } from "lucide-react";
+import { BotIcon, CheckCircleIcon, ClockIcon, Loader2 } from "lucide-react";
 import {
   type ComponentProps,
   Fragment,
@@ -39,7 +39,6 @@ import {
   ConversationContent,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Loader } from "@/components/ai-elements/loader";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import {
   Reasoning,
@@ -2785,7 +2784,7 @@ function ContextCompactionStatus({
     return (
       <div className="mb-4 flex justify-center">
         <div className="inline-flex items-center gap-2 rounded-full border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-          <Loader size={16} />
+          <Loader2 className="size-4 animate-spin" />
           <span>Compacting conversation context...</span>
         </div>
       </div>

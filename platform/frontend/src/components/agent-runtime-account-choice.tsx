@@ -380,10 +380,7 @@ function AccountChoiceForm({
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium">
                 <span>{title}</span>
                 {value === defaultOption && (
-                  <Badge
-                    variant="secondary"
-                    className="shrink-0 px-1.5 py-0 text-[10px]"
-                  >
+                  <Badge size="xs" variant="secondary" className="shrink-0">
                     Agent default
                   </Badge>
                 )}

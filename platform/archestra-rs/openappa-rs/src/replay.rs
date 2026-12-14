@@ -23,7 +23,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "bb2f91234b67ac8a96a68cb4161309a1978830fc:archestra-live-v3";
+    "7704be06f60eec0685e715ace9edcac3438be281:archestra-live-v3";
 const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 /// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.
@@ -208,9 +208,10 @@ struct StepResult {
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Why a blocked call was blocked: the reasons its feedback lists under `Why:`, or for
-    /// a block with no remedy, whose feedback lists none, its recorded cause rendered as
-    /// the same lines. Those count literal readers and never name them.
+    /// Why a blocked call was blocked, as the runtime reports it: the lines its feedback
+    /// lists under `Why:`, or for a block with no remedy, whose feedback lists none, its
+    /// recorded cause rendered as the same lines. Those count literal readers and never
+    /// name them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reasons: Vec<String>,
     /// For a step that could not run, the externals its consults asked without an answer.
@@ -277,11 +278,11 @@ async fn replay_trace(runtime: &Runtime, trace: &Trace) -> Vec<FileResult> {
     replay::run(runtime, std::slice::from_ref(trace))
         .await
         .into_iter()
-        .map(|report| result(runtime, trace, report))
+        .map(|report| result(trace, report))
         .collect()
 }
 
-fn result(runtime: &Runtime, trace: &Trace, report: TraceReport) -> FileResult {
+fn result(trace: &Trace, report: TraceReport) -> FileResult {
     let status = match report.verdict() {
         Verdict::Ok => Status::Passed,
         Verdict::Failed => Status::Failed,
@@ -305,18 +306,11 @@ fn result(runtime: &Runtime, trace: &Trace, report: TraceReport) -> FileResult {
                 StepOutcome::Mismatch {
                     got,
                     feedback,
-                    cause,
+                    reasons,
                     ..
-                } => {
-                    let reasons = match &cause {
-                        Some(cause) => runtime.no_remedy_reasons(cause),
-                        None => feedback.as_deref().map(block_reasons).unwrap_or_default(),
-                    };
-                    (Status::Failed, Some(got.to_string()), feedback, reasons)
-                }
+                } => (Status::Failed, Some(got.to_string()), feedback, reasons),
                 StepOutcome::CannotRun(detail) => {
-                    let reasons = block_reasons(&detail);
-                    (Status::CannotRun, None, Some(detail), reasons)
+                    (Status::CannotRun, None, Some(detail), Vec::new())
                 }
             };
             StepResult {
@@ -346,19 +340,6 @@ fn result(runtime: &Runtime, trace: &Trace, report: TraceReport) -> FileResult {
         steps,
         duration_ms: 0,
     }
-}
-
-/// The reasons a block's feedback lists under its `Why:` heading, one per `  - ` bullet.
-/// The rest of the feedback (the remedies and advice) speaks to the model, not to
-/// someone reading a validation result.
-fn block_reasons(feedback: &str) -> Vec<String> {
-    feedback
-        .lines()
-        .skip_while(|line| *line != "Why:")
-        .skip(1)
-        .map_while(|line| line.strip_prefix("  - "))
-        .map(str::to_string)
-        .collect()
 }
 
 /// Replay `request`, telling `progress` as each file starts and finishes.
@@ -600,19 +581,6 @@ mod tests {
             step.reasons,
             ["trust is suspicious, below the required floor trusted"]
         );
-    }
-
-    #[test]
-    fn block_reasons_reads_only_the_why_bullets() {
-        let feedback = "[appa] Blocked: mail__send cannot run yet.\n\nWhy:\n  - trust is suspicious, below the required floor trusted\n  - readers are outside the audience\n\nContinue:\n  - Submit for approval:";
-        assert_eq!(
-            block_reasons(feedback),
-            [
-                "trust is suspicious, below the required floor trusted",
-                "readers are outside the audience"
-            ]
-        );
-        assert!(block_reasons("Blocked by the session start").is_empty());
     }
 
     #[tokio::test]

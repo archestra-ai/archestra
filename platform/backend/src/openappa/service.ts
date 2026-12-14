@@ -147,6 +147,17 @@ const ResultDecisionFields = {
   code: z.string().optional(),
 };
 
+/**
+ * Where the runtime released the call a withheld result answers, when not in
+ * the session the result arrived in. For the log only, never shown.
+ */
+const UnreleasedCallSchema = z.enum([
+  "other_trajectory",
+  "fork_origin",
+  "unknown",
+]);
+type UnreleasedCall = z.infer<typeof UnreleasedCallSchema>;
+
 /** Structured remedy offers from the native runtime. */
 const NativeOfferSchema = z
   .object({ offer_id: z.string().min(1) })
@@ -215,6 +226,7 @@ const NativeDecisionSchema = z
       // Set by the binding on a child return held only because the child
       // has a call open: retryable, not a ruling.
       busy: z.literal(true).optional(),
+      unreleased: UnreleasedCallSchema.optional(),
       ...ResultDecisionFields,
     }),
     z.object({
@@ -309,6 +321,8 @@ type ProcessedToolResult = {
   outputSource: OutputSource;
   reason?: RuntimeReason;
   code?: string;
+  /** Set with `UNRELEASED_CALL_CODE`. */
+  unreleased?: UnreleasedCall;
   /** Current denial metadata; omitted offers are unknown, not an empty list. */
   offers?: string[];
   review?: Array<{ offer_id: string; text: string }>;
@@ -1388,6 +1402,9 @@ function processedResult(
       : {}),
     ...(reason ? { reason } : {}),
     ...(code ? { code } : {}),
+    ...(decision.decision === "block" && decision.unreleased
+      ? { unreleased: decision.unreleased }
+      : {}),
   };
 }
 // SPDX-SnippetEnd

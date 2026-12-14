@@ -13,7 +13,7 @@ use appa_eventlog::{
     encryption::{StorageCipher, field_context},
 };
 use appa_runtime_api::{Actor, CanonicalTool, ProposedCall, TrajectoryId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) const UNRELEASED_CALL_CODE: &str = "unreleased_call";
@@ -37,6 +37,75 @@ pub(crate) enum OperationState {
         context: Option<Value>,
     },
     Complete(CompletedOperation),
+}
+
+/// Where the runtime released a call under a result's id, when not in the session the result
+/// arrived in. Logged by the host, never shown to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UnreleasedCall {
+    /// Another trajectory of this family (its parent, a child, a sibling) released it.
+    OtherTrajectory,
+    /// A session up this family's fork line released it, and had not processed its result
+    /// before the fork.
+    ForkOrigin,
+    /// Neither this family nor its fork line released a call under this id.
+    Unknown,
+}
+
+/// Why a result found no released call: read only on that path, so a withheld result
+/// costs these lookups and a released one none.
+pub(crate) fn unreleased_call(
+    pg: &Sql<'_>,
+    input: &Input,
+    root: &str,
+    call_id: &str,
+) -> napi::Result<UnreleasedCall> {
+    let (organization_id, session_id, root, operation_id) = (
+        input.organization_id.clone(),
+        input.session_id.clone(),
+        root.to_owned(),
+        format!("call:{call_id}"),
+    );
+    pg.with_client(move |client| {
+        let in_family = client
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM openappa_sessions s JOIN openappa_operations o \
+                   ON o.organization_id = s.organization_id AND o.session_id = s.session_id \
+                   WHERE s.organization_id = $1 AND s.root = $2 AND s.session_id <> $3 \
+                   AND o.operation_id = $4)",
+                &[&organization_id, &root, &session_id, &operation_id],
+            )?
+            .get::<_, bool>(0);
+        if in_family {
+            return Ok(UnreleasedCall::OtherTrajectory);
+        }
+        let mut current = session_id;
+        for _ in 0..crate::remedy::MAX_FORK_DEPTH {
+            let Some(origin) = client
+                .query_opt(
+                    "SELECT COALESCE(forked_from, parent_id) FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current)],
+                )?
+                .and_then(|row| row.get::<_, Option<String>>(0))
+            else {
+                break;
+            };
+            let released = client
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM openappa_operations \
+                       WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3)",
+                    &[&organization_id, &origin, &operation_id],
+                )?
+                .get::<_, bool>(0);
+            if released {
+                return Ok(UnreleasedCall::ForkOrigin);
+            }
+            current = origin;
+        }
+        Ok(UnreleasedCall::Unknown)
+    })
+    .map_err(sql_failure)
 }
 
 /// Whether neither a call under `operation` nor a processed result under `result` was ever

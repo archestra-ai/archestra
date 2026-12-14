@@ -591,14 +591,11 @@ fn app_entry(app: &AppLine) -> Entry {
             entries.push(action("Install", Action::Install { app: app.id }));
             "Not installed".to_owned()
         }
-        AppStatus::PageOnly => {
-            entries.push(action(
-                "Set it up on the Connect page",
-                Action::OpenConnectPage { app: app.id },
-            ));
-            "Not connected".to_owned()
-        }
-        AppStatus::Manual => {
+        // The program connects neither kind, and does not know whether one
+        // is connected: "Not connected" is for a client that "Connect all"
+        // connects, so that a greyed "Connect all" never stands over
+        // clients that read as its work.
+        AppStatus::PageOnly | AppStatus::Manual => {
             entries.push(action(
                 "Set it up on the Connect page",
                 Action::OpenConnectPage { app: app.id },
@@ -1494,6 +1491,21 @@ mod tests {
             app("goose", "Goose", AppStatus::PageOnly),
         ]);
         assert!(!connect_all(&nothing) && !reconnect_all(&nothing) && !reconnect(&nothing));
+        // A greyed "Connect all" never stands over a client that says
+        // "Not connected": the clients that the program does not connect
+        // say what they are.
+        let page_only = with(vec![
+            connected(),
+            app("cursor", "Cursor", AppStatus::PageOnly),
+            app("amp", "Amp", AppStatus::Manual),
+        ]);
+        assert!(!connect_all(&page_only));
+        let lines = clients(&page_only).1;
+        assert!(
+            !lines.iter().any(|line| line.contains("Not connected")),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"[cursor] Cursor | Manual setup >".to_owned()));
         // The lines of the clients are the clients only.
         assert_eq!(
             clients(&with(vec![connected()])).1[0],
@@ -1705,7 +1717,7 @@ mod tests {
             [
                 "[opencode] OpenCode | Not installed >",
                 "    Install -> Install { app: \"opencode\" }",
-                "[chatgpt] ChatGPT | Not connected >",
+                "[chatgpt] ChatGPT | Manual setup >",
                 "    Set it up on the Connect page -> OpenConnectPage { app: \"chatgpt\" }",
                 "[amp] Amp | Manual setup >",
                 "    Set it up on the Connect page -> OpenConnectPage { app: \"amp\" }",

@@ -187,6 +187,11 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
     };
 
     let todo = pick(home, &store, limit);
+    let calls = todo.iter().map(|item| item.parts.len()).sum();
+    if !confirm(&plan(todo.len(), calls, jobs, &connection.url))? {
+        eprintln!("Stopped: nothing was reviewed or sent.");
+        return Ok(ExitCode::SUCCESS);
+    }
     let counts = review_all(&store, todo, jobs).await?;
     let sent = send_records(&store, &archestra, &connection.url).await;
     let setup = match &sent {
@@ -207,6 +212,34 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
     sent?;
     setup?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// What `mine` is about to do, said before it starts.
+fn plan(sessions: usize, calls: usize, jobs: usize, url: &str) -> String {
+    let send = format!("your agent setup (CLAUDE.md files and skills) to {url}");
+    if sessions == 0 {
+        return format!("No session to review. Will send the records not sent yet and {send}.");
+    }
+    format!(
+        "Will review {sessions} sessions of ~/.claude/projects with {calls} `claude -p` calls (Sonnet), {jobs} at a time. Then will send their records and {send}."
+    )
+}
+
+/// Says the plan and asks whether to go on. Only a terminal can answer.
+fn confirm(plan: &str) -> Result<bool> {
+    if !io::stdin().is_terminal() {
+        return fail("`archestra dreamer mine` asks before it starts; run it in a terminal");
+    }
+    let mut err = io::stderr();
+    write!(err, "{plan}\nContinue? [y/N] ")?;
+    err.flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(is_yes(&answer))
+}
+
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
 /// The newest sessions that have a record or get one, at most `limit`, and
@@ -387,6 +420,28 @@ impl Progress {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plan_says_what_is_reviewed_and_where_it_goes() {
+        assert_eq!(
+            super::plan(3, 7, 8, "https://a.example"),
+            "Will review 3 sessions of ~/.claude/projects with 7 `claude -p` calls (Sonnet), 8 at a time. Then will send their records and your agent setup (CLAUDE.md files and skills) to https://a.example."
+        );
+        assert_eq!(
+            super::plan(0, 0, 8, "https://a.example"),
+            "No session to review. Will send the records not sent yet and your agent setup (CLAUDE.md files and skills) to https://a.example."
+        );
+    }
+
+    #[test]
+    fn only_y_or_yes_goes_on() {
+        for yes in ["y", "Y", "yes", " YES\n"] {
+            assert!(super::is_yes(yes), "{yes:?}");
+        }
+        for no in ["", "\n", "n", "no", "yep", "y es"] {
+            assert!(!super::is_yes(no), "{no:?}");
+        }
+    }
+
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 

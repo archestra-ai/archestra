@@ -49,14 +49,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     cp vendor.mod go.mod && cp vendor.sum go.sum && \
     go mod edit -go=1.25.11 && \
     # CVE-2026-39883: OTel SDK untrusted search path fixed in >= 1.43.0
-    go get go.opentelemetry.io/otel/sdk@v1.47.0 && \
+    go get go.opentelemetry.io/otel/sdk@v1.48.0 && \
     # CVE-2026-34986, CVE-2026-116587 and the advisories 4.1.7 fixes: patched go-jose parsing.
     go get github.com/go-jose/go-jose/v4@v4.1.9 && \
     # CVE-2026-17106: go-archive path traversal fixed in >= 0.3.0 (vendor.mod floors it at 0.2.0)
     go get github.com/moby/go-archive@v0.3.3 && \
     # x/sys/x/term must be pinned for `go mod vendor` to find windows/registry and plan9 sub-pkgs.
     # x/net@v0.62.0 requires x/sys >= v0.49.0 and x/term >= v0.47.0.
-    go get golang.org/x/sys@v0.50.0 && \
+    go get golang.org/x/sys@v0.51.0 && \
     go get golang.org/x/term@v0.48.0 && \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0.
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0.
@@ -94,7 +94,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go get github.com/moby/spdystream@v0.5.1 && \
     # cve-2026-29181: OTel resource exhaustion fixed in >= 1.41.0.
     # otel modules release in lockstep: keep every otel pin in every stage on one version.
-    go get go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 && \
+    go get go.opentelemetry.io/otel@v1.48.0 go.opentelemetry.io/otel/metric@v1.48.0 go.opentelemetry.io/otel/trace@v1.48.0 go.opentelemetry.io/otel/sdk@v1.48.0 && \
     # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.

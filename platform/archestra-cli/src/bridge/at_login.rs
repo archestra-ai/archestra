@@ -14,7 +14,11 @@ use crate::layout;
 /// Runs `archestra bridge enable-auto-start`.
 pub fn enable() -> Result<ExitCode, AutostartError> {
     let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
-    autostart::enable(&layout::bridge_config_path(&home))?;
+    // The MCP bridge of the current context. With none: the error names the
+    // config file of before contexts.
+    let config_path = crate::contexts::current_bridge_config(&home)
+        .unwrap_or_else(|| layout::bridge_config_path(&home));
+    autostart::enable_at(&home, &config_path)?;
     println!(
         "Auto-start is on: the MCP bridge starts at each login from now on.\n\
          This does not start it now: `archestra bridge start` does."

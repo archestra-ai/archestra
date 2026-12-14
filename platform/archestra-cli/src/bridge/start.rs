@@ -14,14 +14,19 @@ use std::process::ExitCode;
 use tracing::{error, info};
 
 use super::{Bridge, BridgeError, RunOptions, StartOptions, Timings};
+use crate::connect::commands::{System, ThisComputer};
+use crate::connect::terminal::StdTerminal;
+use crate::contexts::{self, ContextError, OsBridge};
 use crate::layout;
 
 /// The options of `archestra bridge start`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StartArgs {
-    /// The address of Archestra. Necessary for the first run only.
+    /// The address of Archestra, for the first run of a context.
     pub url: Option<String>,
-    /// The config file. Default: `~/.archestra/mcp-bridge/config.yaml`.
+    /// The context to start for, as `--url` of its address.
+    pub context: Option<String>,
+    /// The config file. Default: the current context's.
     pub config: Option<PathBuf>,
     /// Run in this terminal, not in the background.
     pub foreground: bool,
@@ -40,6 +45,8 @@ pub enum StartError {
     Runtime(std::io::Error),
     #[error(transparent)]
     Bridge(#[from] BridgeError),
+    #[error(transparent)]
+    Context(#[from] ContextError),
     #[cfg(any(target_os = "linux", windows))]
     #[error("cannot take the lock of the MCP bridge in the background: {0}")]
     Lock(#[source] std::io::Error),
@@ -69,25 +76,68 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
         None => None,
     };
 
-    let config_path = match args.config {
-        Some(path) => std::path::absolute(&path).unwrap_or(path),
-        None => layout::bridge_config_path(&std::env::home_dir().ok_or(StartError::NoHome)?),
-    };
-    // The first start on this computer: the sign-in below writes the file.
-    let first_start = !config_path.is_file();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(StartError::Runtime)?;
+    // `--context <name>` is `--url` of that context's address.
+    let url = match (args.url, &args.context) {
+        (Some(url), _) => Some(url),
+        (None, Some(name)) => {
+            let home = std::env::home_dir().ok_or(StartError::NoHome)?;
+            Some(contexts::context_of_run(&home, Some(name))?.base_url)
+        }
+        (None, None) => None,
+    };
+    // With no `--config`: the config file of the current context, or of the
+    // context of `--url`.
+    let (config_path, url, target) = match args.config {
+        Some(path) => (std::path::absolute(&path).unwrap_or(path), url, None),
+        None => {
+            let home = std::env::home_dir().ok_or(StartError::NoHome)?;
+            if url.is_none() && !args.background {
+                contexts::commands::take_download(
+                    &home,
+                    ThisComputer.program_folder().as_deref(),
+                    &runtime,
+                    &mut StdTerminal,
+                    &OsBridge,
+                );
+            }
+            if let Some(url) = url.as_deref() {
+                contexts::commands::admit_bridge_switch(&home, url, &runtime)?;
+            }
+            let target = contexts::commands::bridge_target(&home, url.as_deref())?;
+            (
+                target.config_path.clone(),
+                target.url.clone(),
+                Some((home, target)),
+            )
+        }
+    };
+    // The first start of this context: the sign-in below writes the file.
+    let first_start = !config_path.is_file();
 
     // Sign in (first run) and sync the config file from Archestra.
     let prepared = runtime.block_on(super::prepare(&StartOptions {
-        url: args.url,
+        url,
         config_path: config_path.clone(),
         open_browser: !args.no_open,
         setup_code: args.setup_code,
     }))?;
     info!(config = %config_path.display(), "the config file is ready");
+    if let Some((home, target)) = target {
+        match contexts::commands::bridge_started(&home, target, &OsBridge) {
+            Ok(Some(switched)) => {
+                println!("{}", contexts::commands::bridge_switched_line(&switched));
+                for warning in &switched.warnings {
+                    tracing::warn!("{warning}");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "the context of the MCP bridge was not saved"),
+        }
+    }
 
     // Started by the user: let the OS run the MCP bridge in the background
     // from now on, and add it to the start at login at the first start.
@@ -272,15 +322,12 @@ pub fn write_output_to_log_file() -> std::io::Result<()> {
     {
         use std::os::windows::io::IntoRawHandle;
         use windows_sys::Win32::System::Console::{
-            FreeConsole, GetConsoleProcessList, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+            FreeConsole, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
         };
 
         // Started by the Run key, the program got a console window of its
         // own: close it. A console that it shares (a terminal) stays.
-        let mut processes = [0u32; 2];
-        // SAFETY: the buffer and its length match.
-        let attached = unsafe { GetConsoleProcessList(processes.as_mut_ptr(), 2) };
-        if attached == 1 {
+        if super::win32::alone_in_console() {
             // SAFETY: plain call.
             unsafe { FreeConsole() };
         }

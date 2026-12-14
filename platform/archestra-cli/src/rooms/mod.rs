@@ -62,8 +62,10 @@ const HOOK_CHARS: usize = 700;
 /// An `archestra rooms` command.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RoomsCommand {
+    /// With no `url` and no `context`: the current context.
     Connect {
-        url: String,
+        url: Option<String>,
+        context: Option<String>,
     },
     Disconnect,
     /// Writes how rooms are used, and the hook, into the coding agents.
@@ -147,6 +149,9 @@ pub enum RoomsError {
     Io(#[from] io::Error),
     #[error("the home folder of the user is not known")]
     NoHome,
+    /// No Archestra to connect to: the text says how to get one.
+    #[error(transparent)]
+    Context(#[from] crate::contexts::ContextError),
 }
 
 type Result<T> = std::result::Result<T, RoomsError>;
@@ -313,12 +318,39 @@ pub fn run(args: RoomsArgs) -> Result<ExitCode> {
             }
         });
     }
+    if let RoomsCommand::Connect {
+        url: None,
+        context: None,
+    } = &args.command
+    {
+        // The first run of a download: the Archestra of its context file.
+        use crate::connect::commands::System as _;
+        crate::contexts::commands::take_download(
+            &home,
+            crate::connect::commands::ThisComputer
+                .program_folder()
+                .as_deref(),
+            &runtime,
+            &mut crate::connect::terminal::StdTerminal,
+            &crate::contexts::OsBridge,
+        );
+    }
     let rooms = Rooms {
         store: Store::new(&home),
         home,
         caller: Caller::from_env(args.session),
     };
     runtime.block_on(rooms.run(args.command))
+}
+
+/// The address of `rooms connect`: `--url`, else the context `--context`,
+/// else the current one. Rooms keep their own connection: a later switch
+/// of the current context does not move it.
+fn connect_address(home: &Path, url: Option<&str>, context: Option<&str>) -> Result<String> {
+    match url {
+        Some(url) => Ok(url.to_owned()),
+        None => Ok(crate::contexts::context_of_run(home, context)?.base_url),
+    }
 }
 
 struct Rooms {
@@ -330,7 +362,10 @@ struct Rooms {
 impl Rooms {
     async fn run(&self, command: RoomsCommand) -> Result<ExitCode> {
         match command {
-            RoomsCommand::Connect { url } => self.connect(&url).await?,
+            RoomsCommand::Connect { url, context } => {
+                let url = connect_address(&self.home, url.as_deref(), context.as_deref())?;
+                self.connect(&url).await?;
+            }
             RoomsCommand::Disconnect => self.disconnect()?,
             RoomsCommand::Init => self.init(),
             RoomsCommand::Clean => self.clean(),
@@ -467,7 +502,7 @@ impl Rooms {
     fn connection(state: &State) -> Result<&Connection> {
         state.connection.as_ref().ok_or_else(|| {
             RoomsError::Message(
-                "not connected to Archestra; run `archestra rooms connect --url <url>` with the API key on standard input".to_owned(),
+                "not connected to Archestra; run `archestra rooms connect` with your API key on standard input".to_owned(),
             )
         })
     }
@@ -1278,6 +1313,44 @@ fn read_uploads(files: &[PathBuf], inside: Option<&Path>) -> Result<Vec<Upload>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rooms_connect_to_the_current_context_with_no_address() {
+        use crate::contexts::{ContextError, Contexts};
+
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let none = connect_address(home, None, None).unwrap_err();
+        assert!(matches!(none, RoomsError::Context(ContextError::NoContext)));
+        assert!(none.to_string().starts_with(crate::contexts::NO_CONTEXT));
+
+        let mut contexts = Contexts::empty();
+        let first = contexts.add("https://first.example.com", Some("first"));
+        contexts.add("https://second.example.com", Some("second"));
+        contexts.current = Some(first);
+        crate::contexts::save(home, &contexts).unwrap();
+
+        let address = |url: Option<&str>, context: Option<&str>| {
+            connect_address(home, url, context).map_err(|error| error.to_string())
+        };
+        assert_eq!(
+            address(None, None),
+            Ok("https://first.example.com".to_owned())
+        );
+        assert_eq!(
+            address(None, Some("second")),
+            Ok("https://second.example.com".to_owned())
+        );
+        assert_eq!(
+            address(Some("https://third.example.com"), None),
+            Ok("https://third.example.com".to_owned())
+        );
+        assert!(
+            address(None, Some("third"))
+                .unwrap_err()
+                .contains("first, second")
+        );
+    }
 
     #[test]
     fn a_session_attaches_only_files_of_its_folder() {

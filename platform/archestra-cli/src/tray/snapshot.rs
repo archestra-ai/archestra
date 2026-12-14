@@ -1,0 +1,1016 @@
+//! Reads the [`State`] of the menu from this computer, with the functions
+//! that the commands use: the contexts (`contexts::list`), the receipts and
+//! the status of each setup (`connect::status`), the MCP bridge as
+//! `archestra bridge status` reads it, and the last check of the current
+//! context's Archestra ([`check`]). It writes nothing.
+
+use std::path::Path;
+use std::time::Duration;
+
+use super::actions::Runs;
+use super::model::{
+    AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup, State, Step,
+};
+use super::status::{NO_APP, setup_steps};
+use crate::bridge::control_plane::ServedProgram;
+use crate::bridge::{state_file, update};
+use crate::connect::apps::{APPS, GENERIC_PAGE_APP, PAGE_APPS};
+use crate::connect::command::CommandRunner;
+use crate::connect::manifest::{self, ManifestError};
+use crate::connect::paths::Environment;
+use crate::connect::receipt::{self, Receipt};
+use crate::connect::remote::Remote;
+use crate::connect::status::{self as setup, AppStatus as SetupStatus};
+use crate::contexts::{self, BridgeControl, Listed, host_of};
+use crate::{layout, program};
+
+/// How long the check waits for Archestra: it runs again soon.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the tray icon waits before it asks the current Archestra
+/// again: a minute after an answer, a quarter of one after none, so that
+/// the icon and the menu follow the network soon in both directions.
+pub fn check_wait(last: Option<&Check>) -> Duration {
+    match last {
+        Some(check) if !check.reachable => Duration::from_secs(15),
+        _ => Duration::from_secs(60),
+    }
+}
+
+/// How often the tray icon asks the connected apps whether they are signed
+/// in: it runs a command of each.
+pub const ASK_APPS_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// What the last ask of an Archestra said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub base_url: String,
+    /// It answered.
+    pub reachable: bool,
+    /// It serves another program than the one in `~/.archestra/bin`: its
+    /// version, when it names one.
+    pub update: Option<Option<String>>,
+    /// The apps that it lets this program connect. `None`: not known.
+    pub offered: Option<Vec<String>>,
+    /// The apps that it shows on its Connect page and has no plan for.
+    pub page_only: Vec<String>,
+    /// The agents that its admin shows on the Connect page, also those
+    /// that the page sets up by hand. `None`: all, or it does not say.
+    pub shown: Option<Vec<String>>,
+}
+
+/// Asks the Archestra at `base_url` for its manifest, as a connect does
+/// first. The update is the one that `archestra update` would install.
+pub fn check(home: &Path, base_url: &str) -> Check {
+    let unreachable = Check {
+        base_url: base_url.to_owned(),
+        reachable: false,
+        update: None,
+        offered: None,
+        page_only: Vec::new(),
+        shown: None,
+    };
+    let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
+        return unreachable;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return unreachable;
+    };
+    match runtime.block_on(manifest::fetch(&remote)) {
+        Ok(manifest) => {
+            #[cfg(any(windows, target_os = "linux", test))]
+            runtime.block_on(follow_brand(home, &remote, &manifest));
+            let served = manifest.program_sha256.map(|sha256| ServedProgram {
+                version: manifest.program_version,
+                sha256,
+                auto_update: false,
+            });
+            let installed = program::file_sha256(&layout::program_path(home)).ok();
+            Check {
+                base_url: base_url.to_owned(),
+                reachable: true,
+                update: update::update_of(served, installed.as_deref())
+                    .map(|update| update.version),
+                offered: Some(
+                    manifest
+                        .apps
+                        .iter()
+                        .filter(|app| app.enabled && app.has_plan)
+                        .map(|app| app.id.clone())
+                        .collect(),
+                ),
+                page_only: manifest
+                    .apps
+                    .iter()
+                    .filter(|app| app.enabled && !app.has_plan)
+                    .map(|app| app.id.clone())
+                    .collect(),
+                shown: manifest.shown_client_ids,
+            }
+        }
+        Err(ManifestError::Remote(_)) => unreachable,
+        // It answered, as an Archestra from before the command: it is
+        // there, and each app is set up on its Connect page.
+        Err(ManifestError::NotOffered { .. }) => Check {
+            reachable: true,
+            offered: Some(Vec::new()),
+            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            ..unreachable
+        },
+        // It answered, and needs a newer program: what it offers is not
+        // known until the update.
+        Err(ManifestError::NewerFormat { .. }) => Check {
+            reachable: true,
+            ..unreachable
+        },
+    }
+}
+
+/// Takes the brand of the deployment from its manifest: the product name
+/// into its context, and its icon into the folder of the context
+/// ([`super::brand`]). The tray icon reads both again by itself.
+#[cfg(any(windows, target_os = "linux", test))]
+async fn follow_brand(home: &Path, remote: &Remote, manifest: &manifest::Manifest) {
+    let context = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(remote.base_url()).cloned());
+    let Some(context) = context else {
+        return;
+    };
+    if let Err(error) = contexts::note_product(home, &context.id, &manifest.app_name) {
+        tracing::warn!(%error, "the name of the product was not recorded");
+    }
+    super::brand::follow_manifest(home, &context, remote, manifest.icon.as_ref()).await;
+}
+
+/// What an app said of its setup ([`ask`]). Asking may take seconds, so
+/// the tray icon asks off the thread of the menu and keeps the answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    app: &'static str,
+    /// The receipt it is about: its setup and the sign-in it recorded. A
+    /// run that changed either makes the answer old.
+    receipt: (String, Option<String>),
+    status: SetupStatus,
+}
+
+/// Asks each app that is connected for the status of its setup
+/// (`connect::status`): whether it is signed in, where its plan says how.
+pub fn ask(env: &Environment, runner: &dyn CommandRunner) -> Vec<Asked> {
+    APPS.iter()
+        .filter_map(|app| {
+            let receipt = receipt::load(env.home(), app.id).ok()??;
+            Some(Asked {
+                app: app.id,
+                receipt: asked_about(&receipt),
+                status: setup::status_of(env, runner, &receipt),
+            })
+        })
+        .collect()
+}
+
+fn asked_about(receipt: &Receipt) -> (String, Option<String>) {
+    (
+        receipt.setup_id.clone(),
+        receipt
+            .sign_in
+            .as_ref()
+            .map(|sign_in| sign_in.state.clone()),
+    )
+}
+
+/// The setup of a receipt in the menu: as the app said it about this
+/// receipt, else as the receipt recorded it.
+fn setup_of(app: &str, receipt: &Receipt, asked: &[Asked]) -> Setup {
+    let about = asked_about(receipt);
+    let status = asked
+        .iter()
+        .find(|asked| asked.app == app && asked.receipt == about)
+        .map_or_else(|| setup::recorded(receipt), |asked| asked.status.clone());
+    Setup {
+        steps: setup_steps(&status),
+        sign_in_needed: !status.signed_in(),
+    }
+}
+
+/// Where the state comes from.
+pub struct Sources<'a> {
+    pub env: &'a Environment,
+    /// Finds the commands of the apps on `PATH`.
+    pub runner: &'a dyn CommandRunner,
+    pub bridge: &'a dyn BridgeControl,
+    pub runs: &'a Runs,
+    /// The last check; one of another address than the current context's
+    /// is not used.
+    pub check: Option<&'a Check>,
+    /// What the apps said of their setups the last time they were asked.
+    pub asked: &'a [Asked],
+    /// The tray icon starts at login.
+    pub at_login: bool,
+}
+
+/// The state of the menu now.
+pub fn read(sources: &Sources<'_>) -> State {
+    let home = sources.env.home();
+    let runs = sources.runs;
+    let listed = match contexts::list(home) {
+        Ok(listed) => listed,
+        Err(error) => {
+            return State {
+                product: PRODUCT.to_owned(),
+                contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
+                reach: Reach::Unknown,
+                apps: Vec::new(),
+                bridge: Bridge::NotLinked,
+                update: None,
+                updating: runs.updating(),
+                switching: runs.switching(),
+                busy: !runs.idle(),
+                at_login: sources.at_login,
+                keeps_setups: false,
+            };
+        }
+    };
+    let current = listed.iter().find(|context| context.current);
+    let check = sources
+        .check
+        .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
+    let bridge = bridge(home, current, sources);
+    let update = match &bridge {
+        // The MCP bridge that runs says it first.
+        Bridge::Running { .. } => bridge_update(home),
+        _ => None,
+    }
+    .or_else(|| check.and_then(|check| check.update.clone()));
+    State {
+        product: current
+            .and_then(|current| current.app_name.clone())
+            .unwrap_or_else(|| PRODUCT.to_owned()),
+        contexts: Contexts::Ready(
+            listed
+                .iter()
+                .map(|context| ContextLine {
+                    name: context.name.clone(),
+                    base_url: context.base_url.clone(),
+                    current: context.current,
+                    connected: context.connected,
+                })
+                .collect(),
+        ),
+        reach: reach(check),
+        apps: apps(&listed, check, sources),
+        bridge,
+        update,
+        updating: runs.updating(),
+        switching: runs.switching(),
+        busy: !runs.idle(),
+        at_login: sources.at_login,
+        keeps_setups: current.is_some_and(|current| current.keeps_setups),
+    }
+}
+
+/// What a check says of the reach of its Archestra.
+fn reach(check: Option<&Check>) -> Reach {
+    match check {
+        None => Reach::Unknown,
+        Some(check) if check.reachable => Reach::Reachable,
+        Some(_) => Reach::Unreachable,
+    }
+}
+
+/// What the icon shows now: its tooltip, and the connection to Archestra
+/// that its badge shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Face {
+    pub tooltip: String,
+    pub health: Health,
+}
+
+/// The face of the icon now. Unlike [`read`] it reads only the contexts,
+/// so that a timer may ask it every few seconds.
+pub fn face(home: &Path, check: Option<&Check>) -> Face {
+    let contexts = match contexts::load(home).ready() {
+        Ok(contexts) => contexts,
+        Err(error) => {
+            let state = State {
+                contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
+                ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+            };
+            return Face {
+                tooltip: super::model::tooltip(&state),
+                health: super::model::health(&state),
+            };
+        }
+    };
+    let current = contexts.current().cloned();
+    let connected = contexts.connected().is_some();
+    let check = check.filter(|check| {
+        current
+            .as_ref()
+            .is_some_and(|current| current.base_url == check.base_url)
+    });
+    let state = blank(
+        current
+            .as_ref()
+            .and_then(|current| current.app_name.clone())
+            .unwrap_or_else(|| PRODUCT.to_owned()),
+        reach(check),
+        current
+            .into_iter()
+            .map(|current| ContextLine {
+                name: current.name,
+                base_url: current.base_url,
+                current: true,
+                connected,
+            })
+            .collect(),
+    );
+    Face {
+        tooltip: super::model::tooltip(&state),
+        health: super::model::health(&state),
+    }
+}
+
+/// A state with the connection only: what [`face`] needs.
+fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
+    State {
+        product,
+        reach,
+        contexts: Contexts::Ready(contexts),
+        apps: Vec::new(),
+        bridge: Bridge::NotLinked,
+        update: None,
+        updating: false,
+        switching: false,
+        busy: false,
+        at_login: false,
+        keeps_setups: false,
+    }
+}
+
+/// Every app, in the order of the built-in list: connected, set up by an
+/// earlier version, or what stands in the way of a connect: the Archestra
+/// of the context does not offer it (when the last check knows that), or
+/// this computer does not have it. One that is disconnected and that the
+/// current deployment keeps the setup of says so. After them, the agents that the Connect
+/// page sets up by hand, so that the list has every agent of that page:
+/// one that the admin hides there is off here.
+fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<AppLine> {
+    let home = sources.env.home();
+    // The clients whose setup the current deployment keeps.
+    let remembered: &[&crate::connect::apps::App] = listed
+        .iter()
+        .find(|context| context.current && context.keeps_setups)
+        .map(|context| context.remembered.as_slice())
+        .unwrap_or_default();
+    // A run over the clients of the deployment: each client that it works
+    // on says so, the others say what they are.
+    let operation = sources.runs.statuses().running(NO_APP);
+    APPS.iter()
+        .map(|app| {
+            let loaded = receipt::load(home, app.id);
+            let setup = match &loaded {
+                Ok(Some(receipt)) => Some(setup_of(app.id, receipt, sources.asked)),
+                _ => None,
+            };
+            let in_operation = operation.as_ref().and_then(|tracked| {
+                let status = tracked.status();
+                let leaving = status.in_work_of(app.id)?;
+                Some(if leaving {
+                    AppStatus::Disconnecting
+                } else if status.view().can_cancel {
+                    AppStatus::Connecting
+                } else {
+                    AppStatus::Reconnecting
+                })
+            });
+            let status = match sources.runs.app(app.id).or(in_operation) {
+                Some(busy) => busy,
+                None => match loaded {
+                    Ok(Some(receipt)) => {
+                        let of = listed
+                            .iter()
+                            .find(|context| context.apps.iter().any(|of| of.id == app.id));
+                        match of {
+                            Some(context) if context.current => AppStatus::Connected,
+                            Some(context) => AppStatus::ConnectedElsewhere(
+                                crate::contexts::names::shown(&context.name, &context.base_url),
+                            ),
+                            None => AppStatus::ConnectedElsewhere(host_of(&receipt.base_url)),
+                        }
+                    }
+                    // A receipt that cannot be read is a setup: the commands
+                    // say what is wrong with it.
+                    Err(_) => AppStatus::Connected,
+                    Ok(None) if crate::connect::legacy::find(app.id, sources.env).is_some() => {
+                        AppStatus::EarlierVersion
+                    }
+                    Ok(None) => {
+                        let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
+                        let offered = check.and_then(|check| check.offered.as_deref());
+                        let page_only = check.is_some_and(|check| names(&check.page_only));
+                        if offered.is_some_and(|offered| !names(offered)) && !page_only {
+                            AppStatus::Disabled
+                        } else if !app.is_found(sources.env, sources.runner) {
+                            AppStatus::NotInstalled
+                        } else if page_only {
+                            AppStatus::PageOnly
+                        } else if remembered.iter().any(|kept| kept.id == app.id) {
+                            AppStatus::Remembered
+                        } else {
+                            AppStatus::NotConnected
+                        }
+                    }
+                },
+            };
+            AppLine {
+                id: app.id,
+                label: app.label,
+                status,
+                setup,
+                last_run: sources.runs.statuses().get(app.id).is_some(),
+                run: run_steps(sources.runs, app.id),
+            }
+        })
+        .chain(PAGE_APPS.iter().map(|app| {
+            let hidden = app.id != GENERIC_PAGE_APP
+                && check
+                    .and_then(|check| check.shown.as_deref())
+                    .is_some_and(|shown| !shown.iter().any(|id| id == app.id));
+            AppLine {
+                id: app.id,
+                label: app.label,
+                status: if hidden {
+                    AppStatus::Disabled
+                } else {
+                    AppStatus::Manual
+                },
+                setup: None,
+                last_run: false,
+                run: Vec::new(),
+            }
+        }))
+        .collect()
+}
+
+/// The steps of the run of the app that is in work: its own, or those of
+/// a connect that picks the apps.
+fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
+    let board = runs.statuses();
+    let Some(tracked) = board.running(app).or_else(|| board.running(NO_APP)) else {
+        return Vec::new();
+    };
+    tracked
+        .status()
+        .rows_of(app)
+        .into_iter()
+        .map(|row| Step {
+            label: row.label,
+            state: row.state,
+            note: row.note,
+        })
+        .collect()
+}
+
+/// The MCP bridge of the current context, as `archestra bridge status`
+/// says it.
+fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridge {
+    if sources.runs.bridge() || sources.runs.switching() {
+        return Bridge::Busy;
+    }
+    if !current.is_some_and(|current| current.bridge) {
+        return Bridge::NotLinked;
+    }
+    let status = sources.bridge.status(home).unwrap_or_else(|error| {
+        tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
+        crate::bridge::autostart::Status {
+            running: false,
+            auto_start: false,
+        }
+    });
+    if !status.running {
+        return Bridge::Stopped {
+            at_login: status.auto_start,
+        };
+    }
+    let servers = state(home).and_then(|state| state.servers).map(|servers| {
+        servers
+            .into_iter()
+            .map(|server| (server.name, server.state))
+            .collect()
+    });
+    Bridge::Running {
+        at_login: status.auto_start,
+        servers,
+    }
+}
+
+/// The update that the MCP bridge that runs knows of.
+fn bridge_update(home: &Path) -> Option<Option<String>> {
+    state(home)?.update.map(|update| update.version)
+}
+
+/// The state file of the MCP bridge of the current context.
+fn state(home: &Path) -> Option<state_file::StateFile> {
+    let config = contexts::current_bridge_config(home)?;
+    state_file::read(&state_file::path_beside(&config))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::bridge::autostart::Status;
+    use crate::connect::command::{CommandEnv, CommandOutput};
+    use crate::connect::paths::Paths;
+    use crate::connect::plan::PROGRAM_VERSION;
+    use crate::connect::receipt::{RECEIPT_FORMAT, Receipt};
+    use crate::contexts::Contexts as Store;
+
+    /// Finds the commands named, and runs nothing.
+    struct Commands(&'static [&'static str]);
+
+    impl CommandRunner for Commands {
+        fn find(&self, name: &str, _env: &CommandEnv) -> Option<PathBuf> {
+            self.0
+                .contains(&name)
+                .then(|| PathBuf::from(format!("/usr/bin/{name}")))
+        }
+
+        fn run(&self, _: &Path, _: &[String], _: &CommandEnv) -> std::io::Result<CommandOutput> {
+            unreachable!("a look at the computer runs nothing")
+        }
+    }
+
+    /// The MCP bridge as the OS would say it.
+    struct BridgeAnswer(Cell<Status>);
+
+    impl BridgeControl for BridgeAnswer {
+        fn status(&self, _home: &Path) -> Result<Status, String> {
+            Ok(self.0.get())
+        }
+        fn stop(&self, _: &Path) -> Result<bool, String> {
+            unreachable!()
+        }
+        fn disable(&self, _: &Path) -> Result<bool, String> {
+            unreachable!()
+        }
+        fn enable(&self, _: &Path, _: &Path) -> Result<(), String> {
+            unreachable!()
+        }
+        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    fn write_receipt(home: &Path, app: &str, base_url: &str) {
+        Receipt {
+            format: RECEIPT_FORMAT,
+            client_id: app.to_owned(),
+            deployment_id: None,
+            base_url: base_url.to_owned(),
+            setup_id: "setup".to_owned(),
+            revision: 1,
+            connected_at: "2026-12-11T12:00:00Z".to_owned(),
+            program_version: PROGRAM_VERSION.to_owned(),
+            paths: Paths::default(),
+            undo: Vec::new(),
+            revoke_token: "token".to_owned(),
+            parts: Vec::new(),
+            sign_in: None,
+        }
+        .save(home)
+        .expect("a receipt");
+    }
+
+    /// `acme` (current, linked, "Acme AI") and `staging`.
+    fn home() -> tempfile::TempDir {
+        let home = tempfile::tempdir().expect("home");
+        let mut store = Store::empty();
+        let acme = store.add("https://acme.example.com", Some("acme"));
+        store.add("https://staging.example.com", Some("staging"));
+        let context = store.by_id_mut(&acme).expect("acme");
+        context.app_name = Some("Acme AI".to_owned());
+        context.bridge_config = Some(context.new_bridge_config());
+        let config = context.bridge_config_path(home.path()).expect("config");
+        store.current = Some(acme);
+        contexts::save(home.path(), &store).expect("contexts");
+        std::fs::create_dir_all(config.parent().expect("folder")).expect("folder");
+        std::fs::write(&config, "linked").expect("config");
+        std::fs::write(
+            state_file::path_beside(&config),
+            r#"{"servers":[{"name":"files","state":"running","error":null}],"update":{"version":"0.3.1","auto":false}}"#,
+        )
+        .expect("state");
+        home
+    }
+
+    fn read_with(home: &Path, status: Status, check: Option<&Check>, runs: &Runs) -> State {
+        read_asked(home, status, check, runs, &[])
+    }
+
+    fn read_asked(
+        home: &Path,
+        status: Status,
+        check: Option<&Check>,
+        runs: &Runs,
+        asked: &[Asked],
+    ) -> State {
+        let env = Environment::new(home);
+        read(&Sources {
+            env: &env,
+            runner: &Commands(&["claude", "codex", "cursor"]),
+            bridge: &BridgeAnswer(Cell::new(status)),
+            runs,
+            check,
+            asked,
+            at_login: true,
+        })
+    }
+
+    const RUNNING: Status = Status {
+        running: true,
+        auto_start: true,
+    };
+
+    #[test]
+    fn the_state_comes_from_the_contexts_the_receipts_and_the_bridge() {
+        let home = home();
+        write_receipt(home.path(), "claude-code", "https://acme.example.com");
+        write_receipt(home.path(), "codex", "https://staging.example.com");
+        write_receipt(home.path(), "pi", "https://other.example.com");
+        let state = read_with(home.path(), RUNNING, None, &Runs::default());
+
+        assert_eq!(state.product, "Acme AI");
+        // Every app of the program, then every agent that the Connect page
+        // sets up by hand, in their order: this computer has Cursor (its
+        // folder) and none of the others without a setup.
+        let line = |id: &str| {
+            let app = state.apps.iter().find(|app| app.id == id).expect("app");
+            (app.label, app.status.clone(), app.setup.clone())
+        };
+        assert_eq!(
+            state.apps.iter().map(|app| app.id).collect::<Vec<_>>(),
+            crate::connect::apps::listed_ids().collect::<Vec<_>>()
+        );
+        assert_eq!(line("amp"), ("Amp", AppStatus::Manual, None));
+        assert_eq!(
+            line("claude-code"),
+            ("Claude Code", AppStatus::Connected, Some(Setup::default()))
+        );
+        assert_eq!(line("cursor"), ("Cursor", AppStatus::NotConnected, None));
+        assert_eq!(
+            line("codex"),
+            (
+                "Codex",
+                AppStatus::ConnectedElsewhere("staging".to_owned()),
+                Some(Setup::default())
+            )
+        );
+        assert_eq!(
+            line("pi"),
+            (
+                "Pi",
+                AppStatus::ConnectedElsewhere("other.example.com".to_owned()),
+                Some(Setup::default())
+            )
+        );
+        assert_eq!(
+            line("opencode"),
+            ("OpenCode", AppStatus::NotInstalled, None)
+        );
+        assert_eq!(
+            state.bridge,
+            Bridge::Running {
+                at_login: true,
+                servers: Some(vec![("files".to_owned(), "running".to_owned())]),
+            }
+        );
+        // The MCP bridge that runs knows of the update.
+        assert_eq!(state.update, Some(Some("0.3.1".to_owned())));
+        // No check ended yet.
+        assert_eq!(state.reach, Reach::Unknown);
+        assert!(state.at_login);
+    }
+
+    /// The steps of a setup come from `connect::status`: what the app said
+    /// about this receipt, else what the receipt recorded.
+    #[test]
+    fn the_setup_of_an_app_is_what_its_receipt_or_the_app_says() {
+        use crate::connect::receipt::{
+            PART_DONE, PartStatus, SIGN_IN_NEEDED, SIGNED_IN, SignInStatus,
+        };
+
+        let home = home();
+        write_receipt(home.path(), "claude-code", "https://acme.example.com");
+        let mut receipt = receipt::load(home.path(), "claude-code")
+            .expect("load")
+            .expect("a receipt");
+        receipt.parts = vec![PartStatus {
+            part: "tools".to_owned(),
+            label: "Tools".to_owned(),
+            state: PART_DONE.to_owned(),
+            detail: None,
+        }];
+        receipt.sign_in = Some(SignInStatus {
+            state: SIGN_IN_NEEDED.to_owned(),
+            at: None,
+            argv: None,
+            how_to: "Sign in from the app.".to_owned(),
+            check: None,
+            terminal: false,
+            sign_out: None,
+        });
+        receipt.save(home.path()).expect("save");
+        let claude = |state: &State| state.apps[0].clone();
+
+        let state = read_with(home.path(), RUNNING, None, &Runs::default());
+        let needed = Setup {
+            steps: vec![
+                ("Tools".to_owned(), "Connected".to_owned()),
+                ("Sign-in to the MCP gateway".to_owned(), "Needed".to_owned()),
+            ],
+            sign_in_needed: true,
+        };
+        assert_eq!(claude(&state).setup, Some(needed.clone()));
+
+        // The app said it is signed in, about this receipt.
+        let env = Environment::new(home.path());
+        let mut asked = ask(&env, &Commands(&[]));
+        assert_eq!(asked.len(), 1);
+        asked[0]
+            .status
+            .sign_in
+            .as_mut()
+            .expect("sign-in")
+            .status
+            .state = SIGNED_IN.to_owned();
+        let state = read_asked(home.path(), RUNNING, None, &Runs::default(), &asked);
+        assert!(!claude(&state).setup.expect("setup").sign_in_needed);
+
+        // A run changed the receipt since: the answer is old.
+        receipt.setup_id = "setup-2".to_owned();
+        receipt.save(home.path()).expect("save");
+        let state = read_asked(home.path(), RUNNING, None, &Runs::default(), &asked);
+        assert_eq!(claude(&state).setup, Some(needed));
+    }
+
+    #[test]
+    fn the_last_check_says_what_archestra_offers_and_whether_it_answered() {
+        let home = home();
+        let check = Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: false,
+            update: Some(None),
+            offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
+            page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
+            shown: Some(
+                ["claude-code", "opencode", "cursor", "chatgpt", "amp"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ),
+        };
+        let stopped = Status {
+            running: false,
+            auto_start: false,
+        };
+        let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
+        assert_eq!(state.reach, Reach::Unreachable);
+        assert_eq!(state.update, Some(None));
+        let status = |state: &State, id: &str| {
+            state
+                .apps
+                .iter()
+                .find(|app| app.id == id)
+                .expect("app")
+                .status
+                .clone()
+        };
+        // Every app stays in the list. Offered and on this computer; offered
+        // and not on it; on the Connect page only, on this computer and not;
+        // not offered.
+        assert_eq!(state.apps.len(), APPS.len() + PAGE_APPS.len());
+        assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
+        assert_eq!(status(&state, "opencode"), AppStatus::NotInstalled);
+        assert_eq!(status(&state, "cursor"), AppStatus::PageOnly);
+        assert_eq!(status(&state, "chatgpt"), AppStatus::NotInstalled);
+        assert_eq!(status(&state, "codex"), AppStatus::Disabled);
+        assert_eq!(status(&state, "kilo"), AppStatus::Disabled);
+        // The agents that the Connect page sets up by hand come after the
+        // apps: shown by the admin, hidden by the admin, and the entry that
+        // the page always shows.
+        assert_eq!(state.apps[APPS.len()].id, "amp");
+        assert_eq!(status(&state, "amp"), AppStatus::Manual);
+        assert_eq!(status(&state, "kiro"), AppStatus::Disabled);
+        assert_eq!(status(&state, "generic"), AppStatus::Manual);
+        assert_eq!(state.bridge, Bridge::Stopped { at_login: false });
+
+        // It answers again.
+        let answered = Check {
+            reachable: true,
+            ..check.clone()
+        };
+        let state = read_with(home.path(), stopped, Some(&answered), &Runs::default());
+        assert_eq!(state.reach, Reach::Reachable);
+
+        // A check of another Archestra is not this one's: nothing is known.
+        let other = Check {
+            base_url: "https://staging.example.com".to_owned(),
+            ..check
+        };
+        let state = read_with(home.path(), stopped, Some(&other), &Runs::default());
+        assert_eq!(state.reach, Reach::Unknown);
+        assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
+        assert_eq!(status(&state, "kiro"), AppStatus::Manual);
+    }
+
+    #[test]
+    fn the_face_says_the_connection_to_the_current_context() {
+        let home = home();
+        let connecting = Face {
+            tooltip: "Acme AI\nConnecting to acme…".to_owned(),
+            health: Health::Connecting,
+        };
+        assert_eq!(face(home.path(), None), connecting);
+        let check = Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: false,
+            update: None,
+            offered: None,
+            page_only: Vec::new(),
+            shown: None,
+        };
+        assert_eq!(
+            face(home.path(), Some(&check)),
+            Face {
+                tooltip: "Acme AI\nCan't reach acme".to_owned(),
+                health: Health::Failed,
+            }
+        );
+        let answered = Check {
+            reachable: true,
+            ..check.clone()
+        };
+        assert_eq!(
+            face(home.path(), Some(&answered)),
+            Face {
+                tooltip: "Acme AI\nConnected to acme".to_owned(),
+                health: Health::Connected,
+            }
+        );
+        // After no answer the next check comes sooner, so that the icon
+        // turns green soon after the network is back.
+        assert_eq!(check_wait(Some(&check)), Duration::from_secs(15));
+        assert_eq!(check_wait(Some(&answered)), Duration::from_secs(60));
+        assert_eq!(check_wait(None), Duration::from_secs(60));
+        // A check of another Archestra says nothing of this one.
+        let other = Check {
+            base_url: "https://staging.example.com".to_owned(),
+            ..check
+        };
+        assert_eq!(face(home.path(), Some(&other)), connecting);
+
+        let empty = tempfile::tempdir().expect("home");
+        assert_eq!(
+            face(empty.path(), None),
+            Face {
+                tooltip: "Archestra\nNot connected".to_owned(),
+                health: Health::NotConnected,
+            }
+        );
+        // Contexts that cannot be read: the reason, and a failure.
+        std::fs::create_dir_all(layout::archestra_dir(empty.path())).expect("folder");
+        std::fs::write(layout::contexts_path(empty.path()), r#"{"format":99}"#).expect("file");
+        let unreadable = face(empty.path(), None);
+        assert_eq!(unreadable.health, Health::Failed);
+        assert!(
+            unreadable
+                .tooltip
+                .starts_with("Archestra\n~/.archestra/contexts.json")
+        );
+    }
+
+    /// The current deployment that is disconnected: it says so, the icon
+    /// has the badge of no connection, and a client that it keeps the
+    /// setup of says that it is disconnected.
+    #[test]
+    fn a_disconnected_deployment_and_the_clients_that_it_remembers() {
+        use crate::connect::remembered::{self, Remembered};
+        use crate::tray::status::RunStatus;
+
+        let home = home();
+        let mut store = contexts::load(home.path()).ready().expect("contexts");
+        store.disconnected = true;
+        let acme = store.current().expect("acme").id.clone();
+        store.by_id_mut(&acme).expect("acme").setup_refresh = true;
+        contexts::save(home.path(), &store).expect("save");
+        let acme = store.current().expect("acme").clone();
+        // Claude Code was connected when the deployment was disconnected.
+        write_receipt(home.path(), "claude-code", "https://acme.example.com");
+        let receipt = receipt::load(home.path(), "claude-code")
+            .expect("read")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &Remembered::of(&receipt)).expect("kept");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "claude-code")).expect("off");
+
+        let runs = Runs::default();
+        let state = read_with(home.path(), RUNNING, None, &runs);
+        let Contexts::Ready(lines) = &state.contexts else {
+            panic!("the contexts");
+        };
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (line.name.as_str(), line.current, line.connected))
+                .collect::<Vec<_>>(),
+            [("acme", true, false), ("staging", false, false)]
+        );
+        assert!(state.keeps_setups);
+        let status = |state: &State, id: &str| {
+            state
+                .apps
+                .iter()
+                .find(|app| app.id == id)
+                .map(|app| app.status.clone())
+                .expect("the app")
+        };
+        assert_eq!(status(&state, "claude-code"), AppStatus::Remembered);
+        assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
+        // The Archestra of the deployment answers: it is disconnected all
+        // the same.
+        let answered = Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: true,
+            update: None,
+            offered: None,
+            page_only: Vec::new(),
+            shown: None,
+        };
+        assert_eq!(
+            face(home.path(), Some(&answered)),
+            Face {
+                tooltip: "Acme AI\nDisconnected from acme".to_owned(),
+                health: Health::NotConnected,
+            }
+        );
+
+        // A deployment that keeps no setup remembers none: the record is
+        // of before.
+        let mut store = contexts::load(home.path()).ready().expect("contexts");
+        store.by_id_mut(&acme.id).expect("acme").setup_refresh = false;
+        contexts::save(home.path(), &store).expect("save");
+        let state = read_with(home.path(), RUNNING, None, &runs);
+        assert!(!state.keeps_setups);
+        assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
+
+        // A run over the clients of the deployment: the client that it
+        // works on says so, the others say what they are.
+        let tracked = runs.statuses().put(
+            NO_APP,
+            RunStatus::operation("Connecting to acme", "Acme AI", false),
+        );
+        tracked.update(|status| {
+            status.apply(
+                r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
+            );
+        });
+        let state = read_with(home.path(), RUNNING, None, &runs);
+        assert_eq!(status(&state, "claude-code"), AppStatus::Reconnecting);
+        assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
+        tracked.update(|status| {
+            status.apply(r#"{"event":"app","app":"claude-code","state":"connected"}"#);
+            status.apply(
+                r#"{"event":"app","app":"codex","label":"Codex","state":"started","parts":[],"disconnect":true}"#,
+            );
+        });
+        let state = read_with(home.path(), RUNNING, None, &runs);
+        assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
+        assert_eq!(status(&state, "codex"), AppStatus::Disconnecting);
+    }
+
+    #[test]
+    fn no_context_and_a_file_of_a_newer_program() {
+        let home = tempfile::tempdir().expect("home");
+        let state = read_with(home.path(), RUNNING, None, &Runs::default());
+        assert_eq!(state.contexts, Contexts::Ready(Vec::new()));
+        assert_eq!(state.bridge, Bridge::NotLinked);
+
+        std::fs::create_dir_all(layout::archestra_dir(home.path())).expect("folder");
+        std::fs::write(layout::contexts_path(home.path()), r#"{"format":99}"#).expect("file");
+        let state = read_with(home.path(), RUNNING, None, &Runs::default());
+        assert_eq!(
+            state.contexts,
+            Contexts::Unreadable(
+                "~/.archestra/contexts.json was written by a newer archestra. Run archestra update."
+                    .to_owned()
+            )
+        );
+    }
+}

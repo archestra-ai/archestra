@@ -19,17 +19,18 @@ use crate::layout;
 /// Runs `archestra bridge status`.
 pub fn run() -> Result<ExitCode, AutostartError> {
     let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
-    let status = autostart::status()?;
-    // A config file that is missing or not valid: this device is not linked.
-    let config_path = layout::bridge_config_path(&home);
-    let archestra = Config::load(&config_path)
-        .ok()
-        .flatten()
+    let status = autostart::status_at(&home)?;
+    // The current context's config file. One that is missing or not valid:
+    // this device is not linked.
+    let config_path = crate::contexts::current_bridge_config(&home);
+    let archestra = config_path
+        .as_deref()
+        .and_then(|path| Config::load(path).ok().flatten())
         .map(|config| config.control_plane.base_url);
     // The file of an MCP bridge that does not run any more says nothing.
-    let state = status
-        .running
-        .then(|| state_file::read(&state_file::path_beside(&config_path)));
+    let state = config_path
+        .filter(|_| status.running)
+        .map(|path| state_file::read(&state_file::path_beside(&path)));
     let update = state
         .as_ref()
         .and_then(|file| file.as_ref()?.update.as_ref())
@@ -126,10 +127,7 @@ fn report(
     };
     let archestra = match archestra {
         Some(base_url) => format!("linked to {base_url}"),
-        None => {
-            "not linked. Link this device from the Device tab of Personal Settings in Archestra"
-                .to_owned()
-        }
+        None => "not linked. `archestra bridge start` links this device".to_owned(),
     };
     let update = match update {
         Some(update) => format!("Update:      {update}\n"),
@@ -185,7 +183,7 @@ mod tests {
         );
         assert!(text.contains("not running. Start it with: archestra bridge start"));
         assert!(text.contains("off: it does not start at login"));
-        assert!(text.contains("not linked. Link this device from the Device tab"));
+        assert!(text.contains("not linked. `archestra bridge start` links this device"));
     }
 
     #[test]

@@ -1,14 +1,25 @@
-//! The command line: `archestra <component> <action> [options]`, and
-//! `archestra update` and `archestra uninstall` for the program as a whole.
+//! The command line: `archestra <component> <action> [options]`,
+//! `archestra connect` and `archestra disconnect` for the apps of this
+//! computer, `archestra context` for the Archestras it knows, `archestra
+//! tray` for the tray icon, and `archestra setup`, `archestra update` and
+//! `archestra uninstall` for the program as a whole.
 //!
 //! A new component is one more word next to `bridge`, with its own actions,
 //! and a module in the library. A component has no uninstall of its own:
 //! `archestra uninstall` removes the program with all its components.
+//!
+//! `archestra dev` is only in a build with the Cargo feature `dev-commands`,
+//! for tests: a release build does not know the word, and no help names it.
 
 use std::path::PathBuf;
 
 use archestra_cli::bridge::start::StartArgs;
+use archestra_cli::connect::apps::APPS;
+use archestra_cli::connect::commands::{ConnectArgs, DisconnectArgs};
+use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
+use archestra_cli::tray::TrayArgs;
+use archestra_cli::update::UpdateArgs;
 
 const MAIN_HELP: &str = "\
 Usage: archestra <command> [options]
@@ -16,16 +27,142 @@ Usage: archestra <command> [options]
 Connects this device to Archestra.
 
 Commands:
+  connect [<app>]   Connect the apps on this device to Archestra: Claude
+                    Code and more.
+  disconnect [<app>]
+                    Take those setups off this device again.
+  context           The Archestras this device knows, and the one that
+                    commands use. Actions: list, use, connect, disconnect,
+                    add, rename, remove.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
                     to Archestra. Actions: start, stop, status,
                     enable-auto-start, disable-auto-start.
+  setup             Install this program, so that the Connect page of your
+                    Archestra can open it. No app is connected yet.
   update            Get the program that your Archestra serves now.
   uninstall         Remove Archestra from this device.
 
 Options:
   -h, --help        Show this text.
+  -V, --version     Show the version of this program.
+
+Each Archestra this device knows is a context. Commands use the current
+one, so they need no address. The program from the Connect page of your
+Archestra brings its context with it.
 
 Run `archestra <command> --help` for more.";
+
+/// The line of the main help for the tray icon, shown only where this
+/// computer has one ([`archestra_cli::tray::offered`]): on Windows, and on a
+/// Linux desktop with a tray.
+fn main_help_tray() -> String {
+    format!(
+        "  tray              The icon in {}, with a menu for the
+                    apps, the contexts and the MCP bridge.",
+        archestra_cli::tray::PLACE
+    )
+}
+
+/// Where the help of `connect` lists the apps.
+const APPS_PLACE: &str = "{apps}";
+
+const CONNECT_HELP: &str = "\
+Usage: archestra connect [<app>] [options]
+
+Connects the apps on this computer to Archestra.
+- It finds the apps and shows how each is connected.
+- You tick the apps to connect, and approve all of them one time in
+  Archestra, in the browser.
+- It sets the apps up one after another. The setup of an app is all or
+  nothing: when a step does not work, it puts back what it changed for
+  that app.
+- It signs each app in to the MCP gateway, in the browser, when the app
+  needs that. An app whose sign-in did not finish stays set up: the end
+  says how to sign in.
+
+With <app>, it connects that app only, with no checklist and no question,
+and signs the app in.
+
+An app that was connected before, and that `archestra disconnect` or a
+switch of the context took off, connects again with no approval and no
+sign-in: Archestra kept its setup, and the app kept its sign-in. So does
+an app that is connected (it gets its setup as it is today). Where the app
+no longer holds a sign-in, the end says how to sign in.
+
+It connects to the Archestra of the current context (`archestra context`).
+One Archestra is connected at a time: a run for another one disconnects
+the apps of the one before first, and connects the apps that this one
+remembers.
+
+Apps:
+{apps}
+
+Options:
+  --context <name>  The Archestra of this context, for this run.
+  --url <url>       The address of Archestra, for this run. It is saved as
+                    a context.
+  --yes             Show no checklist: connect the apps that it would
+                    tick. A run with <app> asks nothing with or without it.
+  --all             Connect every app found on this computer that is not
+                    connected, with no checklist. The apps that Archestra
+                    remembers connect again with no approval; the others
+                    get one approval for all of them. When more than one
+                    app is connected for the first time, none is signed
+                    in to the MCP gateway: you sign in from each app. When
+                    an app fails, the run takes back what it did.
+  --again           Connect again every app that is connected or that
+                    Archestra remembers: each gets its setup as it is
+                    today. No approval and no sign-in. An app whose setup
+                    Archestra no longer gives is left as it is, and named.
+                    When an app fails, the run takes back what it did.
+  --list            Show the apps and how each is connected. It changes
+                    nothing.
+  --json            With --list: as JSON.
+  --no-open         Print the approval URL; do not open the browser.
+  --no-sign-in      Leave out the sign-in to the MCP gateway.
+  --sign-in         With <app>: only the sign-in to the MCP gateway, for
+                    an app that is connected.
+  -h, --help        Show this text.
+
+The program copies itself to ~/.archestra/bin/ and puts the `archestra`
+command on your PATH (for each new terminal). It starts no app: at the end
+it prints the command that does. `archestra disconnect` takes a setup off
+again.";
+
+const DISCONNECT_HELP: &str = "\
+Usage: archestra disconnect [<app>] [options]
+
+Takes the setups that `archestra connect` made off this computer: each
+app is as it was before its first connect.
+- Archestra keeps the setup, and the app keeps its sign-in to the MCP
+  gateway: `archestra connect` connects the app again with no approval.
+  --forget ends the setup for good. An Archestra of before keeps no
+  setup: there every disconnect ends it.
+- It shows the connected apps, all ticked. You untick the apps to keep.
+- It needs no approval in the browser, and no address: each setup names
+  its Archestra.
+- A value that you changed after the setup is left as it is. The summary
+  names it.
+
+With <app>, it disconnects that app only, with no checklist. The ids of the
+apps are in `archestra connect --help`.
+
+Options:
+  --yes             Ask nothing: disconnect every connected app.
+  --all             Disconnect every app of the connected Archestra, with
+                    no checklist. The Archestra stays connected, with no
+                    app. When an app fails, the ones before it are
+                    connected again.
+  --forget          End the setups for good: sign each app out of the MCP
+                    gateway, revoke its setup in Archestra, and delete
+                    what was kept for a later connect. With <app>, also
+                    for an app that is disconnected already.
+  --list            Show the connected apps. It changes nothing.
+  --json            With --list: as JSON.
+  -h, --help        Show this text.
+
+Only this computer changes: your other computers stay connected. To cut an
+app off everywhere, use Manage on the Connect page of Archestra.";
 
 const BRIDGE_HELP: &str = "\
 Usage: archestra bridge <action> [options]
@@ -50,9 +187,17 @@ Usage: archestra bridge start [options]
 
 Starts the MCP bridge. It connects MCP servers on this device to Archestra.
 
+It links this device to the Archestra of the current context, the one
+that commands use (`archestra context`), at the first start there. One MCP
+bridge runs at a time.
+
 Options:
-  --url <url>       The address of Archestra. Necessary for the first run only.
-  --config <path>   The config file. Default: ~/.archestra/mcp-bridge/config.yaml
+  --context <name>  The Archestra of this context. It becomes the current
+                    context.
+  --url <url>       The address of Archestra, for this run. Another
+                    Archestra than the current one becomes the current
+                    context.
+  --config <path>   The config file. Default: the current context's.
   --foreground      Run in this terminal, not in the background.
   --no-open         Print the approval URL; do not open the browser.
   --setup-code <code>
@@ -108,8 +253,8 @@ Usage: archestra bridge enable-auto-start
 Turns auto-start on: the MCP bridge starts at each login from now on. It does
 not start the MCP bridge now: `archestra bridge start` does.
 
-The device must be linked already (`archestra bridge start --url <url>`),
-and the MCP bridge uses the default config file.
+The device must be linked already to the Archestra of the current context,
+and the MCP bridge uses the config file of that context.
   macOS     a LaunchAgent in ~/Library/LaunchAgents.
   Windows   a value in the Run key of the user.
   Linux     the systemd user unit is enabled, or an XDG autostart entry with
@@ -128,17 +273,107 @@ does not stop the MCP bridge now: `archestra bridge stop` does.
 Options:
   -h, --help        Show this text.";
 
-const UPDATE_HELP: &str = "\
-Usage: archestra update
+const CONTEXT_HELP: &str = "\
+Usage: archestra context [<action>] [options]
 
-Brings the program on this device to the one that your Archestra serves:
+Each Archestra this device knows is a context: a name, the address, and
+the link of this device to that Archestra. Commands use the current one,
+so they need no address.
+
+Actions:
+  list [--json]        Show the contexts. The current one has a *. The
+                       same with no action.
+  use <name>           Switch to this context: the apps of the context
+                       before are disconnected, and the apps that this
+                       one remembers are connected again, with no
+                       approval. Commands use it from now on, and the
+                       MCP bridge follows it.
+  connect [<name>]     Connect a context that is disconnected (the
+                       current one with no name): the same as `use`.
+  disconnect [<name>]  Disconnect the connected context: every app that
+                       is connected to it is taken off this device, and
+                       its MCP bridge stops. Archestra keeps the setups:
+                       `connect` brings the apps and the bridge back.
+  add <file>           Add the Archestra of a context file, which the
+                       Connect page of Archestra downloads.
+  add <url>            Add the Archestra at this address.
+                       Options of add: --name <name>, --use (switch to it,
+                       as `use` does).
+  rename <name> <new name>
+                       Give a context another name: 1 to 63 characters,
+                       not beginning with `-`. Quote a name with a space.
+  remove <name>        Forget a context for good. The apps that are
+                       connected to it are disconnected and signed out,
+                       their setups and the ones that it remembers are
+                       revoked, and this device is unlinked from that
+                       Archestra. The current context of several is not
+                       removed: switch first.
+
+One context is connected at a time. When an app fails in `use`, `connect`
+or `disconnect`, the run takes back what it did: every app is as before.
+
+<name> is the name of a context, in any case. The host of its address,
+as the list shows it (with the port), names it too. --context takes the
+same.
+
+Options:
+  -h, --help           Show this text.
+
+A program from the Connect page of your Archestra brings its context: its
+first run adds it, and asks before it replaces the current one.";
+
+const UPDATE_HELP: &str = "\
+Usage: archestra update [options]
+
+Brings the program on this device to the one that your Archestra serves
+(the Archestra of the current context):
 - Asks Archestra for the program for this system and CPU.
 - Downloads it and checks its SHA-256. Nothing changes before that is right.
-- Replaces the program in ~/.archestra/bin and starts the MCP bridge again.
+- Replaces the program in ~/.archestra/bin and starts the MCP bridge again,
+  when this device has one.
 
 With the same program on this device already, it does nothing.
 The MCP bridge in the background also does this by itself, when no tool
 call is running and Archestra allows it. This command does it at once.
+
+Options:
+  --context <name>  The Archestra of this context, for this run.
+  --url <url>       The address of Archestra, for this run.
+  -h, --help        Show this text.";
+
+const TRAY_HELP: &str = "\
+Usage: archestra tray [options]
+
+Shows Archestra in the notification area of Windows, or in the system
+tray of a Linux desktop: an icon with a menu that connects the apps,
+switches the context, and starts and stops the MCP bridge. It starts in
+the background, and the command ends.
+
+One tray icon runs for each user. Its menu turns its start at login on and
+off; its first start turns it on. Quit leaves the MCP bridge and the
+connected apps as they are.
+
+Options:
+  --foreground      Run in this process, not in the background.
+  -h, --help        Show this text.
+
+Windows, and Linux desktops with a tray, for now.";
+
+const SETUP_HELP: &str = "\
+Usage: archestra setup
+
+Sets this device up as a first `archestra connect` does, with no app
+connected yet:
+- Takes the Archestra of the download: the context file beside this
+  program, from the Connect page of your Archestra.
+- Installs this program in ~/.archestra/bin, unless the program there is
+  the same version or newer, and puts that folder on your PATH.
+- Makes archestra:// links open it, so that the Connect buttons of the
+  Connect page work. Not on macOS yet.
+
+A second run changes nothing. On Windows, opening the downloaded program
+from the folder or from the downloads of the browser runs this.
+`archestra uninstall` undoes it.
 
 Options:
   -h, --help        Show this text.";
@@ -147,15 +382,43 @@ const UNINSTALL_HELP: &str = "\
 Usage: archestra uninstall
 
 Removes Archestra from this device:
+- Disconnects the apps that `archestra connect` set up, for good: their
+  setups and the ones kept for a later connect are revoked.
+- Closes the tray icon and takes it out of the start at login.
 - Stops the MCP bridge and turns its auto-start off.
-- Asks Archestra to unlink this device.
+- Asks each Archestra that this device is linked to to unlink it.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
-  the log files) and the program in ~/.archestra/bin.
+  the log files), ~/.archestra/tray, the contexts (~/.archestra/contexts.json
+  and ~/.archestra/contexts), and the program in ~/.archestra/bin.
 - Takes the `archestra` command off your PATH.
+- Removes the entry that opens archestra:// links.
 
 MCP servers and other programs on this device are not touched. To link
 this device again, run the command of the Device tab of Personal Settings
 in Archestra.
+
+Options:
+  -h, --help        Show this text.";
+
+#[cfg(feature = "dev-commands")]
+const DEV_HELP: &str = "\
+Usage: archestra dev <action> <argument>
+
+For tests, in a build with the `dev-commands` feature only. Each action works
+on the home folder of this process, asks nothing and sends nothing over the
+network.
+
+Actions:
+  apply-plan <plan.json>
+                    Carry out a plan file as an approved `archestra connect`
+                    does, with the same steps and receipt. It installs no
+                    program and tells no deployment.
+  undo <app>        Take the setup of the app off, as `archestra disconnect
+                    <app>` does. It revokes nothing.
+  terminal [--wait] Say whether this process runs in a terminal: its input,
+                    its output, its size and its echo, then a line with
+                    colour and a link in it. With --wait, it then waits
+                    until it is ended.
 
 Options:
   -h, --help        Show this text.";
@@ -172,8 +435,12 @@ Rooms are feeds of messages, with files, that your coding sessions and your
 teammates' sessions share. Archestra keeps them.
 
 Actions:
-  connect --url <url>     Connect this device to Archestra for rooms. The API
-                          key is read from standard input or ARCHESTRA_API_KEY.
+  connect                 Connect this device to Archestra for rooms: to the
+                          Archestra of the current context (`archestra
+                          context`). The API key is read from standard input
+                          or ARCHESTRA_API_KEY. Options, for this run:
+                          --context <name>  The Archestra of this context.
+                          --url <url>       The address of Archestra.
                           It writes a few lines about rooms into the rule
                           files of Claude Code, Codex and Antigravity, where
                           they are installed, and the archestra-rooms skill
@@ -232,56 +499,118 @@ A session is in no room until it joins one.";
 pub enum Invocation {
     Run(Command),
     Help(Help),
+    /// `--version`.
+    Version,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    Connect(ConnectArgs),
+    Disconnect(DisconnectArgs),
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
     BridgeEnableAutoStart,
     BridgeDisableAutoStart,
-    Update,
+    Context {
+        command: ContextCommand,
+        /// One JSON object per line on stdout, for the tray icon.
+        events: bool,
+    },
+    Tray(TrayArgs),
+    Update(UpdateArgs),
     Uninstall,
+    /// `archestra setup`, or the program opened with a double-click on
+    /// Windows (`by_double_click`): that run waits for Enter at the end.
+    Setup {
+        by_double_click: bool,
+    },
+    /// `archestra link [--from-os] <link>`: what the OS runs for an
+    /// `archestra://` link. The help does not show it.
+    Link {
+        link: String,
+        from_os: bool,
+    },
     Rooms(RoomsArgs),
+    /// `archestra dev apply-plan <plan.json>`.
+    #[cfg(feature = "dev-commands")]
+    DevApplyPlan(PathBuf),
+    /// `archestra dev undo <app>`.
+    #[cfg(feature = "dev-commands")]
+    DevUndo(String),
+    /// `archestra dev terminal [--wait]`.
+    #[cfg(feature = "dev-commands")]
+    DevTerminal {
+        wait: bool,
+    },
 }
 
 /// The help text of the program, of a component, or of one command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
     Main,
+    Connect,
+    Disconnect,
     Bridge,
     BridgeStart,
     BridgeStop,
     BridgeStatus,
     BridgeEnableAutoStart,
     BridgeDisableAutoStart,
+    Context,
+    Tray,
     Update,
     Uninstall,
+    Setup,
     Rooms,
+    #[cfg(feature = "dev-commands")]
+    Dev,
 }
 
 impl Help {
     pub fn text(self) -> &'static str {
         match self {
             Self::Main => MAIN_HELP,
+            Self::Connect => CONNECT_HELP,
+            Self::Disconnect => DISCONNECT_HELP,
             Self::Bridge => BRIDGE_HELP,
             Self::BridgeStart => START_HELP,
             Self::BridgeStop => STOP_HELP,
             Self::BridgeStatus => STATUS_HELP,
             Self::BridgeEnableAutoStart => ENABLE_AUTO_START_HELP,
             Self::BridgeDisableAutoStart => DISABLE_AUTO_START_HELP,
+            Self::Context => CONTEXT_HELP,
+            Self::Tray => TRAY_HELP,
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
+            Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
+            #[cfg(feature = "dev-commands")]
+            Self::Dev => DEV_HELP,
         }
     }
 
-    /// The text to print. Where rooms are on, the main help names them.
+    /// The text to print. Where rooms are on, the main help names them;
+    /// where this computer has a tray icon, it names that. The help of
+    /// `connect` lists the apps the program knows.
     pub fn shown(self, rooms: bool) -> String {
         match (self, rooms) {
-            (Self::Main, true) => {
-                MAIN_HELP.replacen("  update ", &format!("{MAIN_HELP_ROOMS}\n  update "), 1)
+            (Self::Main, _) => {
+                let mut text = MAIN_HELP.to_owned();
+                if archestra_cli::tray::offered() {
+                    text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
+                }
+                if rooms {
+                    text = text.replacen("  update ", &format!("{MAIN_HELP_ROOMS}\n  update "), 1);
+                }
+                text
+            }
+            (Self::Connect, _) => {
+                let apps: Vec<String> = APPS
+                    .iter()
+                    .map(|app| format!("  {:<18}{}", app.id, app.label))
+                    .collect();
+                CONNECT_HELP.replacen(APPS_PLACE, &apps.join("\n"), 1)
             }
             _ => self.text().to_owned(),
         }
@@ -302,6 +631,9 @@ pub enum CliError {
     MissingValue(&'static str),
     #[error("{0}")]
     Rooms(String),
+    /// A command line of `connect` or `disconnect` that does not fit.
+    #[error("{text}")]
+    Apps { command: Help, text: String },
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -315,7 +647,7 @@ impl CliError {
             // Only `bridge start` has options with values.
             Self::MissingValue(_) => Help::BridgeStart,
             Self::Rooms(_) => Help::Rooms,
-            Self::UnknownArgument { command, .. } => *command,
+            Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
 }
@@ -325,23 +657,38 @@ impl std::fmt::Display for Help {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Main => "",
+            Self::Connect => CONNECT,
+            Self::Disconnect => DISCONNECT,
             Self::Bridge => BRIDGE,
             Self::BridgeStart => "bridge start",
             Self::BridgeStop => "bridge stop",
             Self::BridgeStatus => "bridge status",
             Self::BridgeEnableAutoStart => "bridge enable-auto-start",
             Self::BridgeDisableAutoStart => "bridge disable-auto-start",
+            Self::Context => CONTEXT,
+            Self::Tray => TRAY,
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
+            Self::Setup => SETUP,
             Self::Rooms => ROOMS,
+            #[cfg(feature = "dev-commands")]
+            Self::Dev => DEV,
         })
     }
 }
 
+const CONNECT: &str = "connect";
+const DISCONNECT: &str = "disconnect";
 const BRIDGE: &str = "bridge";
+const CONTEXT: &str = "context";
+const TRAY: &str = "tray";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
+const SETUP: &str = "setup";
+const LINK: &str = "link";
 const ROOMS: &str = "rooms";
+#[cfg(feature = "dev-commands")]
+const DEV: &str = "dev";
 
 /// `rooms`: rooms are on (`archestra_cli::rooms::enabled`). Where they are
 /// off, `rooms` is an unknown command, as any other word.
@@ -353,10 +700,25 @@ pub fn parse(
     let command = arguments.next().ok_or(CliError::NoCommand)?;
     match command.as_str() {
         "-h" | "--help" => Ok(Invocation::Help(Help::Main)),
+        "-V" | "--version" => Ok(Invocation::Version),
+        CONNECT => parse_connect(arguments),
+        DISCONNECT => parse_disconnect(arguments),
         BRIDGE => parse_bridge(arguments),
-        UPDATE => no_more_arguments(Help::Update, Command::Update, arguments),
+        CONTEXT => parse_context(arguments),
+        TRAY => parse_tray(arguments),
+        UPDATE => parse_update(arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
+        SETUP => no_more_arguments(
+            Help::Setup,
+            Command::Setup {
+                by_double_click: false,
+            },
+            arguments,
+        ),
+        LINK => parse_link(arguments),
         ROOMS if rooms => parse_rooms(arguments),
+        #[cfg(feature = "dev-commands")]
+        DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
 }
@@ -389,6 +751,13 @@ fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Inv
             "--url" => {
                 args.url = Some(arguments.next().ok_or(CliError::MissingValue("--url"))?);
             }
+            "--context" => {
+                args.context = Some(
+                    arguments
+                        .next()
+                        .ok_or(CliError::MissingValue("--context"))?,
+                );
+            }
             "--config" => {
                 let path = arguments.next().ok_or(CliError::MissingValue("--config"))?;
                 args.config = Some(PathBuf::from(path));
@@ -412,7 +781,368 @@ fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Inv
             }
         }
     }
+    if args.url.is_some() && args.context.is_some() {
+        return Err(CliError::Apps {
+            command: Help::BridgeStart,
+            text: URL_AND_CONTEXT.to_owned(),
+        });
+    }
     Ok(Invocation::Run(Command::BridgeStart(args)))
+}
+
+/// `archestra tray [--foreground]`. A setup and an update give the tray
+/// icon that they start one more option, which the help does not show.
+fn parse_tray(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut args = TrayArgs::default();
+    for argument in arguments {
+        match argument.as_str() {
+            "--foreground" => args.foreground = true,
+            "--after-setup" => args.after_setup = true,
+            "--after-update" => args.after_update = true,
+            "--from-menu" => args.from_menu = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Tray)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Tray,
+                    argument,
+                });
+            }
+        }
+    }
+    Ok(Invocation::Run(Command::Tray(args)))
+}
+
+/// `archestra link [--from-os] <link>`. `--from-os` is in the entry that
+/// the OS runs: the window then stays open at the end.
+fn parse_link(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let (mut link, mut from_os) = (None, false);
+    for argument in arguments {
+        match argument.as_str() {
+            "--from-os" if !from_os => from_os = true,
+            _ if link.is_none() && !argument.starts_with('-') => link = Some(argument),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Main,
+                    argument,
+                });
+            }
+        }
+    }
+    let link = link.ok_or_else(|| CliError::Apps {
+        command: Help::Main,
+        text: "`archestra link` needs a link".to_owned(),
+    })?;
+    Ok(Invocation::Run(Command::Link { link, from_os }))
+}
+
+fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Connect,
+        text: text.to_owned(),
+    };
+    let mut args = ConnectArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => {
+                args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?);
+            }
+            "--context" => {
+                let name = arguments.next();
+                args.context = Some(name.ok_or(refuse("--context needs a name"))?);
+            }
+            "--yes" | "-y" => args.yes = true,
+            "--all" => args.all = true,
+            "--again" => args.again = true,
+            "--list" => args.list = true,
+            "--json" => args.json = true,
+            "--no-open" => args.no_open = true,
+            "--no-sign-in" => args.no_sign_in = true,
+            "--sign-in" => args.sign_in = true,
+            // For the tray icon: not in the help.
+            "--events" => args.events = true,
+            // For the tray icon: its Cancel asks a run over several clients
+            // to take itself back. Not in the help.
+            archestra_cli::connect::cancel::CANCEL_OPTION => args.cancel_on_stdin = true,
+            // The connect run of a link of the Connect page, for the tray
+            // icon: not in the help.
+            "--run" => {
+                let run = arguments.next().ok_or(refuse("--run needs a value"))?;
+                if !archestra_cli::links::is_run_id(&run) {
+                    return Err(refuse("--run takes the connect run of a Connect page"));
+                }
+                args.run = Some(run);
+            }
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Connect)),
+            app if !app.starts_with('-') && args.app.is_none() => args.app = Some(argument),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Connect,
+                    argument,
+                });
+            }
+        }
+    }
+    if args.json && !args.list {
+        return Err(refuse("--json goes with --list"));
+    }
+    if args.list && args.app.is_some() {
+        return Err(refuse("--list shows every app: leave the app out"));
+    }
+    if args.url.is_some() && args.context.is_some() {
+        return Err(refuse(URL_AND_CONTEXT));
+    }
+    if args.all && args.again {
+        return Err(refuse("--all and --again do not go together"));
+    }
+    if (args.all || args.again)
+        && (args.app.is_some() || args.list || args.sign_in || args.run.is_some())
+    {
+        return Err(refuse(
+            "--all and --again are for every app: leave out the app, --list, --sign-in and --run",
+        ));
+    }
+    if args.list && (args.events || args.no_sign_in || args.sign_in || args.run.is_some()) {
+        return Err(refuse(
+            "--list only shows the apps: leave out --events, --run, --sign-in and --no-sign-in",
+        ));
+    }
+    if args.sign_in && args.run.is_some() {
+        return Err(refuse(
+            "--sign-in signs in an app that is set up: leave out --run",
+        ));
+    }
+    if args.sign_in {
+        if args.app.is_none() {
+            return Err(refuse(
+                "--sign-in needs the app: archestra connect <app> --sign-in",
+            ));
+        }
+        if args.no_sign_in {
+            return Err(refuse("--sign-in and --no-sign-in do not go together"));
+        }
+        if args.url.is_some() || args.context.is_some() || args.no_open {
+            return Err(refuse(
+                "--sign-in uses the Archestra that the app is connected to: leave out --url, --context and --no-open",
+            ));
+        }
+    }
+    Ok(Invocation::Run(Command::Connect(args)))
+}
+
+const URL_AND_CONTEXT: &str = "--url and --context do not go together: give one of them";
+
+/// `archestra update [--context <name> | --url <url>]`.
+fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Update,
+        text: text.to_owned(),
+    };
+    let mut args = UpdateArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--context" => {
+                args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
+            }
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Update)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Update,
+                    argument,
+                });
+            }
+        }
+    }
+    if args.url.is_some() && args.context.is_some() {
+        return Err(refuse(URL_AND_CONTEXT));
+    }
+    Ok(Invocation::Run(Command::Update(args)))
+}
+
+/// `archestra context [list [--json] | use <name> | add <file or url>
+/// [--name <name>] [--use] | rename <name> <new name> | remove <name>]`.
+fn parse_context(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: String| CliError::Apps {
+        command: Help::Context,
+        text,
+    };
+    let mut words = Vec::new();
+    let (mut json, mut name, mut use_it, mut events) = (false, None, false, false);
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Context)),
+            "--json" => json = true,
+            "--use" => use_it = true,
+            // For the tray icon: not in the help.
+            "--events" => events = true,
+            // Accepted, as by the commands that once asked: nothing asks.
+            "--yes" | "-y" => {}
+            "--name" => {
+                let given = arguments.next();
+                name = Some(given.ok_or_else(|| refuse("--name needs a name".to_owned()))?);
+            }
+            option if option.starts_with('-') && option.len() > 1 => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Context,
+                    argument,
+                });
+            }
+            _ => words.push(argument),
+        }
+    }
+    let mut words = words.into_iter();
+    let action = words.next();
+    // The words of the action, in order: a missing one is `None`.
+    let mut given = [words.next(), words.next()].into_iter();
+    let mut needs = |what: &str| {
+        given.next().flatten().ok_or_else(|| {
+            refuse(format!(
+                "`archestra context {}` needs {what}",
+                action.as_deref().unwrap_or_default()
+            ))
+        })
+    };
+    let command = match action.as_deref() {
+        None if json => ContextCommand::List { json },
+        None => ContextCommand::Show,
+        Some("list") => ContextCommand::List { json },
+        Some("use") => ContextCommand::Use {
+            name: needs("the name of a context")?,
+        },
+        Some("connect") => ContextCommand::Connect {
+            name: needs("").ok(),
+        },
+        Some("disconnect") => ContextCommand::Disconnect {
+            name: needs("").ok(),
+        },
+        Some("add") => ContextCommand::Add {
+            target: needs("a context file or an address")?,
+            name: name.clone(),
+            use_it,
+        },
+        Some("rename") => ContextCommand::Rename {
+            name: needs("the name of a context")?,
+            new_name: needs("the new name")?,
+        },
+        Some("remove") => ContextCommand::Remove {
+            name: needs("the name of a context")?,
+        },
+        Some(_) => {
+            return Err(CliError::UnknownArgument {
+                command: Help::Context,
+                argument: action.unwrap_or_default(),
+            });
+        }
+    };
+    let used = |given: bool, by: bool| !given || by;
+    let moves = matches!(
+        command,
+        ContextCommand::Use { .. }
+            | ContextCommand::Connect { .. }
+            | ContextCommand::Disconnect { .. }
+            | ContextCommand::Add { .. }
+    );
+    let fits = used(json, matches!(command, ContextCommand::List { .. }))
+        && used(
+            name.is_some() || use_it,
+            matches!(command, ContextCommand::Add { .. }),
+        )
+        && used(events, moves);
+    if let Some(extra) = given.flatten().next().or_else(|| words.next()) {
+        return Err(CliError::UnknownArgument {
+            command: Help::Context,
+            argument: extra,
+        });
+    }
+    if !fits {
+        return Err(refuse(
+            "--json goes with `list`, and --name and --use go with `add`".to_owned(),
+        ));
+    }
+    Ok(Invocation::Run(Command::Context { command, events }))
+}
+
+fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Disconnect,
+        text: text.to_owned(),
+    };
+    let mut args = DisconnectArgs::default();
+    for argument in arguments {
+        match argument.as_str() {
+            "--yes" | "-y" => args.yes = true,
+            "--all" => args.all = true,
+            "--forget" => args.forget = true,
+            "--list" => args.list = true,
+            "--json" => args.json = true,
+            // For the tray icon: not in the help.
+            "--events" => args.events = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Disconnect)),
+            app if !app.starts_with('-') && args.app.is_none() => args.app = Some(argument),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Disconnect,
+                    argument,
+                });
+            }
+        }
+    }
+    if args.json && !args.list {
+        return Err(refuse("--json goes with --list"));
+    }
+    if args.list && args.app.is_some() {
+        return Err(refuse(
+            "--list shows every connected app: leave the app out",
+        ));
+    }
+    if args.all && (args.app.is_some() || args.forget) {
+        return Err(refuse(
+            "--all disconnects every app of the connected Archestra and keeps the setups: leave out the app and --forget",
+        ));
+    }
+    if args.list && (args.events || args.all || args.forget) {
+        return Err(refuse(
+            "--list only shows the apps: leave out --events, --all and --forget",
+        ));
+    }
+    Ok(Invocation::Run(Command::Disconnect(args)))
+}
+
+/// `archestra dev apply-plan <plan.json>` and `archestra dev undo <app>`.
+#[cfg(feature = "dev-commands")]
+fn parse_dev(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Dev,
+        text: text.to_owned(),
+    };
+    let is_help = |word: &str| word == "-h" || word == "--help";
+    let action = arguments
+        .next()
+        .ok_or_else(|| refuse("`archestra dev` needs an action: apply-plan, undo or terminal"))?;
+    let (needs, make): (&str, fn(String) -> Command) = match action.as_str() {
+        word if is_help(word) => return Ok(Invocation::Help(Help::Dev)),
+        "terminal" => {
+            let mut arguments = arguments.peekable();
+            let wait = arguments.next_if(|word| word == "--wait").is_some();
+            return no_more_arguments(Help::Dev, Command::DevTerminal { wait }, arguments);
+        }
+        "apply-plan" => ("the plan file", |plan| {
+            Command::DevApplyPlan(PathBuf::from(plan))
+        }),
+        "undo" => ("the app", Command::DevUndo),
+        _ => {
+            return Err(CliError::UnknownArgument {
+                command: Help::Dev,
+                argument: action,
+            });
+        }
+    };
+    match arguments.next() {
+        Some(word) if is_help(&word) => Ok(Invocation::Help(Help::Dev)),
+        Some(value) => no_more_arguments(Help::Dev, make(value), arguments),
+        None => Err(refuse(&format!("`archestra dev {action}` needs {needs}"))),
+    }
 }
 
 /// The words of an `archestra rooms` command: what is not an option, and
@@ -426,10 +1156,11 @@ struct RoomsWords {
 }
 
 /// The options of `archestra rooms` that take a value, and those that do not.
-const ROOMS_VALUES: [&str; 8] = [
+const ROOMS_VALUES: [&str; 9] = [
     "--timeout",
     "--session",
     "--url",
+    "--context",
     "--description",
     "--reply",
     "--file",
@@ -566,11 +1297,13 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
     let action = action.as_str();
     let number = |what: &str, value: Option<String>| value.map(|v| to_number(what, &v)).transpose();
     let command = match action {
-        "connect" => RoomsCommand::Connect {
-            url: words.value("--url").ok_or_else(|| {
-                CliError::Rooms("`archestra rooms connect` needs --url <url>".to_owned())
-            })?,
-        },
+        "connect" => {
+            let (url, context) = (words.value("--url"), words.value("--context"));
+            if url.is_some() && context.is_some() {
+                return Err(CliError::Rooms(URL_AND_CONTEXT.to_owned()));
+            }
+            RoomsCommand::Connect { url, context }
+        }
         "disconnect" => RoomsCommand::Disconnect,
         "init" => RoomsCommand::Init,
         "clean" => RoomsCommand::Clean,
@@ -713,12 +1446,69 @@ mod tests {
                 no_open: true,
                 background: true,
                 setup_code: Some("AbCdEfGhIjKlMnOpQrStUv".to_owned()),
+                ..StartArgs::default()
             })))
         );
         assert_eq!(
             parse_strs(&["bridge", "start", "--setup-code"]),
             Err(CliError::MissingValue("--setup-code"))
         );
+    }
+
+    #[test]
+    fn link_takes_one_link_and_the_mark_of_the_os() {
+        let link = "archestra://connect?url=https%3A%2F%2Fa.example.com";
+        assert_eq!(
+            parse_strs(&["link", link]),
+            Ok(Invocation::Run(Command::Link {
+                link: link.to_owned(),
+                from_os: false,
+            }))
+        );
+        assert_eq!(
+            parse_strs(&["link", "--from-os", link]),
+            Ok(Invocation::Run(Command::Link {
+                link: link.to_owned(),
+                from_os: true,
+            }))
+        );
+        for wrong in [
+            &["link"][..],
+            &["link", "--from-os"],
+            &["link", link, link],
+            &["link", "--help"],
+            &["link", "--from-os", "--from-os", link],
+        ] {
+            assert!(parse_strs(wrong).is_err(), "{wrong:?}");
+        }
+        // The help does not show it.
+        assert!(!Help::Main.shown(true).contains("  link"));
+    }
+
+    #[test]
+    fn bridge_start_takes_a_context_or_an_address() {
+        assert_eq!(
+            parse_strs(&["bridge", "start", "--context", "staging"]),
+            Ok(Invocation::Run(Command::BridgeStart(StartArgs {
+                context: Some("staging".to_owned()),
+                ..StartArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["bridge", "start", "--context"]),
+            Err(CliError::MissingValue("--context"))
+        );
+        let both = parse_strs(&[
+            "bridge",
+            "start",
+            "--url",
+            "https://a.example.com",
+            "--context",
+            "staging",
+        ])
+        .expect_err("an error");
+        assert_eq!(both.to_string(), URL_AND_CONTEXT);
+        assert_eq!(both.help(), Help::BridgeStart);
     }
 
     #[test]
@@ -791,10 +1581,24 @@ mod tests {
     }
 
     #[test]
-    fn update_is_for_the_program_and_takes_no_arguments() {
+    fn update_is_for_the_program_and_takes_a_context_or_an_address() {
         assert_eq!(
             parse_strs(&["update"]),
-            Ok(Invocation::Run(Command::Update))
+            Ok(Invocation::Run(Command::Update(UpdateArgs::default())))
+        );
+        assert_eq!(
+            parse_strs(&["update", "--context", "staging"]),
+            Ok(Invocation::Run(Command::Update(UpdateArgs {
+                context: Some("staging".to_owned()),
+                ..UpdateArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["update", "--url", "https://a.example.com"]),
+            Ok(Invocation::Run(Command::Update(UpdateArgs {
+                url: Some("https://a.example.com".to_owned()),
+                ..UpdateArgs::default()
+            })))
         );
         assert_eq!(
             parse_strs(&["update", "--help"]),
@@ -806,6 +1610,140 @@ mod tests {
             "unknown argument of `archestra update`: bridge"
         );
         assert_eq!(error.help(), Help::Update);
+        for wrong in [
+            &["update", "--url", "https://a.example.com", "--context", "a"][..],
+            &["update", "--context"],
+            &["update", "--url"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert!(matches!(error, CliError::Apps { .. }), "{wrong:?}");
+            assert_eq!(error.help(), Help::Update);
+        }
+    }
+
+    #[test]
+    fn context_takes_each_of_its_actions() {
+        let run = |command| {
+            Ok(Invocation::Run(Command::Context {
+                command,
+                events: false,
+            }))
+        };
+        assert_eq!(parse_strs(&["context"]), run(ContextCommand::Show));
+        assert_eq!(
+            parse_strs(&["context", "list"]),
+            run(ContextCommand::List { json: false })
+        );
+        for json in [&["context", "list", "--json"][..], &["context", "--json"]] {
+            assert_eq!(parse_strs(json), run(ContextCommand::List { json: true }));
+        }
+        assert_eq!(
+            parse_strs(&["context", "use", "staging"]),
+            run(ContextCommand::Use {
+                name: "staging".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_strs(&["context", "add", "https://staging.example.com"]),
+            run(ContextCommand::Add {
+                target: "https://staging.example.com".to_owned(),
+                name: None,
+                use_it: false,
+            })
+        );
+        assert_eq!(
+            parse_strs(&[
+                "context",
+                "add",
+                "archestra-context.json",
+                "--name",
+                "staging",
+                "--use"
+            ]),
+            run(ContextCommand::Add {
+                target: "archestra-context.json".to_owned(),
+                name: Some("staging".to_owned()),
+                use_it: true,
+            })
+        );
+        assert_eq!(
+            parse_strs(&["context", "rename", "a", "b"]),
+            run(ContextCommand::Rename {
+                name: "a".to_owned(),
+                new_name: "b".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_strs(&["context", "remove", "staging"]),
+            run(ContextCommand::Remove {
+                name: "staging".to_owned()
+            })
+        );
+        for (words, name) in [
+            (&["context", "connect"][..], None),
+            (&["context", "connect", "staging"], Some("staging")),
+            (&["context", "connect", "staging", "--yes"], Some("staging")),
+        ] {
+            assert_eq!(
+                parse_strs(words),
+                run(ContextCommand::Connect {
+                    name: name.map(str::to_owned)
+                })
+            );
+        }
+        assert_eq!(
+            parse_strs(&["context", "disconnect"]),
+            run(ContextCommand::Disconnect { name: None })
+        );
+        assert_eq!(
+            parse_strs(&["context", "disconnect", "staging", "--events"]),
+            Ok(Invocation::Run(Command::Context {
+                command: ContextCommand::Disconnect {
+                    name: Some("staging".to_owned())
+                },
+                events: true,
+            }))
+        );
+        for help in [&["context", "--help"][..], &["context", "use", "a", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Context)));
+        }
+        for wrong in [
+            &["context", "use"][..],
+            &["context", "add"],
+            &["context", "rename", "a"],
+            &["context", "remove"],
+            &["context", "use", "a", "--json"],
+            &["context", "list", "--use"],
+            &["context", "list", "--events"],
+            &["context", "rename", "a", "b", "--events"],
+            &["context", "add", "https://a.example.com", "--name"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert!(
+                matches!(error, CliError::Apps { .. }),
+                "{wrong:?}: {error:?}"
+            );
+            assert_eq!(error.help(), Help::Context);
+        }
+        for wrong in [
+            &["context", "switch", "a"][..],
+            &["context", "use", "a", "b"],
+            &["context", "connect", "a", "b"],
+            &["context", "disconnect", "a", "b"],
+            &["context", "list", "--all"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert!(
+                matches!(
+                    error,
+                    CliError::UnknownArgument {
+                        command: Help::Context,
+                        ..
+                    }
+                ),
+                "{wrong:?}: {error:?}"
+            );
+        }
     }
 
     #[test]
@@ -859,6 +1797,80 @@ mod tests {
             parse_strs(&["uninstall", "-h"]),
             Ok(Invocation::Help(Help::Uninstall))
         );
+    }
+
+    #[test]
+    fn setup_takes_no_arguments() {
+        assert_eq!(
+            parse_strs(&["setup"]),
+            Ok(Invocation::Run(Command::Setup {
+                by_double_click: false
+            }))
+        );
+        assert_eq!(
+            parse_strs(&["setup", "--help"]),
+            Ok(Invocation::Help(Help::Setup))
+        );
+        assert_eq!(
+            parse_strs(&["setup", "claude-code"]),
+            Err(CliError::UnknownArgument {
+                command: Help::Setup,
+                argument: "claude-code".to_owned()
+            })
+        );
+        assert!(Help::Main.shown(false).contains("\n  setup "));
+    }
+
+    #[test]
+    fn tray_starts_the_tray_icon_and_only_windows_offers_it() {
+        assert_eq!(
+            parse_strs(&["tray"]),
+            Ok(Invocation::Run(Command::Tray(TrayArgs::default())))
+        );
+        assert_eq!(
+            parse_strs(&["tray", "--foreground", "--after-setup"]),
+            Ok(Invocation::Run(Command::Tray(TrayArgs {
+                foreground: true,
+                after_setup: true,
+                after_update: false,
+                from_menu: false,
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["tray", "--foreground", "--after-update"]),
+            Ok(Invocation::Run(Command::Tray(TrayArgs {
+                foreground: true,
+                after_setup: false,
+                after_update: true,
+                from_menu: false,
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["tray", "--foreground", "--from-menu"]),
+            Ok(Invocation::Run(Command::Tray(TrayArgs {
+                foreground: true,
+                from_menu: true,
+                ..TrayArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["tray", "-h"]),
+            Ok(Invocation::Help(Help::Tray))
+        );
+        let error = parse_strs(&["tray", "--background"]).expect_err("unknown");
+        assert_eq!(
+            error.to_string(),
+            "unknown argument of `archestra tray`: --background"
+        );
+        assert_eq!(error.help(), Help::Tray);
+        assert!(TRAY_HELP.starts_with("Usage: archestra tray [options]\n"));
+        assert!(!TRAY_HELP.contains("--after-"));
+        // Only where this computer has a tray icon: Windows, and a Linux
+        // desktop with a tray.
+        let offered = archestra_cli::tray::offered();
+        assert_eq!(Help::Main.shown(false).contains("\n  tray "), offered);
+        assert_eq!(Help::Main.shown(true).contains("\n  tray "), offered);
+        assert!(main_help_tray().contains(archestra_cli::tray::PLACE));
     }
 
     #[test]
@@ -926,13 +1938,48 @@ mod tests {
         ] {
             assert!(MAIN_HELP.contains(word), "{word}");
         }
-        assert!(UPDATE_HELP.starts_with("Usage: archestra update\n"));
+        assert!(UPDATE_HELP.starts_with("Usage: archestra update [options]\n"));
+        assert!(CONTEXT_HELP.starts_with("Usage: archestra context"));
+        assert!(MAIN_HELP.contains("  context "));
         assert!(BRIDGE_HELP.starts_with("Usage: archestra bridge <action>"));
         assert!(START_HELP.starts_with("Usage: archestra bridge start"));
         assert!(STOP_HELP.starts_with("Usage: archestra bridge stop"));
         assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge enable-auto-start"));
         assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge disable-auto-start"));
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
+    }
+
+    /// `--url` is in the help only where the option itself is described:
+    /// no help shows a command with an address.
+    #[test]
+    fn no_help_shows_a_command_with_an_address() {
+        for help in [
+            Help::Main,
+            Help::Connect,
+            Help::Disconnect,
+            Help::Bridge,
+            Help::BridgeStart,
+            Help::BridgeStop,
+            Help::BridgeStatus,
+            Help::BridgeEnableAutoStart,
+            Help::BridgeDisableAutoStart,
+            Help::Context,
+            Help::Tray,
+            Help::Update,
+            Help::Uninstall,
+            Help::Setup,
+            Help::Rooms,
+        ] {
+            for line in help.shown(true).lines() {
+                if line.contains("--url") {
+                    assert!(
+                        line.trim_start().starts_with("--url <url>"),
+                        "{help}: {line}"
+                    );
+                }
+                assert!(!line.contains("archestra.example.com"), "{help}: {line}");
+            }
+        }
     }
 
     fn parse_rooms_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
@@ -1053,7 +2100,14 @@ mod tests {
             &["rooms", "join", "design", "extra"][..],
             &["rooms", "list", "--private"],
             &["rooms", "join", "design", "--reply", "3"],
-            &["rooms", "connect"],
+            &[
+                "rooms",
+                "connect",
+                "--url",
+                "https://a.example.com",
+                "--context",
+                "a",
+            ],
             &["rooms", "wait", "design", "soon"],
             &["rooms", "wait"],
             &["rooms", "wait", "design", "--timeout", "later"],
@@ -1069,5 +2123,401 @@ mod tests {
             parse_rooms_strs(&["rooms", "post", "--help"]),
             Ok(Invocation::Help(Help::Rooms))
         );
+    }
+
+    #[test]
+    fn rooms_connect_uses_the_current_context_unless_told_otherwise() {
+        let connect = |url: Option<&str>, context: Option<&str>| {
+            rooms(
+                RoomsCommand::Connect {
+                    url: url.map(str::to_owned),
+                    context: context.map(str::to_owned),
+                },
+                None,
+            )
+        };
+        assert_eq!(parse_rooms_strs(&["rooms", "connect"]), connect(None, None));
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "connect", "--context", "staging"]),
+            connect(None, Some("staging"))
+        );
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "connect", "--url", "https://a.example.com"]),
+            connect(Some("https://a.example.com"), None)
+        );
+        assert_eq!(
+            parse_rooms_strs(&["rooms", "list", "--context", "staging"]),
+            Err(CliError::Rooms(
+                "`archestra rooms list` does not take --context".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn connect_takes_an_app_and_its_options() {
+        assert_eq!(
+            parse_strs(&["connect"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs::default())))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "connect",
+                "--url",
+                "https://a.example.com",
+                "claude-code",
+                "--yes",
+                "--no-open",
+            ]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                url: Some("https://a.example.com".to_owned()),
+                yes: true,
+                no_open: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["connect", "--context", "staging", "claude-code"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                context: Some("staging".to_owned()),
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["connect", "--list", "--json"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                list: true,
+                json: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["connect", "cursor", "-h"]),
+            Ok(Invocation::Help(Help::Connect))
+        );
+        // What does not fit together is an error, never ignored.
+        for wrong in [
+            &["connect", "--json"][..],
+            &["connect", "claude-code", "--list"],
+            &["connect", "--url"],
+            &["connect", "--context"],
+            &[
+                "connect",
+                "--url",
+                "https://a.example.com",
+                "--context",
+                "staging",
+            ],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert!(
+                matches!(error, CliError::Apps { .. }),
+                "{wrong:?}: {error:?}"
+            );
+            assert_eq!(error.help(), Help::Connect);
+        }
+        // The setup code of the Connect page is gone: the run opens the
+        // approval page.
+        for wrong in [
+            &["connect", "claude-code", "cursor"][..],
+            &["connect", "--force"],
+            &[
+                "connect",
+                "claude-code",
+                "--setup-code",
+                "AbCdEfGhIjKlMnOpQrSt_-",
+            ],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert!(
+                matches!(
+                    error,
+                    CliError::UnknownArgument {
+                        command: Help::Connect,
+                        ..
+                    }
+                ),
+                "{wrong:?}: {error:?}"
+            );
+        }
+    }
+
+    /// The sign-in options, and `--events` for the tray icon (not in the
+    /// help).
+    #[test]
+    fn connect_takes_the_sign_in_options_and_events() {
+        let connect = |words: &[&str]| match parse_strs(words) {
+            Ok(Invocation::Run(Command::Connect(args))) => Ok(args),
+            other => Err(format!("{other:?}")),
+        };
+        assert_eq!(
+            connect(&[
+                "connect",
+                "claude-code",
+                "--yes",
+                "--no-sign-in",
+                "--events"
+            ]),
+            Ok(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                yes: true,
+                no_sign_in: true,
+                events: true,
+                ..ConnectArgs::default()
+            })
+        );
+        assert_eq!(
+            connect(&["connect", "claude-code", "--sign-in", "--events"]),
+            Ok(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                sign_in: true,
+                events: true,
+                ..ConnectArgs::default()
+            })
+        );
+        assert!(CONNECT_HELP.contains("--no-sign-in") && CONNECT_HELP.contains("--sign-in"));
+        assert!(!CONNECT_HELP.contains("--events") && !DISCONNECT_HELP.contains("--events"));
+        for wrong in [
+            &["connect", "--sign-in"][..],
+            &["connect", "claude-code", "--sign-in", "--no-sign-in"],
+            &[
+                "connect",
+                "claude-code",
+                "--sign-in",
+                "--url",
+                "https://a.example.com",
+            ],
+            &["connect", "claude-code", "--sign-in", "--context", "acme"],
+            &["connect", "--list", "--events"],
+            &["connect", "--list", "--no-sign-in"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert_eq!(error.help(), Help::Connect, "{wrong:?}");
+        }
+        assert_eq!(
+            parse_strs(&["disconnect", "claude-code", "--yes", "--events"]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                yes: true,
+                events: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        assert!(parse_strs(&["disconnect", "--list", "--events"]).is_err());
+    }
+
+    /// `--run`: the connect run of a link, as the tray icon passes it on.
+    /// Not in the help.
+    #[test]
+    fn connect_takes_the_run_of_a_link() {
+        const RUN: &str = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            parse_strs(&["connect", "--yes", "--context", "lab", "--run", RUN]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                context: Some("lab".to_owned()),
+                yes: true,
+                run: Some(RUN.to_owned()),
+                ..ConnectArgs::default()
+            })))
+        );
+        assert!(!CONNECT_HELP.contains("--run"));
+        let upper = RUN.to_uppercase();
+        for wrong in [
+            &["connect", "--run"][..],
+            &["connect", "--run", "0123"],
+            &["connect", "--run", &upper],
+            &["connect", "--list", "--run", RUN],
+            &["connect", "claude-code", "--sign-in", "--run", RUN],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert_eq!(error.help(), Help::Connect, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn connect_takes_every_client_at_once() {
+        assert_eq!(
+            parse_strs(&["connect", "--all"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                all: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["connect", "--again", "--context", "staging", "--events"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                again: true,
+                context: Some("staging".to_owned()),
+                events: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        for wrong in [
+            &["connect", "--all", "--again"][..],
+            &["connect", "claude-code", "--all"],
+            &["connect", "claude-code", "--again"],
+            &["connect", "--all", "--list"],
+            &["connect", "--again", "--sign-in"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert_eq!(error.help(), Help::Connect, "{wrong:?}");
+        }
+        for (help, words) in [
+            (Help::Connect, &["--all", "--again"][..]),
+            (Help::Disconnect, &["--all", "--forget"]),
+            (Help::Context, &["connect [<name>]", "disconnect [<name>]"]),
+        ] {
+            let text = help.shown(true);
+            for word in words {
+                assert!(text.contains(word), "{word} in {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn disconnect_takes_an_app_or_a_list() {
+        assert_eq!(
+            parse_strs(&["disconnect"]),
+            Ok(Invocation::Run(Command::Disconnect(
+                DisconnectArgs::default()
+            )))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "claude-code", "--yes"]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                yes: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "--list", "--json"]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                list: true,
+                json: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "--help"]),
+            Ok(Invocation::Help(Help::Disconnect))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "--all", "--events"]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                all: true,
+                events: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "claude-code", "--forget"]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                forget: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        for wrong in [
+            &["disconnect", "--json"][..],
+            &["disconnect", "claude-code", "--list"],
+            &["disconnect", "claude-code", "--all"],
+            &["disconnect", "--all", "--forget"],
+            &["disconnect", "--list", "--all"],
+            &["disconnect", "--list", "--forget"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert_eq!(error.help(), Help::Disconnect, "{wrong:?}");
+        }
+        // A disconnect needs no address: each setup names its Archestra.
+        assert!(matches!(
+            parse_strs(&["disconnect", "--url", "https://a.example.com"]),
+            Err(CliError::UnknownArgument {
+                command: Help::Disconnect,
+                ..
+            })
+        ));
+    }
+
+    /// A release build has no `archestra dev`: the word is an unknown
+    /// command, and no help names it.
+    #[cfg(not(feature = "dev-commands"))]
+    #[test]
+    fn dev_is_an_unknown_command_without_the_dev_commands_feature() {
+        for words in [
+            &["dev", "apply-plan", "plan.json"][..],
+            &["dev", "undo", "claude-code"],
+            &["dev", "--help"],
+        ] {
+            assert_eq!(
+                parse_strs(words),
+                Err(CliError::UnknownCommand("dev".to_owned())),
+                "{words:?}"
+            );
+        }
+        assert!(!Help::Main.shown(true).contains("  dev "));
+    }
+
+    #[cfg(feature = "dev-commands")]
+    #[test]
+    fn dev_takes_a_plan_file_or_an_app() {
+        assert_eq!(
+            parse_strs(&["dev", "apply-plan", "/tmp/plan.json"]),
+            Ok(Invocation::Run(Command::DevApplyPlan(PathBuf::from(
+                "/tmp/plan.json"
+            ))))
+        );
+        assert_eq!(
+            parse_strs(&["dev", "undo", "claude-code"]),
+            Ok(Invocation::Run(Command::DevUndo("claude-code".to_owned())))
+        );
+        assert_eq!(
+            parse_strs(&["dev", "terminal"]),
+            Ok(Invocation::Run(Command::DevTerminal { wait: false }))
+        );
+        assert_eq!(
+            parse_strs(&["dev", "terminal", "--wait"]),
+            Ok(Invocation::Run(Command::DevTerminal { wait: true }))
+        );
+        for help in [
+            &["dev", "--help"][..],
+            &["dev", "apply-plan", "-h"],
+            &["dev", "undo", "claude-code", "--help"],
+        ] {
+            assert_eq!(
+                parse_strs(help),
+                Ok(Invocation::Help(Help::Dev)),
+                "{help:?}"
+            );
+        }
+        for wrong in [
+            &["dev"][..],
+            &["dev", "apply-plan"],
+            &["dev", "undo"],
+            &["dev", "connect", "claude-code"],
+            &["dev", "undo", "claude-code", "cursor"],
+        ] {
+            let error = parse_strs(wrong).expect_err("an error");
+            assert_eq!(error.help(), Help::Dev, "{wrong:?}");
+        }
+        // The main help does not name it: it is no command for a person.
+        assert!(!Help::Main.shown(true).contains("  dev "));
+    }
+
+    #[test]
+    fn the_version_and_the_apps_are_shown() {
+        assert_eq!(parse_strs(&["--version"]), Ok(Invocation::Version));
+        assert_eq!(parse_strs(&["-V"]), Ok(Invocation::Version));
+        let help = Help::Connect.shown(false);
+        assert!(!help.contains(APPS_PLACE));
+        for app in APPS {
+            assert!(help.contains(app.id), "{}", app.id);
+            assert!(help.contains(app.label), "{}", app.label);
+        }
+        let main = Help::Main.shown(true);
+        assert!(main.contains("  connect [<app>]"));
+        assert!(main.contains("  disconnect [<app>]"));
+        assert!(main.contains("  rooms <action>"));
     }
 }

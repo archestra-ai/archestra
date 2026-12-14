@@ -1,17 +1,34 @@
 //! `archestra`: the command line of the Archestra program for a user's
-//! computer. The actions of the MCP bridge (`archestra bridge start`, `stop`,
-//! `enable-auto-start`, `disable-auto-start`), `archestra update` and
-//! `archestra uninstall`. Where rooms are on, also `archestra rooms`.
+//! computer. `archestra connect` and `archestra disconnect` for the apps,
+//! `archestra context` for the Archestras it knows, the actions of the MCP
+//! bridge (`archestra bridge start`, `stop`, `enable-auto-start`,
+//! `disable-auto-start`), `archestra tray`, `archestra setup`, `archestra
+//! update` and `archestra uninstall`.
+//! Where rooms are on, also `archestra rooms`.
 
 mod cli;
 
 use std::process::ExitCode;
 
-use archestra_cli::{bridge, rooms, uninstall, update};
+use archestra_cli::connect::cancel::CancelRequest;
+use archestra_cli::connect::commands::{self, Exit, Host, ThisComputer};
+use archestra_cli::connect::events::{Event, EventStream, EventTerminal};
+use archestra_cli::connect::progress::Quiet;
+use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
+use archestra_cli::connect::{Environment, Line, Options, Progress, SystemRunner, install};
+use archestra_cli::windowless::{End, WindowlessTerminal};
+use archestra_cli::{bridge, contexts, links, rooms, startup_check, tray, uninstall, update};
 use cli::{Command, Invocation};
 use tracing::error;
 
 fn main() -> ExitCode {
+    // The shell function of a connected app asks this at each start. It is
+    // not a command for a person, so the help does not name it, and nothing
+    // but the answer goes to stdout.
+    let mut words = std::env::args().skip(1);
+    if words.next().as_deref() == Some("startup-check") {
+        return run_startup_check(words);
+    }
     // Rooms are off by default: where they are off, the command line does
     // not know the word.
     let rooms_enabled = rooms::enabled();
@@ -23,17 +40,57 @@ fn main() -> ExitCode {
     {
         return ExitCode::SUCCESS;
     }
-    let command = match cli::parse(std::env::args().skip(1), rooms_enabled) {
-        Ok(Invocation::Run(command)) => command,
-        Ok(Invocation::Help(help)) => {
-            println!("{}", help.shown(rooms_enabled));
-            return ExitCode::SUCCESS;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    // The downloaded program, opened from the folder or the downloads of the
+    // browser on Windows: it sets the computer up, so that the Connect
+    // button of the page works, with no terminal window.
+    let command = if commands::opened_by_double_click(
+        &arguments,
+        cfg!(windows),
+        commands::started_without_terminal,
+    ) {
+        Command::Setup {
+            by_double_click: true,
         }
-        Err(error) => {
-            eprintln!("{error}\n\n{}", error.help().shown(rooms_enabled));
-            return ExitCode::from(2);
+    } else {
+        match cli::parse(arguments, rooms_enabled) {
+            Ok(Invocation::Run(command)) => command,
+            Ok(Invocation::Help(help)) => {
+                println!("{}", help.shown(rooms_enabled));
+                return ExitCode::SUCCESS;
+            }
+            Ok(Invocation::Version) => {
+                println!("{}", install::version_text());
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => {
+                eprintln!("{error}\n\n{}", error.help().shown(rooms_enabled));
+                return ExitCode::from(2);
+            }
         }
     };
+
+    // A double-click, or a link that the OS started with no terminal: the
+    // run shows no terminal window. Windows before 11 version 24H2 made a
+    // console for it, which closes here.
+    let shown = match &command {
+        Command::Setup {
+            by_double_click: true,
+        } => Shown::NoWindow,
+        Command::Link { from_os: true, .. } if commands::started_without_terminal() => {
+            Shown::NoWindow
+        }
+        _ => Shown::Terminal,
+    };
+    #[cfg(windows)]
+    match &command {
+        _ if shown == Shown::NoWindow => archestra_cli::windowless::close_own_console(),
+        // In the background: they show a tray icon or nothing.
+        Command::Tray(_) | Command::BridgeStart(_) => {}
+        // A command for a person, from the Run dialog or a shortcut: with
+        // no console it would run where nobody sees it.
+        _ => archestra_cli::windowless::open_console_for_a_person(),
+    }
 
     // The MCP bridge in the background writes to its log file. launchd sends
     // the output there on macOS; on Windows and Linux the program does it.
@@ -44,14 +101,42 @@ fn main() -> ExitCode {
         }
         _ => None,
     };
+    // The tray icon writes to its own log file: it has no console. On Linux
+    // the file opens at the first line, so that a desktop with no tray
+    // keeps no file.
+    #[cfg(windows)]
+    let tray_log = match &command {
+        Command::Tray(args) if args.foreground => {
+            std::env::home_dir().and_then(|home| tray::open_log(&home).ok())
+        }
+        _ => None,
+    };
+    #[cfg(target_os = "linux")]
+    let tray_log = match &command {
+        Command::Tray(args) if args.foreground => std::env::home_dir().map(tray::LazyLog::new),
+        _ => None,
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let tray_log: Option<std::fs::File> = None;
     // In a terminal the user reads plain sentences: only warnings and errors
     // show there, without a time or a module. The log file of the MCP bridge
-    // in the background keeps everything from info up. RUST_LOG overrides.
+    // in the background keeps everything from info up, and so does the one
+    // of the tray icon. RUST_LOG overrides.
     let background = matches!(&command, Command::BridgeStart(args) if args.background);
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(if background { "info" } else { "warn" })
+        tracing_subscriber::EnvFilter::new(if background || tray_log.is_some() {
+            "info"
+        } else {
+            "warn"
+        })
     });
-    if background {
+    if let Some(file) = tray_log {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::sync::Mutex::new(file))
+            .with_ansi(false)
+            .init();
+    } else if background {
         tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_writer(std::io::stderr)
@@ -70,18 +155,175 @@ fn main() -> ExitCode {
     }
 
     match command {
-        Command::BridgeStart(args) => bridge::start::run(args).unwrap_or_else(|error| {
-            error!(%error, "the MCP bridge cannot start");
-            ExitCode::FAILURE
+        Command::Connect(args) => {
+            let shown = Shown::events(args.events);
+            let cancel = CancelRequest::default();
+            // A run over several clients takes itself back when the person
+            // cancels it: with Cancel in the window of the tray icon, or
+            // with Ctrl+C in a terminal.
+            if args.cancel_on_stdin {
+                cancel.listen_on_stdin();
+            } else if (args.all || args.again) && shown == Shown::Terminal {
+                cancel.listen_for_interrupt();
+            }
+            for_the_apps(shown, cancel, |host| commands::connect(&args, host))
+        }
+        Command::Disconnect(args) => for_the_apps_with(Shown::events(args.events), |host| {
+            commands::disconnect(&args, host)
         }),
+        Command::BridgeStart(args) => match bridge::start::run(args) {
+            Ok(code) => code,
+            // No Archestra to start for: the text says what to do.
+            Err(bridge::start::StartError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            Err(error) => {
+                error!(%error, "the MCP bridge cannot start");
+                ExitCode::FAILURE
+            }
+        },
         Command::BridgeStop => or_report(bridge::stop::run()),
         Command::BridgeStatus => or_report(bridge::status::run()),
         Command::BridgeEnableAutoStart => or_report(bridge::at_login::enable()),
         Command::BridgeDisableAutoStart => or_report(bridge::at_login::disable()),
-        Command::Update => or_report(update::run()),
+        Command::Context { command, events } => for_the_apps_with(Shown::events(events), |host| {
+            contexts::commands::run(&command, host)
+        }),
+        Command::Tray(args) => tray::run(args),
+        Command::Update(args) => match update::run(&args) {
+            Ok(code) => code,
+            // No Archestra to ask: the text says what to do, as connect does.
+            Err(update::UpdateCommandError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            Err(error) => {
+                eprintln!("archestra: {error}");
+                error.exit_code()
+            }
+        },
         Command::Uninstall => or_report(uninstall::run()),
-        Command::Rooms(args) => or_report(rooms::run(args)),
+        Command::Setup { by_double_click } => {
+            for_the_apps_with(shown, |host| commands::setup(by_double_click, host))
+        }
+        Command::Link { link, from_os } => {
+            for_the_apps_with(shown, |host| links::commands::run(&link, from_os, host))
+        }
+        Command::Rooms(args) => match rooms::run(args) {
+            Err(rooms::RoomsError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            result => or_report(result),
+        },
+        #[cfg(feature = "dev-commands")]
+        Command::DevApplyPlan(plan) => for_the_apps_with(Shown::Terminal, |host| {
+            commands::dev::apply_plan(&plan, host)
+        }),
+        #[cfg(feature = "dev-commands")]
+        Command::DevUndo(app) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::dev::undo(&app, host))
+        }
+        #[cfg(feature = "dev-commands")]
+        Command::DevTerminal { wait } => ExitCode::from(commands::dev::terminal(wait).code()),
     }
+}
+
+/// `archestra startup-check …`. Without a home folder there is no setup to
+/// check: the function then starts the app plainly.
+fn run_startup_check(words: impl Iterator<Item = String>) -> ExitCode {
+    let Some(home) = std::env::home_dir() else {
+        return ExitCode::FAILURE;
+    };
+    startup_check::main(
+        words,
+        &startup_check::Context::from_env(&home),
+        |app| startup_check::connection::open(&home, app),
+        &mut startup_check::screen::TerminalScreen,
+    )
+}
+
+/// Where a run for the apps shows its lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// In this terminal.
+    Terminal,
+    /// stdout is one JSON object per line, and nothing else (`--events`,
+    /// for the tray icon).
+    Events,
+    /// The OS started the run with no terminal: it keeps its lines, and
+    /// says its end in a dialog where no tray icon took it.
+    NoWindow,
+}
+
+impl Shown {
+    fn events(events: bool) -> Self {
+        if events { Self::Events } else { Self::Terminal }
+    }
+}
+
+/// Runs a command for the apps (`archestra connect`, `archestra disconnect`,
+/// `archestra context`) on this computer, and shows its lines as `shown`
+/// says.
+fn for_the_apps_with(shown: Shown, run: impl FnOnce(&mut Host<'_>) -> Exit) -> ExitCode {
+    for_the_apps(shown, CancelRequest::default(), run)
+}
+
+/// [`for_the_apps_with`], for a run that the person can ask to cancel
+/// (`cancel`).
+fn for_the_apps(
+    shown: Shown,
+    cancel: CancelRequest,
+    run: impl FnOnce(&mut Host<'_>) -> Exit,
+) -> ExitCode {
+    let events = shown == Shown::Events;
+    let Some(home) = std::env::home_dir() else {
+        if events {
+            let stream = EventStream::stdout();
+            stream.emit(&Event::Line(Line::Warn(
+                "archestra: cannot find the home folder".to_owned(),
+            )));
+            stream.emit(&Event::End { code: 1 });
+        } else {
+            eprintln!("archestra: cannot find the home folder");
+        }
+        return ExitCode::FAILURE;
+    };
+    let env = Environment::of_this_process(&home);
+    let stream = EventStream::stdout();
+    let mut event_terminal = EventTerminal(stream.clone());
+    let mut std_terminal = StdTerminal;
+    let mut no_window = WindowlessTerminal::new(|end: &End| show_end(&home, end));
+    let (progress, terminal): (&dyn Progress, &mut dyn Terminal) = match shown {
+        Shown::Events => (&*stream, &mut event_terminal),
+        Shown::Terminal => (&StdProgress, &mut std_terminal),
+        Shown::NoWindow => (&Quiet, &mut no_window),
+    };
+    let mut host = Host {
+        env: &env,
+        runner: &SystemRunner,
+        progress,
+        terminal,
+        system: &ThisComputer,
+        options: Options {
+            cancel,
+            ..Options::default()
+        },
+    };
+    let code = run(&mut host).code();
+    if shown == Shown::NoWindow {
+        no_window.finish(code != 0);
+    }
+    ExitCode::from(code)
+}
+
+/// The end of a run with no terminal that no tray icon took: a dialog.
+fn show_end(home: &std::path::Path, end: &End) {
+    #[cfg(any(windows, target_os = "linux"))]
+    tray::tell(home, &end.text, &end.details);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = (home, end);
 }
 
 /// The exit code of a command that writes for the user, not to a log.

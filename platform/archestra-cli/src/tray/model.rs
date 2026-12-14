@@ -1,0 +1,1764 @@
+//! What the menu of the tray icon shows, built from plain data ([`State`])
+//! with no OS types, so that every system tests it. The drawing of each OS
+//! turns the [`Entry`]s into its own menu, and a click gives back the
+//! [`Action`] of the entry.
+
+/// The product name when a context does not name its own.
+pub const PRODUCT: &str = "Archestra";
+
+/// A text that a command printed, as the tray icon of `product` shows it.
+/// The commands call the product by the name of [`PRODUCT`]; a deployment
+/// with a name of its own reads that name in every line of a run, in its
+/// status window, its dialogs and its notifications. Only the word itself
+/// changes: `ArchestraTray`, a path or the command `archestra` stay.
+pub fn branded(text: &str, product: &str) -> String {
+    if product == PRODUCT || !text.contains(PRODUCT) {
+        return text.to_owned();
+    }
+    let word = |character: Option<char>| character.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PRODUCT) {
+        let (before, from) = rest.split_at(at);
+        let after = &from[PRODUCT.len()..];
+        out.push_str(before);
+        let inside = word(before.chars().next_back()) || word(after.chars().next());
+        out.push_str(if inside { PRODUCT } else { product });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What the menu is built from. [`super::snapshot`] reads it again each
+/// time the menu opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    /// The product name: the `appName` of the current context.
+    pub product: String,
+    pub contexts: Contexts,
+    /// Whether the current context's Archestra answered the last check.
+    pub reach: Reach,
+    /// Every app that the program connects, in the order of the built-in
+    /// list.
+    pub apps: Vec<AppLine>,
+    pub bridge: Bridge,
+    /// The current context's Archestra serves another program: its version,
+    /// when it names one.
+    pub update: Option<Option<String>>,
+    /// A run of `archestra update` is in work.
+    pub updating: bool,
+    /// A switch of the context is in work.
+    pub switching: bool,
+    /// A run is in work (a connect, a sign-in, a disconnect, the MCP
+    /// bridge, an update, a change of the contexts): the contexts are not
+    /// renamed or removed meanwhile.
+    pub busy: bool,
+    /// The tray icon starts at login.
+    pub at_login: bool,
+    /// The current deployment keeps the setup of a client that is
+    /// disconnected, and connects it again with no approval.
+    pub keeps_setups: bool,
+}
+
+/// What the last check of the current context's Archestra said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// No check of it ended yet: at the start, and after a switch.
+    Unknown,
+    Reachable,
+    Unreachable,
+}
+
+/// The connection of this computer to Archestra. The icon shows it, and
+/// the first line of the menu and the tooltip say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Health {
+    /// No context: no connection was made yet. Or the current deployment
+    /// is disconnected.
+    NotConnected,
+    /// A context whose Archestra did not answer yet.
+    Connecting,
+    Connected,
+    /// The Archestra of the context does not answer, or the contexts
+    /// cannot be read.
+    Failed,
+}
+
+/// The contexts, as `contexts::list` gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Contexts {
+    Ready(Vec<ContextLine>),
+    /// `contexts.json` cannot be used: the reason, for a person.
+    Unreadable(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextLine {
+    pub name: String,
+    pub base_url: String,
+    pub current: bool,
+    /// The deployment is connected: the current one, and not
+    /// disconnected. At most one is.
+    pub connected: bool,
+}
+
+impl ContextLine {
+    /// What the menu shows for the context: its address form for a
+    /// default name (`127.0.0.1:3611`). The actions take the name.
+    pub fn shown(&self) -> String {
+        crate::contexts::names::shown(&self.name, &self.base_url)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppLine {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub status: AppStatus,
+    /// The setup of an app that is connected, as `connect::status` says it.
+    /// `None`: none, or its receipt cannot be read.
+    pub setup: Option<Setup>,
+    /// The tray icon keeps the window of a run of the app: "Show status…"
+    /// shows it.
+    pub last_run: bool,
+    /// The steps of the run of the app that is in work, as its window shows
+    /// them: the app's menu lists them while the run goes on. Empty: no run.
+    pub run: Vec<Step>,
+}
+
+/// A step of a run in work, in the words of its window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub label: String,
+    pub state: String,
+    /// Under the step: the code to compare with the browser, what to do,
+    /// or why it failed.
+    pub note: Option<String>,
+}
+
+/// The setup of an app that is connected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Setup {
+    /// Each step, its parts then its sign-in: the name and the state, in the
+    /// words of the status window (`status::setup_steps`).
+    pub steps: Vec<(String, String)>,
+    /// The sign-in to the MCP gateway is not done.
+    pub sign_in_needed: bool,
+}
+
+/// The item that signs an app in to the MCP gateway. The texts of the
+/// status window send the person to it.
+pub const SIGN_IN_ITEM: &str = "Sign in to the MCP gateway";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppStatus {
+    NotConnected,
+    /// Disconnected, and the current deployment keeps its setup: a connect
+    /// needs no approval.
+    Remembered,
+    /// Not on this computer: the menu opens the page that installs it.
+    NotInstalled,
+    /// The Archestra of the context does not offer the app.
+    Disabled,
+    /// The Archestra of the context sets the app up on its Connect page
+    /// only.
+    PageOnly,
+    /// An agent that the Connect page sets up by hand: the program does
+    /// not know whether it is connected.
+    Manual,
+    /// Connected to the current context.
+    Connected,
+    /// Connected to another context: its name, else the host.
+    ConnectedElsewhere(String),
+    /// Set up by an earlier version of the program, with no receipt.
+    EarlierVersion,
+    /// A connect from the tray is in work.
+    Connecting,
+    /// A connect by a run over the clients of the deployment that Cancel
+    /// does not stop.
+    Reconnecting,
+    /// A sign-in from the tray is in work.
+    SigningIn,
+    /// A disconnect from the tray is in work.
+    Disconnecting,
+}
+
+/// The MCP bridge of the current context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bridge {
+    /// This computer is not linked to the current context.
+    NotLinked,
+    Stopped {
+        at_login: bool,
+    },
+    Running {
+        at_login: bool,
+        /// One line for each MCP server: its name and its state. `None`:
+        /// the MCP bridge did not write them yet.
+        servers: Option<Vec<(String, String)>>,
+    },
+    /// A start or a stop from the tray is in work.
+    Busy,
+}
+
+/// What a click does. [`super::actions`] carries it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Connect {
+        app: &'static str,
+    },
+    /// Stops the connect of the app that runs.
+    Cancel {
+        app: &'static str,
+    },
+    Disconnect {
+        app: &'static str,
+    },
+    /// The sign-in of an app that is set up: `connect <app> --sign-in`.
+    SignIn {
+        app: &'static str,
+    },
+    /// The status window of the app: its run, or its setup.
+    ShowStatus {
+        app: &'static str,
+    },
+    /// "Connect" of another deployment: the connected one is disconnected,
+    /// and this one is connected with the clients that it remembers.
+    UseContext {
+        name: String,
+    },
+    /// "Connect" of the current deployment while it is disconnected: it
+    /// is connected again, with the clients that it remembers.
+    ConnectContext {
+        name: String,
+    },
+    /// "Disconnect" of the connected deployment: every client that is
+    /// connected to it is disconnected, and it remembers them.
+    DisconnectContext {
+        name: String,
+    },
+    /// "Connect all": every client on this computer that the current
+    /// deployment offers and that is not connected.
+    ConnectAll,
+    /// "Reconnect" of the connected deployment: every client that is
+    /// connected gets its setup anew, and every client that the
+    /// deployment remembers is connected again.
+    ReconnectAll,
+    /// "Add Archestra deployment…" and "Set up…": the dialog that opens
+    /// the profile of a deployment, which the Connect page downloads.
+    AddContext,
+    /// The window that asks for the new name of the context.
+    RenameContext {
+        name: String,
+    },
+    /// Removes the context from this computer, after a yes.
+    RemoveContext {
+        name: String,
+    },
+    StartBridge,
+    StopBridge,
+    BridgeAtLogin {
+        on: bool,
+    },
+    OpenArchestra,
+    /// The page of the app's maker that installs it.
+    Install {
+        app: &'static str,
+    },
+    /// The Connect page of the current context, at the app.
+    OpenConnectPage {
+        app: &'static str,
+    },
+    Update,
+    AtLogin {
+        on: bool,
+    },
+    Quit,
+}
+
+/// How an item is marked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    /// A check mark: on or off.
+    Check(bool),
+}
+
+/// One line of the menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// A line that only says something.
+    Note(String),
+    Separator,
+    Item {
+        label: String,
+        /// `None`: the click does nothing (the connected deployment while
+        /// a run is in work).
+        action: Option<Action>,
+        mark: Mark,
+    },
+    /// A line that opens more lines. `detail` shows at its right edge;
+    /// `icon` is the id of the app whose logo shows before the label.
+    Submenu {
+        label: String,
+        detail: Option<String>,
+        icon: Option<&'static str>,
+        entries: Vec<Entry>,
+    },
+    /// The line of an app that cannot be used here: greyed, with its logo
+    /// and the reason at its right edge.
+    Off {
+        label: String,
+        detail: String,
+        icon: &'static str,
+    },
+}
+
+/// The first word of the line that opens the clients.
+pub const CLIENTS: &str = "Clients";
+
+/// The menu, built again each time it opens.
+pub fn menu(state: &State) -> Vec<Entry> {
+    let product = &state.product;
+    let contexts = match &state.contexts {
+        Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
+        Contexts::Ready(_) => return not_set_up(state),
+        Contexts::Unreadable(reason) => {
+            return vec![
+                Entry::Note(reason.clone()),
+                Entry::Separator,
+                at_login(state),
+                quit(),
+            ];
+        }
+    };
+    let current = contexts.iter().find(|context| context.current);
+    // The connection first: its line says the state, and opens the
+    // contexts.
+    let mut entries = vec![
+        Entry::Submenu {
+            label: connection(state),
+            detail: None,
+            icon: None,
+            entries: context_entries(contexts, state),
+        },
+        Entry::Separator,
+    ];
+    if current.is_some() {
+        // Every app, behind one line: the list is long. What the line says
+        // of them all is in its label, not at the right edge: a menu is as
+        // wide as its widest label plus its widest detail, and the widest
+        // label here (the connection) has none.
+        // "Connect all" stands beside the line of the clients, not behind
+        // it: it is there so that nobody opens the clients one by one.
+        entries.extend(connect_all(state));
+        entries.push(Entry::Submenu {
+            label: format!("{CLIENTS} · {}", clients_detail(&state.apps)),
+            detail: None,
+            icon: None,
+            entries: state.apps.iter().map(app_entry).collect(),
+        });
+        entries.push(Entry::Submenu {
+            label: "Local MCP bridge".to_owned(),
+            detail: None,
+            icon: None,
+            entries: bridge_entries(&state.bridge),
+        });
+        entries.push(item(
+            format!("Open {product} web"),
+            Action::OpenArchestra,
+            Mark::None,
+        ));
+        entries.push(Entry::Separator);
+    }
+    if state.updating {
+        entries.push(Entry::Note("Updating…".to_owned()));
+    } else if let Some(version) = &state.update {
+        entries.push(item(
+            update_label(version.as_deref()),
+            Action::Update,
+            Mark::None,
+        ));
+    }
+    entries.push(at_login(state));
+    entries.push(quit());
+    entries
+}
+
+/// The tooltip of the icon: the product, and what the first line of the
+/// menu says.
+pub fn tooltip(state: &State) -> String {
+    let product = &state.product;
+    match (&state.contexts, health(state)) {
+        (Contexts::Unreadable(reason), _) => format!("{product}\n{reason}"),
+        (Contexts::Ready(_), Health::NotConnected) if current(state).is_none() => {
+            format!("{product}\nNot connected")
+        }
+        (Contexts::Ready(_), _) => format!("{product}\n{}", connection(state)),
+    }
+}
+
+/// The connection to Archestra now.
+pub fn health(state: &State) -> Health {
+    match (&state.contexts, current(state), state.reach) {
+        (Contexts::Unreadable(_), ..) => Health::Failed,
+        (_, None, _) => Health::NotConnected,
+        (_, Some(current), _) if !current.connected => Health::NotConnected,
+        (_, Some(_), Reach::Unknown) => Health::Connecting,
+        (_, Some(_), Reach::Reachable) => Health::Connected,
+        (_, Some(_), Reach::Unreachable) => Health::Failed,
+    }
+}
+
+/// The line of the connection: its state with the name of the context.
+/// With no context it only names what it opens; with contexts and no
+/// current one (the current one was removed), it says so.
+fn connection(state: &State) -> String {
+    let none = matches!(&state.contexts, Contexts::Ready(contexts) if contexts.is_empty());
+    match (current(state), state.reach) {
+        (None, _) if none => "Connection".to_owned(),
+        (None, _) => "Not connected".to_owned(),
+        (Some(current), _) if !current.connected => {
+            format!("Disconnected from {}", current.shown())
+        }
+        (Some(current), Reach::Unknown) => format!("Connecting to {}…", current.shown()),
+        (Some(current), Reach::Reachable) => format!("Connected to {}", current.shown()),
+        (Some(current), Reach::Unreachable) => format!("Can't reach {}", current.shown()),
+    }
+}
+
+fn current(state: &State) -> Option<&ContextLine> {
+    match &state.contexts {
+        Contexts::Ready(contexts) => contexts.iter().find(|context| context.current),
+        Contexts::Unreadable(_) => None,
+    }
+}
+
+/// The menu of a computer with no context.
+fn not_set_up(state: &State) -> Vec<Entry> {
+    vec![
+        Entry::Submenu {
+            label: connection(state),
+            detail: None,
+            icon: None,
+            entries: vec![item("Set up…".to_owned(), Action::AddContext, Mark::None)],
+        },
+        Entry::Separator,
+        at_login(state),
+        quit(),
+    ]
+}
+
+/// What the line of the clients says of them all: a run in work, a
+/// sign-in that is needed, else how many are connected. The menu is the
+/// current context's: a client that is connected to another context is not
+/// connected here, in this line and in its own.
+fn clients_detail(apps: &[AppLine]) -> String {
+    let busy = any_in_work(apps);
+    let connected: Vec<&AppLine> = apps
+        .iter()
+        .filter(|app| app.status == AppStatus::Connected)
+        .collect();
+    let sign_in_needed = connected
+        .iter()
+        .any(|app| app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed));
+    match connected.len() {
+        _ if busy => "Working…".to_owned(),
+        _ if sign_in_needed => "Sign-in needed".to_owned(),
+        0 => "None connected".to_owned(),
+        count => format!("{count} connected"),
+    }
+}
+
+/// "Connect all", while a client is there to connect and no run is in
+/// work.
+fn connect_all(state: &State) -> Option<Entry> {
+    let connects = |status: &AppStatus| {
+        matches!(
+            status,
+            AppStatus::NotConnected
+                | AppStatus::Remembered
+                | AppStatus::ConnectedElsewhere(_)
+                | AppStatus::EarlierVersion
+        )
+    };
+    (!in_work(state) && state.apps.iter().any(|app| connects(&app.status)))
+        .then(|| item("Connect all".to_owned(), Action::ConnectAll, Mark::None))
+}
+
+/// The connected deployment has clients to connect again with no
+/// approval: the ones that are connected, and the ones that it remembers.
+fn reconnects(state: &State) -> bool {
+    state.keeps_setups
+        && state
+            .apps
+            .iter()
+            .any(|app| matches!(app.status, AppStatus::Connected | AppStatus::Remembered))
+}
+
+/// A run is in work: of a deployment, or of one of the clients.
+fn in_work(state: &State) -> bool {
+    state.busy || state.switching || any_in_work(&state.apps)
+}
+
+/// A run works on one of the clients.
+fn any_in_work(apps: &[AppLine]) -> bool {
+    apps.iter().any(|app| {
+        matches!(
+            app.status,
+            AppStatus::Connecting
+                | AppStatus::Reconnecting
+                | AppStatus::SigningIn
+                | AppStatus::Disconnecting
+        )
+    })
+}
+
+fn app_entry(app: &AppLine) -> Entry {
+    let action = |label: &str, action: Action| item(label.to_owned(), action, Mark::None);
+    let connect = |label: &str| action(label, Action::Connect { app: app.id });
+    let disconnect = || action("Disconnect", Action::Disconnect { app: app.id });
+    let show = || action("Show status…", Action::ShowStatus { app: app.id });
+    let cancel = || action("Cancel", Action::Cancel { app: app.id });
+    let mut entries = Vec::new();
+    let detail = match &app.status {
+        AppStatus::NotConnected => {
+            entries.extend(app.last_run.then(show));
+            entries.push(connect("Connect"));
+            "Not connected".to_owned()
+        }
+        // The deployment keeps its setup: Connect needs no approval.
+        AppStatus::Remembered => {
+            entries.extend(app.last_run.then(show));
+            entries.push(connect("Connect"));
+            "Disconnected".to_owned()
+        }
+        AppStatus::NotInstalled => {
+            entries.push(action("Install", Action::Install { app: app.id }));
+            "Not installed".to_owned()
+        }
+        AppStatus::PageOnly => {
+            entries.push(action(
+                "Set it up on the Connect page",
+                Action::OpenConnectPage { app: app.id },
+            ));
+            "Not connected".to_owned()
+        }
+        AppStatus::Manual => {
+            entries.push(action(
+                "Set it up on the Connect page",
+                Action::OpenConnectPage { app: app.id },
+            ));
+            "Manual setup".to_owned()
+        }
+        AppStatus::Disabled => {
+            return Entry::Off {
+                label: app.label.to_owned(),
+                detail: "Disabled".to_owned(),
+                icon: app.id,
+            };
+        }
+        AppStatus::ConnectedElsewhere(context) => {
+            // Not connected to the current context. Its lines say where
+            // it is connected: Connect replaces that setup, Disconnect
+            // removes it. The steps of that setup show under its context.
+            entries.push(Entry::Note(format!("Connected to {context}")));
+            entries.push(Entry::Separator);
+            entries.extend((app.setup.is_some() || app.last_run).then(show));
+            entries.push(connect("Connect"));
+            entries.push(disconnect());
+            "Not connected".to_owned()
+        }
+        AppStatus::Connected => {
+            // The steps of the setup and their states, then what to do.
+            let setup = app.setup.as_ref();
+            let steps = setup
+                .map(|setup| setup.steps.as_slice())
+                .unwrap_or_default();
+            entries.extend(
+                steps
+                    .iter()
+                    .map(|(label, state)| Entry::Note(format!("{label}\t{state}"))),
+            );
+            if !steps.is_empty() {
+                entries.push(Entry::Separator);
+            }
+            let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
+            if sign_in_needed {
+                entries.push(action(SIGN_IN_ITEM, Action::SignIn { app: app.id }));
+            }
+            if setup.is_some() || app.last_run {
+                entries.push(show());
+            }
+            entries.push(connect("Connect again"));
+            entries.push(disconnect());
+            if sign_in_needed {
+                "Sign-in needed".to_owned()
+            } else {
+                "Connected".to_owned()
+            }
+        }
+        AppStatus::EarlierVersion => {
+            entries.extend(app.last_run.then(show));
+            entries.push(connect("Connect"));
+            entries.push(disconnect());
+            "Set up by an earlier version".to_owned()
+        }
+        AppStatus::Connecting => {
+            entries.extend(run_entries(&app.run));
+            entries.extend([show(), cancel()]);
+            "Connecting…".to_owned()
+        }
+        AppStatus::SigningIn => {
+            entries.extend(run_entries(&app.run));
+            entries.extend([show(), cancel()]);
+            "Signing in…".to_owned()
+        }
+        AppStatus::Reconnecting => {
+            entries.extend(run_entries(&app.run));
+            entries.push(show());
+            "Connecting…".to_owned()
+        }
+        // A disconnect has no cancel: it puts back what the setup changed.
+        AppStatus::Disconnecting => {
+            entries.extend(run_entries(&app.run));
+            entries.push(show());
+            "Disconnecting…".to_owned()
+        }
+    };
+    Entry::Submenu {
+        label: app.label.to_owned(),
+        detail: Some(detail),
+        icon: Some(app.id),
+        entries,
+    }
+}
+
+/// The steps of a run in work, as lines that only say something: each
+/// step with its state, and the note under it on a line of its own. A
+/// separator ends them.
+fn run_entries(steps: &[Step]) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for step in steps {
+        entries.push(Entry::Note(format!("{}\t{}", step.label, step.state)));
+        entries.extend(step.note.clone().map(Entry::Note));
+    }
+    if !entries.is_empty() {
+        entries.push(Entry::Separator);
+    }
+    entries
+}
+
+/// The contexts, each with its state at the right edge and its own
+/// lines behind it; then what adds one. A click on a context only opens
+/// its lines: nothing connects or disconnects by it.
+///
+/// - The connected one: "Disconnect", and "Reconnect" while it has clients
+///   to connect again.
+/// - Another one, and the current one that is disconnected: "Connect".
+/// - Each: "Rename…" and "Remove…".
+///
+/// While a run is in work, the lines only say something.
+fn context_entries(contexts: &[ContextLine], state: &State) -> Vec<Entry> {
+    let waits = in_work(state);
+    let line = |label: &str, action: Action| {
+        if waits {
+            Entry::Note(label.to_owned())
+        } else {
+            item(label.to_owned(), action, Mark::None)
+        }
+    };
+    let mut entries: Vec<Entry> = contexts
+        .iter()
+        .map(|context| {
+            let name = || context.name.clone();
+            let mut lines = Vec::new();
+            if context.connected {
+                lines.push(line(
+                    "Disconnect",
+                    Action::DisconnectContext { name: name() },
+                ));
+                if reconnects(state) {
+                    lines.push(line("Reconnect", Action::ReconnectAll));
+                }
+            } else if context.current {
+                lines.push(line("Connect", Action::ConnectContext { name: name() }));
+            } else {
+                lines.push(line("Connect", Action::UseContext { name: name() }));
+            }
+            lines.push(Entry::Separator);
+            lines.push(line("Rename…", Action::RenameContext { name: name() }));
+            lines.push(line("Remove…", Action::RemoveContext { name: name() }));
+            Entry::Submenu {
+                label: context.shown(),
+                detail: Some(
+                    if context.connected {
+                        "Connected"
+                    } else {
+                        "Disconnected"
+                    }
+                    .to_owned(),
+                ),
+                icon: None,
+                entries: lines,
+            }
+        })
+        .collect();
+    entries.push(Entry::Separator);
+    entries.push(item(add_label(state), Action::AddContext, Mark::None));
+    entries
+}
+
+/// "Add Archestra deployment…", with the product name of the current
+/// context.
+fn add_label(state: &State) -> String {
+    format!("Add {} deployment…", state.product)
+}
+
+fn bridge_entries(bridge: &Bridge) -> Vec<Entry> {
+    let start = || item("Start".to_owned(), Action::StartBridge, Mark::None);
+    let at_login = |on: bool| {
+        item(
+            "Start at login".to_owned(),
+            Action::BridgeAtLogin { on: !on },
+            Mark::Check(on),
+        )
+    };
+    match bridge {
+        Bridge::NotLinked => vec![Entry::Note("Not linked".to_owned()), start()],
+        Bridge::Stopped { at_login: on } => {
+            vec![Entry::Note("Stopped".to_owned()), start(), at_login(*on)]
+        }
+        Bridge::Running {
+            at_login: on,
+            servers,
+        } => {
+            let mut entries = vec![Entry::Note(running_line(servers.as_deref()))];
+            for (name, state) in servers.iter().flatten() {
+                entries.push(Entry::Note(format!("{name}: {}", server_words(state))));
+            }
+            entries.push(item("Stop".to_owned(), Action::StopBridge, Mark::None));
+            entries.push(at_login(*on));
+            entries
+        }
+        Bridge::Busy => vec![Entry::Note("Working…".to_owned())],
+    }
+}
+
+fn running_line(servers: Option<&[(String, String)]>) -> String {
+    match servers.map(<[_]>::len) {
+        None => "Running".to_owned(),
+        Some(0) => "Running · no servers".to_owned(),
+        Some(1) => "Running · 1 server".to_owned(),
+        Some(count) => format!("Running · {count} servers"),
+    }
+}
+
+/// The state of an MCP server in the words of the menu of before: the
+/// names of the state file, with a space for the underscore.
+fn server_words(state: &str) -> String {
+    state.replace('_', " ")
+}
+
+fn update_label(version: Option<&str>) -> String {
+    match version {
+        Some(version) => format!("Update to {version}"),
+        None => "Update".to_owned(),
+    }
+}
+
+fn at_login(state: &State) -> Entry {
+    item(
+        "Start at login".to_owned(),
+        Action::AtLogin {
+            on: !state.at_login,
+        },
+        Mark::Check(state.at_login),
+    )
+}
+
+fn quit() -> Entry {
+    item("Quit".to_owned(), Action::Quit, Mark::None)
+}
+
+fn item(label: String, action: Action, mark: Mark) -> Entry {
+    Entry::Item {
+        label,
+        action: Some(action),
+        mark,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(name: &str, current: bool) -> ContextLine {
+        ContextLine {
+            name: name.to_owned(),
+            base_url: format!("https://{name}"),
+            current,
+            connected: current,
+        }
+    }
+
+    fn app(id: &'static str, label: &'static str, status: AppStatus) -> AppLine {
+        AppLine {
+            id,
+            label,
+            status,
+            setup: None,
+            last_run: false,
+            run: Vec::new(),
+        }
+    }
+
+    /// One context, Claude Code connected, Codex not, the MCP bridge
+    /// running with one MCP server.
+    fn state() -> State {
+        State {
+            product: PRODUCT.to_owned(),
+            contexts: Contexts::Ready(vec![context("acme.example.com", true)]),
+            reach: Reach::Reachable,
+            apps: vec![
+                app("claude-code", "Claude Code", AppStatus::Connected),
+                app("codex", "Codex", AppStatus::NotConnected),
+            ],
+            bridge: Bridge::Running {
+                at_login: true,
+                servers: Some(vec![("files".to_owned(), "running".to_owned())]),
+            },
+            update: None,
+            updating: false,
+            switching: false,
+            busy: false,
+            at_login: true,
+            keeps_setups: true,
+        }
+    }
+
+    /// The menu as text: one line for each entry, submenus indented, the
+    /// action after `->`.
+    fn drawn(entries: &[Entry]) -> Vec<String> {
+        let mut lines = Vec::new();
+        draw(entries, "", &mut lines);
+        lines
+    }
+
+    fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
+        for entry in entries {
+            match entry {
+                Entry::Note(text) => lines.push(format!("{indent}{text}")),
+                Entry::Separator => lines.push(format!("{indent}---")),
+                Entry::Item {
+                    label,
+                    action,
+                    mark,
+                } => {
+                    let mark = match mark {
+                        Mark::None => "",
+                        Mark::Check(true) => " [x]",
+                        Mark::Check(false) => " [ ]",
+                    };
+                    let action = action
+                        .as_ref()
+                        .map(|action| format!(" -> {action:?}"))
+                        .unwrap_or_default();
+                    lines.push(format!("{indent}{label}{mark}{action}"));
+                }
+                Entry::Submenu {
+                    label,
+                    detail,
+                    icon,
+                    entries,
+                } => {
+                    let detail = detail
+                        .as_ref()
+                        .map(|detail| format!(" | {detail}"))
+                        .unwrap_or_default();
+                    let icon = icon.map(|icon| format!("[{icon}] ")).unwrap_or_default();
+                    lines.push(format!("{indent}{icon}{label}{detail} >"));
+                    draw(entries, &format!("{indent}    "), lines);
+                }
+                Entry::Off {
+                    label,
+                    detail,
+                    icon,
+                } => lines.push(format!("{indent}[{icon}] {label} | {detail} (off)")),
+            }
+        }
+    }
+
+    /// The lines behind the line of the clients, and what that line says
+    /// at its right edge.
+    /// What the line of the clients says, and the lines of the clients
+    /// under it, without the items for all of them.
+    fn clients(state: &State) -> (String, Vec<String>) {
+        let (detail, entries) = clients_menu(state);
+        (detail, drawn(&entries))
+    }
+
+    /// The lines of the top of the menu, with none of what they open.
+    fn top(state: &State) -> Vec<String> {
+        drawn(&menu(state))
+            .into_iter()
+            .filter(|line| !line.starts_with(' '))
+            .collect()
+    }
+
+    /// The lines behind the deployment `shown`.
+    fn deployment(state: &State, shown: &str) -> Vec<String> {
+        let Some(Entry::Submenu { entries, .. }) = menu(state).into_iter().next() else {
+            panic!("the line of the connection");
+        };
+        entries
+            .into_iter()
+            .find_map(|entry| match entry {
+                Entry::Submenu { label, entries, .. } if label == shown => Some(drawn(&entries)),
+                _ => None,
+            })
+            .expect("the deployment")
+    }
+
+    fn clients_menu(state: &State) -> (String, Vec<Entry>) {
+        menu(state)
+            .into_iter()
+            .find_map(|entry| match entry {
+                Entry::Submenu { label, entries, .. } => label
+                    .strip_prefix("Clients · ")
+                    .map(|detail| (detail.to_owned(), entries)),
+                _ => None,
+            })
+            .expect("the clients")
+    }
+
+    #[test]
+    fn one_context_with_an_app_connected_and_the_bridge_running() {
+        assert_eq!(
+            drawn(&menu(&state())),
+            [
+                "Connected to acme.example.com >",
+                "    acme.example.com | Connected >",
+                "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
+                "        Reconnect -> ReconnectAll",
+                "        ---",
+                "        Rename… -> RenameContext { name: \"acme.example.com\" }",
+                "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
+                "    ---",
+                "    Add Archestra deployment… -> AddContext",
+                "---",
+                "Connect all -> ConnectAll",
+                "Clients · 1 connected >",
+                "    [claude-code] Claude Code | Connected >",
+                "        Connect again -> Connect { app: \"claude-code\" }",
+                "        Disconnect -> Disconnect { app: \"claude-code\" }",
+                "    [codex] Codex | Not connected >",
+                "        Connect -> Connect { app: \"codex\" }",
+                "Local MCP bridge >",
+                "    Running · 1 server",
+                "    files: running",
+                "    Stop -> StopBridge",
+                "    Start at login [x] -> BridgeAtLogin { on: false }",
+                "Open Archestra web -> OpenArchestra",
+                "---",
+                "Start at login [x] -> AtLogin { on: false }",
+                "Quit -> Quit",
+            ]
+        );
+        assert_eq!(
+            tooltip(&state()),
+            "Archestra\nConnected to acme.example.com"
+        );
+        assert_eq!(health(&state()), Health::Connected);
+    }
+
+    #[test]
+    fn no_context_offers_the_set_up_only() {
+        let state = State {
+            contexts: Contexts::Ready(Vec::new()),
+            apps: Vec::new(),
+            bridge: Bridge::NotLinked,
+            at_login: false,
+            ..state()
+        };
+        assert_eq!(
+            drawn(&menu(&state)),
+            [
+                "Connection >",
+                "    Set up… -> AddContext",
+                "---",
+                "Start at login [ ] -> AtLogin { on: true }",
+                "Quit -> Quit",
+            ]
+        );
+        assert_eq!(tooltip(&state), "Archestra\nNot connected");
+        assert_eq!(health(&state), Health::NotConnected);
+    }
+
+    /// Each deployment opens its own lines: a click on a deployment
+    /// connects and disconnects nothing.
+    #[test]
+    fn each_deployment_opens_its_lines_and_the_product_name_is_the_contexts() {
+        let state = State {
+            product: "Acme AI".to_owned(),
+            contexts: Contexts::Ready(vec![
+                context("acme.example.com", true),
+                context("staging", false),
+            ]),
+            ..state()
+        };
+        let lines = drawn(&menu(&state));
+        // The first line says the connection, and opens the contexts.
+        assert_eq!(
+            lines[..15],
+            [
+                "Connected to acme.example.com >",
+                "    acme.example.com | Connected >",
+                "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
+                "        Reconnect -> ReconnectAll",
+                "        ---",
+                "        Rename… -> RenameContext { name: \"acme.example.com\" }",
+                "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
+                "    staging | Disconnected >",
+                "        Connect -> UseContext { name: \"staging\" }",
+                "        ---",
+                "        Rename… -> RenameContext { name: \"staging\" }",
+                "        Remove… -> RemoveContext { name: \"staging\" }",
+                "    ---",
+                "    Add Acme AI deployment… -> AddContext",
+                "---",
+            ]
+        );
+        assert!(lines.contains(&"Open Acme AI web -> OpenArchestra".to_owned()));
+        assert!(lines.contains(&"Start at login [x] -> AtLogin { on: false }".to_owned()));
+
+        // While a switch, or another run, is in work, the lines of a
+        // deployment only say something: a click on one would move the
+        // clients under the run.
+        let switching = State {
+            switching: true,
+            ..state.clone()
+        };
+        let busy = State {
+            busy: true,
+            ..state.clone()
+        };
+        let connecting = State {
+            apps: vec![
+                app("claude-code", "Claude Code", AppStatus::Connected),
+                app("codex", "Codex", AppStatus::Connecting),
+            ],
+            ..state
+        };
+        for waits in [switching, busy, connecting] {
+            assert_eq!(
+                deployment(&waits, "acme.example.com"),
+                ["Disconnect", "Reconnect", "---", "Rename…", "Remove…"]
+            );
+            assert_eq!(
+                deployment(&waits, "staging"),
+                ["Connect", "---", "Rename…", "Remove…"]
+            );
+        }
+    }
+
+    /// The current deployment was removed: no deployment is connected,
+    /// the first line says so, and each one that is left has its
+    /// "Connect". The clients and the MCP bridge have no line: they are of
+    /// a deployment.
+    #[test]
+    fn with_no_current_deployment_nothing_is_connected() {
+        let state = State {
+            contexts: Contexts::Ready(vec![context("staging", false)]),
+            apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
+            ..state()
+        };
+        assert_eq!(
+            drawn(&menu(&state)),
+            [
+                "Not connected >",
+                "    staging | Disconnected >",
+                "        Connect -> UseContext { name: \"staging\" }",
+                "        ---",
+                "        Rename… -> RenameContext { name: \"staging\" }",
+                "        Remove… -> RemoveContext { name: \"staging\" }",
+                "    ---",
+                "    Add Archestra deployment… -> AddContext",
+                "---",
+                "Start at login [x] -> AtLogin { on: false }",
+                "Quit -> Quit",
+            ]
+        );
+        assert_eq!(tooltip(&state), "Archestra\nNot connected");
+        assert_eq!(health(&state), Health::NotConnected);
+    }
+
+    /// Every line of the menu and the tooltip, in every state of a
+    /// deployment whose product has a name of its own, has that name and
+    /// never "Archestra".
+    #[test]
+    fn no_line_of_the_menu_of_a_named_product_says_archestra() {
+        let acme = || State {
+            product: "Acme AI".to_owned(),
+            ..state()
+        };
+        let statuses = [
+            AppStatus::NotConnected,
+            AppStatus::Remembered,
+            AppStatus::NotInstalled,
+            AppStatus::Disabled,
+            AppStatus::PageOnly,
+            AppStatus::Manual,
+            AppStatus::Connected,
+            AppStatus::ConnectedElsewhere("staging".to_owned()),
+            AppStatus::EarlierVersion,
+            AppStatus::Connecting,
+            AppStatus::Reconnecting,
+            AppStatus::SigningIn,
+            AppStatus::Disconnecting,
+        ];
+        let mut states = vec![acme()];
+        states.extend(statuses.into_iter().map(|status| State {
+            apps: vec![app("claude-code", "Claude Code", status)],
+            ..acme()
+        }));
+        states.extend(
+            [
+                Bridge::NotLinked,
+                Bridge::Stopped { at_login: false },
+                Bridge::Running {
+                    at_login: false,
+                    servers: None,
+                },
+                Bridge::Busy,
+            ]
+            .into_iter()
+            .map(|bridge| State { bridge, ..acme() }),
+        );
+        states.extend(
+            [Reach::Unknown, Reach::Unreachable]
+                .into_iter()
+                .map(|reach| State { reach, ..acme() }),
+        );
+        states.extend([
+            State {
+                update: Some(Some("9.9.9".to_owned())),
+                ..acme()
+            },
+            State {
+                update: Some(None),
+                updating: true,
+                ..acme()
+            },
+            State {
+                contexts: Contexts::Ready(vec![
+                    context("acme.example.com", true),
+                    context("staging.example.com", false),
+                ]),
+                ..acme()
+            },
+            State {
+                contexts: Contexts::Ready(vec![
+                    context("acme.example.com", true),
+                    context("staging.example.com", false),
+                ]),
+                switching: true,
+                busy: true,
+                ..acme()
+            },
+            State {
+                busy: true,
+                at_login: false,
+                ..acme()
+            },
+        ]);
+        for state in &states {
+            // The text of a line ends before the name of its action.
+            for line in drawn(&menu(state)) {
+                let text = line.split(" -> ").next().unwrap_or_default();
+                assert!(!text.contains(PRODUCT), "{text}\n{state:?}");
+            }
+            let tooltip = tooltip(state);
+            assert!(tooltip.starts_with("Acme AI\n"), "{tooltip}");
+            assert!(!tooltip.contains(PRODUCT), "{tooltip}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_a_command_names_the_product_of_the_deployment() {
+        assert_eq!(
+            branded("Not approved in Archestra.", "Acme AI"),
+            "Not approved in Acme AI."
+        );
+        assert_eq!(
+            branded(
+                "Archestra serves no program; ask Archestra's admin.",
+                "Acme AI"
+            ),
+            "Acme AI serves no program; ask Acme AI's admin."
+        );
+        // Only the word: a name with it inside, a path and the command stay.
+        let kept = "ArchestraTray in ~/.archestra, run `archestra update`";
+        assert_eq!(branded(kept, "Acme AI"), kept);
+        assert_eq!(branded("To Archestra.", PRODUCT), "To Archestra.");
+        assert_eq!(
+            branded("To Archestra.", "Archestra Pro"),
+            "To Archestra Pro."
+        );
+    }
+
+    /// A deployment that was disconnected stays the current one: the
+    /// first line and the tooltip say that it is disconnected, the icon
+    /// has the badge of no connection, and its "Connect" connects it
+    /// again. Its clients say that they are disconnected: the deployment
+    /// keeps their setups.
+    #[test]
+    fn a_disconnected_deployment_says_so_and_its_connect_connects_it_again() {
+        let disconnected = State {
+            contexts: Contexts::Ready(vec![
+                ContextLine {
+                    connected: false,
+                    ..context("acme.example.com", true)
+                },
+                context("staging", false),
+            ]),
+            apps: vec![
+                app("claude-code", "Claude Code", AppStatus::Remembered),
+                app("codex", "Codex", AppStatus::NotConnected),
+            ],
+            ..state()
+        };
+        let lines = drawn(&menu(&disconnected));
+        assert_eq!(
+            lines[..3],
+            [
+                "Disconnected from acme.example.com >",
+                "    acme.example.com | Disconnected >",
+                "        Connect -> ConnectContext { name: \"acme.example.com\" }",
+            ]
+        );
+        assert_eq!(
+            deployment(&disconnected, "staging")[0],
+            "Connect -> UseContext { name: \"staging\" }"
+        );
+        assert_eq!(health(&disconnected), Health::NotConnected);
+        assert_eq!(
+            tooltip(&disconnected),
+            "Archestra\nDisconnected from acme.example.com"
+        );
+        // An Archestra that does not answer changes none of it.
+        let unreachable = State {
+            reach: Reach::Unreachable,
+            ..disconnected.clone()
+        };
+        assert_eq!(health(&unreachable), Health::NotConnected);
+        assert_eq!(
+            drawn(&menu(&unreachable))[0],
+            "Disconnected from acme.example.com >"
+        );
+        let (detail, lines) = clients(&disconnected);
+        assert_eq!(detail, "None connected");
+        assert_eq!(
+            lines,
+            [
+                "[claude-code] Claude Code | Disconnected >",
+                "    Connect -> Connect { app: \"claude-code\" }",
+                "[codex] Codex | Not connected >",
+                "    Connect -> Connect { app: \"codex\" }",
+            ]
+        );
+        assert!(top(&disconnected).contains(&"Connect all -> ConnectAll".to_owned()));
+    }
+
+    /// "Connect all" stands at the top of the menu, over the line of the
+    /// clients, while a client is there to connect and no run is in work.
+    /// "Reconnect" is a line of the connected deployment, while it has a
+    /// client to connect again.
+    #[test]
+    fn connect_all_and_reconnect_show_only_while_they_have_something_to_do() {
+        let with = |apps: Vec<AppLine>| State { apps, ..state() };
+        let connected = || app("claude-code", "Claude Code", AppStatus::Connected);
+        let connect_all = |state: &State| {
+            let top = top(state);
+            let at = top
+                .iter()
+                .position(|line| line == "Connect all -> ConnectAll");
+            // It is the line over the clients.
+            if let Some(at) = at {
+                assert!(top[at + 1].starts_with("Clients · "), "{top:?}");
+            }
+            at.is_some()
+        };
+        let reconnect = |state: &State| {
+            deployment(state, "acme.example.com").contains(&"Reconnect -> ReconnectAll".to_owned())
+        };
+        // Every client is connected: nothing to connect.
+        let state = with(vec![connected()]);
+        assert!(!connect_all(&state) && reconnect(&state));
+        // None is connected, and the deployment remembers none.
+        let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
+        assert!(connect_all(&state) && !reconnect(&state));
+        // One that the deployment remembers connects with the others, or
+        // again alone.
+        let state = with(vec![app("codex", "Codex", AppStatus::Remembered)]);
+        assert!(connect_all(&state) && reconnect(&state));
+        // A deployment that keeps no setup connects none again.
+        let keeps_none = State {
+            keeps_setups: false,
+            ..with(vec![connected()])
+        };
+        assert!(!connect_all(&keeps_none) && !reconnect(&keeps_none));
+        // Nothing to do for any.
+        let nothing = with(vec![
+            app("cursor", "Cursor", AppStatus::NotInstalled),
+            app("pi", "Pi", AppStatus::Disabled),
+            app("goose", "Goose", AppStatus::PageOnly),
+        ]);
+        assert!(!connect_all(&nothing) && !reconnect(&nothing));
+        // The lines of the clients are the clients only.
+        assert_eq!(
+            clients(&with(vec![connected()])).1[0],
+            "[claude-code] Claude Code | Connected >"
+        );
+        // While a run is in work: no "Connect all".
+        for in_work in [
+            State {
+                busy: true,
+                ..with(vec![app("codex", "Codex", AppStatus::NotConnected)])
+            },
+            State {
+                switching: true,
+                ..with(vec![app("codex", "Codex", AppStatus::NotConnected)])
+            },
+            with(vec![
+                app("claude-code", "Claude Code", AppStatus::NotConnected),
+                app("codex", "Codex", AppStatus::Reconnecting),
+            ]),
+        ] {
+            assert!(!connect_all(&in_work));
+        }
+    }
+
+    /// A client that a run over the deployment connects has no Cancel: the
+    /// run ends by itself.
+    #[test]
+    fn a_client_of_a_run_over_the_deployment_has_no_cancel() {
+        let state = State {
+            apps: vec![app("codex", "Codex", AppStatus::Reconnecting)],
+            ..state()
+        };
+        let (detail, lines) = clients(&state);
+        assert_eq!(detail, "Working…");
+        assert_eq!(
+            lines,
+            [
+                "[codex] Codex | Connecting… >",
+                "    Show status… -> ShowStatus { app: \"codex\" }",
+            ]
+        );
+    }
+
+    #[test]
+    fn one_context_is_not_renamed_or_removed_during_a_run() {
+        let busy = State {
+            busy: true,
+            ..state()
+        };
+        assert_eq!(
+            drawn(&menu(&busy))[1..9],
+            [
+                "    acme.example.com | Connected >",
+                "        Disconnect",
+                "        Reconnect",
+                "        ---",
+                "        Rename…",
+                "        Remove…",
+                "    ---",
+                "    Add Archestra deployment… -> AddContext",
+            ]
+        );
+    }
+
+    #[test]
+    fn each_status_of_an_app_has_its_line_and_its_actions() {
+        let state = State {
+            apps: vec![
+                app(
+                    "claude-code",
+                    "Claude Code",
+                    AppStatus::ConnectedElsewhere("staging".to_owned()),
+                ),
+                app("codex", "Codex", AppStatus::Connecting),
+                app("cursor", "Cursor", AppStatus::Disconnecting),
+                app("pi", "Pi", AppStatus::EarlierVersion),
+            ],
+            ..state()
+        };
+        let (detail, lines) = clients(&state);
+        assert_eq!(detail, "Working…");
+        assert_eq!(
+            lines,
+            [
+                "[claude-code] Claude Code | Not connected >",
+                "    Connected to staging",
+                "    ---",
+                "    Connect -> Connect { app: \"claude-code\" }",
+                "    Disconnect -> Disconnect { app: \"claude-code\" }",
+                "[codex] Codex | Connecting… >",
+                "    Show status… -> ShowStatus { app: \"codex\" }",
+                "    Cancel -> Cancel { app: \"codex\" }",
+                "[cursor] Cursor | Disconnecting… >",
+                "    Show status… -> ShowStatus { app: \"cursor\" }",
+                "[pi] Pi | Set up by an earlier version >",
+                "    Connect -> Connect { app: \"pi\" }",
+                "    Disconnect -> Disconnect { app: \"pi\" }",
+            ]
+        );
+    }
+
+    /// The menu is the current context's. A client that is connected to
+    /// another context is not connected here: the line of the clients and
+    /// its own line say the same, and its lines say where it is connected.
+    #[test]
+    fn a_client_connected_to_another_context_is_not_connected_here() {
+        let state = State {
+            apps: vec![
+                app(
+                    "claude-code",
+                    "Claude Code",
+                    AppStatus::ConnectedElsewhere("127.0.0.1:3611".to_owned()),
+                ),
+                app("codex", "Codex", AppStatus::NotConnected),
+            ],
+            ..state()
+        };
+        let (detail, lines) = clients(&state);
+        assert_eq!(detail, "None connected");
+        assert_eq!(
+            lines[..5],
+            [
+                "[claude-code] Claude Code | Not connected >",
+                "    Connected to 127.0.0.1:3611",
+                "    ---",
+                "    Connect -> Connect { app: \"claude-code\" }",
+                "    Disconnect -> Disconnect { app: \"claude-code\" }",
+            ]
+        );
+    }
+
+    /// A context with its default name shows as the address has it; its
+    /// lines still pass the name.
+    #[test]
+    fn a_default_name_shows_as_the_host_and_the_port_of_the_address() {
+        let local = |current| ContextLine {
+            name: "127.0.0.1-3611".to_owned(),
+            base_url: "http://127.0.0.1:3611".to_owned(),
+            current,
+            connected: current,
+        };
+        let state = State {
+            contexts: Contexts::Ready(vec![context("acme.example.com", true), local(false)]),
+            ..state()
+        };
+        let lines = drawn(&menu(&state));
+        assert!(lines.contains(&"    127.0.0.1:3611 | Disconnected >".to_owned()));
+        assert_eq!(
+            deployment(&state, "127.0.0.1:3611"),
+            [
+                "Connect -> UseContext { name: \"127.0.0.1-3611\" }",
+                "---",
+                "Rename… -> RenameContext { name: \"127.0.0.1-3611\" }",
+                "Remove… -> RemoveContext { name: \"127.0.0.1-3611\" }",
+            ]
+        );
+        // A name that a person gave shows as given.
+        let named = State {
+            contexts: Contexts::Ready(vec![ContextLine {
+                name: "My company".to_owned(),
+                ..local(true)
+            }]),
+            ..state.clone()
+        };
+        assert_eq!(
+            drawn(&menu(&named))[..3],
+            [
+                "Connected to My company >",
+                "    My company | Connected >",
+                "        Disconnect -> DisconnectContext { name: \"My company\" }"
+            ]
+        );
+        let state = State {
+            contexts: Contexts::Ready(vec![local(true)]),
+            ..state
+        };
+        assert_eq!(drawn(&menu(&state))[0], "Connected to 127.0.0.1:3611 >");
+        assert_eq!(tooltip(&state), "Archestra\nConnected to 127.0.0.1:3611");
+    }
+
+    /// Every app stays in the list: one that this computer does not have
+    /// opens the page that installs it, one that the Connect page sets up
+    /// opens that page, and one that Archestra does not offer is greyed.
+    #[test]
+    fn an_app_that_cannot_be_connected_here_says_why() {
+        let state = State {
+            apps: vec![
+                app("opencode", "OpenCode", AppStatus::NotInstalled),
+                app("chatgpt", "ChatGPT", AppStatus::PageOnly),
+                app("amp", "Amp", AppStatus::Manual),
+                app("kilo", "Kilo Code", AppStatus::Disabled),
+            ],
+            ..state()
+        };
+        let (detail, lines) = clients(&state);
+        assert_eq!(detail, "None connected");
+        assert_eq!(
+            lines,
+            [
+                "[opencode] OpenCode | Not installed >",
+                "    Install -> Install { app: \"opencode\" }",
+                "[chatgpt] ChatGPT | Not connected >",
+                "    Set it up on the Connect page -> OpenConnectPage { app: \"chatgpt\" }",
+                "[amp] Amp | Manual setup >",
+                "    Set it up on the Connect page -> OpenConnectPage { app: \"amp\" }",
+                "[kilo] Kilo Code | Disabled (off)",
+            ]
+        );
+    }
+
+    /// A setup whose sign-in has the word `sign_in`; `signed_in` says
+    /// whether it is done, apart from its word.
+    fn setup(sign_in: &str, signed_in: bool) -> Setup {
+        Setup {
+            steps: vec![
+                ("Tools".to_owned(), "Connected".to_owned()),
+                ("Plugins".to_owned(), "Needs a step".to_owned()),
+                ("Sign-in to the MCP gateway".to_owned(), sign_in.to_owned()),
+            ],
+            sign_in_needed: !signed_in,
+        }
+    }
+
+    /// The menu of a connected app lists each step of its setup with its
+    /// state, and offers the sign-in when it is not done.
+    #[test]
+    fn a_connected_app_shows_its_steps_and_the_sign_in_that_is_needed() {
+        let connected = State {
+            apps: vec![
+                AppLine {
+                    setup: Some(setup("Needed", false)),
+                    ..app("claude-code", "Claude Code", AppStatus::Connected)
+                },
+                AppLine {
+                    setup: Some(setup("Signed in", true)),
+                    ..app("codex", "Codex", AppStatus::Connected)
+                },
+                AppLine {
+                    setup: Some(setup("Failed", false)),
+                    ..app(
+                        "cursor",
+                        "Cursor",
+                        AppStatus::ConnectedElsewhere("staging".to_owned()),
+                    )
+                },
+            ],
+            ..state()
+        };
+        let (detail, lines) = clients(&connected);
+        assert_eq!(detail, "Sign-in needed");
+        assert_eq!(
+            lines[..22],
+            [
+                "[claude-code] Claude Code | Sign-in needed >",
+                "    Tools\tConnected",
+                "    Plugins\tNeeds a step",
+                "    Sign-in to the MCP gateway\tNeeded",
+                "    ---",
+                "    Sign in to the MCP gateway -> SignIn { app: \"claude-code\" }",
+                "    Show status… -> ShowStatus { app: \"claude-code\" }",
+                "    Connect again -> Connect { app: \"claude-code\" }",
+                "    Disconnect -> Disconnect { app: \"claude-code\" }",
+                "[codex] Codex | Connected >",
+                "    Tools\tConnected",
+                "    Plugins\tNeeds a step",
+                "    Sign-in to the MCP gateway\tSigned in",
+                "    ---",
+                "    Show status… -> ShowStatus { app: \"codex\" }",
+                "    Connect again -> Connect { app: \"codex\" }",
+                "    Disconnect -> Disconnect { app: \"codex\" }",
+                "[cursor] Cursor | Not connected >",
+                "    Connected to staging",
+                "    ---",
+                "    Show status… -> ShowStatus { app: \"cursor\" }",
+                "    Connect -> Connect { app: \"cursor\" }",
+            ]
+        );
+
+        // A setup of before keeps no steps; a run that failed has a window.
+        let others = State {
+            apps: vec![
+                AppLine {
+                    setup: Some(Setup::default()),
+                    ..app("claude-code", "Claude Code", AppStatus::Connected)
+                },
+                AppLine {
+                    last_run: true,
+                    ..app("codex", "Codex", AppStatus::NotConnected)
+                },
+                app("cursor", "Cursor", AppStatus::SigningIn),
+            ],
+            ..state()
+        };
+        assert_eq!(
+            clients(&others).1,
+            [
+                "[claude-code] Claude Code | Connected >",
+                "    Show status… -> ShowStatus { app: \"claude-code\" }",
+                "    Connect again -> Connect { app: \"claude-code\" }",
+                "    Disconnect -> Disconnect { app: \"claude-code\" }",
+                "[codex] Codex | Not connected >",
+                "    Show status… -> ShowStatus { app: \"codex\" }",
+                "    Connect -> Connect { app: \"codex\" }",
+                "[cursor] Cursor | Signing in… >",
+                "    Show status… -> ShowStatus { app: \"cursor\" }",
+                "    Cancel -> Cancel { app: \"cursor\" }",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_bridge_running_stopped_not_linked_and_busy() {
+        let bridge_lines = |bridge: Bridge| {
+            let lines = drawn(&menu(&State { bridge, ..state() }));
+            let start = lines
+                .iter()
+                .position(|line| line == "Local MCP bridge >")
+                .expect("the bridge");
+            lines[start + 1..]
+                .iter()
+                .take_while(|line| line.starts_with("    "))
+                .map(|line| line.trim_start().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bridge_lines(Bridge::Running {
+                at_login: false,
+                servers: Some(vec![
+                    ("files".to_owned(), "running".to_owned()),
+                    ("matlab".to_owned(), "failed".to_owned()),
+                    ("notes".to_owned(), "no_command".to_owned()),
+                ]),
+            }),
+            [
+                "Running · 3 servers",
+                "files: running",
+                "matlab: failed",
+                "notes: no command",
+                "Stop -> StopBridge",
+                "Start at login [ ] -> BridgeAtLogin { on: true }",
+            ]
+        );
+        assert_eq!(
+            bridge_lines(Bridge::Running {
+                at_login: true,
+                servers: None,
+            })[0],
+            "Running"
+        );
+        assert_eq!(
+            bridge_lines(Bridge::Running {
+                at_login: true,
+                servers: Some(Vec::new()),
+            })[0],
+            "Running · no servers"
+        );
+        assert_eq!(
+            bridge_lines(Bridge::Stopped { at_login: true }),
+            [
+                "Stopped",
+                "Start -> StartBridge",
+                "Start at login [x] -> BridgeAtLogin { on: false }",
+            ]
+        );
+        // Not linked: a start links it; the start at login needs a link.
+        assert_eq!(
+            bridge_lines(Bridge::NotLinked),
+            ["Not linked", "Start -> StartBridge"]
+        );
+        assert_eq!(bridge_lines(Bridge::Busy), ["Working…"]);
+    }
+
+    #[test]
+    fn an_update_that_waits_and_an_archestra_that_does_not_answer() {
+        let state = State {
+            update: Some(Some("0.3.1".to_owned())),
+            reach: Reach::Unreachable,
+            ..state()
+        };
+        let lines = drawn(&menu(&state));
+        assert_eq!(lines[0], "Can't reach acme.example.com >");
+        assert_eq!(health(&state), Health::Failed);
+        let tail = &lines[lines.len() - 4..];
+        assert_eq!(
+            tail,
+            [
+                "---",
+                "Update to 0.3.1 -> Update",
+                "Start at login [x] -> AtLogin { on: false }",
+                "Quit -> Quit",
+            ]
+        );
+        assert_eq!(tooltip(&state), "Archestra\nCan't reach acme.example.com");
+
+        // No check of this context ended yet: at the start, after a switch.
+        let asking = State {
+            reach: Reach::Unknown,
+            ..state.clone()
+        };
+        assert_eq!(
+            drawn(&menu(&asking))[0],
+            "Connecting to acme.example.com… >"
+        );
+        assert_eq!(
+            tooltip(&asking),
+            "Archestra\nConnecting to acme.example.com…"
+        );
+        assert_eq!(health(&asking), Health::Connecting);
+
+        // Archestra does not name the version; while it runs, no click.
+        let unnamed = State {
+            update: Some(None),
+            ..state.clone()
+        };
+        assert!(drawn(&menu(&unnamed)).contains(&"Update -> Update".to_owned()));
+        let updating = State {
+            updating: true,
+            ..state
+        };
+        let lines = drawn(&menu(&updating));
+        assert!(lines.contains(&"Updating…".to_owned()));
+        assert!(!lines.iter().any(|line| line.ends_with("-> Update")));
+    }
+
+    #[test]
+    fn contexts_that_cannot_be_read_leave_the_login_entry_and_quit() {
+        let state = State {
+            contexts: Contexts::Unreadable("A newer archestra wrote the contexts.".to_owned()),
+            ..state()
+        };
+        assert_eq!(
+            drawn(&menu(&state)),
+            [
+                "A newer archestra wrote the contexts.",
+                "---",
+                "Start at login [x] -> AtLogin { on: false }",
+                "Quit -> Quit",
+            ]
+        );
+        assert_eq!(
+            tooltip(&state),
+            "Archestra\nA newer archestra wrote the contexts."
+        );
+        assert_eq!(health(&state), Health::Failed);
+    }
+}

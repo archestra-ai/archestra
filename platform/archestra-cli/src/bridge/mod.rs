@@ -25,7 +25,7 @@ pub mod at_login;
 pub mod autostart;
 mod backoff;
 mod channels;
-mod command_line;
+pub(crate) mod command_line;
 pub mod config;
 mod control;
 pub mod control_plane;
@@ -33,10 +33,10 @@ mod dispatcher;
 pub(crate) mod files;
 mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
-mod instance;
+pub(crate) mod instance;
 mod jsonrpc;
-mod open_url;
-mod process_tree;
+pub(crate) mod open_url;
+pub(crate) mod process_tree;
 pub mod remove;
 mod report;
 pub mod sign_in;
@@ -48,9 +48,9 @@ mod stdio_server;
 pub mod stop;
 mod sync;
 mod template;
-mod timestamp;
+pub(crate) mod timestamp;
 pub mod update;
-mod wait;
+pub(crate) mod wait;
 #[cfg(windows)]
 pub(crate) mod win32;
 
@@ -127,7 +127,9 @@ pub enum BridgeError {
     HttpClient(#[source] ControlPlaneError),
     #[error("cannot make the HTTP client for the local MCP servers: {0}")]
     LocalHttpClient(#[source] reqwest::Error),
-    #[error("no config file at {path}: give the address of Archestra with --url")]
+    #[error(
+        "no config file at {path}: run `archestra bridge start` with no --config to link this device first"
+    )]
     UrlRequired { path: PathBuf },
     #[error("--url must be an https:// address (http:// works only for localhost)")]
     InvalidUrl,

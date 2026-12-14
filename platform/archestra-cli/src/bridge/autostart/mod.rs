@@ -38,6 +38,13 @@ use linux as os;
 #[cfg(windows)]
 use windows as os;
 
+#[cfg(test)]
+pub(crate) use windows::MemoryRunKey;
+#[cfg(windows)]
+pub(crate) use windows::SystemRunKey;
+#[cfg(any(windows, test))]
+pub(crate) use windows::{RunKey, run_value};
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -59,7 +66,7 @@ pub enum AutostartError {
     #[error("cannot find the program that runs: {0}")]
     NoProgram(#[source] io::Error),
     #[error(
-        "the MCP bridge is not set up on this device (no config file {path}); run `archestra bridge start --url <address of Archestra>` first"
+        "the MCP bridge is not set up on this device (no config file {path}); run `archestra bridge start` first"
     )]
     NotSetUp { path: PathBuf },
     #[error("cannot copy the program to {path}: {source}")]
@@ -145,30 +152,51 @@ pub fn start(config_path: &Path, add_to_login: bool) -> bool {
     }
 }
 
+/// The MCP bridge of `config_path` starts in the background, as a switch of
+/// context leaves it: with no message, and the start at login as it is.
+pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
+    let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
+    os::start(&options(home, &current_program, config_path), false).map(drop)
+}
+
 /// `archestra bridge stop`: stops the MCP bridge in the background. The start
 /// at login, the config file and the device key stay. `false`: none ran.
 pub fn stop() -> Result<bool, AutostartError> {
-    os::stop(&home()?)
+    stop_at(&home()?)
+}
+
+/// [`stop`] for the home folder `home`.
+pub fn stop_at(home: &Path) -> Result<bool, AutostartError> {
+    os::stop(home)
 }
 
 /// `archestra bridge enable-auto-start`: adds the MCP bridge to the start at login. It
 /// does not start it now. The computer must be signed in already: the start
 /// at login has no terminal to sign in from.
 pub fn enable(config_path: &Path) -> Result<(), AutostartError> {
+    enable_at(&home()?, config_path)
+}
+
+/// [`enable`] for the home folder `home`.
+pub fn enable_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
     if !config_path.is_file() {
         return Err(AutostartError::NotSetUp {
             path: config_path.to_owned(),
         });
     }
-    let home = home()?;
     let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
-    os::enable(&options(&home, &current_program, config_path))
+    os::enable(&options(home, &current_program, config_path))
 }
 
 /// `archestra bridge disable-auto-start`: removes the MCP bridge from the start at
 /// login. An MCP bridge that runs keeps running. `false`: it was not there.
 pub fn disable() -> Result<bool, AutostartError> {
-    os::disable(&home()?)
+    disable_at(&home()?)
+}
+
+/// [`disable`] for the home folder `home`.
+pub fn disable_at(home: &Path) -> Result<bool, AutostartError> {
+    os::disable(home)
 }
 
 /// For `archestra uninstall`: stops the MCP bridge in the background and
@@ -181,7 +209,12 @@ pub fn remove() -> Result<Removal, AutostartError> {
 /// `archestra bridge status`: whether the MCP bridge runs in the background,
 /// and whether it is in the start at login. It changes nothing.
 pub fn status() -> Result<Status, AutostartError> {
-    os::status(&home()?)
+    status_at(&home()?)
+}
+
+/// [`status`] for the home folder `home`.
+pub fn status_at(home: &Path) -> Result<Status, AutostartError> {
+    os::status(home)
 }
 
 fn home() -> Result<PathBuf, AutostartError> {
@@ -350,7 +383,10 @@ fn start_check(running: bool, ended: Option<bool>) -> StartCheck {
 /// Starts a process that outlives this one and the terminal: no console and
 /// no standard streams (it writes its own log file).
 #[cfg(any(target_os = "linux", windows))]
-fn spawn_detached(program: &Path, arguments: &[OsString]) -> io::Result<std::process::Child> {
+pub(crate) fn spawn_detached(
+    program: &Path,
+    arguments: &[OsString],
+) -> io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
 
     let command = || {
@@ -432,10 +468,10 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
 /// already, and returns where the copy is. The copy is put in place with a
 /// rename: the file of a running program is not written. On Windows a
 /// running program cannot be replaced at all, so the caller stops the MCP
-/// bridge first.
+/// bridge first, and the file of a tray icon that runs is moved aside.
 fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, AutostartError> {
     let program = layout::program_path(home);
-    match copy_program(current_program, &program) {
+    match crate::connect::install::replace_program(current_program, &program) {
         Ok(()) => Ok(program),
         Err(source) => Err(AutostartError::CopyProgram {
             path: program,
@@ -455,7 +491,7 @@ fn installed_program(home: &Path, current_program: &Path) -> Result<PathBuf, Aut
     install_program(home, current_program)
 }
 
-fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
     if let (Ok(from), Ok(to)) = (fs::canonicalize(from), fs::canonicalize(to))
         && from == to
     {

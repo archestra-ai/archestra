@@ -21,6 +21,11 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasPermission } from "@/auth";
 import {
+  assertLabelsWritable,
+  assertNotManaged,
+  labelsForCopy,
+} from "@/auth/iac-managed-lock";
+import {
   getMcpCatalogPermissionChecker,
   isMcpInstallationAdmin,
   withCatalogTeamFkErrorMapped,
@@ -330,6 +335,11 @@ const McpRegistryIssueIndexSchema = z.object({
       icon: z.string().optional(),
       iconUrl: z.string().optional(),
       alertMutes: z.array(McpServerAlertMuteSchema).optional(),
+      /**
+       * Present when the caller reaches the item only through Admin access:
+       * it is not theirs, not shared with them and not organization-wide.
+       */
+      adminAccessOnly: z.literal(true).optional(),
     }),
   ),
   servers: z.array(
@@ -812,13 +822,14 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       return reply.send({
         catalogItems: catalogItems.map(
-          ({ emojiIcon, hasImageIcon, updatedAt, ...item }) =>
+          ({ emojiIcon, hasImageIcon, updatedAt, adminAccessOnly, ...item }) =>
             withoutEmptyFields({
               ...item,
               icon: emojiIcon,
               iconUrl: hasImageIcon
                 ? catalogIconUrl(item.id, `u${updatedAt.getTime()}`)
                 : null,
+              adminAccessOnly: adminAccessOnly ? (true as const) : null,
             }),
         ),
         servers: servers.map(withoutEmptyFields),
@@ -1062,6 +1073,21 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
           grants: initialGrants,
           authorId: request.user.id,
         }),
+      });
+
+      // A copy drops the label (no code declared it); anything else may not
+      // add it. Before any secret is stored, so a refusal leaves none.
+      if (restBody.clonedFrom && restBody.labels) {
+        restBody.labels = await labelsForCopy(
+          request.organizationId,
+          restBody.labels,
+        );
+      }
+      await assertLabelsWritable({
+        organizationId: request.organizationId,
+        kind: "mcpCatalog",
+        currentIds: [],
+        nextLabels: restBody.labels,
       });
 
       let clientSecretId: string | undefined;
@@ -1960,6 +1986,11 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Deployment YAML reset is only available for local MCP servers",
         );
       }
+      await assertNotManaged({
+        organizationId: request.organizationId,
+        kind: "mcpCatalog",
+        ids: [id],
+      });
 
       // Clear the custom deployment YAML
       const updated = await InternalMcpCatalogModel.update(id, {

@@ -34,6 +34,9 @@ import type { AgentOptionFilters } from "@/lib/agent-options.query";
 import type { PluginListItem } from "@/lib/plugins/plugin.query";
 import { cn } from "@/lib/utils/tailwind";
 
+/** The approval page's Model routing switch, which the history notice opens. */
+export const MODEL_ROUTING_SWITCH_ID = "connect-model-routing";
+
 /**
  * How the setup's models authenticate, which the admin decides:
  * admin-key — a virtual key backed by the keys an admin mapped for the client;
@@ -195,6 +198,7 @@ export function ConnectionConsentOptions({
                   : `${clientLabel} keeps its current models`
               }
               toggle={{
+                id: MODEL_ROUTING_SWITCH_ID,
                 checked: proxyOn,
                 onChange: proxy.setInclude,
                 disabled: proxy.mode === "unavailable",
@@ -284,12 +288,15 @@ function Row({
     checked: boolean;
     onChange: (value: boolean) => void;
     disabled?: boolean;
+    /** A fixed id, for a control that other text on the page moves focus to. */
+    id?: string;
   };
   control?: ReactNode;
   children?: ReactNode;
   wrapControl?: boolean;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = toggle?.id ?? generatedId;
   return (
     <div className="py-1">
       <div

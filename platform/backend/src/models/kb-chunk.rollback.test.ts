@@ -322,6 +322,98 @@ describe("KbChunkModel", () => {
     // been re-established.)
   });
 
+  describe("findRecentMatches", () => {
+    test("returns one chunk per matching document, newest first by the source's own dates", async ({
+      makeOrganization,
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+    }) => {
+      const org = await makeOrganization({ legacyPermissions: true });
+      const kb = await makeKnowledgeBase(org.id);
+      const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
+        syncPermissionsFromSource: true,
+      });
+      async function seed(
+        name: string,
+        metadata: Record<string, unknown>,
+        contents: string[],
+        acl = ["team:alpha"],
+      ) {
+        const doc = await KbDocumentModel.create(
+          createDocumentData(connector.id, org.id, { title: name, metadata }),
+        );
+        await KbChunkModel.insertMany(
+          contents.map((content, chunkIndex) => ({
+            documentId: doc.id,
+            content,
+            chunkIndex,
+            acl,
+          })),
+        );
+        return doc.id;
+      }
+      const november = await seed(
+        "november",
+        { createdTime: "2026-11-03T09:00:00.000Z" },
+        ["daily meeting notes: billing"],
+      );
+      const december = await seed(
+        "december",
+        { createdDateTime: "2026-12-05T09:00:00Z" },
+        ["daily meeting notes: release", "daily meeting action items"],
+      );
+      // Created long ago and edited recently: the edit must not make it new.
+      const editedOld = await seed(
+        "edited-old",
+        {
+          createdTime: "2026-10-01T09:00:00.000Z",
+          modifiedTime: "2026-12-07T15:00:00.000Z",
+        },
+        ["daily meeting notes: hiring"],
+      );
+      // An unparseable timestamp falls back to when the document was synced
+      // (now) instead of failing the statement.
+      const synced = await seed("synced", { createdTime: "soon" }, [
+        "daily meeting notes: incident",
+      ]);
+      await seed(
+        "hidden",
+        { createdTime: "2026-12-06T09:00:00.000Z" },
+        ["daily meeting notes: compensation"],
+        ["team:beta"],
+      );
+      await seed("unrelated", { createdTime: "2026-12-06T09:00:00.000Z" }, [
+        "roadmap planning",
+      ]);
+
+      const all = await KbChunkModel.findRecentMatches({
+        connectorIds: [connector.id],
+        queryText: "daily meeting",
+        userAcl: ["team:alpha"],
+        limit: 10,
+      });
+      expect(all.map((r) => r.documentId)).toEqual([
+        synced,
+        december,
+        november,
+        editedOld,
+      ]);
+      expect(all.find((r) => r.documentId === december)?.chunkIndex).toBe(0);
+
+      const newestThree = await KbChunkModel.findRecentMatches({
+        connectorIds: [connector.id],
+        queryText: "daily meeting",
+        userAcl: ["team:alpha"],
+        limit: 3,
+      });
+      expect(newestThree.map((r) => r.documentId)).toEqual([
+        synced,
+        december,
+        november,
+      ]);
+    });
+  });
+
   describe("fullTextSearch", () => {
     test("returns matching chunks with document metadata and ACL filtering applied", async ({
       makeOrganization,

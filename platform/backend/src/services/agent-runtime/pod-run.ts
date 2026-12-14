@@ -10,6 +10,7 @@ import {
 import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
+import { notifyRunStartedWithoutConnection } from "@/agents/task-completion-watcher";
 import config from "@/config";
 import {
   describeK8sApiError,
@@ -506,6 +507,8 @@ async function startAgentRunSession(params: {
   }
 
   params.onSessionStarted?.(llmUsage);
+  // Said in the thread as the run starts, not once it is stuck without it.
+  trackBackgroundWork(notifyRunStartedWithoutConnection(session));
   return session;
 }
 

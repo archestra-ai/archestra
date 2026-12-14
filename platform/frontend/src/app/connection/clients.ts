@@ -12,6 +12,7 @@ import {
   openCodePassthroughBaseUrl,
   openCodePassthroughProviders,
   PI_MARK,
+  type SubscriptionCredentialKind,
   type SupportedProvider,
 } from "@archestra/shared";
 import {
@@ -195,6 +196,11 @@ export interface ConnectClient {
   id: string;
   label: string;
   sub: string;
+  /**
+   * The personal subscription of this agent's vendor: the one a person who
+   * connects it most likely pays for. Offered first once it is connected.
+   */
+  subscription?: "claude" | SubscriptionCredentialKind;
   svg?: string;
   /** Official product artwork when a flat vector mark is insufficient. */
   iconSrc?: string;
@@ -261,6 +267,7 @@ const POPULAR_GENERIC_CLIENTS: (Pick<
   | "svgAccent"
   | "iconColor"
   | "tileBg"
+  | "subscription"
 > & { proxy?: ProxySupport })[] = [
   {
     id: "amp",
@@ -298,6 +305,7 @@ const POPULAR_GENERIC_CLIENTS: (Pick<
   {
     id: "grok-build",
     label: "Grok Build",
+    subscription: "x-premium",
     sub: "xAI coding agent",
     ...markFields(GROK_MARK),
     proxy: {
@@ -341,6 +349,7 @@ export const CONNECT_CLIENTS: ConnectClient[] = [
   {
     id: "claude-code",
     label: NATIVE_SESSION_CLIENT_LABELS["claude-code"],
+    subscription: "claude",
     sub: "Anthropic CLI",
     ...markFields(CLAUDE_MARK),
     mcp: {
@@ -436,6 +445,7 @@ claude`,
   {
     id: "claude-desktop",
     label: NATIVE_SESSION_CLIENT_LABELS["claude-desktop"],
+    subscription: "claude",
     sub: "Anthropic desktop app",
     ...markFields(CLAUDE_MARK),
     mcp: {
@@ -572,6 +582,7 @@ claude`,
   {
     id: "chatgpt",
     label: "ChatGPT",
+    subscription: "chatgpt",
     sub: "Desktop, Chat and Work",
     ...markFields(CHATGPT_MARK),
     mcp: {
@@ -618,6 +629,7 @@ claude`,
   {
     id: "codex",
     label: "Codex CLI",
+    subscription: "chatgpt",
     sub: "OpenAI CLI",
     ...markFields(CODEX_MARK),
     mcp: {
@@ -658,6 +670,7 @@ claude`,
   {
     id: "copilot-cli",
     label: "Copilot CLI",
+    subscription: "github-copilot",
     sub: "GitHub coding CLI",
     ...markFields(COPILOT_CLI_MARK),
     mcp: {

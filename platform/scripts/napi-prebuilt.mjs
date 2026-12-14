@@ -36,10 +36,10 @@ import { fileURLToPath } from "node:url";
 
 const PACKAGES = [
   "app-runtime-rs",
+  "dreamer-rs",
   "image-rs",
   "openappa-rs",
   "router-rs",
-  "sandbox-rs",
 ];
 const BINARY = "index.linux-x64-gnu.node";
 const STAMP = ".napi-prebuilt";

@@ -613,7 +613,7 @@ describe("LimitsPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Add Limit" }));
       fireEvent.click(screen.getByRole("combobox", { name: "Limit scope" }));
       fireEvent.click(screen.getByRole("option", { name: /^Team/ }));
-      fireEvent.click(screen.getByRole("combobox", { name: "" }));
+      fireEvent.click(screen.getByRole("combobox", { name: "Team" }));
       expect(screen.getByRole("option", { name: /Design/ })).toBeVisible();
       expect(screen.getByRole("option", { name: /Research/ })).toBeVisible();
       expect(

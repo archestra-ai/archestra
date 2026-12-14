@@ -40,7 +40,11 @@ export function AgentNetworkPolicyField({
   const { data: canUpdateEnvironments } = useHasPermissions({
     environment: ["update"],
   });
-  const { data: capabilities } = useK8sCapabilities();
+  // The capabilities route needs the same permission; asking without it is a
+  // 403 the user sees as an error toast.
+  const { data: capabilities } = useK8sCapabilities(
+    canUpdateEnvironments === true,
+  );
   // The textareas keep what was typed (blank lines, a half-typed entry); the
   // policy handed up is the parsed list.
   const [domainsText, setDomainsText] = useState(

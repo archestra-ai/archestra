@@ -18,6 +18,7 @@ import type {
   CommonMcpToolDefinition,
   ConnectorRun,
   InternalMcpCatalog,
+  TaskHandlerContext,
 } from "@/types";
 
 /** Tears down an MCP server's Kubernetes deployment (k8s/mcp-server-runtime). */
@@ -155,6 +156,17 @@ export interface ChatOpsMessageReplayPort {
 }
 
 /**
+ * Runs, or resumes, one dreamer run (services/dreamer-job), for its
+ * task-queue handler.
+ */
+export interface DreamerRunPort {
+  handleDreamerRun: (
+    payload: Record<string, unknown>,
+    context: TaskHandlerContext,
+  ) => Promise<void>;
+}
+
+/**
  * Loads log content the Enterprise log archive moved to a blob provider back
  * into rows, in place (log-archive/hydrate.ee). Content gone for good (a
  * deleted provider, a file a lifecycle rule removed) leaves the marker,
@@ -199,6 +211,7 @@ export interface Ports {
   selfServiceInclude: SelfServiceIncludePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
+  dreamerRun: DreamerRunPort;
   archivedLogContent: ArchivedLogContentPort;
 }
 
@@ -261,6 +274,7 @@ const PORT_NAMES = [
   "selfServiceInclude",
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
+  "dreamerRun",
   "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 

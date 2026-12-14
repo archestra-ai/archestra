@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME_ID,
   type KnowledgeConnectorOverrides,
   MEMBER_ROLE_NAME,
+  type IacManagedLabel,
   type MessagingChannelOverrides,
   type ModelProviderOverrides,
   type OrganizationCustomFont,
@@ -468,10 +469,10 @@ class OrganizationModel {
   }
 
   /**
-   * The fields the code-managed default Dagger engine needs, for every
+   * The fields an organization's default code sandbox target needs, for every
    * organization. Projected rather than selecting whole rows: startup reconciles
-   * every organization, and a row carries base64 logos and favicons the engine
-   * has no use for. The engine's egress policy is read separately, per engine.
+   * every organization, and a row carries base64 logos and favicons the sandbox
+   * has no use for. Its egress policy is read separately, per target.
    */
   static async listDefaultEngineTargets(): Promise<
     { id: string; defaultEnvironmentNamespace: string | null }[]
@@ -678,6 +679,20 @@ class OrganizationModel {
       // have the distributed cache initialized yet.
     }
     return enabled;
+  }
+
+  /**
+   * The organization's IaC-managed label, or null when the lock is off.
+   * Read straight from the row: only writes consult it, and a cached value
+   * could still let a write through after an administrator sets the label.
+   */
+  static async getIacManagedLabel(id: string): Promise<IacManagedLabel | null> {
+    const [organization] = await db
+      .select({ label: schema.organizationsTable.iacManagedLabel })
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, id))
+      .limit(1);
+    return organization?.label ?? null;
   }
 
   /**
@@ -998,6 +1013,7 @@ class OrganizationModel {
       allowUnauthenticatedLlmProxyRequests:
         org.allowUnauthenticatedLlmProxyRequests,
       keepMediaInLogs: org.keepMediaInLogs,
+      iacManagedLabel: org.iacManagedLabel,
       allowToolAutoAssignment: org.allowToolAutoAssignment,
       agentRuntimeTiers: org.agentRuntimeTiers,
       mcpRuntimeTiers: org.mcpRuntimeTiers,

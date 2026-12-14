@@ -107,6 +107,31 @@ impl Receipts {
         self.claimed().results.push((key, holding));
     }
 
+    pub(crate) fn completed(&self, key: &OperationKey) {
+        self.claimed().operations.retain(|(held, _)| held != key);
+    }
+
+    pub(crate) fn discard_operation(&self, key: &OperationKey) -> napi::Result<()> {
+        let holding = self
+            .claimed()
+            .operations
+            .iter()
+            .find(|(held, _)| held == key)
+            .map(|(_, holding)| *holding)
+            .ok_or_else(crate::errors::lease_lost)?;
+        let operation = vec![(key.clone(), holding)];
+        match self
+            .discard_keys(operation, Vec::new())
+            .map_err(crate::errors::sql_failure)?
+        {
+            Guarded::Finished(()) => {
+                self.completed(key);
+                Ok(())
+            }
+            Guarded::Lost => Err(crate::errors::lease_lost()),
+        }
+    }
+
     /// Runs `work`, renewing this dispatch's leases while it runs. A dispatch
     /// that lost a lease stops where it is: what it would still write could not
     /// complete a receipt it no longer owns.
@@ -171,6 +196,14 @@ impl Receipts {
             let claimed = self.claimed();
             (claimed.operations.clone(), claimed.results.clone())
         };
+        self.discard_keys(operations, results)
+    }
+
+    fn discard_keys(
+        &self,
+        operations: Vec<(OperationKey, Holding)>,
+        results: Vec<(ProcessedResultKey, Holding)>,
+    ) -> Result<Guarded<()>, crate::SqlError> {
         let held = (operations.len() + results.len()) as u64;
         if held == 0 {
             return Ok(Guarded::Finished(()));

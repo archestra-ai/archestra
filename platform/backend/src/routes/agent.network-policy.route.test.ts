@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
@@ -48,10 +48,7 @@ describe("agent routes - per-agent network policy", () => {
 
   test("stores a normalized policy on create and clears it back to inherit on update", async () => {
     const app = await appFor(admin);
-    const reconcile = vi.spyOn(
-      daggerEnvironmentRuntimeManager,
-      "reconcileAgent",
-    );
+    const reconcile = vi.spyOn(codeSandboxManager, "reconcileAgent");
 
     const created = await app.inject({
       method: "POST",
@@ -168,10 +165,7 @@ describe("agent routes - per-agent network policy", () => {
 
   test("soft-delete, restore, and permanent delete each reconcile the agent's engine", async () => {
     const app = await appFor(admin);
-    const reconcile = vi.spyOn(
-      daggerEnvironmentRuntimeManager,
-      "reconcileAgent",
-    );
+    const reconcile = vi.spyOn(codeSandboxManager, "reconcileAgent");
 
     const created = await app.inject({
       method: "POST",
@@ -225,10 +219,7 @@ describe("agent routes - per-agent network policy", () => {
   test("version restore replays networkPolicy, reconciles the engine, and requires environment update permission when the policy changes", async () => {
     const memberApp = await appFor(member);
     const adminApp = await appFor(admin);
-    const reconcile = vi.spyOn(
-      daggerEnvironmentRuntimeManager,
-      "reconcileAgent",
-    );
+    const reconcile = vi.spyOn(codeSandboxManager, "reconcileAgent");
 
     // Version 1: created by member, inheriting environment policy (null)
     const created = await memberApp.inject({

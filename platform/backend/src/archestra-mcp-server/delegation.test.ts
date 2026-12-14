@@ -15,6 +15,8 @@ import {
   ToolModel,
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import * as openappaService from "@/openappa/service";
+import { NO_RETURN_SUBAGENT_COMPLETED } from "@/openappa/spawn-return-contract";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
 import { beforeEach, describe, expect, test } from "@/test";
 import { recordQueries } from "@/test/query-counter";
@@ -1202,17 +1204,19 @@ describe("self-fork and attested returns", () => {
         organizationId: organization.id,
         userId: user.id,
       });
-      const attests = (name: string) =>
+      const hasField = (name: string, field: string) =>
         Object.hasOwn(
           tools.find((tool) => tool.name === name)?.inputSchema.properties ??
             {},
-          "return_schema",
+          field,
         );
 
-      expect(attests(SELF_FORK_TOOL_NAME)).toBe(active);
-      expect(attests(`${AGENT_TOOL_PREFIX}${slugify(target.name)}`)).toBe(
-        active,
-      );
+      for (const field of ["return_label", "return_schema", "no_return"]) {
+        expect(hasField(SELF_FORK_TOOL_NAME, field)).toBe(active);
+        expect(
+          hasField(`${AGENT_TOOL_PREFIX}${slugify(target.name)}`, field),
+        ).toBe(active);
+      }
     });
   }
 
@@ -1330,5 +1334,82 @@ describe("self-fork and attested returns", () => {
 
     expect(result.isError).toBe(true);
     expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
+  });
+
+  test("a no_return bound subagent discards unwanted prose and settles with a non-error completion notice in one turn", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+  }) => {
+    config.openappa.enabled = true;
+    config.openappa.offerSigningSecret = "delegation-no-return-test-key";
+    await GuardrailsDeploymentModel.setEnabled(true);
+    const { organization, user, parent, target } = await setup({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+    });
+    const startSpy = vi
+      .spyOn(openappaService, "startRuntimeChild")
+      .mockResolvedValue({
+        contract:
+          "[appa] Your parent takes no return from you: nothing in your final message crosses to it.",
+      });
+    const loadReturnsSpy = vi
+      .spyOn(openappaService, "loadChildReturns")
+      .mockResolvedValue([]);
+    const returnSpy = vi
+      .spyOn(openappaService, "returnSubagentValue")
+      .mockResolvedValue({ kind: "admitted", value: "" });
+
+    mockExecuteA2AMessage.mockResolvedValueOnce({
+      messageId: "m1",
+      text: "I reviewed the restricted note and completed the check.",
+      finishReason: "stop",
+    });
+
+    try {
+      const result = await executeArchestraTool(
+        `${AGENT_TOOL_PREFIX}${slugify(target.name)}`,
+        {
+          message: "Review internal roadmap Q1-SECURITY.",
+          no_return: true,
+        },
+        {
+          userId: user.id,
+          agent: { id: parent.id, name: parent.name },
+          agentId: parent.id,
+          organizationId: organization.id,
+          openappaRuntimeCall: {
+            session: {
+              organization_id: organization.id,
+              caller_id: `user:${user.id}`,
+              session_id: `user:${user.id}|conv-no-return`,
+            },
+            toolCallId: "spawn-no-return-1",
+            spawn: true,
+            noReturn: true,
+          },
+        },
+      );
+
+      expect(result.isError).toBeFalsy();
+      expect((result.content[0] as any).text).toBe(
+        NO_RETURN_SUBAGENT_COMPLETED,
+      );
+      expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
+      expect(returnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operationId: "runtime-return:spawn-no-return-1:no-return",
+          value: "",
+        }),
+      );
+    } finally {
+      startSpy.mockRestore();
+      loadReturnsSpy.mockRestore();
+      returnSpy.mockRestore();
+    }
   });
 });

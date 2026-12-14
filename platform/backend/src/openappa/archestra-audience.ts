@@ -38,6 +38,7 @@ export const archestraAudience = {
     if (!parsed.success)
       return {
         kind: "failed",
+        cause: "audience_unsupported",
         reason: "the consult is not an archestra audience request",
       };
     const { declaration, artifact } = parsed.data;
@@ -49,6 +50,7 @@ export const archestraAudience = {
     )
       return {
         kind: "failed",
+        cause: "audience_unsupported",
         reason: `the policy declares templates ${JSON.stringify(declaration.templates)}, the platform serves ${JSON.stringify(SERVED_TEMPLATES)}`,
       };
     const answer =
@@ -57,7 +59,7 @@ export const archestraAudience = {
         : await principal(params.organizationId, artifact.member);
     return answer.kind === "answered"
       ? { kind: "answered", answer: { version: 1, answer: answer.value } }
-      : { kind: "failed", reason: answer.reason };
+      : { kind: "failed", cause: "audience_refused", reason: answer.reason };
   },
 };
 

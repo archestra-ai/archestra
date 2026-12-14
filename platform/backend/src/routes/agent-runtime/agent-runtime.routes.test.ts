@@ -22,6 +22,7 @@ import {
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
   RuntimeCredentialDefinitionModel,
+  ScheduleTriggerRunModel,
 } from "@/models";
 import MemberModel from "@/models/member";
 import OrganizationModel from "@/models/organization";
@@ -1058,6 +1059,43 @@ describe("Agent Runtime routes", () => {
         systemParams: expect.objectContaining({ runtimeMode: "one_shot" }),
       }),
     );
+  });
+
+  test("links a run read to the scheduled run its session started from", async ({
+    makeScheduleTrigger,
+    makeScheduleTriggerRun,
+  }) => {
+    const trigger = await makeScheduleTrigger({
+      organizationId,
+      agentId: agent.id,
+      actorUserId: user.id,
+    });
+    const scheduled = await makeScheduleTriggerRun(trigger.id, {
+      runKind: "manual",
+    });
+    const task = await createTask(agent.id);
+    await createRun({ taskId: task.id, actorUserId: user.id });
+    await ScheduleTriggerRunModel.setRuntimeTaskId({
+      runId: scheduled.id,
+      taskId: task.id,
+    });
+    const unscheduled = await createTask(agent.id);
+    await createRun({ taskId: unscheduled.id, actorUserId: user.id });
+
+    const detail = await app.inject({
+      method: "GET",
+      url: `/api/agent-runs/${task.id}`,
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json().scheduledRun).toEqual({
+      id: scheduled.id,
+      triggerId: trigger.id,
+    });
+    const other = await app.inject({
+      method: "GET",
+      url: `/api/agent-runs/${unscheduled.id}`,
+    });
+    expect(other.json().scheduledRun).toBeNull();
   });
 
   test("exposes a classified failure on run reads and leaves other runs without one", async () => {

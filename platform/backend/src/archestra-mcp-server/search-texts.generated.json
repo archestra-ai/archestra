@@ -24,7 +24,7 @@
     "searchText": "set write save store value by key in app data store, key-value storage, persist JSON object or array, per-user private or app-wide shared scope, optimistic concurrency revision check, create only if absent, claim key ownership, update app state"
   },
   "ask_user": {
-    "definitionHash": "ed5f30e91a4a1f405399d6ecd03c23fd29c6bf4f119ff2c09e7051995cecf0ac",
+    "definitionHash": "5c82ca9f36ef8e13ae275390c7c7fa41e357133369e95f8d52e7b8519adb8698",
     "searchText": "ask user multiple-choice question, pick from options, yes or no confirmation, single or multiple selection, interactive form elicitation, clarify user preference, guardrail review approval, remedy offer decision, blocked ruling, user input prompt, free-text answer"
   },
   "assign_knowledge_base_to_agent": {
@@ -124,8 +124,8 @@
     "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants"
   },
   "create_schedule_trigger": {
-    "definitionHash": "bc13a85a8f81502410ff405de6f23bb7b15b34c3a0cc4674caab103580498be1",
-    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer"
+    "definitionHash": "30abc1bcefb1f14a0420fce8f1fd7a2a87c1b225ca16132bd19bd72305d96831",
+    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule"
   },
   "create_service_account": {
     "definitionHash": "da8e9a426054135a0638da75dfe4b604e0a717cf65eff4027f50758fc5e9908a",
@@ -284,8 +284,8 @@
     "searchText": "enable scheduled task trigger by id, resume reactivate turn on paused disabled schedule, cron job recurring automation, restart scheduled runs when due, unpause schedule"
   },
   "execute_remedy_plan": {
-    "definitionHash": "fd43eb1f9beeb7c88cd0f0088e39d17fad4d436cd5f77167bd50c6ee8499ea3a",
-    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return label trust audience, declare return schema, security policy override"
+    "definitionHash": "cb457be01ca486f87a4f3139023feff64e96d80ae3d5d10de3722c79f49082ff",
+    "searchText": "apply guardrails remedy plan for blocked tool call, policy offer, user approval review, authorize action, retry blocked request, unblock, subagent return mode deferred as spoken no return, subagent return label trust audience, declare return schema, accept discard subagent answer"
   },
   "get_agent": {
     "definitionHash": "e6cbadb7426f51864c0ce63bb09f894718660a417d26782bcd1bad41018446ae",
@@ -371,6 +371,10 @@
     "definitionHash": "10646837180436605762e10419d0a0a008a479427907aa5ede551e86c7967bd3",
     "searchText": "get LLM session logs, gateway request and response history, conversation interactions, prompts and completions, paginated by limit offset, session ID or interaction ID, debug AI model calls, audit LLM traffic, inspect chat transcript"
   },
+  "get_llm_usage": {
+    "definitionHash": "0a055afee90e0a7614d4af7358110c1af92085fe281e89629c86066627d015fe",
+    "searchText": "LLM usage and spend report grouped by day, team, agent, user, virtual key credential, provider, model, source, reasoning effort; requests, failed requests, tokens, billed cost totals; daily time series, cost breakdown per team and model, usage analytics dashboard, chargeback"
+  },
   "get_mcp_gateway": {
     "definitionHash": "fbf4b444cf2dda0015f1a43c6fea304051cdee7a05b6c9b3b0b5cfc49a6af1c1",
     "searchText": "get MCP gateway details by ID or exact name, look up personal gateway, fetch gateway configuration, find Model Context Protocol server gateway, inspect gateway settings"
@@ -454,6 +458,10 @@
   "get_team": {
     "definitionHash": "4aa110f171171e783f89142b4cf141a8a575ccf1242fc957e2168c025e0151b6",
     "searchText": "get team details by ID or name, lookup group in organization, team info, member count, how many members, find team, view team"
+  },
+  "get_team_statistics": {
+    "definitionHash": "0977e346df8d497f00200fbf483b69c3c4c72d166b674612f2a25cc94c4f6530",
+    "searchText": "team usage statistics, per team LLM spend and cost report, requests, tokens, member and agent counts, cost over time chart, timeframe or custom date range, filter one team, department chargeback, which team spends most, usage dashboard, costs page data"
   },
   "get_virtual_key": {
     "definitionHash": "875f27a0d1eead41d968c80d9bd94b18ff3d3b92984c92afd3ada5ca6eb014a1",
@@ -615,6 +623,10 @@
     "definitionHash": "340bcabeeae5ddecc50d1207d3f4fdda3b43e3fd5c3cc4fea43832385c38f664",
     "searchText": "post progress update message to Slack thread for agent runtime run task, status update, notify user input or approval needed, change of plan, long wait notification, send interim message, report progress"
   },
+  "post_channel_message": {
+    "definitionHash": "1eb72c5c2fbb0d1e65d3d2cc62089d7106c45c84df559202af7d584243a93042",
+    "searchText": "send message to Slack channel, Jira issue comment or Telegram group as agent bot, post report or announcement, reply in thread, scheduled run notification, alert team, publish daily summary, update incident ticket, message permalink"
+  },
   "preview_app_tool": {
     "definitionHash": "9e8fda006407114aec15e581ec70956d831ead9f397e32455df53d44426c49fc",
     "searchText": "preview run app assigned MCP tool server-side, test tool call with arguments, inspect real output response shape schema before writing app code, debug app authoring, check auth required, sample tool result"
@@ -646,6 +658,10 @@
   "read_app": {
     "definitionHash": "5518b5d319213f90edc7dac98a68c4ca548257e15edce84e007319e9e0a9a06e",
     "searchText": "read app HTML source code, get saved app content, view stored page markup before editing, fetch specific or older version, version history, byte size, name, scope, paginate large document by character offset and limit window"
+  },
+  "read_channel_messages": {
+    "definitionHash": "339cedec048559a7942817facd5e8f6d621b3d0f1e1b052a65c8ad5892ae229b",
+    "searchText": "read Slack channel messages or Jira issue comments as agent bot, check channel history since last report, read replies in thread, see what team said, find earlier report, catch up on alerts channel, scheduled run reads feedback, ticket discussion"
   },
   "read_file": {
     "definitionHash": "1535e309dbe3ed33ac75f5b6c9af310511be91c5c2d71f0e631675f944d73383",
@@ -936,7 +952,7 @@
     "searchText": "write create file agent runtime workspace run id, save note or config text, upload base64 binary content, overwrite existing file, relative path, compose new file in sandbox filesystem"
   },
   "yell": {
-    "definitionHash": "6ef3be1d8a6c824c14e3ce233922a7b169a98af1e124da4ab9414a2f5f05fbce",
-    "searchText": "send feedback complaint report about OpenAPPA guardrails, blocked tool calls, repeated approval prompts, confusing remedy plan, user frustration, diagnostic archive, policy decisions trajectory, escalate issue to guardrails log"
+    "definitionHash": "d0d8e31ad78329f62cc382f59e72b3fe2b826b1ac1c6f26731f4eb8edac5a73f",
+    "searchText": "send feedback complaint report about OpenAPPA guardrails, blocked tool calls, repeated approval prompts, confusing remedy plan, user frustration, diagnostic archive, policy decisions trajectory, report on another investigated session or failed subagent by session id, escalate issue to guardrails log"
   }
 }

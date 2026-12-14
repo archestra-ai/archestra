@@ -11,13 +11,6 @@ import { FormDialog } from "@/components/form-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
   DialogBody,
   DialogForm,
   DialogStickyFooter,
@@ -43,6 +36,7 @@ import {
   useCreateJiraChatOpsBinding,
   useJiraChatOpsProjects,
 } from "@/lib/chatops/jira.query";
+import { ChannelSection } from "../_parts/channel-layout";
 
 type JiraBot =
   archestraApiTypes.GetJiraChatOpsConfigResponses["200"]["bots"][number];
@@ -87,23 +81,18 @@ export function JiraProjectBindings({
     ids: bots.map((bot) => bot.agentId),
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>3. Project bindings</CardTitle>
-        <CardDescription>
-          The bot answers mentions in these projects. An issue's comments stay
-          in one conversation. Use project instructions to scope the agent's
-          work.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {bindings.isError ? (
-          <QueryLoadError
-            title="Could not load Jira project bindings"
-            error={bindings.error}
-            onRetry={() => void bindings.refetch()}
-          />
-        ) : (
+    <ChannelSection
+      title="Project bindings"
+      description="The bot answers mentions in these projects. An issue's comments stay in one conversation. Use project instructions to scope the agent's work."
+    >
+      {bindings.isError ? (
+        <QueryLoadError
+          title="Could not load Jira project bindings"
+          error={bindings.error}
+          onRetry={() => void bindings.refetch()}
+        />
+      ) : (
+        <div className="rounded-md border">
           <Table>
             <TableHeader>
               <TableRow>
@@ -179,30 +168,28 @@ export function JiraProjectBindings({
               })}
             </TableBody>
           </Table>
-        )}
-        {(offset > 0 || bindings.data?.pagination.hasNext) && (
-          <div className="flex justify-end gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={offset === 0 || bindings.isFetching}
-              onClick={() => setOffset((value) => Math.max(0, value - 20))}
-            >
-              Previous
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={
-                !bindings.data?.pagination.hasNext || bindings.isFetching
-              }
-              onClick={() => setOffset((value) => value + 20)}
-            >
-              Next
-            </Button>
-          </div>
-        )}
-      </CardContent>
+        </div>
+      )}
+      {(offset > 0 || bindings.data?.pagination.hasNext) && (
+        <div className="flex justify-end gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={offset === 0 || bindings.isFetching}
+            onClick={() => setOffset((value) => Math.max(0, value - 20))}
+          >
+            Previous
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!bindings.data?.pagination.hasNext || bindings.isFetching}
+            onClick={() => setOffset((value) => value + 20)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
       {editing && (
         <EditProjectInstructions
           binding={editing}
@@ -228,7 +215,7 @@ export function JiraProjectBindings({
             });
         }}
       />
-    </Card>
+    </ChannelSection>
   );
 }
 

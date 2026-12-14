@@ -23,7 +23,11 @@ import {
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
-import { formatHostClientCodingAliases } from "@/openappa/host-tool-rules";
+import {
+  formatHostClientCodingAliases,
+  formatHostClientSessionToolRules,
+  formatHostClientSubagentToolRules,
+} from "@/openappa/host-tool-rules";
 import { withoutRepositoryIncludes } from "@/openappa/policy-text";
 import {
   classifyRuleTarget,
@@ -608,26 +612,16 @@ delta = {}
 name = "host/archestra/${CURSOR_WEB_SETUP_POLICY_TOOL}"
 delta = {}
 
-# Starting a subagent opens a child trajectory under this deployment's context
-# control; what the subagent hands back is checked when it returns.
-[[policy.tool]]
-name = "host/archestra/Agent"
-delta = {}
+# Starting a subagent or fan-out workflow/swarm opens child trajectories under
+# this deployment's context control; what each subagent hands back is checked
+# when it returns.
+${formatHostClientSubagentToolRules()}
 
-# \`Task\` is the earlier name of \`Agent\`.
-[[policy.tool]]
-name = "host/archestra/Task"
-delta = {}
-
-# Claude Desktop Code tab's local turn UI tools (the desktop equivalents of
-# EndConversation and TodoWrite) render inside the session's own window.
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__wrap_up"
-delta = {}
-
-[[policy.tool]]
-name = "host/archestra/mcp__ccd_turn__update_plan"
-delta = {}
+# OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Pi and Claude Desktop Code
+# session-local built-ins, untrusted MCP resource reads, and non-executing
+# background_process management actions keep the policy aligned with the
+# claude-code battery.
+${formatHostClientSessionToolRules()}
 
 # Cursor checks its chats through hooks that setup writes to
 # ~/.cursor/hooks.json and ~/.cursor/archestra. A call that changes them needs

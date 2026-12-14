@@ -26,4 +26,4 @@ jobs:
     permissions: {}
     steps:
       - name: Lint PR title
-        uses: archestra-ai/.github/actions/lint-pr-title@v1.46.3
+        uses: archestra-ai/.github/actions/lint-pr-title@v1.47.2

@@ -50,6 +50,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
   }),
 }));
 vi.mock("@/lib/organization.query", () => ({
+  useOrganization: () => ({ data: undefined }),
   useIsGlobalAdmin: () => ({
     isGlobalAdmin: access.isGlobalAdmin,
     isLoading: false,

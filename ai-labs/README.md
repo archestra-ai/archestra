@@ -23,7 +23,7 @@ tasks derived from real Archestra workflows, each one permanent regression prote
 start the harness-owned benchmark MCP (submit_result) in-process
   -> for each environment:
        boot a fresh backend on a new port over a fresh, migrated database
-         (on a dedicated bench Postgres the runner provisions; reusing the dev stack's Dagger engine)
+         (on a dedicated bench Postgres the runner provisions; sandboxes in the dev stack's cluster)
        -> seed: provider key + models, the env's web-pinned skills, its remote MCPs,
                 the benchmark MCP; create the env's agent and lock its tool surface
        -> for each task x model:
@@ -287,11 +287,11 @@ three tasks —
 
 ## Lifecycle: fresh backend over shared infra
 
-The harness does not run its own Tilt stack. It resolves a Dagger code-runtime engine (see the ladder
-below), provisions a dedicated bench Postgres of its own (so DB traffic skips
+The harness does not run its own Tilt stack. Its backends run code sandboxes as pods in the dev
+stack's cluster (see "Code sandboxes" below), and it provisions a dedicated bench Postgres of its own (so DB traffic skips
 Tilt's port-forward), and stands up only what must be isolated per env: a fresh database (migrated
 from scratch) plus a second backend **process** on a new port. The backend reads `process.env`
-directly, so benchmark overrides (fresh DB URL, new API/metrics ports, resolved Dagger host) take
+directly, so benchmark overrides (fresh DB URL, new API/metrics ports, the cluster's kubeconfig) take
 effect without a git worktree, a second Tilt, or any edit to `platform/.env`. The
 second backend runs the already-built `dist/server.mjs` the main stack keeps fresh, so it never
 starts a competing `tsdown --watch`. Teardown always runs: the backend process group is killed and
@@ -302,28 +302,17 @@ the benchmark database is dropped.
 commit out into a throwaway git worktree, runs a full `pnpm install --frozen-lockfile` + `pnpm build`
 (so native `*.node` addons and `dist/server.mjs` come from the branch), and spawns every env's backend
 from it — one build per run, shared by all envs. Prereqs a fresh checkout lacks are sourced from the
-dev tree: `platform/.env` is copied in and `dev/bin/dagger` is symlinked when present (otherwise the
-worktree relies on `ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN`, same as the dev tree). The worktree is
+dev tree: `platform/.env` is copied in. The worktree is
 removed on normal completion and on SIGINT/SIGTERM; `config.json` records `backend_branch` /
 `backend_commit`. This is the slower opt-in path — it conflicts with `--platform-dir`, and the bench's
-own sidecars (Postgres/Dagger) still come from the harness checkout, not the branch.
+own Postgres sidecar still comes from the harness checkout, not the branch.
 
-**Dagger host resolution.** Before booting the backend, the runner resolves a Dagger host and shares
-the first successful result across lanes (so they can't split across engines; a failed attempt isn't
-cached and the next lane re-resolves):
-
-1. `ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`, when set, is used verbatim and the ladder is skipped
-   (the prod-image / CI path supplies a `kube-pod://` host this way).
-2. Otherwise, if Docker is running **and** the engine image is already pulled, the runner brings up a
-   managed engine (`dev/docker-compose.bench-dagger.yml`) on `tcp://127.0.0.1:1245` and uses it.
-3. Otherwise, if the dev stack's port-forward is listening on `tcp://127.0.0.1:1234`, that is used.
-4. Otherwise the run **aborts immediately** with a message naming each tier it tried and the remedy.
-
-The managed engine is privileged and left running between runs so its buildkit cache stays warm
-(the compose file documents how to stop it and prune the cache volume). The runner never pulls the
-image — pre-pull it once with `docker pull registry.dagger.io/engine:<tag>` (the tag is pinned in the
-compose file). A broken sandbox no longer wastes the readiness deadline: the backend's `GET /ready`
-reports a `sandbox` field, and the runner fails fast on `disabled`/`unreachable` instead of polling.
+**Code sandboxes.** Every backend runs with `ARCHESTRA_CODE_RUNTIME_ENABLED=true` unless the env says
+otherwise, and creates its sandboxes as pods through the kubeconfig the dev stack pins
+(`platform/node_modules/.cache/orchestrator.kubeconfig`). `ARCHESTRA_ORCHESTRATOR_KUBECONFIG`, or
+`ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=true` inside a pod, points it elsewhere.
+A broken sandbox does not waste the readiness deadline: the backend's `GET /ready` reports a
+`sandbox` field, and the runner fails fast on `disabled`/`unreachable` instead of polling.
 
 ## Reproducibility
 
@@ -418,11 +407,8 @@ When a finished run contains this suite, `aggregate.json` may include an optiona
 
 ## Prerequisites
 
-- A built backend (`dist/server.mjs`, kept fresh by `tilt up`) and a reachable Dagger engine. The
-  engine can be the runner-managed one (Docker + the engine image pre-pulled) or the dev stack's
-  port-forward on `tcp://127.0.0.1:1234` (`tilt up` with `ARCHESTRA_CODE_RUNTIME_ENABLED=true`); see
-  the resolution ladder under "Lifecycle". Set `ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST` to bypass
-  resolution and point at an engine you manage.
+- A built backend (`dist/server.mjs`, kept fresh by `tilt up`) and the dev stack's cluster, which runs
+  the code sandboxes; see "Code sandboxes" under "Lifecycle".
 - Docker, so the runner can provision the dedicated bench Postgres (`dev/docker-compose.bench-pg.yml`,
   host-reachable on `localhost:5544`). This bypasses the dev stack's slow kubectl port-forward, but on
   macOS the host→Colima-VM path still crosses Colima's network proxy, which can drop a burst of idle

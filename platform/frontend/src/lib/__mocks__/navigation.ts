@@ -11,7 +11,8 @@ export const useSearchParams = vi.fn();
 export const useParams = vi.fn();
 export const notFound = vi.fn();
 export const useScrollToTopOnNavigation = vi.fn();
-export const setRoutePrefetcher = vi.fn();
+export const configureNavigation = vi.fn();
+export const isNavigationPending = vi.fn(() => false);
 export const keepsScrollPosition = vi.fn(() => false);
 export const scrollStateOf = vi.fn(() => undefined);
 

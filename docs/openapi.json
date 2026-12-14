@@ -101270,6 +101270,27 @@
                         "resourceName"
                       ],
                       "additionalProperties": false
+                    },
+                    "scheduledRun": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "triggerId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "triggerId"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -128479,7 +128500,7 @@
         "tags": [
           "Archestra CLI"
         ],
-        "description": "The shell script that sets up the MCP bridge on macOS and Linux: it downloads the archestra program and runs archestra bridge start with its arguments.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "The shell script that installs the archestra program on macOS and Linux: it downloads the program and runs archestra install with the --url it is given.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response"
@@ -128498,10 +128519,65 @@
         "tags": [
           "Archestra CLI"
         ],
-        "description": "The PowerShell script that sets up the MCP bridge on Windows: it downloads the archestra program and runs archestra bridge start with ARCHESTRA_URL and ARCHESTRA_SETUP_CODE.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "The PowerShell script that installs the archestra program on Windows: it downloads the program and runs archestra install with ARCHESTRA_URL.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response"
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/archestra-cli/{target}/info": {
+      "get": {
+        "operationId": "getArchestraCliInfo",
+        "tags": [
+          "Archestra CLI"
+        ],
+        "description": "The archestra program this deployment serves for one operating system and CPU: its version, the SHA-256 of its file, and whether the program may update itself. The program asks this to update itself.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(darwin|linux|windows)-(arm64|aarch64|x86_64|amd64)$"
+            },
+            "in": "path",
+            "name": "target",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "auto_update": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sha256",
+                    "auto_update"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         },
         "x-required-permissions": {
@@ -173198,6 +173274,25 @@
                         },
                         "newAppsLockedByDefault": {
                           "type": "boolean"
+                        },
+                        "iacManagedLabel": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "value": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "value"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -173293,7 +173388,8 @@
                         "skillToolsEnabled",
                         "mcpIdleHibernationEnabled",
                         "newAppsDisabledByDefault",
-                        "newAppsLockedByDefault"
+                        "newAppsLockedByDefault",
+                        "iacManagedLabel"
                       ],
                       "additionalProperties": false
                     },
@@ -174631,6 +174727,28 @@
                               "type": "string"
                             }
                           },
+                          "azureIdentity": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "tenantId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "clientId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "subscriptionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -174780,6 +174898,7 @@
                           "baseUrl",
                           "inferenceBaseUrl",
                           "extraHeaders",
+                          "azureIdentity",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -174874,6 +174993,28 @@
                               "type": "string"
                             }
                           },
+                          "azureIdentity": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "tenantId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "clientId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              },
+                              "subscriptionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -175023,6 +175164,7 @@
                           "baseUrl",
                           "inferenceBaseUrl",
                           "extraHeaders",
+                          "azureIdentity",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -178115,6 +178257,28 @@
                                   "type": "string"
                                 }
                               },
+                              "azureIdentity": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "tenantId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "clientId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "subscriptionId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -178264,6 +178428,7 @@
                               "baseUrl",
                               "inferenceBaseUrl",
                               "extraHeaders",
+                              "azureIdentity",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -178358,6 +178523,28 @@
                                   "type": "string"
                                 }
                               },
+                              "azureIdentity": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "tenantId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "clientId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  },
+                                  "subscriptionId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -178507,6 +178694,7 @@
                               "baseUrl",
                               "inferenceBaseUrl",
                               "extraHeaders",
+                              "azureIdentity",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -198668,6 +198856,30 @@
             "in": "query",
             "name": "error_description",
             "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/webhooks/chatops/ms-teams/images/{token}": {
+      "get": {
+        "tags": [
+          "ChatOps Webhooks"
+        ],
+        "description": "Serve an image a model drew, for a Teams message",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "in": "path",
+            "name": "token",
+            "required": true
           }
         ],
         "responses": {
@@ -376903,6 +377115,12 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "adminAccessOnly": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
                           }
                         },
                         "required": [
@@ -387863,19 +388081,12 @@
                         "installed": {
                           "type": "boolean"
                         },
-                        "missingResources": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
                         "message": {
                           "type": "string"
                         }
                       },
                       "required": [
                         "installed",
-                        "missingResources",
                         "message"
                       ],
                       "additionalProperties": false
@@ -435051,6 +435262,28 @@
                           "type": "string"
                         }
                       },
+                      "azureIdentity": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "tenantId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "subscriptionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -435200,6 +435433,7 @@
                       "baseUrl",
                       "inferenceBaseUrl",
                       "extraHeaders",
+                      "azureIdentity",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -435520,6 +435754,28 @@
                       "type": "string"
                     }
                   },
+                  "azureIdentity": {
+                    "description": "Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "tenantId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "subscriptionId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      }
+                    }
+                  },
                   "shared": {
                     "default": false,
                     "description": "Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.",
@@ -435825,6 +436081,28 @@
                         "type": "string"
                       }
                     },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -435974,6 +436252,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -436368,6 +436647,28 @@
                           "type": "string"
                         }
                       },
+                      "azureIdentity": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "tenantId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          },
+                          "subscriptionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -436517,6 +436818,7 @@
                       "baseUrl",
                       "inferenceBaseUrl",
                       "extraHeaders",
+                      "azureIdentity",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -436876,6 +437178,28 @@
                         "type": "string"
                       }
                     },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -437025,6 +437349,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -437314,6 +437639,28 @@
                       "type": "string"
                     }
                   },
+                  "azureIdentity": {
+                    "description": "Azure AI Foundry only, for a connection without an API key: the Microsoft Entra tenant and managed identity client ID it signs in as, and the subscription its deployment discovery is limited to. A value left out comes from the deployment's own identity.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "tenantId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
+                      "subscriptionId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      }
+                    }
+                  },
                   "isPrimary": {
                     "type": "boolean"
                   },
@@ -437462,6 +437809,28 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "isSystem": {
                       "type": "boolean"
@@ -437612,6 +437981,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -438265,6 +438635,28 @@
                         "type": "string"
                       }
                     },
+                    "azureIdentity": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tenantId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "subscriptionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -438414,6 +438806,7 @@
                     "baseUrl",
                     "inferenceBaseUrl",
                     "extraHeaders",
+                    "azureIdentity",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -497560,6 +497953,7 @@
                 "dismissed",
                 "non_success",
                 "timeout",
+                "saturated",
                 "transport",
                 "malformed",
                 "oversized",
@@ -497709,6 +498103,7 @@
                                       "dismissed",
                                       "non_success",
                                       "timeout",
+                                      "saturated",
                                       "transport",
                                       "malformed",
                                       "oversized",
@@ -498639,6 +499034,7 @@
                 "dismissed",
                 "non_success",
                 "timeout",
+                "saturated",
                 "transport",
                 "malformed",
                 "oversized",
@@ -498826,6 +499222,7 @@
                               "dismissed",
                               "non_success",
                               "timeout",
+                              "saturated",
                               "transport",
                               "malformed",
                               "oversized",
@@ -499275,6 +499672,7 @@
                             "dismissed",
                             "non_success",
                             "timeout",
+                            "saturated",
                             "transport",
                             "malformed",
                             "oversized",
@@ -509938,6 +510336,7 @@
                                   "dismissed",
                                   "non_success",
                                   "timeout",
+                                  "saturated",
                                   "transport",
                                   "malformed",
                                   "oversized",
@@ -510090,6 +510489,7 @@
                                   "dismissed",
                                   "non_success",
                                   "timeout",
+                                  "saturated",
                                   "transport",
                                   "malformed",
                                   "oversized",
@@ -510923,6 +511323,7 @@
                                                 "dismissed",
                                                 "non_success",
                                                 "timeout",
+                                                "saturated",
                                                 "transport",
                                                 "malformed",
                                                 "oversized",
@@ -516262,6 +516663,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -516357,7 +516777,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -518098,6 +518519,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -518193,7 +518633,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -519658,6 +520099,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -519753,7 +520213,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -520826,6 +521287,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -520921,7 +521401,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -521991,6 +522472,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -522086,7 +522586,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -524640,6 +525141,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -524735,7 +525255,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -525940,6 +526461,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -526035,7 +526575,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -527314,6 +527855,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -527409,7 +527969,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -528548,6 +529109,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -528643,7 +529223,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -528929,6 +529510,24 @@
                     "nullable": true,
                     "type": "string",
                     "minLength": 1
+                  },
+                  "iacManagedLabel": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "value"
+                    ]
                   }
                 }
               }
@@ -529732,6 +530331,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -529827,7 +530445,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -530942,6 +531561,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -531037,7 +531675,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -532089,6 +532728,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -532184,7 +532842,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -534440,6 +535099,25 @@
                     },
                     "newAppsLockedByDefault": {
                       "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -534535,7 +535213,8 @@
                     "skillToolsEnabled",
                     "mcpIdleHibernationEnabled",
                     "newAppsDisabledByDefault",
-                    "newAppsLockedByDefault"
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
                   ],
                   "additionalProperties": false
                 }
@@ -556922,6 +557601,27 @@
                           "resourceName"
                         ],
                         "additionalProperties": false
+                      },
+                      "scheduledRun": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "triggerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "triggerId"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -562603,12 +563303,16 @@
                               "agentType": {
                                 "nullable": true,
                                 "type": "string"
+                              },
+                              "usesRuntime": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
                               "id",
                               "name",
-                              "agentType"
+                              "agentType",
+                              "usesRuntime"
                             ],
                             "additionalProperties": false
                           }
@@ -562934,8 +563638,7 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                   },
                   "agentId": {
                     "type": "string",
@@ -562943,7 +563646,7 @@
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "projectId": {
-                    "description": "Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.",
+                    "description": "Project that holds the schedule. Omit to create a private project named after the schedule; agentId and name are then required.",
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -562966,7 +563669,6 @@
                   }
                 },
                 "required": [
-                  "name",
                   "cronExpression",
                   "timezone",
                   "messageTemplate"
@@ -563066,12 +563768,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -563446,12 +564152,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -563865,12 +564575,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -564523,12 +565237,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -564903,12 +565621,16 @@
                         "agentType": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "usesRuntime": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "id",
                         "name",
-                        "agentType"
+                        "agentType",
+                        "usesRuntime"
                       ],
                       "additionalProperties": false
                     }
@@ -595371,7 +596093,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) and `reasoningEffort` (the effort level each request asked for) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
+        "description": "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model`, `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on), `reasoningEffort` (the effort level each request asked for), `invocation` (`delegated` for requests an agent made as a subagent of another agent, otherwise `direct`), `parentAgentId` (the agent that delegated) and `rootAgentId` (the agent that started the run, which rolls subagent usage up into it) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, `groupBy=parentAgentId,agentId&invocation=delegated` what each agent's subagents used across sessions, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -595440,14 +596162,17 @@
                   "provider",
                   "model",
                   "source",
-                  "reasoningEffort"
+                  "reasoningEffort",
+                  "invocation",
+                  "parentAgentId",
+                  "rootAgentId"
                 ]
               }
             },
             "in": "query",
             "name": "groupBy",
             "required": false,
-            "description": "Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort. Defaults to teamId,provider,model."
+            "description": "Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort, invocation, parentAgentId, rootAgentId. Defaults to teamId,provider,model."
           },
           {
             "schema": {
@@ -595498,6 +596223,19 @@
             "name": "reasoningEffort",
             "required": false,
             "description": "Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "delegated"
+              ]
+            },
+            "in": "query",
+            "name": "invocation",
+            "required": false,
+            "description": "Only requests agents made as subagents (`delegated`), or only the rest (`direct`)."
           }
         ],
         "responses": {
@@ -595568,6 +596306,33 @@
                           },
                           "reasoningEffort": {
                             "description": "Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "invocation": {
+                            "description": "`delegated` for requests an agent made while running as a subagent of another agent, `direct` for everything else. Present when grouped by invocation.",
+                            "type": "string",
+                            "enum": [
+                              "direct",
+                              "delegated"
+                            ]
+                          },
+                          "parentAgentId": {
+                            "description": "Agent that delegated to the one that made the requests: its immediate caller. An agent that forked itself is its own parent. Null for direct requests. Present when grouped by parentAgentId.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "parentAgentName": {
+                            "description": "Null for direct requests, and when the agent no longer exists.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "rootAgentId": {
+                            "description": "Agent whose run the requests belong to: for delegated requests the agent at the start of the delegation chain, otherwise the same agent as `agentId`. Grouping by it rolls every subagent's usage up into the agent that started the run. Present when grouped by rootAgentId.",
+                            "type": "string"
+                          },
+                          "rootAgentName": {
+                            "description": "Null when the agent no longer exists.",
                             "nullable": true,
                             "type": "string"
                           },

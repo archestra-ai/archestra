@@ -38,7 +38,7 @@ export function ScheduleRunsPanel({
         : {},
   );
   const latest = useScheduleTriggerRuns(triggerId, { limit: 1 });
-  const runNow = useStartScheduleRun(triggerId);
+  const runNow = useStartScheduleRun(triggerId, trigger.data);
   const { data: session } = useSession();
   const { data: canCreate } = useHasPermissions({ project: ["create"] });
   const { data: grants } = useScopedCapabilities();

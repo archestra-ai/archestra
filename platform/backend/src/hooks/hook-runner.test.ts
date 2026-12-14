@@ -4,6 +4,14 @@ vi.mock("@/skills-sandbox/skill-sandbox-runtime-service", () => ({
   skillSandboxRuntimeService: { runCommand: vi.fn(), uploadFile: vi.fn() },
 }));
 
+// A hook runs on its agent's sandbox target; resolving it reads the database.
+vi.mock("@/skills-sandbox/agent-sandbox-target", () => ({
+  resolveAgentSandboxTarget: vi.fn(async () => ({
+    environmentId: "11111111-1111-4111-8111-111111111111",
+    namespace: "default",
+  })),
+}));
+
 import { beforeEach, describe, expect, test } from "vitest";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
 import type { HookFile } from "@/types/hook";

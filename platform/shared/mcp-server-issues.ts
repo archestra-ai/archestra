@@ -70,8 +70,8 @@ export interface McpServerIssue {
   mutedReason: string | null;
   /**
    * Set on needs-reauth issues: true when the broken connection is one the
-   * viewer's own tool calls resolve to. False means it is somebody else's
-   * connection the viewer only sees because they may manage it.
+   * viewer's own tool calls resolve to. False means it is a team or org
+   * connection the viewer only sees because they may re-authenticate it.
    */
   onViewerConnection?: boolean;
   /**
@@ -79,6 +79,19 @@ export interface McpServerIssue {
    * deployment at all for the install, as opposed to one that keeps failing.
    */
   noDeployment?: boolean;
+  /**
+   * The viewer reaches the item only through Admin access. Its issues still
+   * show on the item's row and page, but no facet counts them and they are
+   * not ranked, unless they are `viewerOwned`: the count and Action required
+   * cover what the default list shows, plus the viewer's own connections and
+   * installs wherever they are.
+   */
+  adminAccessOnly?: boolean;
+  /**
+   * Set with `adminAccessOnly` when the issue is on a personal connection or
+   * install the viewer owns.
+   */
+  viewerOwned?: boolean;
 }
 
 /** One of the viewer's own alert dismissals, as the issue rule reads it. */
@@ -99,6 +112,8 @@ export type CatalogItemForIssues = {
   multitenant: boolean;
   alertMutes?: AlertMuteForIssues[] | null;
   dynamicConnectionMcpServerId: string | null;
+  /** The viewer reaches the item only through Admin access. */
+  adminAccessOnly?: boolean;
 };
 
 /** The install fields the rule reads. */
@@ -216,10 +231,14 @@ export function attentionCatalogIds(
     // The built-in Archestra entry cannot be installed, reinstalled or
     // re-authenticated, and the list never shows it.
     if (catalogId === ARCHESTRA_MCP_CATALOG_ID) continue;
+    // Neither does the default list show an item reached only through Admin
+    // access, so only the viewer's own connections and installs on it count.
+    const counted = countedIssues(issues);
+    if (counted.length === 0) continue;
     const matches =
       audience === "muted"
-        ? issues.some((issue) => issue.muted)
-        : audienceFacetOf(issues) === audience;
+        ? counted.some((issue) => issue.muted)
+        : audienceFacetOf(counted) === audience;
     if (matches) ids.push(catalogId);
   }
   return ids;
@@ -238,7 +257,7 @@ export function attentionKindCounts(
   const counts = new Map<McpServerIssueKind, number>();
   for (const catalogId of attentionCatalogIds(issuesByCatalog, { audience })) {
     const kinds = new Set(
-      facetIssues(issuesByCatalog.get(catalogId) ?? [], audience).map(
+      facetIssues(countedIssues(issuesByCatalog.get(catalogId)), audience).map(
         (issue) => issue.kind,
       ),
     );
@@ -253,26 +272,43 @@ export function attentionKindCounts(
 export function attentionSortRank(
   issues: McpServerIssue[] | undefined,
 ): number {
-  const live = (issues ?? []).filter((issue) => !issue.muted);
-  if (live.some((issue) => issue.audience === "you")) return 0;
-  if (live.length > 0) return 1;
-  return 2;
+  return facetIssues(countedIssues(issues), "you").length > 0 ? 0 : 2;
 }
 
 /**
- * The attention order as rank tiers: items the viewer must act on, then items
- * somebody else must; everything else follows unranked. Each tier is sorted,
- * so equal inputs give equal tiers wherever they are computed.
+ * The attention order as rank tiers. There is one: the items the viewer must
+ * act on. Other people's and dismissed issues follow unranked with healthy
+ * items. The tier is sorted, so equal inputs give equal tiers wherever they
+ * are computed.
  */
 export function attentionRankTiers(
   issuesByCatalog: Map<string, McpServerIssue[]>,
 ): string[][] {
-  const tiers: string[][] = [[], []];
+  const actionable: string[] = [];
   for (const [catalogId, issues] of issuesByCatalog) {
-    const rank = attentionSortRank(issues);
-    if (rank < 2) tiers[rank].push(catalogId);
+    if (attentionSortRank(issues) === 0) actionable.push(catalogId);
   }
-  return tiers.map((tier) => tier.sort());
+  return [actionable.sort()];
+}
+
+/**
+ * The one issue an item's status shows. The viewer's own live issue comes
+ * first, because that is what ranked the item and what its actions fix; a
+ * colleague's expired sign-in on the same item must not stand in for it. Then
+ * anyone else's live issue, then a muted one, so an item whose only trouble
+ * was dismissed still says what it was. Within each, the worst kind first,
+ * since issues are kind-ordered.
+ */
+export function statusIssueOf(
+  issues: McpServerIssue[] | undefined,
+): McpServerIssue | null {
+  const all = issues ?? [];
+  return (
+    facetIssues(all, "you")[0] ??
+    all.find((issue) => !issue.muted) ??
+    all[0] ??
+    null
+  );
 }
 
 /**
@@ -418,11 +454,11 @@ const INSTALL_OWNER_OR_ADMIN_ACTS =
   "Whoever installed this connection, or an MCP installations admin, can fix it.";
 
 /**
- * The neutral notice for an installations manager when only other people's
- * connections lost their sign-in: a count, not "sign in again", because the
- * viewer's own calls do not go through those connections. Null when the
- * issues are not exactly that case, so callers fall back to
- * `describeMcpServerIssue`.
+ * The neutral notice for someone who manages team or org connections when only
+ * connections their own calls do not use lost their sign-in: a count, not
+ * "sign in again", because the viewer's own calls do not go through those
+ * connections. Null when the issues are not exactly that case, so callers
+ * fall back to `describeMcpServerIssue`.
  */
 export function describeOtherConnectionsReauth(
   issues: McpServerIssue[],
@@ -503,6 +539,16 @@ export function withSharedMultitenantStatuses({
 // ===== Internal pieces =====
 
 /**
+ * The issues the counts and the attention order read: all but those on an
+ * item reached only through Admin access that are not the viewer's own.
+ */
+function countedIssues(issues: McpServerIssue[] | undefined): McpServerIssue[] {
+  return (issues ?? []).filter(
+    (issue) => !issue.adminAccessOnly || issue.viewerOwned,
+  );
+}
+
+/**
  * The audience facet an item lands in, or null when it has nothing
  * outstanding left. Muted issues are dropped first: a muted item leaves both
  * audience counts and is reached through the Muted facet instead.
@@ -534,6 +580,15 @@ function computeItemIssues({
   const isLocal = item.serverType === "local";
   const viewerCanFix = (s: InstalledServerForIssues) =>
     canFixInstall({ server: s, viewer });
+  // The viewer's own personal connection or install: theirs to fix wherever
+  // the item sits, so it counts even on an item reached only through Admin
+  // access. Marked only there, the one place it changes a count.
+  const viewerOwns = (s: InstalledServerForIssues) =>
+    !!item.adminAccessOnly &&
+    !!viewer.userId &&
+    s.ownerId === viewer.userId &&
+    !s.teamId &&
+    s.scope !== "org";
   const push = (
     input: Omit<
       McpServerIssue,
@@ -570,6 +625,7 @@ function computeItemIssues({
       fingerprint,
       muted: !!dismissal,
       mutedReason: dismissal?.reason ?? null,
+      ...(item.adminAccessOnly ? { adminAccessOnly: true } : {}),
       ...issue,
     });
   };
@@ -623,6 +679,9 @@ function computeItemIssues({
         kind,
         audience: viewerCanFix(s) ? "you" : "others",
         serverId: item.multitenant ? undefined : s.id,
+        ...((item.multitenant ? servers.some(viewerOwns) : viewerOwns(s))
+          ? { viewerOwned: true }
+          : {}),
         ...(kind === "not-running" && entry?.state === "not_created"
           ? { noDeployment: true }
           : {}),
@@ -655,8 +714,11 @@ function computeItemIssues({
 
   // OAuth refresh failures are per connection: each has to be
   // re-authenticated by whoever owns it, so no dedup. Only the connection the
-  // viewer's own calls resolve to is theirs to fix; anybody else's is shown
-  // only to someone who may manage it, and never as "sign in again".
+  // viewer's own calls resolve to is theirs to fix. Anybody else's reaches
+  // only someone who may re-authenticate it, and never as "sign in again". A
+  // colleague's personal connection reaches nobody but its owner, admins
+  // included: only the owner can sign in to it again, so for anyone else it
+  // is somebody else's notification.
   const viewerConnections = viewerConnectionIds({
     item,
     servers,
@@ -666,12 +728,12 @@ function computeItemIssues({
     if (!s.oauthRefreshError) continue;
     const onViewerConnection = viewerConnections.has(s.id);
     const canReauthenticate = viewer.canReauthenticate(s);
-    if (!onViewerConnection && !canReauthenticate && !viewer.canManageInstalls)
-      continue;
+    if (!onViewerConnection && !canReauthenticate) continue;
     push({
       kind: "needs-reauth",
       audience: onViewerConnection && canReauthenticate ? "you" : "others",
       onViewerConnection,
+      ...(viewerOwns(s) ? { viewerOwned: true } : {}),
       serverId: s.id,
       detail:
         s.oauthRefreshErrorDescription ?? s.oauthRefreshErrorMessage ?? null,

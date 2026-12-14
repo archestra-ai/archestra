@@ -1,25 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import type { ReplayEntry } from "@archestra/sandbox-rs";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { sandboxPolicyMarkerName } from "@/k8s/dagger-environment-runtime/network-policy";
+import { sandboxPolicyMarkerName } from "@/k8s/code-sandbox/network-policy";
+import type { ReplayEntry } from "@/sandbox-runtime/types";
 import { PodSandboxBackend, podSandboxBackend } from "./pod-backend";
 
-// Stress and chaos for both code sandbox backends on one disposable Kind
-// cluster that runs a Dagger engine (docker/dagger-engine.quickstart.yaml),
-// with the sandbox-rs addon built. The same workloads run on each; every
+// Stress and chaos for code sandboxes on one disposable Kind cluster. Every
 // command's output is checked, not just its exit code. Opt in:
 // ARCHESTRA_TEST_SANDBOX_STRESS_CONTEXT=kind-archestra \
 //   ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$HOME/.kube/config \
-//   _EXPERIMENTAL_DAGGER_CLI_BIN=$HOME/.dev-bin/dagger \
-//   _EXPERIMENTAL_DAGGER_RUNNER_HOST='kube-pod://dagger-runtime-engine-0?namespace=default&container=dagger-engine' \
-//   ARCHESTRA_DAGGER_RUNTIME_IMAGE=ghcr.io/archestra-ai/sandbox-base:latest \
-//   ARCHESTRA_CODE_RUNTIME_BASE_PREBUILT=true \
+//   ARCHESTRA_CODE_RUNTIME_ENABLED=true \
+//   ARCHESTRA_CODE_RUNTIME_IMAGE=ghcr.io/archestra-ai/sandbox-base:latest \
 //   pnpm --dir backend exec vitest run src/sandbox-runtime/sandbox-stress.cluster.test.ts
-// ARCHESTRA_TEST_SANDBOX_STRESS_BACKENDS=pod (or dagger) runs one of them.
 const context = process.env.ARCHESTRA_TEST_SANDBOX_STRESS_CONTEXT;
-const only = process.env.ARCHESTRA_TEST_SANDBOX_STRESS_BACKENDS?.split(",");
 const REPORT = process.env.ARCHESTRA_TEST_SANDBOX_STRESS_REPORT;
 
 const LIMITS = {
@@ -41,7 +35,7 @@ interface Execution {
 }
 
 interface Backend {
-  name: "dagger" | "pod";
+  name: "pod";
   run(params: {
     command: string;
     replayEntries: ReplayEntry[];
@@ -78,23 +72,7 @@ describe.skipIf(!context)(
           environment,
         });
     const pod: Backend = { name: "pod", run: podRun(podSandboxBackend) };
-    const dagger: Backend = {
-      name: "dagger",
-      run: async (params) => {
-        const { runSandbox } = await import("@archestra/sandbox-rs");
-        return runSandbox({
-          limits: LIMITS,
-          command: params.command,
-          commandId: params.commandId,
-          replayEntries: params.replayEntries,
-          cwd: HOME,
-          timeoutSeconds: params.timeoutSeconds ?? TIMEOUT_SECONDS,
-        });
-      },
-    };
-    const backends = [dagger, pod].filter(
-      (backend) => !only || only.includes(backend.name),
-    );
+    const backends = [pod];
 
     /** A sandbox as the skill service drives it: its log of what ran. */
     function sandbox(backend: Backend, run = backend.run) {
@@ -363,22 +341,8 @@ describe.skipIf(!context)(
           async () => {
             let stop = false;
             let kills = 0;
-            // Pods: any sandbox's pod may vanish at any moment. Dagger: the
-            // engine every sandbox runs on restarts once.
+            // Any sandbox's pod may vanish at any moment.
             const chaos = (async () => {
-              if (backend.name === "dagger") {
-                await sleep(1_500);
-                kubectl([
-                  "delete",
-                  "pod",
-                  "-n",
-                  "default",
-                  "dagger-runtime-engine-0",
-                  "--grace-period=0",
-                ]);
-                kills++;
-                return;
-              }
               while (!stop) {
                 await sleep(1_500);
                 const pods = kubectl([
@@ -417,9 +381,6 @@ describe.skipIf(!context)(
               failures: outcome.failures.length,
               firstFailures: outcome.failures.slice(0, 3),
             });
-            if (backend.name === "dagger") {
-              await waitForEngine(kubectl);
-            }
             expect(outcome.failures).toEqual([]);
           },
           LONG,
@@ -449,7 +410,7 @@ open('built.txt','w').write(h.hex())" && echo built`,
               "head -c 12 built.txt; echo; cat fetched.txt; echo; wc -l < log.txt";
             const warm = await box.run(probe);
             // The gap: pods lose their pod (what idling out or a node loss
-            // does) and come back from their snapshot; Dagger keeps its cache.
+            // does) and come back from their snapshot.
             if (backend.name === "pod") {
               await podSandboxBackend.snapshots.settled();
               kubectl([
@@ -597,26 +558,6 @@ function percentiles(samples: number[]) {
         )
       : 0;
   return { p50: at(0.5), p95: at(0.95), p99: at(0.99), max: at(1) };
-}
-
-async function waitForEngine(kubectl: (args: string[]) => string) {
-  const deadline = Date.now() + 300_000;
-  while (Date.now() < deadline) {
-    try {
-      const phase = kubectl([
-        "get",
-        "pod",
-        "-n",
-        "default",
-        "dagger-runtime-engine-0",
-        "-o",
-        "jsonpath={.status.containerStatuses[0].ready}",
-      ]);
-      if (phase === "true") return;
-    } catch {}
-    await sleep(2_000);
-  }
-  throw new Error("The Dagger engine did not come back");
 }
 
 function sleep(ms: number): Promise<void> {

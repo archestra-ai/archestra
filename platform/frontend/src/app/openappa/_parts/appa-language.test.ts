@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatAppa, parseAppa } from "./appa-language";
+import { formatAppa, parseAppa, registerAppaLanguage } from "./appa-language";
 
 describe("formatAppa", () => {
   test("normalizes indentation, spacing and step separation", () => {
@@ -84,3 +84,70 @@ describe("parseAppa", () => {
     ]);
   });
 });
+
+describe("registerAppaLanguage", () => {
+  // Monaco's Monarch tokenizer throws while highlighting a line when a rule
+  // with one token per group matches it but leaves a group unmatched.
+  test("every group of a grouped highlighting rule matches", () => {
+    const lines = [
+      "# a comment",
+      "mcp/files/read {",
+      "mcp/read {",
+      "agent/wipe {}",
+      '  path: "/etc/secrets"',
+      "}",
+      "expect allow",
+      "expect deny",
+      "expect authority",
+      "expect authority human-approval",
+      "expect sanitizer redact",
+    ];
+    const grouped = capturedRootRules().filter(
+      (rule): rule is [RegExp, string[]] =>
+        Array.isArray(rule) && Array.isArray(rule[1]),
+    );
+    expect(grouped.length).toBeGreaterThan(0);
+
+    for (const line of lines) {
+      for (const [regex, tokens] of grouped) {
+        const match = regex.exec(line);
+        if (!match) continue;
+        expect(match.length - 1, `${regex} on \`${line}\``).toBe(tokens.length);
+        expect(
+          match.slice(1).every((group) => group !== undefined),
+          `${regex} leaves a group unmatched on \`${line}\``,
+        ).toBe(true);
+      }
+    }
+  });
+});
+
+function capturedRootRules(): unknown[] {
+  let language: { tokenizer: { root: unknown[] } } | undefined;
+  const ignore = () => ({ dispose() {} });
+  const monaco = {
+    languages: {
+      CompletionItemKind: { Keyword: 17 },
+      register: ignore,
+      setLanguageConfiguration: ignore,
+      setMonarchTokensProvider: (_id: string, definition: typeof language) => {
+        language = definition;
+        return ignore();
+      },
+      registerFoldingRangeProvider: ignore,
+      registerDocumentFormattingEditProvider: ignore,
+      registerCompletionItemProvider: ignore,
+    },
+    editor: {
+      defineTheme: ignore,
+      getModels: () => [],
+      onDidCreateModel: ignore,
+      onDidChangeModelLanguage: ignore,
+    },
+  };
+  registerAppaLanguage(
+    monaco as unknown as Parameters<typeof registerAppaLanguage>[0],
+  );
+  if (!language) throw new Error("no highlighting rules were registered");
+  return language.tokenizer.root;
+}

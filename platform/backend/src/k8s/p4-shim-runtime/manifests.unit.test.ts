@@ -17,6 +17,12 @@ import {
 
 // A scope is a connector id: one shim per connector.
 const SCOPE = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+const NODE_LOCAL_DNS_PEER = {
+  namespaceSelector: {
+    matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+  },
+  podSelector: { matchLabels: { "k8s-app": "node-local-dns" } },
+};
 const OTHER_SCOPE = "11112222-3333-4444-5555-666677778888";
 const ORG = "aaaabbbb-cccc-4ddd-8eee-ffff00001111";
 const FINGERPRINT = "0123456789abcdef0123456789abcdef";
@@ -241,6 +247,7 @@ describe("buildP4ShimNetworkPolicy", () => {
     expect(dns.to?.[0].podSelector?.matchLabels).toEqual({
       "k8s-app": "kube-dns",
     });
+    expect(dns.to).toContainEqual(NODE_LOCAL_DNS_PEER);
     expect(dns.ports?.map((p) => p.protocol)).toEqual(["UDP", "TCP"]);
   });
 

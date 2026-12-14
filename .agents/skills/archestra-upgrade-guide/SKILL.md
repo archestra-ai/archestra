@@ -79,6 +79,7 @@ Rules:
 
 - **Short beats complete-looking.** The first draft is always too long; cut it in half before review. An admin skims this page during a maintenance window.
 - One item, one or two sentences: a bold label, what changed, what to do. Old and new values in parentheses (`v1.4: 72 hours`), not prose. The reason for a change gets one clause at most, and only when the reader would otherwise push back (for example, why a permission was withdrawn).
+- A removal or replacement says why in one short sentence: what the reader gains, such as fewer dependencies or lower resource use. Put it once, before the items it covers, not on each item.
 - Say each thing once. A variable listed under **Environment Variables** is not explained again in **Behavior**; link between sections instead.
 - Scope each item to who it affects (an enterprise-only feature, a non-default Helm value) instead of warning everyone in the intro.
 - Commands only where the reader copies them. Do not narrate what a command does when its step already says it.

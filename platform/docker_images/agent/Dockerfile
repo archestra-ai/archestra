@@ -22,7 +22,7 @@ RUN apt-get update -qq \
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
+FROM dhi.io/golang:1.27.5-debian13-dev@sha256:7f1c304b58c41aa3264ac7c0ddb4fea0f656b732e2ae9a3857d4bc68b1aa0e8a AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -42,12 +42,12 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.22.3-debian13-dev@sha256:50fc8dd8255049096c6e23aada41ef8e7ffc0e1a7ba067a8c2300389e8e5c527 AS agent-base
+FROM dhi.io/node:24.23.0-debian13-dev@sha256:206a1d099d454a80417f7ae93478d16fbad777b756cf414e835b5b5a1ba70c9e AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-09
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \
@@ -345,10 +345,10 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
  # way as Python above. Digests from its SHASUMS256.txt.
  && case "${TARGETARCH}" in \
-      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
-      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+      amd64) set -- x64 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6 ;; \
+      arm64) set -- arm64 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af ;; \
     esac \
- && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
+ && set -- "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \

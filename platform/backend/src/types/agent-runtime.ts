@@ -579,6 +579,11 @@ export const GetAgentRunResponseSchema = AgentRunSessionResponseSchema.extend({
   canAttach: z.boolean().optional(),
   /** Present on the detail endpoint while an owned run is starting. */
   startupProgress: AgentRunStartupProgressSchema.nullable().optional(),
+  /** On the detail endpoint: the scheduled run this session started from. */
+  scheduledRun: z
+    .object({ id: z.string().uuid(), triggerId: z.string().uuid() })
+    .nullable()
+    .optional(),
 });
 
 export const UpdateAgentRunSchema = createUpdateSchema(schema.agentRunsTable)

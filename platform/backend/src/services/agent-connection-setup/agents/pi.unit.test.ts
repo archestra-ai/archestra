@@ -938,15 +938,6 @@ test("catalog success explicitly leaves upstream inference untested while MCP au
     { env: { ...process.env }, encoding: "utf8" },
   );
   expect(inference.stdout.trim()).toBe("401");
-  for (const filename of ["startup.sh", "startup.ps1"]) {
-    const script = readFileSync(
-      path.join(f.home, ".archestra/pi", filename),
-      "utf8",
-    );
-    expect(script).toContain("Proxy catalog/configuration");
-    expect(script).toContain("Upstream inference is not tested at startup.");
-    expect(script).not.toContain("LLM proxy (OpenAI)");
-  }
 });
 
 test("disconnect refuses symlinked mutable stores and another OAuth client before touching owned files", () => {
@@ -1006,8 +997,10 @@ while time.time() < end:
     except OSError: break
     if not chunk: break
     out += chunk
-    if not sent and (b'Press [Enter]' in out or b'(Y/n)' in out):
-        os.write(master, b'\\r')
+    if not sent and (b'Disconnect and start' in out or b'(Y/n)' in out):
+        # the outage panel gets argv[2], or Space (start still connected); a down prompt gets Enter
+        panel_key = sys.argv[2] if len(sys.argv) > 2 else ' '
+        os.write(master, (panel_key if b'Disconnect and start' in out else '\\r').encode())
         sent = True
 else: os.kill(pid, 9)
 _, status = os.waitpid(pid, 0)
@@ -1016,7 +1009,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
 `;
 
 test.each(["network", "body", "malformed", "http"])(
-  "native Pi %s failure distinguishes transport from invalid credentials before Enter",
+  "native Pi %s failure distinguishes transport from invalid credentials before a key is answered",
   (failure) => {
     const f = fixture();
     expect(f.run().status).toBe(0);
@@ -1063,7 +1056,7 @@ test.each(["network", "body", "malformed", "http"])(
       expect(existsSync(path.join(root, "connection.json")), guard.stdout).toBe(
         true,
       );
-      expect(guard.stdout).toContain("connections stay configured");
+      expect(guard.stdout).toContain("Disconnect and start Pi");
       expect(checked.status, checked.stderr).toBe(1);
       expect(JSON.parse(checked.stdout)).toMatchObject({
         transport: "down",
@@ -1101,3 +1094,28 @@ test.each(["network", "body", "malformed", "http"])(
   },
   45000,
 );
+
+// Pi's proxy and gateway only work together, so Enter has one removal to run.
+test("native Pi network failure, Enter at the outage panel restores the whole Pi connection", () => {
+  const f = fixture();
+  expect(f.run().status).toBe(0);
+  const root = path.join(f.home, ".archestra/pi");
+  writeFileSync(
+    path.join(f.home, "network.cjs"),
+    'global.fetch = async () => { throw new TypeError("synthetic transport failure"); };',
+  );
+  const guard = spawnSync(
+    "python3",
+    ["-c", outagePty, path.join(root, "startup.sh"), "\r"],
+    {
+      env: { ...process.env, HOME: f.home, PI_CODING_AGENT_DIR: "" },
+      encoding: "utf8",
+      timeout: 30000,
+    },
+  );
+  expect(guard.status, guard.stderr).toBe(0);
+  expect(existsSync(path.join(root, "connection.json")), guard.stdout).toBe(
+    false,
+  );
+  expect(guard.stdout).toContain("Disconnected Pi from Test Platform");
+}, 45000);

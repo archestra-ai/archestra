@@ -1674,19 +1674,6 @@ class McpServerModel {
       );
   }
 
-  static async findCustomServers(): Promise<McpServer[]> {
-    // Find servers that don't have a catalogId (custom installations)
-    return await db
-      .select()
-      .from(schema.mcpServersTable)
-      .where(
-        and(
-          isNull(schema.mcpServersTable.catalogId),
-          notDeleted(schema.mcpServersTable),
-        ),
-      );
-  }
-
   static async update(
     id: string,
     server: Partial<UpdateMcpServer>,
@@ -2436,60 +2423,6 @@ class McpServerModel {
       );
       throw error;
     }
-  }
-
-  /**
-   * Find an MCP server by catalogId that has a matching team from the provided team IDs.
-   * Returns the first matching server with a secretId for credential resolution.
-   * Used for dynamic team-based credential resolution.
-   */
-  static async findByCatalogIdWithMatchingTeams(
-    catalogId: string,
-    teamIds: string[],
-  ): Promise<McpServer | null> {
-    if (teamIds.length === 0) {
-      return null;
-    }
-
-    // Find MCP server with matching catalog AND matching team AND has a secretId
-    const [result] = await db
-      .select({
-        server: schema.mcpServersTable,
-        teamName: schema.teamsTable.name,
-      })
-      .from(schema.mcpServersTable)
-      .leftJoin(
-        schema.teamsTable,
-        eq(schema.mcpServersTable.teamId, schema.teamsTable.id),
-      )
-      .where(
-        and(
-          eq(schema.mcpServersTable.catalogId, catalogId),
-          inArray(schema.mcpServersTable.teamId, teamIds),
-          isNotNull(schema.mcpServersTable.secretId),
-          // Active installs only — a soft-deleted team install must not be
-          // resolved as a live credential source.
-          notDeleted(schema.mcpServersTable),
-        ),
-      )
-      .limit(1);
-
-    if (!result) {
-      return null;
-    }
-
-    const teamDetails = result.server.teamId
-      ? {
-          teamId: result.server.teamId,
-          name: result.teamName || "",
-          createdAt: result.server.createdAt,
-        }
-      : null;
-
-    return {
-      ...result.server,
-      teamDetails,
-    };
   }
 
   /**

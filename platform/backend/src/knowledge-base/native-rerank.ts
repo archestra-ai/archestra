@@ -5,6 +5,7 @@ import {
 } from "@/clients/azure-openai-credentials";
 import { normalizeAzureApiKey } from "@/clients/azure-url";
 import ModelModel from "@/models/model";
+import type { AzureIdentity } from "@/types";
 
 interface NativeRerankScore {
   index: number;
@@ -47,6 +48,7 @@ export async function callNativeRerank(params: {
   provider: SupportedProvider;
   apiKey: string | null;
   baseUrl: string | null;
+  azureIdentity?: AzureIdentity | null;
   model: string;
   query: string;
   documents: string[];
@@ -114,6 +116,7 @@ async function buildRerankRequest(params: {
   provider: SupportedProvider;
   apiKey: string | null;
   baseUrl: string | null;
+  azureIdentity?: AzureIdentity | null;
 }): Promise<{ url: string; headers: Record<string, string> }> {
   if (params.provider === "azure") {
     if (!params.baseUrl) {
@@ -129,7 +132,10 @@ async function buildRerankRequest(params: {
       return { url, headers: { "api-key": apiKey } };
     }
     if (isAzureOpenAiEntraIdEnabled()) {
-      const token = await getAzureOpenAiBearerTokenProvider(params.baseUrl)();
+      const token = await getAzureOpenAiBearerTokenProvider(
+        params.baseUrl,
+        params.azureIdentity,
+      )();
       return { url, headers: { Authorization: `Bearer ${token}` } };
     }
     throw new NativeRerankError(400, "Azure AI Foundry API key is required.");

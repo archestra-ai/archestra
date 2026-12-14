@@ -422,8 +422,10 @@ export type StartupGuardClientId = keyof typeof STARTUP_GUARD_INSTALL;
  * Version 11 adds the Copilot CLI provider-environment repair (see
  * COPILOT_LEGACY_PROVIDER_ENV_VARS) to the guard, so installed guards pick it
  * up at their next launch.
+ * Version 12 replaces the unreachable-instance prompt with a panel that can
+ * disconnect the client in one key, and stops long rows from scrolling.
  */
-export const STARTUP_GUARD_FORMAT_VERSION = 11;
+export const STARTUP_GUARD_FORMAT_VERSION = 12;
 
 /**
  * The managed instructions a deployment uses until an admin edits them. It

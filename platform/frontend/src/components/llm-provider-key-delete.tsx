@@ -27,16 +27,14 @@ export function useLlmProviderKeyDependents(params: {
   const enabled = !!params.keyId && (params.enabled ?? true);
   const virtualKeys = useAllVirtualApiKeys({
     providerApiKeyId: params.keyId ?? undefined,
-    limit: 100,
-    offset: 0,
+    everyPage: true,
     enabled,
     toastOnError: false,
   });
   const oauthClients = useOauthClients({
     capability: "llm:proxy",
     providerApiKeyId: params.keyId ?? undefined,
-    limit: 100,
-    offset: 0,
+    everyPage: true,
     enabled,
     toastOnError: false,
   });

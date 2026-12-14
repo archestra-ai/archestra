@@ -18,8 +18,6 @@ import {
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { AgentScheduleCreateDialog } from "./agent-schedule-create-dialog";
 import {
-  isManualSchedule,
-  MANUAL_SCHEDULE_DESCRIPTION,
   nextScheduleDate,
   nextScheduleTime,
   scheduleDateTime,
@@ -198,13 +196,9 @@ function AgentScheduleRow({ schedule }: { schedule: ScheduleTrigger }) {
             <span>Without a project</span>
           )}
           <span aria-hidden>·</span>
-          {isManualSchedule(schedule) ? (
-            <span>{MANUAL_SCHEDULE_DESCRIPTION}</span>
-          ) : (
-            <span title={schedule.timezone}>
-              {formatCronSchedule(schedule.cronExpression)}
-            </span>
-          )}
+          <span title={schedule.timezone}>
+            {formatCronSchedule(schedule.cronExpression)}
+          </span>
           <span aria-hidden>·</span>
           <LatestScheduleExecution schedule={schedule} />
         </div>

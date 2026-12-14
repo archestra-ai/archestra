@@ -13,7 +13,7 @@ use appa_eventlog::{
     encryption::{StorageCipher, field_context},
 };
 use appa_runtime_api::{Actor, CanonicalTool, ProposedCall, TrajectoryId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) const UNRELEASED_CALL_CODE: &str = "unreleased_call";
@@ -37,6 +37,75 @@ pub(crate) enum OperationState {
         context: Option<Value>,
     },
     Complete(CompletedOperation),
+}
+
+/// Where the runtime released a call under a result's id, when not in the session the result
+/// arrived in. Logged by the host, never shown to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UnreleasedCall {
+    /// Another trajectory of this family (its parent, a child, a sibling) released it.
+    OtherTrajectory,
+    /// A session up this family's fork line released it, and had not processed its result
+    /// before the fork.
+    ForkOrigin,
+    /// Neither this family nor its fork line released a call under this id.
+    Unknown,
+}
+
+/// Why a result found no released call: read only on that path, so a withheld result
+/// costs these lookups and a released one none.
+pub(crate) fn unreleased_call(
+    pg: &Sql<'_>,
+    input: &Input,
+    root: &str,
+    call_id: &str,
+) -> napi::Result<UnreleasedCall> {
+    let (organization_id, session_id, root, operation_id) = (
+        input.organization_id.clone(),
+        input.session_id.clone(),
+        root.to_owned(),
+        format!("call:{call_id}"),
+    );
+    pg.with_client(move |client| {
+        let in_family = client
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM openappa_sessions s JOIN openappa_operations o \
+                   ON o.organization_id = s.organization_id AND o.session_id = s.session_id \
+                   WHERE s.organization_id = $1 AND s.root = $2 AND s.session_id <> $3 \
+                   AND o.operation_id = $4)",
+                &[&organization_id, &root, &session_id, &operation_id],
+            )?
+            .get::<_, bool>(0);
+        if in_family {
+            return Ok(UnreleasedCall::OtherTrajectory);
+        }
+        let mut current = session_id;
+        for _ in 0..crate::remedy::MAX_FORK_DEPTH {
+            let Some(origin) = client
+                .query_opt(
+                    "SELECT COALESCE(forked_from, parent_id) FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current)],
+                )?
+                .and_then(|row| row.get::<_, Option<String>>(0))
+            else {
+                break;
+            };
+            let released = client
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM openappa_operations \
+                       WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3)",
+                    &[&organization_id, &origin, &operation_id],
+                )?
+                .get::<_, bool>(0);
+            if released {
+                return Ok(UnreleasedCall::ForkOrigin);
+            }
+            current = origin;
+        }
+        Ok(UnreleasedCall::Unknown)
+    })
+    .map_err(sql_failure)
 }
 
 /// Whether neither a call under `operation` nor a processed result under `result` was ever
@@ -238,10 +307,24 @@ pub(crate) fn operation_semantic(input: &Input) -> Value {
         "spawn_call_id": input.spawn_call_id,
         "child_native_id": input.child_native_id,
     });
+    if input.fan_out_spawn {
+        semantic["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        semantic["fan_out_keyed"] = Value::Bool(true);
+    }
     if let Some(declares) = &input.declares {
         semantic["declares"] = json!(declares);
     }
+    if input.clears_ahead {
+        semantic["clears_ahead"] = Value::Bool(true);
+    }
     semantic
+}
+
+/// Whether a recorded spawn call carries an explicit inline contract that clears an unspent ahead declaration.
+pub(crate) fn recorded_clears_ahead(semantic: &Value) -> bool {
+    semantic.get("clears_ahead").and_then(Value::as_bool) == Some(true)
 }
 
 /// The return a recorded call declared, read back from its semantic request.
@@ -263,6 +346,16 @@ pub(crate) fn tool_call_context(input: &Input) -> Value {
         "spawn": input.spawn,
         "presentation": input.presentation,
     });
+    // Recovery reads it back, so a re-driven spawn is released under the same naming.
+    if !input.spawn_naming.is_unnamed() {
+        context["spawn_naming"] = json!(input.spawn_naming);
+    }
+    if input.fan_out_spawn {
+        context["fan_out_spawn"] = Value::Bool(true);
+    }
+    if input.fan_out_keyed {
+        context["fan_out_keyed"] = Value::Bool(true);
+    }
     if let Some(spelling) = &input.spelling {
         context["spelling"] = Value::String(spelling.clone());
     }
@@ -597,6 +690,9 @@ pub(crate) fn finish_operation(
 pub(crate) struct YellArguments {
     pub(crate) message: String,
     pub(crate) with_trajectory: bool,
+    /// The session the report is about, as the model named it.
+    #[serde(default)]
+    pub(crate) session_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -700,6 +796,59 @@ mod tests {
     }
 
     #[test]
+    fn a_spawn_naming_is_kept_beside_its_call_and_read_back_for_recovery() {
+        let call = |event: &str, spawn: bool, naming: Option<&str>| {
+            let mut input = serde_json::json!({
+                "presenter": "attended", "organization_id": "organization",
+                "session_id": "session",
+                "event": event,
+                "operation_id": "call:spawn",
+                "tool": "Agent",
+                "arguments": {"prompt": "go"},
+                "spawn": spawn,
+            });
+            if let Some(naming) = naming {
+                input["spawn_naming"] = serde_json::json!(naming);
+            }
+            serde_json::from_value::<crate::input::Input>(input).unwrap()
+        };
+        let named = call("tool_call", true, Some("named"));
+        assert!(crate::input::validate(&named).is_ok());
+        let context = crate::operations::tool_call_context(&named);
+        let recovered = crate::remedy::recorded_call(Some(context), serde_json::json!({})).unwrap();
+        assert_eq!(
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
+            Some(appa_runtime_api::SpawnKind::Single(
+                appa_runtime_api::SpawnNaming::Named
+            ))
+        );
+
+        let unnamed = crate::operations::tool_call_context(&call("tool_call", true, None));
+        assert!(
+            unnamed.get("spawn_naming").is_none(),
+            "an old row keeps its shape"
+        );
+        let recovered = crate::remedy::recorded_call(Some(unnamed), serde_json::json!({})).unwrap();
+        assert_eq!(
+            crate::input::spawn_kind(
+                recovered.spawn,
+                recovered.spawn_naming,
+                recovered.fan_out_spawn,
+            ),
+            Some(appa_runtime_api::SpawnKind::Single(
+                appa_runtime_api::SpawnNaming::Unnamed
+            ))
+        );
+
+        assert!(crate::input::validate(&call("tool_call", false, Some("named"))).is_err());
+        assert!(crate::input::validate(&call("prompt", true, Some("named"))).is_err());
+    }
+
+    #[test]
     fn a_declared_return_is_keyed_with_its_call_and_read_back_for_recovery() {
         let spawn = |declares: Option<serde_json::Value>| -> crate::input::Input {
             let mut input = serde_json::json!({
@@ -732,18 +881,34 @@ mod tests {
                 appa_runtime_api::DeclaredArguments {
                     label: Some(appa_runtime_api::LabelSpelling::default()),
                     return_schema: Some(serde_json::json!({"type": "object"})),
+                    no_return: false,
                 }
             ))
         );
         let deferred = serde_json::json!({"deferred": true});
         let semantic = crate::operations::operation_semantic(&spawn(Some(deferred.clone())));
         assert_eq!(semantic["declares"], deferred);
+        assert!(semantic.get("clears_ahead").is_none());
+        assert!(!crate::operations::recorded_clears_ahead(&semantic));
         assert_eq!(
             crate::operations::recorded_declaration(&semantic)
                 .unwrap()
                 .map(appa_runtime_api::DeclaredReturn::from),
             Some(appa_runtime_api::DeclaredReturn::Deferred)
         );
+
+        let mut inline_deferred = spawn(Some(deferred));
+        inline_deferred.clears_ahead = true;
+        let inline_semantic = crate::operations::operation_semantic(&inline_deferred);
+        assert_ne!(
+            inline_semantic, semantic,
+            "an inline deferred override is distinct from a default deferred declaration"
+        );
+        assert_eq!(
+            inline_semantic["clears_ahead"],
+            serde_json::Value::Bool(true)
+        );
+        assert!(crate::operations::recorded_clears_ahead(&inline_semantic));
 
         let undeclared = crate::operations::operation_semantic(&spawn(None));
         assert!(undeclared.get("declares").is_none());

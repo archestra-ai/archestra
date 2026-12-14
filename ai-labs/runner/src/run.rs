@@ -157,7 +157,7 @@ pub async fn run(
         Some(git_ref) => {
             let source = crate::lifecycle::resolve_platform_dir(platform_dir, &repo_root());
             // Fail fast on a broken sandbox BEFORE the multi-minute build: preflight the source
-            // platform dir (whose `.env` is what the worktree copies) so a down Docker/Dagger aborts
+            // platform dir (whose `.env` is what the worktree copies) so a down Docker aborts
             // the run now rather than after the build. Preserves preflight's "abort before spending
             // work" property, which building first would silently defeat; the in-block preflight below
             // then hits the warmed OnceCells.
@@ -212,7 +212,7 @@ pub async fn run(
         let plan = build_run_plan(selected, lane_list);
 
         // Preflight the sandbox once, before any artifact is written: a broken sandbox (managed bench
-        // Postgres can't come up, Dagger runner host won't resolve) aborts the whole run here with a
+        // Postgres can't come up) aborts the whole run here with a
         // single error instead of every backend boot failing the same way and fanning out one
         // agent_error per (task × lane). Warms the same OnceCells `Instance::start` reads, so a healthy
         // run pays nothing.
@@ -241,14 +241,6 @@ pub async fn run(
         )
         .await?;
 
-        // Stream the managed Dagger engine's container logs into the run dir so a future engine crash is
-        // root-causeable (managed tier only; non-fatal). The host was resolved by `preflight` above.
-        let dagger_compose = repo_root()
-            .join("ai-labs")
-            .join("dev")
-            .join("docker-compose.bench-dagger.yml");
-        let dagger_logs = crate::lifecycle::capture_managed_dagger_logs(&dagger_compose, &root_run_dir).await;
-
         let ctx = RunCtx {
             root_run_dir,
             run_id,
@@ -260,12 +252,6 @@ pub async fn run(
         };
 
         let results = execute_plan(plan, ctx.clone(), workers).await;
-
-        // All sandbox work is done; stop the engine-log follower (no-op if capture was skipped). The
-        // remaining report/aggregate steps touch no sandbox, so an early `?` return below cannot leak it.
-        if let Some(guard) = dagger_logs {
-            guard.stop().await;
-        }
 
         let results = crate::results::build_report(results).map_err(RunError::Config)?;
         let report = render_markdown(&results);

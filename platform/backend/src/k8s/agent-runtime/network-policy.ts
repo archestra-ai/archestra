@@ -52,7 +52,7 @@ export const AGENT_RUNTIME_EGRESS_POLICY_CRDS = {
 /**
  * Apply the Agent Environment's effective egress policy to one run.
  *
- * Provider selection deliberately matches the MCP and Dagger runtimes:
+ * Provider selection deliberately matches the MCP and code runtimes:
  * Cilium, then GKE FQDN, then AWS ApplicationNetworkPolicy, then the standard
  * Kubernetes policy. The GKE path also emits a standard policy for CIDRs.
  */

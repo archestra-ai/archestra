@@ -19,11 +19,11 @@ test("runtime notice stacks its action and opens diagnostics on mobile", async (
     hasText: "Some agent options are unavailable.",
   });
   const message = notice.getByText(
-    "The Agent Sandbox controller is not installed.",
+    "Agent Runtime has no Kubernetes cluster to run on.",
     { exact: true },
   );
-  const install = notice.getByRole("link", { name: "Install controller" });
-  const diagnostics = notice.getByText(/Missing API resources:/);
+  const install = notice.getByRole("link", { name: "Set up Agent Runtime" });
+  const diagnostics = notice.getByText(/Configure the orchestrator/);
   const toggle = notice.getByRole("button", { name: "Show details" });
 
   await expect(install).toBeVisible();

@@ -1,7 +1,7 @@
 """Bump the Go modules that Dockerfiles pin with `go get module@vX.Y.Z`.
 
 Those pins patch the third-party CLIs built into the release images (docker,
-dagger, kind, kubectl, git tooling) past a vulnerable dependency. Dependabot
+kind, kubectl, git tooling) past a vulnerable dependency. Dependabot
 reads go.mod files only, so nothing else ever moves them.
 
 Each pinned module moves to its newest release in the same major version

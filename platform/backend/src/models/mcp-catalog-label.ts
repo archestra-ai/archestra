@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import type { LabelGetResponse, LabelWithDetails } from "@/types";
 import AgentLabelModel from "./agent-label";
@@ -85,30 +85,6 @@ class McpCatalogLabelModel {
     }
 
     return labelsMap;
-  }
-
-  static async getCatalogIdsByLabels(
-    pairs: { keyId: string; valueId: string }[],
-  ): Promise<string[]> {
-    if (pairs.length === 0) {
-      return [];
-    }
-
-    const rows = await db
-      .selectDistinct({ catalogId: schema.mcpCatalogLabelsTable.catalogId })
-      .from(schema.mcpCatalogLabelsTable)
-      .where(
-        or(
-          ...pairs.map((pair) =>
-            and(
-              eq(schema.mcpCatalogLabelsTable.keyId, pair.keyId),
-              eq(schema.mcpCatalogLabelsTable.valueId, pair.valueId),
-            ),
-          ),
-        ),
-      );
-
-    return rows.map((r) => r.catalogId);
   }
 
   /**

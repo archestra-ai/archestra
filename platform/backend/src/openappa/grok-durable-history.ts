@@ -67,3 +67,16 @@ export function parseGrokDurableHistory(text: string) {
       ),
   };
 }
+
+/**
+ * The transcript, or undefined when the text is none or cannot be read. For
+ * passes ahead of the child-return collector, which withholds an unreadable
+ * transcript on its own.
+ */
+export function readableGrokDurableHistory(text: string) {
+  try {
+    return parseGrokDurableHistory(text);
+  } catch {
+    return undefined;
+  }
+}

@@ -25,7 +25,7 @@ vi.mock("@/k8s/mcp-server-runtime/manager", () => ({
 }));
 
 import { hasPermission } from "@/auth";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import { InternalMcpCatalogModel } from "@/models";
 
@@ -432,10 +432,7 @@ describe("PATCH /api/organization/default-environment", () => {
     vi.clearAllMocks();
     mockHasPermission.mockResolvedValue({ success: true, error: null });
     const teardown = vi
-      .spyOn(
-        daggerEnvironmentRuntimeManager,
-        "teardownOrganizationDefaultEngine",
-      )
+      .spyOn(codeSandboxManager, "teardownOrganizationDefaultEngine")
       .mockResolvedValue();
     const user = await makeUser();
     const organization = await makeOrganization();

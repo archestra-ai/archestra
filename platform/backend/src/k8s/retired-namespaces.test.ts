@@ -1,6 +1,6 @@
 import { KubeConfig } from "@kubernetes/client-node";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import config from "@/config";
 import { createK8sClients, getK8sNamespace } from "@/k8s/shared";
 import { useMswServer } from "@/test/msw";
@@ -8,6 +8,18 @@ import {
   retiredNamespaceDrainer,
   retiredWorkloadNamespaces,
 } from "./retired-namespaces";
+
+// The manager's own requests, as the cluster sees them: the built-in
+// controller that serves these kinds has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
 
 const server = useMswServer();
 

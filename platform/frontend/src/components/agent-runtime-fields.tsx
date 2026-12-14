@@ -184,7 +184,7 @@ export function AgentRuntimeFields({
               <FieldDescription>
                 {runtimeEnabled === false
                   ? value === null
-                    ? "Unavailable: this cluster does not have the Agent Sandbox controller installed."
+                    ? "Unavailable: Agent Runtime has no Kubernetes cluster to run on."
                     : keepsRuntime
                       ? "Agent Runtime is off on this deployment, so runs fail until it is on again."
                       : "Agent Runtime is off on this deployment, so runs fail. Turn this off to answer in regular conversations instead."

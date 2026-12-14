@@ -165,7 +165,7 @@ class AgentRuntimeManager {
   }
 
   /**
-   * Reject a run on a cluster without the upstream Agent Sandbox controller.
+   * Reject a run when Agent Runtime has no cluster to run on.
    * Every run is a `Sandbox` custom resource; without its CRD the create
    * returns a bare 404 and the run fails before writing any output.
    */
@@ -2486,7 +2486,7 @@ const AGENT_RUNTIME_INPUT_STAGING_POLL_MS = 500;
 const AGENT_RUNTIME_POD_REMOVAL_TIMEOUT_MS = 5 * 60_000;
 const AGENT_RUNTIME_ATTACH_TIMEOUT_MS = 60_000;
 const AGENT_SANDBOX_CONTROLLER_MISSING_MESSAGE =
-  "Agent Runtime needs the Agent Sandbox controller, and this cluster does not have it installed. Ask an administrator to install it.";
+  "Agent Runtime has no Kubernetes cluster to run on. Ask an administrator to set it up.";
 
 function agentRuntimeTerminalAttachCommand(): string[] {
   return [AGENT_RUNTIME_ATTACH_SCRIPT];

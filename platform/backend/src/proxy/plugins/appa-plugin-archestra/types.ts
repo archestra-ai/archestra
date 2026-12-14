@@ -6,7 +6,6 @@ import type {
   GatewayToolIdentity,
   ToolNameResolution,
 } from "@/routes/proxy/utils/gateway-tool-names";
-import type { ApiError } from "@/types/api";
 import type { CommonToolResult } from "@/types/common-llm-format";
 
 export const APPA_PLUGIN_TRUSTED_CONTEXT: unique symbol = Symbol(
@@ -38,6 +37,15 @@ export type AppaChildTrajectoryReceiptOutput = {
   inHistory: boolean;
 };
 
+export type AppaPreflightRunToolArgs = (params: {
+  requestedName: string;
+  toolArgs: Record<string, unknown>;
+  agentId: string;
+  organizationId?: string;
+  userId?: string;
+  conversationId?: string;
+}) => Promise<string | null>;
+
 export type AppaTrustedContext = {
   /** Established by the proxy after authentication and session-root validation. */
   session: OpenAppaSession;
@@ -49,6 +57,8 @@ export type AppaTrustedContext = {
   >;
   /** What the proxy prepared for this request before any adapter saw it. */
   request: AppaPreparedRequest;
+  /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
+  preflightRunToolArgs?: AppaPreflightRunToolArgs;
   /** Server-recognized client maintenance, not a child completion. */
   compaction?: boolean;
   /** Stable teammate identity from this caller's allowed native spawn. */
@@ -72,6 +82,8 @@ export type AppaTrustedContext = {
   agentRuntimeRun?: true;
   /** Present only for the proxy's loopback Chat call path. */
   chatSource?: AppaChatSource;
+  /** Server-verified persisted conversations row ID (internal Chat and its in-process subagents). */
+  conversationId?: string;
   /** The platform's own compaction summary: its tools are read-only context, never calls. */
   summaryRequest?: true;
   /**
@@ -86,8 +98,6 @@ export type AppaTrustedContext = {
    * the new user turn.
    */
   thread?: "create" | "continue";
-  /** Deferred until the adapter has authenticated the unchanged session lineage. */
-  childReturnRefusal?: ApiError;
 };
 
 /** What a governed request's guidance insertion reads of its shape. */
@@ -123,6 +133,8 @@ export type AppaChildTrajectory = {
     spawnCallId?: string;
     /** Digest of the opening prompt the verified delegation marker closes. */
     spawnPromptDigest?: string;
+    /** True when bound to a fan-out spawn (`appa4-`, e.g. Kimi `AgentSwarm`). */
+    fanOut?: boolean;
   };
 };
 
@@ -144,6 +156,8 @@ export type AppaReviewedSession = {
 export type AppaSpawnPromptField = {
   field: string;
   kind: "text" | "items";
+  /** True when `field` is a fan-out template expanded into multiple child prompts. */
+  fanOut?: boolean;
 };
 
 export type AppaSpawnResultDisposition = "pending" | "failed";
@@ -198,7 +212,10 @@ export type AppaClientAdapter = {
     maxOptions?: number;
     /** Total gateway choices a converter can show across bounded native cards. */
     maxConvertedOptions?: number;
-    fromAskUser?(args: AskUserArguments): Record<string, unknown>;
+    fromAskUser?(
+      args: AskUserArguments,
+      context?: { headers?: IncomingHttpHeaders; requestBody?: unknown },
+    ): Record<string, unknown>;
     /** Repairs an oversized ordinary native question before host validation. */
     fromNativeQuestion?(args: unknown): AskUserArguments | undefined;
     /** Reads an ordinary converted question, never an approval review. */
@@ -282,12 +299,6 @@ export type AppaClientAdapter = {
     context: AppaMatchContext,
   ): AppaSessionIdentity | undefined;
   /**
-   * The prompt a child's opening message carries, as the spawner handed it:
-   * without the preamble this client puts in front of it. A delegation
-   * marker closes that prompt, so its digest is taken over this text.
-   */
-  childOpeningPrompt?(text: string): string;
-  /**
    * False for a client whose body fields carry no known session meaning:
    * when `extractSessionIdentity` finds nothing, the request binds the
    * credential's fallback root instead of a generic body field.
@@ -299,6 +310,12 @@ export type AppaClientAdapter = {
     sessionId: string,
   ): string | undefined;
   /**
+   * True for client-generated ephemeral side requests (such as a zero-tool tab
+   * title prompt) that carry no tools or tool history and should not open a
+   * persisted OpenAPPA trajectory.
+   */
+  isEphemeralSideRequest?(context: AppaMatchContext): boolean;
+  /**
    * For a side review, the session it assesses. A side review is a model call
    * that the client makes by itself to assess another session's action, such
    * as an approval review. It runs in a thread of its own and copies that
@@ -309,6 +326,24 @@ export type AppaClientAdapter = {
   /** True when this local tool starts a delegated child run. */
   isSpawnTool(name: string, namespace?: string, args?: unknown): boolean;
   /**
+   * True for a spawn whose child runs while the parent waits and answers in
+   * the result of the call that started it: not a background, teammate, or
+   * remote launch, whose child reports later. Its parent can decide on a
+   * narrowing answer once the child stops. Absent when the client starts no
+   * such child.
+   */
+  isForegroundSpawn?(call: { name: string; arguments: unknown }): boolean;
+  /**
+   * True when this local tool starts a fan-out spawn (`SpawnKind::FanOut`)
+   * whose children bind concurrently under a shared return floor.
+   */
+  isFanOutSpawnTool?(name: string, namespace?: string): boolean;
+  /**
+   * True when a synchronous fan-out spawn settles its fan-out window as soon
+   * as its own `tool_result` arrives on the parent (e.g. Kimi `AgentSwarm`).
+   */
+  settlesFanOutOnResult?(name: string, namespace?: string): boolean;
+  /**
    * Classifies a native spawn launch result. A successful launch stays
    * pending until the child binds the prepared fork. A failed launch closes
    * the fork so the parent can retry.
@@ -316,6 +351,11 @@ export type AppaClientAdapter = {
   classifySpawnResult?(
     result: CommonToolResult,
   ): AppaSpawnResultDisposition | undefined;
+  /**
+   * The client named to the model as reporting an error result of a spawn
+   * that never started. Without it, the model reads only that it did not start.
+   */
+  readonly spawnErrorReporter?: string;
   /** True when this local tool returns completed child output to the parent. */
   isChildCompletionResult?(result: CommonToolResult): boolean;
   /**
@@ -343,12 +383,6 @@ export type AppaClientAdapter = {
    * keeps its spawn open across turns by itself.
    */
   readonly resumesForBackgroundReturns?: true;
-  /**
-   * Automatic notifications and explicit polls can repeat the same ended
-   * value. Reuse a retained crossing only with an exact native child ID and
-   * value match; a client's envelope alone never proves a return.
-   */
-  readonly repeatsChildReturns?: true;
   /**
    * Reads a native message between agents of one session, such as a
    * teammate writing to its lead. `to` is the recipient as the client names
@@ -407,12 +441,24 @@ export type AppaClientAdapter = {
   /** True when this local tool is the child's return to its parent. */
   isChildHandbackTool?(name: string): boolean;
   /** Payload carried by a native child handback call. */
-  childHandbackValue?(args: unknown): string | undefined;
+  childHandbackValue?(args: unknown, toolName?: string): string | undefined;
+  /**
+   * Zero-information placeholder payload for a deferred native child handback,
+   * conforming to any schema declared on `requestBody` for `toolName`. Returns
+   * `undefined` when the tool's declared schema cannot be satisfied without
+   * child data, so the proxy can withhold the call instead of releasing
+   * schema-invalid arguments.
+   */
+  deferredChildHandbackValue?(params: {
+    toolName: string;
+    requestBody: unknown;
+  }): string | undefined;
   /** Rewrites a native handback so the parent receives admitted bytes and a marker. */
   rewriteChildHandback?(
     args: unknown,
     admitted: string,
-  ): string | Record<string, unknown>;
+    toolName?: string,
+  ): string | Record<string, unknown> | undefined;
   /**
    * Identifies the prompt argument in a spawn tool call.
    * Returns undefined if the tool executes within the parent trajectory.
@@ -538,15 +584,36 @@ export type AppaRelayArrival = {
   structured: boolean;
   /** Harness fields only, with no agent text. The proxy leaves this body unchanged. */
   harnessOnly?: boolean;
-  /** Exact retained receipt. A field that merely equals an older string does not count. */
-  recorded?(records: readonly string[]): boolean;
   /**
-   * Keeps the text the records show its sender sent here, and withholds the
-   * rest in the request the model reads. Records are the retained values.
+   * Found where a tool's output could have written it. Its admission only
+   * replays what already crossed: it never takes an unread peer message and
+   * never settles a spawn.
    */
-  admit(records: readonly string[]): { withheld: boolean };
+  replayOnly?: boolean;
+  /**
+   * The retained value this body carries, however the client re-rendered it;
+   * undefined when it carries none. A field that merely equals an older
+   * string does not count.
+   */
+  recorded?(records: readonly string[]): string | undefined;
+  /**
+   * Puts the record the body carries in its place, in the proxy's own
+   * framing, and withholds the rest in the request the model reads. Records
+   * are the retained crossings into this session.
+   */
+  admit(records: readonly string[]): {
+    withheld: boolean;
+    unmatched?: AppaRelayUnmatched;
+  };
   /** Replaces the text the model reads. Does not decide whether it crossed. */
   replace(text: string): void;
+};
+
+/** Why a withheld body matched no record, for the host's logs. */
+export type AppaRelayUnmatched = {
+  /** The last match the body failed. */
+  step: "exact" | "unmarked" | "handback_report" | "team_protocol";
+  recordCount: number;
 };
 
 /** The arguments of the platform's ask_user tool. */

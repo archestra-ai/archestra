@@ -23,12 +23,12 @@ flowchart LR
 
 ## Build and run
 
-Cargo fetches the OpenAPPA runtime pinned to commit `b8d63cdd` from its main
-branch. A sibling checkout is not required. Update the manifest revision, the
-lockfile and `ENGINE_VERSION` in `src/replay.rs` when adopting a newer runtime
-commit.
-The lockfile also selects `rmcp` 3.4.0, matching the runtime's MCP API. Rebuild the native addon and
-restart the backend after updating; production uses the normal Archestra image build.
+Cargo fetches the OpenAPPA revision pinned in [Cargo.toml](Cargo.toml).
+You can build without a sibling checkout. When updating the pin, use the same
+commit for every OpenAPPA dependency and for `ENGINE_VERSION` in
+[src/replay.rs](src/replay.rs). Regenerate [Cargo.lock](../Cargo.lock),
+rebuild the native addon and restart the backend. Production uses the normal
+Archestra image build.
 
 From `archestra/platform`:
 
@@ -134,6 +134,7 @@ Migration `0471_openappa_native.sql` creates the event and receipt tables. Migra
 | Table | Owner / purpose |
 | --- | --- |
 | `openappa_events` | Rust-encoded ordered event batches by root and sequence |
+| `openappa_view_checkpoints` | Latest body-detached projection checkpoint per root for cold-pod hydration (migration `0682`) |
 | `openappa_policy_files` | Original policy bytes addressed by their hash |
 | `openappa_sessions` | Scoped actor/root/parent mapping, start decision, and fork lineage (`forked_from`, `forked_at`) |
 | `openappa_operations` | Call, lifecycle, and remedy receipts |
@@ -147,6 +148,19 @@ store keeps a pool of PostgreSQL connections, each on its own thread, sized by
 or a lock while it works: each claim, renewal, event write and completion
 checks a connection out for one short transaction. The pool replaces a
 connection the server has ended.
+
+The metrics endpoint also exposes
+`appa_host_postgres_duration_seconds{component="checkout"|"query",outcome="success"|"error"}`
+for the binding's own host SQL:
+
+- `checkout` is the wait for a pooled connection, including opening or
+  checking one.
+- `query` is the host SQL closure on that connection, including database
+  execution and lock waits.
+
+A long checkout with short queries points at the pool; long queries point at
+the database or a lock. The runtime's own event-store queries and connection
+leases are not measured.
 
 Dispatches run concurrently, including dispatches of one trajectory family.
 The event log takes each family's read-decide-append steps in turn on the

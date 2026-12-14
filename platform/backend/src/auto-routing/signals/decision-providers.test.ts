@@ -65,6 +65,17 @@ describe("decisionEndpoint", () => {
     },
   );
 
+  test("Azure asks with a Microsoft Entra ID token instead of a key", () => {
+    const endpoint = decisionEndpoint({
+      provider: "azure",
+      apiKey: "entra-token",
+      entraId: true,
+      baseUrl: "https://res.cognitiveservices.azure.com/openai/v1",
+      model: "Microsoft-Decision-1.1",
+    });
+    expect(endpoint.headers).toEqual({ authorization: "Bearer entra-token" });
+  });
+
   test("a custom endpoint gets no published rate", () => {
     expect(
       decisionEndpoint({

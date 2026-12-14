@@ -7,7 +7,11 @@ import { SubscriptionSignInButton } from "@/components/account-subscription-cont
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { getApiRefusal } from "@/lib/utils/api";
 import { lazyComponent } from "@/lib/utils/preloadable-lazy";
 
@@ -242,16 +246,18 @@ export function AgentRuntimeCredentialPrompt({
       {connectable.length > 0 && (
         <InlineNotice>
           <KeyRound />
-          <span className="font-medium">
-            {allConnectableOptionalReconnect
-              ? connectable.length === 1
-                ? `${connectable[0].label} needs to be reconnected`
-                : `${connectable.length} optional connections need to be reconnected`
-              : connectable.length === 1
-                ? `${connectable[0].label} is required`
-                : `${connectable.length} connections are required`}
-          </span>
-          <InlineNoticeText>{helperText}</InlineNoticeText>
+          <InlineNoticeBody>
+            <span className="font-medium">
+              {allConnectableOptionalReconnect
+                ? connectable.length === 1
+                  ? `${connectable[0].label} needs to be reconnected`
+                  : `${connectable.length} optional connections need to be reconnected`
+                : connectable.length === 1
+                  ? `${connectable[0].label} is required`
+                  : `${connectable.length} connections are required`}
+            </span>
+            <InlineNoticeText>{helperText}</InlineNoticeText>
+          </InlineNoticeBody>
           <Button
             type="button"
             size="xs"

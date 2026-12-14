@@ -1431,7 +1431,7 @@ class ToolModel {
     // Remove stale tools that no longer exist in the Archestra tool definitions.
     // FK constraints use onDelete: "cascade" so related records are cleaned up
     // automatically — which is also why a built-in that is inactive this boot
-    // (e.g. the sandbox tools when no Dagger host is configured) must NOT be
+    // (e.g. the sandbox tools when the code runtime is off) must NOT be
     // treated as stale: `archestraToolNames` only lists the tools active this
     // boot, so deleting rows missing from it would wipe an inactive tool
     // group's rows (e.g. the sandbox tools) and cascade away every
@@ -1871,6 +1871,24 @@ class ToolModel {
   }
 
   /**
+   * Assign the given built-in Archestra tools to an agent, by short name.
+   * Tools not seeded yet are skipped.
+   */
+  static async assignArchestraToolsByShortName(
+    agentId: string,
+    shortNames: readonly ArchestraToolShortName[],
+  ): Promise<void> {
+    const organization = await OrganizationModel.getFirst();
+    archestraMcpBranding.syncFromOrganization(organization);
+    const toolIds = await ToolModel.findBuiltInToolIdsByNames(
+      shortNames.map((shortName) =>
+        archestraMcpBranding.getToolName(shortName),
+      ),
+    );
+    await AgentToolModel.createManyIfNotExists(agentId, toolIds);
+  }
+
+  /**
    * Ids of built-in Archestra catalog tool rows matching the given (full,
    * possibly branded) names. Used by the startup seed to translate the
    * newly-inserted names returned by {@link seedArchestraTools} into ids for
@@ -1960,64 +1978,6 @@ class ToolModel {
       `assigned-mcp-tools\0${agentId}\0${JSON.stringify(toolNames)}`,
       () => ToolModel.loadMcpToolsAssignedToAgent(toolNames, agentId),
     );
-  }
-
-  /**
-   * Resolve assigned tool names to their row ids using the SAME filter and
-   * ordering as {@link getMcpToolsAssignedToAgent} (the execution resolver), so
-   * callers act on the exact row that will run.
-   * First-wins per name mirrors execution's `mcpTools[0]`. Keep the WHERE/ORDER
-   * in sync with getMcpToolsAssignedToAgent.
-   */
-  static async getAssignedToolIdsByName(
-    toolNames: string[],
-    agentId: string,
-  ): Promise<Map<string, string>> {
-    if (toolNames.length === 0) {
-      return new Map();
-    }
-
-    const agentEnvironmentId = await AgentModel.findEnvironmentId(agentId);
-
-    const rows = await db
-      .select({
-        id: schema.toolsTable.id,
-        name: schema.toolsTable.name,
-      })
-      .from(schema.toolsTable)
-      .innerJoin(
-        schema.agentToolsTable,
-        eq(schema.agentToolsTable.toolId, schema.toolsTable.id),
-      )
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agentId),
-          inArray(schema.toolsTable.name, toolNames),
-          isNotNull(schema.toolsTable.catalogId),
-          toolInEnvironmentPredicate(agentEnvironmentId),
-          notDisabledAppLaunchTool(),
-          // Keep in sync with getMcpToolsAssignedToAgent: a soft-deleted
-          // catalog's tools resolve to no row, matching execution which also
-          // skips it.
-          notDeleted(schema.toolsTable),
-        ),
-      )
-      .orderBy(
-        desc(
-          ToolModel.hasHealthyMcpServerInstall(
-            schema.agentToolsTable.mcpServerId,
-          ),
-        ),
-        asc(schema.toolsTable.id),
-      );
-
-    const idsByName = new Map<string, string>();
-    for (const row of rows) {
-      if (!idsByName.has(row.name)) {
-        idsByName.set(row.name, row.id);
-      }
-    }
-    return idsByName;
   }
 
   /**
@@ -2924,25 +2884,6 @@ class ToolModel {
       (tool): tool is { name: string; catalogId: string } =>
         tool.catalogId !== null,
     );
-  }
-
-  /**
-   * Get tool IDs for multiple catalogs in a single query.
-   * Used for batch loading tool IDs across multiple catalogs.
-   */
-  static async getToolIdsByCatalogIds(catalogIds: string[]): Promise<string[]> {
-    if (catalogIds.length === 0) {
-      return [];
-    }
-
-    const tools = await db
-      .select({
-        id: schema.toolsTable.id,
-      })
-      .from(schema.toolsTable)
-      .where(inArray(schema.toolsTable.catalogId, catalogIds));
-
-    return tools.map((t) => t.id);
   }
 
   /**

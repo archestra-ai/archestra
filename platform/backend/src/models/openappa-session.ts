@@ -7,6 +7,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import {
@@ -573,51 +574,6 @@ class OpenAppaSessionModel {
   }
 
   /**
-   * Completed results already governed in this exact trajectory. A client may
-   * omit their bytes from old history without creating a new return crossing.
-   * Read IDs only: checking an omission must not reload the pruned output.
-   */
-  static async completedToolResultIds(params: {
-    organizationId: string;
-    sessionId: string;
-    callerId?: string;
-    parentId?: string;
-    toolCallIds: readonly string[];
-  }): Promise<Set<string>> {
-    if (params.toolCallIds.length === 0) return new Set();
-    const results = schema.openappaProcessedResultsTable;
-    const rows = await db
-      .select({ toolCallId: results.toolCallId })
-      .from(results)
-      .innerJoin(
-        table,
-        and(
-          eq(table.organizationId, results.organizationId),
-          eq(table.sessionId, results.sessionId),
-          eq(table.root, results.root),
-        ),
-      )
-      .where(
-        and(
-          eq(results.organizationId, params.organizationId),
-          eq(results.sessionId, params.sessionId),
-          params.callerId
-            ? and(
-                eq(results.callerId, params.callerId),
-                eq(table.callerId, params.callerId),
-              )
-            : and(isNull(results.callerId), isNull(table.callerId)),
-          params.parentId
-            ? eq(table.parentId, params.parentId)
-            : isNull(table.parentId),
-          inArray(results.toolCallId, [...params.toolCallIds]),
-          eq(results.status, "complete"),
-        ),
-      );
-    return new Set(rows.map((row) => row.toolCallId));
-  }
-
-  /**
    * The journaled output of a tool result the runtime already recorded.
    * A client echo is delivered only when it matches this text.
    */
@@ -803,6 +759,55 @@ class OpenAppaSessionModel {
       )
       .limit(1);
     return row ? clientSessionId(row.sessionId) : null;
+  }
+
+  /**
+   * The session a client session ID names, in a family `callerId` started, or
+   * any caller's when it is omitted. The family's top-level session must be
+   * the caller's too, since its export carries the whole family. Refuses an ID
+   * that names more than one family, since a guess could attach another
+   * caller's session.
+   */
+  static async findByClientSessionId(params: {
+    organizationId: string;
+    clientSessionId: string;
+    callerId?: string;
+  }): Promise<string | null> {
+    const topLevel = alias(table, "top_level");
+    const rows = await db
+      .selectDistinctOn([table.root], { sessionId: table.sessionId })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(clientId(table.sessionId), params.clientSessionId),
+          params.callerId
+            ? and(
+                eq(table.callerId, params.callerId),
+                inArray(
+                  table.root,
+                  db
+                    .select({ root: topLevel.root })
+                    .from(topLevel)
+                    .where(
+                      and(
+                        eq(topLevel.organizationId, params.organizationId),
+                        isNull(topLevel.parentId),
+                        eq(topLevel.callerId, params.callerId),
+                      ),
+                    ),
+                ),
+              )
+            : undefined,
+        ),
+      )
+      .limit(2);
+    if (rows.length > 1)
+      throw new ApiError(
+        409,
+        `Session ID "${params.clientSessionId}" names more than one session`,
+      );
+    return rows[0]?.sessionId ?? null;
   }
 
   /**

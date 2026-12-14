@@ -29,6 +29,7 @@
     "src/knowledge-base/connectors/xlsx-text-extractor.ts",
     "src/knowledge-base/context-expansion.ts",
     "src/knowledge-base/contextual-retrieval.ts",
+    "src/knowledge-base/document-date.ts",
     "src/knowledge-base/embedder.ts",
     "src/knowledge-base/embedding-clients/azure.ts",
     "src/knowledge-base/embedding-clients/bedrock.ts",

@@ -236,6 +236,54 @@ class ScheduleTriggerRunModel {
     return run ?? null;
   }
 
+  /**
+   * The scheduled run an Agent Runtime session started from. A session's later
+   * turns share its workload, so any turn of the session finds the run. The
+   * session's Agent narrows the search to that Agent's schedules through
+   * indexed columns, so an Agent with no schedule finds nothing at once.
+   */
+  static async findByRuntimeWorkload(params: {
+    organizationId: string;
+    agentId: string;
+    workloadName: string;
+  }): Promise<{ id: string; triggerId: string } | null> {
+    const sessionTasks = db
+      .select({ taskId: schema.agentRunsTable.taskId })
+      .from(schema.agentRunsTable)
+      .where(
+        and(
+          eq(schema.agentRunsTable.organizationId, params.organizationId),
+          eq(schema.agentRunsTable.workloadName, params.workloadName),
+        ),
+      );
+    const [run] = await db
+      .select({
+        id: schema.scheduleTriggerRunsTable.id,
+        triggerId: schema.scheduleTriggerRunsTable.triggerId,
+      })
+      .from(schema.scheduleTriggerRunsTable)
+      .innerJoin(
+        schema.scheduleTriggersTable,
+        eq(
+          schema.scheduleTriggersTable.id,
+          schema.scheduleTriggerRunsTable.triggerId,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.scheduleTriggersTable.agentId, params.agentId),
+          eq(
+            schema.scheduleTriggerRunsTable.organizationId,
+            params.organizationId,
+          ),
+          inArray(schema.scheduleTriggerRunsTable.runtimeTaskId, sessionTasks),
+        ),
+      )
+      .orderBy(desc(schema.scheduleTriggerRunsTable.createdAt))
+      .limit(1);
+    return run ?? null;
+  }
+
   static async findByChatConversationIds(params: {
     organizationId: string;
     conversationIds: string[];

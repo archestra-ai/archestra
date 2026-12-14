@@ -5,6 +5,7 @@ import {
   getModelReadableMimeTypes,
   INLINE_TEXT_MAX_BYTES,
   type InteractionSource,
+  isGeminiImageGenerationModel,
   isInlineableTextMimeType,
   type ModelSelection,
   PLAYWRIGHT_MCP_CATALOG_ID,
@@ -28,6 +29,11 @@ import { resolveAgentMaxOutputTokens } from "@/agents/agent-output-budget";
 import { MAX_AGENT_STEPS, runAgentStream } from "@/agents/agent-run-stream";
 import { buildAgentSystemPrompt } from "@/agents/agent-system-prompt";
 import { DelegationLoopError } from "@/agents/errors";
+import {
+  type GeneratedImageSink,
+  keepGeneratedImages,
+  LiveImageFilter,
+} from "@/agents/generated-images";
 import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import {
   isOpenAiReasoningSummaryMarkedUnsupported,
@@ -209,6 +215,12 @@ interface A2AExecuteParamsBase {
    * `subagentToolStream`.
    */
   delegationToolCallId?: string;
+  /**
+   * Collects the images a model draws in this run and in every subagent it
+   * delegates to; one sink is shared down the chain. A ChatOps run posts them
+   * into the thread.
+   */
+  generatedImages?: GeneratedImageSink;
 
   /**
    * When provided, invoked with each incremental text delta as the model
@@ -268,6 +280,7 @@ export async function executeA2AMessage(
     scheduleTriggerRunId,
     subagentToolStream,
     delegationToolCallId,
+    generatedImages,
   } = params;
 
   // Isolation key scoping per-run state (browser tabs, MCP client
@@ -415,6 +428,7 @@ export async function executeA2AMessage(
       abortSignal,
       scheduleTriggerRunId,
       runId: params.runId,
+      generatedImages,
       // Forward the same bridge so a nested delegation's tool calls surface too,
       // attributed to the nested delegation call (recursion through the chain).
       subagentToolStream,
@@ -661,10 +675,20 @@ export async function executeA2AMessage(
         },
       }),
     });
+    // Gemini's image models return an image only when asked to, as in chat.
+    const geminiImageOptions: Parameters<
+      typeof streamText
+    >[0]["providerOptions"] =
+      provider === "gemini" && isGeminiImageGenerationModel(selectedModel)
+        ? { google: { responseModalities: ["TEXT", "IMAGE"] } }
+        : undefined;
     const baseConfig = {
       model,
       system: systemPrompt,
-      tools: mcpTools,
+      // Omit tools for a model that can't take them (Gemini's image models),
+      // as chat does, instead of letting the provider reject the turn. An
+      // unknown capability is assumed supported.
+      ...(modelRow?.supportsToolCalling !== false && { tools: mcpTools }),
       stopWhen: [
         stepCountIs(MAX_AGENT_STEPS),
         repeatCeilingStopCondition(repeatTracker),
@@ -749,12 +773,14 @@ export async function executeA2AMessage(
                   }
                 : {}),
             }),
+      // No other branch above sets providerOptions for Gemini.
+      ...(geminiImageOptions && { providerOptions: geminiImageOptions }),
       // Per-step context guard: cap oversized tool results and keep the
       // accumulated step history inside the model's context window, compacting
       // the older prefix into an LLM summary when it overflows. Overrides only
       // what each step sends to the model — the loop's own state (and the
       // persisted/streamed UIMessage) keeps the full tool outputs.
-      prepareStep: async (step: { messages: ModelMessage[] }) => {
+      prepareStep: async (step: Parameters<typeof stepContextGuard>[0]) => {
         await authorizeOAuthExecution();
         const prepared = await stepContextGuard(step);
         await authorizeOAuthExecution();
@@ -815,6 +841,7 @@ export async function executeA2AMessage(
               parentToolCallId: delegationToolCallId,
             })
           : undefined;
+      const liveImages = new LiveImageFilter();
 
       const uiMessageStreamConsumption = consumeReadableStream({
         stream: stream
@@ -848,7 +875,10 @@ export async function executeA2AMessage(
             new TransformStream<UIMessageChunk, UIMessageChunk>({
               async transform(chunk, controller) {
                 emitLiveSubagentToolCall?.(chunk);
-                await params.onUiMessageChunk?.(chunk);
+                // A live view gets each drawn image once, like the reply.
+                for (const live of liveImages.filter(chunk)) {
+                  await params.onUiMessageChunk?.(live);
+                }
                 controller.enqueue(chunk);
               },
             }),
@@ -922,6 +952,29 @@ export async function executeA2AMessage(
         if (part.type === "text") {
           part.text = stripThinkingBlocks(part.text);
         }
+      }
+
+      // Images the model drew become the user's files, delivered with the run.
+      const images = await keepGeneratedImages({
+        message: responseUiMessage,
+        organizationId,
+        userId,
+        agentName: agent.name,
+        runId: params.runId,
+        sink: generatedImages,
+      });
+      // A delegating agent reads only this text, so say the image is on its way
+      // rather than let it tell the person no image was made.
+      if (images.length > 0 && parentDelegationChain) {
+        finalText = [
+          finalText.trim(),
+          ...images.map(
+            (image) =>
+              `[The image ${image.filename} is attached to the reply for the person.]`,
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n\n");
       }
 
       // Surface this run's tool calls on the caller's conversation, attributed

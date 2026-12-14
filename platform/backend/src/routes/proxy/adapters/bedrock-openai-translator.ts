@@ -45,13 +45,18 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
   const loose = req as Loose;
   const system: NonNullable<BedrockRequest["system"]> = [];
   const messages: BedrockMessage[] = [];
+  let omittedOpeningUser = false;
+  let assistantHasToolUse = false;
 
   for (const m of req.messages ?? []) {
     const role = (m as Loose).role as string;
     if (role === "system" || role === "developer") {
       const blocks = textContentToBedrock((m as Loose).content);
       appendCacheMarker(blocks, (m as Loose).cache_control);
-      system.push(...blocks);
+      appendBlocks(
+        system,
+        system.length ? blocks : fromFirstContentBlock(blocks),
+      );
       continue;
     }
 
@@ -60,7 +65,28 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         userContentToBedrock((m as Loose).content),
       );
       appendCacheMarker(content, (m as Loose).cache_control);
-      messages.push({ role: "user", content });
+      const previous = messages.at(-1);
+      if (previous?.role === "user" && !("toolResult" in previous.content[0])) {
+        appendBlocks(previous.content, content);
+        continue;
+      }
+      const turn = fromFirstContentBlock(content);
+      if (previous?.role === "user") {
+        // Leading checkpoints still mark the prefix ending at the tool result.
+        appendBlocks(
+          previous.content,
+          content.slice(0, content.length - turn.length),
+        );
+        if (turn.length) {
+          // Some Converse models reject ordinary content in a tool-result turn.
+          messages.push({
+            role: "assistant",
+            content: [{ text: "Acknowledged." }],
+          });
+        }
+      }
+      if (turn.length) messages.push({ role: "user", content: turn });
+      else if (!previous) omittedOpeningUser = true;
       continue;
     }
 
@@ -78,7 +104,30 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
         }
       }
       appendCacheMarker(content, (m as Loose).cache_control);
-      messages.push({ role: "assistant", content });
+      const previous = messages.at(-1);
+      if (previous?.role === "assistant") {
+        // Parallel Responses calls belong to one assistant turn. Ordinary text
+        // cannot follow toolUse until the matching results have been supplied.
+        if (assistantHasToolUse && content.some((block) => "text" in block)) {
+          throw new ApiError(
+            400,
+            "A Bedrock assistant tool call must be followed by its tool result",
+          );
+        }
+        appendBlocks(previous.content, content);
+      } else {
+        const turn = fromFirstContentBlock(content);
+        if (!turn.length) continue;
+        if (!previous && omittedOpeningUser) {
+          messages.push({
+            role: "user",
+            content: [{ text: "[Empty user message]" }],
+          });
+        }
+        messages.push({ role: "assistant", content: turn });
+        assistantHasToolUse = false;
+      }
+      assistantHasToolUse ||= content.some((block) => "toolUse" in block);
       continue;
     }
 
@@ -98,7 +147,13 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
       appendCacheMarker(blocks, (m as Loose).cache_control);
       const prev = messages[messages.length - 1];
       if (prev && prev.role === "user") {
-        prev.content.push(...blocks);
+        if (!("toolResult" in prev.content[0])) {
+          throw new ApiError(
+            400,
+            "A Bedrock tool result must follow an assistant tool call",
+          );
+        }
+        appendBlocks(prev.content, blocks);
       } else {
         messages.push({
           role: "user",
@@ -553,22 +608,38 @@ export function newChatcmplId(): string {
 
 function textContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (content == null) return [];
-  if (typeof content === "string") return content ? [{ text: content }] : [];
+  if (typeof content === "string")
+    return content.trim() ? [{ text: content }] : [];
   if (!Array.isArray(content)) return [];
-  return content.flatMap((part: Loose) => {
+  const blocks: BedrockContentBlock[] = [];
+  for (const part of content as Loose[]) {
     if (part?.type !== "text" && part?.type !== "refusal") {
       if (part?.cache_control !== undefined)
         throw new ApiError(
           400,
           "Unsupported Bedrock content part with cache_control",
         );
-      return [];
+      continue;
     }
     const text = String(part.text ?? part.refusal ?? "");
-    const blocks: BedrockContentBlock[] = text ? [{ text }] : [];
+    if (text.trim()) blocks.push({ text });
     appendCacheMarker(blocks, part?.cache_control);
-    return blocks;
-  });
+  }
+  return blocks;
+}
+
+function appendBlocks<T>(target: T[], blocks: T[]): void {
+  for (const block of blocks) target.push(block);
+}
+
+// A new Converse turn cannot start with a checkpoint. For a continuation of
+// an existing turn, the preceding blocks already provide the cacheable prefix.
+function fromFirstContentBlock(
+  blocks: BedrockContentBlock[],
+): BedrockContentBlock[] {
+  const first = blocks.findIndex((block) => !("cachePoint" in block));
+  if (first < 0) return [];
+  return first === 0 ? blocks : blocks.slice(first);
 }
 
 function appendCacheMarker(blocks: BedrockContentBlock[], marker: Loose): void {
@@ -622,13 +693,14 @@ const BEDROCK_DOCUMENT_FORMATS: Record<string, string> = {
 
 function userContentToBedrock(content: unknown): BedrockContentBlock[] {
   if (typeof content === "string") {
-    return [{ text: content }];
+    return content.trim() ? [{ text: content }] : [];
   }
   if (!Array.isArray(content)) return [];
   const out: BedrockContentBlock[] = [];
   for (const part of content as Loose[]) {
     if (part?.type === "text") {
-      out.push({ text: String(part.text ?? "") });
+      const text = String(part.text ?? "");
+      if (text.trim()) out.push({ text });
     } else if (part?.type === "image_url") {
       const url = String(part.image_url?.url ?? "");
       const block = imageUrlToBlock(url);

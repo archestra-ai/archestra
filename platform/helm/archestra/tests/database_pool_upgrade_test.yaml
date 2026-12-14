@@ -156,7 +156,7 @@ tests:
     template: archestra-platform.yaml
     documentIndex: 1
     set:
-      archestra.database.connectionBudget: 338
+      archestra.database.connectionBudget: 650
       archestra.horizontalPodAutoscaler.enabled: true
     asserts:
       - contains:
@@ -169,7 +169,7 @@ tests:
     template: archestra-worker.yaml
     documentIndex: 0
     set:
-      archestra.database.connectionBudget: 338
+      archestra.database.connectionBudget: 650
       archestra.horizontalPodAutoscaler.enabled: true
     asserts:
       - contains:
@@ -185,7 +185,7 @@ tests:
       archestra.database.connectionBudget: 0
     asserts:
       - failedTemplate:
-          errorMessage: "Configuration error: archestra.database.connectionBudget (0) must provide at least 13 connections (1 query, 10 cache, 2 listeners) for each of the 26 peak backend pods."
+          errorMessage: "Configuration error: archestra.database.connectionBudget (0) must provide at least 25 connections (1 query, 10 cache, 2 listeners, 12 Guardrails) for each of the 26 peak backend pods."
 
   - it: rejects an explicit budget of 200 for the existing HPA configuration
     template: migration-job.yaml
@@ -194,4 +194,23 @@ tests:
       archestra.database.connectionBudget: 200
     asserts:
       - failedTemplate:
-          errorMessage: "Configuration error: archestra.database.connectionBudget (200) must provide at least 13 connections (1 query, 10 cache, 2 listeners) for each of the 26 peak backend pods."
+          errorMessage: "Configuration error: archestra.database.connectionBudget (200) must provide at least 25 connections (1 query, 10 cache, 2 listeners, 12 Guardrails) for each of the 26 peak backend pods."
+
+  - it: preserves both pool limits inherited from envFrom with no budget
+    template: archestra-platform.yaml
+    documentIndex: 1
+    set:
+      archestra.envFrom:
+        - configMapRef:
+            name: database-pools
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_DATABASE_POOL_MAX
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS
+          any: true

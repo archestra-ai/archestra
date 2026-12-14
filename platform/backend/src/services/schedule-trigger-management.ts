@@ -36,8 +36,8 @@ export const SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME =
 export async function createScheduleTriggerWithProject(params: {
   body: Omit<
     z.infer<typeof CreateScheduleTriggerBodySchema>,
-    "projectId" | "agentId"
-  > & { agentId: string };
+    "projectId" | "agentId" | "name"
+  > & { agentId: string; name: string };
   userId: string;
   organizationId: string;
 }): Promise<{ trigger: ScheduleTrigger; created: boolean }> {
@@ -125,6 +125,7 @@ export async function createScheduleTrigger(params: {
   // access; a caller who can't (e.g. a basic-user role) omits it and we fall
   // back to the project's default agent, then the org's.
   let agentId: string;
+  let agentName: string;
   if (body.agentId) {
     const agent = await AgentModel.findById(body.agentId, userId, isAgentAdmin);
     if (!agent) {
@@ -137,9 +138,11 @@ export async function createScheduleTrigger(params: {
       throw new ApiError(400, "Scheduled triggers require an internal agent");
     }
     agentId = agent.id;
+    agentName = agent.name;
   } else if (project.defaultAgent) {
     // Already re-validated as a live, org-scoped chat agent by the read.
     agentId = project.defaultAgent.id;
+    agentName = project.defaultAgent.name;
   } else {
     const defaultAgent = await AgentModel.findDefaultByType({
       organizationId,
@@ -152,13 +155,15 @@ export async function createScheduleTrigger(params: {
       );
     }
     agentId = defaultAgent.id;
+    agentName = defaultAgent.name;
   }
 
   await requireRuntimeForServiceAccountActor({ actorUserId: userId, agentId });
 
-  const trigger = await ScheduleTriggerModel.create({
+  const name = body.name?.trim();
+  return ScheduleTriggerModel.create({
     organizationId,
-    name: body.name,
+    ...(name ? { name } : { agentName }),
     agentId,
     projectId,
     messageTemplate: body.messageTemplate,
@@ -167,8 +172,6 @@ export async function createScheduleTrigger(params: {
     enabled: body.enabled ?? true,
     actorUserId: userId,
   });
-
-  return trigger;
 }
 
 export async function updateScheduleTrigger(params: {

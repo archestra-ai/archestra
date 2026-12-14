@@ -250,13 +250,6 @@ function staticChecks(workspace: string, tests: boolean): WorkspaceCheck[] {
         [],
         { standalone: true },
       ),
-      nodeCheck(
-        workspace,
-        "sandbox base",
-        "src/standalone-scripts/check-sandbox-base-sync.ts",
-        [],
-        { standalone: true },
-      ),
       {
         label: "test import boundaries (backend)",
         command: "dependency-cruiser",

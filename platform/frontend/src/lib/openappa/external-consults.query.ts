@@ -12,43 +12,11 @@ const {
   getOpenappaGuardrailEvents,
 } = archestraApiSdk;
 
-type ConsultsQuery = NonNullable<
-  archestraApiTypes.GetOpenappaExternalConsultsData["query"]
->;
 type ConsultsResponse =
   archestraApiTypes.GetOpenappaExternalConsultsResponses["200"];
 
 export type ExternalConsult = ConsultsResponse["data"][number];
 export type ExternalConsultOutcome = ExternalConsult["outcome"];
-export type ExternalConsultFilters = Pick<
-  ConsultsQuery,
-  "search" | "outcome" | "from" | "to"
->;
-
-export function useExternalConsults({
-  filters,
-  limit = DEFAULT_TABLE_LIMIT,
-  cursor,
-}: {
-  filters: ExternalConsultFilters;
-  limit?: number;
-  cursor?: string;
-}) {
-  return useQuery({
-    queryKey: [...EXTERNAL_CONSULTS_QUERY_KEY, { filters, limit, cursor }],
-    // A new page or a minute tick keeps the rows on screen until the
-    // answer lands, so the table never blanks and loses its scroll.
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const response = await getOpenappaExternalConsults({
-        query: { ...filters, limit, cursor },
-      });
-      // The table renders its own QueryLoadError panel; don't also toast.
-      throwOnApiError(response.error, { toastOnError: false });
-      return response.data ?? emptyResponse(limit);
-    },
-  });
-}
 
 type GuardrailEventsQuery = NonNullable<
   archestraApiTypes.GetOpenappaGuardrailEventsData["query"]
@@ -172,7 +140,3 @@ const EXTERNAL_CONSULTS_QUERY_KEY = ["openappa-external-consults"] as const;
 
 /** A session's consults are read 100 at a time, up to this many pages. */
 const SESSION_CONSULT_PAGES = 10;
-
-function emptyResponse(limit: number): ConsultsResponse {
-  return { data: [], pagination: { limit, nextCursor: null, hasNext: false } };
-}

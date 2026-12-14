@@ -83,7 +83,7 @@ describe("expandQuery", () => {
   it("returns single query when no reranker config", async () => {
     mockResolveRerankerConfig.mockResolvedValue(null);
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -104,7 +104,7 @@ describe("expandQuery", () => {
       provider: "azure",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -122,7 +122,7 @@ describe("expandQuery", () => {
       keyword: "keyword one\nkeyword two\nkeyword three",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -165,7 +165,7 @@ describe("expandQuery", () => {
       keyword: "unique keyword\ntest query",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -191,7 +191,7 @@ describe("expandQuery", () => {
       keyword: "keyword one\nkeyword two",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -212,7 +212,7 @@ describe("expandQuery", () => {
       keyword: { fail: true },
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -231,7 +231,7 @@ describe("expandQuery", () => {
       keyword: "kw1\nkw2\nkw3\nkw4\nkw5",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -248,7 +248,7 @@ describe("expandQuery", () => {
       keyword: "keyword one",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -267,7 +267,7 @@ describe("expandQuery", () => {
       keyword: "kw1\n\n  \nkw2\n",
     });
 
-    const result = await expandQuery({
+    const { queries: result } = await expandQuery({
       queryText: "test query",
       organizationId: "org-1",
     });
@@ -276,6 +276,127 @@ describe("expandQuery", () => {
     expect(keywords).toHaveLength(2);
     expect(keywords[0].queryText).toBe("kw1");
     expect(keywords[1].queryText).toBe("kw2");
+  });
+
+  describe("relative dates", () => {
+    // Captures what the keyword call sends, while answering like the model.
+    function captureKeywordPrompt(keyword: string) {
+      const captured = { system: "", user: "" };
+      server.use(
+        http.post(`${TEST_BASE_URL}/chat/completions`, async ({ request }) => {
+          const body = (await request.json()) as {
+            messages: Array<{ role: string; content: string }>;
+          };
+          const system =
+            body.messages.find((m) => m.role === "system")?.content ?? "";
+          if (!system.includes("BM25")) return chatCompletion("rephrased");
+          captured.system = system;
+          captured.user =
+            body.messages.find((m) => m.role === "user")?.content ?? "";
+          return chatCompletion(keyword);
+        }),
+      );
+      return captured;
+    }
+
+    it("fills the recency examples from the real date, across a year boundary", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2027-01-01T03:00:00Z"));
+      const captured = captureKeywordPrompt("standup notes");
+
+      await expandQuery({
+        queryText: "notes from our latest standup",
+        organizationId: "org-1",
+      });
+
+      expect(captured.system).toContain("The current date is 2027-01-01.");
+      expect(captured.user).toContain("(2027-01-01)");
+      expect(captured.user).toContain('"standup notes 2027-01"');
+      expect(captured.user).toContain('"standup notes January 2027"');
+      expect(captured.user).toContain('"incident report 2026-12-31"');
+      expect(captured.user).not.toMatch(/\{[a-z_]+\}/);
+      expect(captured.user).toContain("notes from our latest standup");
+    });
+
+    it("passes a query that contains placeholder text through unchanged", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      const captured = captureKeywordPrompt("template");
+
+      await expandQuery({
+        queryText: "where is {yesterday} used in templates",
+        organizationId: "org-1",
+      });
+
+      expect(captured.user).toContain("where is {yesterday} used in templates");
+    });
+
+    it("keeps the undated query when the model returns only dated keywords", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      captureKeywordPrompt(
+        "standup notes 2026-12\nstandup notes December 2026\nstandup 2026-12-07\nstandup 2026-12-06",
+      );
+
+      const { queries: result } = await expandQuery({
+        queryText: "notes from our latest standup",
+        organizationId: "org-1",
+      });
+
+      expect(result[0]).toEqual({
+        queryText: "notes from our latest standup",
+        weight: 0.5,
+        type: "semantic",
+      });
+      expect(
+        result.filter((q) => q.type === "keyword").map((q) => q.queryText),
+      ).toEqual([
+        "standup notes 2026-12",
+        "standup notes December 2026",
+        "standup 2026-12-07",
+      ]);
+    });
+  });
+
+  describe("latest-item intent", () => {
+    it("flags the query and keeps the marker out of the keyword queries", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      // Models decorate lines, and the marker must not take a keyword slot
+      // even when it comes first and there are three keyword lines after it.
+      serveExpansion({
+        semantic: "last daily meeting",
+        keyword:
+          "**LATEST**\ndaily meeting\ndaily meeting 2026-12\ndaily meeting December 2026",
+      });
+
+      const { queries, wantsLatest } = await expandQuery({
+        queryText: "what was our last daily meeting about",
+        organizationId: "org-1",
+      });
+
+      expect(wantsLatest).toBe(true);
+      expect(
+        queries.filter((q) => q.type === "keyword").map((q) => q.queryText),
+      ).toEqual([
+        "daily meeting",
+        "daily meeting 2026-12",
+        "daily meeting December 2026",
+      ]);
+    });
+
+    it("is not flagged when the model adds no marker", async () => {
+      mockResolveRerankerConfig.mockResolvedValue(MOCK_RERANKER_CONFIG);
+      serveExpansion({
+        semantic: "last resort database restore",
+        keyword: "database restore\nlast resort recovery",
+      });
+
+      const { wantsLatest } = await expandQuery({
+        queryText: "the last resort for restoring the database",
+        organizationId: "org-1",
+      });
+
+      expect(wantsLatest).toBe(false);
+    });
   });
 
   it("tags both expansion calls with the connector the query was scoped to", async () => {

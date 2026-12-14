@@ -75,10 +75,6 @@ describe("parseCronToMode", () => {
 });
 
 describe("parseScheduleFrequency", () => {
-  it("treats a disabled trigger as manual before inspecting its expression", () => {
-    expect(parseScheduleFrequency("0 */6 * * *", false)).toBe("manual");
-  });
-
   it.each([
     ["0 */6 * * *", "6h"],
     ["0 */12 * * *", "12h"],
@@ -87,15 +83,13 @@ describe("parseScheduleFrequency", () => {
     ["0 9 * * 1", "weekly"],
     ["*/15 * * * *", "custom"],
   ] as const)("detects %s as %s", (expression, frequency) => {
-    expect(parseScheduleFrequency(expression, true)).toBe(frequency);
+    expect(parseScheduleFrequency(expression)).toBe(frequency);
   });
 
   it("uses the default weekday schedule as a daily frequency", () => {
     const defaultState = DEFAULT_FORM_STATE();
 
-    expect(parseScheduleFrequency(defaultState.cronExpression, true)).toBe(
-      "daily",
-    );
+    expect(parseScheduleFrequency(defaultState.cronExpression)).toBe("daily");
     expect(parseCronToMode(defaultState.cronExpression).days).toEqual([
       1, 2, 3, 4, 5,
     ]);
@@ -148,12 +142,11 @@ describe("buildScheduleCron", () => {
       );
 
       expect(built).toBe(expression);
-      expect(parseScheduleFrequency(built ?? "", true)).toBe(frequency);
+      expect(parseScheduleFrequency(built ?? "")).toBe(frequency);
     },
   );
 
-  it("does not synthesize expressions for manual or custom input", () => {
-    expect(buildScheduleCron("manual", "9", "0", [1])).toBeNull();
+  it("does not synthesize expressions for custom input", () => {
     expect(buildScheduleCron("custom", "9", "0", [1])).toBeNull();
   });
 });

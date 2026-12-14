@@ -1,7 +1,7 @@
 import { userHasPermission } from "@/auth";
 import { agentRuntimeManager } from "@/k8s/agent-runtime";
 import { agentWarmPoolManager } from "@/k8s/agent-runtime/warm-pool";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import logger from "@/logging";
 import { ApiError, type NetworkPolicy } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
@@ -74,7 +74,7 @@ export function syncAgentNetworkRuntimes(params: {
   trackBackgroundWork(
     (async () => {
       if (engine) {
-        await daggerEnvironmentRuntimeManager
+        await codeSandboxManager
           .reconcileAgent(agentId)
           .catch((err) =>
             logger.error(

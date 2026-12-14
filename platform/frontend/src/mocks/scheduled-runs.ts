@@ -1,3 +1,4 @@
+import { firstAvailableNumberedName } from "@archestra/shared";
 import { HttpResponse, http } from "msw";
 import {
   makeAgent,
@@ -311,7 +312,7 @@ export const scheduledRunsHandlers = [
   ),
   http.post("/api/schedule-triggers", async ({ request }) => {
     const body = (await request.json()) as {
-      name: string;
+      name?: string;
       agentId: string;
       projectId: string;
       messageTemplate: string;
@@ -323,13 +324,12 @@ export const scheduledRunsHandlers = [
     if (
       !agent ||
       !previewProjects().some((p) => p.id === body.projectId) ||
-      !body.name?.trim() ||
       !body.messageTemplate?.trim()
     )
       return HttpResponse.json(
         {
           error: {
-            message: "Name, task prompt, agent and project are required",
+            message: "Task prompt, agent and project are required",
             type: "api_validation_error",
           },
         },
@@ -337,6 +337,14 @@ export const scheduledRunsHandlers = [
       );
     const schedule = addPreviewSchedule({
       ...body,
+      name:
+        body.name?.trim() ||
+        firstAvailableNumberedName(
+          `Scheduled ${agent.name} run`,
+          previewSchedules()
+            .filter((schedule) => schedule.projectId === body.projectId)
+            .map((schedule) => schedule.name),
+        ),
       id: crypto.randomUUID(),
       organizationId: "test-org",
       actorUserId: "test-user-admin",

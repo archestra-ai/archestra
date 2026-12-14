@@ -1,5 +1,18 @@
 import { MCP_SERVER_TOOL_NAME_SEPARATOR } from "./consts";
 
+/** Use the base name first, then the lowest free suffix starting at (2). */
+export function firstAvailableNumberedName(
+  base: string,
+  existing: string[],
+): string {
+  const taken = new Set(existing.map((name) => name.toLowerCase()));
+  let candidate = base;
+  for (let suffix = 2; taken.has(candidate.toLowerCase()); suffix++) {
+    candidate = `${base} (${suffix})`;
+  }
+  return candidate;
+}
+
 export function formatSecretStorageType(
   storageType: "vault" | "database" | "none" | undefined,
 ): string {

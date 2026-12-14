@@ -18,9 +18,6 @@ export const GROK_GUARD_CLIENT: StartupGuardClient = {
   disableEnvVar: "ARCHESTRA_GROK_GUARD",
   ...STARTUP_GUARD_INSTALL["grok-build"],
   atomicDisconnect: true,
-  proxyCheckLabel: "LLM proxy routing",
-  disconnectNote:
-    "Proxy admission is verified by the first governed reply.\nDisconnecting any row restores the whole Grok connection.",
   nonInteractiveArgPatterns: [
     "-p*",
     "-q",

@@ -15,9 +15,6 @@ function stamped(callId: string): string {
   return stampToolCallId({
     callId,
     sessionId: "session",
-    organizationId: "organization",
-    callerId: "user:user",
-    secret: "secret",
   });
 }
 

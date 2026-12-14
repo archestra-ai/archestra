@@ -182,6 +182,9 @@ function ConfigureForm({
   const limitedTier =
     limitedTiers.find((limit) => limit.kind === "responses-only") ??
     limitedTiers[0];
+  const noOrganizationKey =
+    options.keysLoaded &&
+    !options.keys.some((key) => options.eligible.has(key.id));
   const problem =
     nameError ??
     (missingTier && tiersEdited
@@ -191,9 +194,12 @@ function ConfigureForm({
         : !values.decision.model
           ? "Choose a decision model."
           : (budgetError ?? factorError));
+  const blockedByMissingKey = noOrganizationKey && tiersEdited;
   const isDirty = form.formState.isDirty;
+  const footerProblem = isDirty && !blockedByMissingKey ? problem : null;
 
   const onSubmit = form.handleSubmit((submitted) => {
+    if (blockedByMissingKey) return;
     const close = (saved: unknown) => {
       if (saved) onOpenChange(false);
     };
@@ -229,19 +235,17 @@ function ConfigureForm({
           <section className="space-y-3">
             <div className="space-y-1">
               <h3 className="text-sm font-medium">Models</h3>
-              <p className="text-xs text-muted-foreground">
-                Only provider keys shared with the whole organization can run a
-                router, since every chat, agent and virtual key on it uses them.{" "}
-                {!options.keys.some((key) => options.eligible.has(key.id)) && (
-                  <Link
-                    href="/llm/model-providers"
-                    className="text-primary hover:underline"
-                  >
-                    Add an organization key
-                  </Link>
-                )}
-              </p>
+              {!noOrganizationKey && (
+                <p className="text-xs text-muted-foreground">
+                  Only provider keys shared with the whole organization can run
+                  a router, since every chat, agent and virtual key on it uses
+                  them.
+                </p>
+              )}
             </div>
+            {noOrganizationKey && (
+              <NoOrganizationKeyNotice editing={!!router} />
+            )}
             <ul className="divide-y rounded-md border">
               {TIER_NAMES.map((tier) => (
                 <TierRow
@@ -313,15 +317,17 @@ function ConfigureForm({
           />
         </DialogBody>
         <DialogStickyFooter className="mt-0">
-          {problem && isDirty ? (
+          {footerProblem ? (
             <p className="mr-auto text-xs text-destructive">
-              <span>{problem}</span>
+              <span>{footerProblem}</span>
             </p>
           ) : null}
           <DialogCancelButton>Cancel</DialogCancelButton>
           <Button
             type="submit"
-            disabled={!isDirty || problem !== null || isPending}
+            disabled={
+              !isDirty || blockedByMissingKey || problem !== null || isPending
+            }
           >
             {isPending && <Loader2 className="animate-spin" />}
             <span>{router ? "Save" : "Create"}</span>
@@ -914,6 +920,30 @@ function TierSplit({
 
 type TierOptions = ReturnType<typeof useTierOptions>;
 
+function NoOrganizationKeyNotice({ editing }: { editing: boolean }) {
+  return (
+    <InlineNotice variant="warning" data-testid="auto-routing-no-org-key">
+      <TriangleAlert aria-hidden />
+      <InlineNoticeBody>
+        <span className="font-medium">
+          No provider key is shared with the whole organization
+        </span>
+        <InlineNoticeText>
+          {editing
+            ? "To change the router's tiers"
+            : "To create an auto router"}
+          , add a provider API key shared with everyone in your organization.
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      <Button asChild variant="outline" size="xs" className="ml-auto">
+        <Link href="/llm/model-providers?create=any&access=organization">
+          Add provider API key
+        </Link>
+      </Button>
+    </InlineNotice>
+  );
+}
+
 function TierRow({
   tier,
   form,
@@ -940,7 +970,7 @@ function TierRow({
         selectedApiKeyId={keyId || null}
         open={keyOpen}
         onOpenChange={setKeyOpen}
-        disabled={disabled}
+        disabled={disabled || options.keys.length === 0}
         onSelectKey={(next) => {
           form.setValue(`tiers.${tier}.providerApiKeyId`, next, {
             shouldDirty: true,
@@ -951,7 +981,11 @@ function TierRow({
         triggerVariant="select"
         triggerClassName="w-full"
         triggerAriaLabel={`${TIER_LABELS[tier]} provider key`}
-        emptyTriggerLabel="Select provider key..."
+        emptyTriggerLabel={
+          options.keysLoaded && options.keys.length === 0
+            ? "No organization key yet"
+            : "Select provider key..."
+        }
       />
       <Controller
         control={form.control}
@@ -981,7 +1015,8 @@ function TierRow({
 function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
   const { eligibleApiKeyIds } = state;
   const tiers = router?.tiers;
-  const { data: allKeys = [] } = useLlmProviderApiKeys();
+  // Only a key list that loaded proves the organization has no key.
+  const { data: allKeys = [], isSuccess: keysLoaded } = useLlmProviderApiKeys();
   const { data: models = [] } = useModelsWithApiKeys({
     includeAssignments: false,
   });
@@ -1037,7 +1072,7 @@ function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
       ),
     [models],
   );
-  return { keys, eligible, modelsByKey, chatLimits };
+  return { keys, keysLoaded, eligible, modelsByKey, chatLimits };
 }
 
 /**

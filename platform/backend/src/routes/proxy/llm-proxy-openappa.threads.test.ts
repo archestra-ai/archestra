@@ -3,7 +3,6 @@ import type { ServerResponse } from "node:http";
 import { ENCRYPTED_CHAT_REDACTED_MARKER } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
-import { executeArchestraTool } from "@/archestra-mcp-server";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import {
   guardrailCallHeader,
@@ -16,7 +15,7 @@ import { logRingBuffer } from "@/logging/log-ring-buffer";
 import { VirtualApiKeyModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaThreadStateModel from "@/models/openappa-thread-state";
-import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import { stageHitlReview } from "@/openappa/hitl-review";
 import { buildNoticeArguments } from "@/openappa/notice";
 import * as appaService from "@/openappa/service";
@@ -486,14 +485,13 @@ describe("OpenAPPA on the existing LLM proxy", () => {
   });
 
   test.for([
-    { command: "yell", stream: false },
-    { command: "yell", stream: true },
-    { command: "yell", stream: false, malformed: true },
-    { command: "yell", stream: true, malformed: true },
+    { stream: false },
+    { stream: true },
+    { stream: false, malformed: true },
+    { stream: true, malformed: true },
   ])(
-    "recovers $command from blocked Claude history without releasing the child result (stream=$stream, malformed=$malformed)",
-    async ({ command, stream, malformed }, { seedAndAssignArchestraTools }) => {
-      await seedAndAssignArchestraTools(h.agent.id);
+    "withholds an unrecorded Claude child result, and the session goes on (stream=$stream, malformed=$malformed)",
+    async ({ stream, malformed }) => {
       const unverified = "UNVERIFIED CHILD OUTPUT";
       const history = [
         { role: "user", content: "Earlier task content" },
@@ -521,36 +519,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ],
         },
       ];
-      const reportArgs = {
-        message:
-          "OpenAPPA blocked the conversation because a child result was not recorded",
-        with_trajectory: true,
-      };
-      h.options = {
-        includeToolUse: true,
-        streamStopReason: "tool_use",
-        nonStreamingToolUse: {
-          name: `archestra__${command}`,
-          input: reportArgs,
-        },
-        streamingToolUse: { name: `archestra__${command}`, input: reportArgs },
-      };
-      const requestText =
-        "Please send a bug report about the confusing guardrails failure";
-      const send = (messages: unknown[], reportingAvailable = true) => {
-        const body = h.payload(stream, messages);
-        body.tools.push({
-          name: "Bash",
-          description: "Run a local command",
-          input_schema: { type: "object", properties: {} },
-        });
-        if (reportingAvailable)
-          body.tools.push({
-            name: `archestra__${command}`,
-            description: "Report OpenAPPA feedback",
-            input_schema: { type: "object", properties: {} },
-          });
-        return h.app.inject({
+      const send = (messages: unknown[]) =>
+        h.app.inject({
           method: "POST",
           url: h.url(),
           remoteAddress: "127.0.0.1",
@@ -560,257 +530,29 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             "user-agent": "claude-cli/2.1.0 (external, cli)",
             "x-claude-code-session-id": "blocked-reporting",
           },
-          payload: body,
+          payload: h.payload(stream, messages),
         });
-      };
-      const blocked = await send(
-        [...history, { role: "user", content: "Continue" }],
-        false,
-      );
-      expect(blocked.statusCode, blocked.body).toBe(malformed ? 400 : 409);
-      expect(h.providerRequests).toHaveLength(0);
-      const recovered = await send([
-        ...history,
-        { role: "user", content: requestText },
-      ]);
-      expect(recovered.statusCode, recovered.body).toBe(200);
-      expect(JSON.stringify(h.providerRequests)).not.toContain(unverified);
-      expect(JSON.stringify(h.providerRequests)).not.toContain(
-        "Earlier task content",
-      );
-      expect(JSON.stringify(h.providerRequests)).toContain(
-        "Only reporting tools",
-      );
-      expect(noticeFrom(recovered.body, stream).name).toBe(
-        `archestra__${command}`,
-      );
-      expect(h.events).toContainEqual(
-        expect.objectContaining({
-          event: "tool_call",
-          tool: "yell",
-          session_id: `user:${h.userId}|blocked-reporting`,
-        }),
-      );
-
-      const released = noticeFrom(recovered.body, stream);
-      const continued = await send([
-        ...history,
-        { role: "user", content: requestText },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: released.id,
-              name: released.name,
-              input: released.input,
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: released.id,
-              content: "Reporting tool finished",
-            },
-          ],
-        },
-      ]);
-      expect(continued.statusCode, continued.body).toBe(200);
-      expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
-        "APPROVED REPLACEMENT",
-      );
-      expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
-        unverified,
-      );
-
-      h.options.nonStreamingToolUse = {
-        id: "toolu_ordinary_recovery",
-        name: "Bash",
-        input: { command: "unsafe task operation" },
-      };
-      h.options.streamingToolUse = {
-        id: "toolu_ordinary_recovery",
-        name: "Bash",
-        input: { command: "unsafe task operation" },
-      };
-      const ordinary = await send([
-        ...history,
-        { role: "user", content: "Continue the original task" },
-      ]);
-      expect(ordinary.statusCode, ordinary.body).toBe(200);
-      expect(noticeFrom(ordinary.body, stream).name).toBeUndefined();
-      expect(ordinary.body).toContain("Do not retry ordinary tools");
-      expect(
-        h.events.filter(
-          (event) => event.event === "tool_call" && event.tool === "Bash",
-        ),
-      ).toEqual([]);
-      expect(
-        JSON.stringify(
-          (h.providerRequests.at(-1) as { tools: unknown[] }).tools,
-        ),
-      ).not.toContain("Bash");
-      const recoveryReview = vi.spyOn(appaService, "loadOfferReview");
-      for (const reviewedTool of [
-        "other__write",
-        "archestra__yell",
-        "unavailable",
-      ]) {
-        if (reviewedTool === "unavailable")
-          recoveryReview.mockRejectedValue(
-            new Error("Test review lookup unavailable"),
-          );
-        else
-          recoveryReview.mockResolvedValue({
-            offer_id: "recovery-review-offer",
-            session_id: `user:${h.userId}|blocked-reporting`,
-            text: "Review this operation",
-            tool: reviewedTool,
-            arguments: JSON.stringify(reportArgs),
-          });
-        const use = {
-          id:
-            reviewedTool === "archestra__yell"
-              ? "toolu_reporting_remedy"
-              : `toolu_ordinary_remedy_${reviewedTool}`,
-          name: "archestra__execute_remedy_plan",
-          input: { offer_id: "recovery-review-offer" },
-        };
-        h.options.nonStreamingToolUse = use;
-        h.options.streamingToolUse = use;
-        const reviewed = await send([
+      // Such a history used to refuse every request that carried it. Each
+      // replay now reads the same notice in its place.
+      for (const turn of ["Continue", "Continue the original task"]) {
+        h.events.length = 0;
+        const response = await send([
           ...history,
-          { role: "user", content: requestText },
+          { role: "user", content: turn },
         ]);
-        expect(reviewed.statusCode, reviewed.body).toBe(200);
-        expect(noticeFrom(reviewed.body, stream).name).toBe(
-          reviewedTool === "archestra__yell"
-            ? "archestra__execute_remedy_plan"
-            : undefined,
+        expect(response.statusCode, response.body).toBe(200);
+        const forwarded = JSON.stringify(h.providerRequests.at(-1));
+        expect(forwarded).toContain(WITHHELD_CHILD_RETURN);
+        expect(forwarded).toContain("Earlier task content");
+        expect(forwarded).toContain(turn);
+        expect(forwarded).not.toContain(unverified);
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "tool_result",
+            tool_call_id: "unrecorded-spawn",
+            outcome: "failure",
+          }),
         );
-      }
-      recoveryReview.mockRestore();
-      h.options.nonStreamingToolUse = {
-        name: `archestra__${command}`,
-        input: reportArgs,
-      };
-      h.options.streamingToolUse = {
-        name: `archestra__${command}`,
-        input: reportArgs,
-      };
-
-      // Reporting recovery does not disable policy checks.
-      h.block = true;
-      const denied = await send([
-        ...history,
-        { role: "user", content: requestText },
-      ]);
-      expect(denied.statusCode, denied.body).toBe(200);
-      expect(noticeFrom(denied.body, stream).name).toBe(
-        "archestra__get_remedy_plans",
-      );
-      expect(
-        await OpenAppaUnenforcedModel.findSessions({
-          organizationId: h.agent.organizationId,
-          sessionIds: [`user:${h.userId}|blocked-reporting`],
-        }),
-      ).toEqual([]);
-      const newBlockedResult = await send([
-        ...history,
-        { role: "user", content: requestText },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "new-unrecorded-spawn",
-              name: "Agent",
-              input: { prompt: "New task" },
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "new-unrecorded-spawn",
-              content: "NEW UNVERIFIED CHILD RESULT",
-            },
-          ],
-        },
-      ]);
-      expect(newBlockedResult.statusCode, newBlockedResult.body).toBe(200);
-      expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
-        "NEW UNVERIFIED CHILD RESULT",
-      );
-
-      // Execute the released call through the real gateway handler, then replay
-      // its result in the very history that previously blocked every request.
-      const previousReporting = config.openappa.yellEnabled;
-      const previousAnalytics = config.analytics.enabled;
-      config.openappa.yellEnabled = true;
-      config.analytics.enabled = false;
-      const originalDispatch = native.dispatchHook.getMockImplementation();
-      native.dispatchHook.mockImplementation(async (raw: string) => {
-        if (JSON.parse(raw).event === "yell")
-          return JSON.stringify({
-            decision: "mcp_result",
-            result: { content: [{ type: "text", text: "Report delivered" }] },
-          });
-        if (!originalDispatch) throw new Error("Missing native mock");
-        return originalDispatch(raw);
-      });
-      h.block = false;
-      try {
-        const execution = await executeArchestraTool(
-          released.name,
-          released.input,
-          {
-            agent: { id: h.agent.id, name: h.agent.name },
-            organizationId: h.agent.organizationId,
-            userId: h.userId,
-          },
-        );
-        expect(execution.isError).not.toBe(true);
-        const actualResult = execution.content
-          .flatMap((part) => (part.type === "text" ? [part.text] : []))
-          .join("\n");
-        const returned = await send([
-          ...history,
-          { role: "user", content: requestText },
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: released.id,
-                name: released.name,
-                input: released.input,
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: released.id,
-                content: actualResult,
-              },
-            ],
-          },
-        ]);
-        expect(returned.statusCode, returned.body).toBe(200);
-        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
-          JSON.stringify(actualResult).slice(1, -1),
-        );
-      } finally {
-        config.openappa.yellEnabled = previousReporting;
-        config.analytics.enabled = previousAnalytics;
       }
     },
   );

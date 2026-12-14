@@ -14,12 +14,22 @@ interface ExpandedQuery {
   type: "semantic" | "keyword";
 }
 
+interface QueryExpansion {
+  queries: ExpandedQuery[];
+  /**
+   * The query asks for the single most recent item ("our last daily
+   * meeting"). Retrieval then orders the best matches newest first. False
+   * whenever expansion is skipped or the keyword call fails.
+   */
+  wantsLatest: boolean;
+}
+
 async function expandQuery(params: {
   queryText: string;
   organizationId: string;
   /** The one connector this query is scoped to, or null when it spans several. */
   connectorId?: string | null;
-}): Promise<ExpandedQuery[]> {
+}): Promise<QueryExpansion> {
   const { queryText, organizationId, connectorId = null } = params;
 
   let rerankerConfig: Awaited<ReturnType<typeof resolveRerankerConfig>>;
@@ -37,14 +47,20 @@ async function expandQuery(params: {
       },
       "[QueryExpansion] Reranker config unresolvable, skipping expansion",
     );
-    return [{ queryText, weight: 1.0, type: "semantic" }];
+    return {
+      queries: [{ queryText, weight: 1.0, type: "semantic" }],
+      wantsLatest: false,
+    };
   }
   if (!rerankerConfig) {
     logger.debug(
       { organizationId },
       "[QueryExpansion] No reranker config available, skipping expansion",
     );
-    return [{ queryText, weight: 1.0, type: "semantic" }];
+    return {
+      queries: [{ queryText, weight: 1.0, type: "semantic" }],
+      wantsLatest: false,
+    };
   }
   if (rerankerConfig.kind !== "llm") {
     // A dedicated rerank-API model (Cohere Rerank) can only score documents —
@@ -54,7 +70,10 @@ async function expandQuery(params: {
       { organizationId },
       "[QueryExpansion] Reranker is a native rerank model, skipping expansion",
     );
-    return [{ queryText, weight: 1.0, type: "semantic" }];
+    return {
+      queries: [{ queryText, weight: 1.0, type: "semantic" }],
+      wantsLatest: false,
+    };
   }
 
   const [semanticResult, keywordResult] = await Promise.allSettled([
@@ -84,8 +103,11 @@ async function expandQuery(params: {
     );
   }
 
-  if (keywordResult.status === "fulfilled" && keywordResult.value.length > 0) {
-    for (const kw of keywordResult.value) {
+  if (
+    keywordResult.status === "fulfilled" &&
+    keywordResult.value.keywords.length > 0
+  ) {
+    for (const kw of keywordResult.value.keywords) {
       logger.debug(
         { type: "keyword", queryText: kw },
         "[QueryExpansion] Generated keyword query",
@@ -105,10 +127,14 @@ async function expandQuery(params: {
 
   const deduped = deduplicateQueries(queries);
 
+  const wantsLatest =
+    keywordResult.status === "fulfilled" && keywordResult.value.wantsLatest;
+
   logger.info(
     {
       expandedCount: deduped.length,
       queryTypes: deduped.map((q) => q.type),
+      wantsLatest,
     },
     "[QueryExpansion] Expanded queries",
   );
@@ -124,7 +150,7 @@ async function expandQuery(params: {
     "[QueryExpansion] Expanded query texts",
   );
 
-  return deduped;
+  return { queries: deduped, wantsLatest };
 }
 
 export { expandQuery };
@@ -135,6 +161,12 @@ const LLM_SEMANTIC_QUERY_WEIGHT = 1.3;
 const LLM_KEYWORD_QUERY_WEIGHT = 1.0;
 const ORIGINAL_QUERY_WEIGHT = 0.5;
 const MAX_KEYWORD_QUERIES = 3;
+/**
+ * The line the keyword call adds when the query asks for the single most
+ * recent item. Matched leniently (case, stray punctuation) because models
+ * decorate lines.
+ */
+const LATEST_MARKER = /^[^a-z0-9]*latest[^a-z0-9]*$/i;
 
 /** Full-text weight for keyword queries in inner hybrid RRF */
 export const KEYWORD_QUERY_HYBRID_ALPHA_WEIGHT = 4.0;
@@ -207,9 +239,9 @@ async function keywordExpansion(params: {
   queryText: string;
   rerankerConfig: RerankerConfig;
   connectorId: string | null;
-}): Promise<string[]> {
+}): Promise<{ keywords: string[]; wantsLatest: boolean }> {
   const { queryText, rerankerConfig, connectorId } = params;
-  const currentDate = new Date().toISOString().split("T")[0];
+  const now = new Date();
 
   const result = await withKbObservability({
     operationName: "chat",
@@ -227,24 +259,54 @@ async function keywordExpansion(params: {
     callback: () =>
       generateText({
         model: rerankerConfig.llmModel,
-        system: KEYWORD_REPHRASE_SYSTEM_PROMPT.replace(
-          "{current_date}",
-          currentDate,
+        system: fillPromptDates(KEYWORD_REPHRASE_SYSTEM_PROMPT, now),
+        // Dates go in before the query, so a query that happens to contain
+        // placeholder text reaches the model as written.
+        prompt: fillPromptDates(KEYWORD_REPHRASE_USER_PROMPT, now).replace(
+          "{user_query}",
+          queryText,
         ),
-        prompt: KEYWORD_REPHRASE_USER_PROMPT.replace("{user_query}", queryText),
       }),
     buildInteraction: (res) =>
       buildQueryExpansionInteraction(rerankerConfig, queryText, res),
   });
 
   const text = result.text?.trim();
-  if (!text) return [];
+  if (!text) return { keywords: [], wantsLatest: false };
 
-  return text
+  const lines = text
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .slice(0, MAX_KEYWORD_QUERIES);
+    .filter((line) => line.length > 0);
+  // The marker is removed wherever it appears, before the cap, so it never
+  // costs a keyword query its slot.
+  return {
+    keywords: lines
+      .filter((line) => !LATEST_MARKER.test(line))
+      .slice(0, MAX_KEYWORD_QUERIES),
+    wantsLatest: lines.some((line) => LATEST_MARKER.test(line)),
+  };
+}
+
+/**
+ * Fills the date placeholders of a prompt from the real clock, in UTC like
+ * `{current_date}` always was. The recency examples in the keyword prompt use
+ * these, so the model never sees a stale example date it could copy.
+ */
+function fillPromptDates(template: string, now: Date): string {
+  const isoDay = (date: Date) => date.toISOString().slice(0, 10);
+  const yesterday = new Date(now);
+  yesterday.setUTCDate(now.getUTCDate() - 1);
+  const monthName = now.toLocaleString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return template
+    .replaceAll("{current_date}", isoDay(now))
+    .replaceAll("{yesterday}", isoDay(yesterday))
+    .replaceAll("{this_month}", isoDay(now).slice(0, 7))
+    .replaceAll("{this_month_name}", monthName);
 }
 
 function buildQueryExpansionInteraction(
@@ -325,8 +387,11 @@ Rules:
 - Never paraphrase identifiers, ticket numbers, error codes, or domain-specific jargon — use them verbatim
 - Vary the terms across queries; do not repeat the same keywords
 - When the query contains a date or time period, expand it into the specific dates it covers. For example, for "september 2025" produce queries like "2025-09", "Sep 2025", "September 2025", "09/2025"
+- When the query asks for the most recent item or for a period relative to now ("latest", "last", "most recent", "newest", "today", "yesterday", "this week"), resolve it against the current date ({current_date}). Put the topic keywords alone on the first line, with no date, so undated documents still match. Then add up to two lines that each pair the same topic keywords with one resolved date or month, written in a different date format on each line (repeating the topic keywords here is fine). For example, "notes from our latest standup" gives "standup notes", "standup notes {this_month}", "standup notes {this_month_name}"; "yesterday's incident report" gives "incident report", "incident report {yesterday}"
+- "last" that means an order or a figure of speech rather than a time ("last resort", "the last step of the runbook") is not a date: give ordinary keywords and no dates
+- When the query asks for the single most recent item ("latest", "last", "newest", "most recent", as in "our last daily meeting"), add one final line that is exactly LATEST. Do not add it for a period ("today", "yesterday", "this week"), for an explicit date, or for "last" as an order or figure of speech
 
-CRITICAL: Output ONLY the keyword queries, one per line. No numbering, bullets, or commentary.
+CRITICAL: Output ONLY the keyword queries, one per line, plus the LATEST line when it applies. No numbering, bullets, or commentary.
 
 User query:
 {user_query}`;

@@ -160,6 +160,8 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="steer_agent_run"></span>[`steer_agent_run`](/docs/reference/archestra-mcp-server/agents#steer_agent_run)
 - <span id="cancel_agent_run"></span>[`cancel_agent_run`](/docs/reference/archestra-mcp-server/agents#cancel_agent_run)
 - <span id="post_agent_run_message"></span>[`post_agent_run_message`](/docs/reference/archestra-mcp-server/agents#post_agent_run_message)
+- <span id="post_channel_message"></span>[`post_channel_message`](/docs/reference/archestra-mcp-server/agents#post_channel_message)
+- <span id="read_channel_messages"></span>[`read_channel_messages`](/docs/reference/archestra-mcp-server/agents#read_channel_messages)
 - <span id="post_agent_run_file"></span>[`post_agent_run_file`](/docs/reference/archestra-mcp-server/agents#post_agent_run_file)
 - <span id="transfer_credential"></span>[`transfer_credential`](/docs/reference/archestra-mcp-server/agents#transfer_credential)
 
@@ -346,6 +348,8 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="get_llm_interaction"></span>[`get_llm_interaction`](/docs/reference/archestra-mcp-server/organization#get_llm_interaction)
 - <span id="list_llm_sessions"></span>[`list_llm_sessions`](/docs/reference/archestra-mcp-server/organization#list_llm_sessions)
 - <span id="get_llm_session_logs"></span>[`get_llm_session_logs`](/docs/reference/archestra-mcp-server/organization#get_llm_session_logs)
+- <span id="get_team_statistics"></span>[`get_team_statistics`](/docs/reference/archestra-mcp-server/organization#get_team_statistics)
+- <span id="get_llm_usage"></span>[`get_llm_usage`](/docs/reference/archestra-mcp-server/organization#get_llm_usage)
 
 <span id="teams"></span>
 

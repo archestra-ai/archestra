@@ -55,6 +55,7 @@ export type HitlAnswerNotRecordedReason =
   | "question_not_issued"
   | "stale_card"
   | "review_expired"
+  | "answer_unreadable"
   | "record_failed";
 
 const HITL_ANSWER_NOT_RECORDED_CAUSES = {
@@ -63,6 +64,7 @@ const HITL_ANSWER_NOT_RECORDED_CAUSES = {
   stale_card:
     "The answer came from an approval card that no longer matched the review.",
   review_expired: "The answer arrived after the review expired.",
+  answer_unreadable: "The answer could not be read.",
   record_failed:
     "The review changed or closed before the answer could be recorded.",
 } as const satisfies Record<HitlAnswerNotRecordedReason, string>;
@@ -205,6 +207,10 @@ const HITL_REVIEW_TTL_MS = 10 * TimeInMs.Minute;
  * context for as long as the ruling can be spent.
  */
 export const HITL_QUESTION_TTL_MS = 30 * TimeInMs.Minute;
+
+/** What a background subagent reads when its review closes as unavailable. */
+export const BACKGROUND_CHILD_REVIEW_MESSAGE =
+  "This call needs the user's approval, which this background subagent cannot show. Keep the call blocked: do not retry it or ask again. Finish your task and report the blocked call to your parent.";
 // Replay facts outlive live review claims, but abandoned history is not permanent.
 const HITL_HISTORY_TTL_MS = 30 * TimeInMs.Day;
 const HITL_RULINGS: readonly HitlRuling[] = ["approve", "none", "deny"];

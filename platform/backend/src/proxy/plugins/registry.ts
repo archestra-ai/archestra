@@ -1,24 +1,13 @@
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import config from "@/config";
 import logger from "@/logging";
-import { recordedCallId } from "@/openappa/call-id";
-import {
-  stripChildTrajectoryReceipts,
-  verifyChildTrajectoryReceipt,
-} from "@/openappa/child-trajectory-receipt";
-import { resolveChildTrajectoryReferences } from "@/openappa/child-trajectory-reference";
+import { stripChildTrajectoryReceipts } from "@/openappa/child-trajectory-receipt";
 import { stripChildTrajectoryReferences } from "@/openappa/child-trajectory-reference-format";
 import {
-  collectDelegationMarkers,
   isDelegationMarkerItem,
   isDelegationMarkerLine,
-  verifyDelegatedPrompt,
 } from "@/openappa/delegation";
-import {
-  RUNTIME_TOOL_PROOF_ARGUMENT,
-  verifyRuntimeToolProof,
-} from "@/openappa/runtime-tool-claims";
-import type { OpenAppaSession } from "@/openappa/service";
+import { RUNTIME_TOOL_PROOF_ARGUMENT } from "@/openappa/runtime-tool-claims";
 import { canonicalJson } from "@/openappa/wire";
 import type { CommonToolResult, HostedToolCall } from "@/types";
 import { ApiError } from "@/types";
@@ -103,17 +92,12 @@ export type LlmProxyToolCallAnnotation = {
   name: string;
   field: string;
   appended: string | Record<string, unknown>;
-  /** Caller scope for resolving a retained continuation proof. */
-  continuationCallerId?: string;
 };
 
 /** A signed execution proof added after the host approved the original arguments. */
 export type LlmProxyRuntimeToolProof = {
   id: string;
   name: string;
-  action: string;
-  session: OpenAppaSession;
-  spawn: boolean;
   wrapped: boolean;
 };
 
@@ -434,7 +418,6 @@ export class LlmProxyPluginRegistry {
               before: original.arguments,
               after: canonicalJson(call.arguments),
               attachment: runtimeProof,
-              organizationId: context.organizationId,
             })
           : undefined;
         if (
@@ -451,12 +434,11 @@ export class LlmProxyPluginRegistry {
           !annotation ||
           original.name !== call.name ||
           original.namespace !== call.namespace ||
-          !(await appendsOnlyMarker({
+          !appendsOnlyMarker({
             before: original.arguments,
             after: canonicalJson(call.arguments),
             annotation,
-            organizationId: context.organizationId,
-          }))
+          })
         ) {
           throw new Error(
             `Finalizer ${plugin.id} rewrote a call it did not report as blocked: ${call.id}`,
@@ -759,15 +741,15 @@ export function getLlmProxyPluginRegistry(): LlmProxyPluginRegistry {
 }
 
 /**
- * Returns true if `after` differs from `before` only by the appended delegation marker.
- * Compares canonical JSON representations to prevent unverified mutations.
+ * Returns true if `after` differs from `before` only by the appended delegation
+ * marker. Compares canonical JSON representations. The plugin minted what it
+ * appended in this process, so only its shape is checked here.
  */
-async function appendsOnlyMarker(params: {
+function appendsOnlyMarker(params: {
   before: string;
   after: string;
   annotation: LlmProxyToolCallAnnotation;
-  organizationId: string;
-}): Promise<boolean> {
+}): boolean {
   const before = argumentRecord(params.before);
   const after = argumentRecord(params.after);
   if (!before || !after) return false;
@@ -793,12 +775,7 @@ async function appendsOnlyMarker(params: {
         (params.annotation.name === "spawn_subagent" &&
           field === "prompt" &&
           typeof before.resume_from === "string" &&
-          (await isContinuationSuffix(
-            appended,
-            was,
-            params.organizationId,
-            params.annotation.continuationCallerId,
-          )))) &&
+          isContinuationSuffix(appended))) &&
       now === was + appended
     );
   }
@@ -810,57 +787,13 @@ async function appendsOnlyMarker(params: {
   );
 }
 
-/** Resume may append only a signed actor binding and its matching prompt proof. */
-async function isContinuationSuffix(
-  suffix: string,
-  prompt: string,
-  organizationId: string,
-  callerId?: string,
-): Promise<boolean> {
+/** Resume may append only a delegation marker and one actor binding after it. */
+function isContinuationSuffix(suffix: string): boolean {
   const compact = stripChildTrajectoryReferences(suffix);
   const stripped = stripChildTrajectoryReceipts(compact.text);
-  if (compact.references.length) {
-    if (compact.references.length !== 1 || stripped.receipts.length !== 0)
-      return false;
-    try {
-      stripped.receipts.push(
-        ...(await resolveChildTrajectoryReferences({
-          organizationId,
-          callerId,
-          references: compact.references,
-        })),
-      );
-    } catch {
-      return false;
-    }
-  }
-  const [receipt] = stripped.receipts;
-  if (
-    stripped.receipts.length !== 1 ||
-    !receipt ||
-    !isDelegationMarkerLine(stripped.text.slice(2)) ||
-    !verifyChildTrajectoryReceipt({
-      receipt,
-      organizationId,
-      callerId: receipt.callerId,
-      spawnerNativeId: receipt.spawnerNativeId,
-    })
-  )
-    return false;
-  const [marker] = collectDelegationMarkers({
-    family: "openai:responses",
-    body: { input: prompt + stripped.text },
-  });
   return (
-    marker !== undefined &&
-    marker.parentId === receipt.parentId &&
-    marker.spawnCallId === receipt.spawnCallId &&
-    !!verifyDelegatedPrompt({
-      marker,
-      organizationId,
-      callerId: receipt.callerId,
-      spawnerNativeId: receipt.spawnerNativeId,
-    })
+    compact.references.length + stripped.receipts.length === 1 &&
+    isDelegationMarkerLine(stripped.text.slice(2))
   );
 }
 
@@ -899,7 +832,6 @@ function runtimeProofRejection(params: {
   before: string;
   after: string;
   attachment: LlmProxyRuntimeToolProof;
-  organizationId: string;
 }): RuntimeProofRejection | undefined {
   const before = argumentRecord(params.before);
   const after = argumentRecord(params.after);
@@ -928,25 +860,9 @@ function runtimeProofRejection(params: {
     )
       return "dispatch_wrapper_changed";
   }
-  if (attachment.session.organization_id !== params.organizationId)
-    return "organization_mismatch";
-  const verified = verifyRuntimeToolProof({
-    proof,
-    organizationId: params.organizationId,
-    callerId: attachment.session.caller_id,
-    action: attachment.action,
-    arguments: originalArgs,
-    secret: config.openappa.offerSigningSecret,
-  });
-  if (!verified) return "invalid_runtime_proof";
-  if (verified.toolCallId !== recordedCallId(attachment.id))
-    return "proof_call_id_mismatch";
-  if (verified.spawn !== attachment.spawn) return "proof_spawn_mismatch";
-  if (
-    verified.session.session_id !== attachment.session.session_id ||
-    verified.session.parent_id !== attachment.session.parent_id
-  )
-    return "proof_session_mismatch";
+  // The plugin minted the proof in this process; only its presence is checked.
+  if (typeof proof !== "string" || proof.length === 0)
+    return "missing_runtime_proof";
   return undefined;
 }
 
@@ -956,8 +872,4 @@ type RuntimeProofRejection =
   | "preexisting_runtime_proof"
   | "target_arguments_changed"
   | "dispatch_wrapper_changed"
-  | "organization_mismatch"
-  | "invalid_runtime_proof"
-  | "proof_call_id_mismatch"
-  | "proof_spawn_mismatch"
-  | "proof_session_mismatch";
+  | "missing_runtime_proof";

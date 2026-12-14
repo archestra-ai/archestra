@@ -136,7 +136,7 @@ export async function runSandboxCommandTurn(params: {
       });
 
       // Stop requested before execution began: end the turn without running.
-      // Once execution starts it runs to completion (the Dagger exec is not
+      // Once execution starts it runs to completion (the sandbox exec is not
       // abortable mid-flight — parity with a model-initiated run_command) and
       // its output IS persisted even if a stop lands meanwhile: the command
       // was appended to the sandbox replay log, so dropping the visible part

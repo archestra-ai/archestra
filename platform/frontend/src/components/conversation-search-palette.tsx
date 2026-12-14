@@ -21,6 +21,7 @@ import {
   chatsNavItems,
   contentNavGroups,
   isNavItemPermitted,
+  isNavItemTurnedOn,
 } from "@/app/_parts/studio-nav";
 import { useNavPermissionMap } from "@/app/_parts/use-settings-area-access";
 import { useSettingsTabs } from "@/app/settings/settings-tabs";
@@ -168,9 +169,7 @@ function useNavigationDestinations(
         if (item.url === "/connection") {
           return showConnect;
         }
-        if (item.url === "/rooms") {
-          return readDocumentBoot().env.roomsEnabled === true;
-        }
+        if (!isNavItemTurnedOn(item, readDocumentBoot().env)) return false;
         if (item.url === "/openappa" && openappaEnabled !== true) return false;
         return isNavItemPermitted(item, permissionMap);
       })
@@ -314,6 +313,7 @@ export function ConversationSearchPalette({
   const { data: teams = [] } = useTeams({
     includeRelations: false,
     name: entitySearch,
+    firstPage: true,
     enabled: canSearchEntities && canOpenPage("/settings/teams"),
   });
   // MCP servers are searched by the server like skills: the first name

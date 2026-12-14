@@ -12,6 +12,7 @@ import {
   useInfiniteScheduleTriggerRuns,
   useRunScheduleTriggerNow,
   useScheduleTrigger,
+  useScheduleTriggerRun,
   useScheduleTriggerRuns,
 } from "@/lib/schedule-trigger.query";
 import { RightSidePanel } from "./right-side-panel";
@@ -91,6 +92,9 @@ describe("RightSidePanel — content only", () => {
     vi.mocked(useScheduleTriggerRuns).mockReturnValue({
       data: { data: [] },
     } as unknown as ReturnType<typeof useScheduleTriggerRuns>);
+    vi.mocked(useScheduleTriggerRun).mockReturnValue({
+      data: undefined,
+    } as ReturnType<typeof useScheduleTriggerRun>);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [],
     } as unknown as ReturnType<typeof useScopedCapabilities>);

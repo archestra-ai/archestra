@@ -86,7 +86,7 @@ describe("ProjectScheduleRunsClient", () => {
     expect(runNowMutate).toHaveBeenCalledWith("trigger-1", expect.any(Object));
   });
 
-  it("describes a manual schedule instead of its leftover cron", () => {
+  it("describes a paused schedule with the cadence it resumes on", () => {
     vi.mocked(useScheduleTrigger).mockReturnValue({
       data: {
         name: "Daily report",
@@ -101,7 +101,7 @@ describe("ProjectScheduleRunsClient", () => {
     render(<ProjectScheduleRunsClient />);
 
     expect(
-      screen.getByText("Reporter · Manual — runs only when you start it"),
-    ).toBeInTheDocument();
+      screen.getByText(/Reporter ·.*09:00.*UTC/).parentElement,
+    ).toHaveTextContent("· Paused");
   });
 });

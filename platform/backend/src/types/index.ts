@@ -34,6 +34,7 @@ export * from "./chat";
 export * from "./chat-active-run";
 export * from "./chatops";
 export * from "./chatops-jira";
+export * from "./generated-image";
 // chatops-channel-binding uses @/database/schema (drizzle-zod) — import directly to avoid circular deps
 export * from "./common-llm-format";
 export * from "./connected-client";

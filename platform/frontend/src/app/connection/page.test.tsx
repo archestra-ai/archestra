@@ -35,7 +35,7 @@ import {
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
-import { useConfig } from "@/lib/config/config.query";
+import { useConfig, useFeature } from "@/lib/config/config.query";
 import { postConnected } from "@/lib/connect-signal";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -154,6 +154,7 @@ vi.mock("./connect-command-panel", () => ({
     variant?: string;
     exclude?: readonly string[];
     onStarted?: () => void;
+    onRoutingChange?: (routed: boolean) => void;
     terminal?: boolean;
     platform?: string;
   }) => (
@@ -166,6 +167,11 @@ vi.mock("./connect-command-panel", () => ({
       {props.onStarted && (
         <button type="button" onClick={props.onStarted}>
           Installer downloaded
+        </button>
+      )}
+      {props.onRoutingChange && (
+        <button type="button" onClick={() => props.onRoutingChange?.(false)}>
+          No provider to route
         </button>
       )}
     </div>
@@ -1009,6 +1015,147 @@ describe("ConnectPage (no connect request)", () => {
     expect(await screen.findByRole("switch", { name: /Skills/ })).toBeChecked();
   });
 
+  it("says at the bottom of the Claude Desktop setup card that new conversations stay on this computer", async () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-desktop") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    // The fact is the setup card's last line, after its steps.
+    const band = screen.getByRole("region", { name: "Connect" });
+    const notice = within(band).getByRole("note");
+    expect(
+      within(band)
+        .getByText("When it finishes")
+        .compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "What Claude Desktop gets" }),
+      ).queryByRole("note"),
+    ).not.toBeInTheDocument();
+    expect(notice).toHaveTextContent(
+      /^New conversations stay on this computer\. They do not sync with Claude\.ai or your other devices\. To keep sync, turn off the LLM proxy in Choose what to include\. Learn more\(opens in new tab\)$/,
+    );
+    // Learn more opens Anthropic's own statement of the limit.
+    expect(
+      within(notice).getByRole("link", { name: /Learn more/ }),
+    ).toHaveAttribute(
+      "href",
+      "https://claude.com/docs/third-party/claude-desktop/feature-matrix#key-differences-from-claude-enterprise",
+    );
+
+    // The note names the card's own control, which opens its dialog and
+    // returns focus to the name on close.
+    const control = within(notice).getByRole("button", {
+      name: "Choose what to include",
+    });
+    await userEvent.click(control);
+    expect(
+      screen.getByRole("dialog", { name: "Choose what to include" }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(control).toHaveFocus());
+
+    // Terminal setup applies the same proxy, so the note stays.
+    await userEvent.click(
+      within(band).getByRole("button", {
+        name: "Desktop in third-party mode? Use terminal setup",
+      }),
+    );
+    expect(within(band).getByRole("note")).toBe(notice);
+
+    // A proxy with no provider to back it routes nothing: Desktop keeps
+    // syncing, so the note goes until the panel routes again.
+    await userEvent.click(
+      within(band).getByRole("button", { name: "No provider to route" }),
+    );
+    expect(within(band).queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("drops the Desktop note once the LLM proxy is off, and hands the focus to the card's control", async () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-desktop") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    const band = screen.getByRole("region", { name: "Connect" });
+    await userEvent.click(
+      within(within(band).getByRole("note")).getByRole("button", {
+        name: "Choose what to include",
+      }),
+    );
+    await userEvent.click(screen.getByRole("switch", { name: /LLM proxy/ }));
+    await userEvent.keyboard("{Escape}");
+
+    // Without the proxy Desktop keeps syncing. The note's control went with
+    // it, so the card's own Choose what to include takes the focus back.
+    expect(within(band).queryByRole("note")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("complementary", {
+            name: "What Claude Desktop gets",
+          }),
+        ).getByRole("button", { name: /Choose what to include/ }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("keeps the conversation note to Claude Desktop", () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-code") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+    expect(screen.getByText("On")).toBeVisible();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
   it("lets any agent leave the LLM proxy out", async () => {
     window.localStorage.clear();
     vi.mocked(useHasPermissions).mockReturnValue({
@@ -1738,9 +1885,26 @@ describe("ConnectPage after copying the command", () => {
     "Read http://localhost:3000/welcome.md?server=team_gateway and show me what I can do with Example Platform. Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer.";
   const genericWelcome =
     "Read http://localhost:3000/welcome.md and show me what I can do with Example Platform.";
+  // What the subscriptions card reads once an agent is connected: nobody
+  // here has a subscription yet.
+  const api = setupServer(
+    http.get("http://localhost:9000/api/llm-provider-api-keys", () =>
+      HttpResponse.json([]),
+    ),
+    http.get(
+      "http://localhost:9000/api/agent-runtime/claude-code/account",
+      () => HttpResponse.json({ state: "disconnected" }),
+    ),
+  );
 
+  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
+  afterAll(() => api.close());
   beforeEach(() => {
+    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
     window.localStorage.clear();
+  });
+  afterEach(() => {
+    vi.mocked(useFeature).mockReset();
   });
 
   function show(clientIds: string[], query = "") {
@@ -1906,6 +2070,146 @@ describe("ConnectPage after copying the command", () => {
     shown(
       /^If Desktop doesn't restart after extension installation, quit it and open it again/,
     );
+  });
+
+  it("offers the agent's subscription in a card of its own, which opens when the agent connects and closes and opens apart from the prompt card", async () => {
+    show(["codex"]);
+    const offer = () =>
+      screen.queryByRole("region", {
+        name: "Use your ChatGPT subscription",
+      });
+    const starter = () =>
+      screen.queryByRole("region", { name: "Starter prompt" });
+
+    // Before the agent is connected, each card opens from its own link.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    );
+    expect(starter()).toBeVisible();
+    expect(offer()).toBeNull();
+    await userEvent.click(
+      within(starter() as HTMLElement).getByRole("button", { name: "Close" }),
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Show your ChatGPT subscription",
+      }),
+    );
+    expect(offer()).toBeVisible();
+    expect(starter()).toBeNull();
+    await userEvent.click(
+      within(offer() as HTMLElement).getByRole("button", {
+        name: "Close subscription card",
+      }),
+    );
+
+    await copyCommand();
+    expect(status()).toHaveTextContent("Waiting for approval");
+    expect(offer()).toBeNull();
+
+    await approveElsewhere();
+    const card = await screen.findByRole("region", {
+      name: "Use your ChatGPT subscription",
+    });
+    expect(
+      await within(card).findByRole("button", { name: "Connect" }),
+    ).toBeVisible();
+    // A card of choices: the Connected card is read out, this one is not.
+    expect(status()?.closest("[aria-live]")).not.toBeNull();
+    expect(card.closest("[aria-live]")).toBeNull();
+
+    // Each card closes alone, to a link of its own that takes the keyboard.
+    await userEvent.click(
+      within(status() as HTMLElement).getByRole("button", { name: "Close" }),
+    );
+    expect(status()).toBeNull();
+    expect(offer()).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    ).toHaveFocus();
+
+    await userEvent.click(
+      within(card).getByRole("button", { name: "Close subscription card" }),
+    );
+    expect(offer()).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Show your ChatGPT subscription" }),
+    ).toHaveFocus();
+
+    // And each link opens its own card only.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    );
+    expect(starter()).toBeVisible();
+    expect(offer()).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Starter prompt" }),
+    ).toHaveFocus();
+    // The other card's link keeps its place right under the band, above the
+    // card that opened.
+    expect(
+      screen
+        .getByRole("button", { name: "Show your ChatGPT subscription" })
+        .compareDocumentPosition(starter() as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show your ChatGPT subscription" }),
+    );
+    expect(offer()).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        name: "Use your ChatGPT subscription",
+      }),
+    ).toHaveFocus();
+    // Under the starter prompt, as under the Connected card.
+    expect(
+      (starter() as HTMLElement).compareDocumentPosition(
+        offer() as HTMLElement,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("offers no subscription to an agent without one of its own, before or after it connects", async () => {
+    show(["cursor"]);
+    const subscription = () =>
+      screen.queryByRole("button", { name: /subscription/i });
+    expect(
+      screen.getByRole("button", { name: "Show the starter prompt" }),
+    ).toBeVisible();
+    expect(subscription()).toBeNull();
+
+    await copyCommand();
+    await approveElsewhere();
+    expect(status()).toHaveTextContent("Connected.");
+    expect(subscription()).toBeNull();
+    // The Connected card is the only one.
+    expect(screen.getAllByRole("button", { name: /^Close/ })).toHaveLength(1);
+  });
+
+  it("offers Claude Desktop's own subscription with its next steps, where Agent Runtime can use it", async () => {
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => feature === "agentRuntime",
+    );
+    show(["claude-desktop"]);
+    const offer = () =>
+      screen.queryByRole("region", {
+        name: "Use your Claude subscription",
+      });
+    expect(offer()).toBeNull();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Installer downloaded" }),
+    );
+    expect(screen.getByRole("region", { name: "Next steps" })).toBeVisible();
+    await waitFor(() => expect(offer()).toBeVisible());
+    expect(
+      await within(offer() as HTMLElement).findByRole("button", {
+        name: "Connect",
+      }),
+    ).toBeVisible();
   });
 
   it("starts waiting when the command text is copied by hand", () => {

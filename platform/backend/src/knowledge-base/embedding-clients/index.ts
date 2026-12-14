@@ -10,6 +10,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
+import type { AzureIdentity } from "@/types";
 import { isConnectionErrno, isTimeoutErrno } from "@/utils/network-errors";
 import {
   KnowledgeBaseError,
@@ -65,6 +66,8 @@ export async function callEmbedding(params: {
   model: string;
   apiKey: string | null;
   baseUrl?: string | null;
+  /** Azure AI Foundry only: the identity a keyless connection signs in as. */
+  azureIdentity?: AzureIdentity | null;
   dimensions?: number;
   provider: SupportedProvider;
   /**

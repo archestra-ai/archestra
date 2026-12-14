@@ -1,6 +1,6 @@
 # Short-lived benchmark Job. Runs the bench container against an ephemeral Postgres sidecar (zero blast
-# radius on staging's DB) and a short-lived benchmark-owned Dagger engine (reached via kube-pod://
-# with the platform service account's RBAC). The pod owns reporting: it uploads results to GCS and
+# radius on staging's DB); its code sandboxes are pods in the benchmark's own namespace, created with
+# the platform service account's RBAC there. The pod owns reporting: it uploads results to GCS and
 # posts Slack,
 # so CI applies the Job and leaves. activeDeadlineSeconds / ttlSecondsAfterFinished handle teardown.
 # `${...}` are filled by envsubst.
@@ -71,11 +71,18 @@ spec:
               value: "${BENCH_ENVS}"
             - name: BENCH_LANES
               value: "${BENCH_LANES}"
-            # Setting the benchmark-owned engine host also turns on the code sandbox.
-            - name: ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST
-              value: "${DAGGER_RUNNER_HOST}"
-            - name: DAGGER_ENGINE_POD
-              value: "${DAGGER_ENGINE_POD}"
+            # Code sandboxes run as pods in the benchmark's own namespace, never beside staging's:
+            # MCP servers, Agent Runtime workspaces and sandboxes all default to it.
+            - name: ARCHESTRA_CODE_RUNTIME_ENABLED
+              value: "true"
+            - name: ARCHESTRA_CODE_RUNTIME_IMAGE
+              value: "${SANDBOX_IMAGE}"
+            - name: ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER
+              value: "true"
+            - name: ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE
+              value: "${BENCH_SANDBOX_NAMESPACE}"
+            - name: ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE
+              value: "${BENCH_SANDBOX_NAMESPACE}"
             - name: ZAI_API_KEY
               valueFrom:
                 secretKeyRef:

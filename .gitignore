@@ -34,6 +34,9 @@ __pycache__/
 docs/superpowers/plans
 docs/superpowers/specs
 
+# Local spec checkouts kept outside this repo's history
+/specs/
+
 ai-labs/experiments/
 ai-labs/analyzer/target/
 ai-labs/**/.trajectory-analysis-*/

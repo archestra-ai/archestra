@@ -8,11 +8,19 @@ vi.mock("sonner");
 const getInteractionsMock = vi.hoisted(() => vi.fn());
 const getUniqueUserIdsMock = vi.hoisted(() => vi.fn());
 const getChatErrorsMock = vi.hoisted(() => vi.fn());
+const getToolCallsMock = vi.hoisted(() => vi.fn());
+const getConsultsMock = vi.hoisted(() => vi.fn());
+const getLabelChangesMock = vi.hoisted(() => vi.fn());
+const getYellsMock = vi.hoisted(() => vi.fn());
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   getLlmProxyLogs: getInteractionsMock,
   getLlmProxyLogSessionChatErrors: getChatErrorsMock,
   getLlmProxyLogUserIds: getUniqueUserIdsMock,
+  getMcpToolCalls: getToolCallsMock,
+  getOpenappaExternalConsults: getConsultsMock,
+  getOpenappaLabelChanges: getLabelChangesMock,
+  getOpenAppaYells: getYellsMock,
 }));
 
 import {
@@ -146,6 +154,102 @@ describe("useExportSessionInteractions", () => {
     getInteractionsMock.mockReset();
     getChatErrorsMock.mockReset();
     getChatErrorsMock.mockResolvedValue({ data: { chatErrors: [] } });
+    for (const mock of [getToolCallsMock, getConsultsMock, getYellsMock]) {
+      mock.mockReset();
+      mock.mockResolvedValue({
+        data: { data: [], pagination: { nextCursor: null } },
+      });
+    }
+    getLabelChangesMock.mockReset();
+    getLabelChangesMock.mockResolvedValue({ data: { data: [] } });
+  });
+
+  function captureDownload() {
+    const captured: { json: string | null } = { json: null };
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      void (blob as Blob).text().then((text) => {
+        captured.json = text;
+      });
+      return "blob:mock";
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    return captured;
+  }
+
+  it("includes the tool calls and what Guardrails recorded for the session", async () => {
+    getInteractionsMock.mockResolvedValueOnce(
+      makePage({ rows: [{ id: "row-1" }], total: 1, hasNext: false }),
+    );
+    getToolCallsMock
+      .mockResolvedValueOnce({
+        data: { data: [{ id: "call-1" }], pagination: { nextCursor: "next" } },
+      })
+      .mockResolvedValueOnce({
+        data: { data: [{ id: "call-2" }], pagination: { nextCursor: null } },
+      });
+    getConsultsMock.mockResolvedValue({
+      data: { data: [{ id: "consult-1" }], pagination: { nextCursor: null } },
+    });
+    getLabelChangesMock.mockResolvedValue({
+      data: { data: [{ id: "change-1", event: "tool_result" }] },
+    });
+    getYellsMock.mockResolvedValue({
+      data: { data: [{ id: "yell-1" }], pagination: { nextCursor: null } },
+    });
+    const download = captureDownload();
+
+    const { result } = renderExportHook();
+    result.current.mutate({ sessionId });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(getToolCallsMock).toHaveBeenNthCalledWith(2, {
+      query: { sessionId, limit: 100, cursor: "next" },
+    });
+    expect(getYellsMock).toHaveBeenCalledWith({
+      query: {
+        status: "all",
+        llmSessionId: sessionId,
+        limit: 100,
+        cursor: undefined,
+      },
+    });
+    await waitFor(() => expect(download.json).not.toBeNull());
+    const payload = JSON.parse(download.json ?? "{}");
+    expect(payload.mcpToolCalls).toEqual([{ id: "call-1" }, { id: "call-2" }]);
+    expect(payload.guardrails).toEqual({
+      consults: [{ id: "consult-1" }],
+      labelChanges: [{ id: "change-1", event: "tool_result" }],
+      yells: [{ id: "yell-1" }],
+    });
+    expect(payload.notIncluded).toEqual([]);
+  });
+
+  it("still exports when a section is refused, and names what is missing", async () => {
+    getInteractionsMock.mockResolvedValueOnce(
+      makePage({ rows: [{ id: "row-1" }], total: 1, hasNext: false }),
+    );
+    getConsultsMock.mockResolvedValue({
+      error: {
+        error: { message: "Forbidden", type: "api_authorization_error" },
+      },
+    });
+    const download = captureDownload();
+
+    const { result } = renderExportHook();
+    result.current.mutate({ sessionId });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(download.json).not.toBeNull());
+    const payload = JSON.parse(download.json ?? "{}");
+    expect(payload.interactionCount).toBe(1);
+    expect(payload.guardrails.consults).toBeNull();
+    expect(payload.guardrails.yells).toEqual([]);
+    // The reason is the app's own wording for a refusal, not the API's.
+    expect(payload.notIncluded).toEqual([
+      { section: "guardrails.consults", reason: expect.any(String) },
+    ]);
+    expect(payload.notIncluded[0].reason).not.toBe("");
   });
 
   it("includes the errors the chat showed, which no request row carries", async () => {

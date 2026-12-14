@@ -26,6 +26,7 @@ import AutoRoutersPage from "./page";
 vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/auth/auth.query");
 
 // Radix needs pointer capture and scrolling, which jsdom lacks.

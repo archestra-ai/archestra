@@ -843,7 +843,7 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Default: unset (default kubeconfig locations)
   - Example: `/etc/archestra/kubeconfig`
 
-- **`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`** - Namespace that MCP servers, Agent Runtime sessions, and code sandbox engines run in, unless an [environment](/docs/admin/environments) names another one.
+- **`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`** - Namespace that MCP servers, Agent Runtime sessions, and code sandboxes run in, unless an [environment](/docs/admin/environments) names another one.
   - Default: `default`. The Helm chart sets `archestra.orchestrator.kubernetes.namespace`, or the release namespace.
   - To run them in a namespace of their own, follow [Cluster Security](/docs/admin/deployment/production#cluster-security).
 
@@ -854,7 +854,7 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
 - **`ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES`** - Namespaces workloads ran in before a namespace change. The platform cleans up what it left there.
   - Default: unset
   - Values: comma-separated namespaces, for example `archestra-mcp-old`. A namespace that is still in use is ignored.
-  - Removes MCP servers, warm pools, and code sandbox engines with their disks at once. Agent Runtime sessions there keep running until they end. Then it deletes its runtime owner Role there, so Kubernetes removes the rest, and logs that the namespace is clean. Only objects this install created are deleted.
+  - Removes MCP servers, warm pools, and code sandboxes with their snapshots at once. Agent Runtime sessions there keep running until they end. Then it deletes its runtime owner Role there, so Kubernetes removes the rest, and logs that the namespace is clean. Only objects this install created are deleted.
   - The Helm chart sets it from `archestra.orchestrator.kubernetes.rbac.retiredNamespaces` and keeps the platform's Roles in those namespaces. Remove a namespace from the list after the platform logs that it is clean. See [Cluster Security](/docs/admin/deployment/production#cluster-security).
 
 - **`ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS`** - Cluster resolver addresses that [environment](/docs/admin/environments) egress policies allow DNS to.
@@ -976,69 +976,64 @@ MCP Apps render in sandboxed iframes. Without a sandbox domain, apps still work.
 
 ## Code Sandbox
 
-Archestra creates one Dagger engine per organization and per environment. Each engine needs a node that admits privileged pods and a storage class for `ReadWriteOnce` volumes. See [Deployment](/docs/admin/deployment).
+Each code sandbox runs as an unprivileged pod. Every namespace that runs sandboxes also gets one snapshot store: a small StatefulSet with a `ReadWriteOnce` volume that keeps what each sandbox's commands changed, so a sandbox whose pod is gone comes back without running them again. See [Deployment](/docs/admin/deployment).
 
 - **`ARCHESTRA_CODE_RUNTIME_ENABLED`** - Enables the per-conversation [code sandbox](/docs/agents#code-sandbox), where agents run shell commands and Python.
   - Default: `false`. The Docker quickstart image and the Helm chart (`archestra.codeRuntime.enabled`) default to `true`.
-  - Values: `true`, `false`. `false` turns the sandbox off even when [`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST) is set.
+  - Values: `true`, `false`
   - Requires the orchestrator. When off, [`run_command`](/docs/reference/archestra-mcp-server#run_command) and the other sandbox tools are unavailable and skill scripts cannot run.
 
-- **`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`** - Address of a Dagger engine you run yourself, used instead of an Archestra-managed engine.
-  - Default: unset (Archestra manages every engine)
-  - Values: a `tcp://` or `kube-pod://` URL, for example `tcp://dagger-engine:8080`. Any other value turns the code sandbox off.
-  - Setting it enables the code sandbox. Agents bound to an [environment](/docs/admin/environments) still run on that environment's managed engine.
+- **`ARCHESTRA_CODE_RUNTIME_IMAGE`** - Image of a sandbox pod.
+  - Default: `ghcr.io/archestra-ai/sandbox-base:<version>`, published with each release
+  - Values: a build of the sandbox base image. A sandbox runs as an unprivileged user, so the image must already hold its tools and Python environment.
+  - Mirror it to a private registry when nodes cannot pull from `ghcr.io`.
 
-- **`ARCHESTRA_DAGGER_RUNTIME_IMAGE`** - Base image for sandbox containers.
-  - Default: `ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim`
-  - Values: a Debian-based image
+- **`ARCHESTRA_CODE_RUNTIME_WARM_POOL_SIZE`** - Spare sandbox pods kept running per [environment](/docs/admin/environments), so a new sandbox starts without waiting for a pod.
+  - Default: `1`
+  - Values: a whole number. `0` starts every pod on demand.
 
-- **`ARCHESTRA_CODE_RUNTIME_BASE_PREBUILT`** - Skips the per-sandbox package install because [`ARCHESTRA_DAGGER_RUNTIME_IMAGE`](/docs/admin/deployment/configuration#ARCHESTRA_DAGGER_RUNTIME_IMAGE) is a pre-built sandbox base image.
-  - Default: `false`
-  - Values: `true`, `false`
-  - With `true`, engines with restricted egress need to reach only the base image's registry, not `ghcr.io`, Debian mirrors, or PyPI. Sandboxes fail if the image is not the pre-built base.
+- **`ARCHESTRA_CODE_RUNTIME_IDLE_TIMEOUT_MINUTES`** - Minutes a sandbox's pod waits for its next command before it exits. The next command starts a new pod from the sandbox's snapshot.
+  - Default: `60`
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST`** - CPU request for each engine Archestra creates.
-  - Default: `2`
-  - Values: Kubernetes quantity
-  - Engine resource settings apply to new engines only. Delete an engine to resize it.
+- **`ARCHESTRA_CODE_RUNTIME_CPU_REQUEST`** - CPU each sandbox pod reserves on its node.
+  - Default: `10m`
+  - Values: Kubernetes quantity. Pods have no CPU limit; each command's CPU time is capped by [`ARCHESTRA_SKILLS_SANDBOX_CPU_LIMIT_SECONDS`](/docs/admin/deployment/configuration#ARCHESTRA_SKILLS_SANDBOX_CPU_LIMIT_SECONDS).
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST`** - Memory request for each engine Archestra creates. It reserves node capacity for the engine and its sandboxes.
-  - Default: `6Gi`
-  - Values: Kubernetes quantity
+- **`ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST`** - Memory each sandbox pod reserves on its node.
+  - Default: `64Mi`
+  - Values: Kubernetes quantity. Each command's memory is capped by [`ARCHESTRA_SKILLS_SANDBOX_MEMORY_LIMIT_BYTES`](/docs/admin/deployment/configuration#ARCHESTRA_SKILLS_SANDBOX_MEMORY_LIMIT_BYTES).
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_LIMIT`** - Memory limit for each engine process. It does not cover the sandboxes; see [`ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX`](/docs/admin/deployment/configuration#ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX).
-  - Default: `6Gi`
+- **`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE`** - Size of each namespace's snapshot store volume. When it fills, the least recently used sandboxes lose their snapshots.
+  - Default: `20Gi`
   - Values: Kubernetes quantity
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_CACHE_STORAGE`** - Size of each engine's build-cache volume.
-  - Default: `50Gi`
-  - Values: Kubernetes quantity
+- **`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_CLASS`** - Storage class of the snapshot store volume.
+  - Default: unset (the cluster's default storage class)
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_SANDBOX_MEMORY_MAX`** - Total memory all of an engine's sandboxes can use at once. A run that exceeds it is killed; other runs continue.
-  - Default: `5Gi`
-  - Values: Kubernetes quantity. Keep it below [`ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST`](/docs/admin/deployment/configuration#ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST).
-  - For heavy concurrent work, raise it with the memory request, or lower [`ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT`](/docs/admin/deployment/configuration#ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT).
+- **`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_RETENTION_DAYS`** - Days an unused sandbox keeps its snapshot. After that, its next command replays its history from the start.
+  - Default: `7`
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_ADDITIONAL_DENIED_CIDRS`** - Extra IPv4 ranges that sandboxed code cannot reach.
+- **`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_MAX_LAYER_BYTES`** - Most one command may change, uncompressed, and still be kept in the snapshot. A larger change is replayed instead.
+  - Default: `4294967296` (4 GiB)
+
+- **`ARCHESTRA_CODE_RUNTIME_ADDITIONAL_DENIED_CIDRS`** - Extra IPv4 ranges that sandboxed code cannot reach.
   - Default: unset
   - Values: comma-separated CIDRs, for example `100.68.0.0/16,34.118.224.0/20`. Invalid entries are ignored and logged.
-  - Engines without a [network policy](/docs/admin/environments) already block private, link-local, and cloud-metadata ranges. Add your cluster's Service and Pod CIDRs when they fall outside those ranges.
+  - Sandboxes without a [network policy](/docs/admin/environments) already block private, link-local, and cloud-metadata ranges. Add your cluster's Service and Pod CIDRs when they fall outside those ranges.
 
-- **`ARCHESTRA_DAGGER_RUNTIME_K8S_NAMESPACE`** - Runs every code sandbox engine in its own namespace, apart from MCP servers. Engines run privileged, so this lets the MCP namespaces enforce a stricter Pod Security level.
-  - Default: unset (each engine runs in its [environment's](/docs/admin/environments) namespace, or else [`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE))
-  - When set, it wins over environment namespaces. Each environment still gets its own engine and egress policy there. At startup, the platform removes engines from the namespaces they ran in before.
-  - The Helm chart sets it from `archestra.orchestrator.kubernetes.daggerRuntimeNamespace` and grants the platform ServiceAccount access there. Create the namespace first.
+- **`ARCHESTRA_CODE_RUNTIME_K8S_NAMESPACE`** - Runs every sandbox pod and snapshot store in its own namespace, apart from MCP servers.
+  - Default: unset (sandboxes run in their [environment's](/docs/admin/environments) namespace, or else [`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE))
+  - When set, it wins over environment namespaces. Each environment still gets its own egress policy there.
+  - The Helm chart sets it from `archestra.orchestrator.kubernetes.codeRuntimeNamespace` and grants the platform ServiceAccount access there. Create the namespace first.
 
-- **`ARCHESTRA_DAGGER_RUNTIME_ENGINE_NODE_SELECTOR`** - Schedules engines onto a dedicated node pool.
-  - Default: unset (engines use the platform pod's `nodeSelector` and `tolerations`)
+- **`ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR`** - Schedules sandbox pods onto a dedicated node pool.
+  - Default: unset (sandboxes use the platform pod's `nodeSelector` and `tolerations`)
   - Values: comma-separated `key=value` pairs, for example `archestra-sandbox=true`. Each pair also adds a matching `NoSchedule` toleration.
-  - Applies to new engines only. Delete an engine to move it.
 
-- **`ARCHESTRA_DAGGER_RUNTIME_MAX_CONCURRENT`** - Sandbox commands each backend process runs at once.
+- **`ARCHESTRA_CODE_RUNTIME_MAX_CONCURRENT`** - Sandbox commands each backend process runs at once.
   - Default: `10`
-  - Raise it together with the engine's CPU and memory.
 
-- **`ARCHESTRA_DAGGER_RUNTIME_MAX_QUEUE_LENGTH`** - Sandbox commands each backend process can queue for a free slot. Beyond this, a command fails with a runtime-at-capacity error.
+- **`ARCHESTRA_CODE_RUNTIME_MAX_QUEUE_LENGTH`** - Sandbox commands each backend process can queue for a free slot. Beyond this, a command fails with a runtime-at-capacity error.
   - Default: `50`
 
 - **`ARCHESTRA_SKILLS_SANDBOX_CPU_LIMIT_SECONDS`** - CPU time one sandbox command can use, in seconds.
@@ -1060,12 +1055,9 @@ Archestra creates one Dagger engine per organization and per environment. Each e
 - **`ARCHESTRA_SKILLS_SANDBOX_HEADLESS_RETENTION_DAYS`** - Days a sandbox from a run without a conversation, such as an A2A task, is kept after its last command, upload or skill mount before it is deleted. Files it exported are kept. `0` keeps them forever.
   - Default: `7`
 
-- **`ARCHESTRA_DAGGER_RUNTIME_CLI_BIN`** - Path to the Dagger CLI executable used by the sandbox.
-  - Default: unset (uses the bundled or discovered CLI)
-
 ## Agent Runtime
 
-Agent Runtime turns on when the orchestrator's cluster has the Agent Sandbox controller installed. Agents can override the settings described as defaults. See [Agent Runtime](/docs/agents/runtime) for cluster setup.
+Agent Runtime turns on when the orchestrator is configured. Agents can override the settings described as defaults. See [Agent Runtime](/docs/agents/runtime) for cluster setup.
 
 - **`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`** - Registry the maintained Claude Code, Codex, OpenCode, Hermes, OpenClaw, Grok Build, and Kimi Code images are pulled from.
   - Default: `ghcr.io/archestra-ai`

@@ -310,7 +310,7 @@ test("a connected account joins the member roster of GitHub's deployed target", 
   makeTool,
 }) => {
   const openappa = { ...config.openappa };
-  const sandbox = config.daggerRuntime.enabled;
+  const sandbox = config.codeRuntime.enabled;
   try {
     await declareGithub({
       organizationId,
@@ -326,7 +326,7 @@ test("a connected account joins the member roster of GitHub's deployed target", 
     });
   } finally {
     config.openappa = openappa;
-    config.daggerRuntime.enabled = sandbox;
+    config.codeRuntime.enabled = sandbox;
   }
 });
 

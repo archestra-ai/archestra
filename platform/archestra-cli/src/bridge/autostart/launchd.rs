@@ -69,12 +69,12 @@ pub(super) fn stop(_home: &Path) -> Result<bool, AutostartError> {
     stop_job(&mut SystemLaunchctl)
 }
 
-/// `archestra bridge enable-auto-start` on macOS.
+/// `archestra enable-auto-start` on macOS.
 pub(super) fn enable(options: &Options<'_>) -> Result<(), AutostartError> {
     add_to_login(options)
 }
 
-/// `archestra bridge disable-auto-start` on macOS.
+/// `archestra disable-auto-start` on macOS.
 pub(super) fn disable(home: &Path) -> Result<bool, AutostartError> {
     remove_agent(&login_agent_path(home))
 }
@@ -466,7 +466,7 @@ import plistlib, sys
 with open(sys.argv[1], "rb") as file:
     agent = plistlib.load(file)
 assert agent["Label"] == "ai.archestra.mcp-bridge", agent
-assert agent["ProgramArguments"] == [sys.argv[2], "bridge", "start", "--config", sys.argv[3], "--background"], agent
+assert agent["ProgramArguments"] == [sys.argv[2], "background", "--config", sys.argv[3]], agent
 assert agent["RunAtLoad"] is True, agent
 assert agent["EnvironmentVariables"] == {"PATH": "/opt/homebrew/bin:/usr/bin:/bin"}, agent
 assert agent["StandardOutPath"] == sys.argv[4], agent
@@ -516,7 +516,7 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
         assert!(
             fs::read_to_string(&session_agent)
                 .expect("read")
-                .contains("<string>--background</string>")
+                .contains("<string>background</string>")
         );
     }
 

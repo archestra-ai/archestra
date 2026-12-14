@@ -14,7 +14,7 @@
       "dependsOn": ["^build"],
       "cache": false
     },
-    "@archestra/sandbox-rs#build": {
+    "@archestra/dreamer-rs#build": {
       "dependsOn": ["^build"],
       "cache": false
     },

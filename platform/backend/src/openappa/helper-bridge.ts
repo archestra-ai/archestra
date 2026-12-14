@@ -1,12 +1,12 @@
-import type { EnvironmentTarget } from "@archestra/sandbox-rs";
 import config from "@/config";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import { withDeadline } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import OrganizationModel from "@/models/organization";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
+import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import { resolveCredentialValue } from "@/services/credentials";
 import { skillRootPath } from "@/skills-sandbox/runtime-image";
 import { shellQuote } from "@/utils/shell-quote";
@@ -16,6 +16,7 @@ import { boundGithubApiUrl } from "./bound-github-api-url";
 import { servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
+import { bundledGithubContextNoop } from "./github-context-noop";
 import { HelperSlots } from "./helper-slots";
 
 /**
@@ -35,6 +36,7 @@ export type HelperConsultOutcome =
   | { kind: "not_found" }
   | {
       kind: "failed";
+      cause: HelperFailureCause;
       reason: string;
       exitStatus?: number;
       diagnostics?: HelperDiagnostics;
@@ -43,10 +45,27 @@ export type HelperConsultOutcome =
   | { kind: "busy" };
 
 /**
+ * Why a consult failed, which decides whether the same consult can pass on a
+ * retry.
+ */
+export type HelperFailureCause =
+  /** A credential the helper needs is unbound or has no organization value. */
+  | "credential"
+  /** The secret store failed while resolving a credential's value. */
+  | "credential_unresolvable"
+  | "sandbox_unavailable"
+  | "helper_exited"
+  | "helper_unparsable"
+  /** The consult is not one the platform's audience source serves. */
+  | "audience_unsupported"
+  /** The audience selector or member names nothing exactly. */
+  | "audience_refused";
+
+/**
  * Runs a battery's helper script for one consult: the install named in the
  * URL supplies the organization, the credential bindings and the battery whose
  * files are mounted read-only into a fresh sandbox. The consult envelope goes in
- * on stdin, the credential as a Dagger secret, and the helper's stdout comes
+ * on stdin, the credential as a secret environment variable, and the helper's stdout comes
  * back as the answer, with the last line of its stderr as diagnostics. Nothing
  * about the run is persisted here.
  */
@@ -151,9 +170,23 @@ class OpenAppaHelperBridge {
       if ("failure" in entry)
         return {
           kind: "failed",
+          cause:
+            entry.failure === "unresolvable"
+              ? "credential_unresolvable"
+              : "credential",
           reason: `credential ${entry.credential} ${CREDENTIAL_FAILURES[entry.failure]}`,
         };
       secretEnv.push({ name: entry.credential, value: entry.value });
+    }
+
+    if (
+      install.batteryName === "github" &&
+      install.packageHash === null &&
+      external.kind === "context" &&
+      external.name === "github" &&
+      bundledGithubContextNoop(params.request)
+    ) {
+      return { kind: "answered", answer: { version: 1, answer: null } };
     }
 
     const githubApiUrl = await boundGithubApiUrl({
@@ -211,13 +244,18 @@ class OpenAppaHelperBridge {
           { installId: install.id, externalName: external.name, error },
           "OpenAPPA battery helper could not run",
         );
-        return { kind: "failed", reason: "the helper sandbox is unavailable" };
+        return {
+          kind: "failed",
+          cause: "sandbox_unavailable",
+          reason: "the helper sandbox is unavailable",
+        };
       }
       const diagnostics = helperDiagnostics(executed.stderr);
       if (executed.timedOut) return { kind: "timed_out", diagnostics };
       if (executed.exitCode !== 0)
         return {
           kind: "failed",
+          cause: "helper_exited",
           reason: `the helper exited with status ${executed.exitCode}`,
           exitStatus: executed.exitCode,
           diagnostics,
@@ -227,6 +265,7 @@ class OpenAppaHelperBridge {
         ? { kind: "answered", answer, diagnostics }
         : {
             kind: "failed",
+            cause: "helper_unparsable",
             reason: "the helper did not print a JSON object",
             diagnostics,
           };
@@ -296,28 +335,21 @@ class OpenAppaHelperBridge {
         { err: error, installId: install.id, credential },
         "OpenAPPA battery credential could not be resolved",
       );
-      value = null;
+      return { credential, failure: "unresolvable" };
     }
     return value === null
       ? { credential, failure: "no_organization_value" }
       : { credential, value };
   }
 
-  /**
-   * The engine the organization's own sandbox runs use, carrying its egress
-   * policy. An operator-supplied runner host serves every run from the
-   * process default instead, as it does for unbound agents.
-   */
+  /** The target the organization's own sandbox runs use, with its egress policy. */
   private async organizationEngine(
     organizationId: string,
   ): Promise<EnvironmentTarget | undefined> {
-    if (config.daggerRuntime.runnerHost) return undefined;
     const organization =
       await OrganizationModel.getDefaultEngineTarget(organizationId);
     if (!organization) return undefined;
-    return daggerEnvironmentRuntimeManager.organizationDefaultTarget(
-      organization,
-    );
+    return codeSandboxManager.organizationDefaultTarget(organization);
   }
 }
 
@@ -327,11 +359,12 @@ type ResolvedCredential =
   | { credential: string; value: string }
   | { credential: string; failure: CredentialFailure };
 
-type CredentialFailure = "unbound" | "no_organization_value";
+type CredentialFailure = "unbound" | "no_organization_value" | "unresolvable";
 
 const CREDENTIAL_FAILURES: Record<CredentialFailure, string> = {
   unbound: "is unbound",
   no_organization_value: "has no organization value",
+  unresolvable: "could not be resolved",
 };
 
 const CONSUMER_ID = "openappa-helper-bridge";
@@ -374,7 +407,7 @@ function sectionForKind(kind: string | undefined): string | undefined {
 }
 
 function helperConsultCap(): number {
-  return Math.max(1, Math.floor(config.daggerRuntime.maxConcurrent / 2));
+  return Math.max(1, Math.floor(config.codeRuntime.maxConcurrent / 2));
 }
 
 class HelperDeadlineError extends Error {}

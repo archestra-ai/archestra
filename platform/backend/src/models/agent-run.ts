@@ -253,6 +253,24 @@ class AgentRunModel {
     return row?.count ?? 0;
   }
 
+  /** Whether this service-account token was minted for a run of this agent. */
+  static async isGatewayTokenOfAgentRun(params: {
+    tokenId: string;
+    agentId: string;
+  }): Promise<boolean> {
+    const [row] = await db
+      .select({ id: schema.agentRunsTable.id })
+      .from(schema.agentRunsTable)
+      .where(
+        and(
+          eq(schema.agentRunsTable.gatewayTokenId, params.tokenId),
+          eq(schema.agentRunsTable.agentId, params.agentId),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
+  }
+
   static async findByTaskId(taskId: string): Promise<AgentRunRecord | null> {
     const [run] = await db
       .select()

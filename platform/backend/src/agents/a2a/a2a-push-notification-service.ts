@@ -1,6 +1,10 @@
+import type { Agent as UndiciAgent } from "undici";
 import logger from "@/logging";
 import { A2APushNotificationConfigModel } from "@/models";
-import { validateOutboundUrl } from "@/utils/outbound-url";
+import {
+  createPinnedOutboundDispatcher,
+  validateOutboundUrl,
+} from "@/utils/outbound-url";
 import type { A2AProtocolStreamResponse } from "./a2a-protocol";
 
 /** A2A's media type for a pushed event body. */
@@ -96,40 +100,56 @@ class A2APushNotificationService {
     }
 
     const body = JSON.stringify(event);
+    const pinned = await createPinnedOutboundDispatcher({
+      hostname: validated.url.hostname,
+    });
+    if (!pinned.ok) {
+      logger.warn(
+        { configId: target.id, reason: pinned.reason },
+        "Refusing to deliver an A2A push notification to a disallowed URL",
+      );
+      return;
+    }
 
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      try {
-        const response = await fetch(validated.url, {
-          method: "POST",
-          headers,
-          body,
-          signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
-          // Never follow a redirect: it would take the caller's credentials
-          // to a host that never passed validation.
-          redirect: "manual",
-        });
+    const dispatcher: UndiciAgent = pinned.dispatcher;
+    try {
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        try {
+          const response = await fetch(validated.url, {
+            method: "POST",
+            headers,
+            body,
+            signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+            // Never follow a redirect: it would take the caller's credentials
+            // to a host that never passed validation.
+            redirect: "manual",
+            dispatcher,
+          } as RequestInit);
 
-        if (response.ok) {
-          return;
+          if (response.ok) {
+            return;
+          }
+
+          // 4xx (other than 429) is the receiver rejecting the payload; retrying
+          // an unauthorized or malformed delivery just repeats the mistake.
+          const retriable = response.status === 429 || response.status >= 500;
+          if (!retriable || attempt === MAX_ATTEMPTS) {
+            logger.warn(
+              { configId: target.id, status: response.status, attempt },
+              "A2A push notification rejected by the receiver",
+            );
+            return;
+          }
+        } catch (error) {
+          if (attempt === MAX_ATTEMPTS) {
+            throw error;
+          }
         }
 
-        // 4xx (other than 429) is the receiver rejecting the payload; retrying
-        // an unauthorized or malformed delivery just repeats the mistake.
-        const retriable = response.status === 429 || response.status >= 500;
-        if (!retriable || attempt === MAX_ATTEMPTS) {
-          logger.warn(
-            { configId: target.id, status: response.status, attempt },
-            "A2A push notification rejected by the receiver",
-          );
-          return;
-        }
-      } catch (error) {
-        if (attempt === MAX_ATTEMPTS) {
-          throw error;
-        }
+        await sleep(BASE_BACKOFF_MS * 2 ** (attempt - 1));
       }
-
-      await sleep(BASE_BACKOFF_MS * 2 ** (attempt - 1));
+    } finally {
+      await dispatcher.close();
     }
   }
 }

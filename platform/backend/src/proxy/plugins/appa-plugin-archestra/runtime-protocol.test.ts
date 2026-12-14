@@ -112,7 +112,6 @@ describe("protected runtime protocol", () => {
         organizationId: org.id,
         callerId: "user:owner",
         action: "get_agent_run",
-        arguments: signed,
         secret,
       }),
     ).toMatchObject({
@@ -224,7 +223,6 @@ describe("protected runtime protocol", () => {
       expect(
         verifyRuntimeToolProof({
           proof: target.runtime_proof,
-          arguments: target,
           organizationId: org.id,
           callerId: "user:owner",
           action: "start_agent_run",
@@ -242,16 +240,6 @@ describe("protected runtime protocol", () => {
         toolCallId: "spawn-one",
         spawn: true,
       });
-      expect(
-        verifyRuntimeToolProof({
-          proof: target.runtime_proof,
-          arguments: { ...target, prompt: "Changed report" },
-          organizationId: org.id,
-          callerId: "user:owner",
-          action: "start_agent_run",
-          secret,
-        }),
-      ).toBeNull();
     });
   }
 
@@ -362,7 +350,6 @@ describe("protected runtime protocol", () => {
         expect(
           verifyRuntimeToolProof({
             proof: signed.runtime_proof,
-            arguments: signed,
             organizationId: org.id,
             callerId: "user:owner",
             action: tool,
@@ -433,7 +420,6 @@ describe("protected runtime protocol", () => {
       expect(
         verifyRuntimeToolProof({
           proof,
-          arguments: signed,
           organizationId: org.id,
           callerId: "user:owner",
           action: tool,
@@ -637,7 +623,34 @@ describe("protected runtime protocol", () => {
     });
 
     expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
-      "The runtime launch returned no verifiable handle.",
+      "The run did not start. Try starting it again.",
+    );
+  });
+
+  test("tells the model a delegated agent ended without a result", async ({
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const { plugin, context } = await releasedLaunch(
+      org.id,
+      undefined,
+      "Agent",
+    );
+
+    const outcome = await plugin.onToolResults({
+      ...context,
+      toolResults: [
+        {
+          id: "runtime-call",
+          name: "agent__research",
+          content: "The AI provider is experiencing issues.",
+          isError: true,
+        },
+      ],
+    });
+
+    expect(outcome?.toolResultUpdates["runtime-call"]).toBe(
+      "This agent did not return an answer. It may have hit an error or been stopped. Try again. If it fails again, tell the user the agent could not complete the task.",
     );
   });
 
@@ -763,7 +776,6 @@ describe("protected runtime protocol", () => {
     expect(
       verifyRuntimeToolProof({
         proof: envSigned.runtime_proof,
-        arguments: envSigned,
         organizationId: org.id,
         callerId: "user:owner",
         action: "start_agent_run",

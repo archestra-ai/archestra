@@ -63,6 +63,7 @@ import type {
   UpdateApprovalRequestOptions,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
+import type { GeneratedImage } from "@/types/generated-image";
 import { detectImageType } from "@/utils/detect-image-type";
 import { stripHtmlTags } from "@/utils/strip-html";
 import { isUuid } from "@/utils/uuid";
@@ -72,6 +73,7 @@ import {
   CHATOPS_TEAM_CACHE,
   CHATOPS_THREAD_HISTORY,
 } from "./constants";
+import { generatedImageUrl } from "./generated-image-links";
 import { isMsTeamsConfigured } from "./ms-teams-config";
 import {
   type AdaptiveCard,
@@ -833,6 +835,26 @@ class MSTeamsProvider implements ChatOpsProvider {
    * Tells the run's conversation that its runtime waits for input, with a
    * link to the run. Resolves to the card's activity id.
    */
+  async postGeneratedImages(params: {
+    originalMessage: IncomingChatMessage;
+    images: GeneratedImage[];
+  }): Promise<void> {
+    const urls = params.images.flatMap((image) => {
+      const url = generatedImageUrl(image);
+      return url ? [{ url, alt: image.filename }] : [];
+    });
+    if (urls.length === 0) {
+      logger.warn(
+        "[MSTeamsProvider] Cannot link the images the run drew: no auth secret is configured",
+      );
+      return;
+    }
+    await this.sendActivityToConversation(
+      params.originalMessage,
+      Activity.fromObject(generatedImagesActivity(urls)),
+    );
+  }
+
   async postRuntimeAttentionNotice(params: {
     conversationReference: Record<string, unknown>;
     runUrl: string;
@@ -3812,6 +3834,36 @@ export function parseStopReplySubmit(value: unknown): {
 }
 
 /** The channel placeholder an answer replaces, with Stop while it is worked on. */
+/**
+ * The images a run drew, as an Adaptive Card. Teams shows an image only from a
+ * URL it fetches; a click opens it full size.
+ */
+function generatedImagesActivity(
+  images: Array<{ url: string; alt: string }>,
+): Record<string, unknown> {
+  return {
+    type: "message",
+    attachments: [
+      {
+        contentType: "application/vnd.microsoft.card.adaptive",
+        content: {
+          type: "AdaptiveCard",
+          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+          version: "1.4",
+          msteams: { width: "Full" },
+          body: images.map((image) => ({
+            type: "Image",
+            url: image.url,
+            altText: image.alt,
+            size: "Stretch",
+            selectAction: { type: "Action.OpenUrl", url: image.url },
+          })),
+        },
+      },
+    ],
+  };
+}
+
 function thinkingCardActivity(
   stopData: Record<string, unknown> | undefined,
 ): Record<string, unknown> {

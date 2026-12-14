@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { ReplayEntry } from "@archestra/sandbox-rs";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -18,6 +17,7 @@ import {
   type SandboxRuntimeStatus,
   sandboxRuntimeService,
 } from "@/sandbox-runtime/sandbox-runtime-service";
+import type { ReplayEntry } from "@/sandbox-runtime/types";
 import { SKILL_MANIFEST_FILENAME } from "@/skills/parser";
 import type { SkillSandbox } from "@/types";
 import { asSandboxId, type SandboxId } from "@/types";
@@ -61,7 +61,7 @@ const CONSUMER_ID = "skill-sandbox";
 const SYNTHETIC_ENGINE_FAILURE_EXIT_CODE = -1;
 const REQUIREMENTS_FILE = "requirements.txt";
 // covers the cold first install for a typical skill (pillow + a few siblings);
-// subsequent calls hit Dagger's layer cache and finish in ms.
+// later calls find the packages already in the sandbox and finish in ms.
 const REQUIREMENTS_INSTALL_TIMEOUT_SECONDS = 180;
 
 /** per-sandbox serialization chain plus its queued-operation count. */
@@ -93,7 +93,7 @@ class SkillSandboxRuntimeService {
     return sandboxRuntimeService.isReady;
   }
 
-  // Underlying Dagger runtime boot status for the /ready healthcheck. The skill
+  // Underlying code runtime boot status for the /ready healthcheck. The skill
   // feature flag and the runtime flag are coupled (config.ts), so the runtime's
   // own status is the authoritative signal of whether the sandbox can run.
   get bootStatus(): SandboxRuntimeStatus {
@@ -146,7 +146,7 @@ class SkillSandboxRuntimeService {
         });
       } catch (error) {
         // engine-level failure (unreachable / internal panic) — the command
-        // may have already run inside Dagger but we lost the result. Record a
+        // may have already run in the sandbox but we lost the result. Record a
         // synthetic row so subsequent replays re-execute it instead of
         // silently dropping it from the log, then surface the error.
         // wall-clock of the failed engine call (the inner durationMs is lost on
@@ -251,7 +251,7 @@ class SkillSandboxRuntimeService {
           environment: params.environment,
           // must match runCommand's limit: the command supervisor takes
           // `--out-cap <outputBytesLimit>` in each replayed exec, so a mismatch
-          // here invalidates Dagger's per-replay layer cache.
+          // here changes what a replayed command does.
           outputBytesLimit: config.skillsSandbox.outputBytesLimit,
           fileSizeLimitBytes: config.skillsSandbox.artifactBytesLimit,
           spoolRoot: SANDBOX_UPLOAD_SPOOL_ROOT,
@@ -379,7 +379,7 @@ class SkillSandboxRuntimeService {
   }
 
   /**
-   * Persist an uploaded file as an ordered replay event. No Dagger work happens
+   * Persist an uploaded file as an ordered replay event. No sandbox work happens
    * here — the bytes become part of the recipe and are materialized on the next
    * run/export. Serialized through `runExclusive` so the upload's sequence lands
    * after any in-flight command's append and before the next run reads context;
@@ -477,7 +477,7 @@ class SkillSandboxRuntimeService {
    * replay event pinning the version and — for every `requirements.txt` the
    * version ships (root or nested, e.g. `tools/requirements.txt`) — an install
    * command right after it, all in one transaction so the deps can never be
-   * lost. No Dagger work happens here; the mount becomes part of the recipe and
+   * lost. No sandbox work happens here; the mount becomes part of the recipe and
    * materializes on the next run/export.
    *
    * Idempotent and race-safe: `appendSkillMount` inserts under a
@@ -540,7 +540,7 @@ class SkillSandboxRuntimeService {
 
   /**
    * Best-effort append of a placeholder command row when the runtime failed in
-   * a way that may have left the command partially executed inside Dagger.
+   * a way that may have left the command partially executed in the sandbox.
    * Replays re-execute it on the next call, restoring deterministic state.
    * Failures of this append are logged and swallowed — the original error is
    * what the caller cares about.
@@ -932,10 +932,9 @@ function rejectPath(reason: string, message: string): never {
 
 /**
  * TS-side path checks reject bad input at the tool call for an early,
- * friendly error and to keep unreplayable events out of the log; the Rust
- * boundary (`archestra-rs/sandbox-core/src/validation.rs`) re-validates
- * everything and stays authoritative. Mirrored test vectors in this file's
- * test twin and in `validation.rs` keep the two implementations in sync.
+ * friendly error and to keep unreplayable events out of the log; the sandbox
+ * boundary (`sandbox-runtime/validation.ts`) re-validates everything and stays
+ * authoritative.
  */
 function resolveArtifactPath(params: {
   path: string;

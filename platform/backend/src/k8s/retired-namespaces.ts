@@ -21,7 +21,7 @@ export function retiredWorkloadNamespaces(): string[] {
     [
       getK8sNamespace(),
       config.agentRuntime.namespace,
-      config.daggerRuntime.namespace,
+      config.codeRuntime.namespace,
       ...config.orchestrator.kubernetes.environmentNamespaces,
     ].filter((namespace): namespace is string => Boolean(namespace)),
   );
@@ -171,7 +171,7 @@ const SANDBOX_CLAIM_API = {
   ...AGENT_SANDBOX_EXTENSIONS_API,
   plural: "sandboxclaims",
 } as const;
-/** Mirrors the code sandbox's owner label (dagger-environment-runtime). */
+/** Mirrors the code sandbox's owner label (code-sandbox/manager.ts). */
 const DAGGER_OWNER_LABEL = "archestra.io/dagger-runtime-owner";
 
 function defaultClients(namespace: string): K8sClients {

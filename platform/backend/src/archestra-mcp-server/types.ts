@@ -1,3 +1,4 @@
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import type { ChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import type { ChatTaskBridge } from "@/clients/chat-task-bridge";
 import type { TokenAuthContext } from "@/clients/mcp-client";
@@ -19,6 +20,8 @@ export interface ArchestraContext {
     observed?: true;
     /** The spawn was released under a deferred return: its parent decides on the answer. */
     defersReturn?: true;
+    /** The spawn was released under a void (`no_return`) contract: nothing crosses to the parent. */
+    noReturn?: true;
   };
   /**
    * The child trajectory an OpenAPPA spawn bound this delegated run to, minted
@@ -83,6 +86,12 @@ export interface ArchestraContext {
   parentLlm?: import("@archestra/shared").ModelSelection;
   /** Schedule trigger run ID — identifies the scheduled run this execution belongs to */
   scheduleTriggerRunId?: string;
+  /**
+   * Set when the call arrived through the MCP gateway (`/v1/mcp/<agentId>`)
+   * from an outside MCP client or a runtime container, rather than from the
+   * agent's own model inside Archestra (a chat, a mention, a schedule).
+   */
+  mcpGatewayCall?: true;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container. */
   runId?: string;
   /** Explicit runtime tier of the calling instance, when available. */
@@ -123,6 +132,11 @@ export interface ArchestraContext {
    * instance is shared down the delegation chain so nested calls surface too.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /**
+   * Collects images a model draws in this run and in every subagent it
+   * delegates to. One instance is shared down the delegation chain.
+   */
+  generatedImages?: GeneratedImageSink;
   /**
    * Bridge that detaches a long-running dispatched call into a durable,
    * cancellable task. Matters most for `run_tool`: in `search_and_run_only`

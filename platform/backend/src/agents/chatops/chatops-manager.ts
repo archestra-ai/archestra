@@ -12,6 +12,10 @@ import {
 import type { UIMessageChunk } from "ai";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { A2AManager, type A2ASystemParams } from "@/agents/a2a/a2a-manager";
+import {
+  type GeneratedImage,
+  GeneratedImageSink,
+} from "@/agents/generated-images";
 import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { credentialsNeededMessage } from "@/archestra-mcp-server/helpers";
@@ -218,6 +222,54 @@ export class ChatOpsManager {
     if (!slackConfig) return null;
     const provider = new SlackProvider(slackConfig, { pinnedAgentId });
     return provider.isConfigured() ? provider : null;
+  }
+
+  /**
+   * How each provider serves an agent's own channels: a factory building it
+   * outbound-only from the saved configuration for one agent, or null with
+   * the reason it has none. Keyed by every provider type, so a new provider
+   * does not compile until it is listed here.
+   */
+  private readonly agentChannelSources: Record<
+    ChatOpsProviderType,
+    ((agentId: string) => Promise<ChatOpsProvider | null>) | null
+  > = {
+    // The agent's own bot, in the channels it was added to.
+    slack: (agentId) => this.getSlackRuntimeNoticeProvider(agentId),
+    // The agent's own Jira bot, on its projects' issues.
+    jira: async (agentId) => {
+      const jiraConfig = await ChatOpsConfigModel.getJiraConfig();
+      const bot = jiraConfig?.enabled
+        ? jiraConfig.bots.find((bot) => bot.enabled && bot.agentId === agentId)
+        : undefined;
+      return jiraConfig && bot ? new JiraProvider(jiraConfig, bot) : null;
+    },
+    // The deployment's one bot, in groups assigned to the agent.
+    telegram: async () => {
+      const telegramConfig = config.chatops.telegramEnabled
+        ? await ChatOpsConfigModel.getTelegramConfig()
+        : null;
+      return telegramConfig ? new TelegramProvider(telegramConfig) : null;
+    },
+    // Not yet: a new channel post needs the team's regional service URL,
+    // which only an incoming message carries.
+    "ms-teams": null,
+  };
+
+  /** The providers an agent reads and posts through unprompted. */
+  async getAgentChannelProviders(agentId: string): Promise<ChatOpsProvider[]> {
+    const hidden = await getHiddenMessagingChannels();
+    const providers = await Promise.all(
+      Object.entries(this.agentChannelSources).map(([type, source]) =>
+        source && !hidden.has(type as ChatOpsProviderType)
+          ? source(agentId)
+          : null,
+      ),
+    );
+    return providers.filter(
+      (provider): provider is ChatOpsProvider =>
+        provider !== null && provider.isConfigured(),
+    );
   }
 
   getTelegramProvider(): TelegramProvider | null {
@@ -2889,11 +2941,15 @@ export class ChatOpsManager {
       });
 
       const note = `${burstNote}${replay ? buildInterruptedTurnNote(replay) : ""}`;
+      // Images drawn by the agent or a subagent it calls, posted after the
+      // reply.
+      const generatedImages = new GeneratedImageSink();
       const executeParams = {
         agent,
         binding,
         message,
         provider,
+        generatedImages,
         // Server-side sessions persist `fullMessage`; their per-turn framing
         // is the prefix, which is where the note belongs.
         fullMessage:
@@ -3012,6 +3068,7 @@ export class ChatOpsManager {
         sendReply,
         result,
         session,
+        generatedImages: generatedImages.list(),
         replyStream: replyStream.current,
         reviewer: {
           userId:
@@ -3763,6 +3820,8 @@ export class ChatOpsManager {
     replyStream?: ChatOpsReplyStream | null;
     /** The user who answers this run's OpenAPPA reviews. */
     reviewer: ChatOpsReviewer;
+    /** Images the run drew, posted under the reply. */
+    generatedImages?: GeneratedImage[];
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -3774,6 +3833,7 @@ export class ChatOpsManager {
       session,
       replyStream,
       reviewer,
+      generatedImages = [],
     } = params;
 
     const approvalRequests =
@@ -3879,6 +3939,22 @@ export class ChatOpsManager {
       await provider
         .clearTypingStatus?.(message.channelId, message.threadId ?? "")
         ?.catch(() => {});
+    }
+
+    // Images a model drew in this run, its own or a subagent's: the reply
+    // cannot link them, so they are posted under it.
+    if (sendReply && generatedImages.length > 0) {
+      await provider
+        .postGeneratedImages?.({
+          originalMessage: message,
+          images: generatedImages,
+        })
+        ?.catch((error) => {
+          logger.warn(
+            { error: errorMessage(error), messageId: message.messageId },
+            "[ChatOps] Failed to post the images the run drew",
+          );
+        });
     }
 
     return {
@@ -4054,6 +4130,8 @@ export class ChatOpsManager {
     onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
     /** Shows the agent's ask_user questions in the thread (Slack). */
     questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
+    /** Collects the images the run and its subagents draw. */
+    generatedImages?: GeneratedImageSink;
   }): Promise<{
     result: A2AProtocolSendMessageResponse;
     responseAgent: { id: string; name: string };
@@ -4072,6 +4150,7 @@ export class ChatOpsManager {
       notifyContextCompaction,
       onUiMessageChunk,
       questionElicitation,
+      generatedImages,
     } = params;
 
     // Use thread ID (or channel ID for non-threaded messages) as session ID
@@ -4138,6 +4217,7 @@ export class ChatOpsManager {
       abortSignal,
       onUiMessageChunk,
       questionElicitation,
+      generatedImages,
       // Tell the user their conversation was summarized — otherwise the model
       // suddenly "forgetting" details reads as a bug.
       onContextCompacted: notifyContextCompaction
@@ -5299,5 +5379,5 @@ function processedMessageKey(
 
 /** How the agent shows an image where the provider renders reply images. */
 function replyImagesHint(whereShown: string): string {
-  return `Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). ${whereShown}`;
+  return `Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). ${whereShown} An image you or a subagent draws is posted under your reply by itself; do not link it.`;
 }

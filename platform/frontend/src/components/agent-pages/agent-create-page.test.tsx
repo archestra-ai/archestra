@@ -163,14 +163,13 @@ describe("AgentCreatePage", () => {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 
-  it("greys out Popular agents and explains how to enable them when the cluster lacks the Agent Sandbox controller", async () => {
+  it("greys out Popular agents and explains how to enable them when Agent Runtime is unavailable", async () => {
     const user = userEvent.setup();
     vi.mocked(useK8sCapabilities).mockReturnValue({
       data: {
         agentSandbox: {
           installed: false,
-          missingResources: ["sandboxes.agents.x-k8s.io"],
-          message: "not installed",
+          message: "Configure the orchestrator to enable it.",
         },
       },
     } as unknown as ReturnType<typeof useK8sCapabilities>);
@@ -188,9 +187,9 @@ describe("AgentCreatePage", () => {
       screen.getByRole("button", { name: "Show details" }),
     ).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByText(/Missing API resources/)).toHaveTextContent(
-      "sandboxes.agents.x-k8s.io",
-    );
+    expect(
+      screen.getByText("Configure the orchestrator to enable it."),
+    ).toBeInTheDocument();
     for (const name of [
       "Claude Code",
       "Codex",
@@ -203,9 +202,7 @@ describe("AgentCreatePage", () => {
     ]) {
       const card = screen.getByRole("button", { name: new RegExp(name, "i") });
       expect(card).toBeDisabled();
-      expect(card).toHaveAccessibleDescription(
-        "Requires the Agent Sandbox controller.",
-      );
+      expect(card).toHaveAccessibleDescription("Requires Agent Runtime.");
     }
     await user.click(screen.getByRole("button", { name: /claude code/i }));
     expect(formProps).not.toHaveBeenCalled();

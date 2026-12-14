@@ -41,6 +41,30 @@ impl ConsultBuffer {
     fn take(&self) -> Buffered {
         std::mem::take(&mut *self.buffered.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// The consults this dispatch made so far that gave no answer, as the host's logs
+    /// name them: which external, in which role, failed how.
+    pub(crate) fn unobtained(&self, call_id: Option<&str>) -> Vec<Value> {
+        self.buffered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .records
+            .iter()
+            .filter(|record| call_id.is_none() || record.context.call_id.as_deref() == call_id)
+            .filter_map(|record| match record.outcome {
+                ExternalOutcome::Answered => None,
+                ExternalOutcome::NoAnswer(class) => Some(json!({
+                    "role": role_name(record.role),
+                    "external": record.external_name,
+                    "class": outcome_name(record.outcome),
+                    "status": match class {
+                        NoAnswerClass::NonSuccess { status } => Some(status),
+                        _ => None,
+                    },
+                })),
+            })
+            .collect()
+    }
 }
 
 /// Who a dispatch's consults are filed under.
@@ -319,6 +343,7 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",
             NoAnswerClass::Timeout => "timeout",
+            NoAnswerClass::Saturated => "saturated",
             NoAnswerClass::Transport => "transport",
             NoAnswerClass::Malformed => "malformed",
             NoAnswerClass::Oversized => "oversized",
@@ -381,6 +406,34 @@ mod tests {
     }
 
     #[test]
+    fn the_unobtained_consults_are_those_that_gave_no_answer() {
+        let buffer = ConsultBuffer::default();
+        buffer.record(record());
+        buffer.record(ConsultRecord {
+            role: ExternalRole::AudienceSource,
+            external_name: "github-members".into(),
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::NonSuccess { status: 503 }),
+            ..record()
+        });
+        buffer.record(ConsultRecord {
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::Timeout),
+            ..record()
+        });
+        assert_eq!(
+            json!(buffer.unobtained(None)),
+            json!([
+                { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
+                { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
+            ])
+        );
+        assert_eq!(
+            buffer.take().records.len(),
+            3,
+            "reading leaves the records to store"
+        );
+    }
+
+    #[test]
     fn stored_role_and_backend_names_are_the_runtime_serde_names() {
         for role in [
             ExternalRole::Authority,
@@ -420,6 +473,7 @@ mod tests {
             NoAnswerClass::Dismissed,
             NoAnswerClass::NonSuccess { status: 503 },
             NoAnswerClass::Timeout,
+            NoAnswerClass::Saturated,
             NoAnswerClass::Transport,
             NoAnswerClass::Malformed,
             NoAnswerClass::Oversized,

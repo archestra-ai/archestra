@@ -59,6 +59,8 @@ struct Inner {
     program_file: Option<Vec<u8>>,
     /// The targets that a download asked for.
     program_downloads: Vec<String>,
+    /// The targets that a question for the served program named.
+    program_info_targets: Vec<String>,
     /// The target and the SHA-256 that the last tunnel data request named.
     metadata_program_headers: Option<(String, String)>,
     /// How many times the device asked to be removed, with a key that was
@@ -91,6 +93,7 @@ impl MockControlPlane {
             .route("/v1/tunnels/{tunnel_id}/poll", get(poll))
             .route("/v1/tunnels/{tunnel_id}/response", post(response))
             .route("/api/archestra-cli/{target}", get(download_program))
+            .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/desktop-devices/sign-in", post(sign_in_start))
             .route("/api/desktop-devices/sign-in/poll", post(sign_in_poll))
             .with_state(Arc::clone(&inner));
@@ -146,6 +149,11 @@ impl MockControlPlane {
     /// The targets that the downloads of the program asked for.
     pub fn program_downloads(&self) -> Vec<String> {
         self.lock().program_downloads.clone()
+    }
+
+    /// The targets that the questions for the served program named.
+    pub fn program_info_targets(&self) -> Vec<String> {
+        self.lock().program_info_targets.clone()
     }
 
     /// The target and the SHA-256 that the last sync named for its program.
@@ -408,6 +416,16 @@ async fn metadata(
         "program": inner.program,
     }))
     .into_response()
+}
+
+/// The program that Archestra serves, for an update: no device key.
+async fn program_info(State(inner): State<Shared>, Path(target): Path<String>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    inner.program_info_targets.push(target);
+    match &inner.program {
+        Some(program) => Json(program.clone()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// The download of the Connect page: no device key.

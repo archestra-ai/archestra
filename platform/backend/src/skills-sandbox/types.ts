@@ -1,4 +1,4 @@
-import type { EnvironmentTarget } from "@archestra/sandbox-rs";
+import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import type { SandboxFileOrigin, SandboxId } from "@/types";
 
 /**
@@ -38,10 +38,10 @@ export interface RunCommandParams {
   /** Caller-requested wall-clock cap in seconds; clamped to the configured maximum. */
   timeoutSeconds?: number;
   /**
-   * The agent's environment isolation target. Omitted runs on the
-   * process-default engine; otherwise the sandbox-core backend builds that
-   * environment's engine address from it. Resolved by the MCP tool from the
-   * agent's `environmentId`.
+   * The agent's environment isolation target. Omitted runs in the default
+   * namespace; otherwise the sandbox runs in that environment's namespace,
+   * under its network policy. Resolved by the MCP tool from the agent's
+   * `environmentId`.
    */
   environment?: EnvironmentTarget;
 }

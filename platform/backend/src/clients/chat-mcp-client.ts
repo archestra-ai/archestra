@@ -10,6 +10,8 @@ import {
   TimeInMs,
   TOOL_POST_AGENT_RUN_FILE_SHORT_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
+  TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME,
+  TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME,
   TOOL_START_AGENT_RUN_SHORT_NAME,
   TOOL_STEER_AGENT_RUN_SHORT_NAME,
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
@@ -23,6 +25,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Tool } from "ai";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import {
   archestraMcpBranding,
   getListedAgentTools,
@@ -868,6 +871,7 @@ export async function getChatMcpTools({
   hookRunCollector,
   kbChunksCollector,
   subagentToolStream,
+  generatedImages,
   taskBridge,
   repeatTracker,
   suppressContentLogging,
@@ -938,6 +942,8 @@ export async function getChatMcpTools({
    * the delegation call that spawned them.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /** Collects images drawn in this run and its subagents (see the executor). */
+  generatedImages?: GeneratedImageSink;
   taskBridge?: ChatTaskBridge;
   /**
    * Per-run repeated-tool-call tracker. Run entrypoints that own a `stopWhen`
@@ -1115,6 +1121,8 @@ export async function getChatMcpTools({
         (shortName === TOOL_START_AGENT_RUN_SHORT_NAME ||
           shortName === TOOL_STEER_AGENT_RUN_SHORT_NAME ||
           shortName === TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME ||
+          shortName === TOOL_POST_CHANNEL_MESSAGE_SHORT_NAME ||
+          shortName === TOOL_READ_CHANNEL_MESSAGES_SHORT_NAME ||
           shortName === TOOL_POST_AGENT_RUN_FILE_SHORT_NAME ||
           shortName === TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME)
       ) {
@@ -1171,6 +1179,7 @@ export async function getChatMcpTools({
       hookRunCollector,
       kbChunksCollector,
       subagentToolStream,
+      generatedImages,
       taskBridge,
       mcpGwToken,
       suppressContentLogging,

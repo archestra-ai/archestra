@@ -291,10 +291,10 @@ describe("LlmConnectSteps", () => {
       }),
     );
     expect(
-      await screen.findByRole("option", { name: /^Jev\s*TypeSafe/ }),
+      await screen.findByRole("option", { name: /Jev\s*· TypeSafe/ }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("option", { name: /^Jev\s*Via OpenRouter/ }),
+      screen.getByRole("option", { name: /Jev\s*· Via OpenRouter/ }),
     );
     expect(providers).toHaveTextContent("Via OpenRouter");
     expect(providers).not.toHaveTextContent("TypeSafe");
@@ -428,8 +428,13 @@ describe("LlmConnectSteps", () => {
         name: "New virtual key for Unified Model API",
       });
       await user.click(
-        within(dialog).getByRole("radio", {
-          name: /Current and future providers/,
+        within(dialog).getByRole("combobox", {
+          name: "Add a provider, model pool or auto router",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("option", {
+          name: /All organization providers/,
         }),
       );
       await user.click(

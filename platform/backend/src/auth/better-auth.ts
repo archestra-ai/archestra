@@ -87,6 +87,8 @@ import { withSsoEmailReconciliation } from "./sso-email-reconciliation.ee";
 import { withSsoSoftDeletedBlock } from "./sso-soft-deleted.ee";
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
 import { withSsoSubjectBinding } from "./sso-subject-binding.ee";
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE callback adapter
+import { withSsoTierAdmission } from "./sso-tier-admission.ee";
 
 // SPDX-SnippetEnd
 
@@ -701,13 +703,23 @@ export const auth = betterAuth({
           ctx,
           emailReconciliation ?? ctx.context.internalAdapter,
         ) ?? emailReconciliation;
+      const tierAdmission =
+        withSsoTierAdmission(
+          ctx,
+          (subjectBinding ??
+            ctx.context.internalAdapter) as typeof ctx.context.internalAdapter,
+          getSsoCallbackProviderId({
+            path: ctx.path,
+            requestUrl: ctx.request?.url,
+          }),
+        ) ?? subjectBinding;
       // Outermost, so a deactivated user is refused before any other check.
       const internalAdapter =
         withSsoSoftDeletedBlock(
           ctx,
-          (subjectBinding ??
+          (tierAdmission ??
             ctx.context.internalAdapter) as typeof ctx.context.internalAdapter,
-        ) ?? subjectBinding;
+        ) ?? tierAdmission;
       if (adapter || internalAdapter)
         return {
           context: {
@@ -2749,8 +2761,7 @@ async function assertSsoEmailDomainAllowed(params: {
   if (!provider) return;
   if (
     provider.organizationId &&
-    (!enterpriseTier.isCoreActive() ||
-      !provider.domain ||
+    (!provider.domain ||
       emailMatchesAllowedIdentityProviderDomains(
         params.userEmail,
         provider.domain,

@@ -221,7 +221,7 @@ describe("battery helper bridge", () => {
     ).toBe(404);
   });
 
-  test("a helper whose credential is unbound or unresolvable answers 502, never a denial", async ({
+  test("a helper whose credential is unbound or has no value answers 409, and one the store fails to resolve 502, never a denial", async ({
     makeInternalMcpCatalog,
   }) => {
     const unbound = await installGithub(
@@ -230,7 +230,7 @@ describe("battery helper bridge", () => {
     expect(
       (await consult({ installId: unbound.id, authorization: bridgeBearer() }))
         .statusCode,
-    ).toBe(502);
+    ).toBe(409);
     await RuntimeCredentialDefinitionModel.create({
       organizationId,
       createdBy: userId,
@@ -249,6 +249,14 @@ describe("battery helper bridge", () => {
       { APPA_PROVIDER_GITHUB_TOKEN: "github-token" },
     );
     // Defined but no organization value stored yet.
+    expect(
+      (await consult({ installId: bound.id, authorization: bridgeBearer() }))
+        .statusCode,
+    ).toBe(409);
+    // A secret store outage can pass, so the runtime retries it.
+    vi.spyOn(RuntimeCredentialDefinitionModel, "find").mockRejectedValue(
+      new Error("secret store unavailable"),
+    );
     expect(
       (await consult({ installId: bound.id, authorization: bridgeBearer() }))
         .statusCode,
@@ -457,8 +465,8 @@ describe("battery helper bridge", () => {
       return typeof answer === "number" ? answer : answer.members.sort();
     };
 
-    const pool = config.daggerRuntime.maxConcurrent;
-    config.daggerRuntime.maxConcurrent = 1;
+    const pool = config.codeRuntime.maxConcurrent;
+    config.codeRuntime.maxConcurrent = 1;
     try {
       expect(
         await Promise.all([members("members"), members("members")]),
@@ -467,7 +475,7 @@ describe("battery helper bridge", () => {
         [admin, "alice@example.com", "bob@example.com"].sort(),
       ]);
     } finally {
-      config.daggerRuntime.maxConcurrent = pool;
+      config.codeRuntime.maxConcurrent = pool;
     }
 
     expect(await members("members")).toEqual(
@@ -497,7 +505,7 @@ describe("battery helper bridge", () => {
       `user/${outsider.id}`,
       "teams/eng",
     ])
-      expect(await members(unanswerable), unanswerable).toBe(502);
+      expect(await members(unanswerable), unanswerable).toBe(409);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -512,8 +520,8 @@ describe("battery helper bridge", () => {
       externalName: "github.repository-visibility",
       request: JSON.stringify(envelope),
     };
-    const pool = config.daggerRuntime.maxConcurrent;
-    config.daggerRuntime.maxConcurrent = 1;
+    const pool = config.codeRuntime.maxConcurrent;
+    config.codeRuntime.maxConcurrent = 1;
     let outcomes: string[];
     try {
       outcomes = (
@@ -523,7 +531,7 @@ describe("battery helper bridge", () => {
         ])
       ).map((outcome) => outcome.kind);
     } finally {
-      config.daggerRuntime.maxConcurrent = pool;
+      config.codeRuntime.maxConcurrent = pool;
     }
     expect(outcomes.sort()).toEqual(["failed", "failed"]);
     // A later validation failure is still reported as its actual cause.
@@ -560,8 +568,8 @@ describe("battery helper bridge", () => {
       externalName: "github.repository-visibility",
       request: JSON.stringify(envelope),
     };
-    const pool = config.daggerRuntime.maxConcurrent;
-    config.daggerRuntime.maxConcurrent = 1;
+    const pool = config.codeRuntime.maxConcurrent;
+    config.codeRuntime.maxConcurrent = 1;
     const first = openappaHelperBridge.consult(params);
     let waiting: ReturnType<typeof openappaHelperBridge.consult> | undefined;
     try {
@@ -580,13 +588,13 @@ describe("battery helper bridge", () => {
       release(result);
       await first;
       await waiting;
-      config.daggerRuntime.maxConcurrent = pool;
+      config.codeRuntime.maxConcurrent = pool;
     }
     expect((await openappaHelperBridge.consult(params)).kind).toBe("answered");
     expect(run).toHaveBeenCalledTimes(3);
   });
 
-  test.skipIf(!config.daggerRuntime.enabled)(
+  test.skipIf(!config.codeRuntime.enabled)(
     "a bound helper runs in the sandbox with the envelope on stdin, and the credential and its budget in its environment",
     async ({ makeInternalMcpCatalog }) => {
       const files = [

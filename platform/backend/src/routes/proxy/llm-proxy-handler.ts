@@ -59,7 +59,10 @@ import {
   getArchestraToolArgsSchema,
   getArchestraToolInputSchema,
 } from "@/archestra-mcp-server";
-import { repairEnvelopedToolArgs } from "@/archestra-mcp-server/run-tool";
+import {
+  preflightThirdPartyRunToolArgs,
+  repairEnvelopedToolArgs,
+} from "@/archestra-mcp-server/run-tool";
 import { repairStringifiedToolCallArgs } from "@/archestra-mcp-server/tool-args-repair";
 import {
   assertNotAutoOnNativeRoute,
@@ -166,6 +169,7 @@ import { resolveRequestAttributionLabels } from "@/services/request-attribution-
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import {
+  type AzureIdentity,
   ApiError,
   type GatewayAgent,
   type HostedToolCall,
@@ -2071,6 +2075,7 @@ async function handleObservedLLMProxy<
             declarations: gatewayToolDeclarations,
             clientBindings,
           },
+          preflightRunToolArgs: preflightThirdPartyRunToolArgs,
         });
         if (prepared.kind === "replay")
           // Sent as is: the client reads the provider's own error shape,
@@ -2096,6 +2101,11 @@ async function handleObservedLLMProxy<
         clientCompaction: appaIngress.clientCompaction,
       });
     }
+    // Only a governed parent reads the notice in place of a child return
+    // ingress could not read; any other request keeps the client's text.
+    if (admission.kind !== "governed")
+      for (const { restore } of appaIngress.childReturns?.withheld ?? [])
+        restore();
     // Nothing OpenAPPA wrote for the client and the gateway goes on to the
     // provider, whether or not this request has a session (deployment switch
     // off, a connection-setup or unsupported-client bypass, a delegated run)
@@ -2286,6 +2296,8 @@ async function handleObservedLLMProxy<
       baseUrl: string | undefined;
       headers: Record<string, string>;
       providerApiKeyId: string | undefined;
+      /** The identity the target's Azure AI Foundry connection signs in as. */
+      azureIdentity?: AzureIdentity | null;
       model: string;
       /** Aborts this call alone, on top of the request's own signal. */
       attemptSignal?: AbortSignal;
@@ -2302,6 +2314,7 @@ async function handleObservedLLMProxy<
       return target.adapter.createClient(target.apiKey, {
         ...(target.azureRequest ? { azureRequest: target.azureRequest } : {}),
         azureChatBackingModel: target.azureChatBackingModel,
+        azureIdentity: target.azureIdentity,
         baseUrl: target.baseUrl,
         agent: resolvedAgent,
         abortSignal:
@@ -2463,6 +2476,7 @@ async function handleObservedLLMProxy<
             ...(sameWire ? headersToForward : {}),
           },
           providerApiKeyId: row.id,
+          azureIdentity: row.azureIdentity,
           model: member.modelId,
           azureChatBackingModel:
             azureEvidence?.status === "known" &&
@@ -2522,6 +2536,7 @@ async function handleObservedLLMProxy<
             baseUrl: effectiveBaseUrl,
             headers: mergedHeaders,
             providerApiKeyId: perKeyChatApiKeyId,
+            azureIdentity: perKeyProviderApiKeyRow?.azureIdentity,
             model: requestAdapter.getModel(),
             azureChatBackingModel,
             azureRequest:

@@ -212,6 +212,14 @@ function StatusCell({ view }: { view: ConsultView }) {
       : null;
   const over = score ? score.p >= score.threshold : false;
 
+  const archestraStatusLabel =
+    consult.backend === "archestra" &&
+    consult.outcome === "non_success" &&
+    consult.httpStatus !== null &&
+    consult.httpStatus !== undefined
+      ? archestraNonSuccessLabel(consult.httpStatus, diagnostics)
+      : undefined;
+
   const detail = score ? (
     <span className="flex min-w-0 items-center gap-1.5">
       <Meter value={score.p} threshold={score.threshold} hot={over} />
@@ -219,6 +227,8 @@ function StatusCell({ view }: { view: ConsultView }) {
         {Math.round(score.p * 100)}% needs trusted
       </span>
     </span>
+  ) : archestraStatusLabel ? (
+    <span className="truncate">{archestraStatusLabel}</span>
   ) : consult.httpStatus ? (
     <span className="tabular-nums">
       HTTP {consult.httpStatus} {HTTP_TEXT[consult.httpStatus] ?? ""}
@@ -376,7 +386,12 @@ type Outcome = ConsultView["consult"]["outcome"];
 
 function toneOf(outcome: Outcome): Tone {
   if (outcome === "answered") return "ok";
-  if (outcome === "timeout" || outcome === "dismissed") return "warn";
+  if (
+    outcome === "timeout" ||
+    outcome === "saturated" ||
+    outcome === "dismissed"
+  )
+    return "warn";
   return "fail";
 }
 
@@ -403,6 +418,7 @@ const WORD_TONE: Record<Tone, string> = {
 // Short words for the Service line; anything missing falls back to the label.
 const OUTCOME_WORD: Partial<Record<Outcome, string>> = {
   timeout: "Timed out",
+  saturated: "Too busy",
   dismissed: "Dismissed",
   unreachable: "Unreachable",
   non_success: "Errored",
@@ -422,6 +438,37 @@ const BACKEND_LABEL: Record<string, string> = {
   stock: "Auto-approve",
 };
 
+function archestraNonSuccessLabel(
+  httpStatus: number,
+  diagnostics: ConsultView["diagnostics"],
+): string | undefined {
+  if (httpStatus === 409) {
+    // Prior to the status split, 409 also covered content refusals and upstream
+    // 4xx rejections. Inspect diagnostics so historic or redacted 409 rows are
+    // never mislabeled as missing model configuration.
+    if (diagnostics.kind !== "text") return undefined;
+    const text = diagnostics.text;
+    if (text.includes("refused the prompt")) {
+      return "Refused by model content filter";
+    }
+    if (text.includes("was rejected upstream")) {
+      return "Provider rejected annotator request";
+    }
+    if (text.startsWith("The model call failed:")) {
+      return undefined;
+    }
+    return "No annotator model configured";
+  }
+  return ARCHESTRA_NON_SUCCESS_LABEL[httpStatus];
+}
+
+const ARCHESTRA_NON_SUCCESS_LABEL: Record<number, string> = {
+  422: "Input rejected by annotator model",
+  424: "Provider rejected annotator request",
+  429: "Rate limited",
+  451: "Refused by model content filter",
+};
+
 const HTTP_TEXT: Record<number, string> = {
   200: "OK",
   201: "Created",
@@ -429,7 +476,11 @@ const HTTP_TEXT: Record<number, string> = {
   401: "Unauthorized",
   403: "Forbidden",
   404: "Not Found",
+  409: "Conflict",
+  422: "Unprocessable Content",
+  424: "Failed Dependency",
   429: "Too Many Requests",
+  451: "Content Refused",
   500: "Server Error",
   502: "Bad Gateway",
   503: "Unavailable",

@@ -1,26 +1,22 @@
-# sandbox-base: the baked execution base for the Dagger code sandbox.
-#
-# Mirrors what `sandbox-core/src/backends/dagger.rs` `build_warm_base()` builds at
-# run time, so a restricted engine never has to apt/uv over the network. The apt
-# set, python deps, venv path, and provenance marker are kept in sync with the
-# DEFAULT_* constants there by `check:sandbox-base` in CI. The base image is
-# digest-pinned and the python deps come from a committed, hashed
+# sandbox-base: the image every code sandbox pod runs. A sandbox runs as an
+# unprivileged user, so everything it starts with is built in here. The base
+# image is digest-pinned and the python deps come from a committed, hashed
 # `requirements.lock` (regenerate with `make update-lockfile` after editing
 # pyproject.toml); the apt toolbelt is not version-pinned, so it floats with the
 # Debian mirror.
 # TODO: move to python 3.15 (lazy imports) once ML wheels such as torch and
 # onnxruntime ship cp315 on PyPI.
-FROM dhi.io/node:24.23.0-debian13@sha256:39abd6f77768d1ff7de438c9eaee1304be3e359ce9f5a8598e4f43023e5546e5 AS node-runtime
+FROM dhi.io/node:24.23.0-debian13@sha256:0b4f7d07a01fafd48c90550ca69ca62917349d7c295b4a88c087e71aea11cb6f AS node-runtime
 
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4a8e9a016128b0c61041cf182ea49fd788023e52842bc147 AS uv-bin
 
 # Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
 # 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
-FROM dhi.io/python:3.14.10-9-debian13-dev@sha256:7bf1aa8dfe7e482756010c0eb3c343b51fb0d88492c73019d08ee314ed316f0e
+FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:c90b5ac6ba33402457b1e0dbeff04a48420a2a2ad8f60bec60f07c70237741b9
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-09
 COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
 RUN ln -s /usr/bin/python3 /usr/local/bin/python3
@@ -33,10 +29,10 @@ RUN ln -s /usr/bin/python3 /usr/local/bin/python3
 # ships it, and the floor fails the build without the CVE-2026-85091 and
 # CVE-2026-76844 fix. libc6 and libc-bin are listed for the same reason: the
 # base's glibc build predates Debian's CVE-2026-5435 and CVE-2026-19499 fix
-# (2.41-12+deb13u5). libssl3t64, openssl and openssl-provider-legacy are listed
+# (2.41-12+deb13u6). libssl3t64, openssl and openssl-provider-legacy are listed
 # for the same reason: the base ships 3.5.9-1~deb13u1+dhi2, and the floor fails
 # the build without Debian's CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496
-# fix (3.5.10-1~deb13u1).
+# fix in DHI's build of 3.5.10-1~deb13u1 (3.5.10-1~deb13u1+dhi0).
 # Upgrade inherited apt packages too; CVE-2026-109518 is fixed in 3.0.4.
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
@@ -48,10 +44,10 @@ RUN apt-get update -qq \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libbrotli1)" ge 1.1.0-2+deb13u1 \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
  && for package in libc6 libc-bin; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.41-12+deb13u5 || exit 1; \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.41-12+deb13u6 || exit 1; \
     done \
  && for package in libssl3t64 openssl openssl-provider-legacy; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1 || exit 1; \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1+dhi0 || exit 1; \
     done \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/sandbox /skills \

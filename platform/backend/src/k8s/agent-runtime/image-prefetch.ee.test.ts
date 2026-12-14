@@ -158,7 +158,7 @@ test("refreshes floating catalog images when the stable platform version advance
   }
 });
 
-test("does no cluster work until the Agent Sandbox controller is installed", async () => {
+test("does no cluster work until Agent Runtime is available", async () => {
   vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
   await agentImagePrefetcher.reconcile();
   expect(writes).toBe(0);

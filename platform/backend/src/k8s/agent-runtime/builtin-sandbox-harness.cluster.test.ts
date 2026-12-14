@@ -14,9 +14,8 @@ import {
 import { buildAgentRuntimeSandbox } from "./manifests";
 
 // Runs a workspace of every maintained Agent image, built by the same code a
-// real run uses, under the upstream Agent Sandbox controller and under the
-// built-in one: first turn, suspension, a later turn, expiry and deletion.
-// Opt in on a disposable Kind cluster that has the upstream controller. The
+// real run uses: first turn, suspension, a later turn, expiry and deletion.
+// Opt in on a disposable Kind cluster. The
 // images are several GB each and are pulled from the public registry:
 // ARCHESTRA_TEST_BUILTIN_SANDBOX_HARNESS_CONTEXT=kind-archestra KUBECONFIG=$HOME/.kube/config \
 //   pnpm --dir backend exec vitest run src/k8s/agent-runtime/builtin-sandbox-harness.cluster.test.ts
@@ -65,7 +64,7 @@ describe.skipIf(!context)("every Agent image under each controller", () => {
   });
 
   const cases = AGENT_CATALOG_IDS.flatMap((harness) =>
-    (["upstream", "builtin"] as const).map((flavor) => ({ harness, flavor })),
+    (["builtin"] as const).map((flavor) => ({ harness, flavor })),
   );
 
   test.each(cases)(

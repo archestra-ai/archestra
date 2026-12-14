@@ -16,7 +16,7 @@ import {
   subscriptionKindForProvider,
 } from "@archestra/shared";
 import { CheckCircle2, Trash2 } from "lucide-react";
-import { type Ref, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useMemo, useRef } from "react";
 import { type UseFormReturn, useFieldArray } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
 import {
@@ -65,6 +65,15 @@ export type LlmProviderApiKeyFormValues = {
   /** Edited as an array of rows; serialized to Record<string, string> on submit. */
   extraHeaders: Array<{ name: string; value: string }>;
   /**
+   * Azure AI Foundry only: the Microsoft Entra identity a connection without
+   * an API key signs in as. Empty strings mean "use the deployment's own".
+   */
+  azureIdentity?: {
+    tenantId: string;
+    clientId: string;
+    subscriptionId: string;
+  };
+  /**
    * API ownership metadata: ordinary new keys have no owner and use grants.
    * Existing personal keys and subscription credentials retain their owner.
    */
@@ -105,6 +114,77 @@ export function serializeExtraHeaders(
   }
   return result;
 }
+
+type AzureIdentityBody = NonNullable<
+  CreateLlmProviderApiKeyBody["azureIdentity"]
+>;
+
+/**
+ * The identity to send for a connection, or null when it names none or cannot
+ * use one: only an Azure AI Foundry connection without an API key signs in
+ * with Microsoft Entra ID.
+ */
+export function serializeAzureIdentity(
+  values: Pick<
+    LlmProviderApiKeyFormValues,
+    "provider" | "apiKey" | "azureIdentity"
+  >,
+): AzureIdentityBody | null {
+  if (values.provider !== "azure" || values.apiKey) return null;
+  const tenantId = values.azureIdentity?.tenantId?.trim();
+  const clientId = values.azureIdentity?.clientId?.trim();
+  const subscriptionId = values.azureIdentity?.subscriptionId?.trim();
+  if (!tenantId && !clientId && !subscriptionId) return null;
+  return {
+    ...(tenantId ? { tenantId } : {}),
+    ...(clientId ? { clientId } : {}),
+    ...(subscriptionId ? { subscriptionId } : {}),
+  };
+}
+
+/** The form's shape for a stored identity, used when editing an existing key. */
+export function deserializeAzureIdentity(
+  identity: AzureIdentityBody | null | undefined,
+): NonNullable<LlmProviderApiKeyFormValues["azureIdentity"]> {
+  return {
+    tenantId: identity?.tenantId ?? "",
+    clientId: identity?.clientId ?? "",
+    subscriptionId: identity?.subscriptionId ?? "",
+  };
+}
+
+const AZURE_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validateAzureId(value: string | undefined): true | string {
+  return !value?.trim() || AZURE_ID_PATTERN.test(value.trim())
+    ? true
+    : "Enter an ID like 00000000-0000-0000-0000-000000000000";
+}
+
+/** Shown under the API key field where a connection may sign in without one. */
+const AZURE_KEYLESS_API_KEY_DESCRIPTION =
+  "Leave empty to sign in with Microsoft Entra ID. Under Advanced, set your Azure OpenAI or Foundry URL as the Base URL, and optionally the tenant and managed identity to sign in as.";
+
+const AZURE_IDENTITY_FIELDS = [
+  {
+    name: "tenantId",
+    label: "Tenant ID",
+    description:
+      "Microsoft Entra tenant of this Foundry resource, when it is not the deployment's own tenant.",
+  },
+  {
+    name: "clientId",
+    label: "Managed identity client ID",
+    description:
+      "Identity this connection signs in as. It must trust the deployment's service account.",
+  },
+  {
+    name: "subscriptionId",
+    label: "Subscription ID",
+    description: "Limits deployment discovery to this subscription.",
+  },
+] as const;
 
 /** Convert a Record back into the form's array shape, used when editing an existing key. */
 export function deserializeExtraHeaders(
@@ -489,6 +569,8 @@ interface LlmProviderApiKeyFormProps {
   credentialMode?: "api-key" | "subscription";
   /** Hide optional API-key fields behind an Advanced disclosure. */
   progressive?: boolean;
+  /** Host content placed after the primary fields, above Advanced. */
+  beforeAdvanced?: ReactNode;
   /** Called when a subscription sign-in returns a credential. */
   onSubscriptionCredential?: (credential: string) => void | Promise<void>;
   labels?: ProfileLabel[];
@@ -514,6 +596,7 @@ export function LlmProviderApiKeyForm({
   allowPersonalSubscriptions = true,
   credentialMode,
   progressive = false,
+  beforeAdvanced,
   onSubscriptionCredential,
   labels,
   onLabelsChange,
@@ -573,9 +656,11 @@ export function LlmProviderApiKeyForm({
    */
   const providerLabel = providerCatalog.label(provider);
   const providerBlurb =
-    typeof providerConfig.description === "function"
-      ? providerConfig.description(providerLabel)
-      : providerConfig.description;
+    provider === "azure" && azureOpenAiEntraIdEnabled === true
+      ? AZURE_KEYLESS_API_KEY_DESCRIPTION
+      : typeof providerConfig.description === "function"
+        ? providerConfig.description(providerLabel)
+        : providerConfig.description;
   // The auto-filled key name follows the selected credential type, so choosing
   // ChatGPT Subscription renames the key from "OpenAI" to "ChatGPT Subscription".
   const defaultKeyName =
@@ -947,6 +1032,7 @@ export function LlmProviderApiKeyForm({
     form.setValue("baseUrl", null);
     form.setValue("inferenceBaseUrl", null);
     form.setValue("extraHeaders", []);
+    form.setValue("azureIdentity", deserializeAzureIdentity(null));
     form.setValue("awsAccessKeyId", null);
     form.setValue("awsSecretAccessKey", null);
     form.setValue("awsSessionToken", null);
@@ -1150,6 +1236,39 @@ export function LlmProviderApiKeyForm({
         </div>
       )}
 
+      {!isSubscriptionFlow &&
+        hasAdvancedSettings &&
+        provider === "azure" &&
+        azureOpenAiEntraIdEnabled === true &&
+        !apiKey &&
+        AZURE_IDENTITY_FIELDS.map((field) => {
+          const id = `llm-provider-api-key-azure-${field.name}`;
+          const error = form.formState.errors.azureIdentity?.[field.name];
+          return (
+            <div className="space-y-2" key={field.name}>
+              <Label htmlFor={id}>
+                {field.label}{" "}
+                <span className="font-normal text-muted-foreground">
+                  (optional)
+                </span>
+              </Label>
+              <FieldDescription>{field.description}</FieldDescription>
+              <Input
+                id={id}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                autoComplete="off"
+                disabled={isPending}
+                {...form.register(`azureIdentity.${field.name}` as const, {
+                  validate: validateAzureId,
+                })}
+              />
+              {error && (
+                <p className="text-xs text-destructive">{error.message}</p>
+              )}
+            </div>
+          );
+        })}
+
       {!isSubscriptionFlow && hasAdvancedSettings && (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-4">
@@ -1213,7 +1332,9 @@ export function LlmProviderApiKeyForm({
         </div>
       )}
 
-      {!isSubscriptionFlow && hasLabelsEditor && (
+      {/* Connecting a subscription sets no labels; managing one keeps them
+          editable. */}
+      {(!isSubscriptionFlow || isEditMode) && hasLabelsEditor && (
         <ProfileLabels
           ref={labelsRef}
           labels={labels}
@@ -1227,11 +1348,13 @@ export function LlmProviderApiKeyForm({
     <div data-testid={E2eTestId.ChatApiKeyForm}>
       <div className="space-y-4">
         <div className="space-y-4">
-          {!isSubscriptionFlow && (
+          {/* Connecting a subscription names it after the subscription;
+              managing one keeps its name editable. */}
+          {(!isSubscriptionFlow || isEditMode) && (
             <div
               className={
                 mode === "full" && showProviderField
-                  ? "grid grid-cols-2 gap-4"
+                  ? "grid gap-4 sm:grid-cols-2"
                   : ""
               }
             >
@@ -1703,6 +1826,7 @@ export function LlmProviderApiKeyForm({
 
           {!isSubscriptionFlow && showBaseUrlUpFront && baseUrlField}
         </div>
+        {beforeAdvanced}
         {progressive
           ? (hasAdvancedSettings || (existingKey && hasLabelsEditor)) && (
               <AdvancedSection>{advancedFields}</AdvancedSection>

@@ -164,7 +164,7 @@ class SkillSandboxReplayEventModel {
    * `skill_sandbox_skill_mounts` row pinning `skillVersionId` and record it as
    * the next ordered replay event. Mounts are always appended at the current
    * sequence — never inserted mid-history — so prior command/upload layers keep
-   * their Dagger parent chain and stay cache-hot.
+   * their place and a sandbox's snapshot stays valid.
    *
    * Idempotent and race-safe: the insert uses
    * `ON CONFLICT (sandbox_id, skill_id) DO NOTHING`, so a concurrent or repeated

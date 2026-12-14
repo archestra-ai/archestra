@@ -43,6 +43,7 @@ import AutoRoutingOverviewPage from "./page";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/config/config.query");
 vi.mock("sonner");
 
 // Radix Select needs pointer capture and scrolling, which jsdom lacks.

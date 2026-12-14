@@ -36,6 +36,7 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import type { BulkRangeSelectionController } from "@/lib/bulk-range-selection";
 import { useFeature } from "@/lib/config/config.query";
 import { typeRole } from "@/lib/design/type-scale";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
@@ -44,6 +45,7 @@ import {
   facetIssues,
   type McpServerAttentionFacet,
   type McpServerIssue,
+  statusIssueOf,
 } from "@/lib/mcp/mcp-server-issues";
 import {
   type McpDeploymentFeedState,
@@ -273,10 +275,9 @@ export function McpServerTable({
         if (item.serverType === "builtin") {
           return <Badge variant="secondary">Built-in</Badge>;
         }
-        // Worst live issue first, since issues are kind-ordered. An item whose
-        // only trouble has been muted still shows it, muted.
-        const issues = issuesByCatalog.get(item.id) ?? [];
-        const issue = issues.find((i) => !i.muted) ?? issues[0];
+        // The viewer's own issue first: the one that ranked the row and that
+        // its actions fix. A row whose only trouble was muted shows it, muted.
+        const issue = statusIssueOf(issuesByCatalog.get(item.id));
         if (issue) {
           return (
             <div className="flex min-h-9 items-center">
@@ -523,6 +524,7 @@ const McpServerRowActions = memo(function McpServerRowActions({
   const { canModify: canEditCatalog } = useCanModifyCatalogItem(
     !isBuiltin ? item : null,
   );
+  const lockedReason = useIacManagedLockReason(item.labels);
   const serverRulesHref = useServerRulesHref(item);
   const reinstallCatalogMutation = useReinstallInternalMcpCatalogItem();
   const [uninstallOpen, setUninstallOpen] = useState(false);
@@ -782,6 +784,8 @@ const McpServerRowActions = memo(function McpServerRowActions({
       icon: <Pencil className="h-4 w-4" />,
       label: editAction.label,
       href: editAction.href,
+      disabled: !!lockedReason,
+      disabledTooltip: lockedReason,
     });
   }
   if (!isBuiltin) {

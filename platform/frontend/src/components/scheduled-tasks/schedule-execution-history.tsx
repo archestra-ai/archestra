@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Eye, FileText } from "lucide-react";
 import type { ReactNode, UIEventHandler } from "react";
 import { useEffect, useRef, useState } from "react";
 import Link from "@/components/link";
@@ -8,6 +8,11 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type {
   ScheduleTrigger,
@@ -16,9 +21,8 @@ import type {
 import { formatCronSchedule } from "@/lib/utils/format-cron";
 import { cn } from "@/lib/utils/tailwind";
 import {
-  isManualSchedule,
-  MANUAL_SCHEDULE_DESCRIPTION,
-  MANUAL_SCHEDULE_LABEL,
+  isPausedSchedule,
+  PAUSED_SCHEDULE_LABEL,
   nextScheduleTime as nextTime,
   scheduleDateTime,
   scheduleTimezone,
@@ -87,10 +91,8 @@ export function ScheduleExecutionHistory({
   }
   const timezone = scheduleTimezone(schedule.timezone);
   const agentName = schedule.agent?.name ?? "Default agent";
-  const manual = isManualSchedule(schedule);
-  const cadence = manual
-    ? MANUAL_SCHEDULE_DESCRIPTION
-    : formatCronSchedule(schedule.cronExpression);
+  const paused = isPausedSchedule(schedule);
+  const cadence = formatCronSchedule(schedule.cronExpression);
   const dayFormat = new Intl.DateTimeFormat("en-US", {
     timeZone: schedule.timezone,
     month: "short",
@@ -137,7 +139,7 @@ export function ScheduleExecutionHistory({
             {schedule.name}
           </h2>
           <Badge variant="outline" className="shrink-0">
-            {manual ? MANUAL_SCHEDULE_LABEL : "Active"}
+            {paused ? PAUSED_SCHEDULE_LABEL : "Active"}
           </Badge>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {actions}
@@ -166,10 +168,10 @@ export function ScheduleExecutionHistory({
           </Link>
           <div
             className="flex min-w-0 items-center justify-end gap-1"
-            title={manual ? cadence : `${cadence} · ${schedule.timezone}`}
+            title={`${cadence} · ${schedule.timezone}`}
           >
             <span className="truncate">{cadence}</span>
-            {!manual && <span className="shrink-0">· {timezone}</span>}
+            <span className="shrink-0">· {timezone}</span>
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-3 border-y py-2 text-xs">
@@ -178,7 +180,7 @@ export function ScheduleExecutionHistory({
             <dd
               className="mt-0.5 truncate font-medium tabular-nums"
               title={
-                manual
+                paused
                   ? nextTime(schedule)
                   : `${nextTime(schedule)} · ${schedule.timezone}`
               }
@@ -290,7 +292,7 @@ export function ScheduleExecutionHistory({
               )}
             </div>
           ) : (
-            <ol className="relative before:absolute before:bottom-5 before:left-[5px] before:top-5 before:w-px before:bg-border">
+            <ol className="relative before:absolute before:bottom-5 before:left-[13px] before:top-5 before:w-px before:bg-border">
               {[...byYear.entries()].map(([year, yearRuns]) => (
                 <li key={year} className="relative">
                   {year !== currentYear && (
@@ -302,6 +304,7 @@ export function ScheduleExecutionHistory({
                   <ol>
                     {yearRuns.map((run) => {
                       const expanded = expandedId === run.id;
+                      const current = run.id === currentRunId;
                       const Chevron = expanded ? ChevronDown : ChevronRight;
                       const timestamp = new Date(
                         run.startedAt ?? run.createdAt,
@@ -316,32 +319,42 @@ export function ScheduleExecutionHistory({
                         <li key={run.id} className="relative">
                           <UnstyledButton
                             className={cn(
-                              "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_12px] items-center gap-x-1.5 rounded-md px-0 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_12px]",
+                              "relative grid min-h-10 w-full grid-cols-[12px_48px_64px_minmax(0,1fr)_14px] items-center gap-x-1.5 rounded-md px-2 text-left text-xs outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @2xl:grid-cols-[12px_52px_70px_104px_64px_76px_minmax(0,1fr)_14px]",
                               expanded && "bg-muted/40",
-                              run.id === currentRunId &&
-                                "ring-1 ring-inset ring-primary/40",
+                              current && "ring-1 ring-inset ring-primary/40",
                             )}
-                            aria-current={
-                              run.id === currentRunId ? "true" : undefined
-                            }
+                            aria-current={current ? "true" : undefined}
                             aria-expanded={expanded}
                             aria-controls={`schedule-execution-${run.id}`}
-                            aria-label={`${date}, ${year}, ${time} ${rowTimezone}, ${outcome(run)}. ${expanded ? "Hide" : "Show"} run details`}
+                            aria-label={`${date}, ${year}, ${time} ${rowTimezone}, ${outcome(run)}.${current ? " You're viewing this run." : ""} ${expanded ? "Hide" : "Show"} run details`}
                             onClick={() =>
                               setExpandedId(expanded ? null : run.id)
                             }
                           >
-                            <span
-                              className="relative flex items-center justify-center bg-background py-1.5"
-                              aria-hidden="true"
-                            >
+                            {current ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="relative flex items-center justify-center bg-background py-1.5 text-primary">
+                                    <Eye className="size-3" aria-hidden />
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  You&apos;re viewing this run
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
                               <span
-                                className={cn(
-                                  "size-1.5 rounded-full bg-muted-foreground/50",
-                                  expanded && "bg-foreground",
-                                )}
-                              />
-                            </span>
+                                className="relative flex items-center justify-center bg-background py-1.5"
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full bg-muted-foreground/50",
+                                    expanded && "bg-foreground",
+                                  )}
+                                />
+                              </span>
+                            )}
                             <span className="whitespace-nowrap font-medium tabular-nums">
                               {date}
                             </span>
@@ -378,6 +391,7 @@ export function ScheduleExecutionHistory({
                               <RunDetail
                                 run={run}
                                 timezone={schedule.timezone}
+                                current={current}
                               />
                             </div>
                           )}

@@ -224,6 +224,8 @@ test('two organizations concurrently start sessions under one client session id,
   // B holds no record of the call A released, so its result for that id is withheld.
   const result = await hook(orgB, { event: 'tool_result', tool_call_id: 'a-only', output: 'from b', outcome: 'success' }, policy);
   assert.equal(result.decision, 'block', JSON.stringify(result));
+  // Nor does any session of B's family: A's release stays in its own organization.
+  assert.equal(result.unreleased, 'unknown', JSON.stringify(result));
 
   // A child resolves its parent only in its own organization.
   const orgC = { ...orgA, organization_id: `shared-id-c-${randomUUID()}`, session_id: randomUUID(), parent_id: session_id };

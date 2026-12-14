@@ -107,7 +107,7 @@ import { groupConversationsByDay } from "@/lib/chat/group-conversations-by-date"
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import type { Once } from "@/lib/hooks/use-once";
-import { usePathname, useRouter } from "@/lib/navigation";
+import { isNavigationPending, usePathname, useRouter } from "@/lib/navigation";
 import {
   SIDEBAR_PINNED_PROJECTS_QUERY,
   useCreateProject,
@@ -246,6 +246,10 @@ export function ChatSidebarSection({
     selectedRunId,
     runsEnabled && !!selectedRunId,
   );
+  const viewedRunRef = useRef({ pathname, run: selectedRunQuery.data });
+  useEffect(() => {
+    viewedRunRef.current = { pathname, run: selectedRunQuery.data };
+  }, [pathname, selectedRunQuery.data]);
   const runs = [
     ...new Map(
       [
@@ -1204,10 +1208,14 @@ export function ChatSidebarSection({
         {...runActionConfirmCopy({ action: "stop", count: 1 })}
         isPending={cancelRunMutation.isPending}
         pendingLabel="Stopping…"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!stopRunId) return;
-          await cancelRunMutation.mutateAsync(stopRunId);
-          setStopRunId(null);
+          cancelRunMutation.mutate(stopRunId, {
+            onSuccess: () =>
+              setStopRunId((current) =>
+                current === stopRunId ? null : current,
+              ),
+          });
         }}
       />
 
@@ -1217,13 +1225,34 @@ export function ChatSidebarSection({
         {...runActionConfirmCopy({ action: "delete", count: 1 })}
         isPending={deleteRunMutation.isPending}
         pendingLabel="Deleting…"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (!deleteRunId) return;
-          if (currentRunTaskId === deleteRunId) {
-            router.push("/chat");
-          }
-          await deleteRunMutation.mutateAsync(deleteRunId);
-          setDeleteRunId(null);
+          const taskId = deleteRunId;
+          const sessionId = runs.find(
+            (run) => run.taskId === taskId,
+          )?.sessionId;
+          void deleteRunMutation.mutateAsync(taskId).then(
+            () => {
+              const currentPath = window.location.pathname;
+              const viewedRun = viewedRunRef.current;
+              const viewingDeletedRun =
+                viewedRun.pathname === currentPath &&
+                (viewedRun.run?.taskId === taskId ||
+                  (sessionId && viewedRun.run?.sessionId === sessionId));
+              if (
+                !isNavigationPending() &&
+                (currentPath === `/chat/runs/${taskId}` ||
+                  (sessionId && currentPath === `/chat/runs/${sessionId}`) ||
+                  viewingDeletedRun)
+              ) {
+                router.push("/chat");
+              }
+              setDeleteRunId((current) =>
+                current === taskId ? null : current,
+              );
+            },
+            () => undefined,
+          );
         }}
       />
     </>
@@ -1243,12 +1272,12 @@ function CollapsibleSidebarGroup({
   return (
     <Collapsible defaultOpen asChild>
       <SidebarGroup className="pt-0 pb-1">
-        <SidebarGroupLabel role="heading" aria-level={2} className="px-0">
+        <SidebarGroupLabel role="heading" aria-level={2} className="gap-1 px-0">
           <CollapsibleTrigger asChild>
             <Button
               variant="ghost"
               size="sm"
-              className="group/section min-w-0 flex-1 justify-start gap-1 px-2 text-xs font-medium text-sidebar-foreground/70 hover:bg-transparent"
+              className="group/section min-w-0 flex-1 justify-start gap-1 px-2 text-xs font-medium text-sidebar-foreground/70 hover:bg-transparent dark:hover:bg-transparent"
             >
               <span>{label}</span>
               <ChevronDown

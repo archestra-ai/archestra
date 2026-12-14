@@ -64,26 +64,6 @@ updates:
     cooldown:
       default-days: 7
 
-  # The Docker compatibility module that platform/Dockerfile swaps into the
-  # Dagger engine build in place of github.com/docker/docker.
-  - package-ecosystem: gomod
-    directory: platform/docker/dagger-dockercompat
-    schedule:
-      interval: weekly
-    groups:
-      go-dependencies:
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-    labels:
-      - dependencies
-    commit-message:
-      prefix: deps
-    cooldown:
-      default-days: 7
-
   # Base images of the release images. Checked weekly: dhi.io rebuilds a tag
   # whenever an OS package changes, so a daily check opened a digest-only PR
   # almost every day on every line. dhi.io gives Dependabot no publish date,

@@ -1,4 +1,4 @@
-export type NativeSandboxErrorCode =
+export type SandboxErrorCode =
   | "ARCHESTRA_ARTIFACT_NOT_FOUND"
   | "ARCHESTRA_ARTIFACT_TOO_LARGE"
   | "ARCHESTRA_COMMAND_FAILED"
@@ -9,11 +9,8 @@ export type NativeSandboxErrorCode =
   | "ARCHESTRA_SANDBOX_IMAGE_PULL_FAILED";
 
 export class SandboxRuntimeError extends Error {
-  readonly code: NativeSandboxErrorCode;
-  constructor(
-    message: string,
-    code: NativeSandboxErrorCode = "ARCHESTRA_INTERNAL",
-  ) {
+  readonly code: SandboxErrorCode;
+  constructor(message: string, code: SandboxErrorCode = "ARCHESTRA_INTERNAL") {
     super(message);
     this.name = "SandboxRuntimeError";
     this.code = code;

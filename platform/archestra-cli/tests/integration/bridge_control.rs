@@ -87,7 +87,7 @@ async fn a_start_with_no_connection_runs_the_servers_of_the_config_file() {
         timings: timings(),
         sync: prepared.sync,
         update: prepared.update,
-        auto_update: None,
+        in_flight: Default::default(),
     });
     bridge
         .wait_for_server_state(FILES, &ServerState::Running)

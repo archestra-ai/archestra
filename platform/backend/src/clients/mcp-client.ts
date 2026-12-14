@@ -126,7 +126,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
-import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
+import { userMayReauthenticateConnection } from "@/services/mcp-installation-access";
 // SPDX-SnippetEnd
 import {
   createMcpOAuthFetch,
@@ -166,7 +166,7 @@ import type {
   SelectSecret,
   ToolOwner,
 } from "@/types";
-import { ApiError, agentOwner } from "@/types";
+import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
@@ -1534,7 +1534,7 @@ class McpClient {
 
           if (toolResultAuthError && tool.catalogId && targetMcpServerId) {
             const catalogDisplayName = tool.catalogName || catalogItem.name;
-            const authError = await this.buildExpiredAuthMessage({
+            const authError = await this.buildInstallCredentialFailedError({
               catalogDisplayName,
               catalogId: tool.catalogId,
               mcpServerId: targetMcpServerId,
@@ -4072,7 +4072,7 @@ class McpClient {
 
       if (isRetryAuthError && toolCatalogId) {
         const catalogDisplayName = toolCatalogName || catalogItem.name;
-        const authError = await this.buildExpiredAuthMessage({
+        const authError = await this.buildInstallCredentialFailedError({
           catalogDisplayName,
           catalogId: toolCatalogId,
           mcpServerId: targetMcpServerId,
@@ -6944,37 +6944,29 @@ function withoutReservedPlatformMeta<
  * with an owner and no team is limited to its owner.
  */
 async function callerCanReauthenticate(
-  server: Parameters<typeof assertScopedLifecycleAuthorization>[0]["mcpServer"],
+  server: Parameters<typeof userMayReauthenticateConnection>[0]["mcpServer"],
   identity: AuthErrorIdentity | undefined,
 ): Promise<boolean> {
   const { userId, organizationId } = identity ?? {};
   if (!userId || !organizationId) {
     return !server.ownerId || !!server.teamId || userId === server.ownerId;
   }
-  try {
-    await assertScopedLifecycleAuthorization({
-      mcpServer: server,
-      userId,
-      organizationId,
-      action: "re-authenticate",
-    });
-    return true;
-  } catch (error) {
-    if (
-      error instanceof ApiError &&
-      (error.statusCode === 403 || error.statusCode === 404)
-    ) {
-      return false;
-    }
-    throw error;
-  }
+  return userMayReauthenticateConnection({
+    mcpServer: server,
+    userId,
+    organizationId,
+  });
 }
 
-/** Whether a thrown upstream error means the server refused the credential. */
+/**
+ * Whether a thrown upstream error means the server refused the credential: an
+ * HTTP 401 or 403, or an error whose text says so.
+ */
 function isCredentialRefusal(error: unknown): boolean {
   return (
     error instanceof UnauthorizedError ||
-    (error instanceof StreamableHTTPError && error.code === 401) ||
+    (error instanceof StreamableHTTPError &&
+      (error.code === 401 || error.code === 403)) ||
     isAuthRelatedError(error instanceof Error ? error.message : String(error))
   );
 }

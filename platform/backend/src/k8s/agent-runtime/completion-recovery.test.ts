@@ -25,6 +25,18 @@ import {
 } from "./naming";
 import { agentSandboxApi } from "./sandbox-api";
 
+// The manager's own requests, as the cluster sees them: the built-in
+// controller that serves these kinds has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
+
 vi.mock("@/logging");
 // The singleton caches clients: keep this fake cluster out of shared workers.
 vi.mock("@/config", async () =>

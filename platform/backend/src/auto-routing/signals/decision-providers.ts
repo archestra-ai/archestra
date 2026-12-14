@@ -15,6 +15,7 @@
  * provider.
  */
 import type { SupportedProvider } from "@archestra/shared";
+import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import { normalizeAzureApiKey } from "@/clients/azure-url";
 import config from "@/config";
 import type { ScorerSpec } from "./spec";
@@ -37,6 +38,14 @@ export function isDecisionProvider(
   return (DECISION_PROVIDERS as readonly string[]).includes(provider);
 }
 
+/**
+ * Whether `provider` asks without a key when its key holds none: Azure Foundry
+ * with the deployment's Microsoft Entra ID workload identity.
+ */
+export function isKeylessDecisionProvider(provider: DecisionProvider): boolean {
+  return provider === "azure" && isAzureOpenAiEntraIdEnabled();
+}
+
 type DecisionWire = "system-one" | "gemini" | "openai";
 
 export interface DecisionEndpoint {
@@ -49,11 +58,13 @@ export interface DecisionEndpoint {
 
 /**
  * Where and how `provider` is asked with a key: the key's own endpoint when it
- * has one, else the provider's configured one.
+ * has one, else the provider's configured one. With `entraId`, `apiKey` is a
+ * Microsoft Entra ID token instead of an Azure key.
  */
 export function decisionEndpoint(params: {
   provider: DecisionProvider;
   apiKey: string;
+  entraId?: boolean;
   baseUrl: string | null;
   model: string;
 }): DecisionEndpoint {
@@ -88,7 +99,10 @@ export function decisionEndpoint(params: {
       return {
         url: `${new URL(params.baseUrl ?? config.llm.azure.baseUrl).origin}/providers/microsoft/v1/systemone`,
         wire: "system-one",
-        headers: { "api-key": normalizeAzureApiKey(apiKey) ?? apiKey },
+        // https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision#call-the-decision-api
+        headers: params.entraId
+          ? bearer
+          : { "api-key": normalizeAzureApiKey(apiKey) ?? apiKey },
         // The rate depends on the deployment's SKU and region.
         inputPricePerMillion: null,
       };

@@ -2,7 +2,10 @@
 //! Pull the embedded runtime's instruments into Archestra's authenticated scrape.
 //! No listener, OTLP exporter, background task, or request identity is involved.
 
-use opentelemetry::{KeyValue, global};
+use opentelemetry::{
+    KeyValue, global,
+    metrics::{Histogram, MeterProvider},
+};
 use opentelemetry_sdk::{
     error::{OTelSdkError, OTelSdkResult},
     metrics::{
@@ -14,7 +17,7 @@ use opentelemetry_sdk::{
 use std::{
     fmt::Write,
     sync::{Arc, OnceLock, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug)]
@@ -41,6 +44,7 @@ impl MetricReader for Reader {
 struct Metrics {
     provider: SdkMeterProvider,
     reader: Reader,
+    postgres_duration: Histogram<f64>,
 }
 
 static METRICS: OnceLock<Metrics> = OnceLock::new();
@@ -61,7 +65,55 @@ impl Metrics {
                     .ok()
             })
             .build();
-        Metrics { provider, reader }
+        let postgres_duration = provider
+            .meter("appa-runtime")
+            .f64_histogram("appa.host.postgres.duration")
+            .with_unit("s")
+            .with_boundaries(vec![0.001, 0.01, 0.1, 1.0, 5.0, 15.0, 30.0, 60.0])
+            .build();
+        Metrics {
+            provider,
+            reader,
+            postgres_duration,
+        }
+    }
+
+    fn measure_postgres<T, Error>(
+        &self,
+        component: PostgresComponent,
+        operation: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let started = Instant::now();
+        let result = operation();
+        self.postgres_duration.record(
+            started.elapsed().as_secs_f64(),
+            &[
+                KeyValue::new(
+                    "component",
+                    match component {
+                        PostgresComponent::Checkout => "checkout",
+                        PostgresComponent::Query => "query",
+                    },
+                ),
+                KeyValue::new("outcome", if result.is_ok() { "success" } else { "error" }),
+            ],
+        );
+        result
+    }
+}
+
+pub(crate) enum PostgresComponent {
+    Checkout,
+    Query,
+}
+
+pub(crate) fn measure_postgres<T, Error>(
+    component: PostgresComponent,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    match METRICS.get() {
+        Some(metrics) => metrics.measure_postgres(component, operation),
+        None => operation(),
     }
 }
 
@@ -144,6 +196,11 @@ fn definition(instrument: &str) -> Option<(&'static str, &'static str, &'static 
             "counter",
             "Embedded OpenAPPA runtime failures",
         ),
+        "appa.host.postgres.duration" => (
+            "appa_host_postgres_duration_seconds",
+            "histogram",
+            "Embedded host PostgreSQL checkout (including connect and health checks) or query execution duration; excludes runtime-internal queries",
+        ),
         _ => return None,
     })
 }
@@ -212,6 +269,69 @@ fn collect_from(metrics: &Metrics) -> Result<String, OTelSdkError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_measurements_keep_checkout_and_query_waits_separate() {
+        let metrics = Metrics::new();
+        let value: Result<_, &str> = metrics.measure_postgres(PostgresComponent::Checkout, || {
+            std::thread::sleep(Duration::from_millis(25));
+            Ok(42)
+        });
+        assert_eq!(value, Ok(42));
+        let checkout = collect_from(&metrics).expect("reader collects");
+        assert!(checkout.contains("appa_host_postgres_duration_seconds_count{component=\"checkout\",outcome=\"success\"} 1\n"));
+        assert!(!checkout.contains("component=\"query\""));
+        let checkout_sum = checkout
+            .lines()
+            .find(|line| line.starts_with("appa_host_postgres_duration_seconds_sum"))
+            .expect("checkout duration");
+        assert!(
+            checkout_sum
+                .split_whitespace()
+                .last()
+                .expect("sum")
+                .parse::<f64>()
+                .expect("duration")
+                >= 0.025
+        );
+
+        let error = metrics.measure_postgres(PostgresComponent::Query, || {
+            std::thread::sleep(Duration::from_millis(25));
+            Err::<(), _>("synthetic database failure")
+        });
+        assert_eq!(error, Err("synthetic database failure"));
+        let query = collect_from(&metrics).expect("reader collects");
+        assert!(query.contains(
+            "appa_host_postgres_duration_seconds_count{component=\"query\",outcome=\"error\"} 1\n"
+        ));
+        let query_sum = query
+            .lines()
+            .find(|line| {
+                line.starts_with("appa_host_postgres_duration_seconds_sum{component=\"query\"")
+            })
+            .expect("query duration");
+        assert!(
+            query_sum
+                .split_whitespace()
+                .last()
+                .expect("sum")
+                .parse::<f64>()
+                .expect("duration")
+                >= 0.025
+        );
+        assert!(!query.contains("synthetic database failure"));
+        assert_eq!(query, collect_from(&metrics).expect("cumulative scrape"));
+    }
+
+    #[test]
+    fn postgres_checkout_failure_does_not_record_query_execution() {
+        let metrics = Metrics::new();
+        let result = metrics.measure_postgres(PostgresComponent::Checkout, || Err::<(), _>(17));
+        assert_eq!(result, Err(17));
+        let text = collect_from(&metrics).expect("reader collects");
+        assert!(text.contains("appa_host_postgres_duration_seconds_count{component=\"checkout\",outcome=\"error\"} 1\n"));
+        assert!(!text.contains("component=\"query\""));
+    }
 
     #[test]
     fn cumulative_scrapes_export_native_instruments_without_request_data() {

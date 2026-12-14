@@ -2,6 +2,10 @@ import { trace } from "@opentelemetry/api";
 import { z } from "zod";
 import logger from "@/logging";
 import { ApiError } from "@/types/api";
+import {
+  archestraAnnotatorFailureNotice,
+  isArchestraAnnotator,
+} from "./annotator-status";
 import { isPolicyMoved } from "./policy-moved";
 
 /**
@@ -37,8 +41,13 @@ export function openappaFailure(error: unknown): ApiError {
     ? `${failure.detail} (${trailer.join(", ")})`
     : failure.detail;
   const apiError = new OpenappaFailure(failure.statusCode, message);
+  apiError.failureClass =
+    failure.code ?? runtimeFailureCode(error) ?? "storage";
   apiError.shouldRetry = failure.statusCode === 503;
-  if (failure.statusCode === 503) apiError.retryAfterSeconds = RETRY_AFTER;
+  if (failure.statusCode === 503) {
+    apiError.retryAfterSeconds =
+      failure.code === "root_busy" ? rootBusyRetryAfterSeconds : RETRY_AFTER;
+  }
   apiError.cause = error;
   return apiError;
 }
@@ -91,6 +100,7 @@ export type CallStage = "proposed" | "executed";
 export function unansweredAnnotationNotice(
   error: unknown,
   stage: CallStage = "proposed",
+  archestraAnnotators?: ReadonlySet<string>,
 ): { notice: string; retry: "later" | "after_repair" } | null {
   const message =
     error instanceof ApiError && error.cause instanceof Error
@@ -109,14 +119,16 @@ export function unansweredAnnotationNotice(
       : "The call already ran, so its result is withheld.";
   const noRerun = "Do not make the call again: it would run again.";
   if (
-    refusal.annotator === "archestra.llm-annotator" &&
     refusal.reason === "non_success" &&
-    refusal.status === "409"
-  )
-    return {
-      notice: `[appa] Not checked: Guardrails' annotator has no usable model configuration. ${ran} An administrator must configure an Annotator model and provider credential in Settings > Guardrails, or an organization default model and credential. Signing in to the coding client does not configure this separate model. ${stage === "proposed" ? "Retry this call after the configuration is fixed." : noRerun}`,
-      retry: "after_repair",
-    };
+    refusal.status !== undefined &&
+    isArchestraAnnotator(refusal.annotator, archestraAnnotators)
+  ) {
+    const status = Number(refusal.status);
+    if (Number.isInteger(status)) {
+      const dedicated = archestraAnnotatorFailureNotice({ status, stage });
+      if (dedicated) return dedicated;
+    }
+  }
   const head = `[appa] Not checked: OpenAPPA could not rule on this call because its annotator ${name} ${NO_ANSWER_REASON[refusal.reason] ?? "gave no answer"}. ${ran}`;
   if (stage === "executed")
     return {
@@ -172,9 +184,24 @@ export class OpenappaCredentialError extends Error {
 // ===
 
 /** What {@link openappaFailure} returns: an OpenAPPA failure already classified. */
-class OpenappaFailure extends ApiError {}
+class OpenappaFailure extends ApiError {
+  // Error tracking matches this name and groups 503s by `failureClass`: the
+  // message names the request's trace, so grouping by it opens an issue for
+  // every affected conversation.
+  override name = "OpenappaFailure";
+  /** The failure's code, or the runtime's class when it names none. */
+  failureClass = "storage";
+}
 
 const RETRY_AFTER = 5;
+// Spread contenders across each window, including at the cap. The SDKs
+// honor Retry-After delays under 60 seconds before using their own backoff.
+function rootBusyRetryAfterSeconds(retryCount: number): number {
+  const minimum = RETRY_AFTER * 2 ** Math.min(retryCount, 3);
+  const upperExclusive = Math.min(minimum * 2, 60);
+  return minimum + Math.floor(Math.random() * (upperExclusive - minimum));
+}
+
 const MAX_DETAIL = 240;
 const MAX_NAME = 80;
 const MAX_CAUSE = 2000;
@@ -227,7 +254,7 @@ type Failure = {
   statusCode: 400 | 409 | 500 | 503;
   detail: string;
   /** Named in the message, so a reported failure says which one it was. */
-  code?: RuntimeFailureCode | "unknown";
+  code?: RuntimeFailureCode | "root_busy" | "unknown";
   /** The database's error class, for the operator log. */
   sqlstate?: string;
 };
@@ -241,7 +268,7 @@ type Failure = {
  */
 function logCause(error: unknown, failure: Failure): void {
   const fields = {
-    code: runtimeFailureCode(error),
+    code: failure.code ?? runtimeFailureCode(error),
     status: failure.statusCode,
     ...(failure.sqlstate ? { sqlstate: failure.sqlstate } : {}),
     cause: summarize(
@@ -448,6 +475,18 @@ function classifyCode(code: RuntimeFailureCode, message: string): Failure {
  */
 function classifyStorage(message: string): Failure {
   const sqlstate = SQLSTATE.exec(message)?.[1];
+  if (
+    sqlstate === "55P03" ||
+    (sqlstate === undefined &&
+      /another step of this process held the root\b/.test(message))
+  )
+    return {
+      statusCode: 503,
+      code: "root_busy",
+      detail:
+        "Guardrails timed out waiting for another request in this session to finish. Wait before retrying the request.",
+      sqlstate,
+    };
   if (sqlstate !== undefined) {
     if (NUL_SQLSTATES.has(sqlstate))
       return { statusCode: 400, detail: NUL_TEXT, sqlstate };
@@ -794,10 +833,16 @@ const UNANSWERED_ANNOTATION =
 const PROCESSING_INTERRUPTED = "OpenAPPA processing interrupted: ";
 
 /** No-answer reasons a second attempt can get past. */
-const TRANSIENT_NO_ANSWER = new Set(["timeout", "unreachable", "transport"]);
+const TRANSIENT_NO_ANSWER = new Set([
+  "timeout",
+  "saturated",
+  "unreachable",
+  "transport",
+]);
 
 const NO_ANSWER_REASON: Record<string, string> = {
   timeout: "did not answer in time",
+  saturated: "was too busy to answer in time",
   unreachable: "could not be reached",
   transport: "could not be reached",
   non_success: "returned an error",

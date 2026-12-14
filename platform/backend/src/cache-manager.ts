@@ -71,6 +71,8 @@ export const CacheKey = {
   ChatMcpElicitationPending: "chat-mcp-elicitation-pending",
   /** Native OpenAPPA questions issued by this proxy and not answered yet */
   OpenAppaNativeQuestion: "openappa-native-question",
+  /** Original ask_user call behind an issued native review question, retained for history replay */
+  OpenAppaNativeQuestionSource: "openappa-native-question-source",
   /** Original choices behind an ordinary native question, retained for replay. */
   NativeUserQuestion: "native-user-question",
   /** Single-card choices and provenance, isolated from older grouped-only decoders. */
@@ -125,6 +127,8 @@ export const CacheKey = {
   OpenAppaRemedyContinuationDelivered: "openappa-remedy-continuation-delivered",
   /** Sessions whose client already waited once for the gateway remedy tools to load */
   OpenAppaRemedyToolsAwaited: "openappa-remedy-tools-awaited",
+  /** Sessions whose client already searched once for deferred gateway remedy tools */
+  OpenAppaRemedyToolsSearched: "openappa-remedy-tools-searched",
   /** OpenAI credentials that cannot generate reasoning summaries (unverified org) */
   OpenaiReasoningSummaryUnsupported: "openai-reasoning-summary-unsupported",
   /** Channel discovery TTL per workspace */
@@ -251,6 +255,8 @@ export const CacheKey = {
   McpFileUploadSession: "mcp-file-upload-session-v1",
   McpFileUploadRelay: "mcp-file-upload-relay-v1",
   McpFileUploadRelayDone: "mcp-file-upload-relay-done-v1",
+  /** The credential keys a run's thread has already been sent a setup link for. */
+  RunCredentialNotice: "run-credential-notice-v1",
 } as const;
 
 export type CacheKeyPrefix = (typeof CacheKey)[keyof typeof CacheKey];

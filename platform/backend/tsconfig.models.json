@@ -68,6 +68,7 @@
     "src/models/encryption-key-canary.ts",
     "src/models/secret.ts",
     // In tsconfig.models-agents.json.
+    "src/auth/iac-managed-lock.ts",
     "src/auth/permission-gated.ts",
     "src/auth/utils.ts",
     "src/models/agent-access-context.ts",
@@ -130,6 +131,7 @@
     "src/auth/jwks-signing-key-guard.ts",
     "src/auth/sso-email-reconciliation.ee.ts",
     "src/auth/sso-soft-deleted.ee.ts",
+    "src/auth/sso-tier-admission.ee.ts",
     // Tests and test helpers.
     "src/**/*.test.ts", "src/**/*.test-*.ts", "src/**/__mocks__/**", "src/test/**"
   ],

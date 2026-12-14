@@ -152,7 +152,7 @@ jobs:
 
       # The rules each release applies when it attests these statements.
       - name: Validate the VEX document
-        uses: archestra-ai/.github/actions/validate-vex@v1.46.3
+        uses: archestra-ai/.github/actions/validate-vex@v1.47.2
 
   migration-kit-checks:
     name: Migration Kit Checks
@@ -310,14 +310,12 @@ jobs:
       # Backend unit tests run in the parallel sharded "Backend Unit Tests"
       # jobs below; here the backend runs check:commit (same checks minus
       # vitest) so this job stops being serialized behind the largest suite.
-      # The Dagger version sync reads the Dockerfile, backend, quickstart and
-      # Rust pins, so it runs here on every queue entry rather than in the
-      # Rust checks, which skip when no Rust input changed.
       - name: Fast static and copy checks
+        env:
+          ARCHESTRA_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: |
           pnpm exec turbo check:commit --filter=@backend
           pnpm check:white-label
-          ./scripts/check-dagger-version-sync.sh
 
       # Cold Rust NAPI builds invoke cargo. Sync the
       # pinned toolchain (rust-toolchain.toml) serially first — otherwise
@@ -428,26 +426,15 @@ jobs:
   #
   # Rust toolchain checks, split out of the lint job so cargo work runs in
   # parallel with the pnpm work instead of serializing ~1.5-2 min ahead of it.
-  # Needs no pnpm/setup-env: the Dagger sync script is pure shell and cargo
-  # operates on the committed lockfile.
+  # Needs no pnpm/setup-env: cargo operates on the committed lockfile.
   # Rust workspace checks are owned here, once. The package-level check:ci
   # tasks in Platform Lint and Unit Tests retain only NAPI build/load smokes;
-  # sandbox-rs's workspace suite previously repeated app-runtime and image
-  # core tests after this job had already covered them.
-  dagger-sdk-integration:
-    name: Dagger SDK Integration
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    permissions:
-      contents: read
-    uses: $/.github/workflows/on-pull-requests-dagger-sdk.yml
 
   platform-rust-checks:
     name: Platform Rust Checks
-    needs: [dagger-sdk-integration, changed-inputs]
-    # Skips only when the classification succeeded, found no Rust input, and
-    # the Dagger SDK integration this job enforces passed. Any other outcome
-    # runs it, so a failed SDK integration still fails this required check.
-    if: always() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.platform_rust != 'false' || needs.dagger-sdk-integration.result != 'success')
+    needs: [changed-inputs]
+    # Skips only when the classification succeeded and found no Rust input.
+    if: always() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.platform_rust != 'false')
     runs-on: ${{ github.event_name == 'merge_group' && vars.MAC_MINI_CI == 'on' && fromJSON('["self-hosted", "mac-mini-1"]') || vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] merge-queue only, behind the MAC_MINI_CI kill switch.
     timeout-minutes: 15
     permissions:
@@ -456,13 +443,6 @@ jobs:
       run:
         working-directory: ./platform
     steps:
-      - name: Require Dagger SDK integration
-        if: needs.dagger-sdk-integration.result != 'success'
-        working-directory: .
-        run: |
-          echo "::error::Dagger SDK integration did not succeed."
-          exit 1
-
       - name: Checkout project
         uses: actions/checkout@v7.0.1
         with:
@@ -485,7 +465,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.90.12
         with:
           tool: cargo-deny@0.20.2
 
@@ -609,6 +589,12 @@ jobs:
           ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm test:model-cleanup:postgres
 
+      - name: Real PostgreSQL deadlock retry tests
+        working-directory: ./platform/backend
+        env:
+          ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
+        run: pnpm exec tsx --test scripts/database-retry-postgres.test.ts
+
       - name: Build the native addon
         run: pnpm exec turbo build --filter=@archestra/openappa-rs
 
@@ -620,7 +606,9 @@ jobs:
       - name: Native runtime and PostgreSQL ledger tests
         env:
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
-        run: pnpm --filter @archestra/openappa-rs test
+        run: |
+          pnpm --filter @archestra/openappa-rs test
+          cargo test --manifest-path archestra-rs/Cargo.toml --locked -p openappa_rs labels::tests::an_older_dispatch_cannot_overwrite_the_newer_label -- --exact --ignored
 
   ai-labs-rust-checks:
     name: AI Labs Rust Checks
@@ -649,7 +637,7 @@ jobs:
       # credentials unpersisted and scope the read-only job token to this
       # pinned action via Git's runtime configuration.
       - name: Check new Cargo dependency release ages
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.46.3
+        uses: archestra-ai/.github/actions/cargo-release-age@v1.47.2
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
@@ -677,9 +665,9 @@ jobs:
       # persisted triage format. Its golden fixture must remain byte-identical
       # with the Rust analyzer tests below; it has no package dependencies.
       - name: Set up Node.js for triage parity
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
 
       - name: Run Node triage parity test
         run: node --test ../.agents/skills/archestra-dev-bench-analysis/bin/render-triage.test.mjs
@@ -754,7 +742,7 @@ jobs:
 
       - name: Check new Cargo dependency release ages
         if: runner.os == 'Linux' && steps.base-lockfile.outputs.present == 'true'
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.46.3
+        uses: archestra-ai/.github/actions/cargo-release-age@v1.47.2
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
@@ -890,7 +878,7 @@ jobs:
         run: |
           node ../.github/scripts/verify-backend-napi.cjs
           tar -czf /tmp/backend-test-napi.tar.gz \
-            archestra-rs/{app-runtime-rs,sandbox-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
+            archestra-rs/{app-runtime-rs,dreamer-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
           echo "artifact-name=backend-test-napi-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       # A same-run artifact works even on a cold cache. Merge-group cache
@@ -999,6 +987,22 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+    services:
+      # The OpenAPPA ledger suites need the real PostgreSQL ledger the native
+      # runtime writes to; the rest of the suite stays on PGlite.
+      postgres:
+        image: pgvector/pgvector:pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+        env:
+          POSTGRES_USER: archestra
+          POSTGRES_PASSWORD: archestra_ci_password
+          POSTGRES_DB: archestra_openappa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U archestra -d archestra_openappa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Checkout project
         uses: actions/checkout@v7.0.1
@@ -1037,6 +1041,11 @@ jobs:
           tar -xzf /tmp/backend-test-napi.tar.gz
           node ../.github/scripts/verify-backend-napi.cjs
 
+      - name: Migrate the OpenAPPA ledger test database
+        env:
+          ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
+        run: pnpm --dir backend db:migrate
+
       # Vitest uses its results cache to schedule historically slow files
       # first. Persist one cache per shard so fresh runners keep that balancing
       # data without mixing partial result sets across the matrix.
@@ -1066,6 +1075,8 @@ jobs:
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           SHARD: ${{ matrix.shard }}
+          # No query string: the native runtime's driver rejects `?schema=`.
+          ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm exec vitest run --shard="${SHARD}/4"
 
   # Stable-named gate over the shard matrix so branch protection / merge queue
@@ -1306,7 +1317,7 @@ jobs:
       # variable (it has actions_variables:write).
       - name: Generate token for the kill switch
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.46.3
+        uses: archestra-ai/.github/actions/github-app-token@v1.47.2
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}

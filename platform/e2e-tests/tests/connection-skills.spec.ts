@@ -62,7 +62,11 @@ test("connection loads skills without treating the proxy as a skill agent", asyn
     expect((await catalog.json()).data).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: skill.id })]),
     );
-    await page.getByRole("button", { name: "Choose what to include" }).click();
+    // The card's own control: the setup card's note names it too.
+    await page
+      .getByRole("complementary", { name: "What Claude Desktop gets" })
+      .getByRole("button", { name: "Choose what to include" })
+      .click();
     await expect(page.getByRole("switch", { name: /^Skills/ })).toBeChecked();
     await page.keyboard.press("Escape");
     const prepare = page.getByRole("button", { name: "Download installer" });

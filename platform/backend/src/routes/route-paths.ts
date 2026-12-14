@@ -19,6 +19,9 @@ export const OAUTH_CALLBACK_PATH = "/api/oauth/callback";
  */
 export const MS_TEAMS_SIGN_IN_PATH = "/api/webhooks/chatops/ms-teams/sign-in";
 export const MS_TEAMS_SIGN_IN_CALLBACK_PATH = `${MS_TEAMS_SIGN_IN_PATH}/callback`;
+/** Images a model drew, shown in Teams messages through a signed link. */
+export const MS_TEAMS_GENERATED_IMAGE_PATH =
+  "/api/webhooks/chatops/ms-teams/images";
 /**
  * Public token exchange for GitHub Actions pull-request jobs. The OIDC token
  * in the body is the proof; the handler checks it against the gateway's

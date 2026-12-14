@@ -16,15 +16,10 @@ import { agentSandboxApi } from "./sandbox-api";
 import { agentWarmPoolManager } from "./warm-pool";
 
 // The manager's whole run lifecycle against a real cluster, with warm
-// capacity, under the controller ARCHESTRA_TEST_SANDBOX_CONTROLLER names
-// ("builtin" unless it says "upstream"). Opt in on a disposable Kind cluster:
+// capacity. Opt in on a disposable Kind cluster:
 // ARCHESTRA_TEST_SANDBOX_MANAGER_CONTEXT=kind-archestra \
 //   pnpm --dir backend exec vitest run src/k8s/agent-runtime/builtin-sandbox-manager.cluster.test.ts
 const clusterContext = process.env.ARCHESTRA_TEST_SANDBOX_MANAGER_CONTEXT;
-const controller =
-  process.env.ARCHESTRA_TEST_SANDBOX_CONTROLLER === "upstream"
-    ? "upstream"
-    : "builtin";
 const image =
   process.env.ARCHESTRA_TEST_AGENT_IMAGE ??
   "ghcr.io/archestra-ai/agent-codex:latest";
@@ -61,7 +56,7 @@ vi.mock("@/config", async () =>
 );
 
 test.skipIf(!clusterContext?.startsWith("kind-"))(
-  `runs, suspends, continues and removes workspaces on the ${controller} controller`,
+  "runs, suspends, continues and removes workspaces",
   async ({ makeOrganization, makeUser, makeAgent }) => {
     const namespace = testNamespace;
     kubectl(["create", "namespace", namespace]);
@@ -73,14 +68,12 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
     config.agentRuntime.nodeSelector = {};
     config.orchestrator.kubernetes.namespace = namespace;
     config.orchestrator.kubernetes.kubeconfig = kubeconfigPath;
-    config.agentRuntime.sandboxController = controller;
     const kubeConfig = new k8s.KubeConfig();
     kubeConfig.loadFromFile(kubeconfigPath);
     kubeConfig.setCurrentContext(clusterContext ?? "");
     const core = kubeConfig.makeApiClient(k8s.CoreV1Api);
     const custom = kubeConfig.makeApiClient(k8s.CustomObjectsApi);
-    const sandboxApi =
-      controller === "builtin" ? withBuiltinSandboxes(custom, core) : custom;
+    const sandboxApi = withBuiltinSandboxes(custom, core);
     vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
     const org = await makeOrganization({
       defaultEnvironmentNamespace: namespace,
@@ -348,7 +341,7 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
       // Nothing of the run is left behind.
       await until(() => clusterObjects("pods").length === 0);
       process.stdout.write(
-        `${controller}: warm allocation plus concurrent cold fallback ${elapsed}ms.\n`,
+        `warm allocation plus concurrent cold fallback ${elapsed}ms.\n`,
       );
     } finally {
       kubectl(["delete", "namespace", namespace, "--wait=false"]);

@@ -16,6 +16,10 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
@@ -44,6 +48,7 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { withLatestRotatedRefreshToken } from "@/services/subscription-credential-rotation";
 import {
   ApiError,
+  AzureIdentitySchema,
   constructResponseSchema,
   LabelWithDetailsSchema,
   LlmProviderApiKeyWithScopeInfoSchema,
@@ -55,7 +60,9 @@ import { BulkOutcomeSchema, runBulk } from "./bulk-route";
 import { registerEntityLabelRoutes } from "./entity-labels";
 
 import {
+  AZURE_IDENTITY_FIELD_DESCRIPTION,
   assertApiKeyIsNotSystem,
+  assertAzureIdentityAllowed,
   assertNoGithubAppReference,
   assertPerUserCredentialOwnership,
   authorizeApiKeyAccess,
@@ -68,6 +75,7 @@ import {
   getChatApiKeySecretName,
   getLlmProviderApiKey,
   getVisibleLlmProviderApiKeys,
+  normalizeAzureIdentity,
   resolveRuntimeTestBaseUrl,
   testApiKeyOrThrow,
   testKeylessAzureEntraOrThrow,
@@ -180,6 +188,9 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .record(z.string(), z.string())
               .nullable()
               .optional(),
+            azureIdentity: AzureIdentitySchema.nullable()
+              .optional()
+              .describe(AZURE_IDENTITY_FIELD_DESCRIPTION),
             shared: z
               .boolean()
               .default(false)
@@ -235,6 +246,12 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async ({ body, organizationId, user }, reply) => {
       assertNoGithubAppReference(body.apiKey);
+      await assertLabelsWritable({
+        organizationId,
+        kind: "llmProviderApiKey",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
       // A service account acts under a synthetic user id with no `users` row,
       // so it cannot be the owner (`user_id`) of a key. Refuse before the key
       // is tested or its secret is stored.
@@ -255,6 +272,20 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // audience). The retired column mirrors that until it is dropped.
       const ownerId = body.shared ? null : user.id;
       const scope: ResourceVisibilityScope = body.shared ? "org" : "personal";
+      if (body.isPrimary) {
+        // A new primary demotes the current one, which code may own.
+        await assertNotManaged({
+          organizationId,
+          kind: "llmProviderApiKey",
+          ids: await LlmProviderApiKeyModel.findPrimaryIds({
+            organizationId,
+            provider: body.provider,
+            userId: ownerId,
+          }),
+          refusedBecause: (label) =>
+            `The current primary key for this provider is managed as code (label ${label}), so only a service account can choose another primary.`,
+        });
+      }
       CredentialResourcePermissions.validateProvider({
         provider: body.provider,
         apiKey: body.apiKey,
@@ -326,6 +357,12 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         // SPDX-SnippetEnd
       }
 
+      assertAzureIdentityAllowed({
+        provider: body.provider,
+        azureIdentity: body.azureIdentity,
+        hasApiKey: Boolean(body.apiKey),
+      });
+
       let secret: SelectSecret | null = null;
       let actualApiKeyValue: string | null = null;
       const runtimeTestBaseUrl = body.inferenceBaseUrl ?? body.baseUrl;
@@ -392,12 +429,14 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "discovery",
           body.baseUrl,
           body.extraHeaders,
+          body.azureIdentity,
         );
         if (body.inferenceBaseUrl && body.inferenceBaseUrl !== body.baseUrl) {
           await testKeylessAzureEntraOrThrow(
             "runtime",
             body.inferenceBaseUrl,
             body.extraHeaders,
+            body.azureIdentity,
           );
         }
       } else if (
@@ -465,6 +504,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
               baseUrl: body.baseUrl ?? null,
               inferenceBaseUrl: body.inferenceBaseUrl ?? null,
               extraHeaders: body.extraHeaders ?? null,
+              azureIdentity: normalizeAzureIdentity(body.azureIdentity),
               scope,
               userId: ownerId,
               teamId: null,

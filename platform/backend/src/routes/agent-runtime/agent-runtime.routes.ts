@@ -27,6 +27,7 @@ import {
   AgentWorkspaceModel,
   ProjectAccessModel,
   ProjectModel,
+  ScheduleTriggerRunModel,
 } from "@/models";
 import {
   BulkDeleteBodySchema,
@@ -1138,6 +1139,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           viewerRole: "owner" as const,
           canAttach: true,
           startupProgress: await inspectStartupProgress(owned),
+          scheduledRun: await ScheduleTriggerRunModel.findByRuntimeWorkload({
+            organizationId: request.organizationId,
+            agentId: owned.agentId,
+            workloadName: owned.workloadName,
+          }),
         });
       }
 
@@ -1175,6 +1181,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             viewerRole: "shared" as const,
             canAttach,
             startupProgress: null,
+            scheduledRun: await ScheduleTriggerRunModel.findByRuntimeWorkload({
+              organizationId: request.organizationId,
+              agentId: shared.agentId,
+              workloadName: shared.workloadName,
+            }),
           });
         }
       }

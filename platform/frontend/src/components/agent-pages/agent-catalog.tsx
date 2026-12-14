@@ -350,7 +350,7 @@ export function AgentCatalog({
                       }
                       disabledReason={
                         canCreateAgent
-                          ? "Requires the Agent Sandbox controller."
+                          ? "Requires Agent Runtime."
                           : "Requires permission to create agents."
                       }
                     />
@@ -364,7 +364,7 @@ export function AgentCatalog({
                       disabled={!canCreateAgent || !runtimeAvailable}
                       disabledReason={
                         canCreateAgent
-                          ? "Requires the Agent Sandbox controller."
+                          ? "Requires Agent Runtime."
                           : "Requires permission to create agents."
                       }
                     />

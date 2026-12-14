@@ -45,7 +45,7 @@ export async function requireAgentRuntimePermission(params: {
   if (!isAnyAgentRuntimeBackendDriverEnabled()) {
     throw new ApiError(
       400,
-      "Agent Runtime is unavailable: this cluster does not have the Agent Sandbox controller installed",
+      "Agent Runtime is unavailable: it has no Kubernetes cluster to run on",
     );
   }
   if (params.agentType !== "agent") {

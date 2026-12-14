@@ -9,7 +9,6 @@ dist
 target
 **/target
 **/*.node
-archestra-rs/sandbox-rs/index.js
 **/playwright-report
 **/*.tsbuildinfo
 # Declarations and build state of the TypeScript project builds

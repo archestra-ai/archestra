@@ -12,8 +12,7 @@ const STATE_DIR = "/tmp/.archestra-sandbox";
  * What the driver and the restore program share: the directories a sandbox
  * can write to, and how a snapshot records their state.
  *
- * A snapshot layer is what one request changed, as Dagger keeps a layer per
- * command: the files whose status changed since the last layer (by their
+ * A snapshot layer is what one request changed: the files whose status changed since the last layer (by their
  * change time, which a command cannot set back), and the paths that are gone.
  * Layers wait in LAYERS until the platform has copied them to the namespace's
  * snapshot store. A new pod for the sandbox applies them in order and runs
@@ -154,10 +153,10 @@ while True:
  * to the journal as it finishes, so an exec that loses its connection leaves a
  * state the next one resumes from.
  *
- * Commands run as the Dagger backend's supervisor ran them: `bash -c` in its
- * own session, under RLIMIT_CPU and RLIMIT_AS, with a wall-clock timeout and a
- * cap on each output stream. A pod outlives its commands, where a Dagger
- * container did not, so the driver also kills whatever a command left running.
+ * Commands run as `bash -c` in their own session, under RLIMIT_CPU and
+ * RLIMIT_AS, with a wall-clock timeout and a cap on each output stream. A pod
+ * outlives its commands, so the driver also kills whatever a command left
+ * running.
  */
 export const POD_DRIVER_PY = String.raw`
 import base64, fcntl, py_compile, resource, signal, subprocess, sys, threading
@@ -316,7 +315,7 @@ def run_command(spec, limits, extra_env=None, stdin_text=None):
     except subprocess.TimeoutExpired:
         timed_out = True
     # Whatever the command left behind would hold the output pipes open and
-    # keep running in the pod; a Dagger container took it down on exit.
+    # keep running in the pod, so it goes when the command does.
     kill_leftovers(proc.pid)
     proc.wait()
     # Nothing should hold the pipes now; if something still does, the reply
@@ -371,7 +370,7 @@ def mount_skill(step):
         write_file(target, decode(file["encoding"], file["content"]))
         if target.endswith(".py"):
             py_files.append(target)
-    # Best effort, as under Dagger: a file that does not compile still mounts.
+    # Best effort: a file that does not compile still mounts.
     for target in py_files:
         try:
             py_compile.compile(

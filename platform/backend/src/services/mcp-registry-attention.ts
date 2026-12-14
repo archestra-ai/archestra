@@ -53,10 +53,10 @@ export async function loadRegistryIssueIndex(params: {
 }
 
 /**
- * The registry's "attention" order for one viewer, as rank tiers: the items
- * they must act on, then the items somebody else must. It is the browser's
- * issue rule (shared code) over the same inputs the browser reads — the issue
- * index and the runtime states the deployment feed pushes — with the viewer's
+ * The registry's "attention" order for one viewer, as rank tiers containing
+ * only the items they must act on. It is the browser's issue rule (shared
+ * code) over the same inputs the browser reads — the issue index and the
+ * runtime states the deployment feed pushes — with the viewer's
  * re-authentication and install-admin rights resolved here, so the first page
  * no longer waits for the browser to load the index and send the tiers.
  */

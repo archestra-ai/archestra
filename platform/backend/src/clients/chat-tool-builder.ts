@@ -38,6 +38,7 @@ import type {
   Tool as McpToolDefinition,
 } from "@modelcontextprotocol/sdk/types.js";
 import { type JSONSchema7, jsonSchema, type Tool } from "ai";
+import type { GeneratedImageSink } from "@/agents/generated-images";
 import {
   type ArchestraContext,
   archestraMcpBranding,
@@ -155,6 +156,8 @@ export interface ChatToolContext {
    * delegation call that spawned them.
    */
   subagentToolStream?: SubagentToolStreamBridge;
+  /** Collects images drawn in this run and its subagents (see the executor). */
+  generatedImages?: GeneratedImageSink;
   /** The child trajectory an OpenAPPA spawn bound this delegated run to. */
   appaSubagent?: SubagentBinding;
   /**
@@ -339,6 +342,7 @@ export function buildMcpGatewayTool(params: {
                 // subagent is called, so its tool calls surface nested under
                 // the run_tool call, as under a listed `agent__…` tool.
                 subagentToolStream: ctx.subagentToolStream,
+                generatedImages: ctx.generatedImages,
                 parentLlm: ctx.parentLlm,
                 openappaSubagent: ctx.appaSubagent,
                 // Every runner that drives an agent lands here — web
@@ -568,6 +572,7 @@ export function buildAgentDelegationTool(params: {
             // Surface the child's tool calls on the caller's conversation,
             // attributed to this delegation call (options.toolCallId).
             subagentToolStream: ctx.subagentToolStream,
+            generatedImages: ctx.generatedImages,
             currentToolCallId: options.toolCallId,
             parentLlm: ctx.parentLlm,
             suppressContentLogging: ctx.suppressContentLogging,

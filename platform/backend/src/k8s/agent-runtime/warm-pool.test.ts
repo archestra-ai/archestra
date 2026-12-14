@@ -20,6 +20,18 @@ import {
 } from "./warm-pool";
 import { warmPoolTemplate } from "./warm-pool-template";
 
+// The manager's own requests, as the cluster sees them: the built-in
+// controller that serves these kinds has suites of its own.
+vi.mock(
+  "@/k8s/agent-runtime/builtin-sandbox-controller",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/k8s/agent-runtime/builtin-sandbox-controller")
+    >()),
+    withBuiltinSandboxes: (customObjectsApi: unknown) => customObjectsApi,
+  }),
+);
+
 const server = useMswServer();
 
 test("shares warm capacity across tasks and Agents without exposing their instructions or credentials", () => {

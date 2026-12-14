@@ -11,22 +11,34 @@ use crate::{
         RulingInput, validate,
     },
     operations::{
-        UNRELEASED_CALL_CODE, canonical_tool, encrypted_receipts, routing_owner, spelled_tool,
-        validate_trajectory,
+        OperationState, UNRELEASED_CALL_CODE, UnreleasedCall, canonical_tool, encrypted_receipts,
+        read_operation_state, routing_owner, spelled_tool, validate_trajectory,
     },
     retained_refusal, run, sealed,
     session::session_actor,
 };
-use appa_eventlog::encryption::StorageCipher;
+use appa_eventlog::{
+    OperationKey, ReceiptBinding, SessionScope,
+    encryption::{StorageCipher, field_context},
+};
 use appa_runtime::api::{
     ExecuteRemedyPlanArgs, NoAnswerClass, RemedyOutcome, RemedyPresentation, RemedyRefusal,
 };
-use appa_runtime_api::{HookDecision, ProposedCall, WireDecision};
+use appa_runtime_api::{HookDecision, ProposedCall, SpawnNaming, WireDecision};
+use futures_util::FutureExt;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{panic::AssertUnwindSafe, time::SystemTime};
+
+#[derive(serde::Deserialize)]
+pub(crate) struct HostRemedyArgs {
+    #[serde(flatten)]
+    pub(crate) runtime: ExecuteRemedyPlanArgs,
+    #[serde(default)]
+    pub(crate) defer_return: bool,
+}
 
 /// Executes a remedy for the proxy-stamped trajectory, resolving that session
 /// from PostgreSQL. The caller, when present, is the receipt spender.
@@ -61,8 +73,7 @@ pub async fn execute_remedy_by_offer(
     }
     let visible_arguments = object_raw(&input.arguments, "remedy arguments")?;
     let original_arguments = original_arguments_raw(&input.original_arguments)?;
-    let _: ExecuteRemedyPlanArgs =
-        serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
+    let _: HostRemedyArgs = serde_json::from_str(visible_arguments.get()).map_err(invalid_input)?;
     let state = initialized().await?;
     let owner = {
         let leased = state.lease().await?;
@@ -75,6 +86,7 @@ pub async fn execute_remedy_by_offer(
     };
     let input = Input {
         yell_receiver: None,
+        yell_subject: None,
         organization_id: owner.organization_id,
         // Scopes a caller-bound receipt to the authenticated spender. Absent
         // for an anonymous organization token.
@@ -83,6 +95,7 @@ pub async fn execute_remedy_by_offer(
         parent_id: owner.parent_id,
         principal: None,
         fork_of: None,
+        imports: Vec::new(),
         presenter: input.presenter,
         event: HookEventKind::Remedy,
         operation_id: None,
@@ -91,10 +104,15 @@ pub async fn execute_remedy_by_offer(
         arguments: Some(visible_arguments),
         original_arguments: Some(original_arguments),
         spawn: false,
+        fan_out_spawn: false,
+        fan_out_keyed: false,
+        fan_out_child: false,
+        settle_fan_out: false,
         output: None,
         spawned_id: None,
         spawn_call_id: None,
         child_native_id: None,
+        verified_task_id: None,
         outcome: None,
         owner_root: Some(owner.root),
         spelling: None,
@@ -105,6 +123,8 @@ pub async fn execute_remedy_by_offer(
         withhold_consult_content: input.withhold_consult_content,
         answered_call_ids: None,
         declares: None,
+        clears_ahead: false,
+        spawn_naming: SpawnNaming::Unnamed,
     };
     validate(&input)?;
     let response: Value = serde_json::from_str(&run(input, policy.try_into()?, encryption).await?)
@@ -251,6 +271,170 @@ pub async fn load_offer_review(
         })
         ?;
     Ok(on_line(review))
+}
+
+/// What a tracked remedy's operation receipt holds.
+#[napi(object)]
+pub struct RecordedRemedy {
+    #[napi(ts_type = "'absent' | 'pending' | 'complete'")]
+    pub state: String,
+    /// The remedy's answer as JSON, once its dispatch completed the receipt.
+    pub decision: Option<String>,
+}
+
+/// The outcome the gateway's dispatch recorded for a session's tracked remedy call. Read
+/// only: that dispatch is the receipt's one writer, so this claims, recovers and repairs
+/// neither the operation nor the call's processed result.
+#[napi(js_name = "readRemedyOutcome")]
+pub async fn read_remedy_outcome(
+    organization_id: String,
+    session_id: String,
+    tool_call_id: String,
+    encryption: Option<ContentEncryption>,
+) -> napi::Result<RecordedRemedy> {
+    for (name, value, limit) in [
+        ("organization identity", &organization_id, 512),
+        ("session identity", &session_id, 1024),
+        ("tool call id", &tool_call_id, 1024),
+    ] {
+        if value.is_empty() || value.len() > limit || value.chars().any(char::is_control) {
+            return Err(invalid_input(format!("invalid {name}")));
+        }
+    }
+    let result = AssertUnwindSafe(async move {
+        let state = initialized().await?.encrypted(encryption)?;
+        let leased = state.lease().await?;
+        let pg = &Sql(&leased.state.store);
+        let operation_id = tracked_remedy_operation(&tool_call_id);
+        let Some(session_id) = remedy_session(
+            pg,
+            &organization_id,
+            &session_id,
+            &tool_call_id,
+            &operation_id,
+        )?
+        else {
+            return Ok(RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            });
+        };
+        let key = OperationKey {
+            session: SessionScope {
+                organization_id,
+                session_id,
+            },
+            // The read matches the session and operation alone; no binding narrows it.
+            binding: ReceiptBinding::Session { caller_id: None },
+            operation_id,
+        };
+        Ok(match read_operation_state(pg, &key)? {
+            OperationState::Absent => RecordedRemedy {
+                state: "absent".to_owned(),
+                decision: None,
+            },
+            OperationState::Pending { .. } => RecordedRemedy {
+                state: "pending".to_owned(),
+                decision: None,
+            },
+            OperationState::Complete(completed) => RecordedRemedy {
+                state: "complete".to_owned(),
+                decision: Some(completed.decision.to_string()),
+            },
+        })
+    })
+    .catch_unwind()
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(panicked("OpenAPPA panicked while reading a remedy outcome")),
+    }
+}
+
+/// The session that holds the remedy's receipt: this one, or the nearest ancestor session
+/// it forked from (`forked_from`) or was spawned by (`parent_id`), where the remedy completed
+/// before `forked_at`. Forks and children that copy pre-spawn parent history (such as Codex
+/// `fork_turns="all"`) replay their source's completed pre-branch remedy results, just as
+/// [`inherited_result`] answers ordinary calls.
+fn remedy_session(
+    pg: &Sql<'_>,
+    organization_id: &str,
+    session_id: &str,
+    tool_call_id: &str,
+    operation_id: &str,
+) -> napi::Result<Option<String>> {
+    let (organization_id, mut current_session_id, tool_call_id, operation_id) = (
+        organization_id.to_owned(),
+        session_id.to_owned(),
+        tool_call_id.to_owned(),
+        operation_id.to_owned(),
+    );
+    pg.with_client(move |client| {
+        if client
+            .query_opt(
+                "SELECT 1 FROM openappa_operations WHERE organization_id = $1 AND session_id = $2 AND operation_id = $3",
+                &[&organization_id, &current_session_id, &operation_id],
+            )?
+            .is_some()
+        {
+            return Ok(Some(current_session_id));
+        }
+        let mut effective_cutoff: Option<SystemTime> = None;
+        for _ in 0..MAX_FORK_DEPTH {
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`,
+            // `openappa_operations.session_id`, and `openappa_processed_results.session_id`
+            // store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
+                .query_opt(
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
+                )?
+                .and_then(|row| {
+                    row.get::<_, Option<String>>(0)
+                        .zip(row.get::<_, Option<SystemTime>>(1))
+                })
+            else {
+                return Ok(None);
+            };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
+            // Tracked remedies complete both `openappa_operations` (which has no `completed_at`
+            // column) and `openappa_processed_results` (which records `completed_at` in
+            // `finish_remedy`). Require both rows complete with `COALESCE(r.completed_at,
+            // r.created_at) < cutoff` so a remedy claimed before a fork/spawn that is still
+            // pending or finishes afterward cannot leak into the descendant's history.
+            if client
+                .query_opt(
+                    "SELECT 1 \
+                     FROM openappa_operations o \
+                     JOIN openappa_processed_results r \
+                       ON r.organization_id = o.organization_id \
+                      AND r.session_id = o.session_id \
+                      AND r.tool_call_id = $4 \
+                     WHERE o.organization_id = $1 \
+                       AND o.session_id = $2 \
+                       AND o.operation_id = $3 \
+                       AND o.status = 'complete' \
+                       AND r.status = 'complete' \
+                       AND COALESCE(r.completed_at, r.created_at) < $5",
+                    &[
+                        &organization_id,
+                        &ancestor_session_id,
+                        &operation_id,
+                        &tool_call_id,
+                        &cutoff,
+                    ],
+                )?
+                .is_some()
+            {
+                return Ok(Some(ancestor_session_id));
+            }
+            current_session_id = ancestor_session_id;
+        }
+        Ok(None)
+    })
+    .map_err(sql_failure)
 }
 
 /// The review entry for `offer_id` among a session's receipts, newest first,
@@ -493,7 +677,7 @@ pub(crate) fn render_remedy_outcome(
 ) -> napi::Result<Value> {
     let owner = Some(act.owner);
     let (output_source, reason, is_error, text) = match outcome {
-        RemedyOutcome::Authorized { call } => (
+        RemedyOutcome::Authorized { call, .. } => (
             OutputSource::Runtime,
             None,
             false,
@@ -741,7 +925,7 @@ fn retry_arguments(call: &ProposedCall) -> String {
 
 pub(crate) fn remedy_operation(input: &Input) -> napi::Result<String> {
     match &input.tool_call_id {
-        Some(tool_call_id) => Ok(format!("remedy:{tool_call_id}")),
+        Some(tool_call_id) => Ok(tracked_remedy_operation(tool_call_id)),
         // Direct clients without a provider call id get a durable crash fence,
         // but no later result is inferred from a fabricated transport id.
         None => Ok(format!(
@@ -749,6 +933,10 @@ pub(crate) fn remedy_operation(input: &Input) -> napi::Result<String> {
             sha256_hex(serde_json::to_vec(&remedy_fingerprint(input)?).map_err(invariant)?)
         )),
     }
+}
+
+fn tracked_remedy_operation(tool_call_id: &str) -> String {
+    format!("remedy:{tool_call_id}")
 }
 
 pub(crate) fn sha256_hex(input: impl AsRef<[u8]>) -> String {
@@ -815,28 +1003,36 @@ fn raw_object_value(arguments: Option<&RawValue>, name: &str) -> napi::Result<Va
 
 /// How many forks up the line a result is looked for. A fork of a fork of … deeper than this
 /// sees an older result as unknown, which withholds it: the safe side.
-const MAX_FORK_DEPTH: usize = 32;
+pub(crate) const MAX_FORK_DEPTH: usize = 32;
 
-/// The decision the session this one forks from processed for `call_id`, looked up the fork
-/// line. A fork accepts only results completed before it opened (see `open_fork`), so it
-/// replays the history it started with rather than later parent activity. A result completed
-/// before completion times were recorded falls back to its claim time.
+/// The decision the session this one forks from (or the parent session that spawned this child
+/// when the client copies pre-spawn parent history, such as Codex `fork_turns="all"`) processed
+/// for `call_id`, looked up the lineage line. Accepts only results completed before `forked_at`
+/// (see `open_fork` and `child_fork_watermark`), so it replays the history the trajectory started
+/// with rather than later parent activity. A result completed before completion times were recorded
+/// falls back to its claim time.
 pub(crate) fn inherited_result(
     pg: &Sql<'_>,
+    cipher: &StorageCipher,
     input: &Input,
     call_id: &str,
 ) -> napi::Result<Option<Value>> {
-    let (organization_id, mut session, call_id) = (
+    let (organization_id, mut current_session_id, call_id, cipher) = (
         input.organization_id.clone(),
         input.session_id.clone(),
         call_id.to_owned(),
+        cipher.clone(),
     );
     pg.with_client(move |client| {
+        let mut effective_cutoff: Option<SystemTime> = None;
         for _ in 0..MAX_FORK_DEPTH {
-            let Some((parent, forked_at)) = client
+            // `openappa_sessions` is keyed by `(organization_id, actor)` where `actor` is
+            // `session_actor(&current_session_id)`, whereas `forked_from`, `parent_id`, and
+            // `openappa_processed_results.session_id` store the plain `session_id` string.
+            let Some((ancestor_session_id, forked_at)) = client
                 .query_opt(
-                    "SELECT forked_from, forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
-                    &[&organization_id, &session_actor(&session)],
+                    "SELECT COALESCE(forked_from, parent_id), forked_at FROM openappa_sessions WHERE organization_id = $1 AND actor = $2",
+                    &[&organization_id, &session_actor(&current_session_id)],
                 )?
                 .and_then(|row| {
                     row.get::<_, Option<String>>(0)
@@ -845,16 +1041,25 @@ pub(crate) fn inherited_result(
             else {
                 return Ok(None);
             };
+            let cutoff = effective_cutoff.map_or(forked_at, |prev| prev.min(forked_at));
+            effective_cutoff = Some(cutoff);
             if let Some(row) = client.query_opt(
                 "SELECT decision FROM openappa_processed_results WHERE session_id = $1 AND tool_call_id = $2 AND organization_id = $3 AND status = 'complete' AND COALESCE(completed_at, created_at) < $4",
-                &[&parent, &call_id, &organization_id, &forked_at],
+                &[&ancestor_session_id, &call_id, &organization_id, &cutoff],
             )? {
-                return row
-                    .get::<_, Option<Value>>(0)
-                    .map(sealed::unescape)
-                    .transpose();
+                let Some(stored) = row.get::<_, Option<Value>>(0) else {
+                    return Ok(None);
+                };
+                let context = field_context(&[
+                    "openappa_processed_results",
+                    &organization_id,
+                    &ancestor_session_id,
+                    &call_id,
+                    "decision",
+                ]);
+                return Ok(Some(cipher.open_json(&context, stored)?));
             }
-            session = parent;
+            current_session_id = ancestor_session_id;
         }
         Ok(None)
     })
@@ -920,15 +1125,19 @@ const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the
 /// comes back this way, and the proxy shows the model what the client returned
 /// instead of this text. It is a separate field because callers read `reason`
 /// as the text of a block.
-pub(crate) fn unknown_result_response() -> Value {
-    let approved_output =
-        "[appa] Tool output withheld: this result has no record of releasing a call.".to_owned();
+/// The notice names the call, which the model already knows, and not why it was withheld:
+/// `unreleased` carries that for the host's log.
+pub(crate) fn unknown_result_response(call_id: &str, unreleased: UnreleasedCall) -> Value {
+    let approved_output = format!(
+        "[appa] The output of tool call {call_id} was withheld; the call may have run. If you still need its output, run the tool again."
+    );
     json!({
         "decision": "block",
         "feedback": approved_output,
         "approved_output": approved_output,
         "output_source": OutputSource::Runtime,
         "code": UNRELEASED_CALL_CODE,
+        "unreleased": unreleased,
     })
 }
 
@@ -939,7 +1148,7 @@ mod typed_tests {
         render_remedy_outcome, runtime_refusal, unknown_result_response, with_refusal_outcomes,
     };
     use crate::input::{OfferId, OfferOwner};
-    use crate::operations::presentation_from_context;
+    use crate::operations::{UnreleasedCall, presentation_from_context};
     use appa_runtime::api::{RemedyOutcome, RemedyPresentation};
     use appa_runtime_api::OfferedRemedy;
     use serde_json::Value;
@@ -1266,16 +1475,17 @@ mod typed_tests {
 
     #[test]
     fn an_unreleased_result_is_withheld_and_says_why() {
-        let response = unknown_result_response();
+        let response = unknown_result_response("toolu_01", UnreleasedCall::OtherTrajectory);
 
         assert_eq!(response["decision"], "block");
         assert_eq!(response["output_source"], "runtime");
         assert_eq!(response["code"], "unreleased_call");
+        assert_eq!(response["unreleased"], "other_trajectory");
         // Callers read `reason` as the text of a block, so the code stays out of it.
         assert!(response.get("reason").is_none());
         assert_eq!(
             response["approved_output"],
-            "[appa] Tool output withheld: this result has no record of releasing a call."
+            "[appa] The output of tool call toolu_01 was withheld; the call may have run. If you still need its output, run the tool again."
         );
     }
 
@@ -1297,7 +1507,10 @@ mod typed_tests {
         };
 
         let result = render_remedy_outcome(
-            RemedyOutcome::Authorized { call },
+            RemedyOutcome::Authorized {
+                call,
+                rewritten: true,
+            },
             &RemedyAct {
                 owner: &owner,
                 offer_id: "offer-1",

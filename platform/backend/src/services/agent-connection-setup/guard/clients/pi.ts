@@ -17,9 +17,6 @@ export const PI_GUARD_CLIENT: StartupGuardClient = {
   ...STARTUP_GUARD_INSTALL.pi,
   nonInteractiveArgPatterns: ["-p", "--print", "--mode", "--mode=*"],
   utilitySubcommands: ["mcp", "--help", "-h", "--version", "-v"],
-  proxyCheckLabel: "Proxy catalog/configuration",
-  disconnectNote:
-    "Upstream inference is not tested at startup.\nDisconnecting any row restores the whole Pi connection. Reconnect: arcpi --reconnect.",
   healthProbe: {
     bash: 'node "$HOME/.archestra/pi/lifecycle.cjs" check 2>/dev/null',
     powershell: `try {

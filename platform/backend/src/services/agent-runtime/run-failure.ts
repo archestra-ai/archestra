@@ -16,7 +16,7 @@ const AGENT_RUN_FAILURE_CODES = {
   "launch.kubernetes_unavailable": { retriable: true },
   /** The Kubernetes API refused a launch request (permissions, validation). */
   "launch.kubernetes_rejected": { retriable: false },
-  /** The cluster does not run the Agent Sandbox controller. */
+  /** Agent Runtime has no cluster to run on. */
   "launch.controller_missing": { retriable: false },
   /** The pod did not start or resume within the startup timeout. */
   "launch.capacity_timeout": { retriable: true },

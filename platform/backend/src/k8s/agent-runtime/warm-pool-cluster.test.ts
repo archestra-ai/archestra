@@ -17,7 +17,7 @@ vi.mock("@/config", async () =>
     orchestrator: {
       kubernetes: {
         namespace: testNamespace,
-        kubeconfig: `${process.cwd()}/../node_modules/.cache/agent-sandbox.kubeconfig`,
+        kubeconfig: `${process.cwd()}/../node_modules/.cache/orchestrator.kubeconfig`,
         loadKubeconfigFromCurrentCluster: false,
       },
     },
@@ -39,7 +39,7 @@ test.skipIf(process.env.ARCHESTRA_TEST_SANDBOX_CONTEXT !== "orbstack")(
     config.agentRuntime.nodeSelector = {};
     config.orchestrator.kubernetes.namespace = namespace;
     config.orchestrator.kubernetes.kubeconfig = path.resolve(
-      "../node_modules/.cache/agent-sandbox.kubeconfig",
+      "../node_modules/.cache/orchestrator.kubeconfig",
     );
     const org = await makeOrganization({
       defaultEnvironmentNamespace: namespace,

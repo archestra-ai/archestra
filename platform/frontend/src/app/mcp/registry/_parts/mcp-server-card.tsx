@@ -66,6 +66,7 @@ import type { McpRegistryRow } from "@/lib/mcp/mcp-registry.query";
 import {
   canReinstallInstall,
   type McpServerIssue,
+  statusIssueOf,
 } from "@/lib/mcp/mcp-server-issues";
 import type { McpDeploymentFeedState } from "@/lib/mcp/mcp-server.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -400,10 +401,9 @@ export function McpServerCard({
 
   const _mcpServersCount = mcpServerOfCurrentCatalogItem?.length ?? 0;
 
-  // Worst live issue first, since issues are kind-ordered; an item whose only
-  // trouble the viewer muted still shows it, muted.
-  const statusIssue =
-    issues?.find((issue) => !issue.muted) ?? issues?.[0] ?? null;
+  // The viewer's own issue first: the one that ranked the item and that its
+  // actions fix. An item whose only trouble was muted shows it, muted.
+  const statusIssue = statusIssueOf(issues);
   // The re-auth marker follows the shared issue rule: it shows only when a
   // connection the viewer's own calls resolve to lost its sign-in, never for a
   // colleague's connection an admin merely sees. It is a click target when the

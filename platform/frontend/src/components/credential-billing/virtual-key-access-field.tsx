@@ -2,6 +2,7 @@
 
 import type { SupportedProvider } from "@archestra/shared";
 import {
+  Check,
   ChevronDown,
   KeyRound,
   LayersIcon,
@@ -9,12 +10,11 @@ import {
   Shuffle,
   X,
 } from "lucide-react";
-import { Fragment, type ReactNode, useId, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import {
   poolAnswers,
   poolServes,
 } from "@/components/credential-billing/model-pool-access";
-import { PoolSummary } from "@/components/credential-billing/model-pools-field";
 import {
   isSubscriptionKey,
   keysByProvider,
@@ -42,18 +42,18 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from "@/components/ui/command";
-import { Label } from "@/components/ui/label";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  RadioGroup,
-  RadioGroupItem,
-  radioCardClass,
-} from "@/components/ui/radio-group";
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import {
   useAutoRouters,
@@ -70,132 +70,102 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * Everything a new virtual key can reach: whether it follows the
- * organization's shared providers, one picker that adds an auto router, a
- * model pool or a provider key, and what's added, in a block per kind. Rows
- * are read-only: each opens to show what's behind it, and changing one means
- * removing it and adding another. Saves the same fields the separate pickers
- * did.
+ * Everything a new virtual key can reach: one picker that adds all of the
+ * organization's providers, a provider key, a model pool or an auto router,
+ * and one list of what's added. A provider row switches between that
+ * provider's keys in place; pool and router rows open to show what's behind
+ * them. Saves the same fields the separate pickers did.
  */
 export function VirtualKeyAccessField(props: AccessProps) {
   const model = useAccess(props);
 
   return (
-    <div className="space-y-4">
-      <ProviderAccessModes model={model} />
-      <section aria-label="Access" className="space-y-2">
-        <div className="flex items-baseline justify-between gap-3">
-          <p className="text-sm font-medium">Access</p>
-          <span className="truncate text-xs text-muted-foreground">
-            {model.summary}
-          </span>
-        </div>
-        <AccessPicker model={model} />
-        <div className="divide-y">
-          {model.listedRouters.length > 0 && (
-            <KindSection
-              title="Auto routers"
-              hint="Apps send its name as the model"
-            >
-              {model.listedRouters.map((router) => (
-                <AccessRow
-                  key={router.id}
-                  icon={<Shuffle className="size-4" aria-hidden />}
-                  name={<span className="font-mono">{router.name}</span>}
-                  label={router.name}
-                  meta={
-                    <span className="truncate">
-                      {tierModelIds(model.tiersByRouter.get(router.id))}
-                    </span>
-                  }
-                  onRemove={() => model.removeRouter(router.id)}
-                >
-                  <RouterDetails model={model} routerId={router.id} />
-                </AccessRow>
-              ))}
-            </KindSection>
-          )}
-          {model.listedPools.length > 0 && (
-            <KindSection
-              title="Model pools"
-              hint="One name that fails over across its members"
-            >
-              {model.listedPools.map((pool) => (
-                <AccessRow
-                  key={pool.id}
-                  icon={<LayersIcon className="size-4" aria-hidden />}
-                  name={<span className="font-mono">{pool.name}</span>}
-                  label={pool.name}
-                  meta={<PoolMeta pool={pool} />}
-                  onRemove={() => model.removePool(pool.id)}
-                >
-                  <PoolDetails model={model} pool={pool} />
-                </AccessRow>
-              ))}
-            </KindSection>
-          )}
-          <KindSection
-            title="Providers"
-            hint={
-              model.includeFutureProviders
-                ? "Each shared provider’s primary key, including providers added later"
-                : "Apps call each provider’s models by name, on the key shown"
-            }
-          >
-            <ProvidersBlock model={model} />
-          </KindSection>
-        </div>
-      </section>
+    <div className="space-y-2">
+      <AccessPicker model={model} />
+      <div className="space-y-0.5">
+        {model.listedRouters.length > 0 && (
+          <section aria-label="Auto routers" className="space-y-0.5">
+            {model.listedRouters.map((router) => (
+              <ExpandableRow
+                key={router.id}
+                icon={<Shuffle className="size-4" aria-hidden />}
+                name={<span className="font-mono">{router.name}</span>}
+                label={router.name}
+                meta={
+                  <RouterPicks tiers={model.tiersByRouter.get(router.id)} />
+                }
+                onRemove={() => model.removeRouter(router.id)}
+              >
+                <RouterDetails model={model} routerId={router.id} />
+              </ExpandableRow>
+            ))}
+          </section>
+        )}
+        {model.listedPools.length > 0 && (
+          <section aria-label="Model pools" className="space-y-0.5">
+            {model.listedPools.map((pool) => (
+              <ExpandableRow
+                key={pool.id}
+                icon={<LayersIcon className="size-4" aria-hidden />}
+                name={<span className="font-mono">{pool.name}</span>}
+                label={pool.name}
+                meta={<PoolMeta pool={pool} />}
+                onRemove={() => model.removePool(pool.id)}
+              >
+                <PoolDetails model={model} pool={pool} />
+              </ExpandableRow>
+            ))}
+          </section>
+        )}
+        <section aria-label="Providers" className="space-y-0.5">
+          <ProvidersBlock model={model} />
+        </section>
+      </div>
     </div>
   );
 }
 
-/** One kind of access: its name and what it gives on the left, rows on the right. */
-function KindSection({
-  title,
-  hint,
-  children,
+/** Remove, at the end of every row. */
+function RemoveButton({
+  label,
+  onClick,
 }: {
-  title: string;
-  hint: string;
-  children: ReactNode;
+  label: string;
+  onClick: () => void;
 }) {
   return (
-    <section
-      aria-label={title}
-      className="grid gap-2 py-3 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4"
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      // Centres the X under the picker's and owner field's chevrons.
+      className="mr-1.5 shrink-0"
+      aria-label={label}
+      onClick={onClick}
     >
-      <div className="space-y-1 sm:pt-2">
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      </div>
-      <div className="min-w-0 space-y-0.5">{children}</div>
-    </section>
+      <X />
+    </Button>
   );
 }
 
 /**
- * A router, pool or provider: its name and a short line, a chevron that opens
+ * A router or pool: its name and a short line, a chevron that opens
  * read-only details under it, and remove on the right.
  */
-function AccessRow({
+function ExpandableRow({
   icon,
   name,
   label,
-  nameClassName,
   meta,
   onRemove,
-  removeLabel,
   children,
 }: {
   icon: ReactNode;
   name: ReactNode;
   /** Plain name, for the buttons' labels. */
   label: string;
-  nameClassName?: string;
   meta: ReactNode;
   onRemove: () => void;
-  removeLabel?: string;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -206,15 +176,14 @@ function AccessRow({
           <UnstyledButton
             type="button"
             aria-label={`${open ? "Hide" : "Show"} ${label} details`}
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-left"
+            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            <span className="shrink-0 text-muted-foreground">{icon}</span>
-            <span
-              className={cn("min-w-0 shrink-0 truncate text-sm", nameClassName)}
-            >
-              {name}
+            {/* Same columns as a provider row: icon, name, then details. */}
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              {icon}
             </span>
-            <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <span className="w-40 shrink-0 truncate text-sm">{name}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               {meta}
             </span>
             <ChevronDown
@@ -226,18 +195,10 @@ function AccessRow({
             />
           </UnstyledButton>
         </CollapsibleTrigger>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={removeLabel ?? `Remove ${label}`}
-          onClick={onRemove}
-        >
-          <X />
-        </Button>
+        <RemoveButton label={`Remove ${label}`} onClick={onRemove} />
       </div>
       <CollapsibleContent>
-        <div className="mb-2 mt-0.5 ml-6 mr-9 rounded-md bg-muted/40 p-2.5 text-xs">
+        <div className="mb-2 mt-0.5 ml-6 rounded-md bg-muted/40 p-2.5 text-xs">
           {children}
         </div>
       </CollapsibleContent>
@@ -250,110 +211,182 @@ function AccessRow({
 // ---------------------------------------------------------------------------
 
 function ProvidersBlock({ model }: { model: AccessModel }) {
-  if (model.noProviderKeys && !model.includeFutureProviders)
-    return <NoProviderKeys />;
-  return (
-    <>
-      {model.includeFutureProviders && <AllSharedProviders model={model} />}
-      {model.providerRows.map((row) => (
-        <AccessRow
-          key={row.provider}
-          icon={<ProviderIcon provider={row.provider} size={16} />}
-          name={row.label}
-          label={row.label}
-          nameClassName="w-36"
-          meta={<ProviderMeta row={row} />}
-          removeLabel={`Stop using ${row.label}`}
-          onRemove={() => model.removeProvider(row.provider)}
-        >
-          <ProviderDetails row={row} />
-        </AccessRow>
-      ))}
-      {!model.includeFutureProviders && model.providerRows.length === 0 && (
-        <p className="py-2 text-sm text-muted-foreground">
-          No providers yet — add one above.
-        </p>
-      )}
-    </>
-  );
-}
-
-/** "anthropic-prod · 14 models PRIMARY", or "2 keys" for several. */
-function ProviderMeta({ row }: { row: ProviderRow }) {
-  const [only] = row.chosen;
-  if (row.chosen.length > 1)
+  if (model.includeFutureProviders) return <AllProvidersRow model={model} />;
+  if (model.noProviderKeys) return <NoProviderKeys />;
+  if (model.providerRows.length === 0)
     return (
-      <span className="truncate">
-        {plural(row.chosen.length, "key", "keys")}
-      </span>
+      <p className="flex min-h-9 items-center gap-2 text-sm text-muted-foreground">
+        <KeyRound className="size-4 shrink-0" aria-hidden />
+        <span>No providers yet. Add one above.</span>
+      </p>
     );
-  if (!only) return null;
   return (
     <>
-      <span className="truncate">
-        <span>{only.name}</span>
-        {only.modelIds !== null && (
-          <span> · {plural(only.modelIds.length, "model", "models")}</span>
-        )}
-      </span>
-      {only.key.isPrimary && <PrimaryBadge />}
+      {model.providerRows.map((row) => (
+        <ProviderRowView key={row.provider} model={model} row={row} />
+      ))}
     </>
   );
 }
 
-const MODEL_SAMPLE_SIZE = 3;
-
-/** Each key the provider uses: who owns it, how it bills, a few of its models. */
-function ProviderDetails({ row }: { row: ProviderRow }) {
+/**
+ * A provider, the key it uses (a switcher when the provider has several),
+ * how many models that key serves, and remove.
+ */
+function ProviderRowView({
+  model,
+  row,
+}: {
+  model: AccessModel;
+  row: ProviderRow;
+}) {
+  const [only] = row.chosen;
+  const hasChoice = row.options.length > 1;
   return (
-    <div className="space-y-3">
-      {row.chosen.map((option) => (
-        <div key={option.key.id} className="space-y-2">
-          <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
-            <span className="text-muted-foreground">Key</span>
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate">{option.name}</span>
-              {option.key.isPrimary && <PrimaryBadge />}
-            </span>
-            <span className="text-muted-foreground">Owner</span>
-            <span className="truncate">{option.detail}</span>
-            <span className="text-muted-foreground">Models</span>
-            <ModelSample modelIds={option.modelIds} />
-          </div>
-        </div>
-      ))}
+    <div className="flex min-h-9 items-center gap-2">
+      <ProviderIcon provider={row.provider} size={16} />
+      <span className="w-40 shrink-0 truncate text-sm">{row.label}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+        {row.chosen.length > 1 ? (
+          <SeveralKeys row={row} />
+        ) : only ? (
+          <>
+            {hasChoice ? (
+              <KeySwitcher model={model} row={row} chosen={only} />
+            ) : (
+              <span className="min-w-0 truncate text-foreground">
+                {only.name}
+              </span>
+            )}
+            {keyNote(only) && (
+              <span className="min-w-0 truncate">· {keyNote(only)}</span>
+            )}
+            <ModelCount modelIds={only.modelIds} separator />
+            {only.key.isPrimary && <PrimaryBadge />}
+          </>
+        ) : null}
+      </span>
+      <RemoveButton
+        label={`Stop using ${row.label}`}
+        onClick={() => model.removeProvider(row.provider)}
+      />
     </div>
   );
 }
 
-function ModelSample({ modelIds }: { modelIds: string[] | null }) {
-  if (modelIds === null)
-    return <span className="text-muted-foreground">Loading…</span>;
-  if (modelIds.length === 0)
-    return (
-      <span className="text-amber-700 dark:text-amber-400">
-        No models found on this key
-      </span>
-    );
-  const sample = [...modelIds].sort().slice(0, MODEL_SAMPLE_SIZE);
-  const more = modelIds.length - sample.length;
+/**
+ * Picks which of the provider's keys the virtual key uses. Each option says
+ * who owns the key, how it bills and how many models it serves.
+ */
+function KeySwitcher({
+  model,
+  row,
+  chosen,
+}: {
+  model: AccessModel;
+  row: ProviderRow;
+  chosen: KeyOption;
+}) {
+  const [open, setOpen] = useState(false);
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1">
-      {sample.map((modelId) => (
-        <span
-          key={modelId}
-          className="max-w-full truncate rounded bg-background px-1.5 py-px font-mono"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          role="combobox"
+          aria-expanded={open}
+          aria-label={`${row.label} key`}
+          className="min-w-0 max-w-56 font-normal"
         >
-          {modelId}
+          <span className="truncate">{chosen.name}</span>
+          <ChevronDown className="opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 p-0" align="start">
+        <Command filter={matchesEveryWord}>
+          {row.options.length > KEY_SEARCH_THRESHOLD && (
+            <CommandInput placeholder="Search keys…" />
+          )}
+          <CommandList className="max-h-[300px]">
+            <CommandEmpty>No matches.</CommandEmpty>
+            <CommandGroup>
+              {row.options.map((option) => (
+                <CommandItem
+                  key={option.key.id}
+                  value={`key:${option.key.id}`}
+                  keywords={[option.name, option.owner, billingKind(option)]}
+                  onSelect={() => {
+                    model.swapKey(row.provider, option.key.id);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-sm font-medium">
+                        {option.name}
+                      </span>
+                      {option.key.isPrimary && <PrimaryBadge />}
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                      <span className="truncate">{option.detail}</span>
+                      <ModelCount modelIds={option.modelIds} separator />
+                    </span>
+                  </span>
+                  {option.key.id === chosen.key.id && (
+                    <Check className="size-4 shrink-0" aria-hidden />
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A starting value can give one provider several keys: name them all. */
+function SeveralKeys({ row }: { row: ProviderRow }) {
+  const names = row.chosen.map((option) => option.name).join(", ");
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="min-w-0 truncate text-foreground">
+          {plural(row.chosen.length, "key", "keys")}: {names}
         </span>
-      ))}
-      {more > 0 && <span className="text-muted-foreground">+{more} more</span>}
+      </TooltipTrigger>
+      <TooltipContent>{names}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** "· 14 models", or a warning when the key serves none. */
+function ModelCount({
+  modelIds,
+  separator = false,
+}: {
+  modelIds: string[] | null;
+  separator?: boolean;
+}) {
+  if (modelIds === null) return null;
+  const count = modelIds.length;
+  const text = `${separator ? "· " : ""}${count ? plural(count, "model", "models") : "No models"}`;
+  return (
+    <span
+      className={cn(
+        "shrink-0 tabular-nums",
+        count ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400",
+      )}
+    >
+      {text}
     </span>
   );
 }
 
-/** The "All shared providers" line in automatic mode. */
-function AllSharedProviders({ model }: { model: AccessModel }) {
+/** Every shared provider's primary key, now and later. */
+function AllProvidersRow({ model }: { model: AccessModel }) {
   return (
     <div className="flex items-start gap-2 py-2">
       <KeyRound
@@ -361,18 +394,30 @@ function AllSharedProviders({ model }: { model: AccessModel }) {
         aria-hidden
       />
       <span className="min-w-0 flex-1">
-        <span className="block text-sm">All shared providers</span>
+        <span className="flex items-center gap-2 text-sm">
+          <span>All organization providers</span>
+          <SharedProviderIcons model={model} />
+        </span>
         <span className="block text-xs text-muted-foreground">
-          New providers join automatically; personal and subscription keys are
-          left out.
+          Including ones added later. Personal and subscription keys are left
+          out.
         </span>
       </span>
-      <span className="mt-0.5 flex shrink-0 items-center gap-1 pr-2">
-        {model.sharedProviders.map((provider) => (
-          <ProviderIcon key={provider} provider={provider} size={14} />
-        ))}
-      </span>
+      <RemoveButton
+        label="Stop using all organization providers"
+        onClick={() => model.setAllProviders(false)}
+      />
     </div>
+  );
+}
+
+function SharedProviderIcons({ model }: { model: AccessModel }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {model.sharedProviders.map((provider) => (
+        <ProviderIcon key={provider} provider={provider} size={14} />
+      ))}
+    </span>
   );
 }
 
@@ -380,26 +425,33 @@ function AllSharedProviders({ model }: { model: AccessModel }) {
 // Model pools and auto routers
 // ---------------------------------------------------------------------------
 
-/** A pool's providers, and whether it won't answer. */
+/** "fails over across" its providers, and whether it won't answer. */
 function PoolMeta({ pool }: { pool: ModelPool }) {
-  const providers = [
-    ...new Set(
-      pool.members.map((member) => member.provider as SupportedProvider),
-    ),
-  ];
   return (
     <>
-      <span className="flex shrink-0 items-center gap-1">
-        {providers.map((provider) => (
-          <ProviderIcon key={provider} provider={provider} size={14} />
-        ))}
-      </span>
+      <span className="shrink-0">fails over across</span>
+      <PoolProviderIcons pool={pool} />
       {!poolAnswers(pool) && (
         <Badge variant="outline" className="text-muted-foreground">
           Won&apos;t answer
         </Badge>
       )}
     </>
+  );
+}
+
+function PoolProviderIcons({ pool }: { pool: ModelPool }) {
+  const providers = [
+    ...new Set(
+      pool.members.map((member) => member.provider as SupportedProvider),
+    ),
+  ];
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {providers.map((provider) => (
+        <ProviderIcon key={provider} provider={provider} size={14} />
+      ))}
+    </span>
   );
 }
 
@@ -418,27 +470,40 @@ function PoolDetails({ model, pool }: { model: AccessModel; pool: ModelPool }) {
           )}
         </p>
       )}
-      <DetailGrid headings={["Provider", "Model"]}>
-        {members.map((member) => (
-          <Fragment key={member.id}>
-            <ProviderCell
-              provider={member.provider as SupportedProvider}
-              label={model.catalog.label(member.provider)}
-              off={!member.enabled}
-            />
-            <span
-              className={cn(
-                "truncate font-mono",
-                !member.enabled && "text-muted-foreground line-through",
-              )}
-            >
-              {member.modelId}
-            </span>
-          </Fragment>
-        ))}
-      </DetailGrid>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-x-3 gap-y-1.5">
+        {members.map((member) => {
+          const keyName = model.keyNameById.get(member.providerApiKeyId);
+          return (
+            <Fragment key={member.id}>
+              <ProviderCell
+                provider={member.provider as SupportedProvider}
+                label={model.catalog.label(member.provider)}
+                detail={keyName}
+                off={!member.enabled}
+              />
+              <span
+                className={cn(
+                  "truncate font-mono",
+                  !member.enabled && "text-muted-foreground line-through",
+                )}
+              >
+                {member.modelId}
+              </span>
+            </Fragment>
+          );
+        })}
+      </div>
     </div>
   );
+}
+
+/** "picks gemini-3-flash, claude-haiku-4-5 or claude-sonnet-4-5" */
+function RouterPicks({ tiers }: { tiers: RouterTiers | undefined }) {
+  const modelIds = [
+    ...new Set(tierModelsOf(tiers).map((model) => model.modelId)),
+  ];
+  if (modelIds.length === 0) return null;
+  return <span className="truncate">picks {listWithOr(modelIds)}</span>;
 }
 
 /** A router's tier table and endpoint note. */
@@ -453,10 +518,12 @@ function RouterDetails({
   return (
     <div className="space-y-2">
       {tierModels.length > 0 ? (
-        <DetailGrid headings={["Tier", "Provider", "Model"]}>
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-x-3 gap-y-1.5">
           {tierModels.map((tier) => (
             <Fragment key={tier.tier}>
-              <span>{TIER_LABELS[tier.tier]}</span>
+              <span className="text-muted-foreground">
+                {TIER_LABELS[tier.tier]}
+              </span>
               <ProviderCell
                 provider={tier.provider}
                 label={model.catalog.label(tier.provider)}
@@ -464,7 +531,7 @@ function RouterDetails({
               <span className="truncate font-mono">{tier.modelId}</span>
             </Fragment>
           ))}
-        </DetailGrid>
+        </div>
       ) : (
         <p className="text-muted-foreground">{ROUTER_HINT}</p>
       )}
@@ -508,6 +575,9 @@ const ROUTER_HINT =
   "Apps send its name as the model, and it picks a fast, normal or smart model for each session.";
 const ROUTER_ENDPOINT_NOTE = "Works only on the OpenAI-compatible endpoint.";
 
+/** A key switcher offers search once the provider has more keys than this. */
+const KEY_SEARCH_THRESHOLD = 6;
+
 type KeyOption = {
   key: LlmProviderApiKeyResponse;
   name: string;
@@ -523,6 +593,8 @@ type ProviderRow = {
   label: string;
   /** The keys in the list (one, unless a starting value had several). */
   chosen: KeyOption[];
+  /** Every key of the provider, for the switcher. */
+  options: KeyOption[];
 };
 
 type PickerProvider = {
@@ -537,8 +609,8 @@ type AccessModel = ReturnType<typeof useAccess>;
 /**
  * What's listed, what the picker can still add, and the actions. The picker
  * adds one key per provider; once a provider is listed its keys leave the
- * picker until its row is removed. With current and future providers it adds
- * no provider keys: every shared provider's primary key is already in.
+ * picker, and its row switches between them. With all organization providers
+ * it adds no provider keys: every shared provider's primary key is already in.
  */
 function useAccess(props: AccessProps) {
   const {
@@ -546,6 +618,8 @@ function useAccess(props: AccessProps) {
     value,
     onChange,
     includeFutureProviders,
+    onIncludeFutureProvidersChange,
+    canIncludeFutureProviders,
     modelPoolIds,
     onModelPoolIdsChange,
     canSetModelPools,
@@ -585,6 +659,9 @@ function useAccess(props: AccessProps) {
     isOrganizationSubscription(key)
       ? organizationSubscriptionName(key, catalog.enterprisePlanName)
       : key.name;
+  const keyNameById = new Map(
+    providerApiKeys.map((key) => [key.id, keyName(key)]),
+  );
   const keyOption = (key: LlmProviderApiKeyResponse): KeyOption => ({
     key,
     name: keyName(key),
@@ -608,11 +685,11 @@ function useAccess(props: AccessProps) {
       provider,
       label: catalog.label(provider),
       chosen: chosenKeys(provider).map(keyOption),
+      options: (grouped.get(provider) ?? []).map(keyOption),
     }));
 
   // Every key the picker can still add, by provider. A listed provider is
-  // left out: one key per provider, and switching means removing it and
-  // adding the other.
+  // left out: one key per provider, switched in its row.
   const pickerProviders: PickerProvider[] = includeFutureProviders
     ? []
     : providers.flatMap((provider) => {
@@ -636,8 +713,18 @@ function useAccess(props: AccessProps) {
 
   const addKey = (provider: SupportedProvider, providerApiKeyId: string) =>
     onChange([...value, { provider, providerApiKeyId }]);
+  const swapKey = (provider: SupportedProvider, providerApiKeyId: string) =>
+    onChange(
+      value.map((mapping) =>
+        mapping.provider === provider
+          ? { provider, providerApiKeyId }
+          : mapping,
+      ),
+    );
   const removeProvider = (provider: SupportedProvider) =>
     onChange(value.filter((mapping) => mapping.provider !== provider));
+  const setAllProviders = (next: boolean) =>
+    onIncludeFutureProvidersChange(next);
   // Rebuilt from the pools and routers that still exist, so one deleted
   // elsewhere drops out on the next change instead of failing Create.
   const listedPoolIds = listedPools.map((pool) => pool.id);
@@ -652,23 +739,10 @@ function useAccess(props: AccessProps) {
       listedRouterIds.filter((routerId) => routerId !== id),
     );
 
-  /** "8 providers · 1 pool · 1 router" */
-  const summary = [
-    includeFutureProviders
-      ? "all shared providers"
-      : plural(providerRows.length, "provider", "providers"),
-    ...(listedPools.length
-      ? [plural(listedPools.length, "pool", "pools")]
-      : []),
-    ...(listedRouters.length
-      ? [plural(listedRouters.length, "router", "routers")]
-      : []),
-  ].join(" · ");
-
   return {
-    props,
     catalog,
     includeFutureProviders,
+    canIncludeFutureProviders,
     sharedProviders,
     noProviderKeys: providers.length === 0,
     providerRows,
@@ -678,9 +752,11 @@ function useAccess(props: AccessProps) {
     addableRouters,
     addablePools,
     tiersByRouter,
-    summary,
+    keyNameById,
     addKey,
+    swapKey,
     removeProvider,
+    setAllProviders,
     addPool,
     removePool,
     addRouter,
@@ -689,88 +765,12 @@ function useAccess(props: AccessProps) {
 }
 
 // ---------------------------------------------------------------------------
-// Provider access mode cards
-// ---------------------------------------------------------------------------
-
-function ProviderAccessModes({ model }: { model: AccessModel }) {
-  const id = useId();
-  const { props } = model;
-  return (
-    <div className="space-y-2">
-      <p className="text-sm font-medium">Provider access</p>
-      <RadioGroup
-        value={props.includeFutureProviders ? "future" : "selected"}
-        onValueChange={(next) =>
-          props.onIncludeFutureProvidersChange(next === "future")
-        }
-        aria-label="Provider access"
-        className="grid gap-2 sm:grid-cols-2"
-      >
-        <ModeCard
-          id={`${id}-selected`}
-          value="selected"
-          title="Selected providers"
-          description="Only the providers in the list below."
-        />
-        <ModeCard
-          id={`${id}-future`}
-          value="future"
-          disabled={!props.canIncludeFutureProviders}
-          title="Current and future providers"
-          description="Every shared provider’s primary key, including providers added later. Model pools and auto routers are only the ones you add."
-        />
-      </RadioGroup>
-    </div>
-  );
-}
-
-function ModeCard({
-  id,
-  value,
-  title,
-  description,
-  disabled = false,
-}: {
-  id: string;
-  value: string;
-  title: string;
-  description: string;
-  disabled?: boolean;
-}) {
-  return (
-    <Label
-      htmlFor={id}
-      className={cn(
-        radioCardClass(),
-        "flex cursor-pointer items-start gap-3 rounded-md p-3",
-      )}
-    >
-      <RadioGroupItem
-        id={id}
-        value={value}
-        disabled={disabled}
-        className="mt-0.5"
-      />
-      <span className="space-y-1">
-        <span className="block text-sm font-medium">{title}</span>
-        <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
-          {description}
-        </span>
-      </span>
-    </Label>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// The picker: auto routers, model pools and provider keys, by kind
+// The picker: all providers, provider keys, model pools and auto routers
 // ---------------------------------------------------------------------------
 
 /**
- * Adds an auto router, a model pool or (in selected-providers mode) one
- * provider key. Grouped by kind;
- * under Providers, every key of each provider not listed yet, under that
- * provider's name. Closes after each pick; anything already added is left
- * out.
+ * Adds all of the organization's providers, one provider key, a model pool or
+ * an auto router. Closes after each pick; anything already added is left out.
  */
 function AccessPicker({ model }: { model: AccessModel }) {
   const label = model.includeFutureProviders
@@ -782,22 +782,17 @@ function AccessPicker({ model }: { model: AccessModel }) {
     setOpen(next);
     if (!next) setSearch("");
   };
+  // Offered even before any provider key exists: it also covers the
+  // providers added later.
+  const offerAllProviders = !model.includeFutureProviders;
   const routers = model.addableRouters;
   const pools = model.addablePools;
   const providers = model.pickerProviders;
   const nothingLeft =
-    routers.length === 0 && pools.length === 0 && providers.length === 0;
-  // Each provider is its own group, so its keys stay under its name while
-  // the search filters. The first one still showing carries the kind label.
-  const firstShownProvider = providers.find((entry) =>
-    entry.keys.some((option) =>
-      matchesEveryWord(
-        `key:${option.key.id}`,
-        search,
-        keyKeywords(entry, option),
-      ),
-    ),
-  )?.provider;
+    !offerAllProviders &&
+    routers.length === 0 &&
+    pools.length === 0 &&
+    providers.length === 0;
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
@@ -835,89 +830,127 @@ function AccessPicker({ model }: { model: AccessModel }) {
             <CommandEmpty>
               {nothingLeft ? "Everything is already added." : "No matches."}
             </CommandEmpty>
-            {routers.length > 0 && (
-              <CommandGroup heading="Auto routers">
-                {routers.map((router) => (
-                  <CommandItem
-                    key={router.id}
-                    value={`router:${router.id}`}
-                    keywords={[router.name, "auto router"]}
-                    onSelect={() => {
-                      model.addRouter(router.id);
-                      changeOpen(false);
-                    }}
-                  >
-                    <Shuffle className="size-3.5 shrink-0" aria-hidden />
-                    <RouterSummary
-                      name={router.name}
-                      tiers={model.tiersByRouter.get(router.id)}
-                    />
-                  </CommandItem>
-                ))}
+            {offerAllProviders && (
+              <CommandGroup>
+                <CommandItem
+                  value="all-providers"
+                  keywords={["all organization providers", "future", "shared"]}
+                  disabled={!model.canIncludeFutureProviders}
+                  onSelect={() => {
+                    model.setAllProviders(true);
+                    changeOpen(false);
+                  }}
+                >
+                  <KeyRound className="size-3.5 shrink-0" aria-hidden />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm">
+                      All organization providers
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {model.canIncludeFutureProviders
+                        ? "Including ones added later"
+                        : "Needs access to every provider key"}
+                    </span>
+                  </span>
+                  <SharedProviderIcons model={model} />
+                </CommandItem>
               </CommandGroup>
+            )}
+            {providers.length > 0 && (
+              <>
+                {offerAllProviders && <CommandSeparator />}
+                <CommandGroup>
+                  {providers.flatMap((entry) =>
+                    entry.keys.map((option) => (
+                      <CommandItem
+                        key={option.key.id}
+                        value={`key:${option.key.id}`}
+                        keywords={keyKeywords(entry, option)}
+                        onSelect={() => {
+                          model.addKey(entry.provider, option.key.id);
+                          changeOpen(false);
+                        }}
+                      >
+                        <ProviderIcon provider={entry.provider} size={14} />
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className="truncate text-sm">
+                            <span>{entry.label}</span>
+                            <span className="text-muted-foreground">
+                              {" "}
+                              · {option.name}
+                            </span>
+                            {keyNote(option) && (
+                              <span className="text-xs text-muted-foreground">
+                                , {keyNote(option)}
+                              </span>
+                            )}
+                          </span>
+                          {option.key.isPrimary && <PrimaryBadge />}
+                        </span>
+                        <span className="text-xs">
+                          <ModelCount modelIds={option.modelIds} />
+                        </span>
+                      </CommandItem>
+                    )),
+                  )}
+                </CommandGroup>
+              </>
             )}
             {pools.length > 0 && (
-              <CommandGroup heading="Model pools">
-                {pools.map((pool) => (
-                  <CommandItem
-                    key={pool.id}
-                    value={`pool:${pool.id}`}
-                    keywords={[pool.name, "model pool"]}
-                    disabled={!poolAnswers(pool)}
-                    onSelect={() => {
-                      model.addPool(pool.id);
-                      changeOpen(false);
-                    }}
-                  >
-                    <LayersIcon className="size-3.5 shrink-0" aria-hidden />
-                    <PoolSummary pool={pool} />
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+              <>
+                <CommandSeparator />
+                <CommandGroup>
+                  {pools.map((pool) => (
+                    <CommandItem
+                      key={pool.id}
+                      value={`pool:${pool.id}`}
+                      keywords={[pool.name, "model pool"]}
+                      disabled={!poolAnswers(pool)}
+                      onSelect={() => {
+                        model.addPool(pool.id);
+                        changeOpen(false);
+                      }}
+                    >
+                      <LayersIcon className="size-3.5 shrink-0" aria-hidden />
+                      <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+                        <span className="truncate font-mono text-sm text-foreground">
+                          {pool.name}
+                        </span>
+                        <PoolMeta pool={pool} />
+                      </span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </>
             )}
-            {providers.map((entry) => (
-              <CommandGroup
-                key={entry.provider}
-                heading={
-                  <>
-                    {entry.provider === firstShownProvider && (
-                      <span className="block pb-2">Providers</span>
-                    )}
-                    <span className="flex items-center gap-2 text-sm text-foreground">
-                      <ProviderIcon provider={entry.provider} size={16} />
-                      <span>{entry.label}</span>
-                    </span>
-                  </>
-                }
-              >
-                {entry.keys.map((option) => (
-                  <CommandItem
-                    key={option.key.id}
-                    value={`key:${option.key.id}`}
-                    keywords={keyKeywords(entry, option)}
-                    className="pl-8"
-                    onSelect={() => {
-                      model.addKey(entry.provider, option.key.id);
-                      changeOpen(false);
-                    }}
-                  >
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="sr-only">{entry.label} </span>
-                        <span className="truncate text-sm">{option.name}</span>
-                        {option.key.isPrimary && <PrimaryBadge />}
+            {routers.length > 0 && (
+              <>
+                <CommandSeparator />
+                <CommandGroup>
+                  {routers.map((router) => (
+                    <CommandItem
+                      key={router.id}
+                      value={`router:${router.id}`}
+                      keywords={[router.name, "auto router"]}
+                      onSelect={() => {
+                        model.addRouter(router.id);
+                        changeOpen(false);
+                      }}
+                    >
+                      <Shuffle className="size-3.5 shrink-0" aria-hidden />
+                      <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+                        <span className="shrink-0 font-mono text-sm text-foreground">
+                          {router.name}
+                        </span>
+                        <RouterPicks
+                          tiers={model.tiersByRouter.get(router.id)}
+                        />
                       </span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {option.detail}
-                      </span>
-                    </span>
-                    {option.modelIds !== null && (
-                      <ModelCount count={option.modelIds.length} />
-                    )}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ))}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </>
+            )}
           </CommandList>
         </Command>
       </PopoverContent>
@@ -938,44 +971,16 @@ function tierModelsOf(tiers: RouterTiers | undefined) {
   );
 }
 
-/** "gemini-3-flash · claude-haiku-4-5 · claude-sonnet-4-5", for a router's line. */
-function tierModelIds(tiers: RouterTiers | undefined) {
-  return [...new Set(tierModelsOf(tiers).map((model) => model.modelId))].join(
-    " · ",
-  );
-}
-
-/** A small table, with a muted heading per column. */
-function DetailGrid({
-  headings,
-  children,
-}: {
-  headings: string[];
-  children: ReactNode;
-}) {
-  const columns = {
-    2: "grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]",
-    3: "grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto]",
-  }[headings.length];
-  return (
-    <div className={cn("grid items-center gap-x-3 gap-y-1.5", columns)}>
-      {headings.map((heading) => (
-        <span key={heading} className="text-muted-foreground">
-          {heading}
-        </span>
-      ))}
-      {children}
-    </div>
-  );
-}
-
 function ProviderCell({
   provider,
   label,
+  detail,
   off = false,
 }: {
   provider: SupportedProvider;
   label: string;
+  /** The key, beside the provider's name. */
+  detail?: string;
   off?: boolean;
 }) {
   return (
@@ -986,50 +991,31 @@ function ProviderCell({
       )}
     >
       <ProviderIcon provider={provider} size={14} />
-      <span className="truncate">{label}</span>
-    </span>
-  );
-}
-
-function ModelCount({ count }: { count: number }) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 text-xs tabular-nums",
-        count ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400",
-      )}
-    >
-      {count ? plural(count, "model", "models") : "no models"}
-    </span>
-  );
-}
-
-/** A router's name, model count and providers, for the picker. */
-function RouterSummary({
-  name,
-  tiers,
-}: {
-  name: string;
-  tiers: RouterTiers | undefined;
-}) {
-  const models = tierModelsOf(tiers);
-  const providers = [...new Set(models.map((model) => model.provider))];
-  const count = new Set(models.map((model) => model.modelId)).size;
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-2">
-      <span className="truncate font-mono text-sm">{name}</span>
-      {count > 0 && (
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {plural(count, "model", "models")}
-        </span>
-      )}
-      <span className="ml-auto flex shrink-0 items-center gap-1">
-        {providers.map((provider) => (
-          <ProviderIcon key={provider} provider={provider} size={14} />
-        ))}
+      <span className="truncate">
+        <span>{label}</span>
+        {detail && <span className="text-muted-foreground"> · {detail}</span>}
       </span>
     </span>
   );
+}
+
+/** "Metered" or "Subscription", for search. */
+function billingKind(option: KeyOption): string {
+  return isSubscriptionKey(option.key) ? "subscription" : "metered";
+}
+
+/**
+ * What sets a key apart from an organization's metered key:
+ * "your personal key", "Team: Platform", "subscription".
+ */
+function keyNote(option: KeyOption): string | null {
+  const notes = [
+    ...(option.owner === "Organization"
+      ? []
+      : [option.owner === "Yours" ? "your personal key" : option.owner]),
+    ...(isSubscriptionKey(option.key) ? ["subscription"] : []),
+  ];
+  return notes.length ? notes.join(", ") : null;
 }
 
 /** What a provider key is found by in the picker's search. */
@@ -1039,7 +1025,7 @@ function keyKeywords(entry: PickerProvider, option: KeyOption): string[] {
     entry.provider,
     option.name,
     option.owner,
-    isSubscriptionKey(option.key) ? "subscription" : "metered",
+    billingKind(option),
   ];
 }
 
@@ -1060,6 +1046,12 @@ function matchesEveryWord(
 
 function isSharedPrimary(key: LlmProviderApiKeyResponse): boolean {
   return key.userId === null && key.isPrimary && !key.requiresReauthentication;
+}
+
+/** "a", "a or b", "a, b or c" */
+function listWithOr(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
 }
 
 function plural(count: number, one: string, many: string): string {

@@ -162,3 +162,49 @@ export async function assertScopedLifecycleAuthorization(params: {
     }
   }
 }
+
+/**
+ * Whether the user would pass every check the re-authenticate route makes for
+ * this connection, for a caller that has no request of its own, such as a tool
+ * call deciding whether to offer the re-authentication link. The route
+ * requires `mcpServerInstallation:create` before its handler runs (which also
+ * satisfies {@link assertLifecycleRoutePermission}), then applies
+ * {@link assertScopedLifecycleAuthorization}.
+ *
+ * The registry's attention badge states the same rule for a viewer in
+ * `canReauthenticateConnection` (`@archestra/shared`); change both together.
+ */
+export async function userMayReauthenticateConnection(params: {
+  mcpServer: Parameters<
+    typeof assertScopedLifecycleAuthorization
+  >[0]["mcpServer"];
+  userId: string;
+  organizationId: string;
+}): Promise<boolean> {
+  const { userId, organizationId } = params;
+  if (
+    !(await userHasPermission(
+      userId,
+      organizationId,
+      "mcpServerInstallation",
+      "create",
+    ))
+  ) {
+    return false;
+  }
+  try {
+    await assertScopedLifecycleAuthorization({
+      ...params,
+      action: "re-authenticate",
+    });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.statusCode === 403 || error.statusCode === 404)
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}

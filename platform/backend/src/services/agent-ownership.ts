@@ -1,4 +1,5 @@
 import { getResourceForAgentType } from "@archestra/shared";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { AgentModel, LlmProviderApiKeyModel, TeamModel } from "@/models";
 import { ApiError } from "@/types";
 import { assertNoStaticPinsBrokenByTargetChange } from "./mcp-server-assignability";
@@ -16,6 +17,7 @@ export async function transferAgentOwnership(params: {
     organizationId,
     userId,
   });
+  await assertNotManaged({ organizationId, kind: "agent", ids: [agentId] });
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

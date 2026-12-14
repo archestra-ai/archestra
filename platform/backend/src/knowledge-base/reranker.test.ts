@@ -274,6 +274,99 @@ describe("rerank", () => {
     expect(row.connectorId).toBeNull();
   });
 
+  describe("recency ordering", () => {
+    // Daily meeting notes, all equally on topic. The reranker happens to score
+    // the oldest one highest, as in issue #7981.
+    function meetingNotes() {
+      return [
+        {
+          ...makeChunk("nov-20", "Daily meeting notes: billing migration"),
+          title: "Daily meeting 2026-11-20",
+        },
+        {
+          ...makeChunk("dec-07", "Daily meeting notes: release checklist"),
+          title: "Daily meeting 2026-12-07",
+        },
+        {
+          ...makeChunk("dec-03", "Daily meeting notes: on-call handover"),
+          title: "Daily meeting - Dec 3, 2026",
+          // An old note edited today: its edit time must not make it latest.
+          metadata: {
+            createdTime: "2026-12-03T09:00:00.000Z",
+            modifiedTime: "2026-12-07T15:00:00.000Z",
+          },
+        },
+        {
+          ...makeChunk("dec-05", "Daily meeting notes: incident review"),
+          title: "Daily meeting notes",
+          metadata: {
+            createdTime: "2026-12-05T09:00:00.000Z",
+            modifiedTime: "2026-12-05T10:00:00.000Z",
+          },
+        },
+        {
+          ...makeChunk("roadmap", "Roadmap mentions the daily meeting once"),
+          title: "Roadmap 2026-12-07",
+        },
+      ];
+    }
+
+    const MEETING_SCORES = JSON.stringify({
+      scores: [
+        { index: 0, score: 9 },
+        { index: 1, score: 8 },
+        { index: 2, score: 9 },
+        { index: 3, score: 8 },
+        { index: 4, score: 4 },
+      ],
+    });
+
+    it("puts the newest of the best-scoring documents first", async () => {
+      setupRerankerConfig();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-07T18:00:00Z"));
+      serveScores(MEETING_SCORES);
+
+      const result = await rerank({
+        queryText: "what was our last daily meeting about",
+        chunks: meetingNotes(),
+        organizationId: "test-org-id",
+        orderByRecency: true,
+      });
+
+      // The weakly related roadmap is newer than every note, but it scored far
+      // below them, so it keeps its place at the end.
+      expect(result.map((r) => r.id)).toEqual([
+        "dec-07",
+        "dec-05",
+        "dec-03",
+        "nov-20",
+        "roadmap",
+      ]);
+      await waitForRerankerInteractions();
+    });
+
+    it("ranks by score alone when the query does not ask for the latest", async () => {
+      setupRerankerConfig();
+      serveScores(MEETING_SCORES);
+
+      const result = await rerank({
+        queryText: "daily meeting notes",
+        chunks: meetingNotes(),
+        organizationId: "test-org-id",
+      });
+
+      expect(result.map((r) => r.id)).toEqual([
+        "nov-20",
+        "dec-03",
+        "dec-07",
+        "dec-05",
+        "roadmap",
+      ]);
+      await waitForRerankerInteractions();
+    });
+  });
+
   describe("native rerank models", () => {
     it("reorders and filters chunks by native relevance scores, without any LLM call", async () => {
       setupNativeRerankerConfig();

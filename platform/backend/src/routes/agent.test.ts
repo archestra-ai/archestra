@@ -742,7 +742,7 @@ describe("agent routes", () => {
       }
     });
 
-    test("rejects Agent Runtime configuration when the Agent Sandbox controller is not installed", async () => {
+    test("rejects Agent Runtime configuration when Agent Runtime is unavailable", async () => {
       const sandboxInstalled = vi
         .spyOn(agentSandboxApi, "isInstalled", "get")
         .mockReturnValue(false);
@@ -770,7 +770,7 @@ describe("agent routes", () => {
 
         expect(response.statusCode).toBe(400);
         expect(response.json().error.message).toBe(
-          "Agent Runtime is unavailable: this cluster does not have the Agent Sandbox controller installed",
+          "Agent Runtime is unavailable: it has no Kubernetes cluster to run on",
         );
       } finally {
         sandboxInstalled.mockRestore();

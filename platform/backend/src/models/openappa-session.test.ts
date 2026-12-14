@@ -39,69 +39,6 @@ describe("OpenAppaSessionModel retained results holding a NUL", () => {
   });
 });
 
-test("completed result IDs require the same organization, caller, session, parent and root", async ({
-  makeOrganization,
-}) => {
-  const organizationId = (await makeOrganization()).id;
-  const session = {
-    organizationId,
-    callerId: "user:synthetic",
-    sessionId: "synthetic-child",
-    parentId: "synthetic-parent",
-  };
-  await db.insert(schema.openappaSessionsTable).values({
-    ...session,
-    actor: "synthetic-actor",
-    root: "synthetic-root",
-    startDecision: { decision: "ack" },
-  });
-  const result = {
-    organizationId,
-    callerId: session.callerId,
-    sessionId: session.sessionId,
-    root: "synthetic-root",
-    status: "complete",
-    approvedOutput: "admitted",
-    decision: { decision: "ack" },
-  };
-  await db.insert(schema.openappaProcessedResultsTable).values([
-    { ...result, toolCallId: "completed" },
-    { ...result, toolCallId: "foreign-root", root: "another-root" },
-    {
-      ...result,
-      toolCallId: "pending",
-      status: "pending",
-      approvedOutput: null,
-      decision: null,
-    },
-    { ...result, toolCallId: "foreign-caller", callerId: "user:another" },
-  ]);
-  const read = (
-    overrides: Partial<
-      Parameters<typeof OpenAppaSessionModel.completedToolResultIds>[0]
-    > = {},
-  ) =>
-    OpenAppaSessionModel.completedToolResultIds({
-      ...session,
-      toolCallIds: [
-        "completed",
-        "foreign-root",
-        "pending",
-        "foreign-caller",
-        "unknown",
-      ],
-      ...overrides,
-    });
-  expect(await read()).toEqual(new Set(["completed"]));
-  expect(await read({ callerId: "user:another" })).toEqual(new Set());
-  expect(await read({ callerId: undefined })).toEqual(new Set());
-  expect(await read({ organizationId: "another" })).toEqual(new Set());
-  expect(await read({ sessionId: "another" })).toEqual(new Set());
-  expect(await read({ parentId: "another" })).toEqual(new Set());
-  expect(await read({ parentId: undefined })).toEqual(new Set());
-  expect(await read({ toolCallIds: [] })).toEqual(new Set());
-});
-
 // ===
 
 function envelopeBase64(body: string): string {

@@ -2604,7 +2604,7 @@ describe("ConnectPage with the archestra program", () => {
       name: "Download Archestra desktop app",
     }) === null;
   /** The program's download: the download card's button. */
-  const download = () => screen.queryByRole("link", { name: "Download" });
+  const download = () => screen.queryByRole("link", { name: /^Download for / });
   /** Downloads of the program in the setup card: the card above has it. */
   const programDownloadsInBand = () =>
     within(band())
@@ -2986,7 +2986,9 @@ describe("ConnectPage with the archestra program", () => {
     // The wait is over: the button turns no more, and the card is the one
     // download.
     expect(connectButton()).not.toHaveAttribute("aria-busy");
-    expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(1);
+    expect(
+      screen.getAllByRole("link", { name: /^Download for / }),
+    ).toHaveLength(1);
     // No terminal in the click's way.
     expect(
       within(band())
@@ -3019,7 +3021,9 @@ describe("ConnectPage with the archestra program", () => {
     mockProgram({ manifest: programManifest() });
     show();
 
-    await clickDownload(await screen.findByRole("link", { name: "Download" }));
+    await clickDownload(
+      await screen.findByRole("link", { name: /^Download for / }),
+    );
     expectNoNoteOnTheFile();
     // No click waits for the program.
     expect(runStarts).toEqual([]);
@@ -3288,7 +3292,9 @@ describe("ConnectPage with the archestra program", () => {
     expect(pres(band())).toHaveLength(0);
     expect(connectButton()).toBeVisible();
     expect(programDownloadsInBand()).toEqual([]);
-    expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(1);
+    expect(
+      screen.getAllByRole("link", { name: /^Download for / }),
+    ).toHaveLength(1);
     expectNoNothingHappened();
   });
 
@@ -3320,6 +3326,11 @@ describe("ConnectPage with the archestra program", () => {
       "Windows, ARM64",
     ]);
     await userEvent.click(option);
+    // The body of the button names the system that it downloads for, and
+    // the arrow beside it is the one control that picks another.
+    expect(
+      screen.getByRole("link", { name: "Download for Linux, ARM64" }),
+    ).toBeInTheDocument();
     expect(download()).toHaveAttribute(
       "href",
       "/api/archestra-cli/linux-arm64",
@@ -3362,7 +3373,9 @@ describe("ConnectPage with the archestra program", () => {
     expect(screen.queryByText(/change the name in the command/)).toBeNull();
     // The download card stays the one download.
     expect(programDownloadsInBand()).toEqual([]);
-    expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(1);
+    expect(
+      screen.getAllByRole("link", { name: /^Download for / }),
+    ).toHaveLength(1);
     expect(download()).toHaveAttribute(
       "href",
       "/api/archestra-cli/windows-x86_64",

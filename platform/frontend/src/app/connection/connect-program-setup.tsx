@@ -6,9 +6,13 @@
 // deployment (its profile), and the buttons and links that start the program
 // with an `archestra://` link.
 
-import { Download } from "lucide-react";
+import { ChevronDown, Download } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  ButtonGroup,
+  ButtonGroupSeparator,
+} from "@/components/ui/button-group";
 import {
   Select,
   SelectContent,
@@ -141,20 +145,26 @@ export function ProgramDownloadTile({
           <span className="min-w-0 flex-1 text-sm text-muted-foreground">
             {`Install it on your computer to easily connect your agents to ${appName} and control your connections.`}
           </span>
-          <ProgramTargetSelect
-            target={target}
-            onTargetChange={onTargetChange}
-          />
-          <Button asChild size="lg" className="h-12 rounded-xl px-6">
-            <a
-              href={programDownloadPath(target, clickRun)}
-              download={programFileName(target)}
-              onClick={() => onDownload(target)}
-            >
-              <Download />
-              <span>Download</span>
-            </a>
-          </Button>
+          {/* One button in two parts: its body downloads for the system
+              that it names, and the arrow after the line picks another. */}
+          <ButtonGroup className="w-full @3xl:w-auto">
+            <Button asChild size="lg" className="h-12 flex-1 rounded-xl px-6">
+              <a
+                href={programDownloadPath(target, clickRun)}
+                download={programFileName(target)}
+                onClick={() => onDownload(target)}
+              >
+                <Download />
+                {/* The space is for the name that a screen reader says. */}
+                <span>Download for</span> <ProgramTargetName target={target} />
+              </a>
+            </Button>
+            <ButtonGroupSeparator className="bg-[color-mix(in_oklab,var(--primary-foreground)_30%,var(--primary))]" />
+            <ProgramTargetSelect
+              target={target}
+              onTargetChange={onTargetChange}
+            />
+          </ButtonGroup>
         </SetupActionRow>
       </div>
       {/* For a person who has the program: this deployment comes to it by a
@@ -307,8 +317,27 @@ const TEXT_LINK =
   "rounded-sm underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 /**
- * The system the program is downloaded for. The logo of a system stands in
- * place of its name, which stays in the text for a screen reader.
+ * A system the program is downloaded for. The logo of the system stands in
+ * place of its name, which stays in the text for a screen reader, and the
+ * processor is in words.
+ */
+function ProgramTargetName({ target }: { target: ProgramTarget }) {
+  const option =
+    PROGRAM_TARGETS.find((entry) => entry.id === target) ?? PROGRAM_TARGETS[0];
+  return (
+    <span className="flex items-center gap-2">
+      <OsLogo os={option.os} className="size-4" />
+      <span>
+        <span className="sr-only">{option.system},</span> {option.processor}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The arrow part of the download button: it opens the systems that the
+ * program is downloaded for. The system that is picked shows in the body of
+ * the button, so here it is in the text for a screen reader only.
  */
 function ProgramTargetSelect({
   target,
@@ -322,19 +351,18 @@ function ProgramTargetSelect({
       value={target}
       onValueChange={(value) => onTargetChange(value as ProgramTarget)}
     >
-      <SelectTrigger aria-label="Download for" className="w-auto">
-        <SelectValue />
+      <SelectTrigger asChild aria-label="Download for">
+        <Button size="lg" className="h-12 rounded-xl px-3">
+          <span className="sr-only">
+            <SelectValue />
+          </span>
+          <ChevronDown />
+        </Button>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent position="popper" align="end">
         {PROGRAM_TARGETS.map((option) => (
           <SelectItem key={option.id} value={option.id}>
-            <span className="flex items-center gap-2">
-              <OsLogo os={option.os} />
-              <span>
-                <span className="sr-only">{option.system},</span>{" "}
-                {option.processor}
-              </span>
-            </span>
+            <ProgramTargetName target={option.id} />
           </SelectItem>
         ))}
       </SelectContent>

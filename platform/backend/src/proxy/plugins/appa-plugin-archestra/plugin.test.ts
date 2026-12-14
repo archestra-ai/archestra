@@ -23,6 +23,7 @@ import {
   stripChildTrajectoryReceipts,
   verifyChildTrajectoryReceipt,
 } from "@/openappa/child-trajectory-receipt";
+import { currentTrajectory } from "@/openappa/current-trajectory";
 import {
   collectDelegationMarkers,
   mintDelegationMarker,
@@ -12616,8 +12617,7 @@ context_control = true
             JSON.stringify({
               organization_id: organizationId,
               caller_id: parent.caller_id,
-              session_id: parent.session_id,
-              owner_caller_id: parent.caller_id,
+              trajectory: currentTrajectory(parent),
               execution_mode: "tracked",
               tool_call_id: "declare-return",
               arguments: {
@@ -12660,13 +12660,12 @@ context_control = true
         });
         const badOffer = badHeld.offers?.[0]?.offer_id;
         if (!badOffer) throw new Error("second spawn offered no label");
-        const rejected = JSON.parse(
-          await native.executeRemedyByOffer(
+        await expect(
+          native.executeRemedyByOffer(
             JSON.stringify({
               organization_id: organizationId,
               caller_id: badParent.caller_id,
-              session_id: badParent.session_id,
-              owner_caller_id: badParent.caller_id,
+              trajectory: currentTrajectory(badParent),
               execution_mode: "tracked",
               tool_call_id: "bad-label",
               arguments: {
@@ -12681,13 +12680,7 @@ context_control = true
             }),
             policy,
           ),
-        ) as {
-          result?: { isError?: boolean; content?: Array<{ text?: string }> };
-        };
-        expect(rejected.result?.isError).toBe(true);
-        expect(
-          rejected.result?.content?.map((block) => block.text).join(" "),
-        ).toContain("unknown trust rank");
+        ).rejects.toThrow("unknown trust rank");
 
         const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
         const registry = new LlmProxyPluginRegistry();
@@ -12789,8 +12782,7 @@ context_control = true
             JSON.stringify({
               organization_id: organizationId,
               caller_id: optionsParent.caller_id,
-              session_id: optionsParent.session_id,
-              owner_caller_id: optionsParent.caller_id,
+              trajectory: currentTrajectory(optionsParent),
               execution_mode: "tracked",
               tool_call_id: "options-declare",
               arguments: {

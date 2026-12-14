@@ -209,6 +209,8 @@ struct StepResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     /// Why a blocked call was blocked: the reasons its feedback lists under `Why:`.
+    /// Empty for a block with no remedy: its feedback lists none, and the core keeps its
+    /// recorded cause private, appending it to `error` only as a `cause:` line.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reasons: Vec<String>,
     /// For a step that could not run, the externals its consults asked without an answer.
@@ -545,7 +547,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_blocked_mismatch_lists_why_the_call_was_blocked() {
+    async fn a_blocked_mismatch_with_a_remedy_lists_why_the_call_was_blocked() {
+        let policy = format!(
+            "{POLICY}\n[[policy.authority]]\nname = 'hitl'\n\n[policy.authority.permits]\ntrust_below = 'trusted'\n\n[externals.authorities.hitl]\nbuiltin = 'hitl'\n"
+        );
+        let response = run(request(
+            &policy,
+            &[(
+                "blocked.appa",
+                "mcp/files/read {}\nexpect allow\nmcp/mail/send {}\nexpect deny",
+            )],
+        ))
+        .await;
+        let step = &response.files[0].steps[1];
+        assert_eq!(step.status, Status::Failed);
+        assert_eq!(step.actual.as_deref(), Some("authority hitl"));
+        assert_eq!(step.reasons.len(), 1, "{:?}", step.reasons);
+        assert!(step.reasons[0].contains("trusted"), "{:?}", step.reasons);
+    }
+
+    /// A block with no remedy gives the agent no reasons, so the report lists none.
+    #[tokio::test]
+    async fn a_blocked_mismatch_with_no_remedy_lists_no_reasons() {
         let response = run(request(
             POLICY,
             &[(
@@ -557,13 +580,8 @@ mod tests {
         let step = &response.files[0].steps[1];
         assert_eq!(step.status, Status::Failed);
         assert_eq!(step.actual.as_deref(), Some("deny"));
-        assert!(
-            step.error
-                .as_deref()
-                .is_some_and(|text| text.contains("Why:"))
-        );
-        assert_eq!(step.reasons.len(), 1, "{:?}", step.reasons);
-        assert!(step.reasons[0].contains("trusted"), "{:?}", step.reasons);
+        assert!(step.error.is_some());
+        assert!(step.reasons.is_empty(), "{:?}", step.reasons);
     }
 
     #[test]

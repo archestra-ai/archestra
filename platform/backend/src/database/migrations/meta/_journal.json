@@ -4796,6 +4796,13 @@
       "when": 1797236653378,
       "tag": "0684_equal_shaman",
       "breakpoints": true
+    },
+    {
+      "idx": 685,
+      "version": "7",
+      "when": 1797246094219,
+      "tag": "0685_overconfident_black_tom",
+      "breakpoints": true
     }
   ]
 }

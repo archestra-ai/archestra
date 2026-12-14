@@ -1317,11 +1317,12 @@ describe("handleBeforeHook", () => {
       const assignment = handleBeforeHook(escalate);
       await expect(assignment).rejects.toThrow(APIError);
       // Platform administrators cannot grant access to other users' logs,
-      // Guardrails records, client connections, or audit records.
+      // dreamer items, Guardrails records, client connections, or audit
+      // records.
       await expect(assignment).rejects.toMatchObject({
         body: {
           message: expect.stringContaining(
-            "log:admin, guardrailsLog:admin, auditLog:admin",
+            "log:admin, dreamer:admin, guardrailsLog:admin, auditLog:admin",
           ),
         },
       });

@@ -1,0 +1,82 @@
+import { describe, expect, test } from "@/test";
+import { useDreamerTestApp } from "@/test/dreamer-route-app";
+
+describe("GET /api/dreamer/records", () => {
+  const ctx = useDreamerTestApp();
+
+  const list = (user: { id: string }, query = "") =>
+    ctx.app.inject({
+      method: "GET",
+      url: `/api/dreamer/records${query}`,
+      headers: ctx.as(user),
+    });
+
+  test("lists the caller's records, newest day first, without their entries", async () => {
+    await ctx.send(ctx.alice, [
+      { sessionId: "older", day: "2026-11-30" },
+      { sessionId: "newer", day: "2026-12-02" },
+    ]);
+
+    const response = await list(ctx.alice);
+
+    expect(response.statusCode, response.body).toBe(200);
+    const { data, pagination } = response.json();
+    expect(
+      data.map((record: { sessionId: string }) => record.sessionId),
+    ).toEqual(["newer", "older"]);
+    expect(data[0]).toMatchObject({
+      userId: ctx.alice.id,
+      userName: "Alice",
+      repo: "archestra",
+      day: "2026-12-02",
+      skipped: null,
+    });
+    expect(data[0]).not.toHaveProperty("tasks");
+    expect(pagination).toMatchObject({ total: 2, currentPage: 1 });
+  });
+
+  test("a person does not see another person's record", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    const id = await ctx.recordId(ctx.alice, "s1");
+
+    expect((await list(ctx.bob)).json().data).toEqual([]);
+    // A teammate does not see it either: records are their person's only.
+    expect((await list(ctx.carol)).json().data).toEqual([]);
+    const read = await ctx.app.inject({
+      method: "GET",
+      url: `/api/dreamer/records/${id}`,
+      headers: ctx.as(ctx.bob),
+    });
+    expect(read.statusCode).toBe(404);
+  });
+
+  test("all=true lists everyone's records only for dreamer:admin", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+
+    expect((await list(ctx.bob, "?all=true")).json().data).toEqual([]);
+    expect((await list(ctx.admin)).json().data).toEqual([]);
+    const all = (await list(ctx.admin, "?all=true")).json().data;
+    expect(all).toHaveLength(1);
+    expect(all[0].userId).toBe(ctx.alice.id);
+  });
+
+  test("a record reads with its tasks and problems, for its person and for an admin", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1", skipped: null }]);
+    const id = await ctx.recordId(ctx.alice, "s1");
+
+    for (const user of [ctx.alice, ctx.admin]) {
+      const response = await ctx.app.inject({
+        method: "GET",
+        url: `/api/dreamer/records/${id}`,
+        headers: ctx.as(user),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        id,
+        sessionId: "s1",
+        tasks: [{ id: "t0", did: "Fixed the flaky build", skill: "ci-debug" }],
+        problems: [{ id: "p0", quote: "why is it so slow again", skill: null }],
+      });
+    }
+  });
+});

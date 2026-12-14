@@ -173,6 +173,21 @@ export const RouteId = {
   UploadRoomFile: "uploadRoomFile",
   GetRoomFile: "getRoomFile",
 
+  // Dreamer Routes
+  PostDreamerRecords: "postDreamerRecords",
+  GetDreamerRecords: "getDreamerRecords",
+  GetDreamerRecord: "getDreamerRecord",
+  GetDreamerRuns: "getDreamerRuns",
+  GetDreamerRun: "getDreamerRun",
+  GetDreamerInsights: "getDreamerInsights",
+  GetDreamerInsight: "getDreamerInsight",
+  GetDreamerLessons: "getDreamerLessons",
+  GetDreamerLesson: "getDreamerLesson",
+  GetDreamerProposals: "getDreamerProposals",
+  GetDreamerProposal: "getDreamerProposal",
+  PutDreamerLabel: "putDreamerLabel",
+  DeleteDreamerLabel: "deleteDreamerLabel",
+
   // Config Routes
   GetConfig: "getConfig",
   GetBootstrap: "getBootstrap",

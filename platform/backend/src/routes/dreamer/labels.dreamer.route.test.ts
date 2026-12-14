@@ -1,0 +1,108 @@
+import db, { schema } from "@/database";
+import { describe, expect, test } from "@/test";
+import { useDreamerTestApp } from "@/test/dreamer-route-app";
+
+describe("PUT and DELETE /api/dreamer/labels", () => {
+  const ctx = useDreamerTestApp();
+
+  const put = (user: { id: string }, payload: object) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: "/api/dreamer/labels",
+      headers: ctx.as(user),
+      payload,
+    });
+
+  /** A team insight of Alice's session, which Carol sees too. */
+  async function seedInsight() {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    return ctx.makeInsight({
+      runId: await ctx.makeRun(),
+      entries: [
+        { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+      ],
+    });
+  }
+
+  test("Bad without feedback is refused", async () => {
+    const insightId = await seedInsight();
+
+    for (const feedback of [undefined, "", "   "]) {
+      const response = await put(ctx.alice, {
+        targetType: "insight",
+        targetId: insightId,
+        label: "bad",
+        feedback,
+      });
+      expect(response.statusCode, response.body).toBe(400);
+    }
+  });
+
+  test("an item has one label, shared by everyone: the last one set", async () => {
+    const insightId = await seedInsight();
+
+    const good = await put(ctx.alice, {
+      targetType: "insight",
+      targetId: insightId,
+      label: "good",
+    });
+    expect(good.statusCode, good.body).toBe(200);
+    const bad = await put(ctx.carol, {
+      targetType: "insight",
+      targetId: insightId,
+      label: "bad",
+      feedback: "Two different problems",
+    });
+    expect(bad.json()).toMatchObject({
+      targetType: "insight",
+      targetId: insightId,
+      label: "bad",
+      feedback: "Two different problems",
+      userId: ctx.carol.id,
+      userName: "Carol",
+    });
+
+    expect(await db.select().from(schema.dreamerLabelsTable)).toHaveLength(1);
+    const listed = await ctx.app.inject({
+      method: "GET",
+      url: "/api/dreamer/insights",
+      headers: ctx.as(ctx.alice),
+    });
+    expect(listed.json()).toEqual([
+      expect.objectContaining({
+        id: insightId,
+        label: expect.objectContaining({ label: "bad", userId: ctx.carol.id }),
+      }),
+    ]);
+  });
+
+  test("only someone who sees the item may label it or clear its label", async () => {
+    const insightId = await seedInsight();
+    await put(ctx.alice, {
+      targetType: "insight",
+      targetId: insightId,
+      label: "good",
+    });
+
+    const labelled = await put(ctx.bob, {
+      targetType: "insight",
+      targetId: insightId,
+      label: "good",
+    });
+    expect(labelled.statusCode).toBe(404);
+    const clearedByBob = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/dreamer/labels/insight/${insightId}`,
+      headers: ctx.as(ctx.bob),
+    });
+    expect(clearedByBob.statusCode).toBe(404);
+
+    const cleared = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/dreamer/labels/insight/${insightId}`,
+      headers: ctx.as(ctx.carol),
+    });
+    expect(cleared.statusCode, cleared.body).toBe(200);
+    expect(await db.select().from(schema.dreamerLabelsTable)).toEqual([]);
+  });
+});

@@ -31,6 +31,7 @@ export const resources = [
   "mcpGateway",
   "llmProxy",
   "log",
+  "dreamer",
   "identityProvider",
   "mcpRegistry",
   "mcpServerInstallation",
@@ -82,6 +83,7 @@ export const resourceLabels: Record<Resource, string> = {
   mcpGateway: "MCP Gateways",
   llmProxy: "LLM Proxy",
   log: "LLM & MCP Logs",
+  dreamer: "Dreamer",
   organization: "Organization",
   identityProvider: "Identity Providers",
   member: "Users",
@@ -123,6 +125,8 @@ export const resourceDescriptions: Record<Resource, string> = {
   guardrailsLog:
     "What Guardrails recorded: its consults of external services, and the yells agents raise when it blocks them",
   log: "Request logs from the LLM Proxy and MCP tool calls",
+  dreamer:
+    "Reviews of coding sessions sent by each person's CLI, and the insights, lessons and proposals found in them",
   chat: "Conversations with agents and models in the chat interface",
   project:
     "Shared workspaces containing chats, files, schedules, and agent runs",
@@ -190,7 +194,7 @@ export const resourceCategories: Record<string, Resource[]> = {
   Other: ["chat", "project", "knowledgeSource"],
   // Who can see what happened: each is `read` for your own records and
   // `admin` for everyone's.
-  Logs: ["log", "guardrailsLog", "auditLog"],
+  Logs: ["log", "guardrailsLog", "auditLog", "dreamer"],
   Administration: [
     "accessPolicies",
     "member",

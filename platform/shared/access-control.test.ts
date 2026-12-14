@@ -456,6 +456,7 @@ describe("platform_admin predefined role", () => {
     expect(p.log).toEqual(["read"]);
     expect(p.auditLog).toEqual(["read"]);
     expect(p.guardrailsLog).toEqual(["read"]);
+    expect(p.dreamer).toEqual(["read"]);
     expect(p.member).not.toContain("impersonate");
     expect(p.identityProvider).toEqual(["read", "delete"]);
     // …and is otherwise the full admin set.
@@ -463,6 +464,7 @@ describe("platform_admin predefined role", () => {
       "log",
       "auditLog",
       "guardrailsLog",
+      "dreamer",
       "member",
       "identityProvider",
     ];

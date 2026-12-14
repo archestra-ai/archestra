@@ -63,6 +63,10 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
   log: ["read", "admin"],
+  // "read" sends your own session records and shows what dreamer found in
+  // them (and in your teammates' records, for team items); "admin" widens
+  // that to the whole organization.
+  dreamer: ["read", "admin"],
   // "read" shows the consults and yells of your own sessions, and resolves
   // those yells; "admin" widens that to the whole organization. Separate from
   // `log`, so triaging Guardrails does not also open every member's LLM and
@@ -127,6 +131,7 @@ export const editorPermissions: Record<Resource, Action[]> = {
   // resource's `admin`, reserved for admin-tier roles.
   log: ["read"],
   guardrailsLog: ["read"],
+  dreamer: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -191,6 +196,7 @@ export const memberPermissions: Record<Resource, Action[]> = {
   project: ["read", "create", "update", "delete"],
   log: [],
   guardrailsLog: [],
+  dreamer: [],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -273,6 +279,7 @@ export const platformAdminPermissions: Record<Resource, Action[]> = {
   log: ["read"],
   auditLog: ["read"],
   guardrailsLog: ["read"],
+  dreamer: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
   identityProvider: allAvailableActions.identityProvider.filter(
     (a) => a !== "create" && a !== "update",
@@ -425,6 +432,8 @@ export const permissionDescriptions: Record<string, string> = {
   "project:delete": "Delete projects and schedules",
   "log:read":
     "View your own LLM proxy and MCP tool call logs in the active organization",
+  "dreamer:read":
+    "Send your session records to dreamer, and view and rate what it found in them and, for team items, in your teammates' records",
 
   // Administration
   "member:read": "View organization members and their roles",
@@ -459,6 +468,8 @@ export const permissionDescriptions: Record<string, string> = {
     "View the Guardrails consults and yells of your own sessions, and resolve those yells",
   "guardrailsLog:admin":
     "View and resolve every Guardrails consult and yell in your organization (also requires Read)",
+  "dreamer:admin":
+    "View every dreamer record, insight, lesson and proposal in your organization (also requires Read)",
   "accessPolicies:read": "View access policies for all resource types",
   "accessPolicies:update":
     "Edit access policies and grant access across all resource types",
@@ -2193,6 +2204,21 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
+  // Dreamer: dreamer:read; the models decide which items a caller sees, and
+  // dreamer:admin widens that to everyone's.
+  [RouteId.PostDreamerRecords]: { dreamer: ["read"] },
+  [RouteId.GetDreamerRecords]: { dreamer: ["read"] },
+  [RouteId.GetDreamerRecord]: { dreamer: ["read"] },
+  [RouteId.GetDreamerRuns]: { dreamer: ["read"] },
+  [RouteId.GetDreamerRun]: { dreamer: ["read"] },
+  [RouteId.GetDreamerInsights]: { dreamer: ["read"] },
+  [RouteId.GetDreamerInsight]: { dreamer: ["read"] },
+  [RouteId.GetDreamerLessons]: { dreamer: ["read"] },
+  [RouteId.GetDreamerLesson]: { dreamer: ["read"] },
+  [RouteId.GetDreamerProposals]: { dreamer: ["read"] },
+  [RouteId.GetDreamerProposal]: { dreamer: ["read"] },
+  [RouteId.PutDreamerLabel]: { dreamer: ["read"] },
+  [RouteId.DeleteDreamerLabel]: { dreamer: ["read"] },
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

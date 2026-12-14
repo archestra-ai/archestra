@@ -303,6 +303,18 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
       "View every audit event in the organization",
       { auditLog: ["read", "admin"] },
     ),
+    role(
+      "dreamer:reader",
+      "Dreamer Reader",
+      "Send your session records to dreamer, and view and rate what it found in yours and your teammates'",
+      { dreamer: ["read"] },
+    ),
+    role(
+      "dreamer:admin",
+      "Dreamer Admin",
+      "View every dreamer record, insight, lesson and proposal in the organization",
+      { dreamer: ["read", "admin"] },
+    ),
   ]),
   group("users", "Users & Teams", [
     role("users:reader", "User Reader", "View members and their roles", {

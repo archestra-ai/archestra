@@ -850,8 +850,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         let Some(Entry::Submenu { label, entries, .. }) = menu.first() else {
             panic!("the line of the connection");
         };
-        // The deployment opens its lines; the first one connects it or
-        // disconnects it.
+        // The deployment opens its lines: its address, then the line that
+        // connects it or disconnects it.
         let Some(Entry::Submenu {
             detail,
             entries: lines,
@@ -860,7 +860,11 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         else {
             panic!("the line of the deployment");
         };
-        let Some(Entry::Item { action, .. }) = lines.first() else {
+        assert_eq!(
+            lines[..2],
+            [Entry::Note(world.mock.base_url.clone()), Entry::Separator]
+        );
+        let Some(Entry::Item { action, .. }) = lines.get(2) else {
             panic!("the first line of the deployment");
         };
         (

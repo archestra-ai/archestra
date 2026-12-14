@@ -2046,6 +2046,39 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
     );
     serves["programSha256"] = json!(archestra_cli::program::sha256_hex(newer));
     world.mock.set_manifest(serves);
+    // `--check` only asks: it says what Archestra serves, and installs
+    // nothing. With `--events` it says the same in lines that a program
+    // reads, and the check is its only step.
+    let (code, out, err) = run(&installed, &["update", "--check"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(
+        out.contains("Archestra serves version 9.9.9. Run `archestra update` to install it."),
+        "{out}"
+    );
+    let (code, out, err) = run(&installed, &["update", "--check", "--events"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    let events: Vec<serde_json::Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each line is an event"))
+        .collect();
+    assert_eq!(
+        events[..3],
+        [
+            json!({"event": "step", "step": "check", "state": "working"}),
+            json!({"event": "step", "step": "check", "state": "done"}),
+            json!({"event": "update", "state": "available", "version": "9.9.9"}),
+        ],
+        "{out}"
+    );
+    assert_eq!(events.last(), Some(&json!({"event": "end", "code": 0})));
+    assert!(
+        events.iter().all(|event| event["step"] != "download"),
+        "{out}"
+    );
+    assert_eq!(
+        run(&installed, &["--version"]).1.trim(),
+        concat!("archestra ", env!("CARGO_PKG_VERSION"))
+    );
     let (code, out, err) = run(&installed, &["update"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(

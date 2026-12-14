@@ -714,6 +714,7 @@ fn command(window: HWND, id: usize) {
                 text,
                 details: Some(status.lines().to_vec()),
                 field: None,
+                note: None,
                 buttons: vec!["Copy".to_owned(), "Close".to_owned()],
                 copy: Some(0),
             };

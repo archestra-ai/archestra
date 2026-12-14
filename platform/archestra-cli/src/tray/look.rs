@@ -43,11 +43,17 @@ impl Look {
                 details: Paint::Window,
                 details_text: Paint::WindowText,
                 footer: Paint::ButtonFace,
+                field: Paint::Window,
+                field_active: Paint::Window,
+                field_border: Paint::Rgb(0xe0, 0xe0, 0xe0),
+                field_line: Paint::Rgb(0x86, 0x86, 0x86),
             },
             // The grey text of the system is the text of a control that is
             // off there: the second text has the colour of the text.
             Self::HighContrast => Palette {
                 secondary: Paint::WindowText,
+                field_border: Paint::WindowText,
+                field_line: Paint::WindowText,
                 ..Self::Light.palette()
             },
             Self::Dark => Palette {
@@ -57,6 +63,12 @@ impl Look {
                 details: Paint::Rgb(0x1e, 0x1e, 0x1e),
                 details_text: Paint::Rgb(0xff, 0xff, 0xff),
                 footer: Paint::Rgb(0x20, 0x20, 0x20),
+                // A text field of Windows 11 in dark: a little lighter than
+                // the window, and darker while the person types in it.
+                field: Paint::Rgb(0x37, 0x37, 0x37),
+                field_active: Paint::Rgb(0x22, 0x22, 0x22),
+                field_border: Paint::Rgb(0x45, 0x45, 0x45),
+                field_line: Paint::Rgb(0x9a, 0x9a, 0x9a),
             },
         }
     }
@@ -73,6 +85,8 @@ pub enum Paint {
     GrayText,
     /// The background of buttons and of the strip they are on.
     ButtonFace,
+    /// The background of what is selected.
+    Highlight,
     Rgb(u8, u8, u8),
 }
 
@@ -89,6 +103,40 @@ pub struct Palette {
     pub details: Paint,
     pub details_text: Paint,
     pub footer: Paint,
+    /// The field of a dialog that asks for a text, and the same while the
+    /// person types in it.
+    pub field: Paint,
+    pub field_active: Paint,
+    /// The line around the field, and the stronger one under it. While the
+    /// person types, the line under it has the accent colour
+    /// ([`accent`]).
+    pub field_border: Paint,
+    pub field_line: Paint,
+}
+
+/// The accent colour of the person for a line or a text on the background
+/// of `look`, from the accent palette that Windows keeps (`AccentPalette`:
+/// eight colours of four bytes, from the lightest to the darkest, the
+/// accent itself the fourth). Windows 11 takes the second on dark and the
+/// fifth on light. `None`: no such palette, and the look has its own
+/// ([`default_accent`]). High contrast has the colour of the selection.
+pub fn accent(look: Look, palette: &[u8]) -> Option<Paint> {
+    let index = match look {
+        Look::Dark => 1,
+        Look::Light => 4,
+        Look::HighContrast => return Some(Paint::Highlight),
+    };
+    let colour = palette.chunks_exact(4).nth(index)?;
+    (palette.len() >= 32).then_some(Paint::Rgb(colour[0], colour[1], colour[2]))
+}
+
+/// The accent colour of Windows 11 as it is installed, for `look`.
+pub fn default_accent(look: Look) -> Paint {
+    match look {
+        Look::Dark => Paint::Rgb(0x60, 0xcd, 0xff),
+        Look::Light => Paint::Rgb(0x00, 0x5f, 0xb8),
+        Look::HighContrast => Paint::Highlight,
+    }
 }
 
 /// From this build of Windows (10, version 1903) the menus of a program can
@@ -101,6 +149,22 @@ pub fn dark_title_bar_attribute(build: u32) -> Option<u32> {
     // DWMWA_USE_IMMERSIVE_DARK_MODE, as Windows 11 documents it; Windows 10
     // takes it from build 18985.
     (build >= 18985).then_some(20)
+}
+
+/// The attribute of a window that sets the colour of its title bar, on this
+/// build: Windows 11 has it (DWMWA_CAPTION_COLOR). `None`: the title bar
+/// keeps the colour of the system.
+pub fn caption_colour_attribute(build: u32) -> Option<u32> {
+    (build >= 22000).then_some(35)
+}
+
+/// The colour of the title bar of a dialog: the colour of its content in
+/// the dark look, where the title bar of Windows is darker than a dialog
+/// and the window would have three bands. `None`: the colour of the system.
+/// That is also the answer when the person shows the accent colour on title
+/// bars (`accent_on_title_bars`): it is their choice for every window.
+pub fn caption_colour(look: Look, accent_on_title_bars: bool) -> Option<Paint> {
+    (look.is_dark() && !accent_on_title_bars).then(|| look.palette().content)
 }
 
 /// The dots per inch of a screen at a scale of 100%.
@@ -151,19 +215,15 @@ pub struct DialogLayout {
     pub height: i32,
     pub text: Area,
     pub details: Option<Area>,
-    /// The field of a dialog that asks for a text.
+    /// The field of a dialog that asks for a text: its frame, and the text
+    /// in it.
     pub field: Option<Area>,
+    pub field_text: Option<Area>,
+    /// One line under the field that the person reads and cannot change.
+    pub note: Option<Area>,
     /// The top of the strip with the buttons.
     pub footer_top: i32,
     pub buttons: Vec<Area>,
-}
-
-/// What a dialog has between its text and its buttons.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Under {
-    Nothing,
-    Details,
-    Field,
 }
 
 /// The layout of a dialog at `dpi`. `text_height` gives the height of the
@@ -174,32 +234,8 @@ pub fn dialog_layout(
     buttons: usize,
     text_height: impl FnOnce(i32) -> i32,
 ) -> DialogLayout {
-    let under = if details {
-        Under::Details
-    } else {
-        Under::Nothing
-    };
-    layout(dpi, under, buttons, text_height)
-}
-
-/// The layout of a dialog that asks for a text: the text names the field,
-/// which is one line under it, as wide as the text.
-pub fn field_layout(
-    dpi: u32,
-    buttons: usize,
-    text_height: impl FnOnce(i32) -> i32,
-) -> DialogLayout {
-    layout(dpi, Under::Field, buttons, text_height)
-}
-
-fn layout(
-    dpi: u32,
-    under: Under,
-    buttons: usize,
-    text_height: impl FnOnce(i32) -> i32,
-) -> DialogLayout {
     let px = |value: i32| scaled(value, dpi);
-    let width = px(if under == Under::Details { 560 } else { 420 });
+    let width = px(if details { 560 } else { 420 });
     let padding = px(24);
     let text_top = px(22);
     let text_height = text_height(width - 2 * padding).max(px(20));
@@ -209,23 +245,96 @@ fn layout(
         right: width - padding,
         bottom: text_top + text_height,
     };
-    let below = |gap: i32, height: i32| Area {
+    let details = details.then(|| Area {
         left: padding,
-        top: text.bottom + px(gap),
+        top: text.bottom + px(14),
         right: width - padding,
-        bottom: text.bottom + px(gap) + px(height),
-    };
-    let details = (under == Under::Details).then(|| below(14, 200));
-    let field = (under == Under::Field).then(|| below(6, 24));
-    let content_bottom = details.or(field).map_or(text.bottom, |area| area.bottom);
+        bottom: text.bottom + px(14) + px(200),
+    });
+    let content_bottom = details.map_or(text.bottom, |area| area.bottom);
     let footer_top = content_bottom + px(22);
-    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons]);
+    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons], px(12));
     DialogLayout {
         width,
         height,
         text,
         details,
-        field,
+        field: None,
+        field_text: None,
+        note: None,
+        footer_top,
+        buttons,
+    }
+}
+
+/// The height of the field of a dialog at 100%, the room between its frame
+/// and its text on the left and the right, and the radius of its corners:
+/// a text field of Windows 11 for the font of a dialog.
+const FIELD_HEIGHT: i32 = 28;
+const FIELD_TEXT_INSET: i32 = 10;
+const FIELD_RADIUS: i32 = 4;
+
+/// The frame of the field at `dpi`, in pixels: how wide and how high the
+/// round of each corner is, and how thick the line under the field is. That
+/// line is one pixel of the screen, and thicker while the person types in
+/// the field (`focused`).
+pub fn field_frame(dpi: u32, focused: bool) -> (i32, i32) {
+    let line = if focused { scaled(2, dpi) } else { 1 };
+    (2 * scaled(FIELD_RADIUS, dpi), line)
+}
+
+/// The layout of a dialog that asks for a text. The text names the field.
+/// The field is one line under it, as wide as the window without its
+/// padding, and the buttons end where the field ends. `note`: one more line
+/// under the field. `line` is the height of a line of the font; the text of
+/// the field is in the middle of its frame.
+pub fn field_layout(
+    dpi: u32,
+    buttons: usize,
+    note: bool,
+    line: i32,
+    text_height: impl FnOnce(i32) -> i32,
+) -> DialogLayout {
+    let px = |value: i32| scaled(value, dpi);
+    let width = px(420);
+    let padding = px(PADDING);
+    let text_top = px(16);
+    let text = Area {
+        left: padding,
+        top: text_top,
+        right: width - padding,
+        bottom: text_top + text_height(width - 2 * padding).max(line),
+    };
+    let field = Area {
+        left: padding,
+        top: text.bottom + px(8),
+        right: width - padding,
+        bottom: text.bottom + px(8) + px(FIELD_HEIGHT).max(line + px(8)),
+    };
+    let text_top = field.top + (field.bottom - field.top - line) / 2;
+    let field_text = Area {
+        left: field.left + px(FIELD_TEXT_INSET),
+        top: text_top,
+        right: field.right - px(FIELD_TEXT_INSET),
+        bottom: text_top + line,
+    };
+    let note = note.then(|| Area {
+        left: padding,
+        top: field.bottom + px(10),
+        right: width - padding,
+        bottom: field.bottom + px(10) + line,
+    });
+    let content_bottom = note.map_or(field.bottom, |area| area.bottom);
+    let footer_top = content_bottom + padding;
+    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons], padding);
+    DialogLayout {
+        width,
+        height,
+        text,
+        details: None,
+        field: Some(field),
+        field_text: Some(field_text),
+        note,
         footer_top,
         buttons,
     }
@@ -256,10 +365,11 @@ const BUTTON_TEXT_INSET: i32 = 12;
 /// The buttons on the right of the strip that starts at `footer_top`, the
 /// first one first, and the height of the window that ends with the strip.
 /// `texts`: the width of the text of each button, in pixels at `dpi`.
-fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32]) -> (Vec<Area>, i32) {
+/// `inset`: the room on the right of the last button, in pixels.
+fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32], inset: i32) -> (Vec<Area>, i32) {
     let px = |value: i32| scaled(value, dpi);
     let button_height = px(26);
-    let (inset, gap, strip) = (px(12), px(8), px(12));
+    let (gap, strip) = (px(8), px(12));
     let widths: Vec<i32> = texts
         .iter()
         .map(|text| px(BUTTON_WIDTH).max(text + 2 * px(BUTTON_TEXT_INSET)))
@@ -510,7 +620,7 @@ pub fn status_layout(
         })
         .collect();
     let footer_top = bottom + px(PADDING);
-    let (buttons, height) = footer(dpi, width, footer_top, buttons);
+    let (buttons, height) = footer(dpi, width, footer_top, buttons, px(12));
     StatusLayout {
         width,
         height,
@@ -671,23 +781,85 @@ mod tests {
 
     #[test]
     fn the_field_of_a_dialog_is_one_line_under_its_text() {
-        let layout = field_layout(96, 2, |width| {
+        let layout = field_layout(96, 2, false, 15, |width| {
             assert_eq!(width, 420 - 48);
-            16
+            15
         });
         let field = layout.field.expect("the field");
-        // A text of one line gets the height of a line of a dialog.
-        assert_eq!(layout.text.bottom, 22 + 20);
+        assert_eq!((layout.text.top, layout.text.bottom), (16, 31));
         assert_eq!((field.left, field.right), (24, 396));
-        assert_eq!((field.top, field.bottom), (48, 72));
-        assert_eq!(layout.details, None);
-        assert_eq!(layout.footer_top, 72 + 22);
-        assert_eq!((layout.width, layout.height), (420, 94 + 50));
+        assert_eq!((field.top, field.bottom), (39, 67));
+        // Its text is in the middle of its frame, with room on both sides.
+        let text = layout.field_text.expect("the text of the field");
+        assert_eq!((text.left, text.right), (34, 386));
+        assert_eq!((text.top, text.bottom), (45, 60));
+        assert_eq!((layout.details, layout.note), (None, None));
+        assert_eq!(layout.footer_top, 67 + 24);
+        assert_eq!((layout.width, layout.height), (420, 91 + 50));
+        // The buttons end where the field ends.
         assert_eq!(layout.buttons.len(), 2);
-        let large = field_layout(192, 2, |_| 32);
+        assert_eq!(layout.buttons[1].right, field.right);
+
+        // A line that the person only reads is under the field.
+        let noted = field_layout(96, 2, true, 15, |_| 15);
+        let note = noted.note.expect("the note");
+        assert_eq!((note.left, note.right), (24, 396));
+        assert_eq!((note.top, note.bottom), (77, 92));
+        assert_eq!(noted.footer_top, 92 + 24);
+
+        // At twice the scale everything is twice as large, and a font that
+        // is higher than the field makes the field higher.
+        let large = field_layout(192, 2, false, 30, |_| 30);
         let field = large.field.expect("the field");
+        assert_eq!(field.bottom - field.top, 56);
+        let tall = field_layout(96, 2, false, 40, |_| 40);
+        let field = tall.field.expect("the field");
         assert_eq!(field.bottom - field.top, 48);
+        // The round of a corner grows with the scale; the line under the
+        // field is one pixel, and thicker while the person types.
+        assert_eq!(field_frame(96, false), (8, 1));
+        assert_eq!(field_frame(96, true), (8, 2));
+        assert_eq!(field_frame(144, false), (12, 1));
+        assert_eq!(field_frame(144, true), (12, 3));
         assert_eq!(dialog_layout(96, false, 2, |_| 16).field, None);
+    }
+
+    #[test]
+    fn the_accent_is_the_one_of_the_person_for_the_look() {
+        // Light 3, light 2, light 1, the accent, dark 1, dark 2, dark 3.
+        let mut palette = Vec::new();
+        for index in 0..8u8 {
+            palette.extend([index, 0x10 + index, 0x20 + index, 0xff]);
+        }
+        assert_eq!(
+            accent(Look::Dark, &palette),
+            Some(Paint::Rgb(1, 0x11, 0x21))
+        );
+        assert_eq!(
+            accent(Look::Light, &palette),
+            Some(Paint::Rgb(4, 0x14, 0x24))
+        );
+        // High contrast has its own, whatever the palette.
+        assert_eq!(accent(Look::HighContrast, &[]), Some(Paint::Highlight));
+        // No palette, or one that is cut: the accent of Windows as installed.
+        assert_eq!(accent(Look::Dark, &[]), None);
+        assert_eq!(accent(Look::Light, &palette[..20]), None);
+        assert_eq!(default_accent(Look::Dark), Paint::Rgb(0x60, 0xcd, 0xff));
+    }
+
+    #[test]
+    fn the_title_bar_has_the_colour_of_a_dark_dialog_on_windows_11() {
+        assert_eq!(caption_colour_attribute(19045), None);
+        assert_eq!(caption_colour_attribute(22000), Some(35));
+        assert_eq!(
+            caption_colour(Look::Dark, false),
+            Some(Look::Dark.palette().content)
+        );
+        // The person shows the accent colour on title bars: it stays.
+        assert_eq!(caption_colour(Look::Dark, true), None);
+        // Light and high contrast keep the title bar of the system.
+        assert_eq!(caption_colour(Look::Light, false), None);
+        assert_eq!(caption_colour(Look::HighContrast, false), None);
     }
 
     #[test]

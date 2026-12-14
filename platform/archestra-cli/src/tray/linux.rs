@@ -659,11 +659,18 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // A run may have changed a setup: the menu shows it as it is now.
         shared.ask_apps();
         shared.changed();
-        let _ = match after {
-            After::Nothing => Ok(()),
-            After::Quit => shared.events.send(Event::Quit),
-            After::Restart => shared.events.send(Event::Restart),
-        };
+        match after {
+            After::Nothing => {}
+            After::Quit => {
+                let _ = shared.events.send(Event::Quit);
+            }
+            After::Restart => {
+                let _ = shared.events.send(Event::Restart);
+            }
+            After::AskAgain => {
+                let _ = lock(&shared.wake).send(());
+            }
+        }
     });
 }
 

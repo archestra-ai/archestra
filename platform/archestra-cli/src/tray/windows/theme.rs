@@ -20,7 +20,9 @@ use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HMODULE, HWND};
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
+};
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETHIGHCONTRAST, SPI_SETHIGHCONTRAST, SystemParametersInfoW,
@@ -173,7 +175,16 @@ fn apps_use_light_theme() -> Option<u32> {
 
 /// A choice of light (1) or dark (0) of the person. `None`: not set.
 fn personalize(name: &str) -> Option<u32> {
-    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        name,
+    )
+}
+
+/// A number that the person's part of the registry keeps under `key`.
+/// `None`: not set.
+fn dword(key: &str, name: &str) -> Option<u32> {
+    let key = wide(key);
     let name = wide(name);
     let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
@@ -258,25 +269,77 @@ fn names(lparam: isize, name: &str) -> bool {
     given == name
 }
 
-/// The title bar of `window`: dark in the dark look.
-pub(super) fn title_bar(window: HWND, dark: bool) {
+/// What `DwmSetWindowAttribute` takes for "the colour of the system".
+const DWMWA_COLOR_DEFAULT: u32 = 0xffff_ffff;
+
+/// The title bar of `window`: dark in the dark look. On Windows 11 it has
+/// the colour of the dialog there, so that the title bar and the text are
+/// one area, as in the windows of Windows 11 itself; in every other case it
+/// has the colour of the system ([`look::caption_colour`]).
+pub(super) fn title_bar(window: HWND, look: Look) {
     let system = system();
-    let (Some(set), Some(attribute)) = (
-        system.dwm_set_window_attribute,
-        look::dark_title_bar_attribute(system.build),
-    ) else {
+    let Some(set) = system.dwm_set_window_attribute else {
         return;
     };
-    let value: i32 = dark.into();
-    // SAFETY: a window of ours; the attribute takes a BOOL of its size.
-    unsafe {
-        set(
-            window,
-            attribute,
-            (&raw const value).cast(),
-            size_of::<i32>() as u32,
+    if let Some(attribute) = look::dark_title_bar_attribute(system.build) {
+        let value: i32 = look.is_dark().into();
+        // SAFETY: a window of ours; the attribute takes a BOOL of its size.
+        unsafe {
+            set(
+                window,
+                attribute,
+                (&raw const value).cast(),
+                size_of::<i32>() as u32,
+            )
+        };
+    }
+    if let Some(attribute) = look::caption_colour_attribute(system.build) {
+        let value: u32 = look::caption_colour(look, accent_on_title_bars())
+            .map_or(DWMWA_COLOR_DEFAULT, super::colour);
+        // SAFETY: a window of ours; the attribute takes a COLORREF of its
+        // size.
+        unsafe {
+            set(
+                window,
+                attribute,
+                (&raw const value).cast(),
+                size_of::<u32>() as u32,
+            )
+        };
+    }
+}
+
+/// The person shows the accent colour on title bars and window borders.
+fn accent_on_title_bars() -> bool {
+    dword(r"Software\Microsoft\Windows\DWM", "ColorPrevalence") == Some(1)
+}
+
+/// The accent colour of the person for the background of `look`: of the
+/// palette that Windows keeps for it, else the one of Windows as installed.
+pub(super) fn accent(look: Look) -> look::Paint {
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+    let name = wide("AccentPalette");
+    let mut palette = [0u8; 32];
+    let mut size = palette.len() as u32;
+    // SAFETY: the strings are NUL-terminated; `palette` has room for `size`
+    // bytes. A value that is longer is an error, and no palette.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_BINARY,
+            std::ptr::null_mut(),
+            palette.as_mut_ptr().cast(),
+            &mut size,
         )
     };
+    let palette = if read == ERROR_SUCCESS {
+        &palette[..(size as usize).min(palette.len())]
+    } else {
+        &[]
+    };
+    look::accent(look, palette).unwrap_or_else(|| look::default_accent(look))
 }
 
 /// The theme of a button or of the box of the details: the dark one of

@@ -824,6 +824,7 @@ mod tests {
             bridge: Bridge::Stopped { at_login: true },
             update: None,
             updating: false,
+            checking: false,
             switching: false,
             busy: false,
             at_login: true,
@@ -877,49 +878,59 @@ mod tests {
                 "0  [children-display=submenu]",
                 "  1 Connected to prod [children-display=submenu]",
                 "    2 prod\tConnected [children-display=submenu]",
-                "      3 Disconnect [enabled=false]",
+                "      3 https://prod [enabled=false]",
                 "      4  [type=separator]",
-                "      5 Rename… [enabled=false]",
-                "      6 Remove… [enabled=false]",
-                "    7 my__staging\tDisconnected [children-display=submenu]",
-                "      8 Connect [enabled=false]",
-                "      9  [type=separator]",
-                "      10 Rename… [enabled=false]",
-                "      11 Remove… [enabled=false]",
-                "    12  [type=separator]",
-                "    13 Add Archestra deployment… []",
-                "  14  [type=separator]",
-                "  15 Clients · Working… [children-display=submenu]",
-                "    16 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      17 Approval in the browser\tWorking… [enabled=false]",
-                "      18 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "      19  [type=separator]",
-                "      20 Show status… []",
-                "      21 Cancel []",
-                "    22 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      23 Connect []",
-                "  24 Local MCP bridge [children-display=submenu]",
-                "    25 Stopped [enabled=false]",
-                "    26 Start []",
-                "    27 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  28 Open Archestra web []",
-                "  29  [type=separator]",
-                "  30 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  31 Quit []",
+                "      5 Disconnect [enabled=false]",
+                "      6  [type=separator]",
+                "      7 Rename… [enabled=false]",
+                "      8 Remove… [enabled=false]",
+                "    9 my__staging\tDisconnected [children-display=submenu]",
+                "      10 https://my__staging [enabled=false]",
+                "      11  [type=separator]",
+                "      12 Connect [enabled=false]",
+                "      13  [type=separator]",
+                "      14 Rename… [enabled=false]",
+                "      15 Remove… [enabled=false]",
+                "    16  [type=separator]",
+                "    17 Add Archestra deployment… []",
+                "  18  [type=separator]",
+                "  19 Connect all [enabled=false]",
+                "  20 Reconnect all [enabled=false]",
+                "  21 Disconnect all [enabled=false]",
+                "  22  [type=separator]",
+                "  23 Clients · Working… [children-display=submenu]",
+                "    24 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
+                "      25 Approval in the browser\tWorking… [enabled=false]",
+                "      26 Check that the page shows the code ABCD-1234. [enabled=false]",
+                "      27  [type=separator]",
+                "      28 Show status… []",
+                "      29 Cancel []",
+                "    30 Codex\tNot connected [icon-data=codex children-display=submenu]",
+                "      31 Connect []",
+                "  32 Local MCP bridge [children-display=submenu]",
+                "    33 Stopped [enabled=false]",
+                "    34 Start []",
+                "    35 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  36 Open Archestra web []",
+                "  37  [type=separator]",
+                "  38 Check for updates []",
+                "  39 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  40 Quit []",
             ]
         );
         assert_eq!(
-            tree.find(23).and_then(|node| node.action.clone()),
+            tree.find(31).and_then(|node| node.action.clone()),
             Some(Action::Connect { app: "codex" })
         );
         // A deployment opens its lines, and does nothing by itself; while
         // a run is in work, its lines and the notes do nothing either.
-        for id in [2, 3, 7, 8, 25] {
+        for id in [2, 3, 5, 9, 12, 19, 20, 21, 33] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
 
         // With no run in work, the lines of each deployment have their
-        // actions, and "Connect all" is at the top, over the clients.
+        // actions, and the lines for all the clients are at the top, over
+        // the clients.
         let mut idle = state();
         idle.apps[0].status = AppStatus::Connected;
         idle.apps[0].run = Vec::new();
@@ -957,12 +968,25 @@ mod tests {
             })
         );
         assert_eq!(action_at(&["Connect all"]), Some(Action::ConnectAll));
+        assert_eq!(
+            action_at(&["Disconnect all"]),
+            Some(Action::DisconnectContext { name: name("prod") })
+        );
         let top: Vec<&str> = tree
             .children
             .iter()
             .map(|node| node.label.as_str())
             .collect();
-        assert_eq!(top[2..4], ["Connect all", "Clients · 1 connected"]);
+        assert_eq!(
+            top[2..7],
+            [
+                "Connect all",
+                "Reconnect all",
+                "Disconnect all",
+                "",
+                "Clients · 1 connected"
+            ]
+        );
 
         // The line of the connection keeps its id when its words change.
         let mut failed = state();
@@ -978,7 +1002,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(22).expect("the line of Codex");
+        let codex = before.find(30).expect("the line of Codex");
         assert_eq!(codex.icon, Some("codex"));
         let png = menu_icon("codex").expect("a logo");
         assert!(
@@ -991,7 +1015,7 @@ mod tests {
         changed.apps[1].status = AppStatus::Disabled;
         let after = layout(&model::menu(&changed), &mut ids);
         let off = after
-            .find(15)
+            .find(23)
             .expect("the clients")
             .children
             .iter()
@@ -1010,7 +1034,7 @@ mod tests {
         changed.apps[1].status = AppStatus::Connecting;
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
-        assert_eq!(after.find(22).expect("the same line").icon, Some("codex"));
+        assert_eq!(after.find(30).expect("the same line").icon, Some("codex"));
         assert!(
             changed
                 .iter()
@@ -1186,12 +1210,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let connect_codex = before
-            .find(23)
+            .find(31)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 31;
+        let quit = 40;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1206,17 +1230,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(23));
+        assert_eq!(find(&connect_codex), Some(31));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(21).is_none());
+        assert!(after.find(29).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(30).expect("the start at login");
+        let switch = after.find(39).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1246,7 +1270,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(30, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(39, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1272,7 +1296,7 @@ mod tests {
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
         // The apps are one level down, behind the line of the clients; so
         // are the deployments, behind the connection.
-        assert_eq!(unread_submenus(&tree, 2), [2, 7, 16, 22]);
+        assert_eq!(unread_submenus(&tree, 2), [2, 9, 24, 30]);
         assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
     }
 

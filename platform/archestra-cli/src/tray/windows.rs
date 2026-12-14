@@ -42,12 +42,13 @@ use windows_sys::Win32::Foundation::{
     COLORREF, GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateFontIndirectW,
-    CreateSolidBrush, DT_CALCRECT, DT_NOPREFIX, DT_SINGLELINE, DT_WORDBREAK, DeleteObject,
-    DrawTextW, FillRect, GetDC, GetMonitorInfoW, GetSysColor, GetSysColorBrush, GetTextFaceW,
-    HBRUSH, HDC, HFONT, LOGFONTW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-    RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject,
-    SetBkColor, SetTextColor,
+    COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
+    CreateFontIndirectW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DT_CALCRECT, DT_NOPREFIX,
+    DT_SINGLELINE, DT_WORDBREAK, DeleteObject, DrawTextW, ExtSelectClipRgn, FillRect, GetDC,
+    GetMonitorInfoW, GetSysColor, GetSysColorBrush, GetTextFaceW, HBRUSH, HDC, HFONT, LOGFONTW,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, PS_SOLID, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_FRAME, RDW_INVALIDATE, RGN_AND, RedrawWindow, ReleaseDC, RestoreDC, RoundRect, SaveDC,
+    SelectObject, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -61,7 +62,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
     OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
-use windows_sys::Win32::UI::Controls::EM_SETSEL;
+use windows_sys::Win32::UI::Controls::{EM_SETMARGINS, EM_SETSEL};
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi,
     SystemParametersInfoForDpi,
@@ -75,20 +76,20 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CreateIconFromResourceEx, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
-    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetClientRect, GetCursorPos,
-    GetDlgCtrlID, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU,
-    ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL, IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON,
-    IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXICON, SM_CXSMICON,
-    SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
-    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_READONLY, GetClientRect, GetCursorPos, GetDlgCtrlID, GetDlgItem, GetMessageW,
+    GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL,
+    IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON, IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW,
+    LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+    MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SM_CXICON, SM_CXSMICON, SPI_GETNONCLIENTMETRICS, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::actions::{
@@ -130,12 +131,15 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 const SS_NOPREFIX: u32 = 0x80;
 /// The format of a text with UTF-16 characters on the clipboard.
 const CF_UNICODETEXT: u32 = 13;
+/// A static control of one line: a text that is too long ends with "…".
+const SS_ENDELLIPSIS: u32 = 0x4000;
 /// The ids of the controls of a dialog: the text, the box of the details,
-/// the field of a dialog that asks for a text, and the buttons from
-/// `FIRST_BUTTON` up.
+/// the field of a dialog that asks for a text, the line under that field,
+/// and the buttons from `FIRST_BUTTON` up.
 const TEXT_ID: usize = 10;
 const DETAILS_ID: usize = 11;
 const FIELD_ID: usize = 12;
+const NOTE_ID: usize = 13;
 const FIRST_BUTTON: usize = 100;
 
 /// A window handle that another thread may hold: the threads only post
@@ -175,9 +179,20 @@ struct Shared {
     status_windows: Mutex<Vec<status_window::Open>>,
     /// What the apps said of their setups the last time they were asked.
     asked: Mutex<Vec<Asked>>,
+    /// Wakes the check of the current Archestra.
+    wake: Mutex<Sender<()>>,
 }
 
 impl Shared {
+    /// The current Archestra is asked again now.
+    fn ask_again(&self) {
+        let _ = self
+            .wake
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(());
+    }
+
     fn product(&self) -> String {
         super::product(&self.home)
     }
@@ -280,8 +295,6 @@ fn tray_dpi(window: HWND) -> u32 {
 struct Tray {
     shared: Arc<Shared>,
     inbox: Receiver<Message>,
-    /// Wakes the check, at a switch of the context.
-    wake: Sender<()>,
     /// The address of the current context, the last time the timer looked.
     base_url: Option<String>,
     /// The tooltip and the badge that the taskbar has.
@@ -343,6 +356,7 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     let name = wide("TaskbarCreated");
     // SAFETY: the name is a NUL-terminated UTF-16 string.
     let taskbar_created = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+    let (wake, woken) = mpsc::channel();
     let shared = Arc::new(Shared {
         home: home.to_owned(),
         window: Window::of(window),
@@ -358,9 +372,9 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         program: std::env::current_exe()?,
         status_windows: Mutex::default(),
         asked: Mutex::default(),
+        wake: Mutex::new(wake),
     });
     let (inbox_sender, inbox) = mpsc::channel();
-    let (wake, woken) = mpsc::channel();
     let face = face_now(&shared);
     // At login the taskbar may not be there yet: the timer tries again.
     let shown = notify_icon(&shared, NIM_ADD, &face)
@@ -370,7 +384,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         *tray = Some(Tray {
             shared: Arc::clone(&shared),
             inbox,
-            wake,
             base_url: current_base_url(home),
             face,
             shown,
@@ -596,7 +609,7 @@ fn refresh() {
         let tray = tray.as_mut()?;
         if tray.base_url != base_url {
             tray.base_url = base_url;
-            let _ = tray.wake.send(());
+            shared.ask_again();
         }
         if !tray.shown {
             return Some(NIM_ADD);
@@ -709,6 +722,7 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             After::Nothing => {}
             After::Quit => shared.window.post(QUIT_MESSAGE),
             After::Restart => shared.window.post(RESTART_MESSAGE),
+            After::AskAgain => shared.ask_again(),
         }
     });
 }
@@ -972,6 +986,7 @@ fn show_details() {
             text,
             details: Some(details),
             field: None,
+            note: None,
             buttons: vec!["Copy".to_owned(), "Close".to_owned()],
             copy: Some(0),
         });
@@ -990,6 +1005,7 @@ impl Desktop for WinDesktop {
             text: question.text.clone(),
             details: None,
             field: None,
+            note: None,
             buttons: vec![question.yes.clone(), question.no.clone()],
             copy: None,
         }) == Some(0)
@@ -1001,18 +1017,21 @@ impl Desktop for WinDesktop {
             text: text.to_owned(),
             details: None,
             field: None,
+            note: None,
             buttons: vec!["OK".to_owned()],
             copy: None,
         });
     }
 
-    /// The window of a dialog with one field. Its text names the field.
+    /// The window of a dialog with one field. Its text names the field,
+    /// and its note is a line under the field.
     fn ask_text(&self, question: &TextQuestion) -> Option<String> {
         let pressed = dialog(&Dialog {
             title: question.title.clone(),
             text: question.label.clone(),
             details: None,
             field: Some(question.text.clone()),
+            note: question.note.clone(),
             buttons: vec![question.yes.clone(), question.no.clone()],
             copy: None,
         });
@@ -1063,6 +1082,7 @@ pub(super) fn tell(title: &str, text: &str, details: &[String]) {
         text: text.to_owned(),
         details: lines.then(|| details.to_vec()),
         field: None,
+        note: None,
         // As the details of a notification.
         buttons: if lines {
             vec!["Copy".to_owned(), "Close".to_owned()]
@@ -1082,6 +1102,8 @@ struct Dialog {
     /// A field of one line under the text, with this text in it, selected.
     /// The first button takes what the person typed.
     field: Option<String>,
+    /// A line under the field, which the person reads and cannot change.
+    note: Option<String>,
     buttons: Vec<String>,
     /// The button that copies the text and the details, and does not close.
     copy: Option<usize>,
@@ -1108,6 +1130,12 @@ struct DialogState {
     /// It asks for a text, and what its field held at its end.
     field: bool,
     answer: Option<String>,
+    /// It has a line under its field.
+    note: bool,
+    /// The frame of its field, which the dialog draws, and whether the
+    /// person types in the field now.
+    field_frame: Option<look::Area>,
+    field_focused: bool,
     /// The font of its controls, at its scale.
     font: usize,
     /// The top of the strip with the buttons.
@@ -1132,6 +1160,15 @@ struct Colours {
     details: Fill,
     details_text: COLORREF,
     footer: Fill,
+    /// The field of a dialog that asks for a text, and the same while the
+    /// person types in it.
+    field: Fill,
+    field_active: Fill,
+    /// The line around the field, the one under it, and the one under it
+    /// while the person types: the accent colour of the person.
+    field_border: COLORREF,
+    field_line: COLORREF,
+    accent: COLORREF,
 }
 
 /// A background: its colour, and the brush that paints it.
@@ -1152,15 +1189,37 @@ impl Colours {
             details: Fill::of(palette.details),
             details_text: colour(palette.details_text),
             footer: Fill::of(palette.footer),
+            field: Fill::of(palette.field),
+            field_active: Fill::of(palette.field_active),
+            field_border: colour(palette.field_border),
+            field_line: colour(palette.field_line),
+            accent: colour(theme::accent(look)),
         }
     }
 
     fn release(&self) {
-        for fill in [&self.content, &self.details, &self.footer] {
+        for fill in [
+            &self.content,
+            &self.details,
+            &self.footer,
+            &self.field,
+            &self.field_active,
+        ] {
             if fill.own {
                 // SAFETY: a brush that `Fill::of` made; nothing uses it now.
                 unsafe { DeleteObject(fill.brush as _) };
             }
+        }
+    }
+}
+
+impl Colours {
+    /// The background of the field: another one while the person types.
+    fn field_fill(&self, focused: bool) -> &Fill {
+        if focused {
+            &self.field_active
+        } else {
+            &self.field
         }
     }
 }
@@ -1194,6 +1253,7 @@ fn system_colour(paint: Paint) -> Option<i32> {
         Paint::WindowText => Some(COLOR_WINDOWTEXT),
         Paint::GrayText => Some(COLOR_GRAYTEXT),
         Paint::ButtonFace => Some(COLOR_BTNFACE),
+        Paint::Highlight => Some(COLOR_HIGHLIGHT),
         Paint::Rgb(..) => None,
     }
 }
@@ -1286,16 +1346,27 @@ fn show_dialog(dialog: &Dialog) -> io::Result<usize> {
             DETAILS_ID,
         );
     }
-    // Before the buttons: Tab goes from the field to them.
+    // Before the buttons: Tab goes from the field to them. The field has
+    // no edge of its own: the dialog draws its frame (`paint_field`), as a
+    // text field of Windows 11 has it.
     let field = dialog.field.as_ref().map(|text| {
         child(
             "EDIT",
             &wide(text),
             ES_AUTOHSCROLL as u32 | WS_TABSTOP,
-            WS_EX_CLIENTEDGE,
+            0,
             FIELD_ID,
         )
     });
+    if let Some(note) = &dialog.note {
+        child(
+            "STATIC",
+            &wide(note),
+            SS_NOPREFIX | SS_ENDELLIPSIS,
+            0,
+            NOTE_ID,
+        );
+    }
     let mut first = std::ptr::null_mut();
     for (index, label) in dialog.buttons.iter().enumerate() {
         let kind = if index == 0 {
@@ -1322,6 +1393,7 @@ fn show_dialog(dialog: &Dialog) -> io::Result<usize> {
             text,
             details: dialog.details.is_some(),
             field: field.is_some(),
+            note: dialog.note.is_some(),
             ..DialogState::default()
         };
     });
@@ -1403,24 +1475,28 @@ fn window_dpi(window: HWND) -> u32 {
 /// Lays the dialog out at `dpi`: the font of that scale, the place of each
 /// control, the icons of its window. Gives the size of the window.
 fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
-    let (text, details, field, buttons) = DIALOG.with_borrow(|state| {
+    let (text, details, field, note, buttons) = DIALOG.with_borrow(|state| {
         (
             state.text.clone(),
             state.details,
             state.field,
+            state.note,
             state.buttons,
         )
     });
     let font = message_font(dpi);
     let text_height = |width| measure(&text, width, font);
     let layout = if field {
-        look::field_layout(dpi, buttons, text_height)
+        // The height of a line of the font: of the text in the field.
+        let line = measure_with(&wide("Ag"), 0, font, DT_SINGLELINE).1;
+        look::field_layout(dpi, buttons, note, line, text_height)
     } else {
         look::dialog_layout(dpi, details, buttons, text_height)
     };
     // No borrow while a control is moved: Windows sends messages then.
     let before = DIALOG.with_borrow_mut(|state| {
         state.footer_top = layout.footer_top;
+        state.field_frame = layout.field;
         std::mem::replace(&mut state.font, font as usize)
     });
     let place = |id: usize, area: look::Area| {
@@ -1445,8 +1521,22 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
     if let Some(details) = layout.details {
         place(DETAILS_ID, details);
     }
-    if let Some(field) = layout.field {
+    if let Some(field) = layout.field_text {
         place(FIELD_ID, field);
+        // The frame gives the room beside the text. After the font: a font
+        // sets the margins of a field again.
+        // SAFETY: the field of this dialog, or null.
+        unsafe {
+            SendMessageW(
+                GetDlgItem(window, FIELD_ID as i32),
+                EM_SETMARGINS,
+                (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                0,
+            );
+        }
+    }
+    if let Some(note) = layout.note {
+        place(NOTE_ID, note);
     }
     for (index, area) in layout.buttons.iter().enumerate() {
         place(FIRST_BUTTON + index, *area);
@@ -1508,9 +1598,11 @@ fn apply_look(window: HWND) {
             state.buttons,
         )
     });
+    // Also with the same look: the person may have changed the accent
+    // colour, or where Windows shows it.
+    theme::title_bar(window, look);
     if changed {
         let dark = look.is_dark();
-        theme::title_bar(window, dark);
         let controls = [DETAILS_ID, FIELD_ID]
             .into_iter()
             .chain((0..buttons).map(|index| FIRST_BUTTON + index));
@@ -1577,6 +1669,16 @@ unsafe extern "system" fn dialog_procedure(
     match message {
         WM_COMMAND => {
             let id = wparam & 0xffff;
+            if id == FIELD_ID {
+                // The person went into the field or left it: its frame
+                // shows it.
+                match ((wparam >> 16) & 0xffff) as u32 {
+                    EN_SETFOCUS => field_focus(window, true),
+                    EN_KILLFOCUS => field_focus(window, false),
+                    _ => {}
+                }
+                return 0;
+            }
             let (buttons, copy) = DIALOG.with_borrow(|state| (state.buttons, state.copy));
             let last = buttons.saturating_sub(1);
             let pressed = match id {
@@ -1633,21 +1735,25 @@ unsafe extern "system" fn dialog_procedure(
                 FillRect(wparam as HDC, &top, content as HBRUSH);
                 FillRect(wparam as HDC, &bottom, footer as HBRUSH);
             }
+            paint_field(window, wparam as HDC);
             1
         }
         // The colours of the text, of the box of the details (read only, it
-        // asks as a static control does), of the field and around the
-        // buttons.
+        // asks as a static control does), of the field, of the line under
+        // it and around the buttons.
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
             // SAFETY: the control that asks.
-            let id = unsafe { GetDlgCtrlID(lparam as HWND) };
-            let details = id == DETAILS_ID as i32 || id == FIELD_ID as i32;
+            let id = unsafe { GetDlgCtrlID(lparam as HWND) } as usize;
             let picked = DIALOG.with_borrow(|state| {
                 let colours = state.colours.as_ref()?;
                 let (fill, text) = if message == WM_CTLCOLORBTN {
                     (&colours.footer, colours.text)
-                } else if details {
+                } else if id == DETAILS_ID {
                     (&colours.details, colours.details_text)
+                } else if id == FIELD_ID {
+                    (colours.field_fill(state.field_focused), colours.text)
+                } else if id == NOTE_ID {
+                    (&colours.content, colours.secondary)
                 } else {
                     (&colours.content, colours.text)
                 };
@@ -1716,6 +1822,102 @@ unsafe extern "system" fn dialog_procedure(
         }
         // SAFETY: the arguments are those that Windows gave.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+/// The person went into the field of the dialog, or left it: the frame of
+/// the field and the field are drawn again.
+fn field_focus(window: HWND, focused: bool) {
+    // No panic inside a message of Windows: a borrow that is taken leaves
+    // the frame as it is.
+    let frame = DIALOG.with(|state| {
+        let mut state = state.try_borrow_mut().ok()?;
+        state.field_focused = focused;
+        state.field_frame
+    });
+    let Some(frame) = frame else {
+        return;
+    };
+    let frame = RECT {
+        left: frame.left,
+        top: frame.top,
+        right: frame.right,
+        bottom: frame.bottom,
+    };
+    // SAFETY: a window of ours, a valid RECT.
+    unsafe {
+        RedrawWindow(
+            window,
+            &frame,
+            std::ptr::null_mut(),
+            RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN,
+        )
+    };
+}
+
+/// Draws the frame of the field of a dialog, as a text field of Windows 11
+/// has it: corners that are round, a thin line around it, and a stronger
+/// line under it, which is thicker and has the accent colour while the
+/// person types. The field itself is a control with no edge inside it.
+fn paint_field(window: HWND, context: HDC) {
+    let picked = DIALOG.with_borrow(|state| {
+        let colours = state.colours.as_ref()?;
+        let frame = state.field_frame?;
+        let focused = state.field_focused;
+        Some((
+            frame,
+            focused,
+            colours.field_fill(focused).brush,
+            colours.field_border,
+            if focused {
+                colours.accent
+            } else {
+                colours.field_line
+            },
+        ))
+    });
+    let Some((frame, focused, fill, border, line)) = picked else {
+        return;
+    };
+    let (diameter, thickness) = look::field_frame(window_dpi(window), focused);
+    let under = RECT {
+        left: frame.left,
+        top: frame.bottom - thickness,
+        right: frame.right,
+        bottom: frame.bottom,
+    };
+    // SAFETY: the device context that Windows gave; the pen, the brush and
+    // the region are made here and deleted after the context is as it was.
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, border);
+        let line = CreateSolidBrush(line);
+        // The shape of the frame: the line under it follows its corners.
+        let shape = CreateRoundRectRgn(
+            frame.left,
+            frame.top,
+            frame.right + 1,
+            frame.bottom + 1,
+            diameter,
+            diameter,
+        );
+        let saved = SaveDC(context);
+        SelectObject(context, pen);
+        SelectObject(context, fill as _);
+        RoundRect(
+            context,
+            frame.left,
+            frame.top,
+            frame.right,
+            frame.bottom,
+            diameter,
+            diameter,
+        );
+        ExtSelectClipRgn(context, shape, RGN_AND);
+        FillRect(context, &under, line);
+        RestoreDC(context, saved);
+        DeleteObject(shape);
+        DeleteObject(line);
+        DeleteObject(pen);
     }
 }
 

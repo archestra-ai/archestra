@@ -603,13 +603,14 @@ impl Desktop for Screen {
         });
     }
 
-    /// A dialog of the helper with one field. With no helper, a
+    /// A dialog of the helper with one field, under its note and its
+    /// label. With no helper, a
     /// notification names the command that does the same.
     fn ask_text(&self, question: &TextQuestion) -> Option<String> {
         let asked = self.helper.and_then(|helper| {
             let arguments = helper.entry(
                 &question.title,
-                &question.label,
+                &question.text_over_field(),
                 &question.text,
                 &question.yes,
                 &question.no,

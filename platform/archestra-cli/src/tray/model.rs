@@ -48,6 +48,8 @@ pub struct State {
     pub update: Option<Option<String>>,
     /// A run of `archestra update` is in work.
     pub updating: bool,
+    /// "Check for updates" is in work: it asks, and installs nothing yet.
+    pub checking: bool,
     /// A switch of the context is in work.
     pub switching: bool,
     /// A run is in work (a connect, a sign-in, a disconnect, the MCP
@@ -271,6 +273,9 @@ pub enum Action {
         app: &'static str,
     },
     Update,
+    /// "Check for updates": asks the Archestra of the current context for
+    /// its program now, and offers the update when it serves another one.
+    CheckForUpdates,
     AtLogin {
         on: bool,
     },
@@ -345,14 +350,16 @@ pub fn menu(state: &State) -> Vec<Entry> {
         },
         Entry::Separator,
     ];
-    if current.is_some() {
+    if let Some(current) = current {
+        // What goes for every client of the deployment stands at the top,
+        // beside the line of the clients and not behind it: it is there so
+        // that nobody opens the clients one by one.
+        entries.extend(all_entries(state, current));
+        entries.push(Entry::Separator);
         // Every app, behind one line: the list is long. What the line says
         // of them all is in its label, not at the right edge: a menu is as
         // wide as its widest label plus its widest detail, and the widest
         // label here (the connection) has none.
-        // "Connect all" stands beside the line of the clients, not behind
-        // it: it is there so that nobody opens the clients one by one.
-        entries.extend(connect_all(state));
         entries.push(Entry::Submenu {
             label: format!("{CLIENTS} · {}", clients_detail(&state.apps)),
             detail: None,
@@ -363,7 +370,7 @@ pub fn menu(state: &State) -> Vec<Entry> {
             label: "Local MCP bridge".to_owned(),
             detail: None,
             icon: None,
-            entries: bridge_entries(&state.bridge),
+            entries: bridge_entries(&state.bridge, current),
         });
         entries.push(item(
             format!("Open {product} web"),
@@ -372,12 +379,22 @@ pub fn menu(state: &State) -> Vec<Entry> {
         ));
         entries.push(Entry::Separator);
     }
+    // One line for the update: the update that the check of every minute
+    // found, else the check that the person asks for.
     if state.updating {
         entries.push(Entry::Note("Updating…".to_owned()));
+    } else if state.checking {
+        entries.push(Entry::Note("Checking for updates…".to_owned()));
     } else if let Some(version) = &state.update {
         entries.push(item(
             update_label(version.as_deref()),
             Action::Update,
+            Mark::None,
+        ));
+    } else if current.is_some() {
+        entries.push(item(
+            "Check for updates".to_owned(),
+            Action::CheckForUpdates,
             Mark::None,
         ));
     }
@@ -471,20 +488,56 @@ fn clients_detail(apps: &[AppLine]) -> String {
     }
 }
 
-/// "Connect all", while a client is there to connect and no run is in
-/// work.
-fn connect_all(state: &State) -> Option<Entry> {
-    let connects = |status: &AppStatus| {
+/// The lines for all the clients of the current deployment, always in
+/// their place: "Connect all", "Reconnect all" and "Disconnect all". One
+/// that has nothing to do now is greyed, and so are all three while a run
+/// is in work.
+///
+/// - The deployment is connected: "Connect all" connects every client that
+///   is not connected, "Reconnect all" gives each client that is connected
+///   its setup anew and brings back the ones that the deployment remembers,
+///   and "Disconnect all" disconnects the deployment with its clients and
+///   its MCP bridge.
+/// - The deployment is disconnected: "Connect all" connects it with every
+///   client, and "Reconnect all" connects it with the clients that it had.
+fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
+    let waits = in_work(state);
+    let line = |label: &str, action: Option<Action>| match action.filter(|_| !waits) {
+        Some(action) => item(label.to_owned(), action, Mark::None),
+        None => Entry::Note(label.to_owned()),
+    };
+    let name = || current.name.clone();
+    let (connect, reconnect, disconnect) = if current.connected {
+        (
+            connects(state).then_some(Action::ConnectAll),
+            reconnects(state).then_some(Action::ReconnectAll),
+            Some(Action::DisconnectContext { name: name() }),
+        )
+    } else {
+        (
+            Some(Action::ConnectAll),
+            Some(Action::ConnectContext { name: name() }),
+            None,
+        )
+    };
+    vec![
+        line("Connect all", connect),
+        line("Reconnect all", reconnect),
+        line("Disconnect all", disconnect),
+    ]
+}
+
+/// A client is there to connect.
+fn connects(state: &State) -> bool {
+    state.apps.iter().any(|app| {
         matches!(
-            status,
+            app.status,
             AppStatus::NotConnected
                 | AppStatus::Remembered
                 | AppStatus::ConnectedElsewhere(_)
                 | AppStatus::EarlierVersion
         )
-    };
-    (!in_work(state) && state.apps.iter().any(|app| connects(&app.status)))
-        .then(|| item("Connect all".to_owned(), Action::ConnectAll, Mark::None))
+    })
 }
 
 /// The connected deployment has clients to connect again with no
@@ -673,7 +726,9 @@ fn context_entries(contexts: &[ContextLine], state: &State) -> Vec<Entry> {
         .iter()
         .map(|context| {
             let name = || context.name.clone();
-            let mut lines = Vec::new();
+            // The address first: a name that the person gave does not say
+            // which Archestra it is.
+            let mut lines = vec![Entry::Note(context.base_url.clone()), Entry::Separator];
             if context.connected {
                 lines.push(line(
                     "Disconnect",
@@ -716,7 +771,22 @@ fn add_label(state: &State) -> String {
     format!("Add {} deployment…", state.product)
 }
 
-fn bridge_entries(bridge: &Bridge) -> Vec<Entry> {
+/// The lines of the MCP bridge, which is the connected deployment's: it
+/// starts when the deployment connects and stops when it disconnects. A
+/// deployment that is disconnected has nothing to start here.
+fn bridge_entries(bridge: &Bridge, current: &ContextLine) -> Vec<Entry> {
+    // The MCP bridge runs only with the connected deployment: while this
+    // one is disconnected its lines say so, and start nothing.
+    if !current.connected {
+        return vec![Entry::Note(
+            match bridge {
+                Bridge::NotLinked => BRIDGE_NOT_SET_UP,
+                Bridge::Busy => "Working…",
+                Bridge::Stopped { .. } | Bridge::Running { .. } => BRIDGE_WAITS,
+            }
+            .to_owned(),
+        )];
+    }
     let start = || item("Start".to_owned(), Action::StartBridge, Mark::None);
     let at_login = |on: bool| {
         item(
@@ -726,7 +796,10 @@ fn bridge_entries(bridge: &Bridge) -> Vec<Entry> {
         )
     };
     match bridge {
-        Bridge::NotLinked => vec![Entry::Note("Not linked".to_owned()), start()],
+        Bridge::NotLinked => vec![
+            Entry::Note(BRIDGE_NOT_SET_UP.to_owned()),
+            item("Set up…".to_owned(), Action::StartBridge, Mark::None),
+        ],
         Bridge::Stopped { at_login: on } => {
             vec![Entry::Note("Stopped".to_owned()), start(), at_login(*on)]
         }
@@ -745,6 +818,11 @@ fn bridge_entries(bridge: &Bridge) -> Vec<Entry> {
         Bridge::Busy => vec![Entry::Note("Working…".to_owned())],
     }
 }
+
+/// What the MCP bridge of a deployment that is disconnected says, and what
+/// the one of a computer that was never linked to the deployment says.
+const BRIDGE_WAITS: &str = "Stopped · starts when you connect";
+const BRIDGE_NOT_SET_UP: &str = "Not set up on this computer";
 
 fn running_line(servers: Option<&[(String, String)]>) -> String {
     match servers.map(<[_]>::len) {
@@ -831,6 +909,7 @@ mod tests {
             },
             update: None,
             updating: false,
+            checking: false,
             switching: false,
             busy: false,
             at_login: true,
@@ -921,6 +1000,19 @@ mod tests {
             .expect("the deployment")
     }
 
+    /// The lines behind the line of the MCP bridge.
+    fn bridge_lines(state: &State) -> Vec<String> {
+        menu(state)
+            .into_iter()
+            .find_map(|entry| match entry {
+                Entry::Submenu { label, entries, .. } if label == "Local MCP bridge" => {
+                    Some(drawn(&entries))
+                }
+                _ => None,
+            })
+            .expect("the MCP bridge")
+    }
+
     fn clients_menu(state: &State) -> (String, Vec<Entry>) {
         menu(state)
             .into_iter()
@@ -940,6 +1032,8 @@ mod tests {
             [
                 "Connected to acme.example.com >",
                 "    acme.example.com | Connected >",
+                "        https://acme.example.com",
+                "        ---",
                 "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
                 "        Reconnect -> ReconnectAll",
                 "        ---",
@@ -949,6 +1043,9 @@ mod tests {
                 "    Add Archestra deployment… -> AddContext",
                 "---",
                 "Connect all -> ConnectAll",
+                "Reconnect all -> ReconnectAll",
+                "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }",
+                "---",
                 "Clients · 1 connected >",
                 "    [claude-code] Claude Code | Connected >",
                 "        Connect again -> Connect { app: \"claude-code\" }",
@@ -962,6 +1059,7 @@ mod tests {
                 "    Start at login [x] -> BridgeAtLogin { on: false }",
                 "Open Archestra web -> OpenArchestra",
                 "---",
+                "Check for updates -> CheckForUpdates",
                 "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
             ]
@@ -1011,16 +1109,20 @@ mod tests {
         let lines = drawn(&menu(&state));
         // The first line says the connection, and opens the contexts.
         assert_eq!(
-            lines[..15],
+            lines[..19],
             [
                 "Connected to acme.example.com >",
                 "    acme.example.com | Connected >",
+                "        https://acme.example.com",
+                "        ---",
                 "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
                 "        Reconnect -> ReconnectAll",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
                 "    staging | Disconnected >",
+                "        https://staging",
+                "        ---",
                 "        Connect -> UseContext { name: \"staging\" }",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"staging\" }",
@@ -1054,11 +1156,26 @@ mod tests {
         for waits in [switching, busy, connecting] {
             assert_eq!(
                 deployment(&waits, "acme.example.com"),
-                ["Disconnect", "Reconnect", "---", "Rename…", "Remove…"]
+                [
+                    "https://acme.example.com",
+                    "---",
+                    "Disconnect",
+                    "Reconnect",
+                    "---",
+                    "Rename…",
+                    "Remove…"
+                ]
             );
             assert_eq!(
                 deployment(&waits, "staging"),
-                ["Connect", "---", "Rename…", "Remove…"]
+                [
+                    "https://staging",
+                    "---",
+                    "Connect",
+                    "---",
+                    "Rename…",
+                    "Remove…"
+                ]
             );
         }
     }
@@ -1079,6 +1196,8 @@ mod tests {
             [
                 "Not connected >",
                 "    staging | Disconnected >",
+                "        https://staging",
+                "        ---",
                 "        Connect -> UseContext { name: \"staging\" }",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"staging\" }",
@@ -1231,15 +1350,17 @@ mod tests {
         };
         let lines = drawn(&menu(&disconnected));
         assert_eq!(
-            lines[..3],
+            lines[..5],
             [
                 "Disconnected from acme.example.com >",
                 "    acme.example.com | Disconnected >",
+                "        https://acme.example.com",
+                "        ---",
                 "        Connect -> ConnectContext { name: \"acme.example.com\" }",
             ]
         );
         assert_eq!(
-            deployment(&disconnected, "staging")[0],
+            deployment(&disconnected, "staging")[2],
             "Connect -> UseContext { name: \"staging\" }"
         );
         assert_eq!(health(&disconnected), Health::NotConnected);
@@ -1268,60 +1389,117 @@ mod tests {
                 "    Connect -> Connect { app: \"codex\" }",
             ]
         );
-        assert!(top(&disconnected).contains(&"Connect all -> ConnectAll".to_owned()));
+        // The lines for all its clients: "Connect all" connects it with
+        // every client, "Reconnect all" with the clients that it had, and
+        // there is nothing to disconnect. Its MCP bridge stopped with it,
+        // and has nothing to start: it starts when the deployment connects.
+        assert_eq!(
+            top(&disconnected)[2..8],
+            [
+                "Connect all -> ConnectAll",
+                "Reconnect all -> ConnectContext { name: \"acme.example.com\" }",
+                "Disconnect all",
+                "---",
+                "Clients · None connected >",
+                "Local MCP bridge >",
+            ]
+        );
+        for (bridge, line) in [
+            // A connect starts no bridge that was never set up.
+            (Bridge::NotLinked, "Not set up on this computer"),
+            (
+                Bridge::Stopped { at_login: true },
+                "Stopped · starts when you connect",
+            ),
+            (
+                Bridge::Running {
+                    at_login: true,
+                    servers: None,
+                },
+                "Stopped · starts when you connect",
+            ),
+            (Bridge::Busy, "Working…"),
+        ] {
+            let state = State {
+                bridge,
+                ..disconnected.clone()
+            };
+            assert_eq!(bridge_lines(&state), [line]);
+        }
     }
 
-    /// "Connect all" stands at the top of the menu, over the line of the
-    /// clients, while a client is there to connect and no run is in work.
-    /// "Reconnect" is a line of the connected deployment, while it has a
-    /// client to connect again.
+    /// "Connect all", "Reconnect all" and "Disconnect all" stand at the top
+    /// of the menu, over the line of the clients, always: one that has
+    /// nothing to do is a line that only says something, and so are all
+    /// three while a run is in work. "Reconnect" is also a line of the
+    /// connected deployment, while it has a client to connect again.
     #[test]
-    fn connect_all_and_reconnect_show_only_while_they_have_something_to_do() {
+    fn the_lines_for_all_clients_are_always_at_the_top() {
         let with = |apps: Vec<AppLine>| State { apps, ..state() };
         let connected = || app("claude-code", "Claude Code", AppStatus::Connected);
-        let connect_all = |state: &State| {
+        // The three lines, which stand over the line of the clients.
+        let all = |state: &State| -> Vec<String> {
             let top = top(state);
             let at = top
                 .iter()
-                .position(|line| line == "Connect all -> ConnectAll");
-            // It is the line over the clients.
-            if let Some(at) = at {
-                assert!(top[at + 1].starts_with("Clients · "), "{top:?}");
-            }
-            at.is_some()
+                .position(|line| line.starts_with("Connect all"))
+                .expect("the lines for all the clients");
+            assert_eq!(top[at + 3], "---", "{top:?}");
+            assert!(top[at + 4].starts_with("Clients · "), "{top:?}");
+            top[at..at + 3].to_vec()
         };
+        let connect_all = |state: &State| all(state)[0] == "Connect all -> ConnectAll";
+        let reconnect_all = |state: &State| all(state)[1] == "Reconnect all -> ReconnectAll";
+        let disconnect_all = "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }";
         let reconnect = |state: &State| {
             deployment(state, "acme.example.com").contains(&"Reconnect -> ReconnectAll".to_owned())
         };
         // Every client is connected: nothing to connect.
         let state = with(vec![connected()]);
-        assert!(!connect_all(&state) && reconnect(&state));
-        // None is connected, and the deployment remembers none.
+        assert_eq!(
+            all(&state),
+            [
+                "Connect all",
+                "Reconnect all -> ReconnectAll",
+                disconnect_all
+            ]
+        );
+        assert!(reconnect(&state));
+        // None is connected, and the deployment remembers none: the
+        // deployment itself is there to disconnect.
         let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
-        assert!(connect_all(&state) && !reconnect(&state));
+        assert_eq!(
+            all(&state),
+            ["Connect all -> ConnectAll", "Reconnect all", disconnect_all]
+        );
+        assert!(!reconnect(&state));
         // One that the deployment remembers connects with the others, or
         // again alone.
         let state = with(vec![app("codex", "Codex", AppStatus::Remembered)]);
-        assert!(connect_all(&state) && reconnect(&state));
+        assert!(connect_all(&state) && reconnect_all(&state) && reconnect(&state));
         // A deployment that keeps no setup connects none again.
         let keeps_none = State {
             keeps_setups: false,
             ..with(vec![connected()])
         };
-        assert!(!connect_all(&keeps_none) && !reconnect(&keeps_none));
-        // Nothing to do for any.
+        assert_eq!(
+            all(&keeps_none),
+            ["Connect all", "Reconnect all", disconnect_all]
+        );
+        assert!(!reconnect(&keeps_none));
+        // Nothing to connect for any.
         let nothing = with(vec![
             app("cursor", "Cursor", AppStatus::NotInstalled),
             app("pi", "Pi", AppStatus::Disabled),
             app("goose", "Goose", AppStatus::PageOnly),
         ]);
-        assert!(!connect_all(&nothing) && !reconnect(&nothing));
+        assert!(!connect_all(&nothing) && !reconnect_all(&nothing) && !reconnect(&nothing));
         // The lines of the clients are the clients only.
         assert_eq!(
             clients(&with(vec![connected()])).1[0],
             "[claude-code] Claude Code | Connected >"
         );
-        // While a run is in work: no "Connect all".
+        // While a run is in work, none of the three does anything.
         for in_work in [
             State {
                 busy: true,
@@ -1336,7 +1514,10 @@ mod tests {
                 app("codex", "Codex", AppStatus::Reconnecting),
             ]),
         ] {
-            assert!(!connect_all(&in_work));
+            assert_eq!(
+                all(&in_work),
+                ["Connect all", "Reconnect all", "Disconnect all"]
+            );
         }
     }
 
@@ -1366,9 +1547,11 @@ mod tests {
             ..state()
         };
         assert_eq!(
-            drawn(&menu(&busy))[1..9],
+            drawn(&menu(&busy))[1..11],
             [
                 "    acme.example.com | Connected >",
+                "        https://acme.example.com",
+                "        ---",
                 "        Disconnect",
                 "        Reconnect",
                 "        ---",
@@ -1466,13 +1649,16 @@ mod tests {
         assert_eq!(
             deployment(&state, "127.0.0.1:3611"),
             [
+                "http://127.0.0.1:3611",
+                "---",
                 "Connect -> UseContext { name: \"127.0.0.1-3611\" }",
                 "---",
                 "Rename… -> RenameContext { name: \"127.0.0.1-3611\" }",
                 "Remove… -> RemoveContext { name: \"127.0.0.1-3611\" }",
             ]
         );
-        // A name that a person gave shows as given.
+        // A name that a person gave shows as given, and the lines of the
+        // deployment still say which Archestra it is.
         let named = State {
             contexts: Contexts::Ready(vec![ContextLine {
                 name: "My company".to_owned(),
@@ -1481,10 +1667,12 @@ mod tests {
             ..state.clone()
         };
         assert_eq!(
-            drawn(&menu(&named))[..3],
+            drawn(&menu(&named))[..5],
             [
                 "Connected to My company >",
                 "    My company | Connected >",
+                "        http://127.0.0.1:3611",
+                "        ---",
                 "        Disconnect -> DisconnectContext { name: \"My company\" }"
             ]
         );
@@ -1628,18 +1816,7 @@ mod tests {
 
     #[test]
     fn the_bridge_running_stopped_not_linked_and_busy() {
-        let bridge_lines = |bridge: Bridge| {
-            let lines = drawn(&menu(&State { bridge, ..state() }));
-            let start = lines
-                .iter()
-                .position(|line| line == "Local MCP bridge >")
-                .expect("the bridge");
-            lines[start + 1..]
-                .iter()
-                .take_while(|line| line.starts_with("    "))
-                .map(|line| line.trim_start().to_owned())
-                .collect::<Vec<_>>()
-        };
+        let bridge_lines = |bridge: Bridge| bridge_lines(&State { bridge, ..state() });
         assert_eq!(
             bridge_lines(Bridge::Running {
                 at_login: false,
@@ -1680,10 +1857,11 @@ mod tests {
                 "Start at login [x] -> BridgeAtLogin { on: false }",
             ]
         );
-        // Not linked: a start links it; the start at login needs a link.
+        // Not linked: the set-up links it; the start at login needs a
+        // link.
         assert_eq!(
             bridge_lines(Bridge::NotLinked),
-            ["Not linked", "Start -> StartBridge"]
+            ["Not set up on this computer", "Set up… -> StartBridge"]
         );
         assert_eq!(bridge_lines(Bridge::Busy), ["Working…"]);
     }
@@ -1738,6 +1916,45 @@ mod tests {
         let lines = drawn(&menu(&updating));
         assert!(lines.contains(&"Updating…".to_owned()));
         assert!(!lines.iter().any(|line| line.ends_with("-> Update")));
+    }
+
+    /// One line for the update: the check that the person asks for, and in
+    /// its place the update that the check of every minute found.
+    #[test]
+    fn check_for_updates_is_there_until_an_update_is_offered() {
+        let update_lines = |state: &State| -> Vec<String> {
+            top(state)
+                .into_iter()
+                .filter(|line| line.contains("pdat"))
+                .collect()
+        };
+        assert_eq!(
+            update_lines(&state()),
+            ["Check for updates -> CheckForUpdates"]
+        );
+        let found = State {
+            update: Some(Some("0.3.1".to_owned())),
+            ..state()
+        };
+        assert_eq!(update_lines(&found), ["Update to 0.3.1 -> Update"]);
+        // While it asks, and while the update runs: a line that only says
+        // so.
+        let checking = State {
+            checking: true,
+            ..state()
+        };
+        assert_eq!(update_lines(&checking), ["Checking for updates…"]);
+        let updating = State {
+            updating: true,
+            ..found
+        };
+        assert_eq!(update_lines(&updating), ["Updating…"]);
+        // With no current deployment there is no Archestra to ask.
+        let none = State {
+            contexts: Contexts::Ready(vec![context("staging", false)]),
+            ..state()
+        };
+        assert_eq!(update_lines(&none), Vec::<String>::new());
     }
 
     #[test]

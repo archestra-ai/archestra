@@ -337,8 +337,11 @@ The MCP bridge in the background also does this by itself, when no tool
 call is running and Archestra allows it. This command does it at once.
 
 Options:
+  --check           Only ask which program Archestra serves. Nothing is
+                    downloaded.
   --context <name>  The Archestra of this context, for this run.
   --url <url>       The address of Archestra, for this run.
+  --events          Print the steps as JSON lines, for another program.
   -h, --help        Show this text.";
 
 const TRAY_HELP: &str = "\
@@ -931,7 +934,7 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
 
 const URL_AND_CONTEXT: &str = "--url and --context do not go together: give one of them";
 
-/// `archestra update [--context <name> | --url <url>]`.
+/// `archestra update [--check] [--context <name> | --url <url>] [--events]`.
 fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
     let refuse = |text: &str| CliError::Apps {
         command: Help::Update,
@@ -944,6 +947,8 @@ fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--context" => {
                 args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
             }
+            "--check" => args.check = true,
+            "--events" => args.events = true,
             "-h" | "--help" => return Ok(Invocation::Help(Help::Update)),
             _ => {
                 return Err(CliError::UnknownArgument {
@@ -1597,6 +1602,14 @@ mod tests {
             parse_strs(&["update", "--url", "https://a.example.com"]),
             Ok(Invocation::Run(Command::Update(UpdateArgs {
                 url: Some("https://a.example.com".to_owned()),
+                ..UpdateArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["update", "--check", "--events"]),
+            Ok(Invocation::Run(Command::Update(UpdateArgs {
+                check: true,
+                events: true,
                 ..UpdateArgs::default()
             })))
         );

@@ -1,6 +1,6 @@
 # archestra
 
-The program a user runs on their own computer to connect it to Archestra. It runs in the background and keeps itself up to date (see [Update](#update)). The MCP bridge is one component of it, which that process runs while it is on.
+The program a user runs on their own computer to connect it to Archestra. Today it has one component, the MCP bridge.
 
 The MCP bridge is the tunnel client. It lets agents in Archestra use MCP servers that only work on that computer, such as the ones that control a desktop application.
 

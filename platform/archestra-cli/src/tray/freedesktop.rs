@@ -309,7 +309,6 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 fn action_key(action: &Action) -> String {
     match action {
         Action::AtLogin { .. } => "AtLogin".to_owned(),
-        Action::BridgeAtLogin { .. } => "BridgeAtLogin".to_owned(),
         action => format!("{action:?}"),
     }
 }
@@ -819,7 +818,7 @@ mod tests {
                     run: Vec::new(),
                 },
             ],
-            bridge: Bridge::Stopped { at_login: true },
+            bridge: Bridge::Stopped,
             update: None,
             updating: false,
             checking: false,
@@ -894,37 +893,35 @@ mod tests {
                 "    17 Load new profile… []",
                 "  18  [type=separator]",
                 "  19 Connect all [enabled=false]",
-                "  20 Reconnect all [enabled=false]",
-                "  21 Disconnect all [enabled=false]",
-                "  22  [type=separator]",
-                "  23 Clients · Working… [children-display=submenu]",
-                "    24 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      25 Approval in the browser\tWorking… [enabled=false]",
-                "      26 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "      27  [type=separator]",
-                "      28 Show status… []",
-                "      29 Cancel []",
-                "    30 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      31 Connect []",
-                "    32  [type=separator]",
-                "    33 More clients… []",
-                "  34 Local MCP bridge [children-display=submenu]",
-                "    35 Stopped [enabled=false]",
-                "    36 Start []",
-                "    37 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  38  [type=separator]",
-                "  39 Check for updates []",
-                "  40 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  41 Quit []",
+                "  20 Disconnect all [enabled=false]",
+                "  21  [type=separator]",
+                "  22 Clients · Working… [children-display=submenu]",
+                "    23 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
+                "      24 Approval in the browser\tWorking… [enabled=false]",
+                "      25 Check that the page shows the code ABCD-1234. [enabled=false]",
+                "      26  [type=separator]",
+                "      27 Show status… []",
+                "      28 Cancel []",
+                "    29 Codex\tNot connected [icon-data=codex children-display=submenu]",
+                "      30 Connect []",
+                "    31  [type=separator]",
+                "    32 More clients… []",
+                "  33 Local MCP bridge [children-display=submenu]",
+                "    34 Stopped [enabled=false]",
+                "    35 Start []",
+                "  36  [type=separator]",
+                "  37 Check for updates []",
+                "  38 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  39 Quit []",
             ]
         );
         assert_eq!(
-            tree.find(31).and_then(|node| node.action.clone()),
+            tree.find(30).and_then(|node| node.action.clone()),
             Some(Action::Connect { app: "codex" })
         );
         // A deployment opens its lines, and does nothing by itself; while
         // a run is in work, its lines and the notes do nothing either.
-        for id in [2, 3, 5, 9, 12, 19, 20, 21, 35] {
+        for id in [2, 3, 5, 9, 12, 19, 20, 34] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
 
@@ -978,14 +975,8 @@ mod tests {
             .map(|node| node.label.as_str())
             .collect();
         assert_eq!(
-            top[2..7],
-            [
-                "Connect all",
-                "Reconnect all",
-                "Disconnect all",
-                "",
-                "Clients · 1 connected"
-            ]
+            top[2..6],
+            ["Connect all", "Disconnect all", "", "Clients · 1 connected"]
         );
 
         // The line of the connection keeps its id when its words change.
@@ -1001,7 +992,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(30).expect("the line of Codex");
+        let codex = before.find(29).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1017,7 +1008,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(30).expect("the same line").icon,
+            after.find(29).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1307,12 +1298,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let connect_codex = before
-            .find(31)
+            .find(30)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 41;
+        let quit = 39;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1327,17 +1318,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(31));
+        assert_eq!(find(&connect_codex), Some(30));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(29).is_none());
+        assert!(after.find(28).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(40).expect("the start at login");
+        let switch = after.find(38).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1367,7 +1358,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(40, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(38, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1393,7 +1384,7 @@ mod tests {
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
         // The apps are one level down, behind the line of the clients; so
         // are the deployments, behind the connection.
-        assert_eq!(unread_submenus(&tree, 2), [2, 9, 24, 30]);
+        assert_eq!(unread_submenus(&tree, 2), [2, 9, 23, 29]);
         assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
     }
 

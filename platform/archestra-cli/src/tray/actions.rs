@@ -25,7 +25,7 @@ use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
-use crate::contexts::{self, Context, ContextError, context_file, names};
+use crate::contexts::{self, BridgeControl, Context, ContextError, context_file, names};
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
@@ -453,6 +453,49 @@ pub struct Seams<'a> {
     pub runs: &'a Runs,
 }
 
+/// "Start at login" is one switch for everything: the MCP bridge of the
+/// connected deployment is in the start at login when the tray icon is
+/// (`on`), and out of it when the tray icon is not.
+///
+/// The tray icon calls this at its start and after each run. The runs put
+/// the MCP bridge there by themselves: the first link of a computer, and
+/// the connect of a deployment that had it there. A deployment that is
+/// disconnected, or that this computer is not linked to, has no MCP bridge
+/// at login: nothing to do. Nothing changes while a run moves the MCP
+/// bridge: that run ends with this call.
+pub fn keep_bridge_login(home: &Path, on: bool, bridge: &dyn BridgeControl, runs: &Runs) {
+    if runs.switching() || runs.bridge() {
+        return;
+    }
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return;
+    };
+    if contexts.disconnected {
+        return;
+    }
+    let Some(config) = contexts
+        .current()
+        .and_then(|context| context.bridge_config_path(home))
+        .filter(|config| config.is_file())
+    else {
+        return;
+    };
+    let Ok(status) = bridge.status(home) else {
+        return;
+    };
+    if status.auto_start == on {
+        return;
+    }
+    let changed = if on {
+        bridge.enable(home, &config)
+    } else {
+        bridge.disable(home).map(drop)
+    };
+    if let Err(error) = changed {
+        tracing::warn!(%error, on, "the start at login of the MCP bridge did not follow the tray icon");
+    }
+}
+
 /// What the tray icon does after an action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum After {
@@ -540,17 +583,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             "stop",
             None,
             "The MCP bridge did not stop.",
-            Cancel::default(),
-            seams,
-        ),
-        Action::BridgeAtLogin { on } => bridge(
-            if *on {
-                "enable-auto-start"
-            } else {
-                "disable-auto-start"
-            },
-            None,
-            "The start at login of the MCP bridge did not change.",
             Cancel::default(),
             seams,
         ),
@@ -2662,25 +2694,18 @@ mod tests {
                 assert!(cancel.deadline.is_none());
                 said(0, &["Stopped the MCP bridge."])
             })
-            .then(|_, _| said(0, &[]))
             .then(|_, _| said(1, &["!the MCP bridge is not set up on this device"]));
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::StartBridge, &seams);
         perform(&Action::StopBridge, &seams);
-        perform(&Action::BridgeAtLogin { on: false }, &seams);
-        perform(&Action::BridgeAtLogin { on: true }, &seams);
+        perform(&Action::StartBridge, &seams);
         assert_eq!(
             program.runs(),
-            [
-                "bridge start",
-                "bridge stop",
-                "bridge disable-auto-start",
-                "bridge enable-auto-start"
-            ]
+            ["bridge start", "bridge stop", "bridge start"]
         );
-        // A stop and the start at login show in the menu: only a failure
-        // is a notification.
+        // A stop shows in the menu: only a start and a failure are a
+        // notification.
         assert_eq!(
             person.texts(),
             [
@@ -2688,6 +2713,92 @@ mod tests {
                 "the MCP bridge is not set up on this device"
             ]
         );
+    }
+
+    /// The MCP bridge as the OS has it, and what was asked of it.
+    #[derive(Default)]
+    struct Login {
+        at_login: std::cell::Cell<bool>,
+        asked: std::cell::RefCell<Vec<&'static str>>,
+    }
+
+    impl BridgeControl for Login {
+        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
+            Ok(crate::bridge::autostart::Status {
+                running: false,
+                auto_start: self.at_login.get(),
+            })
+        }
+        fn stop(&self, _: &Path) -> Result<bool, String> {
+            unreachable!("the start at login stops nothing")
+        }
+        fn disable(&self, _: &Path) -> Result<bool, String> {
+            self.asked.borrow_mut().push("disable");
+            Ok(self.at_login.replace(false))
+        }
+        fn enable(&self, _: &Path, _: &Path) -> Result<(), String> {
+            self.asked.borrow_mut().push("enable");
+            self.at_login.set(true);
+            Ok(())
+        }
+        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
+            unreachable!("the start at login starts nothing")
+        }
+    }
+
+    /// "Start at login" is one switch: the MCP bridge of the connected
+    /// deployment is in the start at login when the tray icon is, and only
+    /// then. A deployment that this computer is not linked to, or that is
+    /// disconnected, has no MCP bridge at login, and a run that moves the
+    /// MCP bridge is left alone.
+    #[test]
+    fn the_mcp_bridge_starts_at_login_when_the_tray_icon_does() {
+        let home = home();
+        let runs = Runs::default();
+        let bridge = Login::default();
+        let asked = |bridge: &Login| std::mem::take(&mut *bridge.asked.borrow_mut());
+
+        // Not linked: nothing to put there.
+        keep_bridge_login(home.path(), true, &bridge, &runs);
+        assert!(asked(&bridge).is_empty());
+
+        // Linked: the MCP bridge follows the tray icon, and is asked only
+        // when it differs.
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        let id = contexts.current.clone().expect("current");
+        let context = contexts.by_id_mut(&id).expect("acme");
+        context.bridge_config = Some(context.new_bridge_config());
+        let config = context.bridge_config_path(home.path()).expect("config");
+        contexts::save(home.path(), &contexts).expect("contexts");
+        std::fs::create_dir_all(config.parent().expect("folder")).expect("folder");
+        std::fs::write(&config, "linked").expect("config");
+        keep_bridge_login(home.path(), true, &bridge, &runs);
+        assert_eq!(asked(&bridge), ["enable"]);
+        keep_bridge_login(home.path(), true, &bridge, &runs);
+        assert!(asked(&bridge).is_empty());
+        keep_bridge_login(home.path(), false, &bridge, &runs);
+        assert_eq!(asked(&bridge), ["disable"]);
+        keep_bridge_login(home.path(), false, &bridge, &runs);
+        assert!(asked(&bridge).is_empty());
+
+        // A run moves the MCP bridge: it is left alone until the run ends.
+        {
+            let _running = runs.begin(Job::Bridge, Cancel::default()).expect("a run");
+            keep_bridge_login(home.path(), true, &bridge, &runs);
+            assert!(asked(&bridge).is_empty());
+        }
+        {
+            let _running = runs.begin(Job::Switch, Cancel::default()).expect("a run");
+            keep_bridge_login(home.path(), true, &bridge, &runs);
+            assert!(asked(&bridge).is_empty());
+        }
+
+        // Disconnected: its MCP bridge is not at login, whatever the switch
+        // says. The connect puts it back.
+        contexts.disconnected = true;
+        contexts::save(home.path(), &contexts).expect("contexts");
+        keep_bridge_login(home.path(), true, &bridge, &runs);
+        assert!(asked(&bridge).is_empty());
     }
 
     #[test]

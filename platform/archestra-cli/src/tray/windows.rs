@@ -81,8 +81,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ES_MULTILINE, ES_READONLY, GetClientRect, GetCursorPos, GetDlgCtrlID, GetDlgItem, GetMessageW,
     GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL,
     IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON, IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW,
-    LoadIconW, LoadImageW, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+    MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SM_CXICON, SM_CXSMICON, SPI_GETNONCLIENTMETRICS, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
     ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
@@ -400,6 +400,9 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     }
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
+    // One "Start at login" for everything: a tray icon of before left the
+    // MCP bridge with a switch of its own.
+    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     info!("the tray icon runs");
 
     let mut message = MSG::default();
@@ -728,6 +731,9 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // One "Start at login" for everything: the MCP bridge follows the
+        // tray icon, after a run that put it there and after the switch.
+        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup: the menu shows it as it is now.
         shared.ask_apps();
         match after {
@@ -847,10 +853,11 @@ fn build_menu(
                 }
             }
             Entry::Stated { label, sign } => {
-                // Not greyed: Windows draws the bitmap of a greyed line in
-                // grey, and the sign is its colour. Disabled alone: the
-                // line looks as it is and a click does nothing.
-                append(MF_STRING | MF_DISABLED, 0, Some(&menu_text(label)));
+                // Not greyed and not disabled: Windows 11 draws the
+                // bitmap and the text of both in grey, and the sign is its
+                // colour. A line with no id: a click on it closes the menu
+                // and does nothing.
+                append(MF_STRING, 0, Some(&menu_text(label)));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
         }

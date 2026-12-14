@@ -230,11 +230,8 @@ pub enum AppStatus {
 pub enum Bridge {
     /// This computer is not linked to the current context.
     NotLinked,
-    Stopped {
-        at_login: bool,
-    },
+    Stopped,
     Running {
-        at_login: bool,
         /// One line for each MCP server: its name and its state. `None`:
         /// the MCP bridge did not write them yet.
         servers: Option<Vec<(String, String)>>,
@@ -299,9 +296,6 @@ pub enum Action {
     },
     StartBridge,
     StopBridge,
-    BridgeAtLogin {
-        on: bool,
-    },
     /// The page of the app's maker that installs it.
     Install {
         app: &'static str,
@@ -589,10 +583,12 @@ fn connected_sign(app: &AppLine) -> Sign {
     }
 }
 
-/// The lines for all the clients of the current deployment, always in
-/// their place: "Connect all", "Reconnect all" and "Disconnect all". One
-/// that has nothing to do now is greyed, and so are all three while a run
-/// is in work.
+/// The lines for all the clients of the current deployment, at the top:
+/// "Connect all", "Reconnect all" and "Disconnect all". "Connect all" and
+/// "Disconnect all" are always in their place, greyed with nothing to do.
+/// "Reconnect all" is there only with something to repair or to bring
+/// back ([`reconnects`]): a line that repairs has no place in a menu
+/// where nothing is broken. While a run is in work the lines are greyed.
 ///
 /// - The deployment is connected: "Connect all" connects every client that
 ///   is not connected, "Reconnect all" sets up again each connected client
@@ -600,7 +596,8 @@ fn connected_sign(app: &AppLine) -> Sign {
 ///   remembers ([`reconnects`]), and "Disconnect all" disconnects the
 ///   deployment with its clients and its MCP bridge.
 /// - The deployment is disconnected: "Connect all" connects it with every
-///   client, and "Reconnect all" connects it with the clients that it had.
+///   client, and "Reconnect all" connects it with the clients that it had,
+///   while it had one.
 fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
     let waits = in_work(state);
     let line = |label: &str, action: Option<Action>| match action.filter(|_| !waits) {
@@ -617,15 +614,16 @@ fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
     } else {
         (
             Some(Action::ConnectAll),
-            Some(Action::ConnectContext { name: name() }),
+            remembers(state).then(|| Action::ConnectContext { name: name() }),
             None,
         )
     };
-    vec![
-        line("Connect all", connect),
-        line("Reconnect all", reconnect),
-        line("Disconnect all", disconnect),
-    ]
+    let mut entries = vec![line("Connect all", connect)];
+    if let Some(reconnect) = reconnect {
+        entries.push(line("Reconnect all", Some(reconnect)));
+    }
+    entries.push(line("Disconnect all", disconnect));
+    entries
 }
 
 /// A client is there to connect.
@@ -651,6 +649,15 @@ fn reconnects(state: &State) -> bool {
             .apps
             .iter()
             .any(|app| app.status == AppStatus::Remembered || repairs(app))
+}
+
+/// The deployment remembers a client that it had: there is one to bring
+/// back.
+fn remembers(state: &State) -> bool {
+    state
+        .apps
+        .iter()
+        .any(|app| app.status == AppStatus::Remembered)
 }
 
 /// A connected client has a reason to be set up again: a step of its setup
@@ -941,19 +948,12 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
             match bridge {
                 Bridge::NotLinked => BRIDGE_NOT_SET_UP,
                 Bridge::Busy => "Working…",
-                Bridge::Stopped { .. } | Bridge::Running { .. } => BRIDGE_WAITS,
+                Bridge::Stopped | Bridge::Running { .. } => BRIDGE_WAITS,
             }
             .to_owned(),
         )];
     }
     let start = || item("Start".to_owned(), Action::StartBridge, Mark::None);
-    let at_login = |on: bool| {
-        item(
-            "Start at login".to_owned(),
-            Action::BridgeAtLogin { on: !on },
-            Mark::Check(on),
-        )
-    };
     match bridge {
         Bridge::NotLinked => vec![
             Entry::Note(BRIDGE_NOT_SET_UP.to_owned()),
@@ -961,19 +961,16 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
         ],
         // With pictures, the line of the MCP bridge has the sign of
         // "stopped" and "running": no line here says it again in words.
-        Bridge::Stopped { at_login: on } if signs => vec![start(), at_login(*on)],
-        Bridge::Stopped { at_login: on } => {
-            vec![Entry::Note("Stopped".to_owned()), start(), at_login(*on)]
-        }
-        Bridge::Running {
-            at_login: on,
-            servers,
-        } => {
+        Bridge::Stopped if signs => vec![start()],
+        Bridge::Stopped => vec![Entry::Note("Stopped".to_owned()), start()],
+        Bridge::Running { servers } => {
             let mut entries = Vec::new();
             if !signs {
                 entries.push(Entry::Note(running_line(servers.as_deref())));
             } else if servers.as_ref().is_some_and(Vec::is_empty) {
-                entries.push(Entry::Note("No servers".to_owned()));
+                // The MCP bridge runs and has nothing to serve: the person
+                // added no MCP server of this computer yet.
+                entries.push(Entry::Note(NO_MCP_SERVERS.to_owned()));
             }
             for (name, state) in servers.iter().flatten() {
                 entries.push(if signs {
@@ -986,7 +983,6 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
                 });
             }
             entries.push(item("Stop".to_owned(), Action::StopBridge, Mark::None));
-            entries.push(at_login(*on));
             entries
         }
         Bridge::Busy => vec![Entry::Note("Working…".to_owned())],
@@ -998,7 +994,7 @@ fn bridge_sign(bridge: &Bridge, current: &ContextLine) -> Sign {
     match bridge {
         Bridge::Busy => Sign::Working,
         Bridge::Running { .. } if current.connected => Sign::On,
-        Bridge::Running { .. } | Bridge::Stopped { .. } | Bridge::NotLinked => Sign::Off,
+        Bridge::Running { .. } | Bridge::Stopped | Bridge::NotLinked => Sign::Off,
     }
 }
 
@@ -1018,13 +1014,18 @@ fn server_sign(state: &str) -> Sign {
 /// the one of a computer that was never linked to the deployment says.
 const BRIDGE_WAITS: &str = "Stopped · starts when you connect";
 const BRIDGE_NOT_SET_UP: &str = "Not set up on this computer";
+/// What the lines of an MCP bridge that runs say with no MCP server: the
+/// MCP bridge serves the MCP servers of this computer that the person
+/// added in the deployment, and there is none. "Local", as in the name of
+/// the line: the deployment itself may have many MCP servers.
+const NO_MCP_SERVERS: &str = "No local MCP servers";
 
 fn running_line(servers: Option<&[(String, String)]>) -> String {
     match servers.map(<[_]>::len) {
         None => "Running".to_owned(),
-        Some(0) => "Running · no servers".to_owned(),
-        Some(1) => "Running · 1 server".to_owned(),
-        Some(count) => format!("Running · {count} servers"),
+        Some(0) => "Running · no local MCP servers".to_owned(),
+        Some(1) => "Running · 1 local MCP server".to_owned(),
+        Some(count) => format!("Running · {count} local MCP servers"),
     }
 }
 
@@ -1099,7 +1100,6 @@ mod tests {
                 app("codex", "Codex", AppStatus::NotConnected),
             ],
             bridge: Bridge::Running {
-                at_login: true,
                 servers: Some(vec![("files".to_owned(), "running".to_owned())]),
             },
             update: None,
@@ -1261,7 +1261,6 @@ mod tests {
                 "    Load new profile… -> AddContext",
                 "---",
                 "Connect all -> ConnectAll",
-                "Reconnect all",
                 "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }",
                 "---",
                 "Clients · 1 connected >",
@@ -1272,10 +1271,9 @@ mod tests {
                 "    ---",
                 "    More clients… -> OpenConnectPage",
                 "Local MCP bridge >",
-                "    Running · 1 server",
+                "    Running · 1 local MCP server",
                 "    files: running",
                 "    Stop -> StopBridge",
-                "    Start at login [x] -> BridgeAtLogin { on: false }",
                 "---",
                 "Check for updates -> CheckForUpdates",
                 "Start at login [x] -> AtLogin { on: false }",
@@ -1459,11 +1457,8 @@ mod tests {
         states.extend(
             [
                 Bridge::NotLinked,
-                Bridge::Stopped { at_login: false },
-                Bridge::Running {
-                    at_login: false,
-                    servers: None,
-                },
+                Bridge::Stopped,
+                Bridge::Running { servers: None },
                 Bridge::Busy,
             ]
             .into_iter()
@@ -1618,18 +1613,22 @@ mod tests {
                 "Local MCP bridge >",
             ]
         );
+        // A disconnected deployment that had no client has none to bring
+        // back.
+        let had_none = State {
+            apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
+            ..disconnected.clone()
+        };
+        assert_eq!(
+            top(&had_none)[2..5],
+            ["Connect all -> ConnectAll", "Disconnect all", "---"]
+        );
         for (bridge, line) in [
             // A connect starts no bridge that was never set up.
             (Bridge::NotLinked, "Not set up on this computer"),
+            (Bridge::Stopped, "Stopped · starts when you connect"),
             (
-                Bridge::Stopped { at_login: true },
-                "Stopped · starts when you connect",
-            ),
-            (
-                Bridge::Running {
-                    at_login: true,
-                    servers: None,
-                },
+                Bridge::Running { servers: None },
                 "Stopped · starts when you connect",
             ),
             (Bridge::Busy, "Working…"),
@@ -1642,29 +1641,46 @@ mod tests {
         }
     }
 
-    /// "Connect all", "Reconnect all" and "Disconnect all" stand at the top
-    /// of the menu, over the line of the clients, always: one that has
-    /// nothing to do is a line that only says something, and so are all
-    /// three while a run is in work. "Reconnect" is also a line of the
-    /// connected deployment, while it has a client with a reason to connect
-    /// again: nobody reconnects what is connected and whole.
+    /// "Connect all" and "Disconnect all" stand at the top of the menu,
+    /// over the line of the clients, always: one that has nothing to do is
+    /// a line that only says something, and so are both while a run is in
+    /// work. "Reconnect all" stands between them only while a client has a
+    /// reason to connect again, and so does "Reconnect" in the connected
+    /// deployment: nobody reconnects what is connected and whole.
     #[test]
     fn the_lines_for_all_clients_are_always_at_the_top() {
         let with = |apps: Vec<AppLine>| State { apps, ..state() };
         let connected = || app("claude-code", "Claude Code", AppStatus::Connected);
-        // The three lines, which stand over the line of the clients.
+        // The lines for all the clients, which stand over the line of the
+        // clients.
         let all = |state: &State| -> Vec<String> {
             let top = top(state);
             let at = top
                 .iter()
                 .position(|line| line.starts_with("Connect all"))
                 .expect("the lines for all the clients");
-            assert_eq!(top[at + 3], "---", "{top:?}");
-            assert!(top[at + 4].starts_with("Clients · "), "{top:?}");
-            top[at..at + 3].to_vec()
+            let lines: Vec<String> = top[at..]
+                .iter()
+                .take_while(|line| *line != "---")
+                .cloned()
+                .collect();
+            assert!(
+                top[at + lines.len() + 1].starts_with("Clients · "),
+                "{top:?}"
+            );
+            lines
         };
         let connect_all = |state: &State| all(state)[0] == "Connect all -> ConnectAll";
-        let reconnect_all = |state: &State| all(state)[1] == "Reconnect all -> ReconnectAll";
+        // The line is there with something to do, and not there at all
+        // without: a greyed "Reconnect all" asks what there is to repair.
+        let reconnect_all = |state: &State| {
+            let lines = all(state);
+            assert!(
+                !lines.iter().any(|line| line == "Reconnect all"),
+                "{lines:?}"
+            );
+            lines.len() == 3 && lines[1] == "Reconnect all -> ReconnectAll"
+        };
         let disconnect_all = "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }";
         let reconnect = |state: &State| {
             deployment(state, "acme.example.com").contains(&"Reconnect -> ReconnectAll".to_owned())
@@ -1672,11 +1688,8 @@ mod tests {
         // Every client is connected and its setup is whole: nothing to
         // connect, and nothing to connect again.
         let state = with(vec![connected()]);
-        assert_eq!(
-            all(&state),
-            ["Connect all", "Reconnect all", disconnect_all]
-        );
-        assert!(!reconnect(&state));
+        assert_eq!(all(&state), ["Connect all", disconnect_all]);
+        assert!(!reconnect_all(&state) && !reconnect(&state));
         // A connected client with a reason to be set up again: a step of
         // its setup needs the person or failed, or its last run failed.
         let unfinished = with(vec![AppLine {
@@ -1703,10 +1716,7 @@ mod tests {
         // None is connected, and the deployment remembers none: the
         // deployment itself is there to disconnect.
         let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
-        assert_eq!(
-            all(&state),
-            ["Connect all -> ConnectAll", "Reconnect all", disconnect_all]
-        );
+        assert_eq!(all(&state), ["Connect all -> ConnectAll", disconnect_all]);
         assert!(!reconnect(&state));
         // One that the deployment remembers connects with the others, or
         // again alone.
@@ -1717,10 +1727,7 @@ mod tests {
             keeps_setups: false,
             ..failed.clone()
         };
-        assert_eq!(
-            all(&keeps_none),
-            ["Connect all", "Reconnect all", disconnect_all]
-        );
+        assert_eq!(all(&keeps_none), ["Connect all", disconnect_all]);
         assert!(!reconnect(&keeps_none));
         // Nothing to connect for any.
         let nothing = with(vec![
@@ -1751,7 +1758,8 @@ mod tests {
             clients(&with(vec![connected()])).1[0],
             "[claude-code] Claude Code | Connected >"
         );
-        // While a run is in work, none of the three does anything.
+        // While a run is in work, no line for all the clients does
+        // anything.
         for in_work in [
             State {
                 busy: true,
@@ -1766,10 +1774,7 @@ mod tests {
                 app("codex", "Codex", AppStatus::Reconnecting),
             ]),
         ] {
-            assert_eq!(
-                all(&in_work),
-                ["Connect all", "Reconnect all", "Disconnect all"]
-            );
+            assert_eq!(all(&in_work), ["Connect all", "Disconnect all"]);
         }
     }
 
@@ -2000,7 +2005,6 @@ mod tests {
                 "    Load new profile… -> AddContext",
                 "---",
                 "Connect all -> ConnectAll",
-                "Reconnect all",
                 "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }",
                 "---",
                 "[On] Clients >",
@@ -2013,7 +2017,6 @@ mod tests {
                 "[On] Local MCP bridge >",
                 "    [On] files",
                 "    Stop -> StopBridge",
-                "    Start at login [x] -> BridgeAtLogin { on: false }",
                 "---",
                 "Check for updates -> CheckForUpdates",
                 "Start at login [x] -> AtLogin { on: false }",
@@ -2166,7 +2169,6 @@ mod tests {
             (line, bridge_lines(&state))
         };
         let servers = |servers: &[(&str, &str)]| Bridge::Running {
-            at_login: false,
             servers: Some(
                 servers
                     .iter()
@@ -2192,16 +2194,10 @@ mod tests {
                 "[Off] old"
             ]
         );
-        assert_eq!(bridge(servers(&[])).1[0], "No servers");
-        let (line, lines) = bridge(Bridge::Stopped { at_login: true });
+        assert_eq!(bridge(servers(&[])).1[0], "No local MCP servers");
+        let (line, lines) = bridge(Bridge::Stopped);
         assert_eq!(line, "[Off] Local MCP bridge >");
-        assert_eq!(
-            lines,
-            [
-                "Start -> StartBridge",
-                "Start at login [x] -> BridgeAtLogin { on: false }"
-            ]
-        );
+        assert_eq!(lines, ["Start -> StartBridge"]);
         assert_eq!(bridge(Bridge::Busy).0, "[Working] Local MCP bridge >");
         assert_eq!(bridge(Bridge::NotLinked).0, "[Off] Local MCP bridge >");
     }
@@ -2384,7 +2380,6 @@ mod tests {
         let bridge_lines = |bridge: Bridge| bridge_lines(&State { bridge, ..state() });
         assert_eq!(
             bridge_lines(Bridge::Running {
-                at_login: false,
                 servers: Some(vec![
                     ("files".to_owned(), "running".to_owned()),
                     ("matlab".to_owned(), "failed".to_owned()),
@@ -2392,38 +2387,28 @@ mod tests {
                 ]),
             }),
             [
-                "Running · 3 servers",
+                "Running · 3 local MCP servers",
                 "files: running",
                 "matlab: failed",
                 "notes: no command",
                 "Stop -> StopBridge",
-                "Start at login [ ] -> BridgeAtLogin { on: true }",
             ]
         );
         assert_eq!(
-            bridge_lines(Bridge::Running {
-                at_login: true,
-                servers: None,
-            })[0],
+            bridge_lines(Bridge::Running { servers: None })[0],
             "Running"
         );
         assert_eq!(
             bridge_lines(Bridge::Running {
-                at_login: true,
                 servers: Some(Vec::new()),
             })[0],
-            "Running · no servers"
+            "Running · no local MCP servers"
         );
         assert_eq!(
-            bridge_lines(Bridge::Stopped { at_login: true }),
-            [
-                "Stopped",
-                "Start -> StartBridge",
-                "Start at login [x] -> BridgeAtLogin { on: false }",
-            ]
+            bridge_lines(Bridge::Stopped),
+            ["Stopped", "Start -> StartBridge"]
         );
-        // Not linked: the set-up links it; the start at login needs a
-        // link.
+        // Not linked: the set-up links it.
         assert_eq!(
             bridge_lines(Bridge::NotLinked),
             ["Not set up on this computer", "Set up… -> StartBridge"]

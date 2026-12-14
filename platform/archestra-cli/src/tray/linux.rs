@@ -459,6 +459,9 @@ async fn serve(
     } else if args.after_update {
         notify(&shared, actions::updated_notice());
     }
+    // One "Start at login" for everything: a tray icon of before left the
+    // MCP bridge with a switch of its own.
+    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     info!("the tray icon runs");
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
@@ -659,6 +662,9 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // One "Start at login" for everything: the MCP bridge follows the
+        // tray icon, after a run that put it there and after the switch.
+        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup: the menu shows it as it is now.
         shared.ask_apps();
         shared.changed();

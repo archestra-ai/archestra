@@ -507,9 +507,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
         }
     });
     if !status.running {
-        return Bridge::Stopped {
-            at_login: status.auto_start,
-        };
+        return Bridge::Stopped;
     }
     let servers = state(home).and_then(|state| state.servers).map(|servers| {
         servers
@@ -517,10 +515,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
             .map(|server| (server.name, server.state))
             .collect()
     });
-    Bridge::Running {
-        at_login: status.auto_start,
-        servers,
-    }
+    Bridge::Running { servers }
 }
 
 /// The update that the MCP bridge that runs knows of.
@@ -702,7 +697,6 @@ mod tests {
         assert_eq!(
             state.bridge,
             Bridge::Running {
-                at_login: true,
                 servers: Some(vec![("files".to_owned(), "running".to_owned())]),
             }
         );
@@ -812,7 +806,7 @@ mod tests {
         assert_eq!(status(&state, "chatgpt"), AppStatus::PageOnly);
         assert_eq!(status(&state, "codex"), AppStatus::Disabled);
         assert_eq!(status(&state, "kilo"), AppStatus::Disabled);
-        assert_eq!(state.bridge, Bridge::Stopped { at_login: false });
+        assert_eq!(state.bridge, Bridge::Stopped);
 
         // It answers again.
         let answered = Check {

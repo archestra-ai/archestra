@@ -8,7 +8,7 @@
 //! copies the program to `~/.archestra/bin/` and puts it on the `PATH` of
 //! the user ([`crate::shell_path`]) at each start. The first start on a
 //! computer also adds `archestra` to the start at login; a later start keeps
-//! what `archestra enable-auto-start` and `archestra
+//! what `archestra bridge enable-auto-start` and `archestra bridge
 //! disable-auto-start` set. See [`super::autostart`] for each OS.
 //!
 //! With `--foreground` the MCP bridge runs in this terminal instead. With

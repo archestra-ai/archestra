@@ -1,4 +1,5 @@
-//! `archestra enable-auto-start` and `archestra disable-auto-start`: turn the auto-start on and off. With auto-start, the
+//! `archestra bridge enable-auto-start` and `archestra bridge
+//! disable-auto-start`: turn the auto-start on and off. With auto-start, the
 //! OS starts `archestra` in the background at each login: it updates the
 //! program, and runs the MCP bridge when that is on.
 //!
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 use super::autostart::{self, AutostartError};
 use crate::layout;
 
-/// Runs `archestra enable-auto-start`.
+/// Runs `archestra bridge enable-auto-start`.
 pub fn enable() -> Result<ExitCode, AutostartError> {
     let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
     autostart::enable(&layout::bridge_config_path(&home))?;
@@ -22,7 +23,7 @@ pub fn enable() -> Result<ExitCode, AutostartError> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Runs `archestra disable-auto-start`. Nothing to remove is a success.
+/// Runs `archestra bridge disable-auto-start`. Nothing to remove is a success.
 pub fn disable() -> Result<ExitCode, AutostartError> {
     println!("{}", disabled_report(autostart::disable()?));
     Ok(ExitCode::SUCCESS)

@@ -19,8 +19,8 @@
 //!   user chose.
 //! - [`stop`] stops it now. The start at login stays. `archestra bridge
 //!   stop` does not use it: it turns only the MCP bridge off.
-//! - [`enable`] and [`disable`] (`archestra enable-auto-start`, `archestra
-//!   disable-auto-start`) add and remove the start at login. They do not start or stop.
+//! - [`enable`] and [`disable`] (`archestra bridge enable-auto-start`, `archestra disable
+//!   bridge`) add and remove the start at login. They do not start or stop.
 //! - [`remove`] (`archestra uninstall`) stops it and removes all that the OS
 //!   keeps for it.
 //!
@@ -138,7 +138,7 @@ pub fn stop() -> Result<bool, AutostartError> {
     os::stop(&home()?)
 }
 
-/// `archestra enable-auto-start`: adds `archestra` in the background
+/// `archestra bridge enable-auto-start`: adds `archestra` in the background
 /// to the start at login. It does not start it now. It needs no sign-in: the
 /// MCP bridge runs at login only when the device is signed in.
 pub fn enable(config_path: &Path) -> Result<(), AutostartError> {
@@ -147,7 +147,7 @@ pub fn enable(config_path: &Path) -> Result<(), AutostartError> {
     os::enable(&options(&home, &current_program, config_path))
 }
 
-/// `archestra disable-auto-start`: removes the MCP bridge from the start at
+/// `archestra bridge disable-auto-start`: removes the MCP bridge from the start at
 /// login. An MCP bridge that runs keeps running. `false`: it was not there.
 pub fn disable() -> Result<bool, AutostartError> {
     os::disable(&home()?)
@@ -482,7 +482,7 @@ pub(crate) fn started_message(started: Started) -> String {
         ""
     } else {
         "Auto-start is off. To start it at each login, \
-         run in a new terminal: archestra enable-auto-start\n"
+         run in a new terminal: archestra bridge enable-auto-start\n"
     };
     format!(
         "Your device is connected and the MCP bridge runs in the background.\n\
@@ -567,7 +567,7 @@ mod tests {
         let message = started_message(Started { at_login: false });
         assert!(message.contains(
             "\nAuto-start is off. To start it at each login, \
-             run in a new terminal: archestra enable-auto-start\n"
+             run in a new terminal: archestra bridge enable-auto-start\n"
         ));
     }
 }

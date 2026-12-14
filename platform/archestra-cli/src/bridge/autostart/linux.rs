@@ -80,13 +80,13 @@ pub(super) fn stop(home: &Path) -> Result<bool, AutostartError> {
     )
 }
 
-/// `archestra enable-auto-start` on Linux.
+/// `archestra bridge enable-auto-start` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn enable(options: &Options<'_>) -> Result<(), AutostartError> {
     add_to_login(options, &mut SystemSystemctl)
 }
 
-/// `archestra disable-auto-start` on Linux.
+/// `archestra bridge disable-auto-start` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn disable(home: &Path) -> Result<bool, AutostartError> {
     remove_from_login(home, &mut SystemSystemctl)

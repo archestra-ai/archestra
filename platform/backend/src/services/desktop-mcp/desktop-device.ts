@@ -1,4 +1,5 @@
 import { programUpdatesByItself } from "@archestra/shared";
+import config from "@/config";
 import logger from "@/logging";
 import AuditLogModel from "@/models/audit-log";
 import DesktopDeviceModel from "@/models/desktop-device";
@@ -200,10 +201,12 @@ async function toView(device: DesktopDevice): Promise<DesktopDeviceView> {
     createdAt: device.createdAt,
     programVersion: device.clientVersion,
     programUpdate,
-    programAutoUpdate: programUpdatesByItself({
-      platform: device.platform,
-      version: device.clientVersion,
-    }),
+    programAutoUpdate:
+      config.mcpBridge.autoUpdateEnabled &&
+      programUpdatesByItself({
+        platform: device.platform,
+        version: device.clientVersion,
+      }),
     servers: servers.map((server) => toServerView(server, online)),
   };
 }

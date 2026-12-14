@@ -1,6 +1,5 @@
 //! The command line: `archestra <component> <action> [options]`, and
-//! `archestra install`, `enable-auto-start`, `disable-auto-start`, `update`
-//! and `uninstall` for the program as a whole.
+//! `archestra update` and `archestra uninstall` for the program as a whole.
 //!
 //! A new component is one more word next to `bridge`, with its own actions,
 //! and a module in the library. A component has no uninstall of its own:
@@ -23,11 +22,8 @@ Commands:
   install           Install archestra on this device. It runs in the
                     background and keeps itself up to date.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
-                    to Archestra. Actions: start, stop, status.
-  enable-auto-start
-                    Start archestra at each login.
-  disable-auto-start
-                    Do not start archestra at each login.
+                    to Archestra. Actions: start, stop, status,
+                    enable-auto-start, disable-auto-start.
   update            Get the program that your Archestra serves now.
   uninstall         Remove Archestra from this device.
 
@@ -45,6 +41,8 @@ Actions:
   start                Start the MCP bridge.
   stop                 Stop the MCP bridge.
   status               Show if the MCP bridge runs.
+  enable-auto-start    Start the MCP bridge at each login.
+  disable-auto-start   Do not start the MCP bridge at each login.
 
 Options:
   -h, --help           Show this text.
@@ -78,7 +76,7 @@ terminal ends.
 Each start puts the `archestra` command on your PATH (for each new
 terminal). The first start on a device also turns auto-start on: archestra
 then starts at each login. A later start does not change auto-start:
-`archestra enable-auto-start` and `archestra disable-auto-start`
+`archestra bridge enable-auto-start` and `archestra bridge disable-auto-start`
 do.";
 
 const STOP_HELP: &str = "\
@@ -111,7 +109,7 @@ Options:
   -h, --help        Show this text.";
 
 const ENABLE_AUTO_START_HELP: &str = "\
-Usage: archestra enable-auto-start
+Usage: archestra bridge enable-auto-start
 
 Turns auto-start on: archestra starts at each login from now on, with the MCP
 bridge when it is on. It does not start the MCP bridge now: `archestra
@@ -127,12 +125,12 @@ Options:
   -h, --help        Show this text.";
 
 const DISABLE_AUTO_START_HELP: &str = "\
-Usage: archestra disable-auto-start
+Usage: archestra bridge disable-auto-start
 
 Turns auto-start off: archestra and the MCP bridge do not start at the next
 login, and the program does not update itself then. It does not stop the
 MCP bridge now: `archestra bridge stop` does.
-`archestra enable-auto-start` turns auto-start on again.
+`archestra bridge enable-auto-start` turns auto-start on again.
 
 Options:
   -h, --help        Show this text.";
@@ -308,8 +306,8 @@ pub enum Command {
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
-    EnableAutoStart,
-    DisableAutoStart,
+    BridgeEnableAutoStart,
+    BridgeDisableAutoStart,
     Update,
     Uninstall,
     Rooms(RoomsArgs),
@@ -325,8 +323,8 @@ pub enum Help {
     BridgeStart,
     BridgeStop,
     BridgeStatus,
-    EnableAutoStart,
-    DisableAutoStart,
+    BridgeEnableAutoStart,
+    BridgeDisableAutoStart,
     Update,
     Uninstall,
     Rooms,
@@ -342,8 +340,8 @@ impl Help {
             Self::BridgeStart => START_HELP,
             Self::BridgeStop => STOP_HELP,
             Self::BridgeStatus => STATUS_HELP,
-            Self::EnableAutoStart => ENABLE_AUTO_START_HELP,
-            Self::DisableAutoStart => DISABLE_AUTO_START_HELP,
+            Self::BridgeEnableAutoStart => ENABLE_AUTO_START_HELP,
+            Self::BridgeDisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
             Self::Rooms => ROOMS_HELP,
@@ -415,8 +413,8 @@ impl std::fmt::Display for Help {
             Self::BridgeStart => "bridge start",
             Self::BridgeStop => "bridge stop",
             Self::BridgeStatus => "bridge status",
-            Self::EnableAutoStart => ENABLE_AUTO_START,
-            Self::DisableAutoStart => DISABLE_AUTO_START,
+            Self::BridgeEnableAutoStart => "bridge enable-auto-start",
+            Self::BridgeDisableAutoStart => "bridge disable-auto-start",
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
             Self::Rooms => ROOMS,
@@ -428,8 +426,6 @@ impl std::fmt::Display for Help {
 const INSTALL: &str = "install";
 const BACKGROUND: &str = "background";
 const BRIDGE: &str = "bridge";
-const ENABLE_AUTO_START: &str = "enable-auto-start";
-const DISABLE_AUTO_START: &str = "disable-auto-start";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
 const ROOMS: &str = "rooms";
@@ -449,12 +445,6 @@ pub fn parse(
         INSTALL => parse_install(arguments),
         BACKGROUND => parse_background(arguments),
         BRIDGE => parse_bridge(arguments),
-        ENABLE_AUTO_START => {
-            no_more_arguments(Help::EnableAutoStart, Command::EnableAutoStart, arguments)
-        }
-        DISABLE_AUTO_START => {
-            no_more_arguments(Help::DisableAutoStart, Command::DisableAutoStart, arguments)
-        }
         UPDATE => no_more_arguments(Help::Update, Command::Update, arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
@@ -529,6 +519,16 @@ fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
         "start" => parse_bridge_start(arguments),
         "stop" => no_more_arguments(Help::BridgeStop, Command::BridgeStop, arguments),
         "status" => no_more_arguments(Help::BridgeStatus, Command::BridgeStatus, arguments),
+        "enable-auto-start" => no_more_arguments(
+            Help::BridgeEnableAutoStart,
+            Command::BridgeEnableAutoStart,
+            arguments,
+        ),
+        "disable-auto-start" => no_more_arguments(
+            Help::BridgeDisableAutoStart,
+            Command::BridgeDisableAutoStart,
+            arguments,
+        ),
         _ => Err(CliError::UnknownBridgeAction(action)),
     }
 }
@@ -978,31 +978,14 @@ mod tests {
             parse_strs(&["bridge", "status"]),
             Ok(Invocation::Run(Command::BridgeStatus))
         );
-    }
-
-    #[test]
-    fn auto_start_is_a_command_of_the_program_not_of_the_bridge() {
-        assert_eq!(
-            parse_strs(&["enable-auto-start"]),
-            Ok(Invocation::Run(Command::EnableAutoStart))
-        );
-        assert_eq!(
-            parse_strs(&["disable-auto-start"]),
-            Ok(Invocation::Run(Command::DisableAutoStart))
-        );
-        for (command, help) in [
-            ("enable-auto-start", Help::EnableAutoStart),
-            ("disable-auto-start", Help::DisableAutoStart),
-        ] {
-            assert_eq!(parse_strs(&[command, "--help"]), Ok(Invocation::Help(help)));
-        }
         assert_eq!(
             parse_strs(&["bridge", "enable-auto-start"]),
-            Err(CliError::UnknownBridgeAction(
-                "enable-auto-start".to_owned()
-            ))
+            Ok(Invocation::Run(Command::BridgeEnableAutoStart))
         );
-        assert!(!BRIDGE_HELP.contains("auto-start"));
+        assert_eq!(
+            parse_strs(&["bridge", "disable-auto-start"]),
+            Ok(Invocation::Run(Command::BridgeDisableAutoStart))
+        );
     }
 
     #[test]
@@ -1078,7 +1061,12 @@ mod tests {
             parse_strs(&["bridge", "start", "--url", "https://a.example.com", "-h"]),
             Ok(Invocation::Help(Help::BridgeStart))
         );
-        for (action, help) in [("stop", Help::BridgeStop), ("status", Help::BridgeStatus)] {
+        for (action, help) in [
+            ("stop", Help::BridgeStop),
+            ("status", Help::BridgeStatus),
+            ("enable-auto-start", Help::BridgeEnableAutoStart),
+            ("disable-auto-start", Help::BridgeDisableAutoStart),
+        ] {
             assert_eq!(
                 parse_strs(&["bridge", action, "--help"]),
                 Ok(Invocation::Help(help))
@@ -1167,8 +1155,8 @@ mod tests {
         assert!(BRIDGE_HELP.starts_with("Usage: archestra bridge <action>"));
         assert!(START_HELP.starts_with("Usage: archestra bridge start"));
         assert!(STOP_HELP.starts_with("Usage: archestra bridge stop"));
-        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra enable-auto-start"));
-        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra disable-auto-start"));
+        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge enable-auto-start"));
+        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge disable-auto-start"));
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
 

@@ -371,6 +371,10 @@
     "definitionHash": "10646837180436605762e10419d0a0a008a479427907aa5ede551e86c7967bd3",
     "searchText": "get LLM session logs, gateway request and response history, conversation interactions, prompts and completions, paginated by limit offset, session ID or interaction ID, debug AI model calls, audit LLM traffic, inspect chat transcript"
   },
+  "get_llm_usage": {
+    "definitionHash": "0a055afee90e0a7614d4af7358110c1af92085fe281e89629c86066627d015fe",
+    "searchText": "LLM usage and spend report grouped by day, team, agent, user, virtual key credential, provider, model, source, reasoning effort; requests, failed requests, tokens, billed cost totals; daily time series, cost breakdown per team and model, usage analytics dashboard, chargeback"
+  },
   "get_mcp_gateway": {
     "definitionHash": "fbf4b444cf2dda0015f1a43c6fea304051cdee7a05b6c9b3b0b5cfc49a6af1c1",
     "searchText": "get MCP gateway details by ID or exact name, look up personal gateway, fetch gateway configuration, find Model Context Protocol server gateway, inspect gateway settings"
@@ -454,6 +458,10 @@
   "get_team": {
     "definitionHash": "4aa110f171171e783f89142b4cf141a8a575ccf1242fc957e2168c025e0151b6",
     "searchText": "get team details by ID or name, lookup group in organization, team info, member count, how many members, find team, view team"
+  },
+  "get_team_statistics": {
+    "definitionHash": "0977e346df8d497f00200fbf483b69c3c4c72d166b674612f2a25cc94c4f6530",
+    "searchText": "team usage statistics, per team LLM spend and cost report, requests, tokens, member and agent counts, cost over time chart, timeframe or custom date range, filter one team, department chargeback, which team spends most, usage dashboard, costs page data"
   },
   "get_virtual_key": {
     "definitionHash": "875f27a0d1eead41d968c80d9bd94b18ff3d3b92984c92afd3ada5ca6eb014a1",

@@ -200,6 +200,10 @@ import {
 import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
 import {
+  toolEntries as usageStatisticsToolEntries,
+  tools as usageStatisticsTools,
+} from "./usage-statistics";
+import {
   toolEntries as virtualKeyToolEntries,
   tools as virtualKeyTools,
 } from "./virtual-keys";
@@ -274,6 +278,7 @@ function getToolEntries(): Partial<
       ...auditLogToolEntries,
       ...environmentToolEntries,
       ...logToolEntries,
+      ...usageStatisticsToolEntries,
       ...llmModelToolEntries,
       ...providerKeyToolEntries,
       ...virtualKeyToolEntries,
@@ -327,6 +332,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...auditLogTools,
       ...environmentTools,
       ...logTools,
+      ...usageStatisticsTools,
       ...llmModelTools,
       ...providerKeyTools,
       ...virtualKeyTools,

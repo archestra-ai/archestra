@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "525fd335cb92";
+pub const PIPELINE_VERSION: &str = "370cf5e28b94";
 
 /// A model call for the host to make: send `prompt` with the `SYSTEM` prompt, then pass the
 /// answer's text to `apply` with `id`.

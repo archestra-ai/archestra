@@ -113,7 +113,7 @@ export function DreamerHowToSendDialog({
         It says which sessions it skips and asks y/n before it starts. Skipped
         and never sent: sessions about health or medical data, personal data,
         personal or family life, personal or company finances, or internal
-        company matters such as how someone works.
+        company matters.
       </p>
     </StandardDialog>
   );

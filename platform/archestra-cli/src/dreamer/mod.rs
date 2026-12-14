@@ -216,7 +216,7 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
 /// What `mine` is about to do, said before it starts.
 fn plan(url: &str) -> String {
     format!(
-        "Will review your Claude Code sessions and send their records and your agent setup (CLAUDE.md files and skills) to {url}.\nSkipped and never sent: sessions about health or medical data, personal data, personal or family life, personal or company finances, or internal company matters such as how someone works."
+        "Will review your Claude Code sessions and send their records and your agent setup (CLAUDE.md files and skills) to {url}.\nSkipped and never sent: sessions about health or medical data, personal data, personal or family life, personal or company finances, or internal company matters."
     )
 }
 

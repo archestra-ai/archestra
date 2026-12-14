@@ -2681,12 +2681,6 @@ const config = {
       process.env.ARCHESTRA_MCP_BRIDGE_POLL_MAX_WAIT_MS,
       8000,
     ),
-    /**
-     * Whether the MCP bridge on a user's computer replaces itself with the
-     * program this deployment serves. Off: the user runs `archestra update`.
-     */
-    autoUpdateEnabled:
-      process.env.ARCHESTRA_MCP_BRIDGE_AUTO_UPDATE_ENABLED !== "false",
   },
   archestraCli: {
     /**
@@ -4402,6 +4396,14 @@ const config = {
       process.env.ARCHESTRA_ROOMS_MAX_FILE_BYTES,
       25 * 1024 * 1024,
     ),
+  },
+  /**
+   * Dreamer: each person's CLI sends a record of each of their coding
+   * sessions to `/api/dreamer`, and people read and rate what the dreamer job
+   * finds in them. Off unless the deployment turns it on.
+   */
+  dreamer: {
+    enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

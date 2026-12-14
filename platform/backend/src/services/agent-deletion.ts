@@ -7,6 +7,7 @@ import {
   getAgentTypePermissionChecker,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { AgentModel, MemberModel, ProjectModel } from "@/models";
 import { syncAgentNetworkRuntimes } from "@/services/agent-network-policy";
 import { ApiError, type AgentType } from "@/types";
@@ -56,12 +57,16 @@ export function authorizeAgentDelete(params: {
   }
 }
 
-/** Soft-delete an authorized agent and clear the defaults that pin it. */
+/**
+ * Soft-delete an authorized agent and clear the defaults that pin it. An agent
+ * managed as code is refused for interactive callers (`auth/iac-managed-lock.ts`).
+ */
 export async function applyAgentDelete(params: {
   agent: { id: string; networkPolicy?: unknown };
   organizationId: string;
 }): Promise<void> {
   const { agent, organizationId } = params;
+  await assertNotManaged({ organizationId, kind: "agent", ids: [agent.id] });
   const deleted = await AgentModel.delete(agent.id);
   if (!deleted) {
     throw new ApiError(404, "Agent not found");

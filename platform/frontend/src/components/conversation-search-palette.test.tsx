@@ -1,4 +1,5 @@
 import { archestraApiSdk } from "@archestra/shared";
+import { DOCUMENT_BOOT_GLOBAL } from "@archestra/shared/document-boot";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -1038,6 +1039,44 @@ describe("ConversationSearchPalette", () => {
     expect(screen.getByText("MCP Gateways")).toBeInTheDocument();
     expect(screen.queryByText("MCP Registry")).not.toBeInTheDocument();
   });
+
+  it.each([
+    { dreamerEnabled: undefined, offered: false },
+    { dreamerEnabled: true, offered: true },
+  ] as const)(
+    "offers Dreamer only where the deployment turns it on: $dreamerEnabled",
+    ({ dreamerEnabled, offered }) => {
+      const boot = window as unknown as Record<string, unknown>;
+      boot[DOCUMENT_BOOT_GLOBAL] = {
+        env: {
+          enterpriseLicenseActivated: false,
+          fullWhiteLabeling: false,
+          ...(dreamerEnabled && { dreamerEnabled }),
+        },
+        hasSessionCookie: true,
+        shell: null,
+      };
+      mockUseConversations.mockReturnValue({
+        data: [],
+        isLoading: false,
+        isFetching: false,
+      });
+      try {
+        render(<ConversationSearchPalette {...defaultProps} />);
+        fireEvent.change(screen.getByTestId("command-input"), {
+          target: { value: "dreamer" },
+        });
+
+        if (offered) {
+          expect(screen.getByText("Dreamer")).toBeInTheDocument();
+        } else {
+          expect(screen.queryByText("Dreamer")).not.toBeInTheDocument();
+        }
+      } finally {
+        delete boot[DOCUMENT_BOOT_GLOBAL];
+      }
+    },
+  );
 
   it.each([
     { role: "member", offered: false },

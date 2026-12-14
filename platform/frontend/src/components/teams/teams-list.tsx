@@ -41,6 +41,10 @@ import { reportBulkOutcome, toBulkOutcome } from "@/lib/bulk-action";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter } from "@/lib/navigation";
 import {
   useTeam,
@@ -60,6 +64,7 @@ export function TeamsList() {
   const router = useRouter();
   const pathname = usePathname();
   const setActionButton = useSetSettingsAction();
+  const iacManagedLabel = useIacManagedLabel();
   const queryClient = useQueryClient();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const teamId = searchParams.get("team");
@@ -287,19 +292,27 @@ export function TeamsList() {
       enableSorting: false,
       cell: ({ row }) => {
         const team = row.original;
-        const canEditTeam = canUpdateTeams || isTeamAdminOf(team);
+        // A team managed as code opens read-only for everyone.
+        const lockedReason = iacManagedLockReason(team.labels, iacManagedLabel);
+        const canManageTeam = canUpdateTeams || isTeamAdminOf(team);
         // Identity-provider readers who can't manage the team still get a
         // view-only entry into the Team Sync section.
-        const viewOnlyGroupSync = !canEditTeam && canReadIdentityProviders;
+        const viewOnlyGroupSync = !canManageTeam && canReadIdentityProviders;
         const actions: TableRowAction[] = [
           {
-            icon: viewOnlyGroupSync ? (
-              <Eye className="h-4 w-4" />
-            ) : (
-              <Pencil className="h-4 w-4" />
-            ),
-            label: viewOnlyGroupSync ? "View group sync" : "Edit",
-            disabled: !canEditTeam && !viewOnlyGroupSync,
+            icon:
+              viewOnlyGroupSync || lockedReason ? (
+                <Eye className="h-4 w-4" />
+              ) : (
+                <Pencil className="h-4 w-4" />
+              ),
+            label: viewOnlyGroupSync
+              ? "View group sync"
+              : lockedReason
+                ? "View"
+                : "Edit",
+            tooltip: lockedReason,
+            disabled: !canManageTeam && !viewOnlyGroupSync,
             disabledTooltip: "You must be a team admin to manage this team",
             testId: `${E2eTestId.ManageMembersButton}-${team.name}`,
             onClick: () => openManagementDialog(team),
@@ -309,6 +322,8 @@ export function TeamsList() {
             label: "Delete",
             permissions: { team: ["delete"] } as const,
             variant: "destructive" as const,
+            disabled: !!lockedReason,
+            disabledTooltip: lockedReason,
             onClick: () => {
               setTeamToDelete(team);
               setDeleteDialogOpen(true);
@@ -440,7 +455,10 @@ export function TeamsList() {
           open={!!managedTeam}
           onOpenChange={(open) => !open && closeManagementDialog()}
           team={managedTeam}
-          readOnly={!canUpdateTeams && !isTeamAdminOf(managedTeam)}
+          readOnly={
+            (!canUpdateTeams && !isTeamAdminOf(managedTeam)) ||
+            !!iacManagedLockReason(managedTeam.labels, iacManagedLabel)
+          }
         />
       )}
     </>

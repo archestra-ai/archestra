@@ -143,7 +143,7 @@ impl Bridge {
             timings,
             sync: SyncState::default(),
             update: None,
-            auto_update: None,
+            in_flight: Default::default(),
         })
     }
 

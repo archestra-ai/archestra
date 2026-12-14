@@ -21,6 +21,10 @@ import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { getAgentTypePermissionChecker } from "@/auth/agent-type-permissions";
 import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
+import {
   getSkillPermissionChecker,
   requireSkillModifyPermission,
   type SkillPermissionChecker,
@@ -870,6 +874,13 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       assertNewSkillDescriptionUsable(parsed.description);
 
+      await assertLabelsWritable({
+        organizationId,
+        kind: "skill",
+        currentIds: [],
+        nextLabels: body.labels,
+      });
+
       const resourceId = crypto.randomUUID();
       if (body.initialGrants?.length) {
         // SPDX-SnippetBegin
@@ -1060,6 +1071,13 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
         skill: existing,
         userId: user.id,
         organizationId,
+      });
+      await assertNotManaged({ organizationId, kind: "skill", ids: [id] });
+      await assertLabelsWritable({
+        organizationId,
+        kind: "skill",
+        currentIds: [id],
+        nextLabels: body.labels,
       });
 
       // A GitHub-synced skill's content is owned by its source repo: reject
@@ -1291,6 +1309,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
             skillId: id,
             action: "delete",
           });
+          await assertNotManaged({ organizationId, kind: "skill", ids: [id] });
         } catch (error) {
           if (error instanceof ApiError) {
             failed.push({ id, name: skill.name, error: error.message });
@@ -1579,6 +1598,11 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // before revealing its sourceType via a 400, matching the update/delete
       // routes and the authorizeSkillModify contract (no scope leak).
       await authorizeSkillModify({ skill, userId: user.id, organizationId });
+      await assertNotManaged({
+        organizationId,
+        kind: "skill",
+        ids: [skill.id],
+      });
 
       if (skill.sourceType !== "built_in") {
         throw new ApiError(400, "Only built-in skills can be reset to default");
@@ -1690,6 +1714,11 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Scope-visibility first (404), before revealing sync state via a 400 —
       // matching the reset route and the authorizeSkillModify contract.
       await authorizeSkillModify({ skill, userId: user.id, organizationId });
+      await assertNotManaged({
+        organizationId,
+        kind: "skill",
+        ids: [skill.id],
+      });
 
       if (
         skill.githubSyncInterval === null &&

@@ -241,6 +241,7 @@ COPY frontend/package.json frontend/
 COPY shared/package.json shared/
 COPY archestra-rs/napi-loader/package.json archestra-rs/napi-loader/
 COPY archestra-rs/app-runtime-rs/package.json archestra-rs/app-runtime-rs/
+COPY archestra-rs/dreamer-rs/package.json archestra-rs/dreamer-rs/
 COPY archestra-rs/image-rs/package.json archestra-rs/image-rs/
 COPY archestra-rs/openappa-rs/package.json archestra-rs/openappa-rs/
 COPY archestra-rs/router-rs/package.json archestra-rs/router-rs/
@@ -278,6 +279,8 @@ ARG TARGETARCH
 COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
+COPY archestra-rs/dreamer-core/Cargo.toml ./archestra-rs/dreamer-core/
+COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
 COPY archestra-rs/openappa-rs/Cargo.toml archestra-rs/openappa-rs/build.rs ./archestra-rs/openappa-rs/
@@ -285,7 +288,7 @@ COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
@@ -295,7 +298,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    for package in app_runtime_rs image_rs openappa_rs router_rs; do \
+    for package in app_runtime_rs dreamer_rs image_rs openappa_rs router_rs; do \
       cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
@@ -307,6 +310,7 @@ FROM rust-builder-base AS builder-base
 # backend/frontend/shared changes can reuse the exported N-API build layer.
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/archestra-rs/app-runtime-rs/node_modules ./archestra-rs/app-runtime-rs/node_modules
+COPY --from=deps /app/archestra-rs/dreamer-rs/node_modules ./archestra-rs/dreamer-rs/node_modules
 COPY --from=deps /app/archestra-rs/image-rs/node_modules ./archestra-rs/image-rs/node_modules
 COPY --from=deps /app/archestra-rs/openappa-rs/node_modules ./archestra-rs/openappa-rs/node_modules
 COPY --from=deps /app/archestra-rs/router-rs/node_modules ./archestra-rs/router-rs/node_modules
@@ -315,6 +319,8 @@ COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/napi-loader ./archestra-rs/napi-loader
 COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
+COPY archestra-rs/dreamer-core ./archestra-rs/dreamer-core
+COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs
 COPY archestra-rs/openappa-rs ./archestra-rs/openappa-rs
@@ -331,6 +337,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     find archestra-rs -type f -path '*/src/*.rs' -exec touch {} + && \
     pnpm --filter @archestra/app-runtime-rs \
+         --filter @archestra/dreamer-rs \
          --filter @archestra/image-rs \
          --filter @archestra/openappa-rs \
          --filter @archestra/router-rs build
@@ -364,7 +371,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     --mount=type=cache,id=rust-napi-debug,target=/app/archestra-rs/target/debug \
-    pnpm --filter @archestra/app-runtime-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
+    pnpm --filter @archestra/app-runtime-rs --filter @archestra/dreamer-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
 
 # <----- Builder stage ----->
 FROM builder-base AS builder
@@ -459,7 +466,7 @@ ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-09
 
 ENV NODE_ENV=production
 

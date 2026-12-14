@@ -21,17 +21,12 @@ import {
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { useRouter } from "@/lib/navigation";
+import { useLlmModels, useModelsWithApiKeys } from "@/lib/llm-models.query";
+import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
-import {
-  useCreateVirtualApiKey,
-  useHandOffCreatedVirtualKey,
-} from "@/lib/virtual-api-keys.query";
-import {
-  type CreatedVirtualKey,
-  CreateVirtualKeyDialog,
-} from "./create-virtual-key-dialog";
+import { useCreateVirtualApiKey } from "@/lib/virtual-api-keys.query";
+import { CreateVirtualKeyDialog } from "./create-virtual-key-dialog";
 
 // Radix Select uses scrollIntoView and pointer capture
 Element.prototype.scrollIntoView = vi.fn();
@@ -41,10 +36,10 @@ Element.prototype.releasePointerCapture = vi.fn();
 
 vi.mock("@/lib/virtual-api-keys.query", () => ({
   useCreateVirtualApiKey: vi.fn(),
-  useHandOffCreatedVirtualKey: vi.fn(),
 }));
-vi.mock("@/lib/navigation");
 vi.mock("@/lib/llm-models.query", () => ({
+  useLlmModels: vi.fn(),
+  useModelsWithApiKeys: vi.fn(),
   // The key pickers' per-key model counts.
   useLlmModelIdsByKey: () => ({ data: [], isPending: false }),
 }));
@@ -60,9 +55,28 @@ vi.mock("@/lib/teams/team.query", () => ({
   useMyTeams: vi.fn(),
 }));
 vi.mock("@/lib/hooks/use-app-name");
+// The owner picker searches users over the API; a stand-in picks another one.
+vi.mock("@/components/remote-user-select", async () => {
+  const { Button } = await import("@/components/ui/button");
+  return {
+    RemoteUserSelect: ({
+      ariaLabel,
+      onValueChange,
+    }: {
+      ariaLabel?: string;
+      onValueChange: (value: string) => void;
+    }) => (
+      <Button
+        type="button"
+        aria-label={ariaLabel}
+        onClick={() => onValueChange("u-other")}
+      >
+        Pick another owner
+      </Button>
+    ),
+  };
+});
 const mutateAsync = vi.fn();
-const push = vi.fn();
-const handOff = vi.fn();
 const server = setupServer();
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "bypass" });
@@ -81,14 +95,10 @@ beforeEach(() => {
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "u-self" } },
   } as unknown as ReturnType<typeof useSession>);
-  // A plain member: may bill only teams they administer, cannot read limits,
-  // and can open the LLM Proxy page.
-  vi.mocked(useHasPermissions).mockImplementation(
-    (permissions) =>
-      ({
-        data: Object.keys(permissions).join() === "llmProxy",
-      }) as unknown as ReturnType<typeof useHasPermissions>,
-  );
+  // A plain member: may bill only teams they administer, cannot read limits.
+  vi.mocked(useHasPermissions).mockReturnValue({
+    data: false,
+  } as unknown as ReturnType<typeof useHasPermissions>);
   const platformTeam = {
     id: "team-platform",
     name: "Platform",
@@ -104,19 +114,53 @@ beforeEach(() => {
   vi.mocked(useOrganization).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useOrganization>);
+  vi.mocked(useLlmModels).mockReturnValue({
+    isPending: false,
+    data: [
+      { id: "gpt-5.4-mini", provider: "openai", isBest: false },
+      { id: "gpt-5.6-sol", provider: "openai", isBest: true },
+      { id: "glm-5.1", provider: "zhipuai", isBest: true },
+    ],
+  } as unknown as ReturnType<typeof useLlmModels>);
+  vi.mocked(useModelsWithApiKeys).mockReturnValue({
+    isPending: false,
+    data: [
+      {
+        modelId: "gpt-5.4-unmapped",
+        provider: "openai",
+        isBest: true,
+        apiKeys: [{ id: "different-openai-key" }],
+      },
+      {
+        modelId: "gpt-5.6-sol",
+        provider: "openai",
+        isBest: true,
+        apiKeys: [{ id: "openai-key" }],
+      },
+      {
+        modelId: "glm-5.1",
+        provider: "zhipuai",
+        isBest: true,
+        apiKeys: [{ id: "zhipu-key" }],
+      },
+    ].map((model) => ({
+      ...model,
+      ignored: false,
+      embeddingDimensions: null,
+      inputModalities: null,
+      outputModalities: null,
+      supportedEndpoints: null,
+    })),
+  } as unknown as ReturnType<typeof useModelsWithApiKeys>);
   vi.mocked(useCreateVirtualApiKey).mockReturnValue({
     isPending: false,
     mutateAsync,
   } as unknown as ReturnType<typeof useCreateVirtualApiKey>);
-  vi.mocked(useHandOffCreatedVirtualKey).mockReturnValue(handOff);
-  vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<
-    typeof useRouter
-  >);
 });
 
 describe("CreateVirtualKeyDialog", () => {
   it.each([false, true])(
-    "creates a pool-only key (future providers: %s)",
+    "keeps the Unified endpoint for a pool-only key (future providers: %s)",
     async (includeFutureProviders) => {
       const user = userEvent.setup();
       vi.mocked(useScopedCapabilities).mockReturnValue({
@@ -190,9 +234,7 @@ describe("CreateVirtualKeyDialog", () => {
         await screen.findByRole("option", { name: /subscription-pool/ }),
       );
       if (includeFutureProviders) {
-        await user.click(
-          screen.getByRole("radio", { name: /Current and future providers/ }),
-        );
+        await pickAllOrganizationProviders(user);
       }
       mutateAsync.mockResolvedValueOnce({
         ...createdKey("standard", []),
@@ -208,7 +250,27 @@ describe("CreateVirtualKeyDialog", () => {
           modelPoolIds: ["pool-1"],
         }),
       });
-      expect(push).toHaveBeenCalledWith("/llm/proxy?key=vk-pool-only");
+      expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+      await user.click(
+        screen.getByRole("button", { name: "See how to use it" }),
+      );
+      expect(
+        screen.getByRole("radio", { name: /Unified Model API/ }),
+      ).toBeChecked();
+      const native = screen.getByRole("radio", { name: /Native provider API/ });
+      expect(native).toBeDisabled();
+      await user.click(native);
+      expect(
+        screen.getByText("https://proxy.example.com/unified-model"),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Model pools" })).toHaveAttribute(
+        "href",
+        "/llm/model-pools",
+      );
+      expect(screen.queryByText(/\/undefined/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/No runnable model example/),
+      ).not.toBeInTheDocument();
     },
   );
 
@@ -224,8 +286,9 @@ describe("CreateVirtualKeyDialog", () => {
     await user.type(screen.getByLabelText("Name"), "Member key");
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(handOff).not.toHaveBeenCalled();
-    expect(push).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Copy key" }),
+    ).not.toBeInTheDocument();
   });
   it("creates the passthrough type supplied by its resource tab without a type selector", async () => {
     const user = userEvent.setup();
@@ -243,7 +306,7 @@ describe("CreateVirtualKeyDialog", () => {
     expect(screen.queryByText("Passthrough")).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Name"), "My passthrough key");
-    await createFromAnyStep(user);
+    await user.click(screen.getByRole("button", { name: "Create key" }));
 
     expect(mutateAsync).toHaveBeenCalledWith({
       data: {
@@ -389,7 +452,7 @@ describe("CreateVirtualKeyDialog", () => {
   });
 
   it.each([false, true])(
-    "creates a future-provider key without known endpoints (can read all provider keys: %s)",
+    "copies and allows editing a future-provider key without known endpoints (can read all provider keys: %s)",
     async (canReadAllProviders) => {
       vi.mocked(useScopedCapabilities).mockReturnValue({
         data: [
@@ -409,9 +472,7 @@ describe("CreateVirtualKeyDialog", () => {
         parentableKeys: [],
         initialProviderApiKeys: [],
       });
-      await user.click(
-        screen.getByRole("radio", { name: /Current and future providers/ }),
-      );
+      await pickAllOrganizationProviders(user);
       // Every shared provider is already in, so the picker offers no keys.
       await user.click(
         screen.getByRole("combobox", {
@@ -430,7 +491,25 @@ describe("CreateVirtualKeyDialog", () => {
           providerApiKeys: [],
         }),
       });
-      expect(push).toHaveBeenCalledWith("/llm/proxy?key=vk-future-only");
+      expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+      await user.click(
+        screen.getByRole("button", { name: "See how to use it" }),
+      );
+      expect(
+        screen.getByText(
+          canReadAllProviders
+            ? /No providers are available/
+            : /Couldn't check which endpoints/,
+        ),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Edit key" })).toHaveAttribute(
+        "href",
+        "/llm/proxy/virtual-keys?edit=vk-future-only",
+      );
+      expect(
+        screen.queryByRole("radiogroup", { name: "Endpoint" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Base URL")).not.toBeInTheDocument();
     },
   );
 
@@ -441,12 +520,9 @@ describe("CreateVirtualKeyDialog", () => {
       initialProviderApiKeys: null,
     });
 
-    expect(screen.getByRole("region", { name: "Access" })).toHaveTextContent(
-      "2 providers",
-    );
-    expect(screen.getByRole("region", { name: "Providers" })).toHaveTextContent(
-      "Team key",
-    );
+    const providers = screen.getByRole("region", { name: "Providers" });
+    expect(providers).toHaveTextContent("Team key");
+    expect(providers).toHaveTextContent("Zhipu key");
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
     expect(mutateAsync).toHaveBeenCalledWith({
@@ -483,7 +559,7 @@ describe("CreateVirtualKeyDialog", () => {
     );
     // The picker adds the provider on the key picked.
     await user.click(
-      await screen.findByRole("option", { name: /^OpenAI\s*Staging key/ }),
+      await screen.findByRole("option", { name: /OpenAI\s*· Staging key/ }),
     );
     expect(screen.getByRole("region", { name: "Providers" })).toHaveTextContent(
       "Staging key",
@@ -500,27 +576,27 @@ describe("CreateVirtualKeyDialog", () => {
       name: "Add a provider, model pool or auto router",
     });
 
-    // Both providers are listed, so the picker has nothing left to add.
+    // Both providers are listed, so only all providers is left to add.
     await user.click(picker);
     expect(
-      await screen.findByText("Everything is already added."),
+      await screen.findByRole("option", { name: /All organization providers/ }),
     ).toBeVisible();
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
     await user.keyboard("{Escape}");
 
-    // Rows are read-only: no key dropdown to switch in place.
+    // A provider with one key has nothing to switch to.
     expect(
-      screen.queryByRole("combobox", { name: "OpenAI key" }),
+      screen.queryByRole("combobox", { name: "Zhipu AI key" }),
     ).not.toBeInTheDocument();
 
     // A removed provider offers each of its keys again, under Providers.
     await user.click(screen.getByRole("button", { name: "Stop using OpenAI" }));
     await user.click(picker);
     expect(
-      await screen.findByRole("option", { name: /^OpenAI\s*Team key/ }),
+      await screen.findByRole("option", { name: /OpenAI\s*· Team key/ }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("option", { name: /^OpenAI\s*Staging key/ }),
+      screen.getByRole("option", { name: /OpenAI\s*· Staging key/ }),
     );
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
@@ -534,9 +610,8 @@ describe("CreateVirtualKeyDialog", () => {
 
     // Picking one key takes the whole provider out of the picker.
     await user.click(picker);
-    expect(
-      await screen.findByText("Everything is already added."),
-    ).toBeVisible();
+    await screen.findByRole("option", { name: /All organization providers/ });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
   it("closes the picker after a pick and shows what was added", async () => {
@@ -576,10 +651,10 @@ describe("CreateVirtualKeyDialog", () => {
     // Providers are offered key by key.
     await screen.findByRole("option", { name: /subscription-pool/ });
     expect(
-      screen.getByRole("option", { name: /^OpenAI\s*Staging key/ }),
+      screen.getByRole("option", { name: /OpenAI\s*· Staging key/ }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("option", { name: /^OpenAI\s*Team key/ }),
+      screen.getByRole("option", { name: /OpenAI\s*· Team key/ }),
     );
     expect(picker).toHaveAttribute("aria-expanded", "false");
     expect(
@@ -598,13 +673,162 @@ describe("CreateVirtualKeyDialog", () => {
     );
     expect(pools).toHaveTextContent("gpt-4.1");
 
-    // A provider opens to its key's details, read-only.
-    await user.click(
-      screen.getByRole("button", { name: "Show OpenAI details" }),
-    );
+    // A provider with several keys switches between them in its row.
+    expect(
+      screen.getByRole("combobox", { name: "OpenAI key" }),
+    ).toHaveTextContent("Team key");
+  });
+
+  it("switches a provider's key in its row and marks the primary one", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard", {
+      parentableKeys: SEVERAL_KEYS,
+      initialProviderApiKeys: null,
+    });
     const providers = screen.getByRole("region", { name: "Providers" });
-    expect(providers).toHaveTextContent("Owner");
-    expect(within(providers).queryByRole("combobox")).not.toBeInTheDocument();
+    // Every primary key is marked, as in the picker.
+    expect(within(providers).getAllByText("Primary")).toHaveLength(2);
+
+    await user.click(screen.getByRole("combobox", { name: "OpenAI key" }));
+    await user.click(
+      await screen.findByRole("option", { name: /^Staging key/ }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "OpenAI key" }),
+    ).toHaveTextContent("Staging key");
+    expect(within(providers).getAllByText("Primary")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        providerApiKeys: [
+          { provider: "openai", providerApiKeyId: "openai-staging" },
+          { provider: "zhipuai", providerApiKeyId: "zhipu-key" },
+        ],
+      }),
+    });
+  });
+
+  it("offers all organization providers only to someone who can use every provider key", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard");
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Add a provider, model pool or auto router",
+      }),
+    );
+    const option = await screen.findByRole("option", {
+      name: /All organization providers/,
+    });
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    expect(option).toHaveTextContent("Needs access to every provider key");
+  });
+
+  it("replaces the listed providers with all organization providers, and back", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [{ resource: "llmProviderApiKey", action: "use", scope: "*" }],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    renderDialog("standard", {
+      parentableKeys: SEVERAL_KEYS,
+      initialProviderApiKeys: null,
+    });
+    await pickAllOrganizationProviders(user);
+    const providers = screen.getByRole("region", { name: "Providers" });
+    expect(providers).toHaveTextContent("All organization providers");
+    expect(providers).not.toHaveTextContent("Team key");
+    expect(
+      screen.getByRole("combobox", { name: "Add a model pool or auto router" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        includeFutureProviders: true,
+        providerApiKeys: [],
+      }),
+    });
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Stop using all organization providers",
+      }),
+    );
+    expect(screen.getByText("No providers yet. Add one above.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
+  });
+
+  it("shows the created key with Copy, and the connection guide on request", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "openai", providerApiKeyId: "provider-key-1" },
+      ]),
+    );
+    renderDialog("standard", { onOpenChange });
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Laptop key created" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Use it in your app in place of a provider key. You can copy it again later from Virtual Keys.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId("virtual-key-value")).toHaveTextContent(
+      "arch_created",
+    );
+    expect(screen.getByRole("button", { name: "Copy key" })).toBeVisible();
+    expect(screen.queryByText("Copy your key")).not.toBeInTheDocument();
+    // Done closes; no corner close button competes with it.
+    expect(
+      screen.queryByRole("button", { name: "Close" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "See how to use it" }));
+    expect(screen.getByText("Copy your key")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "See how to use it" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says only the owner can copy a key created for someone else again", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [{ resource: "llmVirtualKey", action: "update", scope: "*" }],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "openai", providerApiKeyId: "provider-key-1" },
+      ]),
+    );
+    renderDialog("standard");
+    await user.click(screen.getByRole("button", { name: "Key owner" }));
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      data: expect.objectContaining({ ownerId: "u-other" }),
+    });
+    expect(
+      await screen.findByText(
+        "Use it in your app in place of a provider key. Its owner can copy it again later from Virtual Keys.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("closes from the created view with Done", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    mutateAsync.mockResolvedValue(createdKey("passthrough", []));
+    renderDialog("passthrough", { onOpenChange });
+    await user.type(screen.getByLabelText("Name"), "Laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(
+      await screen.findByText(
+        "Send it alongside your own provider key so requests are attributed to you. You can copy it again later from Virtual Keys.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("shows a provider's several endpoint keys as one row", async () => {
@@ -622,7 +846,6 @@ describe("CreateVirtualKeyDialog", () => {
 
     const providers = screen.getByRole("region", { name: "Providers" });
     expect(providers).toHaveTextContent("2 keys");
-    await user.click(screen.getByRole("button", { name: /^Show .* details$/ }));
     expect(providers).toHaveTextContent("Laptop");
     expect(providers).toHaveTextContent("GPU box");
     await user.click(screen.getByRole("button", { name: "Create key" }));
@@ -643,7 +866,7 @@ describe("CreateVirtualKeyDialog", () => {
       initialProviderApiKeys: [],
     });
 
-    expect(screen.getByText("No providers yet — add one above.")).toBeVisible();
+    expect(screen.getByText("No providers yet. Add one above.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
     await user.click(
       screen.getByRole("combobox", {
@@ -654,52 +877,155 @@ describe("CreateVirtualKeyDialog", () => {
     expect(screen.getByRole("button", { name: "Create key" })).toBeEnabled();
   });
 
-  it("opens the LLM Proxy page on the key it created, with the value for its request", async () => {
+  it("hands off a standard key with a runnable request for the endpoint picked", async () => {
     const user = userEvent.setup();
-    const onOpenChange = vi.fn();
-    const created = createdKey("standard", [
-      { provider: "openai", providerApiKeyId: "openai-key" },
-    ]);
-    mutateAsync.mockResolvedValue(created);
-    renderDialog("standard", { onOpenChange });
-    await createFromAnyStep(user);
-
-    // The value goes along in memory only, never in the address.
-    expect(handOff).toHaveBeenCalledWith(created);
-    expect(push).toHaveBeenCalledWith("/llm/proxy?key=vk-created");
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("stays put when the creator cannot open the LLM Proxy page", async () => {
-    const user = userEvent.setup();
-    const onOpenChange = vi.fn();
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: false,
-    } as unknown as ReturnType<typeof useHasPermissions>);
     mutateAsync.mockResolvedValue(
       createdKey("standard", [
         { provider: "openai", providerApiKeyId: "openai-key" },
+        { provider: "zhipuai", providerApiKeyId: "zhipu-key" },
       ]),
     );
-    renderDialog("standard", { onOpenChange });
-    await createFromAnyStep(user);
+    renderDialog("standard");
+    await createAndOpenGuide(user);
 
-    expect(handOff).not.toHaveBeenCalled();
-    expect(push).not.toHaveBeenCalled();
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    const dialog = await screen.findByTestId("virtual-key-create-dialog");
+    expect(within(dialog).getByText("Copy your key")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Connect" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "General" }),
+    ).not.toBeInTheDocument();
+    // The default model is linked to this key and gets a Responses example.
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/unified-model/responses",
+    );
+    expect(dialog).toHaveTextContent('"model": "openai:gpt-5.6-sol"');
+    expect(dialog).not.toHaveTextContent("gpt-5.4-unmapped");
+
+    await user.click(within(dialog).getByText("Native provider API"));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/openai/responses",
+    );
+    expect(dialog).toHaveTextContent('"model": "gpt-5.6-sol"');
+    expect(dialog).toHaveTextContent('"input": "Hello!"');
+    expect(dialog).toHaveTextContent("Authorization: Bearer arch_created");
+    expect(dialog).toHaveTextContent("NameLaptop");
+    expect(dialog).toHaveTextContent("Visible toOnly you");
   });
 
-  it("hands a created key to a caller that shows it itself", async () => {
+  it("hands off a key on current and future providers with a request for its primary keys", async () => {
     const user = userEvent.setup();
-    const onCreated = vi.fn();
-    const created = createdKey("passthrough", []);
-    mutateAsync.mockResolvedValue(created);
-    renderDialog("passthrough", { onCreated });
-    await user.type(screen.getByLabelText("Name"), "Laptop");
-    await createFromAnyStep(user);
+    vi.mocked(useLlmProviderApiKeys).mockReturnValue({
+      data: [
+        { id: "openai-key", provider: "openai", isPrimary: true, userId: null },
+      ],
+    } as unknown as ReturnType<typeof useLlmProviderApiKeys>);
+    mutateAsync.mockResolvedValue({
+      ...createdKey("standard", []),
+      includeFutureProviders: true,
+    });
+    renderDialog("standard");
+    await createAndOpenGuide(user);
 
-    expect(onCreated).toHaveBeenCalledWith(created);
-    expect(push).not.toHaveBeenCalled();
+    const dialog = await screen.findByTestId("virtual-key-create-dialog");
+    expect(dialog).toHaveTextContent('"model": "openai:gpt-5.6-sol"');
+  });
+
+  it("offers image-only mapped Azure deployments with generation and multipart edit examples", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useModelsWithApiKeys).mockReturnValue({
+      isPending: false,
+      data: [
+        {
+          modelId: "studio-images",
+          provider: "azure",
+          isBest: true,
+          apiKeys: [{ id: "azure-key" }],
+          ignored: false,
+          embeddingDimensions: null,
+          inputModalities: ["text", "image"],
+          outputModalities: ["image"],
+          supportedEndpoints: null,
+        },
+      ],
+    } as unknown as ReturnType<typeof useModelsWithApiKeys>);
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "azure", providerApiKeyId: "azure-key" },
+      ]),
+    );
+    renderDialog("standard");
+    await createAndOpenGuide(user);
+    const dialog = await screen.findByTestId("virtual-key-create-dialog");
+    expect(dialog).not.toHaveTextContent("/unified-model/images");
+    expect(dialog).toHaveTextContent(
+      "Choose the native provider API for image generation examples.",
+    );
+    await user.click(within(dialog).getByText("Native provider API"));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/azure/images/generations",
+    );
+    expect(dialog).toHaveTextContent('"model": "studio-images"');
+    expect(dialog).not.toHaveTextContent('"messages"');
+    await user.click(within(dialog).getByLabelText("Image operation"));
+    await user.click(screen.getByRole("option", { name: "Edit an image" }));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/azure/images/edits",
+    );
+    expect(dialog).toHaveTextContent("image[]=@edit.png");
+    expect(dialog).toHaveTextContent("Authorization: Bearer arch_created");
+    expect(dialog).toHaveTextContent("Save your input image as edit.png");
+    expect(dialog).not.toHaveTextContent("Content-Type: application/json");
+  });
+
+  it("uses a Copilot model's published Responses endpoint in the native example", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useModelsWithApiKeys).mockReturnValue({
+      isPending: false,
+      data: [
+        {
+          modelId: "gpt-5.4-codex",
+          provider: "github-copilot",
+          isBest: true,
+          apiKeys: [{ id: "copilot-key" }],
+          ignored: false,
+          embeddingDimensions: null,
+          inputModalities: null,
+          outputModalities: null,
+          supportedEndpoints: ["/responses"],
+        },
+      ],
+    } as unknown as ReturnType<typeof useModelsWithApiKeys>);
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "github-copilot", providerApiKeyId: "copilot-key" },
+      ]),
+    );
+    renderDialog("standard");
+    await createAndOpenGuide(user);
+
+    const dialog = await screen.findByTestId("virtual-key-create-dialog");
+    await user.click(within(dialog).getByText("Native provider API"));
+    expect(dialog).toHaveTextContent(
+      "https://proxy.example.com/github-copilot/responses",
+    );
+    expect(dialog).toHaveTextContent('"model": "gpt-5.4-codex"');
+  });
+
+  it("offers only native routes to a passthrough key and keeps the caller's provider key", async () => {
+    const user = userEvent.setup();
+    mutateAsync.mockResolvedValue(createdKey("passthrough", []));
+    renderDialog("passthrough");
+    await user.type(screen.getByLabelText("Name"), "Laptop");
+    await createAndOpenGuide(user);
+
+    const dialog = await screen.findByTestId("virtual-key-create-dialog");
+    expect(
+      within(dialog).getByRole("radio", { name: /Unified Model API/ }),
+    ).toBeDisabled();
+    expect(dialog).toHaveTextContent("Authorization: Bearer $OPENAI_API_KEY");
+    expect(dialog).toHaveTextContent("X-Archestra-Virtual-Key: arch_created");
   });
 
   it("makes the creator the owner and hides the owner field from members", async () => {
@@ -716,7 +1042,7 @@ describe("CreateVirtualKeyDialog", () => {
       "Self Admin's virtual key (2)",
     );
     expect(screen.queryByLabelText("Owner")).not.toBeInTheDocument();
-    await createFromAnyStep(user);
+    await createAndOpenGuide(user);
 
     expect(mutateAsync).toHaveBeenCalledWith({
       data: expect.not.objectContaining({ ownerId: expect.anything() }),
@@ -732,8 +1058,25 @@ describe("CreateVirtualKeyDialog", () => {
   });
 });
 
-async function createFromAnyStep(user: ReturnType<typeof userEvent.setup>) {
+/** Creates the key, then opens the connection guide from the created view. */
+async function createAndOpenGuide(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Create key" }));
+  await user.click(
+    await screen.findByRole("button", { name: "See how to use it" }),
+  );
+}
+
+async function pickAllOrganizationProviders(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.click(
+    screen.getByRole("combobox", {
+      name: "Add a provider, model pool or auto router",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("option", { name: /All organization providers/ }),
+  );
 }
 
 const SEVERAL_KEYS = [
@@ -757,7 +1100,6 @@ function createdKey(
   providerApiKeys: Array<{ provider: string; providerApiKeyId: string }>,
 ) {
   return {
-    id: "vk-created",
     value: "arch_created",
     name: "Laptop",
     keyType,
@@ -777,7 +1119,6 @@ function renderDialog(
   keyType: "standard" | "passthrough",
   options: {
     onOpenChange?: (open: boolean) => void;
-    onCreated?: (key: CreatedVirtualKey) => void;
     existingKeys?: Array<{
       authorId: string;
       keyType: "standard" | "passthrough";
@@ -814,8 +1155,8 @@ function renderDialog(
                 ? [{ provider: "openai", providerApiKeyId: "provider-key-1" }]
                 : undefined))
         }
+        connectionBaseUrl="https://proxy.example.com"
         defaultExpirationSeconds={null}
-        onCreated={options.onCreated}
         currentUser={{ id: "u-self", name: "Self Admin" }}
         existingKeys={
           (options.existingKeys ?? [

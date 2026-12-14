@@ -180,21 +180,6 @@ describe("GET /v1/tunnels/:tunnelId", () => {
     expect(noFolder).toBeNull();
   });
 
-  test("says that auto-update is off when the deployment turned it off", async () => {
-    config.mcpBridge.autoUpdateEnabled = false;
-    await served.writeProgram({
-      file: "archestra-linux-arm64",
-      content: "program for Linux arm64",
-    });
-
-    const program = await syncedProgram({
-      // As `uname` prints it: the same target.
-      "x-tunnel-client-target": "Linux-aarch64",
-    });
-
-    expect(program).toMatchObject({ auto_update: false });
-  });
-
   test("gives the command or the URL of the catalog item, and Stop", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

@@ -3,7 +3,7 @@
 //!
 //! The MCP bridge sends both with each request. Archestra answers a sync
 //! with the program that it serves for that target, and the two checksums
-//! say if they are the same program: see [`crate::bridge::update`].
+//! say if they are the same program: see [`crate::update`].
 
 use std::io;
 use std::path::Path;

@@ -980,30 +980,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         delete settled.refused;
       }
     }
-    // 0 for the request's last tool result; above 0 for one the client
-    // replays from earlier in its history. One line per request: a client
-    // replays the same results on every request.
-    const unreleased = context.toolResults.flatMap((answer, index) =>
-      result.toolResultUpdates[answer.id]?.code === "unreleased_call"
-        ? [context.toolResults.length - 1 - index]
-        : [],
-    );
-    if (unreleased.length > 0) {
-      logger.info(
-        {
-          sessionId: governed.session_id,
-          callerId: governed.caller_id,
-          thread: trustedContext?.thread ?? "none",
-          count: unreleased.length,
-          minLaterResults: Math.min(...unreleased),
-          maxLaterResults: Math.max(...unreleased),
-          contiguous:
-            Math.max(...unreleased) - Math.min(...unreleased) ===
-            unreleased.length - 1,
-        },
-        "OpenAPPA has no record of releasing the calls these tool results answer",
-      );
-    }
     for (const [id, notice] of unansweredNotices) {
       result.toolResultUpdates[id] = {
         content: notice,
@@ -1062,6 +1038,37 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           denied: true,
           offers: [],
         };
+    }
+    // After the proxy's own answers replace the runtime's, so a call the proxy
+    // answered itself is not counted. `laterResults` is 0 for the request's
+    // last tool result and above 0 for one the client replays from earlier in
+    // its history. One line per request: a client replays the same results on
+    // every request.
+    const unreleased = context.toolResults.flatMap((answer, index) => {
+      const update = result.toolResultUpdates[answer.id];
+      return update?.code === "unreleased_call"
+        ? [
+            {
+              callId: answer.id,
+              tool: answer.name,
+              unreleased: update.unreleased,
+              laterResults: context.toolResults.length - 1 - index,
+            },
+          ]
+        : [];
+    });
+    if (unreleased.length > 0) {
+      logger.info(
+        {
+          sessionId: governed.session_id,
+          callerId: governed.caller_id,
+          parentId: governed.parent_id,
+          thread: trustedContext?.thread ?? "none",
+          count: unreleased.length,
+          results: unreleased,
+        },
+        "OpenAPPA has no record of releasing the calls these tool results answer",
+      );
     }
     binding.pendingRemedyContinuation = await hasRemedyOfferResult({
       binding,

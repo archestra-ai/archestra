@@ -80,13 +80,13 @@ pub(super) fn stop(home: &Path) -> Result<bool, AutostartError> {
     )
 }
 
-/// `archestra bridge enable-auto-start` on Linux.
+/// `archestra enable-auto-start` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn enable(options: &Options<'_>) -> Result<(), AutostartError> {
     add_to_login(options, &mut SystemSystemctl)
 }
 
-/// `archestra bridge disable-auto-start` on Linux.
+/// `archestra disable-auto-start` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn disable(home: &Path) -> Result<bool, AutostartError> {
     remove_from_login(home, &mut SystemSystemctl)
@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(
             unit,
             format!(
-                "[Unit]\nDescription=Archestra MCP bridge\n\n[Service]\nExecStart=\"{}\" \"bridge\" \"start\" \"--config\" \"{}\" \"--background\"\nEnvironment=\"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\"\n\n[Install]\nWantedBy=default.target\n",
+                "[Unit]\nDescription=Archestra MCP bridge\n\n[Service]\nExecStart=\"{}\" \"background\" \"--config\" \"{}\"\nEnvironment=\"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\"\n\n[Install]\nWantedBy=default.target\n",
                 program.display(),
                 fixture.config_path.display()
             )
@@ -695,7 +695,7 @@ mod tests {
             [
                 "stop".to_owned(),
                 format!(
-                    "start {} bridge start --config {} --background",
+                    "start {} background --config {}",
                     program.display(),
                     fixture.config_path.display()
                 ),
@@ -705,7 +705,7 @@ mod tests {
         let entry_text = fs::read_to_string(desktop_entry_path(home)).expect("read");
         assert!(entry_text.starts_with("[Desktop Entry]\nType=Application\n"));
         assert!(entry_text.contains(&format!(
-            "Exec=env \"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\" \"{}\" \"bridge\" \"start\" \"--config\" \"{}\" \"--background\"\n",
+            "Exec=env \"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\" \"{}\" \"background\" \"--config\" \"{}\"\n",
             program.display(),
             fixture.config_path.display()
         )));

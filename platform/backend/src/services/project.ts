@@ -6,6 +6,10 @@ import {
 } from "@archestra/shared";
 import { sql } from "drizzle-orm";
 import { isGlobalAdmin } from "@/auth";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import {
@@ -81,6 +85,12 @@ class ProjectService {
     /** Explicit starting audience; validated by the caller before it lands. */
     initialPermissionGrants?: ResourcePermissionGrant[];
   }): Promise<Project> {
+    await assertLabelsWritable({
+      organizationId: params.organizationId,
+      kind: "project",
+      currentIds: [],
+      nextLabels: params.labels,
+    });
     const name = params.name.trim();
     const invalid = validateProjectName(name);
     if (invalid) {
@@ -138,6 +148,12 @@ class ProjectService {
     icon?: string | null;
     labels?: LabelWithDetails[];
   }): Promise<{ project: Project; filesMoved: number }> {
+    await assertLabelsWritable({
+      organizationId: params.organizationId,
+      kind: "project",
+      currentIds: [],
+      nextLabels: params.labels,
+    });
     const meta = await ConversationModel.getOwnedMeta({
       id: params.conversationId,
       userId: params.userId,
@@ -443,6 +459,12 @@ class ProjectService {
     labels?: LabelWithDetails[];
   }): Promise<void> {
     const project = await this.requireManageable(params);
+    await assertLabelsWritable({
+      organizationId: params.organizationId,
+      kind: "project",
+      currentIds: [project.id],
+      nextLabels: params.labels,
+    });
     const fields: {
       name?: string;
       description?: string | null;
@@ -527,7 +549,8 @@ class ProjectService {
   /**
    * Whether the caller may manage the project (owner or project admin) — the
    * gate {@link setInstructions} applies, for callers that write the
-   * instructions file through another path (the agent file tools).
+   * instructions file through another path (the agent file tools). A project
+   * managed as code throws the lock's refusal rather than answering false.
    */
   async canManage(params: {
     id: string;
@@ -589,6 +612,11 @@ class ProjectService {
     ) {
       throw new ApiError(404, "Project not found");
     }
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "project",
+      ids: [project.id],
+    });
     await ProjectModel.delete(params.id);
   }
 
@@ -1277,6 +1305,22 @@ class ProjectService {
     organizationId: string;
     userId: string;
   }): Promise<Project> {
+    const project = await this.findManageable(params);
+    if (!project) throw new ApiError(404, "Project not found");
+    // Every caller edits the project (fields, sharing, instructions).
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "project",
+      ids: [project.id],
+    });
+    return project;
+  }
+
+  private async findManageable(params: {
+    id: string;
+    organizationId: string;
+    userId: string;
+  }): Promise<Project | null> {
     const owned = await ProjectModel.findByIdForOwner({
       id: params.id,
       userId: params.userId,
@@ -1291,7 +1335,7 @@ class ProjectService {
     ) {
       return project;
     }
-    throw new ApiError(404, "Project not found");
+    return null;
   }
 
   private async callerIsProjectAdmin(params: {

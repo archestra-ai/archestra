@@ -1,5 +1,9 @@
 import { ADMIN_ROLE_NAME, calculatePaginationMeta } from "@archestra/shared";
 import type { z } from "zod";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
@@ -79,6 +83,12 @@ export async function createTeam(
 ) {
   const { userId, organizationId } = params;
   const { name, description, parentId, labels, roles } = params.body;
+  await assertLabelsWritable({
+    organizationId,
+    kind: "team",
+    currentIds: [],
+    nextLabels: labels,
+  });
   await validateTeamRoles({ roles, organizationId, userId });
   await assertValidTeamParent({ parentId: parentId ?? null, organizationId });
   await validateInheritedTeamRoles({
@@ -150,6 +160,13 @@ export async function updateTeam(
   ) {
     throw new ApiError(403, "You are not authorized to update this team");
   }
+  await assertNotManaged({ organizationId, kind: "team", ids: [id] });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "team",
+    currentIds: [id],
+    nextLabels: body.labels,
+  });
 
   if (body.parentId !== undefined) {
     if (body.parentId !== existingTeam.parentId && !canUpdateTeams) {
@@ -190,6 +207,7 @@ export async function deleteTeam(params: TeamCaller & { id: string }) {
   if (!(await userHasPermission(userId, organizationId, "team", "delete"))) {
     throw new ApiError(403, "You are not authorized to delete this team");
   }
+  await assertNotManaged({ organizationId, kind: "team", ids: [id] });
   if (!(await TeamModel.delete(id))) {
     throw new ApiError(404, "Team not found");
   }
@@ -494,6 +512,12 @@ async function findManageableTeam(
   if (!allowed) {
     throw new ApiError(403, `You must be a team admin to ${params.action}`);
   }
+  // Members, their roles and synced groups are part of a managed team.
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "team",
+    ids: [params.id],
+  });
   return team;
 }
 

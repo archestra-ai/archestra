@@ -30,10 +30,11 @@ checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
 
 [[package]]
 name = "archestra_cli"
-version = "0.1.13"
+version = "0.1.16"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "dreamer_core",
  "fastrand",
  "reqwest",
  "rustix",
@@ -244,6 +245,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "dreamer_core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

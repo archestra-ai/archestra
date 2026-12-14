@@ -173,6 +173,22 @@ export const RouteId = {
   UploadRoomFile: "uploadRoomFile",
   GetRoomFile: "getRoomFile",
 
+  // Dreamer Routes
+  PostDreamerRecords: "postDreamerRecords",
+  GetDreamerRecords: "getDreamerRecords",
+  GetDreamerRecord: "getDreamerRecord",
+  PutDreamerSetup: "putDreamerSetup",
+  StartDreamerRun: "startDreamerRun",
+  GetDreamerRuns: "getDreamerRuns",
+  GetDreamerRun: "getDreamerRun",
+  GetDreamerInsights: "getDreamerInsights",
+  GetDreamerInsight: "getDreamerInsight",
+  GetDreamerProposals: "getDreamerProposals",
+  GetDreamerProposal: "getDreamerProposal",
+  PutDreamerLabel: "putDreamerLabel",
+  DeleteDreamerLabel: "deleteDreamerLabel",
+  DeleteDreamerRecord: "deleteDreamerRecord",
+
   // Config Routes
   GetConfig: "getConfig",
   GetBootstrap: "getBootstrap",
@@ -1236,6 +1252,8 @@ export const RouteId = {
   GetDesktopDeviceServerLog: "getDesktopDeviceServerLog",
   // white-label-ok: wire identifier of the `archestra` program's download, not copy
   DownloadArchestraCli: "downloadArchestraCli",
+  // white-label-ok: wire identifier of the `archestra` program's update check, not copy
+  GetArchestraCliInfo: "getArchestraCliInfo",
   // white-label-ok: wire identifier of the `archestra` program's install script, not copy
   GetArchestraCliInstallScript: "getArchestraCliInstallScript",
   // white-label-ok: wire identifier of the `archestra` program's install script, not copy

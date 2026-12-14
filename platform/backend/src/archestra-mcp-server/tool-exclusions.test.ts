@@ -396,22 +396,18 @@ describe("Auto-tool-mode exclusions", () => {
         excludedToolIds: [excludedTool.id],
       });
 
-      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValue({
-        content: [{ type: "text", text: "ok" }],
-        isError: false,
-      } as any);
-
       const recovered = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
         { tool_name: "deploy", tool_args: {} },
         context,
       );
-      // No ambiguity anymore, and the excluded name never surfaces
+      // No ambiguity anymore: the one visible tool is named, the excluded one never surfaces
+      expect(recovered.structuredContent).toMatchObject({
+        archestraError: { code: "inexact_tool_name" },
+      });
+      expect(resultText(recovered)).toContain("alpha__deploy");
       expect(resultText(recovered)).not.toContain("beta__deploy");
-      expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledTimes(1);
-      const dispatchedCall = vi.mocked(mcpClient.executeToolCallForOwner).mock
-        .calls[0][0];
-      expect(dispatchedCall.name).toBe("alpha__deploy");
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });
   });
 });

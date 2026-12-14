@@ -47,7 +47,10 @@ export function RemoteUserSelect({
   source = "members",
   disabled,
   excludeIds,
+  valuePrefix,
 }: {
+  /** Put before the chosen user's name on the trigger, e.g. "Owned by". */
+  valuePrefix?: string;
   value: string;
   onValueChange: (value: string) => void;
   placeholder?: string;
@@ -93,6 +96,13 @@ export function RemoteUserSelect({
   const hasNext =
     search === debouncedSearch &&
     (page + 1 < (pageQuery.pages?.length ?? 0) || pageQuery.hasNextPage);
+  const triggerLabel =
+    value === pinnedOption?.value
+      ? pinnedOption.label
+      : selected?.name ||
+        (searchMode === "name_or_email" ? selected?.email : undefined) ||
+        value ||
+        placeholder;
   const select = (id: string, row?: UserOption) => {
     setPicked(row);
     onValueChange(id);
@@ -113,14 +123,9 @@ export function RemoteUserSelect({
           disabled={disabled}
         >
           <span>
-            {value === pinnedOption?.value
-              ? pinnedOption.label
-              : selected?.name ||
-                (searchMode === "name_or_email"
-                  ? selected?.email
-                  : undefined) ||
-                value ||
-                placeholder}
+            {valuePrefix && value
+              ? `${valuePrefix} ${triggerLabel}`
+              : triggerLabel}
           </span>
           <ChevronDown />
         </Button>

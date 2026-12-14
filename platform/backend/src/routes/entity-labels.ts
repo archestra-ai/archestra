@@ -27,7 +27,8 @@ export function registerEntityLabelRoutes(
     tag: string;
     /** Plural entity name for the endpoint descriptions, e.g. `skills`. */
     entityNamePlural: string;
-    model: EntityLabelModel;
+    /** The label model, or one per organization when the junction carries it. */
+    model: EntityLabelModel | ((organizationId: string) => EntityLabelModel);
     keysOperationId: RouteId;
     valuesOperationId: RouteId;
     /**
@@ -51,6 +52,8 @@ export function registerEntityLabelRoutes(
     valuesOperationId,
     authorize,
   } = options;
+  const modelFor = (organizationId: string) =>
+    typeof model === "function" ? model(organizationId) : model;
 
   fastify.get(
     `${basePath}/labels/keys`,
@@ -67,7 +70,10 @@ export function registerEntityLabelRoutes(
         ? await authorize({ organizationId, userId: user.id })
         : undefined;
       return reply.send(
-        await model.getAllKeys(organizationId, scope?.ownerIds),
+        await modelFor(organizationId).getAllKeys(
+          organizationId,
+          scope?.ownerIds,
+        ),
       );
     },
   );
@@ -91,12 +97,15 @@ export function registerEntityLabelRoutes(
         : undefined;
       return reply.send(
         key
-          ? await model.getValuesByKey({
+          ? await modelFor(organizationId).getValuesByKey({
               organizationId,
               key,
               ownerIds: scope?.ownerIds,
             })
-          : await model.getAllValues(organizationId, scope?.ownerIds),
+          : await modelFor(organizationId).getAllValues(
+              organizationId,
+              scope?.ownerIds,
+            ),
       );
     },
   );

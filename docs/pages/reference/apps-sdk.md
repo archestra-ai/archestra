@@ -93,7 +93,12 @@ A tool runs as the viewer, with the viewer's own MCP credentials: their personal
 
 When the viewer has not connected the tool's MCP server, or must reconnect it, the call rejects with `{ code: "auth_required", url }`. Show the error message with `url` as a link. Once the viewer connects, the next call succeeds.
 
-An app can call only its assigned tools and its own storage, file, and LLM methods. `tools.call` also runs the built-in file tools that `archestra.files` does not wrap, such as [`read_file`](/docs/reference/archestra-mcp-server#read_file) and [`edit_file`](/docs/reference/archestra-mcp-server#edit_file). It runs two usage reports too, with no assignment: [`get_team_statistics`](/docs/reference/archestra-mcp-server#get_team_statistics) for each team's requests, tokens, and cost, and [`get_llm_usage`](/docs/reference/archestra-mcp-server#get_llm_usage) for usage grouped by day, team, agent, person, model, and more. They return the numbers the Costs page shows, limited to what the viewer may see there, so an app can chart them. A viewer without access to usage data gets an error; show an empty state for it. Assign tools from the app's **Tools** tab in the MCP Registry, or with the `tools` argument of [`scaffold_app`](/docs/reference/archestra-mcp-server#scaffold_app) and [`set_app_tools`](/docs/reference/archestra-mcp-server#set_app_tools). Assignable tools come from the app's [environment](/docs/admin/environments) and the Default environment.
+An app can call only its assigned tools and its own storage, file, and LLM methods. `tools.call` also runs the built-in file tools that `archestra.files` does not wrap, such as [`read_file`](/docs/reference/archestra-mcp-server#read_file) and [`edit_file`](/docs/reference/archestra-mcp-server#edit_file). Assign tools from the app's **Tools** tab in the MCP Registry, or with the `tools` argument of [`scaffold_app`](/docs/reference/archestra-mcp-server#scaffold_app) and [`set_app_tools`](/docs/reference/archestra-mcp-server#set_app_tools). Assignable tools come from the app's [environment](/docs/admin/environments) and the Default environment.
+
+Two usage reports need no assignment. They return what the viewer may see on the Costs page, and reject for a viewer without access:
+
+- [`get_team_statistics`](/docs/reference/archestra-mcp-server#get_team_statistics) - Requests, tokens, and cost per team.
+- [`get_llm_usage`](/docs/reference/archestra-mcp-server#get_llm_usage) - Usage grouped by day, team, agent, person, or model.
 
 ### LLM
 

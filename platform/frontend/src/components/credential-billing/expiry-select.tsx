@@ -39,6 +39,11 @@ export function ExpirySelect({
             DAY_MS / 2,
         )
       : undefined;
+  const inlineText = !inlineLabel
+    ? null
+    : !value
+      ? "Never expires"
+      : `Expires ${format(value, preset ? "MMM d, yyyy" : "MMM d, yyyy · HH:mm")}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -49,33 +54,23 @@ export function ExpirySelect({
           className="w-full min-w-0 justify-between font-normal"
           aria-label="Expires"
         >
-          {inlineLabel ? (
-            <span className="flex min-w-0 items-center gap-2">
-              <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {!value
-                  ? "Never expires"
-                  : `Expires ${format(value, preset ? "MMM d, yyyy" : "MMM d, yyyy · HH:mm")}`}
-              </span>
-            </span>
-          ) : (
-            <span className="flex min-w-0 items-center gap-2">
-              <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
-              {/* A preset's name never shrinks; the date beside it gives way. */}
-              <span className={preset ? "shrink-0" : "truncate"}>
-                {!value
+          <span className="flex min-w-0 items-center gap-2">
+            <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
+            {/* A preset's name never shrinks; the date beside it gives way. */}
+            <span className={preset && !inlineText ? "shrink-0" : "truncate"}>
+              {inlineText ??
+                (!value
                   ? "Never"
                   : preset
                     ? `${preset.days} days`
-                    : format(value, "MMM d, yyyy · HH:mm")}
-              </span>
-              {preset && value && (
-                <span className="truncate text-muted-foreground">
-                  · {format(value, "MMM d, yyyy")}
-                </span>
-              )}
+                    : format(value, "MMM d, yyyy · HH:mm"))}
             </span>
-          )}
+            {preset && value && !inlineText && (
+              <span className="truncate text-muted-foreground">
+                · {format(value, "MMM d, yyyy")}
+              </span>
+            )}
+          </span>
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>

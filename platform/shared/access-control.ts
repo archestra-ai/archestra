@@ -651,6 +651,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.StartDesktopDeviceSignIn]: {},
   [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
+  [RouteId.GetArchestraCliInfo]: {},
   [RouteId.GetArchestraCliInstallScript]: {},
   [RouteId.GetArchestraCliPowershellInstallScript]: {},
   [RouteId.GetDesktopTunnel]: {},

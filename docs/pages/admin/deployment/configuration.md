@@ -802,7 +802,7 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Default: `8000` (8 seconds)
   - Keep it below the request timeout of the load balancer in front of the API. Otherwise the load balancer ends every idle poll with an error.
 
-- **`ARCHESTRA_MCP_BRIDGE_AUTO_UPDATE_ENABLED`** - Lets the MCP bridge on a user's computer update by itself when Archestra serves another version. Set it to `false` to make each user run `archestra update`.
+- **`ARCHESTRA_MCP_BRIDGE_AUTO_UPDATE_ENABLED`** - Lets the `archestra` program on a user's computer update by itself when Archestra serves another version. Set it to `false` to make each user run `archestra update`.
   - Default: `true`
 
 - **`ARCHESTRA_CLI_DIR`** - Folder that holds the `archestra` programs that the Device tab of Personal Settings offers for download. Users run `archestra bridge start` to start the MCP bridge.

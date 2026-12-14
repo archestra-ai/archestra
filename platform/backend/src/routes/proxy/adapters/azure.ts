@@ -319,6 +319,7 @@ export const azureAdapterFactory: LLMProvider<
         defaultHeaders: options.defaultHeaders,
         fetch: customFetch,
         openai: client,
+        chatBackingModel: options.azureChatBackingModel,
       };
     }
 

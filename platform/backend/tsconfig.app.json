@@ -468,6 +468,7 @@
     "src/k8s/mcp-server-runtime/hibernation.ee.ts",
     "src/k8s/mcp-server-runtime/image-prepuller.ee.ts",
     "src/k8s/mcp-server-runtime/image-pull-policy.ts",
+    "src/k8s/mcp-server-runtime/install-value-security.ts",
     "src/k8s/mcp-server-runtime/index.ts",
     "src/k8s/mcp-server-runtime/k8s-deployment.ts",
     "src/k8s/mcp-server-runtime/k8s-yaml-generator.ts",

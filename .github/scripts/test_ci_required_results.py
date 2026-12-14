@@ -31,14 +31,15 @@ class RequiredResultTests(unittest.TestCase):
             env=os.environ | {
                 "INPUTS_RESULT": "success", "RUN_SHARDS": "true",
                 "DEPENDENCIES_RESULT": "success", "SHARDS_RESULT": "success",
-                "LIMITS_RESULT": "success",
+                "LIMITS_RESULT": "success", "CONNECT_SETUP_RESULT": "success",
             } | overrides,
             capture_output=True, text=True,
         )
 
     def test_backend_requires_successful_preparation_and_every_shard(self):
         self.assertEqual(self.backend().returncode, 0)
-        for variable in ("INPUTS_RESULT", "DEPENDENCIES_RESULT", "SHARDS_RESULT", "LIMITS_RESULT"):
+        for variable in ("INPUTS_RESULT", "DEPENDENCIES_RESULT", "SHARDS_RESULT", "LIMITS_RESULT",
+                         "CONNECT_SETUP_RESULT"):
             for result in ("failure", "cancelled", "skipped", ""):
                 with self.subTest(variable=variable, result=result):
                     self.assertNotEqual(self.backend(**{variable: result}).returncode, 0)
@@ -47,12 +48,15 @@ class RequiredResultTests(unittest.TestCase):
         skipped = {
             "RUN_SHARDS": "false", "DEPENDENCIES_RESULT": "skipped",
             "SHARDS_RESULT": "skipped", "LIMITS_RESULT": "skipped",
+            "CONNECT_SETUP_RESULT": "skipped",
         }
         self.assertEqual(self.backend(**skipped).returncode, 0)
-        # A usage-limits job that ran and failed is not a skip.
-        self.assertNotEqual(
-            self.backend(**skipped | {"LIMITS_RESULT": "failure"}).returncode, 0
-        )
+        # A usage-limits or connect setup job that ran and failed is not a skip.
+        for variable in ("LIMITS_RESULT", "CONNECT_SETUP_RESULT"):
+            with self.subTest(variable=variable):
+                self.assertNotEqual(
+                    self.backend(**skipped | {variable: "failure"}).returncode, 0
+                )
         for result in ("failure", "cancelled", ""):
             with self.subTest(result=result):
                 self.assertNotEqual(

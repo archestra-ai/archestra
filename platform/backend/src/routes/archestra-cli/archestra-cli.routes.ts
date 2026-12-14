@@ -2,7 +2,6 @@ import { createReadStream } from "node:fs";
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import config from "@/config";
 import { ARCHESTRA_CLI_DOWNLOAD_PREFIX } from "@/routes/route-paths";
 import {
   INSTALL_PS1,
@@ -77,7 +76,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return {
         version: program.version,
         sha256: program.sha256,
-        auto_update: config.mcpBridge.autoUpdateEnabled,
+        auto_update: true,
       };
     },
   );

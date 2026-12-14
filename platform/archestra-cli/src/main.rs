@@ -1,7 +1,8 @@
 //! `archestra`: the command line of the Archestra program for a user's
 //! computer. `archestra install`, the actions of the MCP bridge (`archestra
-//! bridge start`, `stop`, `enable-auto-start`, `disable-auto-start`),
-//! `archestra update` and `archestra uninstall`. Where rooms are on, also
+//! bridge start`, `stop`, `status`), `archestra enable-auto-start`,
+//! `archestra disable-auto-start`, `archestra update` and `archestra
+//! uninstall`. Where rooms are on, also
 //! `archestra rooms`; where the dreamer is on, also `archestra dreamer`. The
 //! OS runs `archestra background`.
 
@@ -93,8 +94,8 @@ fn main() -> ExitCode {
         }),
         Command::BridgeStop => or_report(bridge::stop::run()),
         Command::BridgeStatus => or_report(bridge::status::run()),
-        Command::BridgeEnableAutoStart => or_report(bridge::at_login::enable()),
-        Command::BridgeDisableAutoStart => or_report(bridge::at_login::disable()),
+        Command::EnableAutoStart => or_report(bridge::at_login::enable()),
+        Command::DisableAutoStart => or_report(bridge::at_login::disable()),
         Command::Update => or_report(update::run()),
         Command::Uninstall => or_report(uninstall::run()),
         Command::Rooms(args) => or_report(rooms::run(args)),

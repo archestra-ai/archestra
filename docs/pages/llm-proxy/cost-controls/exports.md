@@ -24,7 +24,7 @@ Open **Usage**, set up the [cost explorer](/docs/insights/usage#slice-usage-in-t
 
 Script the same numbers when a scheduled file does not fit, such as a nightly job that loads them into your own billing system. The footer of the cost explorer shows the exact request behind the current view, so you can copy it.
 
-- [`GET /api/statistics/llm-usage`](/docs/reference/api/operations#tag/statistics/GET/api/statistics/llm-usage) groups requests, tokens, and spend by any mix of day, team, agent, person, credential, provider, and model. It also groups by `invocation` (whether an agent made the requests as a subagent of another agent), `parentAgentId` (the agent that delegated), and `rootAgentId` (the agent that started the run, with its subagents' usage rolled up into it); for example, `groupBy=parentAgentId,agentId&invocation=delegated` reports subagent usage across sessions.
+- [`GET /api/statistics/llm-usage`](/docs/reference/api/operations#tag/statistics/GET/api/statistics/llm-usage) groups requests, tokens, and spend by any mix of day, team, agent, person, credential, provider, and model.
 - Send an [API key](/docs/reference/api#authentication) in the `Authorization` header. The key sees what its owner can see, so organization-wide figures need [`usage:read`](/docs/reference/permissions#usage:read).
 
 ## Schedule Exports to Object Storage

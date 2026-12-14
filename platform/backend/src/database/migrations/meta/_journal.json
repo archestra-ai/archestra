@@ -4789,6 +4789,13 @@
       "when": 1797149157474,
       "tag": "0683_unusual_supreme_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 684,
+      "version": "7",
+      "when": 1797236653378,
+      "tag": "0684_equal_shaman",
+      "breakpoints": true
     }
   ]
 }

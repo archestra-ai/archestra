@@ -214,6 +214,7 @@ beforeEach(() => {
     canEdit: true,
     canDeleteApp: true,
     isPending: false,
+    lockedReason: undefined,
   });
   vi.mocked(useAssignableTeams).mockReturnValue({
     data: [],

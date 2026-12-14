@@ -1,4 +1,4 @@
-import { LABEL_RESERVED_CHARS } from "@archestra/shared";
+import { LABEL_RESERVED_CHARS, type IacManagedLabel } from "@archestra/shared";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
@@ -59,6 +59,15 @@ export const LabelGetResponseSchema = z.object({
   key: labelKeySchema,
   value: labelValueSchema,
 });
+
+/**
+ * The organization's IaC-managed label: objects carrying it can only be
+ * changed by service accounts. Same character rules as any label.
+ */
+export const IacManagedLabelSchema = z.object({
+  key: labelKeySchema,
+  value: labelValueSchema,
+}) satisfies z.ZodType<IacManagedLabel>;
 
 export type LabelKey = z.infer<typeof SelectLabelKeySchema>;
 export type InsertLabelKey = z.infer<typeof InsertLabelKeySchema>;

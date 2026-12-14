@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import {
   EnvironmentLabelModel,
@@ -88,6 +89,11 @@ export async function deleteEnvironmentAndReassign(params: {
   if (!environment) throw new ApiError(404, "Environment not found");
   // Before anything moves: a refused delete must leave its objects in place.
   assertEnvironmentDeletable(environment.id);
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "environment",
+    ids: [environment.id],
+  });
   if (params.targetEnvironmentId !== undefined) {
     await reassignEnvironmentDependents({
       ...params,

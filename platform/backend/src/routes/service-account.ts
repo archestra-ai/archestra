@@ -5,6 +5,7 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { ServiceAccountLabelModel } from "@/models";
 import ServiceAccountModel from "@/models/service-account";
 import {
@@ -206,6 +207,11 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         authorize: async (account, id) => {
           if (!disabled && account.disabled)
             await requireCredentialAuthority({ ...callerOf(request), id });
+          await assertNotManaged({
+            organizationId,
+            kind: "serviceAccount",
+            ids: [id],
+          });
         },
         applyEach: async (account, id) => {
           if (account.disabled === disabled) return;
@@ -290,6 +296,12 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
           );
         },
         describe: (account) => account.name,
+        authorize: (_account, id) =>
+          assertNotManaged({
+            organizationId,
+            kind: "serviceAccount",
+            ids: [id],
+          }),
         applyEach: async (_account, id) => {
           const deleted = await ServiceAccountModel.delete(id, organizationId);
           if (!deleted) {

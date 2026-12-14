@@ -88,6 +88,10 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
@@ -136,6 +140,7 @@ function PluginsList() {
   const pathname = usePathname();
   // Bulk actions are offered only when every selected plugin allows them.
   const { data: pluginGrants } = useScopedCapabilities();
+  const iacManagedLabel = useIacManagedLabel();
 
   const search = (searchParams.get("search") ?? "").trim().toLowerCase();
   const client = searchParams.get("client") ?? "all";
@@ -388,6 +393,7 @@ function PluginsList() {
     const installAction = pluginAction(actionModel, "install");
     const editAction = pluginAction(actionModel, "edit");
     const deleteAction = pluginAction(actionModel, "delete");
+    const lockedReason = iacManagedLockReason(plugin.labels, iacManagedLabel);
     const actions: TableRowAction[] = [
       {
         icon: <PackagePlus className="h-4 w-4" />,
@@ -402,6 +408,8 @@ function PluginsList() {
         permissions: editAction.permissions,
         permissionScope: editAction.permissionScope,
         href: pluginActionHref(editAction),
+        disabled: !!lockedReason,
+        disabledTooltip: lockedReason,
       },
       // Inline, not behind a menu: a menu with one item is an extra click.
       {
@@ -410,6 +418,8 @@ function PluginsList() {
         variant: "destructive",
         permissions: deleteAction.permissions,
         permissionScope: deleteAction.permissionScope,
+        disabled: !!lockedReason,
+        disabledTooltip: lockedReason,
         onClick: () => setDeletingPlugin(plugin),
       },
     ];

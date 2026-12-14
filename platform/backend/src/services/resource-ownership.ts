@@ -2,6 +2,7 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   type ScopedResource,
 } from "@archestra/shared";
+import { assertPermissionPolicyWritable } from "@/auth/iac-managed-lock";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import {
   A2aRemoteAgentModel,
@@ -51,6 +52,13 @@ export async function transferResourceOwnership(params: {
     ownerId,
   });
   // SPDX-SnippetEnd
+  // A transfer rewrites the object's grants, which code owns on a managed one.
+  // Not in `handOffResourceOwnership`: a member leaving must not strand it.
+  await assertPermissionPolicyWritable({
+    organizationId,
+    resource: scoped,
+    scope: id,
+  });
   await handOffResourceOwnership({ kind, id, ownerId, organizationId });
 }
 

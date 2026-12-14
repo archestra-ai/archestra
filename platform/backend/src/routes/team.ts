@@ -7,6 +7,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasPermission } from "@/auth";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { TeamLabelModel, TeamModel } from "@/models";
 import {
   addTeamExternalGroup,
@@ -209,6 +210,8 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .map((team) => [team.id, team]),
           ),
         describe: (team) => team.name,
+        authorize: (_team, id) =>
+          assertNotManaged({ organizationId, kind: "team", ids: [id] }),
         applyEach: async (_team, id) => {
           const success = await TeamModel.delete(id);
           if (!success) {

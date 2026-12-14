@@ -68,6 +68,7 @@
     "src/models/encryption-key-canary.ts",
     "src/models/secret.ts",
     // In tsconfig.models-agents.json.
+    "src/auth/iac-managed-lock.ts",
     "src/auth/permission-gated.ts",
     "src/auth/utils.ts",
     "src/models/agent-access-context.ts",

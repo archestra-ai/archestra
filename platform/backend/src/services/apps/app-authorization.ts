@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { AppAccessModel, TeamModel } from "@/models";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
@@ -94,6 +95,13 @@ export async function assertCallerMayModifyApp(params: {
     resource: "app",
     scope: params.appId,
     action: params.action ?? "update",
+  });
+  // Only configuration writes come through here: running an app, its data
+  // and pins never do.
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "app",
+    ids: [params.appId],
   });
 }
 

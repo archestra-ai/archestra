@@ -46312,6 +46312,10 @@ export type GetBootstrapResponses = {
             mcpIdleHibernationEnabled: boolean;
             newAppsDisabledByDefault: boolean;
             newAppsLockedByDefault: boolean;
+            iacManagedLabel: {
+                key: string;
+                value: string;
+            } | null;
         } | null;
         config: {
             version: string;
@@ -133075,6 +133079,10 @@ export type GetOrganizationResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -133564,6 +133572,10 @@ export type UpdateAppearanceSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -133817,6 +133829,10 @@ export type UpdateSecuritySettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -134066,6 +134082,10 @@ export type UpdateMcpSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -134314,6 +134334,10 @@ export type UpdateSkillsSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -134986,6 +135010,10 @@ export type UpdateAgentSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135258,6 +135286,10 @@ export type UpdateConnectionSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135570,6 +135602,10 @@ export type UpdateIntegrationSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135828,6 +135864,10 @@ export type UpdateDefaultEnvironmentResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -135843,6 +135883,10 @@ export type UpdateAuthSettingsData = {
          */
         defaultMemberRole?: string | null;
         departingMemberOwnerId?: string | null;
+        iacManagedLabel?: {
+            key: string;
+            value: string;
+        } | null;
     };
     path?: never;
     query?: never;
@@ -136082,6 +136126,10 @@ export type UpdateAuthSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -136337,6 +136385,10 @@ export type UpdateKnowledgeSettingsResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -136582,6 +136634,10 @@ export type DropEmbeddingConfigResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 
@@ -137189,6 +137245,10 @@ export type CompleteOnboardingResponses = {
         mcpIdleHibernationEnabled: boolean;
         newAppsDisabledByDefault: boolean;
         newAppsLockedByDefault: boolean;
+        iacManagedLabel: {
+            key: string;
+            value: string;
+        } | null;
     };
 };
 

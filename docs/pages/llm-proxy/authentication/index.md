@@ -29,7 +29,7 @@ Give each app its own key. To cut off one app, delete its key. Other apps keep w
 1. Go to **LLM Proxy** and click **Create standard virtual key**.
 2. Name it. Every provider starts with its primary key. Change a key or remove a provider if the app needs less.
 3. Optionally pick who pays for it, who can access it, and when it expires. Then create it.
-4. Copy the key. Its owner can copy it again later from **Virtual Keys**. Click **See how to use it** for a request with your key filled in.
+4. Copy the key. It shows only once. The dialog then shows a request with your key filled in.
 5. Use the key wherever the app expects a provider API key:
 
    ```bash
@@ -46,7 +46,7 @@ The request shows under **Logs → LLM Proxy**, with the key's name.
 - With **Selected providers**, the key needs a mapping for the route's provider. An OpenAI route needs an OpenAI key. On the [Unified Model API](/docs/llm-proxy/unified-model), the model's prefix picks the mapping.
 - The key also works on provider endpoints Archestra forwards unchanged, such as `/v1/openai/moderations`. Archestra adds the provider key the virtual key maps to, so the app never holds one. A provider key that has its own **Base URL** is not forwarded. Each forwarded call appears under **Logs → LLM Proxy** with its endpoint path. Moderation and token-count calls record $0; other forwarded calls record no cost, because the provider reports none. Under a hard spend limit, only listings, uploads, cancellations, token counts, and OpenAI moderations are forwarded. Other forwarded calls, such as creating a batch, return 422.
 - Self-hosted providers can map several endpoints. Archestra sends each request to the endpoint that serves the model. You can edit a virtual key to add providers or endpoints without changing its token.
-- Add **All organization providers** (shown as **Current and future providers** when you edit a key) to automatically use each provider's shared **Primary** API key, including providers added later. Personal and subscription keys are excluded. You can optionally select a different key for an existing provider. Connect settings apply this option to newly issued keys.
+- Choose **Current and future providers** to automatically use each provider's shared **Primary** API key, including providers added later. Personal and subscription keys are excluded. You can optionally select a different key for an existing provider. Connect settings apply this option to newly issued keys.
 - After you confirm, deleting a provider key or disconnecting a subscription also deletes the virtual keys and OAuth clients that map only that key. A key or client that also maps other providers keeps those. Knowledge base settings that used the key are cleared.
 - **To share a key** with a team, add the team under its permissions, when you create the key or later.
 - To bill a team, pick it as the payer. The key's spend then counts toward that team's [costs](/docs/insights/usage) and [limits](/docs/llm-proxy/cost-controls/limits), not its creator's. A spend cap there limits the key itself.

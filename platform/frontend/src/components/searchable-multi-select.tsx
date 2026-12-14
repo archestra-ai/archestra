@@ -327,7 +327,14 @@ export function SearchableMultiSelect({
                   <span className="min-w-0 flex-1">
                     {item.content ?? item.label}
                     {item.description && (
-                      <span className="block text-xs text-muted-foreground truncate">
+                      <span
+                        className={cn(
+                          "block text-xs text-muted-foreground",
+                          item.disabled
+                            ? "whitespace-normal break-words"
+                            : "truncate",
+                        )}
+                      >
                         {item.description}
                       </span>
                     )}

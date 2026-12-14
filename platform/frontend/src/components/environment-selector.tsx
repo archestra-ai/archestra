@@ -168,6 +168,8 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
       {props.mode === "multiple" ? (
         <SearchableMultiSelect
           chipVariant="neutral"
+          // Restricted assignments can only be removed from their chips.
+          maxBadgeDisplay={options.length}
           id={id}
           ariaLabel={label}
           items={options.map((option) => ({

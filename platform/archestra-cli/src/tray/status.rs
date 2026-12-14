@@ -192,8 +192,6 @@ impl Approval {
 /// The steps of an update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UpdateSteps {
-    /// "Check for updates": the run asks, and installs nothing.
-    check_only: bool,
     check: StepState,
     /// What the check found. `None`: it did not end.
     found: Option<Found>,
@@ -471,28 +469,6 @@ impl End {
         }
     }
 
-    /// "Check for updates" found a program to install, and the person left
-    /// it for later: the line of the menu that installs it.
-    pub fn update_waits(product: &str, version: Option<&str>) -> Self {
-        let (title, item) = match version {
-            Some(version) => (
-                format!("Version {version} of {product} is available"),
-                format!("Update to {version}"),
-            ),
-            None => (
-                format!("A newer version of {product} is available"),
-                "Update".to_owned(),
-            ),
-        };
-        let body = format!("To install it, choose {item} in the menu of the {product} icon.");
-        Self {
-            text: format!("{title}. {body}"),
-            failed: false,
-            title,
-            body: Some(body),
-        }
-    }
-
     /// An update that installed its program, with no start of the tray
     /// icon from it: this tray icon runs it already.
     pub fn updated(product: &str, version: Option<&str>) -> Self {
@@ -508,15 +484,9 @@ impl End {
         }
     }
 
-    /// An update, or its check, that did not finish: `reason`, as the run
-    /// said it.
-    pub fn update_failed(check_only: bool, reason: Option<String>) -> Self {
-        let title = if check_only {
-            "The check for updates did not finish"
-        } else {
-            "The update did not finish"
-        }
-        .to_owned();
+    /// An update that did not finish: `reason`, as the run said it.
+    pub fn update_failed(reason: Option<String>) -> Self {
+        let title = "The update did not finish".to_owned();
         Self {
             text: match &reason {
                 Some(reason) => format!("{title}. {reason}"),
@@ -769,13 +739,12 @@ impl RunStatus {
         }
     }
 
-    /// An update. `check_only`: "Check for updates", which installs
-    /// nothing. The window shows the check first, and the other steps once
-    /// the check found a program to install.
-    pub fn update(product: &str, check_only: bool) -> Self {
+    /// An update. The window shows the check first, and the other steps
+    /// once the check found a program to install. "Check for updates" has
+    /// no window, and reads what its run found from this status.
+    pub fn update(product: &str) -> Self {
         Self {
             update: Some(UpdateSteps {
-                check_only,
                 check: StepState::Waiting,
                 found: None,
                 download: StepState::Waiting,
@@ -875,15 +844,6 @@ impl RunStatus {
         }
     }
 
-    /// The check found a program to install, and the person chose to
-    /// install it: the run of the update goes on in this window.
-    pub fn installing(&mut self) {
-        if let Some(update) = &mut self.update {
-            update.check_only = false;
-        }
-        self.end = None;
-    }
-
     /// The sign-in of the app, in the window of its last run or of its
     /// setup: the sign-in waits, and the other rows stay as they were.
     pub fn signing_in(mut self) -> Self {
@@ -954,6 +914,11 @@ impl RunStatus {
 
     /// Why the run failed, as it said it: the text of an app that failed,
     /// else the first warning, else the last line.
+    /// The run ended, and failed.
+    pub fn failed(&self) -> bool {
+        self.end.as_ref().is_some_and(|end| end.failed)
+    }
+
     pub fn failure(&self) -> Option<String> {
         self.app_failure
             .clone()
@@ -1504,7 +1469,7 @@ impl RunStatus {
             }
             rows.push(check);
             // The other steps are there once there is a program to install.
-            if !update.check_only && matches!(update.found, Some(Found::Newer(_))) {
+            if matches!(update.found, Some(Found::Newer(_))) {
                 rows.push(step(UpdateStep::Download, &update.download));
                 rows.push(step(UpdateStep::Install, &update.install));
                 rows.push(step(UpdateStep::Restart, &update.restart));
@@ -1635,9 +1600,10 @@ impl RunStatus {
             (Kind::Disconnect, ..) => Words::title(format!("Disconnecting {name}")),
             (Kind::Setup, ..) => Words::title(name),
             (Kind::Update, ..) => {
-                let checking = self.update.as_ref().is_none_or(|update| {
-                    update.check_only || !matches!(update.found, Some(Found::Newer(_)))
-                });
+                let checking = self
+                    .update
+                    .as_ref()
+                    .is_none_or(|update| !matches!(update.found, Some(Found::Newer(_))));
                 Words::title(if checking {
                     "Checking for updates".to_owned()
                 } else {
@@ -1696,6 +1662,16 @@ pub fn setup_steps(setup: &Setup) -> Vec<(String, String)> {
         .into_iter()
         .map(|row| (row.label, row.state))
         .collect()
+}
+
+/// A step of the setup needs the person, or failed: its window says what
+/// to do under the step.
+pub fn setup_needs_person(setup: &Setup) -> bool {
+    RunStatus::setup(("", ""), "", setup)
+        .view()
+        .rows
+        .iter()
+        .any(|row| row.attention)
 }
 
 /// The keys of an event whose values are no text for a person: what kind

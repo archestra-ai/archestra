@@ -121,9 +121,9 @@ pub struct AppLine {
     /// The setup of an app that is connected, as `connect::status` says it.
     /// `None`: none, or its receipt cannot be read.
     pub setup: Option<Setup>,
-    /// The tray icon keeps the window of a run of the app: "Show status…"
-    /// shows it.
-    pub last_run: bool,
+    /// The last run of the app failed, and the tray icon keeps its window:
+    /// "Show status…" shows why.
+    pub failed_run: bool,
     /// The steps of the run of the app that is in work, as its window shows
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
@@ -147,6 +147,9 @@ pub struct Setup {
     pub steps: Vec<(String, String)>,
     /// The sign-in to the MCP gateway is not done.
     pub sign_in_needed: bool,
+    /// A step needs the person, or failed: the window of the setup says
+    /// what to do, which the menu does not.
+    pub needs_person: bool,
 }
 
 /// The item that signs an app in to the MCP gateway. The texts of the
@@ -246,7 +249,7 @@ pub enum Action {
     /// connected gets its setup anew, and every client that the
     /// deployment remembers is connected again.
     ReconnectAll,
-    /// "Add Archestra deployment…" and "Set up…": the dialog that opens
+    /// "Add host…" and "Set up…": the dialog that opens
     /// the profile of a deployment, which the Connect page downloads.
     AddContext,
     /// The window that asks for the new name of the context.
@@ -262,7 +265,6 @@ pub enum Action {
     BridgeAtLogin {
         on: bool,
     },
-    OpenArchestra,
     /// The page of the app's maker that installs it.
     Install {
         app: &'static str,
@@ -315,7 +317,6 @@ pub const CLIENTS: &str = "Clients";
 
 /// The menu, built again each time it opens.
 pub fn menu(state: &State) -> Vec<Entry> {
-    let product = &state.product;
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
         Contexts::Ready(_) => return not_set_up(state),
@@ -362,11 +363,6 @@ pub fn menu(state: &State) -> Vec<Entry> {
             icon: None,
             entries: bridge_entries(&state.bridge, current),
         });
-        entries.push(item(
-            format!("Open {product} web"),
-            Action::OpenArchestra,
-            Mark::None,
-        ));
         entries.push(Entry::Separator);
     }
     // One line for the update: the update that the check of every minute
@@ -569,18 +565,16 @@ fn clients_entries(state: &State) -> Vec<Entry> {
         entries.push(Entry::Separator);
     }
     entries.push(item(
-        more_clients_label(&state.product),
+        MORE_CLIENTS.to_owned(),
         Action::OpenConnectPage,
         Mark::None,
     ));
     entries
 }
 
-/// The last line of the clients, with the product name of the current
+/// The last line of the clients: it opens the Connect page of the current
 /// context.
-pub fn more_clients_label(product: &str) -> String {
-    format!("Connect more clients on the {product} Connect page")
-}
+pub const MORE_CLIENTS: &str = "More clients…";
 
 /// The line of a client. `None`: the program cannot connect it to the
 /// current deployment, so the menu does not list it.
@@ -593,13 +587,13 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
     let mut entries = Vec::new();
     let detail = match &app.status {
         AppStatus::NotConnected => {
-            entries.extend(app.last_run.then(show));
+            entries.extend(app.failed_run.then(show));
             entries.push(connect("Connect"));
             "Not connected".to_owned()
         }
         // The deployment keeps its setup: Connect needs no approval.
         AppStatus::Remembered => {
-            entries.extend(app.last_run.then(show));
+            entries.extend(app.failed_run.then(show));
             entries.push(connect("Connect"));
             "Disconnected".to_owned()
         }
@@ -614,7 +608,7 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
             // removes it. The steps of that setup show under its context.
             entries.push(Entry::Note(format!("Connected to {context}")));
             entries.push(Entry::Separator);
-            entries.extend((app.setup.is_some() || app.last_run).then(show));
+            entries.extend((app.setup.is_some() || app.failed_run).then(show));
             entries.push(connect("Connect"));
             entries.push(disconnect());
             "Not connected".to_owned()
@@ -637,7 +631,10 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
             if sign_in_needed {
                 entries.push(action(SIGN_IN_ITEM, Action::SignIn { app: app.id }));
             }
-            if setup.is_some() || app.last_run {
+            // The lines above are the window of the setup: "Show status…"
+            // is there only when the window says more, what to do about a
+            // step or why the last run failed.
+            if setup.is_some_and(|setup| setup.needs_person) || app.failed_run {
                 entries.push(show());
             }
             entries.push(connect("Connect again"));
@@ -649,7 +646,7 @@ fn app_entry(app: &AppLine) -> Option<Entry> {
             }
         }
         AppStatus::EarlierVersion => {
-            entries.extend(app.last_run.then(show));
+            entries.extend(app.failed_run.then(show));
             entries.push(connect("Connect"));
             entries.push(disconnect());
             "Set up by an earlier version".to_owned()
@@ -757,15 +754,12 @@ fn context_entries(contexts: &[ContextLine], state: &State) -> Vec<Entry> {
         })
         .collect();
     entries.push(Entry::Separator);
-    entries.push(item(add_label(state), Action::AddContext, Mark::None));
+    entries.push(item(ADD_HOST.to_owned(), Action::AddContext, Mark::None));
     entries
 }
 
-/// "Add Archestra deployment…", with the product name of the current
-/// context.
-fn add_label(state: &State) -> String {
-    format!("Add {} deployment…", state.product)
-}
+/// The line that adds a deployment.
+pub const ADD_HOST: &str = "Add host…";
 
 /// The lines of the MCP bridge, which is the connected deployment's: it
 /// starts when the deployment connects and stops when it disconnects. A
@@ -883,7 +877,7 @@ mod tests {
             label,
             status,
             setup: None,
-            last_run: false,
+            failed_run: false,
             run: Vec::new(),
         }
     }
@@ -1044,7 +1038,7 @@ mod tests {
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
                 "    ---",
-                "    Add Archestra deployment… -> AddContext",
+                "    Add host… -> AddContext",
                 "---",
                 "Connect all -> ConnectAll",
                 "Reconnect all -> ReconnectAll",
@@ -1057,13 +1051,12 @@ mod tests {
                 "    [codex] Codex | Not connected >",
                 "        Connect -> Connect { app: \"codex\" }",
                 "    ---",
-                "    Connect more clients on the Archestra Connect page -> OpenConnectPage",
+                "    More clients… -> OpenConnectPage",
                 "Local MCP bridge >",
                 "    Running · 1 server",
                 "    files: running",
                 "    Stop -> StopBridge",
                 "    Start at login [x] -> BridgeAtLogin { on: false }",
-                "Open Archestra web -> OpenArchestra",
                 "---",
                 "Check for updates -> CheckForUpdates",
                 "Start at login [x] -> AtLogin { on: false }",
@@ -1134,11 +1127,10 @@ mod tests {
                 "        Rename… -> RenameContext { name: \"staging\" }",
                 "        Remove… -> RemoveContext { name: \"staging\" }",
                 "    ---",
-                "    Add Acme AI deployment… -> AddContext",
+                "    Add host… -> AddContext",
                 "---",
             ]
         );
-        assert!(lines.contains(&"Open Acme AI web -> OpenArchestra".to_owned()));
         assert!(lines.contains(&"Start at login [x] -> AtLogin { on: false }".to_owned()));
 
         // While a switch, or another run, is in work, the lines of a
@@ -1209,7 +1201,7 @@ mod tests {
                 "        Rename… -> RenameContext { name: \"staging\" }",
                 "        Remove… -> RemoveContext { name: \"staging\" }",
                 "    ---",
-                "    Add Archestra deployment… -> AddContext",
+                "    Add host… -> AddContext",
                 "---",
                 "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
@@ -1580,7 +1572,7 @@ mod tests {
                 "        Rename…",
                 "        Remove…",
                 "    ---",
-                "    Add Archestra deployment… -> AddContext",
+                "    Add host… -> AddContext",
             ]
         );
     }
@@ -1733,7 +1725,7 @@ mod tests {
                 "[opencode] OpenCode | Not installed >",
                 "    Install -> Install { app: \"opencode\" }",
                 "---",
-                "Connect more clients on the Acme AI Connect page -> OpenConnectPage",
+                "More clients… -> OpenConnectPage",
             ]
         );
 
@@ -1749,7 +1741,7 @@ mod tests {
         };
         assert_eq!(
             drawn(&clients_menu(&none).1),
-            ["Connect more clients on the Archestra Connect page -> OpenConnectPage"]
+            ["More clients… -> OpenConnectPage"]
         );
     }
 
@@ -1763,6 +1755,7 @@ mod tests {
                 ("Sign-in to the MCP gateway".to_owned(), sign_in.to_owned()),
             ],
             sign_in_needed: !signed_in,
+            needs_person: true,
         }
     }
 
@@ -1821,6 +1814,29 @@ mod tests {
             ]
         );
 
+        // A setup with every step done: its lines say it all, so the menu
+        // has no "Show status…".
+        let done = State {
+            apps: vec![AppLine {
+                setup: Some(Setup {
+                    steps: vec![("Tools".to_owned(), "Connected".to_owned())],
+                    ..Setup::default()
+                }),
+                ..app("claude-code", "Claude Code", AppStatus::Connected)
+            }],
+            ..state()
+        };
+        assert_eq!(
+            clients(&done).1,
+            [
+                "[claude-code] Claude Code | Connected >",
+                "    Tools\tConnected",
+                "    ---",
+                "    Connect again -> Connect { app: \"claude-code\" }",
+                "    Disconnect -> Disconnect { app: \"claude-code\" }",
+            ]
+        );
+
         // A setup of before keeps no steps; a run that failed has a window.
         let others = State {
             apps: vec![
@@ -1829,7 +1845,7 @@ mod tests {
                     ..app("claude-code", "Claude Code", AppStatus::Connected)
                 },
                 AppLine {
-                    last_run: true,
+                    failed_run: true,
                     ..app("codex", "Codex", AppStatus::NotConnected)
                 },
                 app("cursor", "Cursor", AppStatus::SigningIn),
@@ -1840,7 +1856,6 @@ mod tests {
             clients(&others).1,
             [
                 "[claude-code] Claude Code | Connected >",
-                "    Show status… -> ShowStatus { app: \"claude-code\" }",
                 "    Connect again -> Connect { app: \"claude-code\" }",
                 "    Disconnect -> Disconnect { app: \"claude-code\" }",
                 "[codex] Codex | Not connected >",

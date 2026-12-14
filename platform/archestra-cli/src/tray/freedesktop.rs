@@ -792,7 +792,7 @@ mod tests {
                     label: "Claude Code",
                     status: AppStatus::Connecting,
                     setup: None,
-                    last_run: true,
+                    failed_run: true,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
                         state: "Working…".to_owned(),
@@ -804,7 +804,7 @@ mod tests {
                     label: "Codex",
                     status: AppStatus::NotConnected,
                     setup: None,
-                    last_run: false,
+                    failed_run: false,
                     run: Vec::new(),
                 },
             ],
@@ -879,7 +879,7 @@ mod tests {
                 "      14 Rename… [enabled=false]",
                 "      15 Remove… [enabled=false]",
                 "    16  [type=separator]",
-                "    17 Add Archestra deployment… []",
+                "    17 Add host… []",
                 "  18  [type=separator]",
                 "  19 Connect all [enabled=false]",
                 "  20 Reconnect all [enabled=false]",
@@ -895,16 +895,15 @@ mod tests {
                 "    30 Codex\tNot connected [icon-data=codex children-display=submenu]",
                 "      31 Connect []",
                 "    32  [type=separator]",
-                "    33 Connect more clients on the Archestra Connect page []",
+                "    33 More clients… []",
                 "  34 Local MCP bridge [children-display=submenu]",
                 "    35 Stopped [enabled=false]",
                 "    36 Start []",
                 "    37 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  38 Open Archestra web []",
-                "  39  [type=separator]",
-                "  40 Check for updates []",
-                "  41 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  42 Quit []",
+                "  38  [type=separator]",
+                "  39 Check for updates []",
+                "  40 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  41 Quit []",
             ]
         );
         assert_eq!(
@@ -1186,7 +1185,7 @@ mod tests {
             .action
             .clone()
             .expect("an action");
-        let quit = 42;
+        let quit = 41;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1211,7 +1210,7 @@ mod tests {
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(41).expect("the start at login");
+        let switch = after.find(40).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1241,7 +1240,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(41, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(40, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());

@@ -635,7 +635,7 @@ fn the_menu_switches_the_context_as_the_command_does() {
     assert_eq!(current.as_deref(), Some("main"));
 }
 
-/// "Add … deployment…" takes the profile that the Connect page of another
+/// "Add host…" takes the profile that the Connect page of another
 /// deployment downloaded: its deployment is added and used, and the file
 /// goes. "Remove…" then disconnects the app that is connected to the
 /// deployment, switches away from it and removes it.

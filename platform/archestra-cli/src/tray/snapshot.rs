@@ -11,7 +11,7 @@ use super::actions::Runs;
 use super::model::{
     AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup, State, Step,
 };
-use super::status::{NO_APP, setup_steps};
+use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::control_plane::ServedProgram;
 use crate::bridge::{state_file, update};
 use crate::connect::apps::APPS;
@@ -187,9 +187,11 @@ fn setup_of(app: &str, receipt: &Receipt, asked: &[Asked]) -> Setup {
         .iter()
         .find(|asked| asked.app == app && asked.receipt == about)
         .map_or_else(|| setup::recorded(receipt), |asked| asked.status.clone());
+    let sign_in_needed = !status.signed_in();
     Setup {
         steps: setup_steps(&status),
-        sign_in_needed: !status.signed_in(),
+        sign_in_needed,
+        needs_person: sign_in_needed || setup_needs_person(&status),
     }
 }
 
@@ -434,7 +436,11 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 label: app.label,
                 status,
                 setup,
-                last_run: sources.runs.statuses().get(app.id).is_some(),
+                failed_run: sources
+                    .runs
+                    .statuses()
+                    .get(app.id)
+                    .is_some_and(|tracked| tracked.status().failed()),
                 run: run_steps(sources.runs, app.id),
             }
         })
@@ -719,6 +725,7 @@ mod tests {
                 ("Sign-in to the MCP gateway".to_owned(), "Needed".to_owned()),
             ],
             sign_in_needed: true,
+            needs_person: true,
         };
         assert_eq!(claude(&state).setup, Some(needed.clone()));
 

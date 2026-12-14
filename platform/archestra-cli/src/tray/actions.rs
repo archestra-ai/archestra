@@ -39,7 +39,7 @@ const BUSY: &str = "Another run is in work. Try again when it ends.";
 /// it took itself back.
 const NOT_FINISHED: &str =
     "The run ended before it put everything back. Check your clients in the menu.";
-/// The files that the dialog of "Add … deployment…" shows first: the
+/// The files that the dialog of "Add host…" shows first: the
 /// profile that a Connect page downloads, as a browser names it.
 pub const PROFILE_PATTERN: &str = "archestra-context*.json";
 
@@ -554,11 +554,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             Cancel::default(),
             seams,
         ),
-        Action::OpenArchestra => {
-            if let Some(context) = current(home) {
-                open_page(&context.base_url, seams);
-            }
-        }
         Action::Install { app } => {
             if let Some(page) = crate::connect::apps::install_page(app) {
                 open_page(page, seams);
@@ -1260,57 +1255,50 @@ fn update(seams: &Seams<'_>) -> After {
     let tracked = seams
         .runs
         .statuses()
-        .put(UPDATE_KEY, RunStatus::update(&product, false));
+        .put(UPDATE_KEY, RunStatus::update(&product));
     seams.desktop.run_started(&tracked);
     install_update(&tracked, seams)
 }
 
-/// "Check for updates": `archestra update --check --events` in the window
-/// of the update. A program to install is offered at once: after a yes the
-/// update goes on in the same window.
+/// "Check for updates": `archestra update --check --events`, with no
+/// window. The menu says "Checking for updates…" meanwhile, and a dialog
+/// says what the check found, as the programs of the desktop do: that this
+/// is the latest version, or the question whether to install the newer
+/// one. After a yes the update runs in its window.
 fn check_for_updates(seams: &Seams<'_>) -> After {
     let product = product(seams.env.home());
-    let (tracked, found) = {
+    let found = {
         let Some(_running) = seams.runs.begin(Job::Check, Cancel::default()) else {
             busy(UPDATE_KEY, seams);
             return After::Nothing;
         };
-        let tracked = seams
-            .runs
-            .statuses()
-            .put(UPDATE_KEY, RunStatus::update(&product, true));
-        seams.desktop.run_started(&tracked);
-        let ran = watched(
-            seams,
-            &["update", "--check", "--events"],
-            &Cancel::default(),
-            &tracked,
-        );
-        let found = tracked.status().found().filter(|_| ran.succeeded());
-        match &found {
-            Some(Found::Nothing) => end(
-                seams,
-                &tracked,
-                End::up_to_date(&product, PROGRAM_VERSION),
-                false,
-            ),
-            Some(Found::Newer(version)) => end(
-                seams,
-                &tracked,
-                End::update_waits(&product, version.as_deref()),
-                false,
-            ),
-            None => end(
-                seams,
-                &tracked,
-                End::update_failed(true, update_failure(&tracked, &ran)),
-                false,
-            ),
-        }
-        (tracked, found)
+        let mut status = RunStatus::update(&product);
+        let arguments = ["update", "--check", "--events"].map(str::to_owned);
+        let ran = seams
+            .program
+            .run_watched(&arguments, &Cancel::default(), &mut |line| {
+                status.apply(&line.text);
+            });
+        status
+            .found()
+            .filter(|_| ran.succeeded())
+            .ok_or_else(|| update_failure(&status, &ran))
     };
-    let Some(Found::Newer(version)) = found else {
-        return After::AskAgain;
+    let version = match found {
+        Ok(Found::Newer(version)) => version,
+        Ok(Found::Nothing) => {
+            seams
+                .desktop
+                .tell(&latest_version(&product, PROGRAM_VERSION));
+            return After::AskAgain;
+        }
+        Err(reason) => {
+            seams.desktop.tell(&match reason {
+                Some(reason) => format!("{CHECK_DID_NOT_FINISH} {reason}"),
+                None => CHECK_DID_NOT_FINISH.to_owned(),
+            });
+            return After::AskAgain;
+        }
     };
     let question = Question {
         text: match &version {
@@ -1324,13 +1312,14 @@ fn check_for_updates(seams: &Seams<'_>) -> After {
         // The menu offers the update from now on.
         return After::AskAgain;
     }
-    let Some(_running) = seams.runs.begin(Job::Update, Cancel::default()) else {
-        busy(UPDATE_KEY, seams);
-        return After::AskAgain;
-    };
-    tracked.update(RunStatus::installing);
-    seams.desktop.run_started(&tracked);
-    install_update(&tracked, seams)
+    update(seams)
+}
+
+const CHECK_DID_NOT_FINISH: &str = "The check for updates did not finish.";
+
+/// What "Check for updates" says when it found nothing to install.
+fn latest_version(product: &str, version: &str) -> String {
+    format!("You're already using the latest version of {product} ({version}).")
 }
 
 /// Runs the update in its window, which is open.
@@ -1341,7 +1330,7 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         end(
             seams,
             tracked,
-            End::update_failed(false, update_failure(tracked, &ran)),
+            End::update_failed(update_failure(&tracked.status(), &ran)),
             false,
         );
         return After::AskAgain;
@@ -1363,9 +1352,8 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
 
 /// Why an update or its check failed: the step that failed says it, else
 /// the run.
-fn update_failure(tracked: &Tracked, ran: &Ran) -> Option<String> {
-    tracked
-        .status()
+fn update_failure(status: &RunStatus, ran: &Ran) -> Option<String> {
+    status
         .update_failure()
         .or_else(|| ran.failure())
         .map(|reason| plain(&reason))
@@ -1396,7 +1384,7 @@ fn run_of(
     ran
 }
 
-/// "Add … deployment…" and "Set up…": the person chooses the profile that
+/// "Add host…" and "Set up…": the person chooses the profile that
 /// a Connect page downloaded, and its deployment is added and used, as
 /// `archestra context add <file> --use` does.
 fn add_from_file(seams: &Seams<'_>) {
@@ -2753,11 +2741,14 @@ mod tests {
             ..Person::default()
         };
         let seams = test.seams(&program, &person);
-        perform(&Action::OpenArchestra, &seams);
-        assert_eq!(*person.opened.lock().unwrap(), ["https://acme.example.com"]);
+        perform(&Action::OpenConnectPage, &seams);
+        assert_eq!(
+            *person.opened.lock().unwrap(),
+            ["https://acme.example.com/connection"]
+        );
         assert_eq!(
             person.texts(),
-            ["The browser did not open. The address is https://acme.example.com."]
+            ["The browser did not open. The address is https://acme.example.com/connection."]
         );
         assert_eq!(perform(&Action::Quit, &seams), After::Quit);
         assert!(program.runs().is_empty());
@@ -3664,25 +3655,25 @@ mod tests {
         let test = Test::new(home.path());
         let check = "update --check --events";
 
-        // Nothing newer: no question.
+        // Nothing newer: one plain message, with no window and no
+        // question.
         let program = Scripted::new(home.path()).then(|_, _| said(0, &NOTHING_NEWER));
         let person = Person::default();
         let seams = test.seams(&program, &person);
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
         assert_eq!(program.runs(), [check]);
-        assert_eq!(*person.windows.lock().unwrap(), [UPDATE_KEY]);
+        assert!(person.windows.lock().unwrap().is_empty());
         assert_eq!(person.asked(), Vec::<String>::new());
         assert_eq!(
-            last_window(&person),
-            (
-                "Acme AI is up to date".to_owned(),
-                Some(format!("This is version {PROGRAM_VERSION}.")),
-                vec!["Check for updates: Up to date".to_owned()],
-            )
+            person.told(),
+            [format!(
+                "You're already using the latest version of Acme AI ({PROGRAM_VERSION})."
+            )]
         );
+        assert!(person.notices().is_empty());
 
-        // A newer one, left for later: the window names the line of the
-        // menu that installs it, and nothing is installed.
+        // A newer one, left for later: the question only, and nothing is
+        // installed. The menu offers the update from then on.
         let program = Scripted::new(home.path()).then(|_, _| said(0, &FOUND));
         let person = Person::answering(&[false]);
         let seams = test.seams(&program, &person);
@@ -3692,19 +3683,10 @@ mod tests {
             person.asked(),
             ["Version 9.9.9 of Acme AI is available. Update now? [Update / Later]"]
         );
-        assert_eq!(
-            last_window(&person),
-            (
-                "Version 9.9.9 of Acme AI is available".to_owned(),
-                Some(
-                    "To install it, choose Update to 9.9.9 in the menu of the Acme AI icon."
-                        .to_owned()
-                ),
-                vec!["Check for updates: Version 9.9.9 found".to_owned()],
-            )
-        );
+        assert!(person.windows.lock().unwrap().is_empty());
+        assert!(person.told().is_empty());
 
-        // A yes: the update runs in the same window.
+        // A yes: the update runs in its window.
         let program = Scripted::new(home.path())
             .then(|_, _| said(0, &FOUND))
             .then(|home, _| installs(home));
@@ -3712,7 +3694,7 @@ mod tests {
         let seams = test.seams(&program, &person);
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::Restart);
         assert_eq!(program.runs(), [check, "update --events"]);
-        assert_eq!(*person.windows.lock().unwrap(), [UPDATE_KEY, UPDATE_KEY]);
+        assert_eq!(*person.windows.lock().unwrap(), [UPDATE_KEY]);
         assert_eq!(
             last_window(&person).2,
             [
@@ -3743,13 +3725,10 @@ mod tests {
         let seams = test.seams(&program, &person);
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
         assert_eq!(person.asked(), Vec::<String>::new());
+        assert!(person.windows.lock().unwrap().is_empty());
         assert_eq!(
-            last_window(&person),
-            (
-                "The check for updates did not finish".to_owned(),
-                Some("cannot ask Acme AI for its program: no answer".to_owned()),
-                vec!["Check for updates: Failed".to_owned()],
-            )
+            person.told(),
+            ["The check for updates did not finish. cannot ask Acme AI for its program: no answer"]
         );
     }
 

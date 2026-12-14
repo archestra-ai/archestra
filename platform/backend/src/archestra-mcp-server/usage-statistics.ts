@@ -98,7 +98,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_GET_LLM_USAGE_SHORT_NAME,
     title: "Get LLM Usage",
     description:
-      "Get LLM requests, failed requests, tokens and spend, one row per group. Group by any combination of day, teamId, agentId, userId, credentialId, provider, model, source and reasoningEffort: `[teamId, provider, model]` shows which models each team used and what they cost, `[day, teamId]` gives a daily series per team. Filter by team, credential, provider, model or reasoning effort. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
+      "Get LLM requests, failed requests, tokens and spend, one row per group. Group by any combination of day, teamId, agentId, userId, credentialId, provider, model, source, reasoningEffort, invocation (`delegated` for requests an agent made as a subagent of another agent, otherwise `direct`), parentAgentId (the agent that delegated) and rootAgentId (the agent that started the run, which rolls subagent usage up into it): `[teamId, provider, model]` shows which models each team used and what they cost, `[day, teamId]` gives a daily series per team, `[parentAgentId, agentId]` with invocation `delegated` what each agent's subagents used. Filter by team, credential, provider, model, reasoning effort or invocation. Grouped by agent, person or credential, or filtered by credential, callers without `member:read` see only their own usage.",
     schema: LlmUsageToolArgsSchema,
     outputSchema: LlmUsageResponseSchema,
     async handler({ args, context }) {

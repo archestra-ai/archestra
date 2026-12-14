@@ -7,7 +7,11 @@ import { z } from "zod";
 import { serviceAccountIdFromUserId } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
 import UsageStatisticsModel from "@/models/usage-statistics";
-import type { LlmUsageDimension, LlmUsageResponse } from "@/types";
+import {
+  type LlmUsageDimension,
+  LlmUsageInvocationSchema,
+  type LlmUsageResponse,
+} from "@/types";
 
 /** The caller's own usage: a person's, or a service account's. */
 type OwnUsageScope = { userId?: string; serviceAccountId?: string };
@@ -43,6 +47,9 @@ export function llmUsageQuerySchema<GroupBy extends z.ZodType>(
       .describe(
         `Only this reasoning effort, e.g. high or \`default\`. \`${UNRECORDED_REASONING_EFFORT}\` matches requests that did not record one.`,
       ),
+    invocation: LlmUsageInvocationSchema.optional().describe(
+      "Only requests agents made as subagents (`delegated`), or only the rest (`direct`).",
+    ),
   });
 }
 
@@ -75,7 +82,13 @@ export async function getLlmUsage(params: {
   } = params;
   const ownUsageOnly =
     filters.groupBy.some((dimension) =>
-      ["credentialId", "agentId", "userId"].includes(dimension),
+      [
+        "credentialId",
+        "agentId",
+        "parentAgentId",
+        "rootAgentId",
+        "userId",
+      ].includes(dimension),
     ) || filters.credentialId !== undefined;
   return UsageStatisticsModel.getLlmUsage({
     ...filters,

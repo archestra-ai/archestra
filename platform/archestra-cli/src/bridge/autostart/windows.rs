@@ -70,13 +70,13 @@ pub(super) fn stop(home: &Path) -> Result<bool, AutostartError> {
         .map_err(AutostartError::StopRunning)
 }
 
-/// `archestra bridge enable-auto-start` on Windows.
+/// `archestra enable-auto-start` on Windows.
 #[cfg(windows)]
 pub(super) fn enable(options: &super::Options<'_>) -> Result<(), AutostartError> {
     add_to_login(options, &mut SystemRunKey)
 }
 
-/// `archestra bridge disable-auto-start` on Windows.
+/// `archestra disable-auto-start` on Windows.
 #[cfg(windows)]
 pub(super) fn disable(_home: &Path) -> Result<bool, AutostartError> {
     remove_from_login(&mut SystemRunKey)

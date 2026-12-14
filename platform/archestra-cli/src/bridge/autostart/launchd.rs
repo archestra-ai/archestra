@@ -69,12 +69,12 @@ pub(super) fn stop(_home: &Path) -> Result<bool, AutostartError> {
     stop_job(&mut SystemLaunchctl)
 }
 
-/// `archestra bridge enable-auto-start` on macOS.
+/// `archestra enable-auto-start` on macOS.
 pub(super) fn enable(options: &Options<'_>) -> Result<(), AutostartError> {
     add_to_login(options)
 }
 
-/// `archestra bridge disable-auto-start` on macOS.
+/// `archestra disable-auto-start` on macOS.
 pub(super) fn disable(home: &Path) -> Result<bool, AutostartError> {
     remove_agent(&login_agent_path(home))
 }

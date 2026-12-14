@@ -13,13 +13,13 @@ archestra install --url https://archestra.example.com
 archestra bridge start --url https://archestra.example.com
 archestra bridge stop
 archestra bridge status
-archestra bridge enable-auto-start
-archestra bridge disable-auto-start
+archestra enable-auto-start
+archestra disable-auto-start
 archestra update
 archestra uninstall
 ```
 
-The commands of a component are `archestra <component> <action>`. `install`, `update` and `uninstall` are commands of the program: there is no install, update or uninstall of the MCP bridge alone.
+The commands of a component are `archestra <component> <action>`. `install`, `enable-auto-start`, `disable-auto-start`, `update` and `uninstall` are commands of the program: they act on `archestra` as a whole, not on the MCP bridge alone.
 
 | Command | What it does | What it leaves alone |
 | --- | --- | --- |
@@ -27,17 +27,17 @@ The commands of a component are `archestra <component> <action>`. `install`, `up
 | `bridge start` | Turns the MCP bridge on, and installs the program as `install` does. | Auto-start, except at the first start. |
 | `bridge stop` | Turns the MCP bridge off. `archestra` keeps running in the background and keeps updating. The bridge stays off after a new login, until `bridge start`. | Auto-start, the config file and the device key. |
 | `bridge status` | Shows if the MCP bridge runs, if auto-start is on, which Archestra the device is linked to, the version, the log file and, while it runs, the update that waits and the state of each MCP server. | Everything: it only reads. |
-| `bridge enable-auto-start` | Turns auto-start on: `archestra` starts at each login, with the MCP bridge when it is on. | What runs now. |
-| `bridge disable-auto-start` | Turns auto-start off. | What runs now. |
+| `enable-auto-start` | Turns auto-start on: `archestra` starts at each login, with the MCP bridge when it is on. | What runs now. |
+| `disable-auto-start` | Turns auto-start off. | What runs now. |
 | `update` | Gets the program that Archestra serves now, and starts `archestra` again with it. | Auto-start, the config file and the device key. |
 | `uninstall` | Removes the program with the MCP bridge from the computer. | MCP servers and other programs on the computer. |
 
 - `install` saves the address of Archestra in `~/.archestra/url`, which the updates ask. `install` with no `--url` uses the saved one.
 - The first `bridge start` asks for approval in the browser, then writes `~/.archestra/mcp-bridge/config.yaml`.
 - `bridge start` then removes `~/.archestra/mcp-bridge/stopped`, copies the program to `~/.archestra/bin/archestra` (`archestra.exe` on Windows) and starts `archestra` in the background again, which runs the MCP bridge. The command in the terminal ends. See [Systems](#systems).
-- The first install or the first start on a computer also turns auto-start on. A later one keeps what `bridge enable-auto-start` and `bridge disable-auto-start` set, and brings an auto-start entry that is there up to date.
+- The first install or the first start on a computer also turns auto-start on. A later one keeps what `enable-auto-start` and `disable-auto-start` set, and brings an auto-start entry that is there up to date.
 - `install` and each `bridge start` put the `archestra` command on the `PATH` of the user.
-- `bridge enable-auto-start` needs no sign-in, and uses the default config file.
+- `enable-auto-start` needs no sign-in, and uses the default config file.
 - An MCP bridge started with `--foreground` runs in the terminal; stop it there with Ctrl-C.
 
 Options of `install`: `--url <url>`. Options of `bridge start`: `--url <url>`, `--config <path>`, `--foreground` (stay in the terminal), `--no-open`. The other commands have no options.
@@ -70,7 +70,7 @@ The program follows the Archestra that it is connected to. The checksum decides,
 1. It downloads the program to `~/.archestra/bin/archestra-update` and checks its SHA-256 against the one of the answer. Nothing is touched before that is right.
 2. The downloaded program installs itself: it runs as `archestra install`, which copies it over the installed program and starts `archestra` in the background again.
 
-`archestra` in the background does the same two steps by itself, when Archestra allows it (`auto_update`) and the MCP bridge has no command in work. `archestra update` does them at once. Neither needs the MCP bridge.
+`archestra` in the background does the same two steps by itself, when the MCP bridge has no command in work. Archestra always answers `auto_update: true`; the program still reads it from an older Archestra that could turn it off. `archestra update` does them at once. Neither needs the MCP bridge.
 
 The downloaded program stops the `archestra` that started it. So each system starts it in a way that it outlives that process:
 

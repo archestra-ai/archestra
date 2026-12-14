@@ -23,12 +23,12 @@ flowchart LR
 
 ## Build and run
 
-Cargo fetches the OpenAPPA runtime pinned to commit `b8d63cdd` from its main
-branch. A sibling checkout is not required. Update the manifest revision, the
-lockfile and `ENGINE_VERSION` in `src/replay.rs` when adopting a newer runtime
-commit.
-The lockfile also selects `rmcp` 3.4.0, matching the runtime's MCP API. Rebuild the native addon and
-restart the backend after updating; production uses the normal Archestra image build.
+Cargo fetches the OpenAPPA revision pinned in [Cargo.toml](Cargo.toml).
+You can build without a sibling checkout. When updating the pin, use the same
+commit for every OpenAPPA dependency and for `ENGINE_VERSION` in
+[src/replay.rs](src/replay.rs). Regenerate [Cargo.lock](../Cargo.lock),
+rebuild the native addon and restart the backend. Production uses the normal
+Archestra image build.
 
 From `archestra/platform`:
 

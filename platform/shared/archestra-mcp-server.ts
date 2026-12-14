@@ -151,6 +151,8 @@ export const TOOL_GET_AUDIT_LOG_SHORT_NAME = "get_audit_log";
 export const TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME = "list_llm_interactions";
 export const TOOL_GET_LLM_INTERACTION_SHORT_NAME = "get_llm_interaction";
 export const TOOL_LIST_LLM_SESSIONS_SHORT_NAME = "list_llm_sessions";
+export const TOOL_GET_TEAM_STATISTICS_SHORT_NAME = "get_team_statistics";
+export const TOOL_GET_LLM_USAGE_SHORT_NAME = "get_llm_usage";
 export const TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME = "get_llm_session_logs";
 export const TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME =
   "bulk_assign_tools_to_agents";
@@ -460,6 +462,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME,
   TOOL_GET_LLM_INTERACTION_SHORT_NAME,
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
+  TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
+  TOOL_GET_LLM_USAGE_SHORT_NAME,
   TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME,
   TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME,
   TOOL_BULK_REMOVE_TOOLS_FROM_AGENTS_SHORT_NAME,
@@ -759,6 +763,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   list_llm_interactions: "logs",
   get_llm_interaction: "logs",
   list_llm_sessions: "logs",
+  get_team_statistics: "logs",
+  get_llm_usage: "logs",
   get_llm_session_logs: "logs",
 
   bulk_assign_tools_to_agents: "tool_assignment",

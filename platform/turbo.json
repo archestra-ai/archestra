@@ -14,6 +14,10 @@
       "dependsOn": ["^build"],
       "cache": false
     },
+    "@archestra/dreamer-rs#build": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
     "@archestra/image-rs#build": {
       "dependsOn": ["^build"],
       "cache": false

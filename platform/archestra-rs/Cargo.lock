@@ -760,6 +760,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "dreamer_core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dreamer_rs"
+version = "0.1.0"
+dependencies = [
+ "dreamer_core",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"

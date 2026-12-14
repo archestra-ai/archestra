@@ -94,6 +94,7 @@
     "@anthropic-ai/sdk": "^0.78.0",
     "@anthropic-ai/tokenizer": "^0.0.4",
     "@archestra/app-runtime-rs": "workspace:*",
+    "@archestra/dreamer-rs": "workspace:*",
     "@archestra/image-rs": "workspace:*",
     "@archestra/openappa-rs": "workspace:*",
     "@archestra/router-rs": "workspace:*",

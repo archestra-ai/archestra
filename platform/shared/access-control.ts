@@ -2193,6 +2193,23 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
+  // Dreamer: open to every member, where the deployment turns it on; the
+  // models decide which items a caller sees.
+  [RouteId.PostDreamerRecords]: {},
+  [RouteId.GetDreamerRecords]: {},
+  [RouteId.GetDreamerRecord]: {},
+  [RouteId.PutDreamerSetup]: {},
+  [RouteId.StartDreamerRun]: {},
+  [RouteId.GetDreamerRuns]: {},
+  [RouteId.GetDreamerRun]: {},
+  [RouteId.GetDreamerInsights]: {},
+  [RouteId.GetDreamerInsight]: {},
+  [RouteId.GetDreamerProposals]: {},
+  [RouteId.GetDreamerProposal]: {},
+  [RouteId.PutDreamerLabel]: {},
+  [RouteId.DeleteDreamerLabel]: {},
+  // Only the record's person may delete it; the service checks.
+  [RouteId.DeleteDreamerRecord]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.
@@ -2362,6 +2379,13 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/[id]": { guardrailsLog: ["read"] },
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
+
+  // Dreamer: open to every member, shown only where the deployment turns it
+  // on.
+  "/dreamer": {},
+  "/dreamer/proposals/[id]": {},
+  "/dreamer/insights/[id]": {},
+  "/dreamer/records/[id]": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

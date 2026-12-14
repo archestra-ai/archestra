@@ -4403,6 +4403,14 @@ const config = {
       25 * 1024 * 1024,
     ),
   },
+  /**
+   * Dreamer: each person's CLI sends a record of each of their coding
+   * sessions to `/api/dreamer`, and people read and rate what the dreamer job
+   * finds in them. Off unless the deployment turns it on.
+   */
+  dreamer: {
+    enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
+  },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok
     // agent SDK) so the instance is reachable from the Internet for inbound

@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use archestra_cli::bridge::start::StartArgs;
+use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 
 const MAIN_HELP: &str = "\
@@ -227,6 +228,43 @@ Options:
 Everyone in your organization is in every room that is not private.
 A session is in no room until it joins one.";
 
+/// The line of the main help for the dreamer, shown only where it is on.
+const MAIN_HELP_DREAMER: &str =
+    "  dreamer <action>  The dreamer: what repeats in your coding sessions.
+                    Run `archestra dreamer --help`.";
+
+const DREAMER_HELP: &str = "\
+Usage: archestra dreamer <action> [options]
+
+The dreamer finds what repeats in your coding sessions and proposes changes
+to your agent setup. This device reviews your Claude Code sessions with
+`claude -p` and sends Archestra a record of each, and your agent setup.
+
+Actions:
+  connect --url <url>     Connect this device to Archestra for the dreamer.
+                          The API key is read from standard input or
+                          ARCHESTRA_API_KEY.
+  mine                    Review your newest Claude Code sessions, one
+                          `claude -p` call (Sonnet) for each 10 prompts, and
+                          send Archestra their records and your agent setup:
+                          your CLAUDE.md files and skills. A session reviewed
+                          before is reviewed again only for its new prompts.
+                          It says what it sends and which sessions it skips,
+                          and asks y/n before it starts.
+                          Options: --limit <n> (the newest sessions with a
+                          record; 500 if not given), --jobs <n> (sessions
+                          reviewed at the same time; 8 if not given).
+
+Options:
+  -h, --help              Show this text.";
+
+/// The components that are off by default, and whether each is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Enabled {
+    pub rooms: bool,
+    pub dreamer: bool,
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Invocation {
@@ -244,6 +282,7 @@ pub enum Command {
     Update,
     Uninstall,
     Rooms(RoomsArgs),
+    Dreamer(DreamerCommand),
 }
 
 /// The help text of the program, of a component, or of one command.
@@ -259,6 +298,7 @@ pub enum Help {
     Update,
     Uninstall,
     Rooms,
+    Dreamer,
 }
 
 impl Help {
@@ -274,17 +314,23 @@ impl Help {
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
             Self::Rooms => ROOMS_HELP,
+            Self::Dreamer => DREAMER_HELP,
         }
     }
 
-    /// The text to print. Where rooms are on, the main help names them.
-    pub fn shown(self, rooms: bool) -> String {
-        match (self, rooms) {
-            (Self::Main, true) => {
-                MAIN_HELP.replacen("  update ", &format!("{MAIN_HELP_ROOMS}\n  update "), 1)
-            }
-            _ => self.text().to_owned(),
+    /// The text to print. The main help names the components that are on.
+    pub fn shown(self, enabled: Enabled) -> String {
+        if self != Self::Main {
+            return self.text().to_owned();
         }
+        let mut lines = String::new();
+        if enabled.rooms {
+            lines += &format!("{MAIN_HELP_ROOMS}\n");
+        }
+        if enabled.dreamer {
+            lines += &format!("{MAIN_HELP_DREAMER}\n");
+        }
+        MAIN_HELP.replacen("  update ", &format!("{lines}  update "), 1)
     }
 }
 
@@ -302,6 +348,8 @@ pub enum CliError {
     MissingValue(&'static str),
     #[error("{0}")]
     Rooms(String),
+    #[error("{0}")]
+    Dreamer(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -315,6 +363,7 @@ impl CliError {
             // Only `bridge start` has options with values.
             Self::MissingValue(_) => Help::BridgeStart,
             Self::Rooms(_) => Help::Rooms,
+            Self::Dreamer(_) => Help::Dreamer,
             Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -334,6 +383,7 @@ impl std::fmt::Display for Help {
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
             Self::Rooms => ROOMS,
+            Self::Dreamer => DREAMER,
         })
     }
 }
@@ -342,12 +392,14 @@ const BRIDGE: &str = "bridge";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
 const ROOMS: &str = "rooms";
+const DREAMER: &str = "dreamer";
 
-/// `rooms`: rooms are on (`archestra_cli::rooms::enabled`). Where they are
-/// off, `rooms` is an unknown command, as any other word.
+/// `enabled`: the components that are on (`archestra_cli::rooms::enabled`,
+/// `archestra_cli::dreamer::enabled`). Where one is off, its word is an
+/// unknown command, as any other word.
 pub fn parse(
     arguments: impl IntoIterator<Item = String>,
-    rooms: bool,
+    enabled: Enabled,
 ) -> Result<Invocation, CliError> {
     let mut arguments = arguments.into_iter();
     let command = arguments.next().ok_or(CliError::NoCommand)?;
@@ -356,9 +408,69 @@ pub fn parse(
         BRIDGE => parse_bridge(arguments),
         UPDATE => no_more_arguments(Help::Update, Command::Update, arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
-        ROOMS if rooms => parse_rooms(arguments),
+        ROOMS if enabled.rooms => parse_rooms(arguments),
+        DREAMER if enabled.dreamer => parse_dreamer(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
+}
+
+fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Dreamer(text));
+    let Some(action) = arguments.next() else {
+        return error(
+            "`archestra dreamer` needs an action, for example `archestra dreamer mine`".to_owned(),
+        );
+    };
+    let action = action.as_str();
+    match action {
+        "-h" | "--help" => return Ok(Invocation::Help(Help::Dreamer)),
+        "connect" | "mine" => {}
+        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+    }
+    let (mut url, mut limit, mut jobs) = (None, DEFAULT_LIMIT, DEFAULT_JOBS);
+    while let Some(argument) = arguments.next() {
+        match (action, argument.as_str()) {
+            (_, "-h" | "--help") => return Ok(Invocation::Help(Help::Dreamer)),
+            ("connect", "--url") => url = Some(dreamer_value(&mut arguments, "--url")?),
+            ("mine", "--limit") => {
+                limit = count("--limit", &dreamer_value(&mut arguments, "--limit")?)?
+            }
+            ("mine", "--jobs") => {
+                jobs = count("--jobs", &dreamer_value(&mut arguments, "--jobs")?)?
+            }
+            _ => {
+                return error(format!(
+                    "`archestra dreamer {action}` does not take {argument}"
+                ));
+            }
+        }
+    }
+    let command = match action {
+        "connect" => DreamerCommand::Connect {
+            url: url.ok_or_else(|| {
+                CliError::Dreamer("`archestra dreamer connect` needs --url <url>".to_owned())
+            })?,
+        },
+        _ => DreamerCommand::Mine { limit, jobs },
+    };
+    Ok(Invocation::Run(Command::Dreamer(command)))
+}
+
+fn dreamer_value(
+    arguments: &mut impl Iterator<Item = String>,
+    name: &str,
+) -> Result<String, CliError> {
+    arguments
+        .next()
+        .ok_or_else(|| CliError::Dreamer(format!("{name} needs a value")))
+}
+
+/// A number from 1.
+fn count(name: &str, word: &str) -> Result<usize, CliError> {
+    word.parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| CliError::Dreamer(format!("{name} is a number from 1; {word:?} is not")))
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -686,7 +798,7 @@ mod tests {
     fn parse_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
         parse(
             arguments.iter().map(|argument| (*argument).to_owned()),
-            false,
+            Enabled::default(),
         )
     }
 
@@ -935,10 +1047,19 @@ mod tests {
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
 
+    const ROOMS_ON: Enabled = Enabled {
+        rooms: true,
+        dreamer: false,
+    };
+    const DREAMER_ON: Enabled = Enabled {
+        rooms: false,
+        dreamer: true,
+    };
+
     fn parse_rooms_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
         parse(
             arguments.iter().map(|argument| (*argument).to_owned()),
-            true,
+            ROOMS_ON,
         )
     }
 
@@ -955,8 +1076,8 @@ mod tests {
             parse_strs(&["rooms", "list"]),
             Err(CliError::UnknownCommand("rooms".to_owned()))
         );
-        assert!(!Help::Main.shown(false).contains("rooms"));
-        assert!(Help::Main.shown(true).contains("  rooms <action>"));
+        assert!(!Help::Main.shown(Enabled::default()).contains("rooms"));
+        assert!(Help::Main.shown(ROOMS_ON).contains("  rooms <action>"));
         assert_eq!(
             parse_rooms_strs(&["rooms", "list"]),
             rooms(RoomsCommand::List, None)
@@ -1069,5 +1190,80 @@ mod tests {
             parse_rooms_strs(&["rooms", "post", "--help"]),
             Ok(Invocation::Help(Help::Rooms))
         );
+    }
+
+    fn parse_dreamer_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
+        parse(
+            arguments.iter().map(|argument| (*argument).to_owned()),
+            DREAMER_ON,
+        )
+    }
+
+    fn dreamer(command: DreamerCommand) -> Result<Invocation, CliError> {
+        Ok(Invocation::Run(Command::Dreamer(command)))
+    }
+
+    #[test]
+    fn dreamer_is_an_unknown_command_where_the_dreamer_is_off() {
+        assert_eq!(
+            parse_strs(&["dreamer", "mine"]),
+            Err(CliError::UnknownCommand("dreamer".to_owned()))
+        );
+        assert!(!Help::Main.shown(Enabled::default()).contains("dreamer"));
+        let both = Help::Main.shown(Enabled {
+            rooms: true,
+            dreamer: true,
+        });
+        assert!(both.contains("  rooms <action>"));
+        assert!(both.contains("  dreamer <action>"));
+        assert!(!Help::Main.shown(DREAMER_ON).contains("rooms"));
+    }
+
+    #[test]
+    fn dreamer_mine_takes_a_limit_and_jobs_with_defaults() {
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "mine"]),
+            dreamer(DreamerCommand::Mine {
+                limit: 500,
+                jobs: 8
+            })
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "mine", "--jobs", "2", "--limit", "30"]),
+            dreamer(DreamerCommand::Mine { limit: 30, jobs: 2 })
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "connect", "--url", "https://a.example.com"]),
+            dreamer(DreamerCommand::Connect {
+                url: "https://a.example.com".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "mine", "--limit", "5", "-h"]),
+            Ok(Invocation::Help(Help::Dreamer))
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "--help"]),
+            Ok(Invocation::Help(Help::Dreamer))
+        );
+    }
+
+    #[test]
+    fn dreamer_actions_take_only_their_own_arguments() {
+        for wrong in [
+            &["dreamer"][..],
+            &["dreamer", "dream"],
+            &["dreamer", "connect"],
+            &["dreamer", "connect", "--url"],
+            &["dreamer", "connect", "--limit", "3"],
+            &["dreamer", "mine", "--url", "https://a.example.com"],
+            &["dreamer", "mine", "--limit", "0"],
+            &["dreamer", "mine", "--jobs", "many"],
+            &["dreamer", "mine", "extra"],
+        ] {
+            let error = parse_dreamer_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Dreamer);
+        }
     }
 }

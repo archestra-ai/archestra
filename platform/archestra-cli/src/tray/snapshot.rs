@@ -29,14 +29,31 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the tray icon waits before it asks the current Archestra
-/// again: a minute after an answer, a quarter of one after none, so that
-/// the icon and the menu follow the network soon in both directions.
-pub fn check_wait(last: Option<&Check>) -> Duration {
-    match last {
-        Some(check) if !check.reachable => Duration::from_secs(15),
-        _ => Duration::from_secs(60),
-    }
+/// again: about a minute after an answer, about a quarter of one after
+/// none, so that the icon and the menu follow the network soon in both
+/// directions.
+///
+/// The wait is from 75% to 125% of that, by `chance` (from 0 to 1, a new
+/// one for each wait): the tray icons of many computers ask one Archestra,
+/// and they start together, at the start of a work day or when the
+/// Archestra answers again after a restart. With one fixed wait they would
+/// all ask in the same second of every minute. With this one they are
+/// spread over the minute after a few waits, and stay so.
+pub fn check_wait(last: Option<&Check>, chance: f64) -> Duration {
+    let wait = match last {
+        Some(check) if !check.reachable => CHECK_AFTER_NO_ANSWER,
+        _ => CHECK_EVERY,
+    };
+    wait.mul_f64(1.0 - CHECK_JITTER + 2.0 * CHECK_JITTER * chance.clamp(0.0, 1.0))
 }
+
+/// The wait between two asks of an Archestra that answers, before the
+/// jitter.
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+/// The wait after no answer, before the jitter.
+const CHECK_AFTER_NO_ANSWER: Duration = Duration::from_secs(15);
+/// How far a wait goes from its length, each way, as a part of it.
+const CHECK_JITTER: f64 = 0.25;
 
 /// How often the tray icon asks the connected apps whether they are signed
 /// in: it runs a command of each.
@@ -850,9 +867,23 @@ mod tests {
         );
         // After no answer the next check comes sooner, so that the icon
         // turns green soon after the network is back.
-        assert_eq!(check_wait(Some(&check)), Duration::from_secs(15));
-        assert_eq!(check_wait(Some(&answered)), Duration::from_secs(60));
-        assert_eq!(check_wait(None), Duration::from_secs(60));
+        // Each wait is from 75% to 125% of its length, so that the tray
+        // icons of many computers do not ask in the same second.
+        let secs = |seconds: f64| Duration::from_secs_f64(seconds);
+        assert_eq!(check_wait(Some(&check), 0.5), secs(15.0));
+        assert_eq!(check_wait(Some(&answered), 0.5), secs(60.0));
+        assert_eq!(check_wait(None, 0.5), secs(60.0));
+        assert_eq!(check_wait(Some(&answered), 0.0), secs(45.0));
+        assert_eq!(check_wait(Some(&answered), 1.0), secs(75.0));
+        assert_eq!(check_wait(Some(&check), 0.0), secs(11.25));
+        assert_eq!(check_wait(Some(&check), 1.0), secs(18.75));
+        // Whatever the chance, no answer is asked again sooner than an
+        // answer.
+        assert!(check_wait(Some(&check), 1.0) < check_wait(Some(&answered), 0.0));
+        for _ in 0..1000 {
+            let wait = check_wait(Some(&answered), fastrand::f64());
+            assert!((secs(45.0)..=secs(75.0)).contains(&wait), "{wait:?}");
+        }
         // A check of another Archestra says nothing of this one.
         let other = Check {
             base_url: "https://staging.example.com".to_owned(),

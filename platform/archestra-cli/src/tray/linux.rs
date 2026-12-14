@@ -609,8 +609,9 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 }
 
 /// Asks the current Archestra for its manifest at the start, after a
-/// switch of the context, and then every minute, or sooner after no answer
-/// ([`snapshot::check_wait`]): the badge of the icon follows the network.
+/// switch of the context, and then about every minute, or sooner after no
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): the badge
+/// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
@@ -619,7 +620,7 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
         loop {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref());
+            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *lock(&shared.check) = check;
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();

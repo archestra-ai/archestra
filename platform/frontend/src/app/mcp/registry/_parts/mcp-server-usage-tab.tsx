@@ -25,6 +25,7 @@ import {
   agentDetailHref,
   agentPageKindForType,
 } from "@/components/agent-pages/agent-page-config";
+import { ExternalDocsLink } from "@/components/external-docs-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { scopeLabel } from "@/components/scope-vocabulary";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type AgentOwner, describeAgentOwner } from "@/lib/agent-owner-label";
 import { useSession } from "@/lib/auth/auth.query";
+import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import {
   useMcpAutoAgents,
   useMcpUsageSummary,
@@ -42,14 +44,19 @@ import { type AgentUsage, deriveAgentUsage } from "./mcp-server-agent-usage";
 type McpServerFromApi = archestraApiTypes.GetMcpServersResponses["200"][number];
 
 /**
- * Read-only view of everything that can reach this MCP server. Deliberately
- * not editable: access is granted from the agent side (tool assignment or
- * auto mode), so this is the inverse index of that.
+ * Read-only view of everything that can offer this MCP server's tools.
+ * Deliberately not editable: access is granted from the agent side (tool
+ * assignment or auto mode), so this is the inverse index of that.
  *
  * The agents that picked this server's tools are the interesting ones, so
- * they ride in a strip of cards at the top. Everything with All tools reaches
- * every server alike, and is a quiet paged list below; "View all" swaps that
- * list to the picked set when the strip overflows.
+ * they ride in a strip of cards at the top. Everything with All tools is a
+ * quiet paged list below; "View all" swaps that list to the picked set when
+ * the strip overflows.
+ *
+ * The two groups are never summed into one "can reach this server" figure.
+ * An All-tools entry only offers what the person using it can access, so on a
+ * server shared with one team that sum counted the whole organization's
+ * agents and read as if all of them could use the server.
  */
 export function McpServerPagedUsageTab({
   catalogId,
@@ -137,8 +144,8 @@ export function McpServerPagedUsageTab({
         <Bot className="h-6 w-6 text-muted-foreground" />
         <p className="text-sm font-medium">Nothing uses this server yet</p>
         <p className="max-w-md text-sm text-muted-foreground">
-          All tool access reaches every server. Manual access reaches servers
-          with explicitly selected tools.
+          Pick this server's tools on an agent or MCP gateway, or set one to All
+          tools.
         </p>
       </div>
     );
@@ -174,28 +181,6 @@ export function McpServerPagedUsageTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-        <p className="text-sm text-muted-foreground sm:min-w-0 sm:truncate">
-          <span className="text-base font-semibold tabular-nums text-foreground">
-            {formatCount(total)}
-          </span>{" "}
-          {total === 1 ? "entry" : "entries"} can reach this server
-        </p>
-        <div className="relative w-full sm:w-64 sm:shrink-0">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              resetPaging();
-            }}
-            placeholder="Filter by name or owner"
-            aria-label="Filter by name or owner"
-            className="h-8 pl-8 text-sm"
-          />
-        </div>
-      </div>
-
       {view === "all" && picked.length > 0 && (
         <PickedStrip
           agents={picked}
@@ -207,39 +192,66 @@ export function McpServerPagedUsageTab({
       )}
 
       <div className="overflow-hidden rounded-lg border bg-card">
-        <div className="border-b bg-muted/40 px-4 py-2 text-xs">
-          <div className="flex min-h-5 items-center gap-2">
-            {view === "picked" ? (
-              <>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="-ml-2 h-6 text-muted-foreground"
-                  onClick={() => switchView("all")}
-                >
-                  <ArrowLeft className="size-3.5" />
-                  All
-                </Button>
-                <span className="text-muted-foreground/50">/</span>
-                <span className="min-w-0 truncate font-medium text-foreground">
-                  Picked tools from this server
+        <div className="flex flex-col gap-2 border-b bg-muted/40 px-4 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-6">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-h-5 items-center gap-2">
+              {view === "picked" ? (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="-ml-2 h-6 text-muted-foreground"
+                    onClick={() => switchView("all")}
+                  >
+                    <ArrowLeft className="size-3.5" />
+                    All
+                  </Button>
+                  <span className="text-muted-foreground/50">/</span>
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    Picked tools from this server
+                  </span>
+                </>
+              ) : (
+                <span className="shrink-0 font-medium text-foreground">
+                  Set to All tools
                 </span>
-              </>
-            ) : (
-              <span className="shrink-0 font-medium text-foreground">
-                All tools (auto mode)
+              )}
+              <span className="text-muted-foreground">·</span>
+              <span className="tabular-nums text-muted-foreground">
+                {formatCount(listTotal)}
               </span>
+            </div>
+            {view === "picked" ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Tools from this server were explicitly selected for the entries
+                below.
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-muted-foreground">
+                These offer every tool the person using them can access, so they
+                offer this server's tools only to people who have access to it.{" "}
+                <ExternalDocsLink
+                  href={getFrontendDocsUrl("mcp/gateway", "choose-its-tools")}
+                  showIcon={false}
+                >
+                  Learn more
+                </ExternalDocsLink>
+              </p>
             )}
-            <span className="text-muted-foreground">·</span>
-            <span className="tabular-nums text-muted-foreground">
-              {formatCount(listTotal)}
-            </span>
           </div>
-          <p className="mt-1 text-muted-foreground">
-            {view === "picked"
-              ? "Tools from this server were explicitly selected for the entries below."
-              : "These entries automatically reach every server."}
-          </p>
+          <div className="relative w-full sm:w-56 sm:shrink-0">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                resetPaging();
+              }}
+              placeholder="Filter by name or owner"
+              aria-label="Filter by name or owner"
+              className="h-8 bg-background pl-8 text-sm"
+            />
+          </div>
         </div>
 
         {listLoading ? (
@@ -358,15 +370,23 @@ function PickedStrip({
 
   return (
     <section className="space-y-2.5">
-      <div className="flex h-7 items-center gap-2 text-sm">
-        <h3 className="min-w-0 truncate font-medium">
-          Picked tools from this server
-        </h3>
-        <span className="shrink-0 tabular-nums text-muted-foreground">
-          {searching
-            ? `${formatCount(agents.length)} of ${formatCount(total)}`
-            : formatCount(total)}
-        </span>
+      <div className="flex items-center gap-2 text-sm">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h3 className="min-w-0 truncate font-medium">
+              Picked tools from this server
+            </h3>
+            <span className="shrink-0 tabular-nums text-muted-foreground">
+              {searching
+                ? `${formatCount(agents.length)} of ${formatCount(total)}`
+                : formatCount(total)}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Tools from this server were explicitly selected for the entries
+            below.
+          </p>
+        </div>
         {overflowing && (
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {/* Touch screens swipe the strip; the arrows only earn their
@@ -403,9 +423,6 @@ function PickedStrip({
           </div>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Tools from this server were explicitly selected for the entries below.
-      </p>
       <div
         ref={scroller}
         onScroll={update}

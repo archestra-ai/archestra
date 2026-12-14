@@ -249,7 +249,6 @@ Actions:
                           send Archestra their records and your agent setup:
                           your CLAUDE.md files and skills. A session reviewed
                           before is reviewed again only for its new prompts.
-                          A private session sends only why it was skipped.
                           Options: --limit <n> (the newest sessions with a
                           record; 100 if not given), --jobs <n> (sessions
                           reviewed at the same time; 8 if not given).

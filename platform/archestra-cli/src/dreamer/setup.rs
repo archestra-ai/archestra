@@ -10,7 +10,6 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use dreamer_core::{AgentSetup, RuleFile, Skill, SkillScope};
 
 use super::git;
-use super::state::Mined;
 
 /// The characters of a file that go to Archestra.
 const TEXT_CHARS: usize = 20_000;
@@ -22,21 +21,21 @@ const DESCRIPTION_CHARS: usize = 300;
 /// The text of a personal rule file of a repo that is not there yet.
 const NO_FILE: &str = "(the file does not exist yet)";
 
-/// The setup for the reviewed sessions `mined`, the newest first: the first
-/// session of a repo names its checkout.
-pub(crate) fn collect(home: &Path, mined: &[&Mined]) -> AgentSetup {
+/// The setup for the reviewed sessions, each its folder and its project
+/// (`project()` of its repo), the newest first: the first session of a repo
+/// names its checkout. Private sessions are not among them.
+pub(crate) fn collect(home: &Path, sessions: &[(&str, &str)]) -> AgentSetup {
     let mut roots: BTreeMap<String, String> = BTreeMap::new();
     let mut folders: Vec<PathBuf> = Vec::new();
-    for session in mined.iter().filter(|session| !session.is_private()) {
-        let name = &session.body.project;
+    for &(cwd, name) in sessions {
         if name != "no repo" {
             if !roots.contains_key(name) {
-                roots.insert(name.clone(), git::checkout(&session.cwd));
+                roots.insert(name.to_owned(), git::checkout(cwd));
             }
             continue;
         }
         // A session folder in no repo, and its parents below the home folder.
-        let mut folder = Path::new(&session.cwd);
+        let mut folder = Path::new(cwd);
         while folder.starts_with(home) && folder != home {
             if folder.is_dir() && !folders.iter().any(|known| known == folder) {
                 folders.push(folder.to_path_buf());
@@ -197,27 +196,6 @@ fn tilde(home: &Path, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dreamer::api::RecordBody;
-
-    fn mined(cwd: &Path, project: &str, skipped: Option<&str>) -> Mined {
-        Mined {
-            cwd: cwd.display().to_string(),
-            record: None,
-            body: RecordBody {
-                session_id: "s".into(),
-                repo: String::new(),
-                project: project.into(),
-                day: "2026-01-02".into(),
-                title: String::new(),
-                prompts_reviewed: 2,
-                miner_version: "v".into(),
-                tasks: Vec::new(),
-                problems: Vec::new(),
-                skipped: skipped.map(str::to_owned),
-            },
-            sent_to: String::new(),
-        }
-    }
 
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -243,14 +221,11 @@ mod tests {
             &notes.join(".agents/skills/tidy/SKILL.md"),
             "description: Use when tidying.",
         );
-        let private = home.join("private");
-        write(&private.join("CLAUDE.md"), "secret");
+        let other = home.join("other");
+        write(&other.join("CLAUDE.md"), "of no session");
 
-        let sessions = [
-            mined(&notes, "no repo", None),
-            mined(&private, "no repo", Some("medical")),
-        ];
-        let setup = collect(&home, &sessions.iter().collect::<Vec<_>>());
+        let notes_folder = notes.display().to_string();
+        let setup = collect(&home, &[(notes_folder.as_str(), "no repo")]);
 
         let labels: Vec<&str> = setup.rule_files.iter().map(|f| f.label.as_str()).collect();
         let shown = format!("~{MAIN_SEPARATOR}notes{MAIN_SEPARATOR}today");
@@ -298,8 +273,8 @@ mod tests {
             .unwrap();
         assert!(status.success());
 
-        let sessions = [mined(&repo, "demo", None)];
-        let setup = collect(&home, &sessions.iter().collect::<Vec<_>>());
+        let repo_folder = repo.display().to_string();
+        let setup = collect(&home, &[(repo_folder.as_str(), "demo")]);
 
         let files: Vec<(&str, &str)> = setup
             .rule_files

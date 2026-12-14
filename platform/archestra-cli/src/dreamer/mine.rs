@@ -189,28 +189,6 @@ pub(crate) fn body(session: &Session, record: &Record, repo: String) -> RecordBo
         miner_version: PIPELINE_VERSION.to_owned(),
         tasks: record.tasks.iter().map(Into::into).collect(),
         problems: record.problems.iter().map(Into::into).collect(),
-        skipped: None,
-    }
-}
-
-/// The record of a private session: why it was skipped, and nothing of its
-/// text, its folder or its repo.
-pub(crate) fn private_body(session: &Session, why: SkipReason) -> RecordBody {
-    let reason = serde_json::to_value(why)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "private".to_owned());
-    RecordBody {
-        session_id: session.id.clone(),
-        repo: String::new(),
-        project: String::new(),
-        day: day(session),
-        title: String::new(),
-        prompts_reviewed: session.prompts,
-        miner_version: PIPELINE_VERSION.to_owned(),
-        tasks: Vec::new(),
-        problems: Vec::new(),
-        skipped: Some(reason),
     }
 }
 
@@ -310,9 +288,7 @@ mod tests {
         let reviewed = review(&session(12), &PARTS, None, async |p| model.ask(p).await).await;
 
         assert!(matches!(reviewed, Reviewed::Private(SkipReason::Medical)));
-        let body = private_body(&session(12), SkipReason::PersonalData);
-        assert_eq!(body.skipped.as_deref(), Some("personal data"));
-        assert_eq!((body.title.as_str(), body.repo.as_str()), ("", ""));
+        assert_eq!(model.prompts.borrow().len(), 1);
     }
 
     #[test]

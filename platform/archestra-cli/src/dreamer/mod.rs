@@ -163,10 +163,10 @@ struct Todo {
     before: Option<Mined>,
 }
 
-/// How the reviews of one run ended.
+/// The reviews of one run that failed. Private sessions are not counted: the
+/// output never mentions them.
 #[derive(Default)]
 struct Counts {
-    private: usize,
     failed: usize,
     /// Why the last session that failed did.
     last_failure: Option<String>,
@@ -199,10 +199,7 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
         (Ok(sent), Err(_)) => format!("Sent {sent} records; the agent setup was not sent."),
         (Err(_), _) => "Sent nothing; the next run sends the records.".to_owned(),
     };
-    line += &format!(
-        " Skipped as private: {}. Failed: {}",
-        counts.private, counts.failed
-    );
+    line += &format!(" Failed: {}", counts.failed);
     if let Some(why) = &counts.last_failure {
         line += &format!(" (the last: {why})");
     }
@@ -278,22 +275,20 @@ async fn review_all(store: &Store, todo: Vec<Todo>, jobs: usize) -> Result<Count
             }
         };
         let mined = match reviewed {
-            Reviewed::Record(record) => Mined {
-                cwd: item.session.cwd.clone(),
-                body: mine::body(&item.session, &record, git::remote(&item.session.cwd)),
-                record: Some(record),
-                sent_to: String::new(),
-            },
-            // Nothing of a private session is kept: no folder, no record.
-            Reviewed::Private(why) => {
-                counts.private += 1;
+            Reviewed::Record(record) => {
+                let repo = git::remote(&item.session.cwd);
                 Mined {
-                    cwd: String::new(),
-                    record: None,
-                    body: mine::private_body(&item.session, why),
+                    cwd: item.session.cwd.clone(),
+                    reviewed: item.session.prompts,
+                    body: Some(mine::body(&item.session, &record, repo)),
+                    record: Some(record),
+                    skipped: None,
                     sent_to: String::new(),
                 }
             }
+            // A private session is noted here only, so that it is not
+            // reviewed again; it is never sent and never shown.
+            Reviewed::Private(why) => Mined::private(item.session.prompts, why),
             Reviewed::Failed(failure) => {
                 counts.failed += 1;
                 counts.last_failure = Some(failure.to_string());
@@ -307,19 +302,24 @@ async fn review_all(store: &Store, todo: Vec<Todo>, jobs: usize) -> Result<Count
 }
 
 /// Sends the records that the Archestra at `url` does not have, `BATCH` at a
-/// time, and notes each batch as sent. Returns how many Archestra took.
+/// time, and notes each batch as sent. Returns how many Archestra took. A
+/// private session has no record to send.
 async fn send_records(store: &Store, archestra: &Archestra, url: &str) -> Result<u64> {
-    let unsent: Vec<(String, Mined)> = store
+    let unsent: Vec<(String, Mined, RecordBody)> = store
         .all_mined()?
         .into_iter()
         .filter(|(_, mined)| mined.sent_to != url)
+        .filter_map(|(id, mined)| {
+            let body = mined.body.clone()?;
+            Some((id, mined, body))
+        })
         .collect();
     let mut sent = 0;
     for batch in unsent.chunks(BATCH) {
-        let bodies: Vec<&RecordBody> = batch.iter().map(|(_, mined)| &mined.body).collect();
+        let bodies: Vec<&RecordBody> = batch.iter().map(|(_, _, body)| body).collect();
         let saved = archestra.send(&bodies).await?;
         sent += saved.created + saved.updated;
-        for (id, mined) in batch {
+        for (id, mined, _) in batch {
             let mined = Mined {
                 sent_to: url.to_owned(),
                 ..mined.clone()
@@ -332,13 +332,17 @@ async fn send_records(store: &Store, archestra: &Archestra, url: &str) -> Result
 
 /// Sends the agent setup for the repos and folders of the reviewed sessions.
 async fn send_setup(home: &Path, store: &Store, archestra: &Archestra) -> Result<()> {
-    let mut all: Vec<Mined> = store
+    let mut reviewed: Vec<(String, RecordBody)> = store
         .all_mined()?
         .into_iter()
-        .map(|(_, mined)| mined)
+        .filter_map(|(_, mined)| Some((mined.cwd, mined.body?)))
         .collect();
-    all.sort_by(|a, b| b.body.day.cmp(&a.body.day));
-    let setup = setup::collect(home, &all.iter().collect::<Vec<_>>());
+    reviewed.sort_by(|a, b| b.1.day.cmp(&a.1.day));
+    let sessions: Vec<(&str, &str)> = reviewed
+        .iter()
+        .map(|(cwd, body)| (cwd.as_str(), body.project.as_str()))
+        .collect();
+    let setup = setup::collect(home, &sessions);
     archestra.put_setup(&setup).await?;
     Ok(())
 }
@@ -466,8 +470,14 @@ mod tests {
         };
         Mined {
             cwd: session.cwd.clone(),
-            body: mine::body(&session, &record, "git@example.com:org/demo.git".into()),
+            reviewed: session.prompts,
+            body: Some(mine::body(
+                &session,
+                &record,
+                "git@example.com:org/demo.git".into(),
+            )),
             record: Some(record),
+            skipped: None,
             sent_to: String::new(),
         }
     }
@@ -516,26 +526,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn records_go_in_batches_of_200_and_each_only_once() {
+    async fn records_go_in_batches_of_200_each_once_and_never_a_private_one() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::new(home.path());
-        for n in 0..BATCH {
+        for n in 0..=BATCH {
             store
                 .save_mined(&format!("s{n:03}"), &reviewed(&format!("s{n:03}")))
                 .unwrap();
         }
-        let session = Session {
-            id: "s999".into(),
-            end: Some("2026-01-03T09:00:00Z".into()),
-            prompts: 4,
-            ..Session::default()
-        };
-        let private = Mined {
-            cwd: String::new(),
-            record: None,
-            body: mine::private_body(&session, SkipReason::Medical),
-            sent_to: String::new(),
-        };
+        let private = Mined::private(4, SkipReason::Medical);
         store.save_mined("s999", &private).unwrap();
         let (url, got) = mock_archestra(true).await;
         let archestra = Archestra::new(&url, "key").unwrap();
@@ -550,6 +549,16 @@ mod tests {
             .map(|b| b.as_array().unwrap().len())
             .collect();
         assert_eq!(sizes, [200, 1]);
+        // The private session stays on this device only, and no body has a
+        // field for it.
+        let sessions: Vec<&Value> = got
+            .records
+            .iter()
+            .flat_map(|b| b.as_array().unwrap())
+            .collect();
+        assert!(sessions.iter().all(|r| r["sessionId"] != "s999"));
+        assert!(sessions.iter().all(|r| r.get("skipped").is_none()));
+        assert_eq!(store.mined("s999"), Some(private));
         assert_eq!(
             got.records[0][0],
             json!({
@@ -563,22 +572,6 @@ mod tests {
                 "tasks": [{"id": "t0", "did": "built the page", "steps": "ran the tests"}],
                 "problems": [{"id": "p0", "what": "the login expired", "quote": "again?",
                     "skill": "deploy"}],
-                "skipped": null,
-            })
-        );
-        assert_eq!(
-            got.records[1][0],
-            json!({
-                "sessionId": "s999",
-                "repo": "",
-                "project": "",
-                "day": "2026-01-03",
-                "title": "",
-                "promptsReviewed": 4,
-                "minerVersion": PIPELINE_VERSION,
-                "tasks": [],
-                "problems": [],
-                "skipped": "medical",
             })
         );
     }

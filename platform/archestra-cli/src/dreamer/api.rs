@@ -1,6 +1,6 @@
 //! The calls to Archestra for the dreamer, under `/api/dreamer`: the records
 //! of the sessions, and the agent setup of the person. The user is the one
-//! whose API key it is; no body names them.
+//! whose API key it is; no body names them. A private session is never sent.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -33,9 +33,6 @@ pub(crate) struct RecordBody {
     pub miner_version: String,
     pub tasks: Vec<TaskBody>,
     pub problems: Vec<ProblemBody>,
-    /// Why a private session was skipped: then the body holds nothing of
-    /// the session's text.
-    pub skipped: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

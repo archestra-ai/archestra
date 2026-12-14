@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use dreamer_core::{Part, Record, Session, parts};
+use dreamer_core::{Part, Record, Session, SkipReason, parts};
 use serde::{Deserialize, Serialize};
 
 use super::api::RecordBody;
@@ -27,20 +27,39 @@ pub(crate) struct Mined {
     /// The folder the session ran in. Kept here for the agent setup; never
     /// sent.
     pub cwd: String,
+    /// The typed prompts reviewed so far.
+    pub reviewed: usize,
     /// The Miner's record after the last review, which the next review goes
     /// on from; none for a private session.
     pub record: Option<Record>,
-    /// What goes to Archestra. Its `prompts_reviewed` are the typed prompts
-    /// reviewed so far.
-    pub body: RecordBody,
+    /// Why the Miner skipped the session as private. Kept only here, so
+    /// that the session is never reviewed again: nothing of it goes to
+    /// Archestra.
+    #[serde(default)]
+    pub skipped: Option<SkipReason>,
+    /// What goes to Archestra; none for a private session.
+    pub body: Option<RecordBody>,
     /// The address of the Archestra that has `body`; "" until one has it.
     #[serde(default)]
     pub sent_to: String,
 }
 
 impl Mined {
+    /// What the dreamer keeps of a private session: why it was skipped and
+    /// how far it was reviewed, and nothing else.
+    pub(crate) fn private(reviewed: usize, why: SkipReason) -> Self {
+        Self {
+            cwd: String::new(),
+            reviewed,
+            record: None,
+            skipped: Some(why),
+            body: None,
+            sent_to: String::new(),
+        }
+    }
+
     pub(crate) fn is_private(&self) -> bool {
-        self.body.skipped.is_some()
+        self.skipped.is_some()
     }
 }
 
@@ -51,7 +70,7 @@ pub(crate) fn to_review(session: &Session, before: Option<&Mined>) -> Vec<Part> 
     if before.is_some_and(Mined::is_private) {
         return Vec::new();
     }
-    let reviewed = before.map_or(0, |mined| mined.body.prompts_reviewed);
+    let reviewed = before.map_or(0, |mined| mined.reviewed);
     parts(session)
         .into_iter()
         .filter(|part| part.upto > reviewed)
@@ -186,11 +205,13 @@ mod tests {
         }
     }
 
-    fn mined(reviewed: usize, skipped: Option<&str>) -> Mined {
+    fn mined(reviewed: usize) -> Mined {
         Mined {
             cwd: "/w/demo".into(),
+            reviewed,
             record: None,
-            body: RecordBody {
+            skipped: None,
+            body: Some(RecordBody {
                 session_id: "s1".into(),
                 repo: String::new(),
                 project: "no repo".into(),
@@ -200,8 +221,7 @@ mod tests {
                 miner_version: "v".into(),
                 tasks: Vec::new(),
                 problems: Vec::new(),
-                skipped: skipped.map(str::to_owned),
-            },
+            }),
             sent_to: String::new(),
         }
     }
@@ -218,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_grown_session_is_reviewed_from_its_first_new_prompt() {
-        let before = mined(12, None);
+        let before = mined(12);
         assert_eq!(
             to_review(&session(25), Some(&before)),
             [Part { done: 12, upto: 20 }, Part { done: 20, upto: 25 }]
@@ -228,10 +248,8 @@ mod tests {
 
     #[test]
     fn a_private_session_is_never_reviewed_again() {
-        assert_eq!(
-            to_review(&session(40), Some(&mined(12, Some("medical")))),
-            []
-        );
+        let private = Mined::private(12, SkipReason::Medical);
+        assert_eq!(to_review(&session(40), Some(&private)), []);
     }
 
     #[test]
@@ -246,18 +264,15 @@ mod tests {
             key: "key".into(),
         };
         store.save_connection(&connection).unwrap();
-        store.save_mined("s1", &mined(12, None)).unwrap();
+        store.save_mined("s1", &mined(12)).unwrap();
         fs::write(store.sessions_dir().join("broken.json"), "{").unwrap();
 
         let store = Store::new(home.path());
         assert_eq!(store.connection().unwrap(), Some(connection));
-        assert_eq!(store.mined("s1"), Some(mined(12, None)));
+        assert_eq!(store.mined("s1"), Some(mined(12)));
         // A file that cannot be read: the session is reviewed again.
         assert_eq!(store.mined("broken"), None);
-        assert_eq!(
-            store.all_mined().unwrap(),
-            [("s1".to_owned(), mined(12, None))]
-        );
+        assert_eq!(store.all_mined().unwrap(), [("s1".to_owned(), mined(12))]);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

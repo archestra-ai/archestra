@@ -74,7 +74,6 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useRefreshInternalMcpCatalogImage } from "@/lib/mcp/internal-mcp-catalog.query";
-import { useMcpUsageSummary } from "@/lib/mcp/mcp-agent-usage.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import type { McpServerIssue } from "@/lib/mcp/mcp-server-issues";
 import {
@@ -524,14 +523,10 @@ function CatalogItemDetails({
       }),
     [allServersForCatalog],
   );
-  const { data: usageSummary } = useMcpUsageSummary({
-    catalogId: item.id,
-    assignedAgents: assignedUsage.assigned,
-    enabled: !isMemberView,
-    previews: false,
-  });
-  const agentUsageCount =
-    usageSummary?.pagination.total ?? assignedUsage.assigned.length;
+  // Only the entries that picked this server's tools. All-tools entries
+  // offer the server just to people who can access it, so counting every one
+  // of them here overstated who uses a server shared with a single team.
+  const agentUsageCount = assignedUsage.assigned.length;
 
   const tabs: {
     label: React.ReactNode;

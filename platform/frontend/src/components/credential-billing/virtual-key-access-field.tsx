@@ -254,8 +254,11 @@ function ProviderRowView({
                 {only.name}
               </span>
             )}
+            {keyNote(only) && (
+              <span className="min-w-0 truncate">· {keyNote(only)}</span>
+            )}
             <ModelCount modelIds={only.modelIds} separator />
-            {hasChoice && only.key.isPrimary && <PrimaryBadge />}
+            {only.key.isPrimary && <PrimaryBadge />}
           </>
         ) : null}
       </span>
@@ -878,9 +881,7 @@ function AccessPicker({ model }: { model: AccessModel }) {
                               </span>
                             )}
                           </span>
-                          {entry.keys.length > 1 && option.key.isPrimary && (
-                            <PrimaryBadge />
-                          )}
+                          {option.key.isPrimary && <PrimaryBadge />}
                         </span>
                         <span className="text-xs">
                           <ModelCount modelIds={option.modelIds} />
@@ -1000,7 +1001,7 @@ function billingKind(option: KeyOption): string {
 }
 
 /**
- * What sets a key apart from an organization's metered key, for the picker:
+ * What sets a key apart from an organization's metered key:
  * "your personal key", "Team: Platform", "subscription".
  */
 function keyNote(option: KeyOption): string | null {

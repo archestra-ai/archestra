@@ -55,6 +55,27 @@ vi.mock("@/lib/teams/team.query", () => ({
   useMyTeams: vi.fn(),
 }));
 vi.mock("@/lib/hooks/use-app-name");
+// The owner picker searches users over the API; a stand-in picks another one.
+vi.mock("@/components/remote-user-select", async () => {
+  const { Button } = await import("@/components/ui/button");
+  return {
+    RemoteUserSelect: ({
+      ariaLabel,
+      onValueChange,
+    }: {
+      ariaLabel?: string;
+      onValueChange: (value: string) => void;
+    }) => (
+      <Button
+        type="button"
+        aria-label={ariaLabel}
+        onClick={() => onValueChange("u-other")}
+      >
+        Pick another owner
+      </Button>
+    ),
+  };
+});
 const mutateAsync = vi.fn();
 const server = setupServer();
 beforeAll(() => {
@@ -665,8 +686,8 @@ describe("CreateVirtualKeyDialog", () => {
       initialProviderApiKeys: null,
     });
     const providers = screen.getByRole("region", { name: "Providers" });
-    // Primary is marked only where the provider has a choice of keys.
-    expect(within(providers).getAllByText("Primary")).toHaveLength(1);
+    // Every primary key is marked, as in the picker.
+    expect(within(providers).getAllByText("Primary")).toHaveLength(2);
 
     await user.click(screen.getByRole("combobox", { name: "OpenAI key" }));
     await user.click(
@@ -675,7 +696,7 @@ describe("CreateVirtualKeyDialog", () => {
     expect(
       screen.getByRole("combobox", { name: "OpenAI key" }),
     ).toHaveTextContent("Staging key");
-    expect(within(providers).queryByText("Primary")).not.toBeInTheDocument();
+    expect(within(providers).getAllByText("Primary")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
       data: expect.objectContaining({
@@ -769,6 +790,29 @@ describe("CreateVirtualKeyDialog", () => {
     expect(
       screen.queryByRole("button", { name: "See how to use it" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says only the owner can copy a key created for someone else again", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [{ resource: "llmVirtualKey", action: "update", scope: "*" }],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    mutateAsync.mockResolvedValue(
+      createdKey("standard", [
+        { provider: "openai", providerApiKeyId: "provider-key-1" },
+      ]),
+    );
+    renderDialog("standard");
+    await user.click(screen.getByRole("button", { name: "Key owner" }));
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      data: expect.objectContaining({ ownerId: "u-other" }),
+    });
+    expect(
+      await screen.findByText(
+        "Use it in your app in place of a provider key. Its owner can copy it again later from Virtual Keys.",
+      ),
+    ).toBeVisible();
   });
 
   it("closes from the created view with Done", async () => {

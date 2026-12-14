@@ -15,13 +15,13 @@ describe("POST /api/dreamer/records", () => {
       { sessionId: "s1", userId: ctx.bob.id },
     ]);
     expect(first.statusCode, first.body).toBe(200);
-    expect(first.json()).toEqual({ created: 1, updated: 0 });
+    expect(first.json()).toEqual({ created: 1, updated: 0, ignored: 0 });
 
     const second = await ctx.send(ctx.alice, [
       { sessionId: "s1", title: "Fix the flaky build, take two" },
       { sessionId: "s2" },
     ]);
-    expect(second.json()).toEqual({ created: 1, updated: 1 });
+    expect(second.json()).toEqual({ created: 1, updated: 1, ignored: 0 });
 
     const rows = await db
       .select()
@@ -40,7 +40,23 @@ describe("POST /api/dreamer/records", () => {
 
     const response = await ctx.send(ctx.bob, [{ sessionId: "s1" }]);
 
-    expect(response.json()).toEqual({ created: 1, updated: 0 });
+    expect(response.json()).toEqual({ created: 1, updated: 0, ignored: 0 });
+  });
+
+  test("refuses a skipped session: private sessions never reach Archestra", async () => {
+    for (const skipped of ["private", null]) {
+      const response = await ctx.app.inject({
+        method: "POST",
+        url: "/api/dreamer/records",
+        headers: ctx.as(ctx.alice),
+        payload: [
+          dreamerRecord({ sessionId: "s1" }),
+          { ...dreamerRecord({ sessionId: "s2" }), skipped },
+        ],
+      });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
   });
 
   test("refuses a batch that names a session twice, or repeats an entry id", async () => {

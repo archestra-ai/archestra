@@ -130,6 +130,21 @@ class DreamerService {
     return this.getRun({ caller, id: run.id });
   }
 
+  /**
+   * Delete the caller's own record, for good: its session is not stored
+   * again. Only its person may; anyone else gets 404, admins included.
+   */
+  async deleteRecord(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<void> {
+    const deleted = await DreamerRecordModel.deleteForOwner({
+      ...params.caller,
+      id: params.id,
+    });
+    if (!deleted) throw new ApiError(404, "Record not found");
+  }
+
   async listRuns(params: { caller: DreamerCaller }): Promise<DreamerRun[]> {
     return DreamerRunModel.findAll({
       organizationId: params.caller.organizationId,

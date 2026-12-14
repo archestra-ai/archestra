@@ -83,15 +83,19 @@ const DreamerRecordFieldsSchema = z.object({
   minerVersion: z.string().trim().min(1).max(100),
   tasks: z.array(DreamerTaskSchema).max(ITEMS_MAX),
   problems: z.array(DreamerProblemSchema).max(ITEMS_MAX),
-  /** Why a private session was skipped; null for a reviewed one. */
-  skipped: z.string().max(TEXT_MAX).nullable(),
 });
 
-/** One session's record. The user is the caller, never the body. */
+/**
+ * One session's record. The user is the caller, never the body. A private
+ * session never reaches Archestra: the CLI keeps it to itself, and a body that
+ * still says `skipped` is refused rather than stored.
+ */
 export const DreamerRecordInputSchema = DreamerRecordFieldsSchema.extend({
   tasks: DreamerRecordFieldsSchema.shape.tasks.default([]),
   problems: DreamerRecordFieldsSchema.shape.problems.default([]),
-  skipped: DreamerRecordFieldsSchema.shape.skipped.default(null),
+  skipped: z
+    .undefined({ error: "Do not send skipped sessions: they stay private" })
+    .optional(),
 }).superRefine((record, ctx) => {
   const ids = [...record.tasks, ...record.problems].map((entry) => entry.id);
   if (new Set(ids).size !== ids.length) {
@@ -122,6 +126,8 @@ export const PostDreamerRecordsResponseSchema = z.object({
   created: z.number().int(),
   /** Sessions sent before, whose record was replaced. */
   updated: z.number().int(),
+  /** Sessions their person deleted: they are not stored again. */
+  ignored: z.number().int(),
 });
 
 // === A person's agent setup, as their CLI sends it ===

@@ -29,9 +29,9 @@ describe("GET /api/dreamer/records", () => {
       userName: "Alice",
       repo: "archestra",
       day: "2026-12-02",
-      skipped: null,
     });
     expect(data[0]).not.toHaveProperty("tasks");
+    expect(data[0]).not.toHaveProperty("skipped");
     expect(pagination).toMatchObject({ total: 2, currentPage: 1 });
   });
 
@@ -61,7 +61,7 @@ describe("GET /api/dreamer/records", () => {
   });
 
   test("a record reads with its tasks and problems, for its person and for an admin", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1", skipped: null }]);
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
 
     for (const user of [ctx.alice, ctx.admin]) {

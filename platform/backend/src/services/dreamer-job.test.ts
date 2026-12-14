@@ -211,7 +211,6 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
               needed: "Renew the login first",
             },
           ],
-          skipped: null,
         },
       ],
     });

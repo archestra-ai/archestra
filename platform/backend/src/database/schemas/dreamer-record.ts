@@ -38,8 +38,6 @@ const dreamerRecordsTable = pgTable(
     tasks: jsonb("tasks").$type<DreamerTask[]>().notNull().default([]),
     /** Each with an id (`p0`, `p1`, ...) that insights and lessons cite. */
     problems: jsonb("problems").$type<DreamerProblem[]>().notNull().default([]),
-    /** Why a private session was skipped; null when it was reviewed. */
-    skipped: text("skipped"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

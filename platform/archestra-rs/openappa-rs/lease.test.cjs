@@ -252,12 +252,14 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
   };
   // Fails the completion of one operation or result receipt once, so the
   // dispatch errors after the runtime committed the work. Only the trigger
-  // and function this call created are dropped afterwards.
-  const failCompletion = async (table, column, id, fn) => {
+  // and function this call created are dropped afterwards. The trigger is
+  // scoped to the session's organization: the other native test files run
+  // concurrently against the same tables and reuse ids such as `call:s1`.
+  const failCompletion = async (session, table, column, id, fn) => {
     const name = `openappa_lease_fail_${table}`;
     await client.query(`CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$`);
     await client.query(`DROP TRIGGER IF EXISTS ${name} ON ${table}`);
-    await client.query(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} FOR EACH ROW WHEN (NEW.${column} = '${id}' AND NEW.status = 'complete') EXECUTE FUNCTION ${name}()`);
+    await client.query(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${table} FOR EACH ROW WHEN (NEW.organization_id = '${session.organization_id}' AND NEW.${column} = '${id}' AND NEW.status = 'complete') EXECUTE FUNCTION ${name}()`);
     try {
       await fn();
     } finally {
@@ -445,7 +447,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
       ...session, event: 'child_address', operation_id: `address:${randomUUID()}`,
       spawned_id: `${session.session_id}:agent:unstarted`, output: 'a message for the child',
     };
-    await failCompletion('openappa_operations', 'operation_id', address.operation_id, async () => {
+    await failCompletion(session, 'openappa_operations', 'operation_id', address.operation_id, async () => {
       const failed = await run(address);
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });
@@ -459,7 +461,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     const session = scope();
     assert.equal((await run(toolCall(session, 'one', 'read_plain'))).decision, 'allow_call');
     const result = toolResult(session, 'one', 'committed output');
-    await failCompletion('openappa_processed_results', 'tool_call_id', 'one', async () => {
+    await failCompletion(session, 'openappa_processed_results', 'tool_call_id', 'one', async () => {
       const failed = await run(result);
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });
@@ -480,7 +482,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     // operation: it fails closed on the receipt it finds complete.
     const contradicted = scope();
     assert.equal((await run(toolCall(contradicted, 'one', 'read_plain'))).decision, 'allow_call');
-    await failCompletion('openappa_processed_results', 'tool_call_id', 'one', async () => {
+    await failCompletion(contradicted, 'openappa_processed_results', 'tool_call_id', 'one', async () => {
       await run(toolResult(contradicted, 'one', 'first output'));
     });
     const changed = await run(toolResult(contradicted, 'one', 'a different output'));
@@ -529,7 +531,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     const resultsBefore = await resultReceipts(session);
 
     const event = { tool_call_id: 'accept-staged', arguments: { offer_id: offer.offer_id } };
-    await failCompletion('openappa_processed_results', 'tool_call_id', 'accept-staged', async () => {
+    await failCompletion(session, 'openappa_processed_results', 'tool_call_id', 'accept-staged', async () => {
       const failed = await remedy(session, event);
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });
@@ -554,7 +556,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     // A trust-dropping call is held with offers. Its denial commits, then the
     // pod errors before the receipt completes.
     const denied = toolCall(session, 'publish', 'read_untrusted');
-    await failCompletion('openappa_operations', 'operation_id', 'call:publish', async () => {
+    await failCompletion(session, 'openappa_operations', 'operation_id', 'call:publish', async () => {
       const failed = await run(denied);
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });
@@ -599,7 +601,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
       const session = scope();
       // The call's decision commits, then its receipt completion fails: the
       // pending receipt belongs to that dispatch, not to any later one.
-      await failCompletion('openappa_operations', 'operation_id', 'call:kept', async () => {
+      await failCompletion(session, 'openappa_operations', 'operation_id', 'call:kept', async () => {
         const failed = await run(toolCall(session, 'kept', 'read_plain'));
         assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
       });
@@ -608,7 +610,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
 
       // The report's recovery completes the recovered call's receipt; fail
       // exactly there, before the report itself is recorded.
-      await failCompletion('openappa_operations', 'operation_id', 'call:kept', async () => {
+      await failCompletion(session, 'openappa_operations', 'operation_id', 'call:kept', async () => {
         const failed = await run(report(session));
         assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
       });
@@ -799,7 +801,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     });
 
     // The spawn, which declares its return, is interrupted after its fork and binding committed.
-    await failCompletion('openappa_operations', 'operation_id', 'call:s1', async () => {
+    await failCompletion(session, 'openappa_operations', 'operation_id', 'call:s1', async () => {
       const failed = await run(spawnCall('s1'));
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });
@@ -818,7 +820,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
 
     // The spawn's result is interrupted after the runtime recorded it.
     const spawnResult = { ...session, event: 'tool_result', tool_call_id: 's1', spawned_id: child.session_id, output: 'worker done', outcome: 'success' };
-    await failCompletion('openappa_processed_results', 'tool_call_id', 's1', async () => {
+    await failCompletion(session, 'openappa_processed_results', 'tool_call_id', 's1', async () => {
       const failed = await run(spawnResult);
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });
@@ -854,7 +856,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
   await t.test('a declaration ahead interrupted before its receipt completes is answered from its record', async () => {
     const session = scope();
     assert.equal((await run(toolCall(session, 'start', 'read_plain'))).decision, 'allow_call');
-    await failCompletion('openappa_operations', 'operation_id', 'remedy:ahead', async () => {
+    await failCompletion(session, 'openappa_operations', 'operation_id', 'remedy:ahead', async () => {
       const failed = await declareAhead(session, 'ahead');
       assert.equal(typeof failed.error, 'string', 'an operational failure, not an answer');
       assert.equal(failed.result, undefined, JSON.stringify(failed));
@@ -875,7 +877,7 @@ url = "http://127.0.0.1:${redirect.server.address().port}/"
     const session = scope();
     assert.equal((await run(toolCall(session, 'cancelled', 'read_plain'))).decision, 'allow_call');
     const cancel = { ...session, event: 'cancel_call', tool_call_id: 'cancelled' };
-    await failCompletion('openappa_processed_results', 'tool_call_id', 'cancelled', async () => {
+    await failCompletion(session, 'openappa_processed_results', 'tool_call_id', 'cancelled', async () => {
       const failed = await run(cancel);
       assert.match(failed.error ?? JSON.stringify(failed), /PostgreSQL|database|db error/);
     });

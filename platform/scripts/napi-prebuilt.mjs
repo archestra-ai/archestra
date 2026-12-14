@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 
 const PACKAGES = [
   "app-runtime-rs",
+  "dreamer-rs",
   "image-rs",
   "openappa-rs",
   "router-rs",

@@ -291,6 +291,10 @@ export const TOOL_PERMISSIONS: Record<
   list_llm_interactions: { resource: "log", action: "read" },
   get_llm_interaction: { resource: "log", action: "read" },
   list_llm_sessions: { resource: "log", action: "read" },
+  // Open like its route: the handler requires usage:read, or scopes a team
+  // admin to the teams they administer.
+  get_team_statistics: null,
+  get_llm_usage: { resource: "usage", action: "read" },
   get_llm_session_logs: { resource: "log", action: "read" },
 
   // Tool Assignment — as on the REST routes, each agent or gateway named is
@@ -406,6 +410,8 @@ export const TOOL_PERMISSIONS: Record<
   // No route posts into a run's chat thread. Runs are an Agent capability.
   post_agent_run_file: { resource: "agent", action: "read" },
   post_agent_run_message: { resource: "agent", action: "read" },
+  post_channel_message: { resource: "agent", action: "read" },
+  read_channel_messages: { resource: "agent", action: "read" },
   // Writes only the caller's own personal credential, so it needs no elevated
   // permission; the handler additionally requires access to the target Agent
   // and refuses keys declared at organization scope.

@@ -70,3 +70,12 @@ Manage Archestra resources such as agents, MCP server installations, and environ
 - **Crossplane:** use the [Crossplane provider](https://marketplace.upbound.io/providers/archestra/provider-archestra/v3.0.3) to declare Archestra resources as Kubernetes objects.
 
 Use a dedicated [service account](/docs/reference/api#service-accounts) for automation. The [provider repository](https://github.com/archestra-ai/terraform-provider-archestra) contains source code and examples for both providers.
+
+### Lock Objects Managed as Code
+
+An edit made in the app to an object your code manages is lost at the next apply. To stop that, enter a label in **Settings → Auth → Lock Objects Managed as Code** as `key:value`, for example `managed-by:terraform`, and put it on the objects your code manages.
+
+- An object with the label is read-only in the app for everyone, administrators included. Only a service account can change it, delete it, or remove the label.
+- Everyone can still use it: chat with the agent, send requests through the key, sync the connector.
+- A person can clone it; the copy has no label. The trash is not locked.
+- Only an administrator or a service account can set or clear the label. Clearing it unlocks everything.

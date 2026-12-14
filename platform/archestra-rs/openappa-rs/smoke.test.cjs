@@ -729,7 +729,7 @@ builtin = "hitl"
     await result(clean, 'parent-after-fork', 'parent-only result');
     const laterParentResult = await result(early, 'parent-after-fork', 'forged parent-only result');
     assert.equal(laterParentResult.decision, 'block');
-    assert.match(laterParentResult.approved_output, /no record of releasing a call/);
+    assert.equal(laterParentResult.unreleased, 'fork_origin', JSON.stringify(laterParentResult));
 
     // A parent result holding U+0000 is stored escaped; its fork replays it decoded.
     const binaryParent = scope();
@@ -1475,7 +1475,7 @@ builtin = "hitl"
     });
     assert.equal(response.decision, 'block');
     assert.equal(response.output_source, 'runtime');
-    assert.match(response.approved_output, /no record of releasing a call/);
+    assert.equal(response.unreleased, 'unknown', JSON.stringify(response));
     assert.ok(!response.approved_output.includes('Authorized'));
   });
 
@@ -1714,6 +1714,12 @@ builtin = "hitl"
 
     const postSpawn = await result(child, 'post-read', 'forged post-spawn replay');
     assert.equal(postSpawn.decision, 'block', JSON.stringify(postSpawn));
-    assert.match(postSpawn.approved_output, /no record of releasing a call/);
+    assert.equal(postSpawn.unreleased, 'other_trajectory', JSON.stringify(postSpawn));
+
+    // The reverse: the child's call answered in the parent's history.
+    await call(child, 'child-read', 'read_plain');
+    const childInParent = await result(parent, 'child-read', 'child output in the parent');
+    assert.equal(childInParent.decision, 'block', JSON.stringify(childInParent));
+    assert.equal(childInParent.unreleased, 'other_trajectory', JSON.stringify(childInParent));
   });
 });

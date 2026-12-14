@@ -3,6 +3,7 @@
 import { slackHandleFor } from "@archestra/shared";
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { AgentChannelAccessNote } from "@/components/agent-channel-access-note";
 import { AgentIcon } from "@/components/agent-icon";
 import Link from "@/components/link";
 import { SettingsSection } from "@/components/settings-section";
@@ -110,6 +111,10 @@ function SlackBotSectionBody({
               Edit
             </Button>
           </div>
+          <AgentChannelAccessNote agentId={agentId}>
+            Anyone who can use this agent can have it read and post in these
+            channels, private ones included.
+          </AgentChannelAccessNote>
           <SlackBotEditDialog
             open={editing}
             onOpenChange={setEditing}

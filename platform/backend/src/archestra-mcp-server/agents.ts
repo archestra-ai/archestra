@@ -18,6 +18,7 @@ import {
   isAgentTypeAdmin,
   requireAgentModifyPermission,
 } from "@/auth/agent-type-permissions";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
 import { knowledgeSourceAccessControlService } from "@/knowledge-base/source-access-control";
 import logger from "@/logging";
@@ -778,6 +779,11 @@ async function requireSkillPolicyAccess(
       action,
       checker,
       agentType: "agent",
+    });
+    await assertNotManaged({
+      organizationId: context.organizationId,
+      kind: "agent",
+      ids: [id],
     });
   }
   const skills = await getSkillPermissionChecker({

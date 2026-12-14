@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { formatCell } from "./cost-explorer-data";
+import {
+  formatCell,
+  normalize,
+  SAVED_VIEWS,
+  splitOptions,
+  supports,
+} from "./cost-explorer-data";
 
 describe("formatCell", () => {
   it.each([
@@ -20,5 +26,37 @@ describe("formatCell", () => {
     );
 
     expect(new Set(ticks).size).toBe(ticks.length);
+  });
+});
+
+describe("delegation dimensions", () => {
+  it.each(["invocation", "parentAgent", "rootAgent"] as const)(
+    "groups LLM usage by %s and combines it with the other breakdowns",
+    (group) => {
+      expect(supports(group, "tokens")).toBe(true);
+      expect(supports(group, "billed")).toBe(true);
+      // Tool calls and sessions carry no delegation path.
+      expect(supports(group, "toolCalls")).toBe(false);
+      expect(supports(group, "sessions")).toBe(false);
+      expect(splitOptions("tokens", group)).toEqual(
+        expect.arrayContaining(["agent", "person", "model", "team"]),
+      );
+      expect(splitOptions("tokens", "agent")).toContain(group);
+    },
+  );
+
+  it("drops a delegation split from a metric that cannot carry it", () => {
+    expect(
+      normalize({
+        metric: "sessions",
+        group: "agent",
+        split: "parentAgent",
+        chart: "bars",
+      }).split,
+    ).toBe("none");
+  });
+
+  it("keeps every saved view a valid query", () => {
+    for (const view of SAVED_VIEWS) expect(normalize(view.q)).toEqual(view.q);
   });
 });

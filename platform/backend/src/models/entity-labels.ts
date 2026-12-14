@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { schema } from "@/database";
-import { createEntityLabelModel } from "./entity-label";
+import { createEntityLabelModel, type EntityLabelModel } from "./entity-label";
 import { buildOrganizationLimitScopeCondition } from "./limit";
 
 /**
@@ -106,23 +106,33 @@ export const LimitLabelModel = createEntityLabelModel({
   },
 });
 
-export const ModelLabelModel = createEntityLabelModel({
-  junction: {
-    table: schema.modelLabelsTable,
-    keyId: schema.modelLabelsTable.keyId,
-    valueId: schema.modelLabelsTable.valueId,
-  },
-  ownerIdColumn: schema.modelLabelsTable.modelId,
-  ownerIdKey: "modelId",
-  owner: {
-    table: schema.modelsTable,
-    idColumn: schema.modelsTable.id,
-    // The model catalog is deployment-wide (synced from models.dev, no
-    // organization column), and only catalog admins can edit it. Its labels are
-    // shared for the same reason its rows are, so the vocabulary is unscoped.
-    organizationScope: () => undefined,
-  },
-});
+/**
+ * The labels one organization keeps on models. The model catalog is shared by
+ * the deployment, so the organization lives on each label row rather than on
+ * the model, and every read and write goes through it.
+ */
+export function modelLabelsFor(organizationId: string): EntityLabelModel {
+  return createEntityLabelModel({
+    junction: {
+      table: schema.modelLabelsTable,
+      keyId: schema.modelLabelsTable.keyId,
+      valueId: schema.modelLabelsTable.valueId,
+    },
+    ownerIdColumn: schema.modelLabelsTable.modelId,
+    ownerIdKey: "modelId",
+    owner: {
+      table: schema.modelsTable,
+      idColumn: schema.modelsTable.id,
+      organizationScope: (scopeOrganizationId) =>
+        eq(schema.modelLabelsTable.organizationId, scopeOrganizationId),
+    },
+    junctionOrganization: {
+      column: schema.modelLabelsTable.organizationId,
+      key: "organizationId",
+      organizationId,
+    },
+  });
+}
 
 export const LlmProviderApiKeyLabelModel = createEntityLabelModel({
   junction: {
@@ -242,5 +252,84 @@ export const EnvironmentLabelModel = createEntityLabelModel({
     idColumn: schema.environmentsTable.id,
     organizationScope: (organizationId) =>
       eq(schema.environmentsTable.organizationId, organizationId),
+  },
+});
+
+/**
+ * Agents, apps, MCP catalog entries and teams write their labels through their
+ * own hand-written models (see the note at the top). These instances exist for
+ * the lookups those models lack, such as `findOwnersWithLabel` for the IaC
+ * lock; do not sync labels through them.
+ */
+export const AgentEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.agentLabelsTable,
+    keyId: schema.agentLabelsTable.keyId,
+    valueId: schema.agentLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.agentLabelsTable.agentId,
+  ownerIdKey: "agentId",
+  owner: {
+    table: schema.agentsTable,
+    idColumn: schema.agentsTable.id,
+    organizationScope: (organizationId) =>
+      and(
+        eq(schema.agentsTable.organizationId, organizationId),
+        isNull(schema.agentsTable.deletedAt),
+      ),
+  },
+});
+
+export const AppEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.appLabelsTable,
+    keyId: schema.appLabelsTable.keyId,
+    valueId: schema.appLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.appLabelsTable.appId,
+  ownerIdKey: "appId",
+  owner: {
+    table: schema.appsTable,
+    idColumn: schema.appsTable.id,
+    organizationScope: (organizationId) =>
+      and(
+        eq(schema.appsTable.organizationId, organizationId),
+        isNull(schema.appsTable.deletedAt),
+      ),
+  },
+});
+
+export const McpCatalogEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.mcpCatalogLabelsTable,
+    keyId: schema.mcpCatalogLabelsTable.keyId,
+    valueId: schema.mcpCatalogLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.mcpCatalogLabelsTable.catalogId,
+  ownerIdKey: "catalogId",
+  owner: {
+    table: schema.internalMcpCatalogTable,
+    idColumn: schema.internalMcpCatalogTable.id,
+    organizationScope: (organizationId) =>
+      and(
+        eq(schema.internalMcpCatalogTable.organizationId, organizationId),
+        isNull(schema.internalMcpCatalogTable.deletedAt),
+      ),
+  },
+});
+
+export const TeamEntityLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.teamLabelsTable,
+    keyId: schema.teamLabelsTable.keyId,
+    valueId: schema.teamLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.teamLabelsTable.teamId,
+  ownerIdKey: "teamId",
+  owner: {
+    table: schema.teamsTable,
+    idColumn: schema.teamsTable.id,
+    organizationScope: (organizationId) =>
+      eq(schema.teamsTable.organizationId, organizationId),
   },
 });

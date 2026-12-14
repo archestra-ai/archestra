@@ -66,7 +66,7 @@ export {
   KnowledgeBaseLabelModel,
   LimitLabelModel,
   LlmProviderApiKeyLabelModel,
-  ModelLabelModel,
+  modelLabelsFor,
   OauthClientLabelModel,
   PluginLabelModel,
   ProjectLabelModel,

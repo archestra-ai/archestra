@@ -31,6 +31,7 @@ import {
   topResourcePermissionPreset,
 } from "@archestra/shared";
 import { roleActionResourceFor } from "@archestra/shared/access-control";
+import { assertPermissionPolicyWritable } from "@/auth/iac-managed-lock";
 import type { RequestLookups } from "@/auth/request-lookups";
 import { SERVICE_ACCOUNT_USER_ID_PREFIX } from "@/auth/service-account-user-id";
 import { getPermissionsForUserContext } from "@/auth/utils";
@@ -1078,6 +1079,9 @@ export class ResourcePermissions {
           : "You can only grant permissions you hold on this resource",
       );
     }
+    // After authorization, so the refusal never reveals that an object the
+    // caller may not manage is managed as code.
+    await assertPermissionPolicyWritable(params);
     if (params.scope !== "*")
       await ResourcePermissions.assertMayAddRecipients({
         ...params,

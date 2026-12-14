@@ -3,6 +3,7 @@ import { CHANNEL_INSTRUCTIONS_MAX_LENGTH, RouteId } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { grantAgentChannelTools } from "@/agents/chatops/agent-channel-tools";
 import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import {
   getJiraProject,
@@ -242,6 +243,7 @@ const jiraChatOpsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
         return { ...latest, bots: [...latest.bots, bot] };
       });
+      await grantAgentChannelTools(bot.agentId);
       await chatOpsManager.reloadJiraProviders();
       return botView(bot);
     },

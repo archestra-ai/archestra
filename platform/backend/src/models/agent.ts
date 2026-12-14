@@ -54,6 +54,7 @@ import {
 } from "drizzle-orm";
 import { type AnyPgColumn, alias, unionAll } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { assertLabelsWritable, labelsForCopy } from "@/auth/iac-managed-lock";
 import {
   canUseAgent,
   dropHiddenAgents,
@@ -871,6 +872,13 @@ class AgentModel {
         .limit(1);
       organizationId = firstOrg?.id || "";
     }
+    // Before any write, so a refused create leaves nothing behind.
+    await assertLabelsWritable({
+      organizationId,
+      kind: "agent",
+      currentIds: [],
+      nextLabels: labels,
+    });
 
     // Dynamic tool access only works through the search/run dispatch surface, so
     // an all-tools agent must use progressive loading. Coerce here so every
@@ -4637,6 +4645,13 @@ class AgentModel {
     if (!existingAgent) {
       return null;
     }
+    // Before any write, so a refused label change leaves the agent untouched.
+    await assertLabelsWritable({
+      organizationId: existingAgent.organizationId,
+      kind: "agent",
+      currentIds: [id],
+      nextLabels: labels,
+    });
 
     // Keep the all-tools ⇒ progressive-loading invariant on every update path:
     // if the agent's effective accessAllTools is on, force search_and_run_only.
@@ -5681,7 +5696,10 @@ class AgentModel {
           agentType: sourceAgent.agentType,
           scope: cloneScope,
           teams: cloneTeams,
-          labels: sourceAgent.labels,
+          labels: await labelsForCopy(
+            sourceAgent.organizationId,
+            sourceAgent.labels,
+          ),
           knowledgeBaseIds: sourceAgent.knowledgeBaseIds ?? [],
           connectorIds: sourceAgent.connectorIds ?? [],
           suggestedPrompts: sourceAgent.suggestedPrompts ?? [],

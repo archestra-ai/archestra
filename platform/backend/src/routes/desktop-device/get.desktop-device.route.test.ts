@@ -1,4 +1,3 @@
-import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import desktopTunnelRoutes from "@/routes/desktop-tunnel/desktop-tunnel.routes";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -183,8 +182,6 @@ describe("GET /api/desktop-devices", () => {
     const withManifest = await listedAfterPoll(reported);
     await served.writeManifest("{not json");
     const withoutVersion = await listedAfterPoll(reported);
-    config.mcpBridge.autoUpdateEnabled = false;
-    const autoUpdateOff = await listedAfterPoll(reported);
 
     expect(withManifest).toMatchObject({
       programVersion: "0.1.9",
@@ -192,10 +189,6 @@ describe("GET /api/desktop-devices", () => {
       programAutoUpdate: true,
     });
     expect(withoutVersion.programUpdate).toEqual({ version: null });
-    expect(autoUpdateOff).toMatchObject({
-      programUpdate: { version: null },
-      programAutoUpdate: false,
-    });
   });
 
   test("a macOS device with a program from before the auto-update does not update by itself", async () => {
@@ -211,9 +204,7 @@ describe("GET /api/desktop-devices", () => {
       "x-tunnel-client-sha256": sha256Of("an older program"),
     });
 
-    // Auto-update is on for the deployment, but this program waits for
-    // `archestra update`.
-    expect(config.mcpBridge.autoUpdateEnabled).toBe(true);
+    // This program waits for `archestra update`.
     expect(listed).toMatchObject({
       programVersion: "0.1.8",
       programUpdate: { version: "0.2.0" },

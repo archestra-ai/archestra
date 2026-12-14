@@ -128,7 +128,7 @@ pub struct ServedProgram {
     pub version: Option<String>,
     /// The SHA-256 of its file, in lower-case hex.
     pub sha256: String,
-    /// Archestra lets the MCP bridge update itself.
+    /// Archestra lets the program update itself.
     #[serde(default)]
     pub auto_update: bool,
 }
@@ -360,6 +360,25 @@ pub(crate) async fn download_program(
         return Err(ControlPlaneError::Status(status.as_u16()));
     }
     Ok(response.bytes().await?.to_vec())
+}
+
+/// Asks Archestra which `archestra` program it serves for `target`, with no
+/// device key: `GET /api/archestra-cli/<target>/info`. `None`: it serves
+/// none (404).
+pub(crate) async fn served_program_info(
+    http: &reqwest::Client,
+    base_url: &str,
+    target: &str,
+) -> Result<Option<ServedProgram>, ControlPlaneError> {
+    let response = http
+        .get(format!("{base_url}/api/archestra-cli/{target}/info"))
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    decode_json(response).await.map(Some)
 }
 
 /// `resp_headers` of a response of the tunnel client.

@@ -16,7 +16,7 @@ use tracing::{debug, info, warn};
 use crate::bridge::config::{Config, ConfigError, ControlPlaneConfig};
 use crate::bridge::control_plane::{ControlPlane, ControlPlaneError};
 use crate::bridge::state::{BridgeState, SyncState, Update};
-use crate::bridge::update::update_of;
+use crate::update::update_of;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SyncError {

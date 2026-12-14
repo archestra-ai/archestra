@@ -138,7 +138,8 @@ function RemoveButton({
       type="button"
       variant="ghost"
       size="icon-xs"
-      className="shrink-0"
+      // Centres the X under the picker's and owner field's chevrons.
+      className="mr-1.5 shrink-0"
       aria-label={label}
       onClick={onClick}
     >
@@ -175,11 +176,14 @@ function ExpandableRow({
           <UnstyledButton
             type="button"
             aria-label={`${open ? "Hide" : "Show"} ${label} details`}
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-left"
+            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            <span className="shrink-0 text-muted-foreground">{icon}</span>
-            <span className="min-w-0 shrink-0 truncate text-sm">{name}</span>
-            <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            {/* Same columns as a provider row: icon, name, then details. */}
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              {icon}
+            </span>
+            <span className="w-40 shrink-0 truncate text-sm">{name}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               {meta}
             </span>
             <ChevronDown

@@ -217,9 +217,20 @@ export class Authnz {
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
       // Public bootstrap endpoints have their own rate limits and polling proof.
       (isGetOrHead && url === "/api/client-connections/installer") ||
+      // The `archestra` program's plan, refresh, reissue, result and revoke
+      // calls carry a ticket, the device code or a setup's token in the body
+      // instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
-          url === "/api/client-connections/poll")) ||
+          url === "/api/client-connections/poll" ||
+          url === "/api/client-connections/plan" ||
+          url === "/api/client-connections/refresh" ||
+          url === "/api/client-connections/reissue" ||
+          url === "/api/client-connections/result" ||
+          url === "/api/client-connections/revoke" ||
+          // A connect run's id names the page's click; it grants nothing.
+          url === "/api/client-connections/runs/take" ||
+          url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
       // device key in-route, and sign-in start and poll carry a polling proof.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||

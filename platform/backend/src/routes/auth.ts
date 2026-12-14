@@ -46,6 +46,7 @@ import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-cred
 // SPDX-SnippetEnd
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
+  dropRevokedRefreshToken,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
@@ -890,6 +891,11 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body: serializedBody,
         }),
       );
+      if (response.ok) {
+        await dropRevokedRefreshToken({
+          token: typeof body?.token === "string" ? body.token : undefined,
+        });
+      }
       relayBetterAuthResponse({
         reply,
         response,

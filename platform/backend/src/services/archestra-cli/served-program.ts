@@ -106,7 +106,7 @@ class ServedProgramService {
     const file = target ? await this.findFile(target) : null;
     if (!file) return null;
     const [version, sha256] = await Promise.all([
-      this.readVersion(),
+      this.getVersion(),
       // A file that went away or cannot be read is a file that is not there.
       this.checksum(file).catch(() => null),
     ]);
@@ -127,7 +127,7 @@ class ServedProgramService {
   }
 
   /** The version of the served programs, or null with no valid manifest. */
-  private async readVersion(): Promise<string | null> {
+  async getVersion(): Promise<string | null> {
     const text = await readFile(
       path.join(config.archestraCli.downloadDir, MANIFEST_FILE),
       "utf8",

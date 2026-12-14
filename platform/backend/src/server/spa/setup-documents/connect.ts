@@ -1,4 +1,6 @@
 import {
+  INSTALLER_CLIENT_LABELS,
+  type InstallerClientId,
   isInstallerClientId,
   parseConnectExclude,
 } from "@archestra/shared/connection-setup";
@@ -7,23 +9,54 @@ import { deploymentTarget } from "./deployment-target";
 /**
  * Instructions for agents without an installer (client=generic). Apps with an
  * installer, and Claude Desktop, are set up from the Connect page instead:
- * any other request gets pointed there.
+ * any other request gets pointed there. `programApps`: the apps the page sets
+ * up with the `archestra` program.
  */
 export function connectDocument(
   origin: string,
   params: URLSearchParams,
+  programApps: ReadonlySet<InstallerClientId>,
 ): string {
   const client = params.get("client");
   return client === "generic"
     ? genericInstructions(origin, params)
-    : connectPageInstructions(origin, client);
+    : connectPageInstructions(origin, client, programApps);
 }
 
-function connectPageInstructions(origin: string, client: string | null) {
+function connectPageInstructions(
+  origin: string,
+  client: string | null,
+  programApps: ReadonlySet<InstallerClientId>,
+) {
   const page =
     client && isInstallerClientId(client)
       ? `${origin}/connection?clientId=${client}`
       : `${origin}/connection`;
+  // The program finds this deployment in the context file saved beside it, so
+  // no command carries an address. The command opens a browser tab where the
+  // user approves its request: the agent runs nothing itself.
+  if (client && isInstallerClientId(client) && programApps.has(client))
+    return `# Connect This Client
+
+Setup for ${origin} starts from its Connect page, not from this file.
+Ask the user to open ${page} and follow the steps
+shown there for ${INSTALLER_CLIENT_LABELS[client]}:
+
+1. Save the archestra program and archestra-context.json into the same folder.
+   On the page, the Download button saves the program and copying the command
+   saves archestra-context.json, both into the Downloads folder. They are also at
+   ${origin}/api/archestra-cli/<system>-<cpu> (for example darwin-arm64,
+   linux-x86_64 or windows-x86_64) and ${origin}/api/archestra-cli/context.
+   archestra-context.json tells the program which deployment this is.
+2. In a terminal, run the program in that folder with connect ${client}, for example
+   chmod +x ~/Downloads/archestra && ~/Downloads/archestra connect ${client}
+   or in PowerShell
+   & "$HOME\\Downloads\\archestra.exe" connect ${client}
+   The command opens a browser tab where the user approves its request.
+
+Do not run the archestra program or an installer, and do not change any
+configuration from this file.
+`;
   return `# Connect This Client
 
 Setup for ${origin} starts from its Connect page, not from this file.

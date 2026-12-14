@@ -645,6 +645,19 @@ export const requiredEndpointPermissionsMap: Partial<
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
+  // Public calls of the `archestra` program, authenticated by a ticket, the
+  // device code or a setup's revoke token.
+  [RouteId.GetClientConnectionPlan]: {},
+  [RouteId.RefreshClientConnectionPlan]: {},
+  [RouteId.ReissueClientConnectionTicket]: {},
+  [RouteId.ReportClientConnectionResult]: {},
+  [RouteId.RevokeClientConnectionSetup]: {},
+  // Connect runs: any signed-in user makes and reads their own (the service
+  // answers another user's as unknown); the program's take is public, as a
+  // run id lets it name the page's click and nothing more.
+  [RouteId.StartClientConnectionRun]: {},
+  [RouteId.GetClientConnectionRun]: {},
+  [RouteId.TakeClientConnectionRun]: {},
   // Desktop devices. The tunnel client's own calls are public: sign-in start and
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
@@ -653,6 +666,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.GetArchestraCliInstallScript]: {},
   [RouteId.GetArchestraCliPowershellInstallScript]: {},
+  // Public: the connect manifest, the origin check, the context file and
+  // the brand icon reveal nothing secret.
+  [RouteId.GetArchestraCliConnectManifest]: {},
+  [RouteId.CheckArchestraCliKnownOrigins]: {},
+  [RouteId.GetArchestraCliContext]: {},
+  [RouteId.GetArchestraCliIcon]: {},
   [RouteId.GetDesktopTunnel]: {},
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},

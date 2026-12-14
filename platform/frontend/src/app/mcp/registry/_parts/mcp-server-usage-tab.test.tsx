@@ -65,9 +65,12 @@ test("picked agents lead in their own strip while All-tools agents page below", 
   renderTab([{ assignedAgents: picked }]);
 
   expect(await screen.findByText("Auto 01")).toBeInTheDocument();
-  expect(screen.getByText(/entries can reach this server/)).toHaveTextContent(
-    "28 entries can reach this server",
-  );
+  // The two groups keep their own counts: summed, they read as if every
+  // All-tools entry could use the server.
+  expect(screen.queryByText(/can reach this server/)).not.toBeInTheDocument();
+  expect(
+    screen.getByText("Set to All tools").parentElement as HTMLElement,
+  ).toHaveTextContent("Set to All tools·25");
   const strip = within(
     screen
       .getByRole("heading", { name: "Picked tools from this server" })
@@ -149,9 +152,11 @@ test("labels each resource type in both access groups, including legacy gateways
       "Tools from this server were explicitly selected for the entries below.",
     ),
   ).toBeVisible();
-  expect(screen.getByText("All tools (auto mode)")).toBeVisible();
+  expect(screen.getByText("Set to All tools")).toBeVisible();
   expect(
-    screen.getByText("These entries automatically reach every server."),
+    screen.getByText(
+      /so they offer this server's tools only to people who have access to it\./,
+    ),
   ).toBeVisible();
 });
 

@@ -168,12 +168,16 @@ struct Todo {
 #[derive(Default)]
 struct Counts {
     failed: usize,
+    /// Records Archestra took as they were reviewed.
+    sent: u64,
+    /// Records kept here because sending them failed.
+    unsent: usize,
     /// Why the last session that failed did.
     last_failure: Option<String>,
 }
 
-/// Reviews the newest sessions, then sends Archestra every record it does not
-/// have yet, then the agent setup.
+/// Sends Archestra the agent setup and the records it does not have yet, then
+/// reviews the newest sessions and sends each record as soon as it is ready.
 async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
     let store = Store::new(home);
     let Some(connection) = store.connection()? else {
@@ -191,24 +195,29 @@ async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
         eprintln!("Stopped: nothing was reviewed or sent.");
         return Ok(ExitCode::SUCCESS);
     }
-    let counts = review_all(&store, todo, jobs).await?;
-    let sent = send_records(&store, &archestra, &connection.url).await;
-    let setup = match &sent {
-        Ok(_) => send_setup(home, &store, &archestra).await,
-        Err(_) => Ok(()),
-    };
+    // The setup first, then whatever an earlier run did not send, then each
+    // session as soon as it is reviewed.
+    let setup = send_setup(home, &store, &archestra, &todo).await;
+    if let Err(error) = &setup {
+        eprintln!("The agent setup was not sent: {error}.");
+    }
+    let earlier = send_records(&store, &archestra, &connection.url).await?;
+    let counts = review_all(&store, &archestra, &connection.url, todo, jobs).await?;
 
-    let mut line = match (&sent, &setup) {
-        (Ok(sent), Ok(())) => format!("Sent {sent} records and the agent setup."),
-        (Ok(sent), Err(_)) => format!("Sent {sent} records; the agent setup was not sent."),
-        (Err(_), _) => "Sent nothing; the next run sends the records.".to_owned(),
+    let mut line = format!("Sent {} records", earlier + counts.sent);
+    line += if setup.is_ok() {
+        " and the agent setup."
+    } else {
+        "; the agent setup was not sent."
     };
     line += &format!(" Failed: {}", counts.failed);
     if let Some(why) = &counts.last_failure {
         line += &format!(" (the last: {why})");
     }
+    if counts.unsent > 0 {
+        line += &format!(". Not sent: {}; the next run sends them", counts.unsent);
+    }
     eprintln!("{line}.");
-    sent?;
     setup?;
     Ok(ExitCode::SUCCESS)
 }
@@ -276,9 +285,16 @@ fn pick(home: &Path, store: &Store, limit: usize) -> Vec<Todo> {
     todo
 }
 
-/// Reviews the sessions, `jobs` at the same time, and keeps each one's
-/// record as it ends. A session that fails keeps what it had.
-async fn review_all(store: &Store, todo: Vec<Todo>, jobs: usize) -> Result<Counts> {
+/// Reviews the sessions, `jobs` at the same time, keeps each one's record as
+/// it ends and sends it to Archestra right away. A session that fails keeps
+/// what it had; a record that cannot be sent waits for the next run.
+async fn review_all(
+    store: &Store,
+    archestra: &Archestra,
+    url: &str,
+    todo: Vec<Todo>,
+    jobs: usize,
+) -> Result<Counts> {
     let mut progress = Progress::new(todo.len());
     let permits = Arc::new(Semaphore::new(jobs.max(1)));
     let mut running = JoinSet::new();
@@ -324,6 +340,19 @@ async fn review_all(store: &Store, todo: Vec<Todo>, jobs: usize) -> Result<Count
             }
         };
         store.save_mined(&item.id, &mined)?;
+        if let Some(body) = &mined.body {
+            match archestra.send(&[body]).await {
+                Ok(saved) => {
+                    counts.sent += saved.created + saved.updated;
+                    let sent = Mined {
+                        sent_to: url.to_owned(),
+                        ..mined
+                    };
+                    store.save_mined(&item.id, &sent)?;
+                }
+                Err(_) => counts.unsent += 1,
+            }
+        }
     }
     progress.finish();
     Ok(counts)
@@ -358,17 +387,36 @@ async fn send_records(store: &Store, archestra: &Archestra, url: &str) -> Result
     Ok(sent)
 }
 
-/// Sends the agent setup for the repos and folders of the reviewed sessions.
-async fn send_setup(home: &Path, store: &Store, archestra: &Archestra) -> Result<()> {
+/// Sends the agent setup for the repos and folders of the sessions reviewed
+/// before and of those about to be reviewed.
+async fn send_setup(
+    home: &Path,
+    store: &Store,
+    archestra: &Archestra,
+    todo: &[Todo],
+) -> Result<()> {
     let mut reviewed: Vec<(String, RecordBody)> = store
         .all_mined()?
         .into_iter()
         .filter_map(|(_, mined)| Some((mined.cwd, mined.body?)))
         .collect();
     reviewed.sort_by(|a, b| b.1.day.cmp(&a.1.day));
-    let sessions: Vec<(&str, &str)> = reviewed
+    let coming: Vec<(String, String)> = todo
         .iter()
-        .map(|(cwd, body)| (cwd.as_str(), body.project.as_str()))
+        .map(|item| {
+            let cwd = item.session.cwd.clone();
+            let project = dreamer_core::project(&git::remote(&cwd));
+            (cwd, project)
+        })
+        .collect();
+    let sessions: Vec<(&str, &str)> = coming
+        .iter()
+        .map(|(cwd, project)| (cwd.as_str(), project.as_str()))
+        .chain(
+            reviewed
+                .iter()
+                .map(|(cwd, body)| (cwd.as_str(), body.project.as_str())),
+        )
         .collect();
     let setup = setup::collect(home, &sessions);
     archestra.put_setup(&setup).await?;

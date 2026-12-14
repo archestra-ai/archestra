@@ -41,6 +41,7 @@ import type {
 } from "@/utils/billable-usage";
 
 import type { GatewayAgent } from "./agent";
+import type { AzureIdentity } from "./llm-provider-api-key";
 
 /**
  * GenAI operation names for tracing span names.
@@ -76,6 +77,11 @@ export interface CreateClientOptions {
   azureRequest?: Readonly<{ deployment?: string; rawQuery: string }>;
   /** Verified backing model of the selected Azure Chat Completions deployment. */
   azureChatBackingModel?: string;
+  /**
+   * The Entra identity the request's Azure AI Foundry connection signs in as,
+   * when it names one and has no API key.
+   */
+  azureIdentity?: AzureIdentity | null;
   /** Base URL override for the provider API */
   baseUrl?: string;
   /**

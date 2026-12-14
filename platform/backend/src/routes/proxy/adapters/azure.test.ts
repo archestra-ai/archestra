@@ -77,6 +77,7 @@ describe("azureAdapterFactory", () => {
       ).toBeUndefined();
       expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
         "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
+        undefined,
       );
 
       mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
@@ -94,8 +95,29 @@ describe("azureAdapterFactory", () => {
       expect(client.openai._options?.defaultQuery).toBeUndefined();
       expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
         "https://my-resource.services.ai.azure.com/openai/v1",
+        undefined,
       );
 
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
+    });
+
+    test("signs in as the identity the request's connection names", () => {
+      mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+      const azureIdentity = {
+        tenantId: "11111111-1111-1111-1111-111111111111",
+        clientId: "22222222-2222-2222-2222-222222222222",
+      };
+
+      azureAdapterFactory.createClient(undefined, {
+        azureIdentity,
+        baseUrl: "https://my-resource.services.ai.azure.com/openai/v1",
+        source: "api",
+      });
+
+      expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenLastCalledWith(
+        "https://my-resource.services.ai.azure.com/openai/v1",
+        azureIdentity,
+      );
       mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
     });
 

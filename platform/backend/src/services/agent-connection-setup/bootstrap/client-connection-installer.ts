@@ -228,7 +228,7 @@ async function applySetup({ scriptPath, origin, platform }) {
     const marker = /^# archestra-ending: (\S+)$/m.exec(script);
     console.log('Downloaded approved setup (' + lineCount + ' lines). Applying now.');
     const child = platform === 'windows'
-      ? spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', filename], { stdio: 'inherit', env: installerEnv })
+      ? spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', filename], { stdio: 'inherit', env: windowsPowerShellEnv(installerEnv) })
       : spawnSync('bash', [filename], { stdio: 'inherit', env: installerEnv });
     if (child.status === ${SETUP_STOPPED_EXIT_CODE}) throw new Error('Setup stopped.');
     if (child.error || child.status !== 0) throw new Error('Setup failed. Review the output above and start the installer again after fixing the problem.');
@@ -239,6 +239,18 @@ async function applySetup({ scriptPath, origin, platform }) {
 }
 // Tells the script to leave its ending to finishSetup.
 const installerEnv = { ...process.env, ARCHESTRA_CONNECT_INSTALLER: '1' };
+// Started from a PowerShell 7 window, Node.js inherits pwsh's PSModulePath,
+// which lists PowerShell 7's own module folders first. Windows PowerShell 5.1
+// would autoload pwsh's Microsoft.PowerShell.Security (Get-Acl, Set-Acl) from
+// it and fail to load it, stopping the setup at its first Set-Acl. Drop those
+// folders, as pwsh does when it starts powershell.exe itself.
+function windowsPowerShellEnv(env) {
+  const key = Object.keys(env).find(name => name.toUpperCase() === 'PSMODULEPATH');
+  if (!key) return env;
+  const { [key]: modulePath, ...rest } = env;
+  const paths = modulePath.split(';').filter(path => path && !/(^|[\\/])PowerShell([\\/]|$)/i.test(path));
+  return paths.length ? { ...rest, [key]: paths.join(';') } : rest;
+}
 // The end of a run: what was set up, then what is left. With a terminal it
 // offers to run the sign-in and then to start the agent; without one (an agent
 // or CI ran the installer) it prints the commands instead.

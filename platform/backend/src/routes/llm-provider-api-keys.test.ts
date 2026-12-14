@@ -1221,6 +1221,95 @@ describe("LLM Provider API Keys CRUD", () => {
     );
   });
 
+  test("stores a keyless Azure connection's identity and validates with it", async () => {
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+    const azureIdentity = {
+      tenantId: "11111111-1111-1111-1111-111111111111",
+      clientId: "22222222-2222-2222-2222-222222222222",
+      subscriptionId: "33333333-3333-3333-3333-333333333333",
+    };
+
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Azure Third Party Tenant",
+        provider: "azure",
+        baseUrl: "https://third-party.openai.azure.com/openai",
+        azureIdentity,
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(200);
+    const createdKey = createResponse.json();
+    expect(createdKey).toMatchObject({ secretId: null, azureIdentity });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "azure", apiKey: "", azureIdentity }),
+    );
+    mockTestProviderApiKey.mockClear();
+
+    // Changing the identity alone validates the connection again, with it.
+    const nextIdentity = {
+      clientId: "44444444-4444-4444-4444-444444444444",
+    };
+    const updateResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { azureIdentity: nextIdentity },
+    });
+
+    expect(updateResponse.statusCode).toBe(200);
+    expect(updateResponse.json()).toMatchObject({
+      azureIdentity: nextIdentity,
+    });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "azure",
+        apiKey: "",
+        baseUrl: "https://third-party.openai.azure.com/openai",
+        azureIdentity: nextIdentity,
+      }),
+    );
+
+    const clearResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { azureIdentity: null },
+    });
+    expect(clearResponse.statusCode).toBe(200);
+    expect(clearResponse.json()).toMatchObject({ azureIdentity: null });
+  });
+
+  test.each([
+    {
+      name: "a connection with an API key",
+      payload: { provider: "azure", apiKey: "azure-api-key" },
+      message: "cannot be combined with an API key",
+    },
+    {
+      name: "another provider",
+      payload: { provider: "openai", apiKey: "sk-test" },
+      message: "only be set on an Azure AI Foundry connection",
+    },
+  ])("refuses an Azure identity on $name", async ({ payload, message }) => {
+    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Identity Refused",
+        baseUrl: "https://my-resource.openai.azure.com/openai",
+        azureIdentity: { clientId: "22222222-2222-2222-2222-222222222222" },
+        ...payload,
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(message);
+    expect(mockTestProviderApiKey).not.toHaveBeenCalled();
+  });
+
   test("creates a keyless Anthropic key when Workload Identity Federation is configured", async () => {
     mockAnthropicWifIsEnabled.mockReturnValue(true);
 

@@ -37,10 +37,15 @@ type DisposableTerminal = {
  * behind, and every later click anywhere throws "Cannot read properties of
  * undefined (reading 'dimensions')" from the disposed renderer. A release
  * sent while the terminal is still alive lets xterm remove them itself.
+ *
+ * The release goes to the document, where those listeners are. React disposes
+ * the terminal from an effect cleanup, which on unmount runs after the element
+ * has left the page, and a release sent from a detached element never bubbles
+ * up to the document.
  */
 export function disposeTerminal(terminal: DisposableTerminal): void {
   if (terminal.element && terminal.modes.mouseTrackingMode !== "none") {
-    terminal.element.dispatchEvent(
+    terminal.element.ownerDocument.dispatchEvent(
       new MouseEvent("mouseup", { bubbles: true, buttons: 0 }),
     );
   }

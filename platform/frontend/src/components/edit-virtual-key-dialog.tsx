@@ -454,6 +454,7 @@ export function EditVirtualKeyDialog({
           connectionBaseUrl={connectionBaseUrl}
           name={virtualKey.name}
           expiration={formatExpiration(virtualKey.expiresAt)}
+          visibleTo={null}
           virtualApiKeyId={virtualKey.id}
         />
       )}

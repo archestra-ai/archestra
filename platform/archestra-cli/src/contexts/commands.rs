@@ -8,8 +8,8 @@ use serde_json::json;
 use tokio::runtime::Runtime;
 
 use super::{
-    Added, BridgeControl, ContextError, Contexts, Listed, Loaded, Removed, Switched, context_file,
-    host_of, line, load, same_address, save, sentence, switch, verified_manifest,
+    Added, BridgeControl, BridgeStart, ContextError, Contexts, Listed, Loaded, Removed, Switched,
+    context_file, host_of, line, load, same_address, save, sentence, switch, verified_manifest,
 };
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
 use crate::bridge::remove::DeviceRemoval;
@@ -441,7 +441,7 @@ pub fn take_download(
     {
         super::fill_from(&mut contexts, &id, &manifest);
     }
-    match switch(home, &mut contexts, &id, bridge, true) {
+    match switch(home, &mut contexts, &id, bridge, BridgeStart::Connect) {
         Ok(switched) => {
             if current.is_none() {
                 terminal.say(&format!("Using the Archestra at `{host}`."));
@@ -571,21 +571,36 @@ pub fn admit_bridge_switch(home: &Path, url: &str, runtime: &Runtime) -> Result<
 }
 
 /// After the sign-in and the sync of `bridge start`: the context keeps its
-/// config file, and it is the current one. Another context before it gives
-/// its MCP bridge up, as with `context use`; this start then starts the new
-/// one. `Some`: it switched.
+/// config file, and it is the connected one: the MCP bridge runs only with
+/// the connected deployment. Another context before it gives its MCP bridge
+/// up, as with `context use`; this start then starts the new one. A start
+/// by the OS (`by_person` is false) changes no context. `Some`: it
+/// switched.
 pub fn bridge_started(
     home: &Path,
     target: BridgeTarget,
     bridge: &dyn BridgeControl,
+    by_person: bool,
 ) -> Result<Option<Switched>, ContextError> {
     let Some((mut contexts, id)) = target.after else {
+        // The current context, linked before. Disconnected: this start
+        // connects it.
+        if by_person
+            && let Loaded::Ready(mut contexts) = load(home)
+            && contexts.disconnected
+        {
+            contexts.disconnected = false;
+            save(home, &contexts).map_err(ContextError::Write)?;
+        }
         return Ok(None);
     };
     match contexts.current.clone() {
-        Some(current) if current != id => switch(home, &mut contexts, &id, bridge, false).map(Some),
+        Some(current) if current != id => {
+            switch(home, &mut contexts, &id, bridge, BridgeStart::Caller).map(Some)
+        }
         _ => {
             contexts.current = Some(id);
+            contexts.disconnected = false;
             save(home, &contexts).map_err(ContextError::Write)?;
             Ok(None)
         }

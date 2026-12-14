@@ -69,6 +69,10 @@ pub enum AutostartError {
         "the MCP bridge is not set up on this device (no config file {path}); run `archestra bridge start` first"
     )]
     NotSetUp { path: PathBuf },
+    #[error(
+        "`{name}` is disconnected, and the MCP bridge runs only with the connected deployment; run `archestra context connect` first"
+    )]
+    Disconnected { name: String },
     #[error("cannot copy the program to {path}: {source}")]
     CopyProgram { path: PathBuf, source: io::Error },
     /// `entry` is what holds the path: "a LaunchAgent", "the Run key".

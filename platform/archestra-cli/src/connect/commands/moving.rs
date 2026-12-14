@@ -664,8 +664,14 @@ pub(super) fn make_connected(
     {
         contexts::fill_from(&mut contexts, &id, manifest);
     }
-    let switched = contexts::switch(&home, &mut contexts, &id, bridge, true)
-        .map_err(|error| error.to_string())?;
+    let switched = contexts::switch(
+        &home,
+        &mut contexts,
+        &id,
+        bridge,
+        contexts::BridgeStart::Connect,
+    )
+    .map_err(|error| error.to_string())?;
     for warning in &switched.warnings {
         terminal.warn(warning);
     }

@@ -379,8 +379,9 @@ pub struct Switched {
 ///    the start at login.
 /// 2. That MCP bridge stops, and leaves the start at login.
 /// 3. `id` is the current one, and it is connected.
-/// 4. When `id` is linked: it goes back into the start at login, and starts
-///    (`start_bridge`), as the person left it.
+/// 4. When `id` is linked: it goes back into the start at login as the
+///    person left it, and it starts ([`BridgeStart`]): the MCP bridge runs
+///    with the connected deployment.
 ///
 /// A current context that is disconnected gave its MCP bridge up already.
 /// A step of the MCP bridge that fails is a warning: the switch stands.
@@ -390,7 +391,7 @@ pub(crate) fn switch(
     contexts: &mut Contexts,
     id: &str,
     bridge: &dyn BridgeControl,
-    start_bridge: bool,
+    start_bridge: BridgeStart,
 ) -> Result<Switched, ContextError> {
     let target = contexts
         .by_id(id)
@@ -456,14 +457,26 @@ fn park_bridge(
     running || at_login
 }
 
+/// Whether the MCP bridge of a context starts when that context is the
+/// connected one again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BridgeStart {
+    /// A connect: the MCP bridge runs with the connected deployment.
+    Connect,
+    /// A run that failed goes back: it starts only if it ran before.
+    AsLeft,
+    /// `bridge start` made the switch: that run starts it.
+    Caller,
+}
+
 /// The MCP bridge of a context that is connected again: back into the
-/// start at login, and started (`start`), as the person left it. `false`:
+/// start at login as the person left it, and started (`start`). `false`:
 /// the context is not linked.
 fn resume_bridge(
     home: &Path,
     target: &Context,
     bridge: &dyn BridgeControl,
-    start: bool,
+    start: BridgeStart,
     warnings: &mut Vec<String>,
 ) -> bool {
     let failed = |what: &str, error: String| format!("The MCP bridge {what}: {error}");
@@ -478,10 +491,12 @@ fn resume_bridge(
     {
         warnings.push(failed("is not in the start at login again", error));
     }
-    if start
-        && target.bridge_was_running
-        && let Err(error) = bridge.start(home, &config)
-    {
+    let start = match start {
+        BridgeStart::Connect => true,
+        BridgeStart::AsLeft => target.bridge_was_running,
+        BridgeStart::Caller => false,
+    };
+    if start && let Err(error) = bridge.start(home, &config) {
         warnings.push(failed("did not start", error));
     }
     true
@@ -539,7 +554,8 @@ pub(crate) fn restore(
         .filter(|id| contexts.by_id(id).is_some());
     match known {
         Some(id) if !before.disconnected => {
-            switch(home, &mut contexts, id, bridge, true).map(|switched| switched.warnings)
+            switch(home, &mut contexts, id, bridge, BridgeStart::AsLeft)
+                .map(|switched| switched.warnings)
         }
         _ => {
             let mut warnings = Vec::new();
@@ -954,6 +970,17 @@ pub fn current_bridge_config(home: &Path) -> Option<PathBuf> {
     match load(home) {
         Loaded::Ready(contexts) => contexts.current()?.bridge_config_path(home),
         Loaded::Newer | Loaded::Broken(_) => Some(layout::bridge_config_path(home)),
+    }
+}
+
+/// The name of the current context when it is disconnected: its MCP bridge
+/// does not run, and does not start at login, until it is connected.
+pub fn disconnected_current(home: &Path) -> Option<String> {
+    match load(home) {
+        Loaded::Ready(contexts) if contexts.disconnected => {
+            contexts.current().map(|context| context.name.clone())
+        }
+        _ => None,
     }
 }
 

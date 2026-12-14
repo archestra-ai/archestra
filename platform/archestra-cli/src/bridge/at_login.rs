@@ -14,6 +14,11 @@ use crate::layout;
 /// Runs `archestra bridge enable-auto-start`.
 pub fn enable() -> Result<ExitCode, AutostartError> {
     let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
+    // A deployment that is disconnected has no MCP bridge at login: the
+    // connect puts it back there if it was there.
+    if let Some(name) = crate::contexts::disconnected_current(&home) {
+        return Err(AutostartError::Disconnected { name });
+    }
     // The MCP bridge of the current context. With none: the error names the
     // config file of before contexts.
     let config_path = crate::contexts::current_bridge_config(&home)

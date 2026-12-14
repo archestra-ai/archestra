@@ -127,7 +127,7 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
     }))?;
     info!(config = %config_path.display(), "the config file is ready");
     if let Some((home, target)) = target {
-        match contexts::commands::bridge_started(&home, target, &OsBridge) {
+        match contexts::commands::bridge_started(&home, target, &OsBridge, !args.background) {
             Ok(Some(switched)) => {
                 println!("{}", contexts::commands::bridge_switched_line(&switched));
                 for warning in &switched.warnings {

@@ -20,6 +20,7 @@ import {
   useState,
 } from "react";
 import { AgentIcon } from "@/components/agent-icon";
+import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
   agentDetailHref,
   agentPageKindForType,
@@ -32,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type AgentOwner, describeAgentOwner } from "@/lib/agent-owner-label";
 import { useSession } from "@/lib/auth/auth.query";
+import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import {
   useMcpAutoAgents,
   useMcpUsageSummary,
@@ -42,14 +44,19 @@ import { type AgentUsage, deriveAgentUsage } from "./mcp-server-agent-usage";
 type McpServerFromApi = archestraApiTypes.GetMcpServersResponses["200"][number];
 
 /**
- * Read-only view of everything that can reach this MCP server. Deliberately
- * not editable: access is granted from the agent side (tool assignment or
- * auto mode), so this is the inverse index of that.
+ * Read-only view of everything that can offer this MCP server's tools.
+ * Deliberately not editable: access is granted from the agent side (tool
+ * assignment or auto mode), so this is the inverse index of that.
  *
  * The agents that picked this server's tools are the interesting ones, so
- * they ride in a strip of cards at the top. Everything with All tools reaches
- * every server alike, and is a quiet paged list below; "View all" swaps that
- * list to the picked set when the strip overflows.
+ * they ride in a strip of cards at the top. Everything with All tools is a
+ * quiet paged list below; "View all" swaps that list to the picked set when
+ * the strip overflows.
+ *
+ * The two groups are never summed into one "can reach this server" figure.
+ * An All-tools entry only offers what the person using it can access, so on a
+ * server shared with one team that sum counted the whole organization's
+ * agents and read as if all of them could use the server.
  */
 export function McpServerPagedUsageTab({
   catalogId,
@@ -137,8 +144,8 @@ export function McpServerPagedUsageTab({
         <Bot className="h-6 w-6 text-muted-foreground" />
         <p className="text-sm font-medium">Nothing uses this server yet</p>
         <p className="max-w-md text-sm text-muted-foreground">
-          All tool access reaches every server. Manual access reaches servers
-          with explicitly selected tools.
+          Pick this server's tools on an agent or MCP gateway, or set one to
+          All tools.
         </p>
       </div>
     );
@@ -175,11 +182,8 @@ export function McpServerPagedUsageTab({
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-        <p className="text-sm text-muted-foreground sm:min-w-0 sm:truncate">
-          <span className="text-base font-semibold tabular-nums text-foreground">
-            {formatCount(total)}
-          </span>{" "}
-          {total === 1 ? "entry" : "entries"} can reach this server
+        <p className="text-sm text-muted-foreground sm:min-w-0">
+          Where this server's tools are offered.
         </p>
         <div className="relative w-full sm:w-64 sm:shrink-0">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -227,7 +231,7 @@ export function McpServerPagedUsageTab({
               </>
             ) : (
               <span className="shrink-0 font-medium text-foreground">
-                All tools (auto mode)
+                All tools
               </span>
             )}
             <span className="text-muted-foreground">·</span>
@@ -235,11 +239,24 @@ export function McpServerPagedUsageTab({
               {formatCount(listTotal)}
             </span>
           </div>
-          <p className="mt-1 text-muted-foreground">
-            {view === "picked"
-              ? "Tools from this server were explicitly selected for the entries below."
-              : "These entries automatically reach every server."}
-          </p>
+          {view === "picked" ? (
+            <p className="mt-1 text-muted-foreground">
+              Tools from this server were explicitly selected for the entries
+              below.
+            </p>
+          ) : (
+            <p className="mt-1 text-muted-foreground">
+              These offer every tool the person using them can access. They
+              offer this server's tools only to people who have access to this
+              server.{" "}
+              <ExternalDocsLink
+                href={getFrontendDocsUrl("mcp/gateway", "choose-its-tools")}
+                showIcon={false}
+              >
+                Learn more
+              </ExternalDocsLink>
+            </p>
+          )}
         </div>
 
         {listLoading ? (

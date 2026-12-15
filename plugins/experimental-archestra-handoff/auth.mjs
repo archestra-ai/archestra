@@ -56,22 +56,38 @@ function openBrowser(url) {
   child.unref();
 }
 
-async function authorize(resource) {
-  const { origin, pathname } = new URL(resource);
+// Archestra serves registration and token exchange on the gateway origin.
+// A local deployment can serve the browser sign-in on a separate port.
+export async function discoverSignIn(resource) {
+  const gateway = new URL(resource);
+  const { origin, pathname } = gateway;
   const info = await json(origin + "/.well-known/oauth-protected-resource" + pathname);
-  if (info.resource !== resource || !info.authorization_servers?.includes(origin) || !info.scopes_supported?.includes("mcp")) {
-    throw new Error("Use the MCP Gateway URL served by the Archestra sign-in origin.");
+  if (info.resource !== resource || !Array.isArray(info.authorization_servers) ||
+      !Array.isArray(info.scopes_supported) || !info.scopes_supported.includes("mcp")) {
+    throw new Error("Check the MCP Gateway URL in Connect. Its sign-in metadata does not match this gateway.");
   }
   const metadata = await json(origin + "/.well-known/oauth-authorization-server");
-  if (metadata.issuer !== origin || !metadata.registration_endpoint ||
+  const issuer = metadata.issuer;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(gateway.hostname);
+  const signIn = URL.canParse(issuer) && new URL(issuer);
+  if (!signIn || issuer !== signIn.origin || !info.authorization_servers.includes(issuer) ||
+      (issuer !== origin && !(local && signIn.hostname === gateway.hostname && signIn.protocol === gateway.protocol))) {
+    throw new Error("The gateway and sign-in server do not match. Check the Archestra URL in Connect.");
+  }
+  if (!metadata.registration_endpoint ||
       !metadata.code_challenge_methods_supported?.includes("S256") ||
       !metadata.token_endpoint_auth_methods_supported?.includes("none")) {
     throw new Error("This gateway requires public OAuth client registration and PKCE (S256).");
   }
   const registration = endpoint(metadata.registration_endpoint, origin);
-  const authorizeUrl = endpoint(metadata.authorization_endpoint, origin);
+  const authorizeUrl = endpoint(metadata.authorization_endpoint, issuer);
   const tokenUrl = endpoint(metadata.token_endpoint, origin);
   const scope = metadata.scopes_supported?.includes("offline_access") ? "mcp offline_access" : "mcp";
+  return { issuer, registration, authorizeUrl, tokenUrl, scope, requireIssuer: metadata.authorization_response_iss_parameter_supported };
+}
+
+async function authorize(resource) {
+  const { issuer, registration, authorizeUrl, tokenUrl, scope, requireIssuer } = await discoverSignIn(resource);
   const state = random();
   const verifier = random();
   const path = "/callback/" + random();
@@ -110,7 +126,7 @@ async function authorize(resource) {
         }
         const params = url.searchParams;
         if (params.get("state") !== state || ["state", "iss", "code"].some(key => params.getAll(key).length > 1) ||
-            ((params.has("iss") || metadata.authorization_response_iss_parameter_supported) && params.get("iss") !== origin)) {
+            ((params.has("iss") || requireIssuer) && params.get("iss") !== issuer)) {
           return res.writeHead(400).end("Invalid sign-in response.");
         }
         if (!params.get("code") || params.has("error")) {

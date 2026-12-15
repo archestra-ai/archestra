@@ -7,24 +7,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { discoverSignIn } from "./auth.mjs";
 
-test("browser consent binds the gateway, reuses the login and serializes refresh across workers", async t => {
+test("browser consent binds the gateway, reuses the login and serializes refresh across workers", t => runSetup(t, false));
+test("install accepts the Connect URL when browser sign-in uses a different local port", t => runSetup(t, true));
+
+async function runSetup(t, splitPorts) {
   const home = await mkdtemp(join(tmpdir(), "plugin-login-"));
   const agent = randomUUID();
   let redirect, challenge;
   let registrations = 0, refreshes = 0;
-  const server = createServer(async (req, res) => {
+  async function handle(req, res) {
     const url = new URL(req.url, origin);
+    assert.equal(req.headers.host, new URL(url.pathname === "/authorize" ? issuer : origin).host);
     let body = "";
     for await (const chunk of req) body += chunk;
     const send = data => res.end(JSON.stringify(data));
     switch (url.pathname) {
       case "/.well-known/oauth-protected-resource/v1/mcp/me":
-        return send({ resource, authorization_servers: [origin], scopes_supported: ["mcp"] });
+        return send({ resource, authorization_servers: [issuer], scopes_supported: ["mcp"] });
       case "/.well-known/oauth-authorization-server":
         return send({
-          issuer: origin, registration_endpoint: origin + "/register", token_endpoint: origin + "/token",
-          authorization_endpoint: origin + "/authorize", scopes_supported: ["mcp", "offline_access"],
+          issuer, registration_endpoint: origin + "/register", token_endpoint: origin + "/token",
+          authorization_endpoint: issuer + "/authorize", scopes_supported: ["mcp", "offline_access"],
           code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
         });
       case "/register": {
@@ -44,7 +49,9 @@ test("browser consent binds the gateway, reuses the login and serializes refresh
         callback.searchParams.set("state", "wrong");
         assert.equal((await fetch(callback)).status, 400);
         callback.searchParams.set("state", url.searchParams.get("state"));
-        callback.searchParams.set("iss", origin);
+        callback.searchParams.set("iss", "https://wrong.example");
+        assert.equal((await fetch(callback)).status, 400);
+        callback.searchParams.set("iss", issuer);
         assert.equal((await fetch(callback)).status, 200);
         return res.end("Done");
       }
@@ -69,21 +76,28 @@ test("browser consent binds the gateway, reuses the login and serializes refresh
       }
       default: return res.writeHead(404).end();
     }
-  });
+  }
+  const server = createServer(handle);
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = "http://127.0.0.1:" + server.address().port;
+  const frontend = splitPorts ? createServer(handle) : server;
+  if (splitPorts) await new Promise(resolve => frontend.listen(0, "127.0.0.1", resolve));
+  const issuer = "http://127.0.0.1:" + frontend.address().port;
   const resource = origin + "/v1/mcp/me";
   t.after(async () => {
     server.close();
+    if (splitPorts) frontend.close();
     await rm(home, { recursive: true, force: true });
   });
   const browser = join(home, "browser");
   await writeFile(browser, '#!/usr/bin/env node\nfetch(process.argv[2]).catch(() => process.exit(1));\n', { mode: 0o700 });
-  await writeFile(join(home, ".claude.json"), JSON.stringify({ mcpServers: { personal: { type: "http", url: resource } } }));
+  if (!splitPorts) await writeFile(join(home, ".claude.json"), JSON.stringify({ mcpServers: { personal: { type: "http", url: resource } } }));
   if (!process.env.TEST_REAL_CLAUDE) {
     await writeFile(join(home, "claude"), `#!/bin/sh
 case "$2 $4" in
-  'install --marketplace') test -f "$5/.claude-plugin/marketplace.json" ;;
+  'install --marketplace')
+    test -f "$5/.claude-plugin/marketplace.json" && test "$6" = --json || exit 1
+    echo '{"outcome":"ok","message":"3 userConfig options not yet set"}' ;;
   'configure --json') echo '{"schema":{"gateway":{},"prompt":{"default":"English default"}},"inputs":{}}' ;;
   'configure --values-stdin') cat > "$HOME/settings.json" ;;
   *) exit 1 ;;
@@ -100,8 +114,8 @@ esac
       let log = "";
       child.stdout.on("data", chunk => {
         log += chunk;
-        if (log.includes("Gateway number or URL") && !child.stdin.writableEnded) {
-          child.stdin.end("1\n1=review\nUse review\n");
+        if (/Gateway number or URL|Paste the URL/.test(log) && !child.stdin.writableEnded) {
+          child.stdin.end((splitPorts ? resource : "1") + "\n1=review\nUse review\n");
         }
       });
       child.stderr.on("data", chunk => { log += chunk; });
@@ -112,10 +126,12 @@ esac
   }
   const log = await run("install");
   assert.match(log, /Saved/);
-  assert.doesNotMatch(log, /test-refresh|test-access/);
+  assert.doesNotMatch(log, /test-refresh|test-access|userConfig|\/plugin configure|--config KEY|Adding marketplace/);
   const settings = await readFile(join(home, "settings.json"), "utf8");
   assert.ok(settings.includes("review=" + agent));
+  assert.ok(settings.includes(resource));
   assert.doesNotMatch(settings, /test-refresh|test-access/);
+  assert.doesNotMatch(await run("install"), /userConfig|\/plugin configure|Approve access/);
   await run("configure");
   const folder = join(home, ".archestra", "claude-code", "oauth");
   const file = join(folder, (await readdir(folder))[0]);
@@ -125,4 +141,29 @@ esac
   await Promise.all([run("configure"), run("configure")]);
   assert.equal(registrations, 1);
   assert.equal(refreshes, 1);
+  if (!process.env.TEST_REAL_CLAUDE) {
+    await writeFile(join(home, "claude"), `#!/bin/sh
+echo '{"outcome":"failed","message":"Marketplace unavailable"}'
+exit 1
+`);
+    await assert.rejects(run("install"), /Marketplace unavailable/);
+  }
+}
+
+test("a gateway cannot move authorization or token exchange to another host", async t => {
+  let issuer = "https://untrusted.example";
+  const server = createServer((req, res) => res.end(JSON.stringify(
+    req.url.endsWith("/me")
+      ? { resource, authorization_servers: [issuer], scopes_supported: ["mcp"] }
+      : { issuer, registration_endpoint: origin + "/register", authorization_endpoint: issuer + "/authorize",
+          token_endpoint: "https://untrusted.example/token", code_challenge_methods_supported: ["S256"],
+          token_endpoint_auth_methods_supported: ["none"] }
+  )));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const resource = origin + "/v1/mcp/me";
+  await assert.rejects(discoverSignIn(resource), /sign-in server do not match/);
+  issuer = origin;
+  await assert.rejects(discoverSignIn(resource), /selected Archestra origin/);
 });

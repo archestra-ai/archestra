@@ -34,7 +34,7 @@ Enter `y` to continue or `n` to cancel. The CLI installs `experimental-archestra
 
 ### 3. Choose a gateway and sign in
 
-Pick a known gateway by number. If yours is missing, paste its HTTPS endpoint from **MCP Gateways → your gateway → Connect**. It looks like `https://archestra.example.com/v1/mcp/my-gateway`.
+Pick a known gateway by number or paste the URL from **MCP Gateways → your gateway → Connect**. It looks like `https://archestra.example.com/v1/mcp/my-gateway`. For a local deployment, paste the URL as shown, even if the browser uses a different localhost port.
 
 Approve access in the browser, then return to the terminal. The CLI saves the OAuth credentials privately on your computer and refreshes them when available. Your deployment needs to allow dynamic OAuth client registration.
 

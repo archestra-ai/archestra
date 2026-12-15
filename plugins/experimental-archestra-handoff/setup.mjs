@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,22 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { alias, gateway, gatewayUrl, uuid } from "./gateway.mjs";
+
+function install() {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  // Claude's human-readable success message suggests a second configuration
+  // flow. This wizard collects and saves the same settings below.
+  const result = spawnSync("claude", [
+    "plugin", "install", "experimental-archestra-handoff", "--marketplace", root, "--json",
+  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (result.error?.code === "ENOENT") throw new Error("Install Claude Code and make sure claude is on your PATH.");
+  if (result.error) throw result.error;
+  let report;
+  try { report = JSON.parse(result.stdout); } catch { /* Older clients may only print a diagnostic. */ }
+  if (result.status !== 0 || report?.outcome !== "ok") {
+    throw new Error(report?.message || result.stderr.trim() || "Claude Code could not confirm installation. Update Claude Code and try again.");
+  }
+}
 
 function configure(options) {
   return execFileSync("claude", ["plugin", "configure", "experimental-archestra-handoff@archestra-cli", options ? "--values-stdin" : "--json"], {
@@ -53,10 +69,7 @@ async function main() {
     install: { type: "boolean" }, origin: { type: "string" },
     gateway: { type: "string" }, name: { type: "string" },
   } });
-  if (values.install) {
-    const root = fileURLToPath(new URL("../../", import.meta.url));
-    execFileSync("claude", ["plugin", "install", "experimental-archestra-handoff", "--marketplace", root], { stdio: "inherit" });
-  }
+  if (values.install) install();
   const { inputs, schema } = JSON.parse(configure());
   if (!schema.gateway) throw new Error("Run archestra plugin install claude-code first.");
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
@@ -70,8 +83,6 @@ async function main() {
   try {
     const { url, force } = values.gateway ? { url: gatewayUrl(values.gateway) }
       : await chooseGateway(ask, inputs.gateway, values.origin);
-    console.log("Gateway " + url);
-    console.log("Use a gateway without subagent load balancing to pin the selected agents.");
     const call = gateway(url, { interactive: true, force });
     let list = await call("list_agents", { limit: 100, ...(values.name && { name: values.name }) });
     if (list.total > list.agents.length) {

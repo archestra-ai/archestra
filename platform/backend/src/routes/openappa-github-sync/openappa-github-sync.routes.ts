@@ -173,12 +173,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMovePreview,
         description:
-          "What moving the MCP server to another environment does with its Guardrails rules, before the move is made: the policy texts it writes, the choice it asks for, or why it is refused",
+          "What renaming the MCP server, or moving it to another environment, does with its Guardrails rules, before the change is made: the policy texts it writes, the choice it asks for, or why it is refused",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         querystring: z.object({
-          /** The environment it would go to; left out for the built-in one. */
+          /** The environment it would be in; left out for the built-in one. */
           environmentId: UuidIdSchema.optional(),
+          /** The name it would have; left out when it keeps its own. */
+          name: z.string().max(1000).optional(),
         }),
         response: constructResponseSchema(ServerRulesMovePreviewSchema),
       },
@@ -190,6 +192,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           userId: request.user.id,
           catalogId: request.params.catalogId,
           environmentId: request.query.environmentId ?? null,
+          ...(request.query.name !== undefined
+            ? { name: request.query.name }
+            : {}),
         }),
       ),
   );
@@ -199,7 +204,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMoveProgress,
         description:
-          "How far the pull request that carries a moved MCP server's Guardrails rules has come; null when no move of the server opened one",
+          "How far the pull request that carries a moved or renamed MCP server's Guardrails rules has come; null when no move or rename of the server opened one",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         response: constructResponseSchema(

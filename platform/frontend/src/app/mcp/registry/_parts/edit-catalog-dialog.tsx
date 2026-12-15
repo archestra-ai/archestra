@@ -16,6 +16,7 @@ import {
   useUpdateInternalMcpCatalogItem,
 } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpServers } from "@/lib/mcp/mcp-server.query";
+import { useCheckServerRulesChange } from "@/lib/openappa-github-sync.query";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import {
   useCanChangeCatalogRuntime,
@@ -24,6 +25,7 @@ import {
 import {
   type GuardrailsMoveChoice,
   GuardrailsMoveDialog,
+  type GuardrailsMovePreview,
   type GuardrailsMoveRun,
 } from "./guardrails-move-dialog";
 import { McpCatalogForm } from "./mcp-catalog-form";
@@ -132,15 +134,22 @@ export function EditCatalogContent({
     (s) => s.catalogId === item.id,
   ).length;
 
-  // A save that moves the server to another environment waits for the
-  // dialog that says what the move does with its Guardrails rules: the save
-  // it holds, and how far the move has come once it is confirmed.
+  // A save that moves the server to another environment, or renames it
+  // where its Guardrails rules follow the new name, waits for the dialog
+  // that says what the change does with those rules: the save it holds, and
+  // how far the change has come once it is confirmed.
   const guardrails = useFeature("openappaEnabled") === true;
   const [move, setMove] = useState<{
     data: UpdateData;
     form: UseFormReturn<McpCatalogFormValues>;
     run: GuardrailsMoveRun;
+    /** The name it takes, when the save renames it. */
+    renamed?: string;
+    /** Renamed where it is, as read before the dialog opened. */
+    checked?: GuardrailsMovePreview;
   } | null>(null);
+  const checkChange = useCheckServerRulesChange();
+  const [checking, setChecking] = useState(false);
   // The move as last shown: the dialog keeps saying it while it closes.
   const lastMove = useRef(move);
   if (move) lastMove.current = move;
@@ -176,11 +185,46 @@ export function EditCatalogContent({
     const goesTo = "environmentId" in data ? data.environmentId : undefined;
     const moves =
       goesTo !== undefined && (goesTo ?? null) !== (item.environmentId ?? null);
+    const newName = data.name?.trim();
+    const renamed =
+      newName && newName !== item.name ? { renamed: newName } : {};
     if (guardrails && moves) {
-      setMove({ data, form, run: { state: "idle" } });
+      setMove({ data, form, run: { state: "idle" }, ...renamed });
       return;
     }
-    save(data, form);
+    if (!guardrails || !renamed.renamed) {
+      save(data, form);
+      return;
+    }
+    // A new name its rules follow is shown before it is saved; one that
+    // changes no rules is saved straight away.
+    setChecking(true);
+    checkChange({
+      catalogId: item.id,
+      environmentId: item.environmentId ?? null,
+      name: renamed.renamed,
+    })
+      .then(
+        (checked) => {
+          if (!checked || checked.outcome === "none") save(data, form);
+          else if (checked.outcome === "refused" && checked.nameConflict)
+            form.setError("name", {
+              type: "server",
+              message: checked.reason ?? "Choose another name.",
+            });
+          else
+            setMove({
+              data,
+              form,
+              run: { state: "idle" },
+              ...renamed,
+              checked,
+            });
+        },
+        // The dialog reads it again, and says what went wrong.
+        () => setMove({ data, form, run: { state: "idle" }, ...renamed }),
+      )
+      .finally(() => setChecking(false));
   };
 
   /** The save is done: the form moves on. */
@@ -198,7 +242,10 @@ export function EditCatalogContent({
     /** The move's dialog is open: it says what became of the rules, not a toast. */
     inDialog = false,
   ) => {
-    if (inDialog) setMove({ data, form, run: { state: "moving" } });
+    // The dialog keeps what it was opened for while the save runs.
+    const ran = (run: GuardrailsMoveRun) =>
+      setMove((current) => ({ ...current, data, form, run }));
+    if (inDialog) ran({ state: "moving" });
     // Callback form so the dialog only closes on success; on a validation
     // error it stays open for correction.
     updateMutation.mutate(
@@ -218,7 +265,7 @@ export function EditCatalogContent({
             carried &&
             (carried.state === "failed" || carried.pullRequest)
           ) {
-            setMove({ data, form, run: { state: "moved", carried } });
+            ran({ state: "moved", carried });
             return;
           }
           finish();
@@ -227,16 +274,12 @@ export function EditCatalogContent({
           // Refused: the move's dialog says why, and the form is back as it
           // was once it closes.
           if (inDialog)
-            setMove({
-              data,
-              form,
-              run: {
-                state: "failed",
-                reason:
-                  error instanceof Error
-                    ? error.message
-                    : "Failed to update catalog item",
-              },
+            ran({
+              state: "failed",
+              reason:
+                error instanceof Error
+                  ? error.message
+                  : "Failed to update catalog item",
             });
           // Network-policy rejections point at the Server URL — show them
           // inline on that field rather than as a toast.
@@ -307,8 +350,26 @@ export function EditCatalogContent({
         open={move !== null}
         catalogId={item.id}
         server={item.name}
-        environmentId={shownMove?.data.environmentId ?? null}
-        to={environmentName(shownMove?.data.environmentId)}
+        environmentId={
+          shownMove && "environmentId" in shownMove.data
+            ? (shownMove.data.environmentId ?? null)
+            : (item.environmentId ?? null)
+        }
+        to={environmentName(
+          shownMove && "environmentId" in shownMove.data
+            ? shownMove.data.environmentId
+            : item.environmentId,
+        )}
+        {...(shownMove?.renamed !== undefined
+          ? { renamed: shownMove.renamed }
+          : {})}
+        rename={
+          shownMove !== null &&
+          (!("environmentId" in shownMove.data) ||
+            (shownMove.data.environmentId ?? null) ===
+              (item.environmentId ?? null))
+        }
+        {...(shownMove?.checked ? { checked: shownMove.checked } : {})}
         run={shownMove?.run ?? { state: "idle" }}
         onCancel={() => setMove(null)}
         onConfirm={(choice?: GuardrailsMoveChoice) => {
@@ -339,7 +400,7 @@ export function EditCatalogContent({
           if (footer) {
             return footer({
               isDirty,
-              isSaving: updateMutation.isPending,
+              isSaving: updateMutation.isPending || checking,
               hasBlockingErrors,
               detailsOnly,
               onReset,
@@ -361,10 +422,15 @@ export function EditCatalogContent({
               <Button
                 type="submit"
                 disabled={
-                  updateMutation.isPending || !isDirty || hasBlockingErrors
+                  updateMutation.isPending ||
+                  checking ||
+                  !isDirty ||
+                  hasBlockingErrors
                 }
               >
-                {updateMutation.isPending ? "Saving..." : "Save Changes"}
+                {updateMutation.isPending || checking
+                  ? "Saving..."
+                  : "Save Changes"}
               </Button>
             </Footer>
           );

@@ -574,10 +574,11 @@ const ServerRulesMoveDocumentSchema = z.object({
 });
 
 /**
- * What moving an MCP server to another environment does with its Guardrails
- * rules, before the move is made: nothing (`none`), the texts it writes
- * (`moves`), the texts either answer writes where the policy it goes to
- * already holds rules for its name (`choice`), or why it is refused.
+ * What renaming an MCP server, or moving it to another environment, does
+ * with its Guardrails rules, before the change is made: nothing (`none`),
+ * the texts it writes (`moves`), the texts either answer writes where the
+ * policy a move goes to already holds rules for its name (`choice`), or why
+ * it is refused.
  */
 export const ServerRulesMovePreviewSchema = z.object({
   /** The environments it leaves and goes to, by name. */
@@ -588,6 +589,8 @@ export const ServerRulesMovePreviewSchema = z.object({
   outcome: z.enum(["none", "moves", "choice", "refused"]),
   /** Why it is refused, or what the choice is about. */
   reason: z.string().optional(),
+  /** Refused for the new name: the form shows the reason on the Name field. */
+  nameConflict: z.boolean().optional(),
   /** With `none`: the server has rules of its own where it is, and they stay there. */
   rulesStay: z.boolean().optional(),
   documents: z.array(ServerRulesMoveDocumentSchema).optional(),
@@ -603,8 +606,8 @@ export type ServerRulesMovePreview = z.infer<
 >;
 
 /**
- * How far the pull request that carries a moved server's Guardrails rules
- * has come: `opened` while it waits for its checks and its merge, `merged`
+ * How far the pull request that carries a moved or renamed server's
+ * Guardrails rules has come: `opened` while it waits for its checks and its merge, `merged`
  * until Git sync has applied it, `applied`, or `closed` without a merge.
  */
 export const ServerRulesMoveProgressSchema = z.object({

@@ -38,6 +38,7 @@ import {
 import { getOpenAppaPolicyTests } from "@/services/openappa-policy-tests";
 import {
   assertServerGuardrailsCanMove,
+  carryServerGuardrails,
   followServerGuardrailsMove,
   moveServerGuardrails,
   previewServerGuardrailsMove,
@@ -849,6 +850,93 @@ for (const held of ["replace", "keep"] as const)
       ),
     ).toEqual([]);
   });
+
+test("under Git sync, a rename's preview shows the files its pull request writes, and the form that renamed the server follows that pull request until Git sync has applied it", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const { pulls, explore, catalogs } = await connected({
+    organizationId,
+    servers: ["explore"],
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+    },
+  });
+  const caller = { organizationId, userId: admin.id };
+  expect(pulls.pulls).toHaveLength(0);
+
+  const shown = await previewServerGuardrailsMove({
+    ...caller,
+    catalogId: catalogs.explore,
+    environmentId: explore.id,
+    name: "payments_ops",
+  });
+  expect(shown).toMatchObject({
+    from: "Explore",
+    to: "Explore",
+    delivery: "pull_request",
+    outcome: "moves",
+  });
+  const previewed = Object.fromEntries(
+    (shown.documents ?? []).map((document) => [
+      document.path,
+      document.change === "removed" ? null : document.after,
+    ]),
+  );
+  expect(Object.keys(previewed).length).toBeGreaterThan(0);
+  expect(pulls.pulls).toHaveLength(0);
+  expect(
+    await followServerGuardrailsMove({
+      ...caller,
+      catalogId: catalogs.explore,
+    }),
+  ).toBeNull();
+
+  await InternalMcpCatalogModel.renameCascade({
+    id: catalogs.explore,
+    newName: "payments_ops",
+    flagReinstallRequired: false,
+    freezeDeploymentNames: false,
+  });
+  const carried = await carryServerGuardrails({
+    ...caller,
+    kind: "rename",
+    from: {
+      prefix: "payments_api",
+      name: "payments_api",
+      environmentId: explore.id,
+    },
+    to: {
+      prefix: "payments_ops",
+      name: "payments_ops",
+      catalogId: catalogs.explore,
+      environmentId: explore.id,
+    },
+  });
+  expect(pulls.pulls).toHaveLength(1);
+  const pull = pulls.pulls[0] as ServedPull;
+  expect(carried).toMatchObject({
+    state: "applied",
+    pullRequest: { number: pull.number },
+  });
+  // The pull request writes what the form showed, and the form reads how
+  // far it has come.
+  expect(changesOf(pulls, pull)).toEqual(previewed);
+  expect(
+    await followServerGuardrailsMove({
+      ...caller,
+      catalogId: catalogs.explore,
+    }),
+  ).toEqual({
+    state: "applied",
+    pullRequest: { number: pull.number, url: expect.any(String) },
+  });
+});
 
 test("the check refuses a carry-over of a move that does not say which rules stand where the policy it goes to holds some for the server's name", async ({
   makeOrganization,

@@ -153,16 +153,33 @@ export function useServerRulesCarryOver(catalogId: string | null) {
 }
 
 /**
- * What moving the MCP server to another environment does with its Guardrails
- * rules, read fresh each time the move is about to be made.
+ * What renaming the MCP server, or moving it to another environment, does
+ * with its Guardrails rules, read fresh each time the change is about to be
+ * made.
  */
 export function useServerRulesMovePreview(params: {
   catalogId: string;
-  /** The environment it would go to; null for the built-in one. */
+  /** The environment it would be in; null for the built-in one. */
   environmentId: string | null;
+  /** The name it would have, when the change renames it. */
+  name?: string;
   enabled: boolean;
 }) {
   return useQuery(movePreviewOptions(params));
+}
+
+/**
+ * Reads the same once, for a form that asks before it opens the dialog:
+ * a rename that writes no Guardrails rules is saved straight away.
+ */
+export function useCheckServerRulesChange() {
+  const queryClient = useQueryClient();
+  return (params: {
+    catalogId: string;
+    environmentId: string | null;
+    name?: string;
+  }) =>
+    queryClient.fetchQuery(movePreviewOptions({ ...params, enabled: true }));
 }
 
 /**
@@ -212,9 +229,10 @@ export function useServerRulesMoveProgresses(params: {
 function movePreviewOptions(params: {
   catalogId: string;
   environmentId: string | null;
+  name?: string;
   enabled: boolean;
 }) {
-  const { catalogId, environmentId, enabled } = params;
+  const { catalogId, environmentId, name, enabled } = params;
   return queryOptions({
     enabled,
     queryKey: [
@@ -223,12 +241,16 @@ function movePreviewOptions(params: {
       "move",
       catalogId,
       environmentId ?? "default",
+      name ?? "",
     ],
     queryFn: async () => {
       const { data, error } =
         await archestraApiSdk.getOpenappaServerRulesMovePreview({
           path: { catalogId },
-          query: environmentId ? { environmentId } : {},
+          query: {
+            ...(environmentId ? { environmentId } : {}),
+            ...(name !== undefined ? { name } : {}),
+          },
         });
       throwOnApiError(error, { toastOnError: false });
       return data ?? null;

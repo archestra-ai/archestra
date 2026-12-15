@@ -11139,7 +11139,7 @@ export const getAppaSelfService = <ThrowOnError extends boolean = false>(options
 export const getOpenappaServerRulesCarryOver = <ThrowOnError extends boolean = false>(options: Options<GetOpenappaServerRulesCarryOverData, ThrowOnError>) => (options.client ?? client).get<GetOpenappaServerRulesCarryOverResponses, GetOpenappaServerRulesCarryOverErrors, ThrowOnError>({ url: '/api/openappa/server-rules/carry-over/{catalogId}', ...options });
 
 /**
- * What moving the MCP server to another environment does with its Guardrails rules, before the move is made: the policy texts it writes, the choice it asks for, or why it is refused
+ * What renaming the MCP server, or moving it to another environment, does with its Guardrails rules, before the change is made: the policy texts it writes, the choice it asks for, or why it is refused
  *
  * Authentication:
  *
@@ -11152,7 +11152,7 @@ export const getOpenappaServerRulesCarryOver = <ThrowOnError extends boolean = f
 export const getOpenappaServerRulesMovePreview = <ThrowOnError extends boolean = false>(options: Options<GetOpenappaServerRulesMovePreviewData, ThrowOnError>) => (options.client ?? client).get<GetOpenappaServerRulesMovePreviewResponses, GetOpenappaServerRulesMovePreviewErrors, ThrowOnError>({ url: '/api/openappa/server-rules/move/{catalogId}', ...options });
 
 /**
- * How far the pull request that carries a moved MCP server's Guardrails rules has come; null when no move of the server opened one
+ * How far the pull request that carries a moved or renamed MCP server's Guardrails rules has come; null when no move or rename of the server opened one
  *
  * Authentication:
  *

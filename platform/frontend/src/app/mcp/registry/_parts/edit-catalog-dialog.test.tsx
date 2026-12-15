@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import {
+  useCheckServerRulesChange,
   useServerRulesMovePreview,
   useServerRulesMoveProgress,
 } from "@/lib/openappa-github-sync.query";
@@ -17,9 +18,13 @@ vi.mock("@/lib/openappa-github-sync.query", async (importOriginal) => ({
   >()),
   useServerRulesMovePreview: vi.fn(),
   useServerRulesMoveProgress: vi.fn(),
+  useCheckServerRulesChange: vi.fn(),
 }));
 
 const mutate = vi.fn();
+/** The name the form sends, and the form the save reports to. */
+const sent = { name: "notes" };
+const formApi = { setError: vi.fn() };
 vi.mock("@/lib/mcp/internal-mcp-catalog.query", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/lib/mcp/internal-mcp-catalog.query")
@@ -42,7 +47,7 @@ vi.mock("./mcp-catalog-form.utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./mcp-catalog-form.utils")>()),
   // Everything the full form sends, configuration included.
   transformFormToApiData: () => ({
-    name: "notes",
+    name: sent.name,
     description: "My notes",
     icon: null,
     labels: [],
@@ -63,7 +68,7 @@ vi.mock("./mcp-catalog-form", () => ({
     <button
       type="button"
       data-details-only={String(!!detailsOnly)}
-      onClick={() => onSubmit({} as never, { setError: vi.fn() } as never)}
+      onClick={() => onSubmit({} as never, formApi as never)}
     >
       Save
     </button>
@@ -113,6 +118,9 @@ function asked(
 describe("EditCatalogContent", () => {
   beforeEach(() => {
     mutate.mockClear();
+    formApi.setError.mockClear();
+    sent.name = "notes";
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(vi.fn());
     vi.mocked(useFeature).mockReturnValue(true);
     vi.mocked(useServerRulesMovePreview).mockReturnValue({
       data: undefined,
@@ -314,6 +322,112 @@ describe("EditCatalogContent", () => {
       },
       expect.anything(),
     );
+  });
+
+  it("shows what a rename does with the Guardrails rules before it saves, then follows the pull request that carries them", async () => {
+    viewAs("editor");
+    sent.name = "notes_ops";
+    const check = vi.fn().mockResolvedValue({
+      from: "Main",
+      to: "Main",
+      delivery: "pull_request",
+      outcome: "moves",
+      documents: [],
+    });
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(check);
+    const onClose = vi.fn();
+    render(<EditCatalogContent item={item} onClose={onClose} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    // Nothing is saved while the dialog shows what changes.
+    expect(
+      await screen.findByRole("dialog", { name: "Rename notes to notes_ops?" }),
+    ).toHaveTextContent(
+      "The Guardrails rules related to notes will change accordingly.",
+    );
+    expect(check).toHaveBeenCalledWith({
+      catalogId: "cat-1",
+      environmentId: null,
+      name: "notes_ops",
+    });
+    expect(mutate).not.toHaveBeenCalled();
+
+    const pullRequest = {
+      number: 15,
+      url: "https://github.com/acme/policies/pull/15",
+    };
+    mutate.mockImplementationOnce((_variables, { onSuccess }) =>
+      onSuccess({ guardrailsRules: { state: "pending", pullRequest } }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rename server" }),
+    );
+    expect(mutate).toHaveBeenLastCalledWith(
+      {
+        id: "cat-1",
+        data: expect.objectContaining({ name: "notes_ops" }),
+        environmentBefore: null,
+        quietGuardrails: true,
+      },
+      expect.anything(),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Renaming notes to notes_ops",
+    });
+    expect(dialog).toHaveTextContent("notes renamed to notes_ops");
+    expect(dialog).toHaveTextContent("Pull request #15");
+    expect(dialog).toHaveTextContent(
+      "Waiting for its checks, then it merges by itself",
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("saves a rename that changes no Guardrails rules straight away, and shows a name the policy holds on the Name field", async () => {
+    viewAs("editor");
+    sent.name = "notes_ops";
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce({
+        from: "Main",
+        to: "Main",
+        delivery: "policy",
+        outcome: "none",
+      })
+      .mockResolvedValueOnce({
+        from: "Main",
+        to: "Main",
+        delivery: "policy",
+        outcome: "refused",
+        reason:
+          "Guardrails policy rules exist for server name notes_ops and would collide. Choose another name.",
+        nameConflict: true,
+      });
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(check);
+    render(<EditCatalogContent item={item} onClose={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+    expect(mutate).toHaveBeenLastCalledWith(
+      {
+        id: "cat-1",
+        data: expect.objectContaining({ name: "notes_ops" }),
+        environmentBefore: null,
+      },
+      expect.anything(),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(formApi.setError).toHaveBeenCalledWith("name", {
+        type: "server",
+        message:
+          "Guardrails policy rules exist for server name notes_ops and would collide. Choose another name.",
+      }),
+    );
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("sends the configuration for someone who may add servers", async () => {

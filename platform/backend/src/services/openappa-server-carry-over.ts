@@ -77,6 +77,7 @@ import {
   guardrailsPolicyService,
 } from "@/services/guardrails-policy";
 import { policyDiff } from "@/services/guardrails-policy-proposal";
+import { catalogToolPrefixAfterRename } from "@/services/mcp-tool-names";
 import { plannedServerLeavingDefault } from "@/services/openappa-environments-move";
 import { githubJson, githubSyncErrors } from "@/services/openappa-github";
 import {
@@ -382,7 +383,13 @@ export async function carryServerGuardrails(
     });
     if (!own && !holds?.(from.prefix)) return null;
     const mode = samePrefix ? "copy" : await carryOverMode(params);
-    return await carryThroughRepository({ ...params, mode, source: syncing });
+    return await carryThroughRepository({
+      ...params,
+      mode,
+      source: syncing,
+      // The form that renamed it follows the pull request by its id.
+      ...(params.kind === "rename" ? { catalogId: to.catalogId } : {}),
+    });
   } catch (error) {
     if (!(error instanceof ApiError))
       logger.warn(
@@ -445,17 +452,21 @@ export async function serverGuardrailsMoveRefusal(params: {
 }
 
 /**
- * What moving the server to another environment does with its Guardrails
- * rules, for the form to show before the move is made: each policy text it
- * writes, before and after, for either answer where the policy it goes to
- * already holds rules for its name; that nothing moves; or why the move is
- * refused. It changes nothing.
+ * What renaming the server, or moving it to another environment, does with
+ * its Guardrails rules, for the form to show before the change is made: each
+ * policy text it writes, before and after, for either answer where the
+ * policy a move goes to already holds rules for its name; that nothing
+ * changes; or why the change is refused. A rename whose rules follow the new
+ * name is not also moved in the same save: each plans from the policy as it
+ * stands, which the other has not changed yet. It changes nothing.
  */
 export async function previewServerGuardrailsMove(
   params: Caller & {
     catalogId: string;
-    /** The environment it would go to; null for the built-in one. */
+    /** The environment it would be in; null for the built-in one. */
     environmentId: string | null;
+    /** The name it would have; left out when it keeps its own. */
+    name?: string;
   },
 ): Promise<ServerRulesMovePreview> {
   const { organizationId, userId } = params;
@@ -484,12 +495,50 @@ export async function previewServerGuardrailsMove(
       ? ("pull_request" as const)
       : ("policy" as const),
   };
-  if (
-    !enterpriseTier.isOpenappaActive() ||
-    environmentKey(server.environmentId) ===
-      environmentKey(params.environmentId)
-  )
+  const moving =
+    environmentKey(server.environmentId) !==
+    environmentKey(params.environmentId);
+  const name = params.name?.trim();
+  const renaming = name !== undefined && name !== "" && name !== catalog.name;
+  if (!enterpriseTier.isOpenappaActive() || (!moving && !renaming))
     return { ...base, outcome: "none" };
+  const refused = (error: unknown) => {
+    if (!(error instanceof ApiError)) throw error;
+    return {
+      ...base,
+      outcome: "refused" as const,
+      reason: error.message,
+      ...(error.internalCode === NAME_CONFLICT ? { nameConflict: true } : {}),
+    };
+  };
+  if (renaming) {
+    const renamed = {
+      ...server,
+      name,
+      prefix: await catalogToolPrefixAfterRename({
+        catalogId: catalog.id,
+        name,
+      }),
+    };
+    const followed = await renamedPreview({
+      organizationId,
+      userId,
+      catalog,
+      server,
+      renamed,
+    }).catch(refused);
+    if (followed.outcome === "refused") return followed;
+    if (followed.documents.length > 0) {
+      if (moving)
+        return {
+          ...base,
+          outcome: "refused",
+          reason: `Its Guardrails rules follow one change at a time. Save the new name first, then move ${name} to ${to}.`,
+        };
+      return { ...base, outcome: "moves", documents: followed.documents };
+    }
+    if (!moving) return { ...base, outcome: "none" };
+  }
   // A name the environment already has refuses the move before its rules
   // are looked at: there is nothing to choose between then.
   const taken = await InternalMcpCatalogModel.assertRootNameAvailable({
@@ -650,6 +699,8 @@ async function movedDocuments(params: {
   server: Server & { catalogId: string };
   environmentId: string | null;
   held?: HeldRulesChoice;
+  /** The server under its new name, for a rename: it stays where it is. */
+  renamed?: Server;
 }): Promise<MovedDocument[]> {
   const { organizationId, userId, server } = params;
   const nothing: MovedDocument[] = [];
@@ -738,7 +789,10 @@ async function movedDocuments(params: {
   if (source?.interval) {
     const { repo, path, sourceCommit } = source;
     if (!repo || !path || !sourceCommit) return nothing;
+    const accepted = { ...source, repo, path, sourceCommit };
+    const { renamed } = params;
     if (
+      !renamed &&
       !(await holdsWhereItLeaves({
         organizationId,
         source,
@@ -748,16 +802,32 @@ async function movedDocuments(params: {
       }))
     )
       return nothing;
-    const planned = await plannedCarryOver({
-      organizationId,
-      source: { ...source, repo, path, sourceCommit },
-      kind: "move",
-      mode: "move",
-      from: server,
-      to: { ...server, environmentId: params.environmentId },
-      pending: server.catalogId,
-      ...(params.held ? { held: params.held } : {}),
-    });
+    const planned = renamed
+      ? await plannedCarryOver({
+          organizationId,
+          source: accepted,
+          kind: "rename",
+          // What a server of the old name elsewhere still shares is copied.
+          mode: (await anotherServerCarries({
+            organizationId,
+            prefix: server.prefix,
+            except: server.catalogId,
+          }))
+            ? "copy"
+            : "move",
+          from: server,
+          to: renamed,
+        })
+      : await plannedCarryOver({
+          organizationId,
+          source: accepted,
+          kind: "move",
+          mode: "move",
+          from: server,
+          to: { ...server, environmentId: params.environmentId },
+          pending: server.catalogId,
+          ...(params.held ? { held: params.held } : {}),
+        });
     if (planned.refusal) return nothing;
     const before = await openappaRepositoryIncludes.readAccepted({
       organizationId,
@@ -811,8 +881,65 @@ async function movedDocuments(params: {
         environment: change.environment ?? DEFAULT_ENVIRONMENT_KEY,
       })),
     ).then(documents);
+  if (params.renamed) {
+    const plan = await plannedFollow({
+      organizationId,
+      kind: "rename",
+      from: server,
+      to: params.renamed,
+      except: server.catalogId,
+      asking: true,
+    });
+    return plan.refusal !== null || !plan.change
+      ? nothing
+      : policies([plan.change]);
+  }
   const plan = await plannedMove(params);
   return plan.refusal ? nothing : policies(plan.changes);
+}
+
+/**
+ * What renaming the server writes in the policy for its Guardrails rules to
+ * follow the new name, for the form to show before the rename: none when the
+ * tool prefix stays, or it has no rules of its own. A name its rules could
+ * not follow, or one taken where it is, is refused as the rename would be.
+ */
+async function renamedPreview(
+  params: Caller & {
+    catalog: NonNullable<
+      Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>
+    >;
+    server: Server & { catalogId: string };
+    renamed: Server;
+  },
+): Promise<{ outcome: "follows"; documents: MovedDocument[] }> {
+  const { organizationId, userId, catalog, server, renamed } = params;
+  await InternalMcpCatalogModel.assertRootNameAvailable({
+    name: renamed.name,
+    organizationId,
+    environmentId: server.environmentId ?? null,
+    audience: await catalogNameAudienceOf(catalog),
+    excludeId: catalog.id,
+  });
+  if (renamed.prefix === server.prefix)
+    return { outcome: "follows", documents: [] };
+  await assertServerGuardrailsCanFollow({
+    organizationId,
+    userId,
+    kind: "rename",
+    from: server,
+    to: renamed,
+  });
+  return {
+    outcome: "follows",
+    documents: await movedDocuments({
+      organizationId,
+      userId,
+      server,
+      environmentId: server.environmentId ?? null,
+      renamed,
+    }),
+  };
 }
 
 /** Where the progress of a moved server's pull request is kept. */
@@ -1876,7 +2003,7 @@ async function carryThroughRepository(
       source: SyncRow;
       /** A move's answer where the environment it goes to held rules under its name. */
       held?: HeldRulesChoice;
-      /** The moved server by its id. */
+      /** The moved or renamed server by its id. */
       catalogId?: string;
     },
 ): Promise<CarriedGuardrails | null> {
@@ -1967,12 +2094,13 @@ async function carryThroughRepository(
   });
   const pullRequest = { number: opened.number, url: opened.url };
   const note = planned.note ? { note: planned.note } : {};
-  // The form that moved the server follows its pull request from here.
+  // The form that moved or renamed the server follows its pull request
+  // from here.
   const progressed = async (
     state: ServerRulesMoveProgress["state"],
     syncError?: string | null,
   ) => {
-    if (kind !== "move" || !params.catalogId) return;
+    if (kind === "clone" || !params.catalogId) return;
     await recordMoveProgress({
       organizationId,
       catalogId: params.catalogId,

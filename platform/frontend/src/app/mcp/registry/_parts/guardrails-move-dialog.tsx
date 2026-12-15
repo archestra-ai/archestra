@@ -40,12 +40,13 @@ export type GuardrailsMoveRun =
   | { state: "failed"; reason: string };
 
 /**
- * Shown before an MCP server moves to another environment: what the move does
- * with its Guardrails rules, file by file, or that it has none to take. Where
- * the policy it goes to already has rules for its name, it asks which ones
- * the server follows there; nothing is chosen for the user, and Cancel leaves
- * the server where it is. With Git sync, it then follows the pull request
- * that carries the rules until Git sync has applied it.
+ * Shown before an MCP server moves to another environment, or takes a new
+ * name its Guardrails rules follow: what the change does with its rules,
+ * file by file, or that it has none to take. Where the policy a move goes to
+ * already has rules for its name, it asks which ones the server follows
+ * there; nothing is chosen for the user, and Cancel leaves the server as it
+ * is. With Git sync, it then follows the pull request that carries the rules
+ * until Git sync has applied it.
  */
 export function GuardrailsMoveDialog({
   open,
@@ -53,6 +54,9 @@ export function GuardrailsMoveDialog({
   server,
   environmentId,
   to,
+  renamed,
+  rename = false,
+  checked,
   run,
   onCancel,
   onConfirm,
@@ -62,14 +66,20 @@ export function GuardrailsMoveDialog({
   catalogId: string;
   /** The server's name. */
   server: string;
-  /** The environment it goes to; null for the built-in one. */
+  /** The environment it goes to, or stays in; null for the built-in one. */
   environmentId: string | null;
   /** That environment's name. */
   to: string;
+  /** The name it takes, when the save renames it too. */
+  renamed?: string;
+  /** The save renames the server and leaves it where it is. */
+  rename?: boolean;
+  /** What the form read before it opened the dialog: not read again. */
+  checked?: Preview;
   run: GuardrailsMoveRun;
   onCancel: () => void;
   onConfirm: (choice?: GuardrailsMoveChoice) => void;
-  /** Closed once the server has moved. */
+  /** Closed once the server has moved or been renamed. */
   onDone: () => void;
 }) {
   const baseId = useId();
@@ -78,7 +88,8 @@ export function GuardrailsMoveDialog({
   const preview = useServerRulesMovePreview({
     catalogId,
     environmentId,
-    enabled: open && !started,
+    ...(renamed !== undefined ? { name: renamed } : {}),
+    enabled: open && !started && !checked,
   });
   // What the form asked about: kept while the move runs, when it is read no
   // more, and while the dialog closes, so it does not empty as it fades.
@@ -88,7 +99,7 @@ export function GuardrailsMoveDialog({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setAsked(null);
+      setAsked(checked ?? null);
       setChoice(null);
     }
   }
@@ -131,13 +142,14 @@ export function GuardrailsMoveDialog({
         : [];
   const refused = found?.outcome === "refused";
   const target = found?.to ?? to;
+  const words = changeWords({ server, to: target, rename, renamed });
   const title = refused
-    ? `${server} can't be moved to ${target}`
+    ? words.refused
     : found?.outcome === "choice" && !started
       ? (found.reason ?? "")
       : started
-        ? `Moving ${server} to ${target}`
-        : `Move ${server} to ${target}?`;
+        ? words.running
+        : words.asking;
   const moving = run.state === "moving";
   const finished =
     run.state === "failed" ||
@@ -158,7 +170,7 @@ export function GuardrailsMoveDialog({
         if (started) onDone();
         else onCancel();
       }}
-      title={title || `Move ${server} to ${target}?`}
+      title={title || words.asking}
       description={
         found?.outcome === "choice" && !started
           ? `Choose which rules ${server} follows in ${target}.`
@@ -192,7 +204,7 @@ export function GuardrailsMoveDialog({
               type="submit"
               disabled={!found || (found.outcome === "choice" && !choice)}
             >
-              Move server
+              {rename ? "Rename server" : "Move server"}
             </Button>
           </>
         )
@@ -222,6 +234,7 @@ export function GuardrailsMoveDialog({
             found={found}
             carries={carries}
             keeping={found.outcome === "choice" && choice === "keep"}
+            {...(rename && renamed !== undefined ? { renamed } : {})}
             run={run}
             live={live}
           />
@@ -230,7 +243,11 @@ export function GuardrailsMoveDialog({
             {found.outcome === "refused" ? (
               <p className="text-sm">{found.reason}</p>
             ) : null}
-            {found.outcome === "none" ? (
+            {found.outcome === "none" && rename ? (
+              <p className="text-sm">
+                No Guardrails rules change with the new name.
+              </p>
+            ) : found.outcome === "none" ? (
               <p className="text-sm">
                 {found.rulesStay
                   ? `No Guardrails rules will be moved with the server. The Guardrails rules for ${server} stay in ${found.from} environment.`
@@ -359,6 +376,27 @@ function documentLabel(document: MovedDocument, server: string): string {
       : `Policy of ${document.environment}`;
 }
 
+/** The dialog's title, before, during and when refused, for a move or a rename. */
+function changeWords(params: {
+  server: string;
+  to: string;
+  rename: boolean;
+  renamed: string | undefined;
+}): { asking: string; running: string; refused: string } {
+  const { server, to, renamed } = params;
+  if (params.rename && renamed !== undefined)
+    return {
+      asking: `Rename ${server} to ${renamed}?`,
+      running: `Renaming ${server} to ${renamed}`,
+      refused: `${server} can't be renamed to ${renamed}`,
+    };
+  return {
+    asking: `Move ${server} to ${to}?`,
+    running: `Moving ${server} to ${to}`,
+    refused: `${server} can't be moved to ${to}`,
+  };
+}
+
 /** How the rules get where the server goes, once the move is confirmed. */
 function deliverySentence(delivery: Preview["delivery"]): string {
   return delivery === "pull_request"
@@ -403,11 +441,14 @@ export function MoveProgress({
   found,
   carries,
   keeping,
+  renamed,
   run,
   live,
   among = false,
 }: {
   server: string;
+  /** The name it takes: renamed where it is rather than moved. */
+  renamed?: string;
   found: Pick<Preview, "from" | "to" | "delivery">;
   /** Whether its rules go along. */
   carries: boolean;
@@ -447,26 +488,37 @@ export function MoveProgress({
         : null;
   const serverRow =
     run.state === "failed" ? "failed" : moved || pull ? "done" : "running";
-  const rules = keeping
-    ? `${server}'s own Guardrails rules leave the policy of ${found.from}`
-    : `Guardrails rules moved to the policy of ${found.to}`;
+  const rules =
+    renamed !== undefined
+      ? "Guardrails rules follow the new name"
+      : keeping
+        ? `${server}'s own Guardrails rules leave the policy of ${found.from}`
+        : `Guardrails rules moved to the policy of ${found.to}`;
   return (
     <div className="space-y-3">
       <ul className="space-y-2.5" aria-live="polite">
         <ProgressRow state={serverRow}>
           <span>
-            {serverRow === "done"
-              ? `${server} moved to ${found.to}`
-              : serverRow === "failed"
-                ? `${server} stays in ${found.from}`
-                : `Moving ${server} to ${found.to}…`}
+            {renamed !== undefined
+              ? serverRow === "done"
+                ? `${server} renamed to ${renamed}`
+                : serverRow === "failed"
+                  ? `${server} keeps its name`
+                  : `Renaming ${server} to ${renamed}…`
+              : serverRow === "done"
+                ? `${server} moved to ${found.to}`
+                : serverRow === "failed"
+                  ? `${server} stays in ${found.from}`
+                  : `Moving ${server} to ${found.to}…`}
           </span>
         </ProgressRow>
         {!carries ? (
           moved && !among ? (
             <ProgressRow state="done">
               <span>
-                {`It had no Guardrails rules of its own in ${found.from}, so nothing moved with it.`}
+                {renamed !== undefined
+                  ? "It had no Guardrails rules of its own, so none changed."
+                  : `It had no Guardrails rules of its own in ${found.from}, so nothing moved with it.`}
               </span>
             </ProgressRow>
           ) : null
@@ -532,7 +584,9 @@ export function MoveProgress({
             >
               <span>
                 {state === "closed"
-                  ? `The pull request was closed without merging, so ${server}'s Guardrails rules stay in the policy of ${found.from}.`
+                  ? renamed !== undefined
+                    ? `The pull request was closed without merging, so ${renamed} has no Guardrails rules of its own.`
+                    : `The pull request was closed without merging, so ${server}'s Guardrails rules stay in the policy of ${found.from}.`
                   : state === "merged" || state === "applied"
                     ? "Checks passed and the pull request merged"
                     : live?.held
@@ -566,9 +620,13 @@ export function MoveProgress({
         <InlineNotice variant="error">
           <AlertTriangle aria-hidden />
           <span className="font-medium">
-            {run.state === "failed"
-              ? "The server was not moved"
-              : "Its Guardrails rules did not move with it"}
+            {renamed !== undefined
+              ? run.state === "failed"
+                ? "The server was not renamed"
+                : "Its Guardrails rules did not follow the new name"
+              : run.state === "failed"
+                ? "The server was not moved"
+                : "Its Guardrails rules did not move with it"}
           </span>
           <InlineNoticeText className="flex-1">{failure}</InlineNoticeText>
         </InlineNotice>

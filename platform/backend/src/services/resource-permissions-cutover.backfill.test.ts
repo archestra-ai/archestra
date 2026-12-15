@@ -569,7 +569,7 @@ describe("resource sharing grant backfill", () => {
       role: `${reader.role},${editor.role}`,
     });
     const team = await makeTeam(org.id, owner.id);
-    await makeTeamMember(team.id, user.id, { role: "member" });
+    await makeTeamMember(team.id, user.id);
     const shared = await makeAgent({
       organizationId: org.id,
       authorId: owner.id,
@@ -738,8 +738,8 @@ describe("resource sharing grant backfill", () => {
       await makeMember(user.id, organization.id, { role: role.role });
     const readers = await makeTeam(organization.id, owner.id);
     const writers = await makeTeam(organization.id, owner.id);
-    await makeTeamMember(readers.id, viewer.id, { role: "admin" });
-    await makeTeamMember(writers.id, editor.id, { role: "member" });
+    await makeTeamMember(readers.id, viewer.id, { manages: true });
+    await makeTeamMember(writers.id, editor.id);
     const catalog = await makeInternalMcpCatalog({
       organizationId: organization.id,
       authorId: owner.id,

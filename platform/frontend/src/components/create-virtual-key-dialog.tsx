@@ -32,6 +32,7 @@ import { useScopedCapabilities, useSession } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTime } from "@/lib/utils/date-time";
 import {
@@ -194,6 +195,7 @@ export function CreateVirtualKeyDialog({
   const isPassthrough = keyType === "passthrough";
   const [ownerId, setOwnerId] = useState<string | undefined>();
   const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
+  const { holds: holdsOnTeam } = useTeamAccess();
   const isKeyAdmin = capabilities?.some(
     (grant) =>
       grant.resource === "llmVirtualKey" &&
@@ -205,7 +207,7 @@ export function CreateVirtualKeyDialog({
     (!!billingTeamId &&
       myTeams.some(
         (team) =>
-          team.myRole === "admin" &&
+          holdsOnTeam(team.id, "update") &&
           (team.id === billingTeamId ||
             team.descendantTeams?.some((child) => child.id === billingTeamId)),
       ));

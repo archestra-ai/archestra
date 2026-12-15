@@ -61,18 +61,19 @@ For OIDC, ensure the ID token includes the group claim; your provider may requir
 
 ## Team Sync
 
-Put people in the right teams, with the right team role, straight from their directory groups. Link the group `platform-leads` to a team as Admin, and everyone in it joins that team as a team admin when they sign in.
+Put people in the right teams straight from their directory groups. Link the group `platform` to a team, and everyone in it joins that team when they sign in.
 
 1. In the provider's **Team Sync** tab, verify **Enable Team Sync** is on.
 2. If your IdP uses custom group claim paths, set **Groups Handlebars Template** (e.g. `{{#each groups}}{{this}},{{/each}}`). Otherwise, Archestra checks `groups`, `group`, `memberOf`, `roles`, and `teams` in order.
 3. Go to **Settings → Teams**, click **Edit** on the team, and open **Team Sync**.
-4. Click **Link a group**, enter the group identifier (such as an Entra group object ID or Okta group name), pick a **Team role**, and press Enter.
+4. Click **Link a group**, enter the group identifier (such as an Entra group object ID or Okta group name), and press Enter.
 
-The group appears in the team's list. On their next sign-in, its members join the team with that role.
+The group appears in the team's list. On their next sign-in, its members join the team.
 
 What to know:
 
-- Each sign-in adds and removes synced members to match their groups, and makes them Admin while a linked group grants it. Sync takes Admin away only if sync gave it, so a promotion by hand sticks. Members added by hand are never changed.
+- Each sign-in adds and removes synced members to match their groups. Members added by hand are never changed.
+- Team Sync sets membership only. To let someone edit the team, give them access in the team's [**Permissions** tab](/docs/admin/access-control#team-roles).
 - With more than one identity provider, a link matches only sign-ins through the provider you picked for it.
 - A person in several linked groups of one team gets Admin if any of those links grants it.
 

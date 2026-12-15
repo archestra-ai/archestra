@@ -42,6 +42,10 @@ export const ScopedResourceSchema = z.enum([
   // Like a service account the organization owns it; who may see, connect,
   // change or delete one is a grant on it, or at \`*\` for every credential.
   "credential",
+  // A team. Membership decides what the team's members reach; these grants
+  // decide who may see, edit and delete the team itself. Nothing is done
+  // "with" a team, so it has no `use`.
+  "team",
   // Retained only to decode historical stored policies during migration.
   "log",
   "auditLog",
@@ -204,6 +208,7 @@ export const scopedResourceNouns: Record<ScopedResource, string> = {
   auditLog: "audit log entry",
   serviceAccount: "service account",
   credential: "credential",
+  team: "team",
 };
 export type ResourcePermissionAction = z.infer<
   typeof ResourcePermissionActionSchema
@@ -400,10 +405,13 @@ export function resourcePermissionPresetsFor(
   // Nothing is done "with" an OAuth client registration: its tokens are
   // checked against the client's own configuration, never against a grant.
   // So there is no `use` to offer, only seeing, editing, and the rest.
+  // The same holds for a team: its members reach things through membership,
+  // not through a grant on the team.
   if (
     resource === "oauthClient" ||
     resource === "mcpOauthClient" ||
-    resource === "llmOauthClient"
+    resource === "llmOauthClient" ||
+    resource === "team"
   ) {
     return {
       view: resourcePermissionPresets.view,

@@ -128,6 +128,7 @@ const LOCKABLE_PERMISSION_RESOURCES: Partial<
   project: "project",
   serviceAccount: "serviceAccount",
   skill: "skill",
+  team: "team",
 };
 
 const IAC_MANAGED_LOCKED_CODE = "iac_managed_locked";

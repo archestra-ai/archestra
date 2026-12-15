@@ -1,4 +1,3 @@
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,7 +25,6 @@ function setup({
   admin: boolean;
   teams?: Array<{
     id: string;
-    myRole?: string;
   }>;
 }) {
   vi.mocked(useSession).mockReturnValue({
@@ -101,7 +99,6 @@ describe("useCanReauthenticate", () => {
       teams: [
         {
           id: TEAM_ID,
-          myRole: ADMIN_ROLE_NAME,
         },
       ],
     });
@@ -109,7 +106,7 @@ describe("useCanReauthenticate", () => {
   });
 
   it("permits a team connection for a member with update, denies without it", () => {
-    const teams = [{ id: TEAM_ID, myRole: "member" }];
+    const teams = [{ id: TEAM_ID }];
     expect(
       setup({ create: true, update: true, admin: false, teams })({
         scope: "team",
@@ -129,7 +126,7 @@ describe("useCanReauthenticate", () => {
       create: true,
       update: true,
       admin: false,
-      teams: [{ id: TEAM_ID, myRole: "member" }],
+      teams: [{ id: TEAM_ID }],
     });
     expect(canReauth({ scope: null, teamId: TEAM_ID })).toBe(true);
   });

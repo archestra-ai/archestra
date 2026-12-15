@@ -723,7 +723,7 @@ describe("service account routes", () => {
     const team = await makeTeam(organizationId, admin.id);
     const member = await makeUser();
     await makeMember(member.id, organizationId, { role: MEMBER_ROLE_NAME });
-    await makeTeamMember(team.id, member.id, { role: "member" });
+    await makeTeamMember(team.id, member.id);
     user = member;
 
     const refused = await app.inject({
@@ -748,7 +748,7 @@ describe("service account routes", () => {
 
     // Promoted to the team's admin, the same member may link it.
     await TeamModel.removeMember(team.id, member.id);
-    await makeTeamMember(team.id, member.id, { role: "admin" });
+    await makeTeamMember(team.id, member.id, { manages: true });
     const linked = await app.inject({
       method: "PATCH",
       url: `/api/service-accounts/${unlinked.json().id}`,
@@ -811,7 +811,7 @@ describe("service account routes", () => {
     expect(refusedUpdate.statusCode, refusedUpdate.body).toBe(403);
 
     // The team's admin decides who is in it, so they may link the account.
-    await makeTeamMember(team.id, manager.id, { role: "admin" });
+    await makeTeamMember(team.id, manager.id, { manages: true });
     const linked = await app.inject({
       method: "PATCH",
       url: account,

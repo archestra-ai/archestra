@@ -991,10 +991,6 @@
     "definitionHash": "d30c7ae165a92543f7c45f3877cc71b29f9fd268457b3328fdba361e4e492a86",
     "searchText": "change skills settings, enable disable online skill catalog, skill marketplace anonymous access, organization skill options"
   },
-  "update_team_member_role": {
-    "definitionHash": "d1f24a04c4f5c6bb562c62fe77d35a2e0fad014d35d62c2faa2eee6d06f27b40",
-    "searchText": "change team member role, promote user to team admin, demote admin to member, update team permissions, grant or revoke admin access, manage team membership roles"
-  },
   "update_virtual_key": {
     "definitionHash": "921959f3579667f738bec5c60092a0d58154e59307c310feecf3ea33809b19eb",
     "searchText": "edit virtual API key, rename, provider key mappings, model pools, auto routers, expiry, spend cap, labels"

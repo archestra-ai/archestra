@@ -165,22 +165,21 @@ export const TOOL_PERMISSIONS: Record<
   create_team: { resource: "team", action: "create" },
   get_team: { resource: "team", action: "read" },
   list_teams: { resource: "team", action: "read" },
-  // As on the REST route: team managers and the team's own admins; the team
-  // service decides.
+  // As on the REST routes: team managers, and whoever holds the matching
+  // permission on this one team. The team service makes the check.
   edit_team: null,
-  delete_team: { resource: "team", action: "delete" },
+  delete_team: null,
   list_team_members: { resource: "team", action: "read" },
   // Membership mutations use team:read as the coarse gate and then enforce a
-  // finer check in the handler (org-level team manager OR admin of that
-  // specific team), mirroring the REST route's `assertCanManageTeam`. Gating
-  // these on team:update here would lock out team admins who are only org
-  // members (they hold team:read, not team:update).
+  // finer check in the handler (org-level team manager OR edit access to that
+  // specific team), mirroring the REST route. Gating these on team:update
+  // here would lock out people given edit access to one team, who are only
+  // org members (they hold team:read, not team:update).
   add_team_member: { resource: "team", action: "read" },
-  update_team_member_role: { resource: "team", action: "read" },
   remove_team_member: { resource: "team", action: "read" },
   // Team Sync tools follow the same pattern as membership tools:
   // team:read as the coarse gate (matching the REST routes), with the finer
-  // manage check (org-level team manager OR team admin) and the enterprise
+  // manage check (org-level team manager OR edit access to the team) and the enterprise
   // license gate enforced in the handlers.
   list_team_external_groups: { resource: "team", action: "read" },
   add_team_external_group: { resource: "team", action: "read" },

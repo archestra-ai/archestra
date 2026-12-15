@@ -24,6 +24,7 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmModels, useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { useCreateVirtualApiKey } from "@/lib/virtual-api-keys.query";
 import { CreateVirtualKeyDialog } from "./create-virtual-key-dialog";
@@ -88,9 +89,9 @@ afterAll(() => server.close());
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(useFeature).mockReturnValue(undefined);
-  vi.mocked(useScopedCapabilities).mockReturnValue({
-    data: [],
-  } as unknown as ReturnType<typeof useScopedCapabilities>);
+  vi.mocked(useScopedCapabilities).mockReturnValue(
+    teamEditGrants("team-platform"),
+  );
   vi.mocked(useAppName).mockReturnValue("Archestra");
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "u-self" } },
@@ -103,7 +104,6 @@ beforeEach(() => {
     id: "team-platform",
     name: "Platform",
     memberCount: 1,
-    myRole: "admin",
   };
   vi.mocked(useMyTeams).mockReturnValue({
     data: [platformTeam],

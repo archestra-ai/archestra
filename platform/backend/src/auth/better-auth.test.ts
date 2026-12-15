@@ -2845,7 +2845,9 @@ describe("handleAfterHook", () => {
       });
 
       // Add user to team via SSO sync initially
-      await TeamModel.addMember(team.id, user.id, "member", true); // syncedFromSso = true
+      await TeamModel.addMember(team.id, user.id, {
+        syncedFromSso: true,
+      }); // syncedFromSso = true
 
       // Verify user is in team
       let isInTeam = await TeamModel.isUserInTeam(team.id, user.id);
@@ -5274,7 +5276,7 @@ describe("SSO account linking onto existing password users", () => {
       name: "Provisioned User",
     });
     const team = await makeTeam(org.id, admin.id);
-    await makeTeamMember(team.id, userId, { role: "member" });
+    await makeTeamMember(team.id, userId);
 
     const provider = await makeIdentityProvider(org.id, {
       providerId: "oidc-provisioned-link",

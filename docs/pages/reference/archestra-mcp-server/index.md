@@ -385,7 +385,6 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="delete_team"></span>[`delete_team`](/docs/reference/archestra-mcp-server/organization#delete_team)
 - <span id="list_team_members"></span>[`list_team_members`](/docs/reference/archestra-mcp-server/organization#list_team_members)
 - <span id="add_team_member"></span>[`add_team_member`](/docs/reference/archestra-mcp-server/organization#add_team_member)
-- <span id="update_team_member_role"></span>[`update_team_member_role`](/docs/reference/archestra-mcp-server/organization#update_team_member_role)
 - <span id="remove_team_member"></span>[`remove_team_member`](/docs/reference/archestra-mcp-server/organization#remove_team_member)
 - <span id="list_team_external_groups"></span>[`list_team_external_groups`](/docs/reference/archestra-mcp-server/organization#list_team_external_groups)
 - <span id="add_team_external_group"></span>[`add_team_external_group`](/docs/reference/archestra-mcp-server/organization#add_team_external_group)

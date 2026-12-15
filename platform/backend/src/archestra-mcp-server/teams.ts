@@ -10,7 +10,6 @@ import {
   TOOL_LIST_TEAMS_SHORT_NAME,
   TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME,
   TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME,
-  TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME,
 } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -28,7 +27,6 @@ import {
   removeTeamExternalGroup,
   removeTeamMember,
   updateTeam,
-  updateTeamMemberRole,
 } from "@/services/team";
 import type {
   Team,
@@ -36,7 +34,7 @@ import type {
   TeamMember,
   TeamMemberListItem,
 } from "@/types";
-import { ApiError, TeamMemberRoleSchema, UuidIdSchema } from "@/types";
+import { ApiError, UuidIdSchema } from "@/types";
 import { AgentLabelOutputSchema, LabelInputSchema } from "./agent-resources";
 import {
   catchError,
@@ -85,9 +83,6 @@ const TeamMemberOutputItemSchema = z.object({
   id: z.string().describe("The team membership row ID."),
   teamId: z.string().describe("The team the membership belongs to."),
   userId: z.string().describe("The ID of the member user."),
-  role: TeamMemberRoleSchema.describe(
-    "The member's role within the team (admin or member).",
-  ),
   syncedFromSso: z
     .boolean()
     .describe("Whether this membership is managed by SSO group sync."),
@@ -209,19 +204,6 @@ const AddTeamMemberToolArgsSchema = z
       .describe(
         "The user to add, identified by their user ID or email address. The user must already belong to the organization.",
       ),
-    role: TeamMemberRoleSchema.optional().describe(
-      "The role to assign within the team. Defaults to 'member'.",
-    ),
-  })
-  .strict();
-
-const UpdateTeamMemberRoleToolArgsSchema = z
-  .object({
-    team_id: UuidIdSchema.describe("The ID of the team."),
-    user_id: z.string().min(1).describe("The ID of the member user to update."),
-    role: TeamMemberRoleSchema.describe(
-      "The new role for the member (admin or member).",
-    ),
   })
   .strict();
 
@@ -247,9 +229,6 @@ const TeamExternalGroupOutputItemSchema = z.object({
     .describe(
       "The identity provider the group is matched for, or null to match it from any provider.",
     ),
-  role: TeamMemberRoleSchema.describe(
-    "The team role members of this group receive.",
-  ),
   createdAt: z.string().describe("ISO timestamp when the mapping was created."),
 });
 
@@ -277,9 +256,6 @@ const AddTeamExternalGroupToolArgsSchema = z
       .describe(
         "The ID of the identity provider to match the group for. Omit to match the group from any provider.",
       ),
-    role: TeamMemberRoleSchema.optional().describe(
-      "The team role members of this group receive: member (default) or admin.",
-    ),
   })
   .strict();
 
@@ -375,7 +351,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_LIST_TEAM_MEMBERS_SHORT_NAME,
     title: "List Team Members",
-    description: "List all members of a team along with their roles.",
+    description: "List all members of a team.",
     schema: ListTeamMembersToolArgsSchema,
     outputSchema: z.object({
       members: z.array(TeamMemberOutputItemSchema),
@@ -388,7 +364,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_ADD_TEAM_MEMBER_SHORT_NAME,
     title: "Add Team Member",
     description:
-      "Add an organization user to a team by user ID or email, optionally as an admin.",
+      "Add an organization user to a team by user ID or email. Who may edit or delete the team is set with the resource permission tools, not by membership.",
     schema: AddTeamMemberToolArgsSchema,
     outputSchema: z.object({ member: TeamMemberOutputItemSchema }),
     async handler({ args, context }) {
@@ -396,21 +372,9 @@ const registry = defineArchestraTools([
     },
   }),
   defineArchestraTool({
-    shortName: TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME,
-    title: "Update Team Member Role",
-    description:
-      "Change a team member's role between admin and member. The last admin of a team cannot be demoted.",
-    schema: UpdateTeamMemberRoleToolArgsSchema,
-    outputSchema: z.object({ member: TeamMemberOutputItemSchema }),
-    async handler({ args, context }) {
-      return handleUpdateTeamMemberRole({ args, context });
-    },
-  }),
-  defineArchestraTool({
     shortName: TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME,
     title: "Remove Team Member",
-    description:
-      "Remove a member from a team. The last admin of a team cannot be removed.",
+    description: "Remove a member from a team.",
     schema: RemoveTeamMemberToolArgsSchema,
     outputSchema: z.object({
       success: z.literal(true),
@@ -425,7 +389,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME,
     title: "List Team Sync Groups",
     description:
-      "List the identity provider groups linked to a team for Team Sync, with the team role each grants. Requires an enterprise license.",
+      "List the identity provider groups linked to a team for Team Sync. Requires an enterprise license.",
     schema: ListTeamExternalGroupsToolArgsSchema,
     outputSchema: z.object({
       externalGroups: z.array(TeamExternalGroupOutputItemSchema),
@@ -438,7 +402,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME,
     title: "Link Team Sync Group",
     description:
-      "Link an identity provider group to a team for Team Sync: on each sign-in, people in the group join the team with the link's team role, and leave it once they leave the group. Requires an enterprise license.",
+      "Link an identity provider group to a team for Team Sync: on each sign-in, people in the group join the team, and leave it once they leave the group. Requires an enterprise license.",
     schema: AddTeamExternalGroupToolArgsSchema,
     outputSchema: z.object({
       externalGroup: TeamExternalGroupOutputItemSchema,
@@ -495,7 +459,6 @@ function serializeExternalGroup(group: TeamExternalGroup) {
     teamId: group.teamId,
     groupIdentifier: group.groupIdentifier,
     identityProviderId: group.identityProviderId,
-    role: group.role,
     createdAt: group.createdAt.toISOString(),
   };
 }
@@ -538,7 +501,6 @@ function serializeMember(member: TeamMember | TeamMemberListItem) {
     id: member.id,
     teamId: member.teamId,
     userId: member.userId,
-    role: member.role,
     syncedFromSso: member.syncedFromSso,
     name: "name" in member ? member.name : undefined,
     email: "email" in member ? member.email : undefined,
@@ -568,8 +530,8 @@ async function handleCreateTeam(params: {
         roles: args.roles,
       },
     });
-    // A freshly created team has exactly one member: its creator, added as a
-    // team admin by TeamModel.create.
+    // A freshly created team has exactly one member: its creator, added by
+    // TeamModel.create.
     const serialized = serializeTeam(team, team.members?.length ?? 0);
     return structuredSuccessResult(
       { team: serialized },
@@ -773,7 +735,7 @@ async function handleListTeamMembers(params: {
     const formatted = serialized
       .map(
         (member) =>
-          `- ${member.name ?? member.email ?? member.userId} (${member.userId}) — ${member.role}`,
+          `- ${member.name ?? member.email ?? member.userId} (${member.userId})`,
       )
       .join("\n");
     return structuredSuccessResult(
@@ -799,38 +761,11 @@ async function handleAddTeamMember(params: {
       ...caller,
       id: args.team_id,
       member: { userIdOrEmail: args.user },
-      role: args.role,
     });
     const serialized = serializeMember(member);
     return structuredSuccessResult(
       { member: serialized },
-      `Successfully added ${args.user} to team "${team.name}" as ${serialized.role}.`,
-    );
-  });
-}
-
-async function handleUpdateTeamMemberRole(params: {
-  args: z.infer<typeof UpdateTeamMemberRoleToolArgsSchema>;
-  context: ArchestraContext;
-}): Promise<CallToolResult> {
-  const { args, context } = params;
-  logger.info(
-    { agentId: context.agent.id, updateTeamMemberRoleArgs: args },
-    "update_team_member_role tool called",
-  );
-  const caller = toolCaller(context);
-  if (!caller) return errorResult(NO_CALLER_MESSAGE);
-  return callService("updating team member role", async () => {
-    const { team, member } = await updateTeamMemberRole({
-      ...caller,
-      id: args.team_id,
-      memberUserId: args.user_id,
-      role: args.role,
-    });
-    const serialized = serializeMember(member);
-    return structuredSuccessResult(
-      { member: serialized },
-      `Successfully updated member ${args.user_id} in team "${team.name}" to ${serialized.role}.`,
+      `Successfully added ${args.user} to team "${team.name}".`,
     );
   });
 }
@@ -910,13 +845,12 @@ async function handleAddTeamExternalGroup(params: {
       body: {
         groupIdentifier: args.group_identifier,
         identityProviderId: args.identity_provider_id ?? null,
-        role: args.role ?? "member",
       },
     });
     const serialized = serializeExternalGroup(externalGroup);
     return structuredSuccessResult(
       { externalGroup: serialized },
-      `Linked group "${serialized.groupIdentifier}" to team "${team.name}" as ${serialized.role}.\n\nLink ID: ${serialized.id}`,
+      `Linked group "${serialized.groupIdentifier}" to team "${team.name}".\n\nLink ID: ${serialized.id}`,
     );
   });
 }

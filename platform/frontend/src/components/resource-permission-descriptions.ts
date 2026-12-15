@@ -136,6 +136,11 @@ const resourceDescriptions: Record<ScopedResource, Descriptions> = {
     use: "View the credential and connect or bind its value to supported integrations.",
     edit: "Use the credential and update its details or replace its secret value.",
   },
+  team: {
+    view: "See the team, its members, and its settings.",
+    edit: "Change the team's details, add and remove members, and manage its synced groups.",
+    manage: "Edit or delete the team and change who can access it.",
+  },
   log: {
     view: "Read LLM and MCP request logs, including stored content where available.",
     manage: "Read LLM and MCP logs and change who can access them.",

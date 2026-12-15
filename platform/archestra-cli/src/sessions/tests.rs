@@ -122,12 +122,11 @@ async fn put_session(
     State(mock): State<Shared>,
     UrlPath((client, id)): UrlPath<(String, String)>,
     headers: HeaderMap,
-    body: Bytes,
+    axum::Json(body): axum::Json<Value>,
 ) -> Response {
     if !admitted(&mock, &headers, "PUT", &format!("sessions/{client}/{id}")) {
         return refused();
     }
-    let body: Value = serde_json::from_slice(&body).unwrap();
     let mut mock = lock(&mock);
     let announced = body["files"].as_array().cloned().unwrap_or_default();
     let have = mock.files.entry(id.clone()).or_default();
@@ -203,11 +202,14 @@ async fn put_file(
     axum::Json(json!({"path": query.path, "size": size, "sha256": sha256})).into_response()
 }
 
-async fn put_setup(State(mock): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+async fn put_setup(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
     if !admitted(&mock, &headers, "PUT", "setup") {
         return refused();
     }
-    let body: Value = serde_json::from_slice(&body).unwrap();
     let mut mock = lock(&mock);
     mock.setup_calls += 1;
     let items = body["items"].as_array().cloned().unwrap_or_default();

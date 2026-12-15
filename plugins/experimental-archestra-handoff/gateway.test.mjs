@@ -23,7 +23,7 @@ async function fixture(t, respond, wrapped = false) {
     }
     const send = result => res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
     if (method === "tools/list") {
-      const tools = wrapped ? ["run_tool"] : ["list_agents", "start_agent_run", "get_agent_run", "steer_agent_run", "cancel_agent_run"];
+      const tools = Array.isArray(wrapped) ? wrapped : wrapped ? ["run_tool"] : ["list_agents", "start_agent_run", "get_agent_run", "steer_agent_run", "cancel_agent_run"];
       return send({ tools: tools.map(name => ({ name: "archestra__" + name })) });
     }
     const wrap = params.name === "archestra__run_tool";
@@ -31,6 +31,7 @@ async function fixture(t, respond, wrapped = false) {
     const args = wrap ? params.arguments.tool_args : params.arguments;
     calls.push([name, args]);
     const result = respond(name, args);
+    if (result?.isError) return send(result);
     if (!result) return send({ isError: true, content: [{ type: "text", text: "Request refused" }] });
     send({ structuredContent: result, content: [] });
   });
@@ -77,6 +78,44 @@ esac
 const reviewer = { name: "Code Reviewer", id: randomUUID(), executionMode: "runtime", resolvedLlmModelName: "Test model" };
 const other = { name: "Code Reviewer", id: randomUUID(), executionMode: "runtime" };
 const agents = [reviewer, { name: "Local helper", id: randomUUID(), executionMode: "foreground" }, other];
+
+test("setup lists only missing tools and rechecks the gateway on Enter without starting work", async t => {
+  const available = ["list_agents", "start_agent_run", "get_agent_run", "steer_agent_run", "cancel_agent_run"];
+  let checks = 0;
+  const { setup, calls, settings } = await fixture(t, (name, args) => {
+    if (name === "archestra__search_tools") {
+      assert.equal(args.mode, "regex");
+      const tools = available.slice(0, ++checks < 3 ? 3 : 5).map(key => ({ toolName: "archestra__" + key, available: true }));
+      assert.ok(tools.every(tool => new RegExp(args.query).test(tool.toolName)));
+      return { tools };
+    }
+    if (name === "archestra__list_agents") return { agents };
+  }, ["search_tools", "run_tool"]);
+  await assert.rejects(setup("q\n"), error => {
+    assert.match(error.message, /Gateway "test" is missing steer_agent_run, cancel_agent_run/);
+    assert.match(error.message, /Settings → Tools & Knowledge/);
+    assert.doesNotMatch(error.message, /list_agents|test-token/);
+    return true;
+  });
+  await assert.rejects(readFile(settings), { code: "ENOENT" });
+  assert.match(await setup("\n1\n\n"), /Saved/);
+  assert.deepEqual(calls.map(([name]) => name), [...Array(3).fill("archestra__search_tools"), "archestra__list_agents"]);
+});
+
+test("setup handles direct and wrapped tool refusals without printing instructions for a model", async t => {
+  for (const tools of [[], ["run_tool"]]) {
+    const { setup, calls } = await fixture(t, () => ({
+      isError: true, _meta: { archestraError: { code: "tool_not_assigned" } },
+      content: [{ type: "text", text: "Tools listed for other agents are not yours to call." }],
+    }), tools);
+    await assert.rejects(setup("q\n"), error => {
+      assert.match(error.message, /missing list_agents/);
+      assert.doesNotMatch(error.message, /Tools listed for other agents/);
+      return true;
+    });
+    assert.equal(calls.length, tools.length);
+  }
+});
 
 test("picker filters runtime agents, saves chosen order and aliases, and rejects a removed target", async t => {
   const { url, setup, client, calls, settings } = await fixture(t, () => ({ agents, total: 101 }), true);

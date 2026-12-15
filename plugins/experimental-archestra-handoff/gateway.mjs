@@ -4,6 +4,16 @@ import { randomUUID } from "node:crypto";
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const alias = /^[a-z][a-z0-9_-]{0,39}$/i;
 
+const handoffTools = ["list_agents", "start_agent_run", "get_agent_run", "steer_agent_run", "cancel_agent_run"];
+
+export class MissingTools extends Error {
+  constructor(url, missing) {
+    const slug = new URL(url).pathname.split("/").at(-1);
+    super(`Gateway "${slug}" is missing ${missing.join(", ")}.\n` +
+      `In Archestra, open MCP Gateways → ${slug} → Settings → Tools & Knowledge. Enable the missing tools and save.`);
+  }
+}
+
 export function gatewayUrl(value) {
   const url = new URL(value);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -48,17 +58,25 @@ export function gateway(value, options) {
   }
 
   let tools;
-  return async (action, args) => {
+  async function listTools() {
+    return new Set((await rpc("tools/list", {})).tools.map(tool => tool.name));
+  }
+  async function call(action, args) {
     // Pick the dispatch path before sending any work. Never retry a launch.
-    tools ??= new Set((await rpc("tools/list", {})).tools.map(tool => tool.name));
+    tools ??= await listTools();
     const name = "archestra__" + action;
     const wrapper = "archestra__run_tool";
-    if (!tools.has(name) && !tools.has(wrapper)) throw new Error("Gateway does not expose " + name);
+    if (!tools.has(name) && !tools.has(wrapper)) throw new MissingTools(url, [action]);
     const result = await rpc("tools/call", tools.has(name)
       ? { name, arguments: args }
       : { name: wrapper, arguments: { tool_name: name, tool_args: args } });
     const text = result.content?.find(item => item.type === "text")?.text;
-    if (result.isError || result.structuredContent?.archestraError) {
+    const error = result._meta?.archestraError ?? result.structuredContent?.archestraError;
+    if (error?.code === "tool_not_assigned" ||
+        (result.isError && text?.includes(`Tool "${name}" is not available through`))) {
+      throw new MissingTools(url, [action]);
+    }
+    if (result.isError || error) {
       throw new Error(action + " failed: " + (text || "request refused"));
     }
     if (result.structuredContent) return result.structuredContent;
@@ -67,5 +85,20 @@ export function gateway(value, options) {
     } catch {
       throw new Error("No structured result from " + action + ". Check the run before retrying.");
     }
+  }
+
+  // Only setup checks the whole set. Never probe a write tool by running it.
+  call.checkHandoffTools = async () => {
+    tools = await listTools();
+    const available = new Set(tools);
+    if (tools.has("archestra__run_tool") && handoffTools.some(key => !tools.has("archestra__" + key))) {
+      // A wrapper alone cannot tell us which tools it can dispatch.
+      if (!tools.has("archestra__search_tools")) return;
+      const result = await call("search_tools", { mode: "regex", query: "^archestra__(" + handoffTools.join("|") + ")$" });
+      for (const tool of result.tools) if (tool.available !== false) available.add(tool.toolName);
+    }
+    const missing = handoffTools.filter(key => !available.has("archestra__" + key));
+    if (missing.length) throw new MissingTools(url, missing);
   };
+  return call;
 }

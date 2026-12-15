@@ -12,8 +12,9 @@ Archestra through your MCP Gateway.
 You need the Archestra CLI on your PATH, Node.js 20+ and a signed-in Claude Code CLI with JavaScript hook support. Get the Archestra CLI from **Connect** on your Archestra instance if you don’t have it yet.
 
 1. In **Agents**, choose an agent with a dedicated runtime and working model credentials. To create one, open **Add Agent → Agent Runtimes → Claude Code**.
-2. Open **MCP Gateways → My Gateway** or choose a shared gateway. Under **Settings → Tools & Knowledge**, check that you can use the agent and the tools `list_agents`, `start_agent_run`, `get_agent_run`, `steer_agent_run` and `cancel_agent_run`.
-3. Set **Agent Runtime Delegation** to **Direct** so the gateway respects the agent you pick. With load balancing, a different agent can receive the task before the plugin detects the mismatch and requests cancellation.
+2. Open **MCP Gateways → My Gateway** or choose a shared gateway. In **Settings → Agents → Agent access**, check that the gateway can reach your agent. In **Manual** mode, use **Add agent**.
+3. Under **Settings → Tools & Knowledge**, enable `list_agents`, `start_agent_run`, `get_agent_run`, `steer_agent_run` and `cancel_agent_run`. Adding an agent does not enable these tools.
+4. Set **Agent Runtime Delegation** to **Direct** so the gateway respects the agent you pick. With load balancing, a different agent can receive the task before the plugin detects the mismatch and requests cancellation.
 
 ### 2. Install the plugin
 
@@ -34,9 +35,11 @@ Enter `y` to continue or `n` to cancel. The CLI installs `experimental-archestra
 
 ### 3. Choose a gateway and sign in
 
-Pick a known gateway by number or paste the URL from **MCP Gateways → your gateway → Connect**. It looks like `https://archestra.example.com/v1/mcp/my-gateway`. For a local deployment, paste the URL as shown, even if the browser uses a different localhost port.
+On first use, paste the URL from **MCP Gateways → your gateway → Connect**. It looks like `https://archestra.example.com/v1/mcp/my-gateway`. For a local deployment, paste the URL as shown, even if the browser uses a different localhost port. If the CLI lists a gateway you already configured in Claude Code, enter its number instead.
 
 Approve access in the browser, then return to the terminal. The CLI saves the OAuth credentials privately on your computer and refreshes them when available. Your deployment needs to allow dynamic OAuth client registration.
+
+If the CLI lists missing tools, enable them in the gateway settings, save and press Enter to retry. You can also paste a different gateway URL at that prompt.
 
 ### 4. Choose agents and edit the routing prompt
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { alias, gateway, gatewayUrl, uuid } from "./gateway.mjs";
+import { alias, gateway, gatewayUrl, MissingTools, uuid } from "./gateway.mjs";
 
 function install() {
   const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -81,10 +81,26 @@ async function main() {
     return line.value.trim();
   }
   try {
-    const { url, force } = values.gateway ? { url: gatewayUrl(values.gateway) }
+    let { url, force } = values.gateway ? { url: gatewayUrl(values.gateway) }
       : await chooseGateway(ask, inputs.gateway, values.origin);
-    const call = gateway(url, { interactive: true, force });
-    let list = await call("list_agents", { limit: 100, ...(values.name && { name: values.name }) });
+    let call = gateway(url, { interactive: true, force });
+    let list;
+    for (;;) {
+      try {
+        await call.checkHandoffTools();
+        list = await call("list_agents", { limit: 100, ...(values.name && { name: values.name }) });
+        break;
+      } catch (error) {
+        if (!(error instanceof MissingTools)) throw error;
+        console.error(error.message);
+        const next = await ask("Press Enter to retry, paste another gateway URL, or type q to quit:");
+        if (next === "q") throw new Error("Setup canceled. No changes saved.");
+        if (next) {
+          url = gatewayUrl(next);
+          call = gateway(url, { interactive: true });
+        }
+      }
+    }
     if (list.total > list.agents.length) {
       const name = await ask("Showing up to 100 matches. Enter a name filter or press Enter to continue:");
       if (name) list = await call("list_agents", { limit: 100, name });

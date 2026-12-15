@@ -16,7 +16,7 @@ async function runSetup(t, splitPorts) {
   const home = await mkdtemp(join(tmpdir(), "plugin-login-"));
   const agent = randomUUID();
   let redirect, challenge;
-  let registrations = 0, refreshes = 0;
+  let registrations = 0, refreshes = 0, checks = 0;
   async function handle(req, res) {
     const url = new URL(req.url, origin);
     assert.equal(req.headers.host, new URL(url.pathname === "/authorize" ? issuer : origin).host);
@@ -70,8 +70,16 @@ async function runSetup(t, splitPorts) {
       case "/v1/mcp/me": {
         assert.equal(req.headers.authorization, "Bearer test-access");
         const { id, method, params } = JSON.parse(body);
-        if (method === "tools/list") return send({ id, result: { tools: [{ name: "archestra__list_agents" }] } });
-        assert.equal(params.name, "archestra__list_agents");
+        const required = ["list_agents", "start_agent_run", "get_agent_run", "steer_agent_run", "cancel_agent_run"];
+        if (method === "tools/list") {
+          const advertised = splitPorts ? ["search_tools", "run_tool"] : required;
+          return send({ id, result: { tools: advertised.map(name => ({ name: "archestra__" + name })) } });
+        }
+        if (params.name === "archestra__search_tools") {
+          const tools = ++checks === 1 ? [] : required.map(key => ({ toolName: "archestra__" + key, available: true }));
+          return send({ id, result: { structuredContent: { tools } } });
+        }
+        assert.equal(splitPorts ? params.arguments.tool_name : params.name, "archestra__list_agents");
         return send({ id, result: { structuredContent: { agents: [{ id: agent, name: "Reviewer", executionMode: "runtime" }] } } });
       }
       default: return res.writeHead(404).end();
@@ -115,7 +123,8 @@ esac
       child.stdout.on("data", chunk => {
         log += chunk;
         if (/Gateway number or URL|Paste the URL/.test(log) && !child.stdin.writableEnded) {
-          child.stdin.end((splitPorts ? resource : "1") + "\n1=review\nUse review\n");
+          const retry = splitPorts && checks === 0 ? "\n" : "";
+          child.stdin.end((splitPorts ? resource : "1") + "\n" + retry + "1=review\nUse review\n");
         }
       });
       child.stderr.on("data", chunk => { log += chunk; });
@@ -125,6 +134,7 @@ esac
     });
   }
   const log = await run("install");
+  if (splitPorts) assert.match(log, /missing list_agents, start_agent_run, get_agent_run, steer_agent_run, cancel_agent_run/);
   assert.match(log, /Saved/);
   assert.doesNotMatch(log, /test-refresh|test-access|userConfig|\/plugin configure|--config KEY|Adding marketplace/);
   const settings = await readFile(join(home, "settings.json"), "utf8");

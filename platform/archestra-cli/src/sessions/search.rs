@@ -1,8 +1,9 @@
 //! The search of the review: words in the files of the sessions, so that the
 //! person finds the sessions with private or sensitive content and leaves
-//! them out. A session matches when every word of the search is in one of
-//! its files (the transcript, its subagents and the results of its tools),
-//! in any case. Words in quotes are searched as one phrase.
+//! them out. A session matches when every word of the search is in the
+//! content of one of its files (the transcript, its subagents and the
+//! results of its tools: [`content`]), in any case. The record of each line
+//! (its folder, ids) is not searched. Words in quotes are one phrase.
 //!
 //! A search reads every file of the sessions it covers, so it runs off the
 //! window's thread and stops when the person changes the search.
@@ -11,6 +12,8 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::content;
 
 /// The most characters an excerpt shows.
 const EXCERPT_CHARS: usize = 120;
@@ -137,14 +140,27 @@ fn search_file(
             return Ok(Some(lines));
         }
         let text = String::from_utf8_lossy(&line);
-        let lower = text.to_lowercase();
+        // A quick look first: most lines have none of the words.
+        let raw = text.to_lowercase();
+        if !terms.iter().any(|term| raw.contains(term.as_str())) {
+            continue;
+        }
+        // Then the content only: the record of each line (its folder, ids)
+        // is the same on every line.
+        let texts = match content::texts(&text) {
+            Some(texts) => texts.into_iter().map(|(_, text)| text).collect(),
+            None => vec![text.into_owned()],
+        };
         let mut any = false;
-        for (term, found) in terms.iter().zip(found.iter_mut()) {
-            if let Some(at) = lower.find(term.as_str()) {
-                any = true;
-                *found = true;
-                if excerpt.is_none() {
-                    *excerpt = Some(excerpt_of(&lower, &text, at));
+        for text in &texts {
+            let lower = text.to_lowercase();
+            for (term, found) in terms.iter().zip(found.iter_mut()) {
+                if let Some(at) = lower.find(term.as_str()) {
+                    any = true;
+                    *found = true;
+                    if excerpt.is_none() {
+                        *excerpt = Some(excerpt_of(&lower, text, at));
+                    }
                 }
             }
         }
@@ -154,8 +170,7 @@ fn search_file(
     }
 }
 
-/// The text around byte `at` of `lower`, as `text` has it, on one line: a
-/// line of a transcript is JSON, so its escapes become plain characters.
+/// The text around byte `at` of `lower`, as `text` has it, on one line.
 fn excerpt_of(lower: &str, text: &str, at: usize) -> String {
     // Lower case can change the length of a character: the excerpt is
     // taken by characters, which stay in the same order.
@@ -165,12 +180,7 @@ fn excerpt_of(lower: &str, text: &str, at: usize) -> String {
     let end = (start + EXCERPT_CHARS).min(characters.len());
     let start = start.min(end);
     let raw: String = characters[start..end].iter().collect();
-    let plain = raw
-        .replace("\\n", " ")
-        .replace("\\t", " ")
-        .replace("\\\"", "\"")
-        .replace("\\\\", "\\");
-    let mut words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut words = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if start > 0 {
         words.insert(0, '…');
     }
@@ -201,14 +211,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("a.jsonl");
         let tool = dir.path().join("a-tool.txt");
+        let said = |text: &str| {
+            serde_json::json!({"type": "user", "cwd": "C:\\Users\\mark",
+                "message": {"role": "user", "content": text}})
+            .to_string()
+        };
         fs::write(
             &main,
-            "{\"text\":\"the password is \\\"hunter2\\\"\\nnext\"}\n{\"text\":\"nothing\"}\n",
+            format!(
+                "{}\n{}\n",
+                said("the password is \"hunter2\"\nnext"),
+                said("nothing")
+            ),
         )
         .unwrap();
         fs::write(&tool, "Customer ACME contract\n").unwrap();
         let other = dir.path().join("b.jsonl");
-        fs::write(&other, "{\"text\":\"PASSWORD only\"}\n").unwrap();
+        fs::write(&other, format!("{}\n", said("PASSWORD only"))).unwrap();
         let sessions = vec![
             (0, vec![main.clone(), tool.clone()]),
             (1, vec![other.clone()]),
@@ -222,10 +241,7 @@ mod tests {
         let (index, hit) = &result.hits[0];
         assert_eq!(*index, 0);
         assert_eq!(hit.lines, 2);
-        assert_eq!(
-            hit.excerpt,
-            "{\"text\":\"the password is \"hunter2\" next\"}"
-        );
+        assert_eq!(hit.excerpt, "the password is \"hunter2\" next");
 
         let one = SearchJob::new("password", sessions).unwrap();
         let found: Vec<usize> = one
@@ -236,6 +252,10 @@ mod tests {
             .map(|(index, _)| *index)
             .collect();
         assert_eq!(found, [0, 1]);
+
+        // The folder of every line is the record, not the content.
+        let name = SearchJob::new("mark", vec![(0, vec![main]), (1, vec![other])]).unwrap();
+        assert!(name.run(&AtomicBool::new(false)).unwrap().hits.is_empty());
     }
 
     #[test]

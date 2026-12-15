@@ -18,6 +18,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use super::preview::PreviewJob;
 use super::progress::{self, plural};
 use super::scan::Found;
 use super::search::{Hit, SearchJob, SearchResult};
@@ -376,6 +377,14 @@ impl Review {
             .map(|(index, row)| (index, row.paths.clone()))
             .collect();
         SearchJob::new(query, sessions)
+    }
+
+    /// What the preview of a row reads: the places of the search that the
+    /// review shows, or the start of the session with none.
+    pub fn preview_job(&self, index: usize) -> Option<PreviewJob> {
+        let row = self.rows.get(index)?;
+        let query = self.search().map_or("", |search| search.query.as_str());
+        Some(PreviewJob::new(index, query, row.paths.clone()))
     }
 
     /// Shows what a search found; none ends the search.

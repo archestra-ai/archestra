@@ -28,6 +28,7 @@
 mod menu_icons;
 mod menu_tip;
 mod review_window;
+mod rich_text;
 mod status_window;
 mod theme;
 

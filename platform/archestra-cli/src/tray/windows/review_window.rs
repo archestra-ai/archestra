@@ -35,40 +35,42 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 use windows_sys::Win32::UI::Controls::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW, EM_SETCUEBANNER,
-    ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, LVCF_FMT, LVCF_TEXT,
-    LVCF_WIDTH, LVCFMT_RIGHT, LVCOLUMNW, LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVIS_STATEIMAGEMASK,
-    LVITEMW, LVM_DELETEALLITEMS, LVM_GETHEADER, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW,
-    LVM_INSERTITEMW, LVM_SETBKCOLOR, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE,
-    LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVM_SETTEXTBKCOLOR, LVM_SETTEXTCOLOR, LVN_ITEMCHANGED,
-    LVNI_SELECTED, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_LABELTIP,
-    LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, LVSCW_AUTOSIZE_USEHEADER,
-    NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, NMLISTVIEW, PBM_SETBARCOLOR, PBM_SETBKCOLOR, PBM_SETPOS,
-    PBM_SETRANGE32, PROGRESS_CLASSW, WC_LISTVIEWW,
+    EM_SETMARGINS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, LVCF_FMT,
+    LVCF_TEXT, LVCF_WIDTH, LVCFMT_RIGHT, LVCOLUMNW, LVIF_STATE, LVIF_TEXT, LVIS_FOCUSED,
+    LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVITEMW, LVM_DELETEALLITEMS, LVM_GETHEADER,
+    LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETBKCOLOR, LVM_SETCOLUMNWIDTH,
+    LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVM_SETTEXTBKCOLOR,
+    LVM_SETTEXTCOLOR, LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER,
+    LVS_EX_FULLROWSELECT, LVS_EX_LABELTIP, LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS,
+    LVS_SINGLESEL, LVSCW_AUTOSIZE_USEHEADER, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, NMLISTVIEW,
+    PBM_SETBARCOLOR, PBM_SETBKCOLOR, PBM_SETPOS, PBM_SETRANGE32, PROGRESS_CLASSW, WC_LISTVIEWW,
 };
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE,
-    CBS_DROPDOWNLIST, CallWindowProcW, CreateWindowExW, DestroyWindow, DispatchMessageW, EN_CHANGE,
-    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_WNDPROC, GetClientRect,
-    GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IDCANCEL,
-    IDOK, IsDialogMessageW, KillTimer, LoadCursorW, MINMAXINFO, MSG, MoveWindow, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORLISTBOX, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_NOTIFY, WM_SETFONT,
-    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WNDPROC,
-    WS_BORDER, WS_CHILD, WS_MAXIMIZEBOX, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    CBS_DROPDOWNLIST, CallWindowProcW, CreateWindowExW, DestroyWindow, DispatchMessageW,
+    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
+    ES_READONLY, GWLP_WNDPROC, GetClientRect, GetDlgItem, GetMessageW, GetWindowTextLengthW,
+    GetWindowTextW, HMENU, IDC_ARROW, IDCANCEL, IDOK, IsDialogMessageW, KillTimer, LoadCursorW,
+    MINMAXINFO, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_NOTIFY,
+    WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER,
+    WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD, WS_MAXIMIZEBOX, WS_TABSTOP, WS_THICKFRAME,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::{
     DETAILS_ID, DIALOG, DIALOG_EX_STYLE, DIALOG_STYLE, DialogState, FIELD_ID, FIRST_BUTTON,
     SS_NOPREFIX, apply_look, class_icons, dialog_procedure, font_at, measure, measure_with,
-    set_window_icons, text_width, theme, window_dpi, work_area_at_pointer,
+    rich_text, set_window_icons, text_width, theme, window_dpi, work_area_at_pointer,
 };
 use crate::bridge::win32::wide;
 use crate::sessions::{
-    LIMITS, Limit, Progress, Review, ReviewRow, SearchResult, Totals, shown_size,
+    LIMITS, Limit, Look as PreviewLook, Preview, Progress, Review, ReviewRow, SearchResult, Totals,
+    shown_size,
 };
 use crate::tray::actions::Cancel;
 use crate::tray::actions::sessions::{Confirmed, ReviewWindow, UploadView};
@@ -83,12 +85,18 @@ const LOADED_MESSAGE: u32 = WM_APP + 20;
 const SEARCHED_MESSAGE: u32 = WM_APP + 21;
 /// The upload printed a line, or ended.
 const UPLOAD_MESSAGE: u32 = WM_APP + 22;
+/// The preview of the selected session is read: its number is the wparam.
+const PREVIEWED_MESSAGE: u32 = WM_APP + 23;
 /// The search starts when the person stops typing for this long.
 const SEARCH_TIMER: usize = 1;
 const SEARCH_DELAY_MS: u32 = 400;
 /// The bar of the upload reads its progress this often.
 const PROGRESS_TIMER: usize = 2;
 const PROGRESS_POLL_MS: u32 = 500;
+/// The preview waits this long after the selection moves, so that the
+/// arrow keys do not read every session they pass.
+const PREVIEW_TIMER: usize = 3;
+const PREVIEW_DELAY_MS: u32 = 150;
 /// The bar counts to this.
 const PROGRESS_RANGE: isize = 1000;
 /// It can be larger, not smaller than its texts need.
@@ -106,7 +114,7 @@ const LIMIT_LABEL_ID: usize = 37;
 const LIMIT_ID: usize = 38;
 const PROGRESS_ID: usize = 39;
 const STATUS_ID: usize = 40;
-const FOUND_ID: usize = 42;
+const PREVIEW_ID: usize = 42;
 const TOTALS_ID: usize = 43;
 const SEARCH_ID: usize = FIELD_ID;
 const LOG_ID: usize = DETAILS_ID;
@@ -154,6 +162,8 @@ enum Step {
 type Loaded = Arc<Mutex<Option<Result<Review, String>>>>;
 /// The last search that ended: its number, and what it found.
 type Searched = Arc<Mutex<Option<(usize, SearchResult)>>>;
+/// The last preview that was read: its number, and what it shows.
+type Previewed = Arc<Mutex<Option<(usize, Preview)>>>;
 
 /// What the upload told the window, which the tray action writes from its
 /// thread.
@@ -188,6 +198,10 @@ struct State {
     search_number: usize,
     search_stop: Option<Arc<AtomicBool>>,
     searched: Searched,
+    /// The preview that is read, by number, and how to stop it.
+    preview_number: usize,
+    preview_stop: Option<Arc<AtomicBool>>,
+    previewed: Previewed,
     progress: Box<dyn Fn() -> Option<Progress> + Send>,
     upload: Arc<Mutex<UploadShared>>,
     /// The lines of the upload that the window shows.
@@ -300,6 +314,9 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
             search_number: 0,
             search_stop: None,
             searched: Arc::default(),
+            preview_number: 0,
+            preview_stop: None,
+            previewed: Arc::default(),
             progress: window_of.progress,
             upload: Arc::new(Mutex::new(UploadShared {
                 open: true,
@@ -348,7 +365,20 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
         (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
         LOG_ID,
     );
-    child(window, "STATIC", "", SS_NOPREFIX, FOUND_ID);
+    // What the selected session holds, with the words of the search marked:
+    // RichEdit has colours; a plain field is the fallback.
+    let preview_class = if rich_text::load() {
+        rich_text::CLASS
+    } else {
+        "EDIT"
+    };
+    child(
+        window,
+        preview_class,
+        "",
+        (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
+        PREVIEW_ID,
+    );
     child(window, "STATIC", "", SS_NOPREFIX, TOTALS_ID);
     for index in 0..BUTTONS {
         let kind = if index == NEXT {
@@ -652,6 +682,8 @@ fn style_controls(window: HWND) {
         return;
     };
     theme::combo_box(control(window, LIMIT_ID), dark);
+    // The bar of the preview follows the look.
+    theme::control(control(window, PREVIEW_ID), dark);
     let bar = control(window, PROGRESS_ID);
     theme::progress_bar(bar, dark);
     if dark {
@@ -703,7 +735,8 @@ struct StepView {
     text: String,
     search_state: String,
     status: String,
-    found: String,
+    /// The preview of the selected session under the list.
+    preview: bool,
     totals: String,
     /// The label of each button; `None`: the step has not that button.
     buttons: [Option<String>; BUTTONS],
@@ -743,7 +776,7 @@ fn step_view() -> Option<StepView> {
                 },
                 search_state,
                 status: String::new(),
-                found: String::new(),
+                preview: false,
                 totals,
                 buttons: [
                     has_rows.then(|| "Select all".to_owned()),
@@ -764,7 +797,7 @@ fn step_view() -> Option<StepView> {
                 ),
                 search_state,
                 status: String::new(),
-                found: found_line(state),
+                preview: has_rows,
                 totals,
                 buttons: [
                     Some("Select all".to_owned()),
@@ -806,7 +839,7 @@ fn step_view() -> Option<StepView> {
                     },
                     search_state: String::new(),
                     status,
-                    found: String::new(),
+                    preview: false,
                     totals: String::new(),
                     buttons: [None, None, None, None, None, Some(close.to_owned())],
                     has_rows,
@@ -821,19 +854,6 @@ fn step_view() -> Option<StepView> {
 /// `To upload: 12 sessions, 34.5 MB.`, then the rule files and skills.
 fn totals_line(totals: Totals, review: &Review) -> String {
     format!("To upload: {}. {}", totals.line(), review.setup_line())
-}
-
-/// What the search found in the session that is selected in the list.
-fn found_line(state: &State) -> String {
-    let Some(review) = state.review.as_ref() else {
-        return String::new();
-    };
-    SELECTED
-        .get()
-        .and_then(|item| state.shown.get(item))
-        .and_then(|index| review.hit(*index))
-        .map(|hit| format!("Found: {}", hit.excerpt))
-        .unwrap_or_default()
 }
 
 thread_local! {
@@ -882,7 +902,7 @@ fn show_step(window: HWND) {
     }
     set_shown(window, PROJECTS_ID, projects && view.has_rows);
     set_shown(window, SESSIONS_ID, view.step == Step::Sessions);
-    set_shown(window, FOUND_ID, choosing);
+    set_shown(window, PREVIEW_ID, view.preview);
     set_shown(window, TOTALS_ID, choosing);
     set_shown(window, PROGRESS_ID, !choosing);
     set_shown(window, STATUS_ID, !choosing);
@@ -923,7 +943,6 @@ fn lay_out(window: HWND) {
     let heading = wide(&view.heading);
     let text = wide(&view.text);
     let status = wide(&view.status);
-    let found = wide(&view.found);
     let totals = wide(&view.totals);
     let width_of =
         |label: &Option<String>| label.as_ref().map(|label| text_width(&wide(label), font));
@@ -940,6 +959,7 @@ fn lay_out(window: HWND) {
         search: choosing,
         limit: (view.step == Step::Projects).then(|| text_width(&wide(LIMIT_LABEL), font)),
         progress: !choosing,
+        preview: view.preview,
     };
     let layout = look::review_layout(
         dpi,
@@ -951,7 +971,6 @@ fn lay_out(window: HWND) {
             ReviewPiece::Heading => measure(&heading, width, heading_font),
             ReviewPiece::Text => measure(&text, width, font),
             ReviewPiece::Status if !view.status.is_empty() => measure(&status, width, font),
-            ReviewPiece::Found if !view.found.is_empty() => measure(&found, width, font),
             ReviewPiece::Totals if !view.totals.is_empty() => measure(&totals, width, font),
             _ => 0,
         },
@@ -960,7 +979,6 @@ fn lay_out(window: HWND) {
     set_text(window, TEXT_ID, &view.text);
     set_text(window, SEARCH_STATE_ID, &view.search_state);
     set_text(window, STATUS_ID, &view.status);
-    set_text(window, FOUND_ID, &view.found);
     set_text(window, TOTALS_ID, &view.totals);
     for (index, label) in view.buttons.iter().enumerate() {
         if let Some(label) = label {
@@ -1017,7 +1035,17 @@ fn lay_out(window: HWND) {
     place(LOG_ID, layout.list, font);
     place(PROGRESS_ID, layout.progress, font);
     place(STATUS_ID, layout.status, font);
-    place(FOUND_ID, layout.found, font);
+    place(PREVIEW_ID, layout.preview, font);
+    let margin = scaled(8, dpi) as usize;
+    // SAFETY: a control of ours: the room between its edge and its text.
+    unsafe {
+        SendMessageW(
+            control(window, PREVIEW_ID),
+            EM_SETMARGINS,
+            (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+            (margin | margin << 16) as isize,
+        )
+    };
     place(TOTALS_ID, layout.totals, font);
     let mut visible = left.iter().chain(&right).map(|(index, _)| *index);
     for area in &layout.buttons {
@@ -1194,6 +1222,25 @@ fn fill_sessions(window: HWND) {
         set_check(list, index, *checked);
     }
     set_filling(false);
+    // The first session is selected, so the preview shows something: its
+    // change of selection starts the preview.
+    if rows.is_empty() {
+        start_preview(window);
+    } else {
+        select(list, 0);
+    }
+}
+
+/// Selects one row of a list, with the focus.
+fn select(list: HWND, index: usize) {
+    let item = LVITEMW {
+        mask: LVIF_STATE,
+        stateMask: LVIS_SELECTED | LVIS_FOCUSED,
+        state: LVIS_SELECTED | LVIS_FOCUSED,
+        ..LVITEMW::default()
+    };
+    // SAFETY: a list of ours; the item lives for the call.
+    unsafe { SendMessageW(list, LVM_SETITEMSTATE, index, &item as *const _ as isize) };
 }
 
 fn session_cells(row: &ReviewRow, found_lines: Option<usize>) -> [String; 6] {
@@ -1272,7 +1319,8 @@ fn item_changed(window: HWND, id: usize, change: &NMLISTVIEW) {
     let changed = change.uNewState ^ change.uOldState;
     if id == SESSIONS_ID && changed & LVIS_SELECTED != 0 {
         SELECTED.set(selected_in(control(window, SESSIONS_ID)));
-        lay_out(window);
+        // SAFETY: a timer of this window; it replaces one that waits.
+        unsafe { SetTimer(window, PREVIEW_TIMER, PREVIEW_DELAY_MS, None) };
     }
     if changed & LVIS_STATEIMAGEMASK == 0 {
         return;
@@ -1426,6 +1474,79 @@ fn searched(window: HWND, number: usize) {
         fill_sessions(window);
         show_step(window);
     }
+}
+
+/// Reads what the selected session holds, off this thread; with no
+/// session selected the preview says so.
+fn start_preview(window: HWND) {
+    // SAFETY: a timer of this window, or none.
+    unsafe { KillTimer(window, PREVIEW_TIMER) };
+    let started = WIZARD.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
+        if let Some(stop) = state.preview_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        state.preview_number += 1;
+        let index = SELECTED
+            .get()
+            .and_then(|item| state.shown.get(item).copied());
+        let Some(job) = index.and_then(|index| state.review.as_ref()?.preview_job(index)) else {
+            return Some(false);
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        state.preview_stop = Some(Arc::clone(&stop));
+        let (number, previewed) = (state.preview_number, Arc::clone(&state.previewed));
+        let target = window as usize;
+        std::thread::spawn(move || {
+            if let Some(preview) = job.run(&stop) {
+                *previewed.lock().unwrap_or_else(PoisonError::into_inner) = Some((number, preview));
+                // SAFETY: plain call; a window that is gone makes it fail.
+                unsafe { PostMessageW(target as HWND, PREVIEWED_MESSAGE, number, 0) };
+            }
+        });
+        Some(true)
+    });
+    let note = match started {
+        Some(true) => "Reading the session…",
+        _ => "Select a session to read what it holds.",
+    };
+    show_preview(window, &[(note.to_owned(), PreviewLook::Note)]);
+}
+
+/// A preview was read: the pane shows it, when it is the last one.
+fn previewed(window: HWND, number: usize) {
+    let preview = WIZARD.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
+        if number != state.preview_number {
+            return None;
+        }
+        let (read, preview) = state
+            .previewed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        state.preview_stop = None;
+        (read == number).then_some(preview)
+    });
+    if let Some(preview) = preview {
+        show_preview(window, &preview.parts());
+    }
+}
+
+fn show_preview(window: HWND, parts: &[(String, PreviewLook)]) {
+    let colours = DIALOG.with_borrow(|state| {
+        let colours = state.colours.as_ref()?;
+        // The panel of the details, as the log of the upload has it.
+        Some(rich_text::Colours {
+            background: colours.details.colour,
+            text: colours.details_text,
+            secondary: colours.secondary,
+        })
+    });
+    let Some(colours) = colours else {
+        return;
+    };
+    rich_text::show(control(window, PREVIEW_ID), parts, &colours);
 }
 
 /// "Next": from the projects to the sessions; from the sessions, the review
@@ -1684,10 +1805,12 @@ unsafe extern "system" fn review_procedure(
         WM_TIMER => match wparam {
             SEARCH_TIMER => start_search(window),
             PROGRESS_TIMER => progress_tick(window),
+            PREVIEW_TIMER => start_preview(window),
             _ => {}
         },
         LOADED_MESSAGE => loaded(window),
         SEARCHED_MESSAGE => searched(window, wparam),
+        PREVIEWED_MESSAGE => previewed(window, wparam),
         UPLOAD_MESSAGE => upload_changed(window),
         WM_CLOSE => {
             // SAFETY: the window of this thread.
@@ -1822,7 +1945,10 @@ mod tests {
             .join("\n");
             fs::write(folder.join(format!("session-{index}.jsonl")), text).unwrap();
         }
-        let path = home.path().to_owned();
+        // ARCHESTRA_LOOK_HOME: the sessions of another home, such as a
+        // scratch one, in place of these.
+        let path = std::env::var_os("ARCHESTRA_LOOK_HOME")
+            .map_or_else(|| home.path().to_owned(), std::path::PathBuf::from);
         let started = std::time::Instant::now();
         let confirmed = open(ReviewWindow {
             title: "Archestra".to_owned(),

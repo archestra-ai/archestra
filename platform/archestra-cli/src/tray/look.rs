@@ -637,7 +637,7 @@ pub fn status_layout(
 /// The size of the review window of the sessions at 100%, when it opens,
 /// and the smallest size the person can make it.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const REVIEW_SIZE: (i32, i32) = (820, 560);
+pub const REVIEW_SIZE: (i32, i32) = (900, 720);
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const REVIEW_MIN_SIZE: (i32, i32) = (560, 380);
 
@@ -650,8 +650,6 @@ pub enum ReviewPiece {
     Text,
     /// Under the bar of the upload: how far it is.
     Status,
-    /// What the search found in the session of the list that is selected.
-    Found,
     /// What goes: the totals, and the rule files and skills.
     Totals,
 }
@@ -666,13 +664,15 @@ pub struct ReviewRows {
     pub limit: Option<i32>,
     /// The bar of the upload, and its status under it.
     pub progress: bool,
+    /// Under the list: what the session that is selected holds.
+    pub preview: bool,
 }
 
 /// Where everything of the review window of the sessions goes: the heading
-/// and the text at the top, the rows of the step, the list in all the room
-/// that is left, the lines of what the search found and of what goes under
-/// it, then the strip with buttons on the left and on the right. A row the
-/// step has not is an empty area.
+/// and the text at the top, the rows of the step, the list in the room that
+/// is left (with the preview of the selected session under it, when the
+/// step has it), the line of what goes, then the strip with buttons on the
+/// left and on the right. A row the step has not is an empty area.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewLayout {
     pub heading: Area,
@@ -684,7 +684,7 @@ pub struct ReviewLayout {
     pub progress: Area,
     pub status: Area,
     pub list: Area,
-    pub found: Area,
+    pub preview: Area,
     pub totals: Area,
     pub footer_top: i32,
     /// The buttons on the left of the strip, then those on the right.
@@ -775,8 +775,19 @@ pub fn review_layout(
         area
     };
     let totals = under(ReviewPiece::Totals);
-    let found = under(ReviewPiece::Found);
-    let list = line(list_top, bottom.max(list_top));
+    let bottom = bottom.max(list_top);
+    let (list, preview) = if rows.preview {
+        // The list keeps 40% of the room, and room for a few rows; the
+        // preview has the rest, to read.
+        let room = bottom - list_top;
+        let gap = px(BODY_GAP);
+        let list_height = (room * 40 / 100).max(px(110)).min(room);
+        let list = line(list_top, list_top + list_height);
+        let preview_top = (list.bottom + gap).min(bottom);
+        (list, line(preview_top, bottom))
+    } else {
+        (line(list_top, bottom), none(bottom))
+    };
 
     let (mut buttons, _) = footer(dpi, width, footer_top, right, padding);
     let mut at = padding;
@@ -805,7 +816,7 @@ pub fn review_layout(
         progress,
         status,
         list,
-        found,
+        preview,
         totals,
         footer_top,
         buttons: on_left,
@@ -822,13 +833,13 @@ mod tests {
             ReviewPiece::Heading => 24,
             ReviewPiece::Text => 40,
             ReviewPiece::Status => 16,
-            ReviewPiece::Found => 0,
             ReviewPiece::Totals => 16,
         };
         let rows = ReviewRows {
             search: true,
             limit: Some(60),
             progress: false,
+            preview: false,
         };
         let layout = review_layout(96, (820, 560), rows, &[60, 70], &[120, 40], measure);
         assert_eq!(
@@ -849,9 +860,9 @@ mod tests {
         assert_eq!((layout.limit.top, layout.limit_label.right), (148, 84));
         assert_eq!(layout.limit.left, 92);
         assert_eq!(layout.list.top, layout.limit.bottom + 16);
-        // No progress on this step; nothing found takes no room.
+        // No progress and no preview on this step.
         assert_eq!(layout.progress.top, layout.progress.bottom);
-        assert_eq!(layout.found.top, layout.found.bottom);
+        assert_eq!(layout.preview.top, layout.preview.bottom);
         // The strip: 12 + 26 + 12 at the bottom.
         assert_eq!(layout.footer_top, 510);
         assert_eq!(layout.totals.bottom, 494);
@@ -875,6 +886,18 @@ mod tests {
         assert_eq!((layout.progress.top, layout.progress.bottom), (112, 128));
         assert_eq!((layout.status.top, layout.status.bottom), (136, 152));
         assert_eq!(layout.list.top, 168);
+
+        // The sessions: the preview under the list, which keeps 40%.
+        let sessions = ReviewRows {
+            search: true,
+            preview: true,
+            ..ReviewRows::default()
+        };
+        let layout = review_layout(96, (820, 560), sessions, &[60], &[60], measure);
+        let room = layout.totals.top - 8 - layout.list.top;
+        assert_eq!(layout.list.bottom - layout.list.top, room * 40 / 100);
+        assert_eq!(layout.preview.top, layout.list.bottom + 8);
+        assert_eq!(layout.preview.bottom, layout.totals.top - 8);
     }
 
     #[test]

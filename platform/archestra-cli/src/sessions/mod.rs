@@ -14,7 +14,9 @@
 //! Not on Linux yet: there the command says so.
 
 mod api;
+mod content;
 mod device;
+mod preview;
 mod progress;
 mod review;
 mod scan;
@@ -34,6 +36,7 @@ use crate::contexts::{self, Context, ContextError};
 use crate::startup_check::screen::{Palette, Tty};
 
 pub use self::api::ApiError;
+pub use self::preview::{Look, Place, Preview, PreviewJob};
 #[cfg(windows)]
 pub(crate) use self::progress::size as shown_size;
 pub use self::progress::{Outcome, Progress};

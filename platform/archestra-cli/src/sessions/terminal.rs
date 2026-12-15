@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
+use super::preview::{Look, Preview};
 use super::progress::{plural, size};
 use super::review::{LIMITS, Limit, ProjectRow, Review, ReviewRow};
 use super::search::SearchResult;
@@ -25,6 +26,9 @@ const PROJECT_NAME_CHARS: usize = 32;
 /// How often the screen looks for the result of a search that runs.
 const SEARCH_POLL: Duration = Duration::from_millis(150);
 
+/// A word of the search in the preview: dark text on yellow.
+const MARK: &str = "\x1b[30;43m";
+
 /// How the wizard ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ended {
@@ -40,16 +44,26 @@ enum Step {
     Sessions,
 }
 
-/// A search on its own thread.
-struct Running {
+/// A search or a preview on its own thread.
+struct Running<T> {
     cancel: Arc<AtomicBool>,
-    result: Receiver<Option<SearchResult>>,
+    result: Receiver<Option<T>>,
 }
 
-impl Drop for Running {
+impl<T> Drop for Running<T> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+}
+
+/// The preview of one session on the whole screen (V on the sessions).
+struct Viewing {
+    title: String,
+    /// The read, while it runs.
+    reading: Option<Running<Preview>>,
+    preview: Option<Preview>,
+    /// The first line on the screen.
+    top: usize,
 }
 
 struct Wizard<'a> {
@@ -64,7 +78,8 @@ struct Wizard<'a> {
     query: String,
     /// The person types the search.
     editing: bool,
-    running: Option<Running>,
+    running: Option<Running<SearchResult>>,
+    viewing: Option<Viewing>,
 }
 
 /// Shows the first two steps of the review until the person confirms or
@@ -85,17 +100,26 @@ pub(crate) fn run(
         query: String::new(),
         editing: false,
         running: None,
+        viewing: None,
     };
     let mut renderer = Renderer::default();
     terminal.drop_typed_ahead();
     loop {
         wizard.take_search_result();
+        wizard.take_preview();
         let (height, width) = terminal.size();
         let page = height.saturating_sub(HEAD_LINES + FOOT_LINES).max(1);
         wizard.scroll(page);
-        let lines = wizard.lines(page, width);
+        let lines = match &wizard.viewing {
+            Some(viewing) => view_lines(viewing, &wizard.palette, height, width),
+            None => wizard.lines(page, width),
+        };
         terminal.write(&renderer.draw(&lines, height, width));
-        let timeout = wizard.running.as_ref().map(|_| SEARCH_POLL);
+        let reading = wizard
+            .viewing
+            .as_ref()
+            .is_some_and(|viewing| viewing.reading.is_some());
+        let timeout = (wizard.running.is_some() || reading).then_some(SEARCH_POLL);
         let Some(key) = terminal.read_key(timeout)? else {
             continue;
         };
@@ -129,6 +153,10 @@ impl Wizard<'_> {
             self.edit(key);
             return None;
         }
+        if self.viewing.is_some() {
+            self.view_key(key, page);
+            return None;
+        }
         let slot = self.slot();
         let last = self.row_count().saturating_sub(1);
         let cursor = &mut self.cursor[slot];
@@ -147,6 +175,7 @@ impl Wizard<'_> {
                 self.review.exclude_hits();
             }
             Key::Char('l' | 'L') if self.step == Step::Projects => self.next_limit(),
+            Key::Char('v' | 'V') if self.step == Step::Sessions => self.view(),
             Key::Backspace | Key::Tab if self.step == Step::Sessions => {
                 self.step = Step::Projects;
             }
@@ -209,6 +238,64 @@ impl Wizard<'_> {
             let _ = send.send(job.run(&stop));
         });
         self.running = Some(Running { cancel, result });
+    }
+
+    /// Opens the preview of the session of the cursor.
+    fn view(&mut self) {
+        let Some(index) = self.review.shown().get(self.cursor[1]).copied() else {
+            return;
+        };
+        let Some(job) = self.review.preview_job(index) else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (send, result) = mpsc::channel();
+        let stop = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            let _ = send.send(job.run(&stop));
+        });
+        self.viewing = Some(Viewing {
+            title: self.review.rows[index].title.clone(),
+            reading: Some(Running { cancel, result }),
+            preview: None,
+            top: 0,
+        });
+    }
+
+    fn take_preview(&mut self) {
+        let Some(viewing) = &mut self.viewing else {
+            return;
+        };
+        let Some(reading) = &viewing.reading else {
+            return;
+        };
+        match reading.result.try_recv() {
+            Ok(preview) => {
+                viewing.reading = None;
+                viewing.preview = preview;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => viewing.reading = None,
+        }
+    }
+
+    /// A key on the preview: it scrolls, or goes back to the sessions.
+    fn view_key(&mut self, key: Key, page: usize) {
+        let Some(viewing) = &mut self.viewing else {
+            return;
+        };
+        let top = &mut viewing.top;
+        match key {
+            Key::Up => *top = top.saturating_sub(1),
+            Key::Down => *top += 1,
+            Key::PageUp => *top = top.saturating_sub(page),
+            Key::PageDown | Key::Space => *top += page,
+            Key::Home => *top = 0,
+            Key::Esc | Key::Q | Key::Backspace | Key::Enter | Key::Char('v' | 'V') => {
+                self.viewing = None;
+            }
+            _ => {}
+        }
     }
 
     fn take_search_result(&mut self) {
@@ -395,7 +482,7 @@ impl Wizard<'_> {
             && let Some(index) = self.review.shown().get(cursor)
             && let Some(hit) = self.review.hit(*index)
         {
-            return format!("Found: {}", hit.excerpt);
+            return format!("Found: {}  (V shows each place)", hit.excerpt);
         }
         self.review.setup_line()
     }
@@ -414,11 +501,108 @@ impl Wizard<'_> {
                 "Space select  A all  N none  L limit  / search{exclude}  Enter next  Esc cancel"
             ),
             Step::Sessions => format!(
-                "Space check  A all  N none  / search{exclude}  Backspace back  Enter {}  Esc cancel",
+                "Space check  A all  N none  V view  / search{exclude}  Backspace back  Enter {}  Esc cancel",
                 self.review.confirm_label()
             ),
         }
     }
+}
+
+/// The preview of a session on the whole screen: its title, its lines from
+/// `viewing.top`, and the keys.
+fn view_lines(viewing: &Viewing, palette: &Palette, height: usize, width: usize) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "{}{}{}",
+            palette.title,
+            cut(&format!("Session: {}", viewing.title), width),
+            palette.reset
+        ),
+        String::new(),
+    ];
+    let body = match &viewing.preview {
+        Some(preview) => preview_lines(&preview.parts(), width, palette),
+        None if viewing.reading.is_some() => vec!["Reading the session…".to_owned()],
+        None => vec!["The session could not be read.".to_owned()],
+    };
+    let room = height.saturating_sub(4).max(1);
+    let top = viewing.top.min(body.len().saturating_sub(room));
+    lines.extend(body.into_iter().skip(top).take(room));
+    while lines.len() < height.saturating_sub(1) {
+        lines.push(String::new());
+    }
+    lines.push(format!(
+        "{}{}{}",
+        palette.dim,
+        cut(
+            "Up/Down scroll  PgUp/PgDn page  Esc back to the sessions",
+            width
+        ),
+        palette.reset
+    ));
+    lines
+}
+
+/// The parts of a preview as lines of the screen, cut at `width`, each part
+/// in its colours: the words of the search stand out (in brackets with no
+/// colours).
+fn preview_lines(parts: &[(String, Look)], width: usize, palette: &Palette) -> Vec<String> {
+    let width = width.max(1);
+    let colours = !palette.reset.is_empty();
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut column = 0;
+    for (text, look) in parts {
+        let (open, close) = match look {
+            Look::Text => ("", ""),
+            Look::Label => (palette.title, palette.reset),
+            Look::Note => (palette.dim, palette.reset),
+            Look::Mark if colours => (MARK, palette.reset),
+            Look::Mark => ("[", "]"),
+        };
+        let styled = colours && !open.is_empty();
+        if !colours && *look == Look::Mark {
+            line.push_str(open);
+            column += 1;
+        } else if styled {
+            line.push_str(open);
+        }
+        for character in text.chars() {
+            if character == '\n' {
+                if styled {
+                    line.push_str(close);
+                }
+                lines.push(std::mem::take(&mut line));
+                column = 0;
+                if styled {
+                    line.push_str(open);
+                }
+                continue;
+            }
+            if column == width {
+                if styled {
+                    line.push_str(close);
+                }
+                lines.push(std::mem::take(&mut line));
+                column = 0;
+                if styled {
+                    line.push_str(open);
+                }
+            }
+            line.push(character);
+            column += 1;
+        }
+        if !colours && *look == Look::Mark {
+            line.push_str(close);
+            column += 1;
+        } else if styled {
+            line.push_str(close);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 fn limit_line(limit: Limit) -> String {
@@ -523,7 +707,8 @@ mod tests {
             .map(|n| {
                 let path = dir.join(format!("s{n}.jsonl"));
                 let text = if n % 3 == 0 { "a secret here" } else { "plain" };
-                fs::write(&path, format!("{{\"text\":\"{text}\"}}\n")).unwrap();
+                let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": text}});
+                fs::write(&path, format!("{line}\n")).unwrap();
                 Found {
                     id: format!("s{n}"),
                     entry: Entry {
@@ -639,16 +824,51 @@ mod tests {
         assert_eq!(ended.unwrap(), Ended::Canceled);
         assert!(screen.contains("Search: [Secret_]"), "{screen}");
         assert!(screen.contains("2 sessions have the words."), "{screen}");
-        assert!(
-            screen.contains("Found: {\"text\":\"a secret here\"}"),
-            "{screen}"
-        );
+        assert!(screen.contains("Found: a secret here"), "{screen}");
         assert!(screen.contains("X leave out what the search found"));
         assert_eq!(checked(&review), ["s1", "s2", "s4", "s5"]);
         // Esc clears the search: all the sessions show again.
         let (_, screen) = play(&mut review, &keys(&[Key::Char('/'), Key::Esc, Key::Q]));
         assert!(screen.contains("Press / to find private words"), "{screen}");
         assert!(review.search().is_none());
+    }
+
+    #[test]
+    fn v_shows_the_places_of_the_search_in_the_session_of_the_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut review = review(dir.path(), 6);
+        let mut script = keys(&[Key::Enter, Key::Char('/'), Key::Char('s')]);
+        script.extend(keys(&[Key::Char('e'), Key::Char('c'), Key::Char('r')]));
+        script.extend([None, None, None, None]);
+        script.extend(keys(&[Key::Enter, Key::Char('v')]));
+        script.extend([None, None, None, None]);
+        script.extend(keys(&[Key::Esc, Key::Interrupt]));
+        let (ended, screen) = play(&mut review, &script);
+        assert_eq!(ended.unwrap(), Ended::Canceled);
+        assert!(screen.contains("Session: Session number 0"), "{screen}");
+        assert!(
+            screen.contains("“secr”: 1 place in this session."),
+            "{screen}"
+        );
+        assert!(screen.contains("You"), "{screen}");
+        assert!(screen.contains("a [secr]et here"), "{screen}");
+        assert!(screen.contains("Esc back to the sessions"), "{screen}");
+    }
+
+    #[test]
+    fn preview_lines_are_cut_at_the_width_and_keep_the_colour_of_a_mark() {
+        let parts = vec![
+            ("ab".to_owned(), Look::Text),
+            ("cdef".to_owned(), Look::Mark),
+            ("\ng".to_owned(), Look::Text),
+        ];
+        assert_eq!(
+            preview_lines(&parts, 3, &Palette::PLAIN),
+            ["ab[", "cde", "f]", "g"]
+        );
+        let lines = preview_lines(&parts, 4, &Palette::COLOR);
+        assert_eq!(lines[0], format!("ab{MARK}cd\x1b[0m"));
+        assert_eq!(lines[1], format!("{MARK}ef\x1b[0m"));
     }
 
     #[test]

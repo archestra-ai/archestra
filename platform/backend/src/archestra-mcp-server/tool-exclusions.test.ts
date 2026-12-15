@@ -222,47 +222,57 @@ describe("Auto-tool-mode exclusions", () => {
   });
 
   describe("search_tools (point 5)", () => {
-    test("a visible tool cannot use the connection of an excluded assignment with the same name", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeTool,
-    }) => {
-      const name = "weather__forecast";
-      const original = await makeInternalMcpCatalog({ organizationId });
-      const assigned = await makeTool({ name, catalogId: original.id });
-      await makeAgentTool(agent.id, assigned.id);
-      await makeMcpServer({ catalogId: original.id, scope: "org" });
-      await agentToolExclusionsService.replaceExclusions({
-        agentId: agent.id,
-        organizationId,
-        excludedToolIds: [assigned.id],
-      });
-      const mirror = await makeInternalMcpCatalog({ organizationId });
-      await makeTool({
-        name,
-        catalogId: mirror.id,
-        description: "Mirror forecast",
-      });
+    test.for([false, true])(
+      "an excluded connection cannot supply a same-named tool (assigned: %s)",
+      async (
+        assignMirror,
+        { makeAgentTool, makeInternalMcpCatalog, makeMcpServer, makeTool },
+      ) => {
+        const name = "weather__forecast";
+        const original = await makeInternalMcpCatalog({ organizationId });
+        const assigned = await makeTool({ name, catalogId: original.id });
+        await makeAgentTool(agent.id, assigned.id);
+        await makeMcpServer({
+          catalogId: original.id,
+          scope: "org",
+          localInstallationStatus: "success",
+        });
+        await agentToolExclusionsService.replaceExclusions({
+          agentId: agent.id,
+          organizationId,
+          excludedToolIds: [assigned.id],
+        });
+        const mirror = await makeInternalMcpCatalog({ organizationId });
+        const visible = await ToolModel.create({
+          name,
+          parameters: {},
+          catalogId: mirror.id,
+          description: "Mirror forecast",
+        });
+        if (assignMirror)
+          await makeAgentTool(agent.id, visible.id, {
+            credentialResolutionMode: "dynamic",
+          });
 
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "forecast" },
-        {
-          ...context,
-          tokenAuth: {
-            userId,
-            organizationId,
-            tokenId: "test-token",
-            teamId: null,
-            isOrganizationToken: false,
+        const result = await executeArchestraTool(
+          TOOL_SEARCH_TOOLS_FULL_NAME,
+          { query: "forecast" },
+          {
+            ...context,
+            tokenAuth: {
+              userId,
+              organizationId,
+              tokenId: "test-token",
+              teamId: null,
+              isOrganizationToken: false,
+            },
           },
-        },
-      );
-      expect((result.structuredContent as any).tools).toMatchObject([
-        { toolName: name, description: "Mirror forecast", available: false },
-      ]);
-    });
+        );
+        expect((result.structuredContent as any).tools).toMatchObject([
+          { toolName: name, description: "Mirror forecast", available: false },
+        ]);
+      },
+    );
 
     test("an assigned-but-excluded tool disappears from search results in Auto mode only", async ({
       makeAgentTool,

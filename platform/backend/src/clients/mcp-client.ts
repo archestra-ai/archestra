@@ -5957,7 +5957,13 @@ class McpClient {
         assignmentByName.set(assignment.toolName, assignment);
       }
     }
-    const assignments = tools.map((tool): McpToolAssignment => {
+    // An assigned name can still resolve to an excluded sibling. Dispatch
+    // would refuse that row, so never attribute its install to this catalog.
+    const matchingTools = tools.filter((tool) => {
+      const selected = assignmentByName.get(tool.name);
+      return !selected || selected.catalogId === tool.catalogId;
+    });
+    const assignments = matchingTools.map((tool): McpToolAssignment => {
       // An unassigned tool reached through Auto mode resolves its connection
       // at call time, exactly as executeToolCall shapes it.
       const assignment: McpToolAssignment = assignmentByName.get(tool.name) ?? {

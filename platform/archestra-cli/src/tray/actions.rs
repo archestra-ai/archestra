@@ -30,6 +30,8 @@ use crate::contexts::{self, BridgeControl, Context, ContextError, context_file, 
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
+pub mod sessions;
+
 /// How long a start of the MCP bridge may take: a first start waits for
 /// the sign-in in the browser. A start that falls back to running the MCP
 /// bridge in its own process would never end; this ends it.
@@ -174,6 +176,14 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.show_status(tracked);
     }
+    /// The window that lists the Claude Code sessions, to choose the ones
+    /// to upload ([`sessions::ReviewWindow`]). It gives the review as the
+    /// person confirmed it. `None`: they closed the window, or this desktop
+    /// has none.
+    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<crate::sessions::Review> {
+        let _ = window;
+        None
+    }
 }
 
 /// One line that a run printed.
@@ -307,6 +317,8 @@ enum Job {
     Update,
     /// "Check for updates": it asks, and changes nothing.
     Check,
+    /// The upload of the Claude Code sessions.
+    Sessions,
 }
 
 impl Job {
@@ -314,6 +326,18 @@ impl Job {
     /// that move the MCP bridge, and an update, a change of the contexts
     /// or a run over the clients of a deployment with any other.
     fn conflicts(self, other: Self) -> bool {
+        // An upload goes on beside the clients and the MCP bridge: only a
+        // second one, an update of the program and a removal of its
+        // context stop it.
+        if self == Self::Sessions || other == Self::Sessions {
+            return matches!(
+                (self, other),
+                (
+                    Self::Sessions,
+                    Self::Sessions | Self::Update | Self::Contexts
+                ) | (Self::Update | Self::Contexts, Self::Sessions)
+            );
+        }
         let app = |job: Self| match job {
             Self::Connect(app) => Some(app),
             Self::Disconnect(app) | Self::SignIn(app) => Some(Some(app)),
@@ -395,6 +419,12 @@ impl Runs {
         self.lock().is_empty()
     }
 
+    /// A run is in work that holds the menu: anything but an upload of the
+    /// sessions, which goes on beside the rest.
+    pub fn busy(&self) -> bool {
+        self.lock().iter().any(|(job, _)| *job != Job::Sessions)
+    }
+
     fn has(&self, wanted: Job) -> bool {
         self.lock().iter().any(|(job, _)| *job == wanted)
     }
@@ -417,6 +447,7 @@ impl Runs {
             // The key of the run's window.
             let key = match *job {
                 Job::Connect(None) | Job::Switch | Job::Clients => NO_APP,
+                Job::Sessions if id == sessions::SESSIONS_KEY => sessions::SESSIONS_KEY,
                 Job::Connect(Some(app)) | Job::SignIn(app) | Job::Disconnect(app) if app == id => {
                     app
                 }
@@ -604,6 +635,9 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
+        Action::ReviewSessions => sessions::review(seams),
+        Action::UploadSessions => sessions::upload(seams),
+        Action::ShowSessionsStatus => sessions::show_status(seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
                 let change = if *on { "on" } else { "off" };
@@ -1846,6 +1880,34 @@ mod tests {
     use crate::contexts::Contexts;
     use crate::tray::login::TrayLogin;
     use crate::tray::status::View;
+
+    #[test]
+    fn an_upload_of_the_sessions_goes_on_beside_the_clients_and_the_mcp_bridge() {
+        let sessions = Job::Sessions;
+        for beside in [
+            Job::Connect(None),
+            Job::Connect(Some("codex")),
+            Job::Disconnect("codex"),
+            Job::SignIn("codex"),
+            Job::Bridge,
+            Job::Switch,
+            Job::Clients,
+            Job::Check,
+        ] {
+            assert!(!sessions.conflicts(beside), "{beside:?}");
+            assert!(!beside.conflicts(sessions), "{beside:?}");
+        }
+        for not_beside in [Job::Sessions, Job::Update, Job::Contexts] {
+            assert!(sessions.conflicts(not_beside), "{not_beside:?}");
+            assert!(not_beside.conflicts(sessions), "{not_beside:?}");
+        }
+        let runs = Runs::default();
+        let _upload = runs
+            .begin(Job::Sessions, Cancel::default())
+            .expect("starts");
+        assert!(!runs.busy());
+        assert!(!runs.idle());
+    }
 
     /// Finds no command: no app is asked anything.
     struct NoCommands;

@@ -52,6 +52,9 @@ mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 pub mod model;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod sessions_watch;
 pub mod snapshot;
 pub mod status;
 #[cfg(windows)]

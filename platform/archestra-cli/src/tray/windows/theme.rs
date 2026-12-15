@@ -345,10 +345,22 @@ pub(super) fn accent(look: Look) -> look::Paint {
 /// The theme of a button or of the box of the details: the dark one of
 /// Explorer in the dark look, else the one of the system.
 pub(super) fn control(control: HWND, dark: bool) {
+    themed(control, dark, "DarkMode_Explorer");
+}
+
+/// The theme of a list and of its header: in the dark look the one of the
+/// item views of Explorer.
+pub(super) fn items_view(control: HWND, dark: bool) {
+    if !control.is_null() {
+        themed(control, dark, "DarkMode_ItemsView");
+    }
+}
+
+fn themed(control: HWND, dark: bool, dark_name: &str) {
     let Some(set) = system().set_window_theme else {
         return;
     };
-    let dark_theme = wide("DarkMode_Explorer");
+    let dark_theme = wide(dark_name);
     let name = if dark {
         dark_theme.as_ptr()
     } else {

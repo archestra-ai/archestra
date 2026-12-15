@@ -634,9 +634,145 @@ pub fn status_layout(
     }
 }
 
+/// The size of the review window of the sessions at 100%, when it opens,
+/// and the smallest size the person can make it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const REVIEW_SIZE: (i32, i32) = (820, 560);
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const REVIEW_MIN_SIZE: (i32, i32) = (560, 380);
+
+/// A text of the review window of the sessions, to measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPiece {
+    Heading,
+    /// What the list is, or what the window waits for.
+    Text,
+    /// The rule files and skills that go along.
+    Setup,
+}
+
+/// Where everything of the review window of the sessions goes: the heading
+/// and the text at the top, the list in all the room that is left, the
+/// line of the rule files and skills under it, then the strip with "Select
+/// all" and "Select none" on the left and the confirm and Cancel buttons on
+/// the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewLayout {
+    pub heading: Area,
+    pub text: Area,
+    pub list: Area,
+    pub setup: Area,
+    pub footer_top: i32,
+    /// The buttons on the left of the strip, then those on the right.
+    pub buttons: Vec<Area>,
+}
+
+/// The layout of the review window in a client area of `size` at `dpi`.
+/// `left` and `right`: the width of the text of each button on each side
+/// of the strip, in pixels. `measure` gives the height of a text at a
+/// width.
+pub fn review_layout(
+    dpi: u32,
+    size: (i32, i32),
+    left: &[i32],
+    right: &[i32],
+    measure: impl Fn(ReviewPiece, i32) -> i32,
+) -> ReviewLayout {
+    let px = |value: i32| scaled(value, dpi);
+    let (width, height) = size;
+    let padding = px(PADDING);
+    let inner = (width - 2 * padding).max(1);
+    let heading_bottom = padding + measure(ReviewPiece::Heading, inner);
+    let text_top = heading_bottom + px(BODY_GAP);
+    let text_bottom = text_top + measure(ReviewPiece::Text, inner);
+    // The strip ends the window; the room left above it is the list's.
+    let button_height = px(26);
+    let strip = px(12);
+    let footer_top = height - (strip + button_height + strip);
+    let setup_bottom = footer_top - px(16);
+    let setup_top = setup_bottom - measure(ReviewPiece::Setup, inner);
+    let list_top = text_bottom + px(16);
+    let list_bottom = (setup_top - px(BODY_GAP)).max(list_top);
+    let (mut buttons, _) = footer(dpi, width, footer_top, right, padding);
+    let mut at = padding;
+    let mut on_left: Vec<Area> = left
+        .iter()
+        .map(|text| {
+            let width = px(BUTTON_WIDTH).max(text + 2 * px(BUTTON_TEXT_INSET));
+            let area = Area {
+                left: at,
+                top: footer_top + strip,
+                right: at + width,
+                bottom: footer_top + strip + button_height,
+            };
+            at = area.right + px(8);
+            area
+        })
+        .collect();
+    on_left.append(&mut buttons);
+    let line = |top: i32, bottom: i32| Area {
+        left: padding,
+        top,
+        right: padding + inner,
+        bottom,
+    };
+    ReviewLayout {
+        heading: line(padding, heading_bottom),
+        text: line(text_top, text_bottom),
+        list: line(list_top, list_bottom),
+        setup: line(setup_top, setup_bottom),
+        footer_top,
+        buttons: on_left,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_review_list_takes_the_room_between_the_texts_and_the_strip() {
+        let layout = review_layout(
+            96,
+            (820, 560),
+            &[60, 70],
+            &[120, 40],
+            |piece, _| match piece {
+                ReviewPiece::Heading => 24,
+                ReviewPiece::Text => 40,
+                ReviewPiece::Setup => 16,
+            },
+        );
+        assert_eq!(
+            layout.heading,
+            Area {
+                left: 24,
+                top: 24,
+                right: 796,
+                bottom: 48
+            }
+        );
+        assert_eq!(layout.text.top, 56);
+        assert_eq!(layout.list.top, 112);
+        // The strip: 12 + 26 + 12 at the bottom.
+        assert_eq!(layout.footer_top, 510);
+        assert_eq!(layout.setup.bottom, 494);
+        assert_eq!(layout.list.bottom, layout.setup.top - 8);
+        // Two on the left from the padding, two on the right to it.
+        assert_eq!(layout.buttons.len(), 4);
+        assert_eq!(layout.buttons[0].left, 24);
+        assert_eq!(layout.buttons[1].left, layout.buttons[0].right + 8);
+        assert_eq!(layout.buttons[3].right, 820 - 24);
+        assert!(layout.buttons[2].right < layout.buttons[3].left);
+        // A short text keeps the smallest width of a button.
+        assert_eq!(layout.buttons[3].right - layout.buttons[3].left, 88);
+    }
+
+    #[test]
+    fn a_review_window_too_small_for_its_texts_keeps_an_empty_list_in_place() {
+        let layout = review_layout(96, (560, 120), &[], &[80], |_, _| 30);
+        assert_eq!(layout.list.bottom, layout.list.top);
+    }
 
     #[test]
     fn the_look_follows_the_choice_for_apps_and_high_contrast_wins() {

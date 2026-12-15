@@ -61,6 +61,8 @@ pub struct State {
     /// The current deployment keeps the setup of a client that is
     /// disconnected, and connects it again with no approval.
     pub keeps_setups: bool,
+    /// The Claude Code sessions of the current deployment.
+    pub sessions: Sessions,
     /// The menu of this desktop draws a picture before a line: a line says
     /// its state with its [`Sign`], and not with words. The renderer sets
     /// it; the words are for a menu that draws no picture.
@@ -108,6 +110,28 @@ pub enum Sign {
     /// Not on this computer. A logo is faint; a line with no logo has no
     /// picture.
     Missing,
+}
+
+/// The Claude Code sessions of the current deployment, for their line of
+/// the menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sessions {
+    /// No line: on Linux, with no client connected, or with no session on
+    /// this computer.
+    Hidden,
+    /// The first read of the sessions is in work.
+    Reading,
+    Ready {
+        /// New and changed sessions that wait for the person's review.
+        to_review: usize,
+        /// Approved sessions that wait for the upload.
+        waiting: usize,
+        /// An upload runs: the sessions that it finished, and all that it
+        /// sends.
+        uploading: Option<(usize, usize)>,
+        /// The last upload did not send everything.
+        failed: bool,
+    },
 }
 
 /// The contexts, as `contexts::list` gives them.
@@ -309,6 +333,13 @@ pub enum Action {
     AtLogin {
         on: bool,
     },
+    /// The window that lists the Claude Code sessions, to choose the ones
+    /// to upload.
+    ReviewSessions,
+    /// Uploads the approved sessions that Archestra does not have.
+    UploadSessions,
+    /// The status window of the upload of the sessions.
+    ShowSessionsStatus,
     Quit,
 }
 
@@ -446,6 +477,9 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
+        if current.connected {
+            entries.extend(sessions_entry(&state.sessions, state.signs));
+        }
         entries.push(Entry::Separator);
     }
     // One line for the update: the update that the check of every minute
@@ -1038,6 +1072,65 @@ fn quit() -> Entry {
     item("Quit".to_owned(), Action::Quit, Mark::None)
 }
 
+/// The line that opens the Claude Code sessions.
+pub const SESSIONS: &str = "Claude Code sessions";
+
+/// The line of the Claude Code sessions: what waits for the person, and
+/// the review, the upload and its status. `None`: no line.
+fn sessions_entry(sessions: &Sessions, signs: bool) -> Option<Entry> {
+    let (sign, words) = match sessions {
+        Sessions::Hidden => return None,
+        Sessions::Reading => (Sign::Working, "Reading the sessions…".to_owned()),
+        Sessions::Ready {
+            uploading: Some((done, total)),
+            ..
+        } => (Sign::Working, format!("Uploading {done} of {total}")),
+        Sessions::Ready { to_review, .. } if *to_review > 0 => {
+            (Sign::Needs, format!("{to_review} to review"))
+        }
+        Sessions::Ready { failed: true, .. } => {
+            (Sign::Failed, "The last upload did not finish".to_owned())
+        }
+        Sessions::Ready { waiting, .. } if *waiting > 0 => {
+            (Sign::Off, format!("{waiting} to upload"))
+        }
+        Sessions::Ready { .. } => (Sign::On, "Up to date".to_owned()),
+    };
+    let mut entries = vec![Entry::Note(words.clone())];
+    if let Sessions::Ready {
+        waiting, uploading, ..
+    } = sessions
+    {
+        entries.push(item(
+            "Review…".to_owned(),
+            Action::ReviewSessions,
+            Mark::None,
+        ));
+        if *waiting > 0 && uploading.is_none() {
+            entries.push(item(
+                "Upload now".to_owned(),
+                Action::UploadSessions,
+                Mark::None,
+            ));
+        }
+    }
+    entries.push(item(
+        "Upload status".to_owned(),
+        Action::ShowSessionsStatus,
+        Mark::None,
+    ));
+    Some(Entry::Submenu {
+        label: if signs {
+            SESSIONS.to_owned()
+        } else {
+            format!("{SESSIONS} · {words}")
+        },
+        detail: None,
+        icon: signs.then_some(Icon::sign(sign)),
+        entries,
+    })
+}
+
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
         label,
@@ -1091,6 +1184,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: true,
+            sessions: Sessions::Hidden,
             signs: false,
         }
     }
@@ -1174,6 +1268,103 @@ mod tests {
             entries.pop();
         }
         (detail, drawn(&entries))
+    }
+
+    /// The lines of the Claude Code sessions, from their line on.
+    fn sessions_lines(state: &State) -> Vec<String> {
+        let lines = drawn(&menu(state));
+        let Some(start) = lines.iter().position(|line| line.contains(SESSIONS)) else {
+            return Vec::new();
+        };
+        let mut found = vec![lines[start].clone()];
+        found.extend(
+            lines[start + 1..]
+                .iter()
+                .take_while(|line| line.starts_with(' '))
+                .cloned(),
+        );
+        found
+    }
+
+    #[test]
+    fn the_sessions_say_what_waits_and_offer_the_review_the_upload_and_its_status() {
+        let mut state = state();
+        assert!(sessions_lines(&state).is_empty());
+        state.sessions = Sessions::Ready {
+            to_review: 12,
+            waiting: 3,
+            uploading: None,
+            failed: false,
+        };
+        assert_eq!(
+            sessions_lines(&state),
+            [
+                "Claude Code sessions · 12 to review >",
+                "    12 to review",
+                "    Review… -> ReviewSessions",
+                "    Upload now -> UploadSessions",
+                "    Upload status -> ShowSessionsStatus",
+            ]
+        );
+        // With pictures, the sign says it and the label is the name alone.
+        state.signs = true;
+        assert_eq!(sessions_lines(&state)[0], "[Needs] Claude Code sessions >");
+    }
+
+    #[test]
+    fn the_sessions_line_follows_the_upload() {
+        let mut state = state();
+        state.signs = true;
+        let ready = |waiting, uploading, failed| Sessions::Ready {
+            to_review: 0,
+            waiting,
+            uploading,
+            failed,
+        };
+        state.sessions = ready(5, Some((2, 5)), false);
+        assert_eq!(
+            sessions_lines(&state),
+            [
+                "[Working] Claude Code sessions >",
+                "    Uploading 2 of 5",
+                "    Review… -> ReviewSessions",
+                "    Upload status -> ShowSessionsStatus",
+            ]
+        );
+        state.sessions = ready(2, None, true);
+        assert_eq!(
+            sessions_lines(&state)[..3],
+            [
+                "[Failed] Claude Code sessions >",
+                "    The last upload did not finish",
+                "    Review… -> ReviewSessions",
+            ]
+        );
+        state.sessions = ready(0, None, false);
+        assert_eq!(
+            sessions_lines(&state)[..2],
+            ["[On] Claude Code sessions >", "    Up to date"]
+        );
+        state.sessions = Sessions::Reading;
+        assert_eq!(
+            sessions_lines(&state),
+            [
+                "[Working] Claude Code sessions >",
+                "    Reading the sessions…",
+                "    Upload status -> ShowSessionsStatus",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_disconnected_deployment_has_no_sessions_line() {
+        let mut state = state();
+        state.contexts = Contexts::Ready(vec![ContextLine {
+            connected: false,
+            ..context("acme.example.com", true)
+        }]);
+        state.sessions = Sessions::Reading;
+        assert!(sessions_lines(&state).is_empty());
     }
 
     /// The lines of the top of the menu, with none of what they open.
@@ -1699,6 +1890,7 @@ mod tests {
         // A deployment that keeps no setup connects none again.
         let keeps_none = State {
             keeps_setups: false,
+            sessions: Sessions::Hidden,
             ..failed.clone()
         };
         assert_eq!(all(&keeps_none), ["Connect all", disconnect_all]);

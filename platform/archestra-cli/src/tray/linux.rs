@@ -42,7 +42,7 @@ use super::child::ChildProgram;
 use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
 use super::login::{self, AutostartEntry};
-use super::model::{self, Action, Health};
+use super::model::{self, Action, Health, Sessions};
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::{START_WAIT, TrayArgs};
 use crate::connect::SystemRunner;
@@ -273,6 +273,8 @@ impl Shared {
             check: check.as_ref(),
             asked: &asked,
             at_login: self.login.is_on(),
+            // Not on Linux yet.
+            sessions: Sessions::Hidden,
             // The signs are pictures as the logos are.
             signs: self.logos,
         });

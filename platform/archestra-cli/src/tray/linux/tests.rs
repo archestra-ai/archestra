@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use zbus::{OwnedObjectPath, Variant};
 
 use super::super::freedesktop::Node;
-use super::super::model::{Icon, Sign};
+use super::super::model::{Icon, Sessions, Sign};
 use super::menu::Layout;
 use super::*;
 use crate::contexts::Contexts;
@@ -368,6 +368,7 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         check: Some(&check),
         asked: &[],
         at_login: false,
+        sessions: Sessions::Hidden,
         // The tray icon of the test draws the pictures.
         signs: true,
     });

@@ -27,6 +27,7 @@
 
 mod menu_icons;
 mod menu_tip;
+mod review_window;
 mod status_window;
 mod theme;
 
@@ -93,6 +94,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
+use super::actions::sessions::ReviewWindow;
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -103,6 +105,7 @@ use super::handover::{Listener, Message};
 use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
 use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
@@ -111,6 +114,7 @@ use crate::bridge::win32::wide;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::contexts::{self, OsBridge};
+use crate::sessions::Review;
 
 const CLASS_NAME: &str = "ArchestraTray";
 const DIALOG_CLASS_NAME: &str = "ArchestraTrayDialog";
@@ -122,6 +126,8 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
+/// The read of the sessions asks to offer their review.
+const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -182,6 +188,8 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// The last read of the Claude Code sessions.
+    sessions: Arc<Watch>,
 }
 
 impl Shared {
@@ -374,6 +382,10 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         status_windows: Mutex::default(),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
+        sessions: Watch::start(home, {
+            let window = Window::of(window);
+            move || window.post(OFFER_SESSIONS_MESSAGE)
+        }),
     });
     let (inbox_sender, inbox) = mpsc::channel();
     let face = face_now(&shared);
@@ -553,6 +565,14 @@ unsafe extern "system" fn window_procedure(
             }
         }
         INBOX_MESSAGE => take_messages(),
+        OFFER_SESSIONS_MESSAGE => {
+            if let Some(shared) = with_shared(Arc::clone) {
+                work(shared, |seams| {
+                    actions::sessions::offer(seams);
+                    After::Nothing
+                });
+            }
+        }
         RESTART_MESSAGE => restart(),
         QUIT_MESSAGE => quit(),
         // The scale of the screen changed: the icon is made again for it.
@@ -700,6 +720,7 @@ fn show_menu(window: HWND) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        sessions: shared.sessions.line(),
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -734,8 +755,10 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup, the sessions or the context: the
+        // menu shows them as they are now.
         shared.ask_apps();
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => shared.window.post(QUIT_MESSAGE),
@@ -1097,6 +1120,10 @@ impl Desktop for WinDesktop {
 
     fn status_changed(&self, tracked: &Arc<Tracked>) {
         status_window::changed(&self.shared, tracked);
+    }
+
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Review> {
+        review_window::run(window)
     }
 }
 

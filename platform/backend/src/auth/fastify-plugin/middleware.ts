@@ -226,6 +226,7 @@ export class Authnz {
         (url === "/api/client-connections" ||
           url === "/api/client-connections/poll" ||
           url === "/api/client-connections/grant" ||
+          url === "/api/client-connections/whoami" ||
           url === "/api/client-connections/plan" ||
           url === "/api/client-connections/refresh" ||
           url === "/api/client-connections/reissue" ||

@@ -101,25 +101,119 @@ describe("POST /api/client-connections/refresh", () => {
     expect(rows).toEqual([]);
   });
 
-  test("a legacy cst refresh is 410 while result and revoke keep working", async () => {
+  test("a program from before the grant keeps its cst refresh, result and revoke", async () => {
     const setup = await legacyRedeemed();
-    expect((await refresh(setup.token)).statusCode).toBe(410);
+    const response = await refresh(setup.token);
+    expect(response.statusCode, response.body).toBe(200);
+    const { plan } = response.json<{
+      plan: { revokeToken: string; setupId: string };
+    }>();
+    expect(plan.setupId).toBe(setup.id);
+    expect(plan.revokeToken).toMatch(/^archestra_cst_/);
+    expect(plan.revokeToken).not.toBe(setup.token);
+    // The token sent stops working; the new one works.
+    expect((await refresh(setup.token)).statusCode).toBe(404);
+    expect((await refresh(plan.revokeToken)).statusCode).toBe(200);
 
+    const latest = await legacyRedeemed();
     const result = await app.inject({
       method: "POST",
       url: "/api/client-connections/result",
-      payload: { token: setup.token, outcome: "applied" },
+      payload: { token: latest.token, outcome: "applied" },
     });
     expect(result.statusCode, result.body).toBe(204);
     const revoked = await app.inject({
       method: "POST",
       url: "/api/client-connections/revoke",
-      payload: { token: setup.token },
+      payload: { token: latest.token },
     });
     expect(revoked.statusCode, revoked.body).toBe(204);
     expect(
-      (await ConnectionSetupModel.findById(setup.id))?.revokedAt,
+      (await ConnectionSetupModel.findById(latest.id))?.revokedAt,
     ).not.toBeNull();
+  });
+
+  test("a cst token never opens a setup of a CLI grant", async () => {
+    const setup = await redeemed();
+    const { token, hash } = mintRevokeToken();
+    await withDbTransaction((tx) =>
+      ConnectionSetupModel.setRevokeTokenHash({
+        id: setup.id,
+        revokeTokenHash: hash,
+        tx,
+      }),
+    );
+    expect((await refresh(token)).statusCode).toBe(404);
+  });
+
+  test("revokes one setup of a grant with setupId and the whole grant without it", async () => {
+    const first = await redeemed();
+    const second = await redeemedInGrant(first.token);
+
+    const one = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/revoke",
+      payload: { token: first.token, setupId: second.id },
+    });
+    expect(one.statusCode, one.body).toBe(204);
+    expect(
+      (await ConnectionSetupModel.findById(second.id))?.revokedAt,
+    ).not.toBeNull();
+    expect(
+      (await ConnectionSetupModel.findById(first.id))?.revokedAt,
+    ).toBeNull();
+    // The grant stays: the first setup still refreshes with the same token.
+    expect((await refresh(first.token)).statusCode).toBe(200);
+
+    const unknown = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/revoke",
+      payload: { token: first.token, setupId: crypto.randomUUID() },
+    });
+    expect(unknown.statusCode).toBe(404);
+
+    const all = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/revoke",
+      payload: { token: first.token },
+    });
+    expect(all.statusCode, all.body).toBe(204);
+    expect(
+      (await ConnectionSetupModel.findById(first.id))?.revokedAt,
+    ).not.toBeNull();
+    // The grant's tokens are gone: the same call again answers as a revoke
+    // that worked, and a refresh is refused.
+    const again = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/revoke",
+      payload: { token: first.token },
+    });
+    expect(again.statusCode).toBe(204);
+    expect((await refresh(first.token)).statusCode).toBe(401);
+  });
+
+  test("whoami names the person and organization of the grant", async () => {
+    const setup = await redeemed();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/whoami",
+      payload: { token: setup.token },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json()).toEqual({
+      account: {
+        email: user.email,
+        name: user.name,
+        organizationName: expect.any(String),
+      },
+    });
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/whoami",
+      payload: { token: "cli_at_not-a-real-token-at-all" },
+    });
+    expect(refused.statusCode).toBe(401);
   });
 
   test("Claude Code's own builder makes the fresh plan", async () => {
@@ -161,7 +255,7 @@ describe("POST /api/client-connections/refresh", () => {
     ).toBeNull();
 
     expect((await refresh(`archestra_cst_${"C".repeat(43)}`)).statusCode).toBe(
-      410,
+      404,
     );
 
     const cursor = await redeemed({ clientId: "cursor" });
@@ -455,7 +549,7 @@ describe("POST /api/client-connections/refresh", () => {
   test("a computer gets 30 fresh plans a minute at most", async () => {
     const unknown = `archestra_cst_${"C".repeat(43)}`;
     for (let i = 0; i < 30; i++) {
-      expect((await refresh(unknown)).statusCode).toBe(410);
+      expect((await refresh(unknown)).statusCode).toBe(404);
     }
     const limited = await refresh(unknown);
     expect(limited.statusCode).toBe(429);
@@ -537,6 +631,20 @@ describe("POST /api/client-connections/refresh", () => {
       grantId: row?.oauthGrantId,
       consumedAt: claimed.consumedAt,
     };
+  }
+  /** A later approval's setup that joined the grant of `token`. */
+  async function redeemedInGrant(token: string) {
+    const { setup, rawToken } = await ConnectionSetupModel.create({
+      organizationId,
+      userId: user.id,
+      clientId: "claude-code",
+      platform: "linux",
+      baseUrl: "http://localhost:3000/v1",
+      expiresAt: new Date(Date.now() + 900_000),
+    });
+    await issueArchestraCliGrantForSetups([setup], token);
+    await ConnectionSetupModel.claimByToken({ rawToken });
+    return { id: setup.id };
   }
   async function legacyRedeemed() {
     const { setup, rawToken } = await ConnectionSetupModel.create({

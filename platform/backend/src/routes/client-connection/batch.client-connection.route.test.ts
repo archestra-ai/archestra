@@ -622,7 +622,12 @@ describe("archestra connect: one approval for several apps", () => {
         expires_in: 900,
         scope: "connect mcp llm:proxy offline_access",
       });
-      expect(grant.refresh_token).toMatch(/^cli_at_/);
+      expect(grant.refresh_token).toMatch(/^cli_rt_/);
+      expect(grant.account).toEqual({
+        email: user.email,
+        name: user.name,
+        organizationName: expect.any(String),
+      });
       const client = await OAuthClientModel.findByClientId("archestra-cli");
       expect(client).toMatchObject({
         public: true,
@@ -640,6 +645,34 @@ describe("archestra connect: one approval for several apps", () => {
         payload: { deviceCode: pending.deviceCode },
       });
       expect(again.statusCode).toBe(410);
+    });
+
+    test("a later approval joins the grant the program holds", async () => {
+      const first = await started();
+      const claude = await setup();
+      await approve(first.id, [
+        { clientId: "claude-code", setupId: claude.setup.id },
+      ]);
+      await redeemGrant(first.deviceCode);
+      const held = connectToken;
+
+      const later = await started({
+        clients: [{ clientId: "codex", mode: "new" }],
+      });
+      const codex = await setup({ clientId: "codex" });
+      await approve(later.id, [{ clientId: "codex", setupId: codex.setup.id }]);
+      const joined = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/grant",
+        payload: { deviceCode: later.deviceCode, token: held },
+      });
+      expect(joined.statusCode, joined.body).toBe(200);
+      expect(joined.json().refresh_token).toBeUndefined();
+      expect(
+        (await ConnectionSetupModel.findById(codex.setup.id))?.oauthGrantId,
+      ).toBe(
+        (await ConnectionSetupModel.findById(claude.setup.id))?.oauthGrantId,
+      );
     });
 
     test("does not redeem a grant before approval", async () => {
@@ -678,6 +711,43 @@ describe("archestra connect: one approval for several apps", () => {
       expect(row?.oauthGrantId).not.toBeNull();
       expect(row?.consumedAt).not.toBeNull();
       expect((await plan(ticket.value)).statusCode).toBe(410);
+    });
+
+    test("a program from before the grant redeems without a token and gets a cst token", async () => {
+      const pending = await started({
+        clients: [{ clientId: "claude-code", mode: "new" }],
+      });
+      const { setup: row } = await setup();
+      const approved = await approve(pending.id, [
+        { clientId: "claude-code", setupId: row.id },
+      ]);
+      expect(approved.statusCode, approved.body).toBe(200);
+      const ticket = connectTicket({
+        deviceCode: pending.deviceCode,
+        clientId: "claude-code",
+      });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/plan",
+        payload: { ticket, programVersion: "0.2.1" },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const token = response.json().plan.revokeToken;
+      expect(token).toMatch(/^archestra_cst_/);
+      const stored = await ConnectionSetupModel.findById(row.id);
+      expect(stored?.revokeTokenHash).not.toBeNull();
+      expect(stored?.oauthGrantId).toBeNull();
+    });
+
+    test("a setup of a CLI grant needs that grant's token", async () => {
+      const ticket = await boundTicket();
+      const withoutToken = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/plan",
+        payload: { ticket: ticket.value },
+      });
+      expect(withoutToken.statusCode).toBe(404);
+      expect((await plan(ticket.value)).statusCode).toBe(200);
     });
 
     test("a builder failure leaves the ticket unused", async () => {
@@ -958,9 +1028,11 @@ describe("archestra connect: one approval for several apps", () => {
             { token: "x".repeat(40), outcome: "applied" },
           ],
           ["/api/client-connections/revoke", { token: "x".repeat(40) }],
+          ["/api/client-connections/whoami", { token: "x".repeat(40) }],
         ] as const) {
           const response = await open.inject({ method: "POST", url, payload });
-          expect([400, 401, 404, 410]).toContain(response.statusCode);
+          // Revoke answers 204 for an unknown token, as RFC 7009 asks.
+          expect([204, 400, 401, 404, 410]).toContain(response.statusCode);
         }
         expect(
           (

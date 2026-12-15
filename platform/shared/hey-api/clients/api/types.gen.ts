@@ -56258,6 +56258,7 @@ export type PollClientConnectionResponse = PollClientConnectionResponses[keyof P
 export type RedeemClientConnectionGrantData = {
     body: {
         deviceCode: string;
+        token?: string;
     };
     path?: never;
     query?: never;
@@ -56341,17 +56342,114 @@ export type RedeemClientConnectionGrantResponses = {
         token_type: 'Bearer';
         expires_in: number;
         expires_at: number;
-        refresh_token: string;
+        refresh_token?: string;
         scope: string;
+        account: {
+            email: string;
+            name: string;
+            organizationName: string | null;
+        };
     };
 };
 
 export type RedeemClientConnectionGrantResponse = RedeemClientConnectionGrantResponses[keyof RedeemClientConnectionGrantResponses];
 
+export type GetClientConnectionAccountData = {
+    body: {
+        token: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/whoami';
+};
+
+export type GetClientConnectionAccountErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetClientConnectionAccountError = GetClientConnectionAccountErrors[keyof GetClientConnectionAccountErrors];
+
+export type GetClientConnectionAccountResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        account: {
+            email: string;
+            name: string;
+            organizationName: string | null;
+        };
+    };
+};
+
+export type GetClientConnectionAccountResponse = GetClientConnectionAccountResponses[keyof GetClientConnectionAccountResponses];
+
 export type GetClientConnectionPlanData = {
     body: {
         ticket: string;
-        token: string;
+        token?: string;
         programVersion?: string;
     };
     path?: never;
@@ -57022,6 +57120,7 @@ export type ReportClientConnectionResultResponse = ReportClientConnectionResultR
 export type RevokeClientConnectionSetupData = {
     body: {
         token: string;
+        setupId?: string;
     };
     path?: never;
     query?: never;

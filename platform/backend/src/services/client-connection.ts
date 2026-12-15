@@ -160,7 +160,7 @@ class ClientConnectionService {
   }
 
   /** Redeem one browser approval for the CLI's only long-lived grant. */
-  async redeemGrant(deviceCode: string) {
+  async redeemGrant(deviceCode: string, current?: string) {
     const state = await readConnectionState<PollState>(
       pollKey(sha256Hex(deviceCode)),
     );
@@ -200,7 +200,7 @@ class ClientConnectionService {
     ) {
       throw requestGone();
     }
-    return issueArchestraCliGrantForSetups(setups);
+    return issueArchestraCliGrantForSetups(setups, current);
   }
 
   /**

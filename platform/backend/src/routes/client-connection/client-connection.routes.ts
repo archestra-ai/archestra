@@ -26,12 +26,15 @@ import {
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
 import {
+  archestraCliAccount,
   authenticateArchestraCliConnectToken,
   revokeArchestraCliGrant,
+  revokeArchestraCliGrantSetup,
 } from "@/services/archestra-cli-grant";
 import { connectDeploymentId } from "@/services/archestra-cli/connect-manifest";
 import { clientConnectionService } from "@/services/client-connection";
 import { clientConnectionRunService } from "@/services/client-connection-run";
+import { mintRevokeToken, sha256Hex } from "@/services/connect-tickets";
 import {
   recordConnectionSetupResult,
   recordConnectResult,
@@ -171,16 +174,20 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.RedeemClientConnectionGrant,
         tags: ["Connection Setups"],
         description:
-          "Redeems one browser approval for the first-party CLI grant. Single use.",
-        body: z.object({ deviceCode: DeviceCodeSchema }),
+          "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token.",
+        body: z.object({
+          deviceCode: DeviceCodeSchema,
+          token: RevokeTokenSchema.optional(),
+        }),
         response: constructResponseSchema(
           z.object({
             access_token: z.string(),
             token_type: z.literal("Bearer"),
             expires_in: z.number(),
             expires_at: z.number(),
-            refresh_token: z.string(),
+            refresh_token: z.string().optional(),
             scope: z.string(),
+            account: CliAccountSchema,
           }),
         ),
       },
@@ -189,8 +196,39 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       await rateLimit({ ip: request.ip, action: "grant", maxRequests: 10 });
       const grant = await clientConnectionService.redeemGrant(
         request.body.deviceCode,
+        request.body.token,
       );
-      return reply.header("Cache-Control", "no-store").send(grant);
+      const account = await archestraCliAccount(
+        (await authenticateArchestraCliConnectToken(grant.access_token))
+          .grantId,
+      );
+      return reply
+        .header("Cache-Control", "no-store")
+        .send({ ...grant, account });
+    },
+  );
+
+  app.post(
+    "/api/client-connections/whoami",
+    {
+      schema: {
+        operationId: RouteId.GetClientConnectionAccount,
+        tags: ["Connection Setups"],
+        description:
+          "Who the CLI grant of this connect token signs in as: the person and the organization.",
+        body: z.object({ token: RevokeTokenSchema }),
+        response: constructResponseSchema(
+          z.object({ account: CliAccountSchema }),
+        ),
+      },
+    },
+    async (request, reply) => {
+      await rateLimit({ ip: request.ip, action: "whoami", maxRequests: 60 });
+      const subject = await authenticateArchestraCliConnectToken(
+        request.body.token,
+      );
+      const account = await archestraCliAccount(subject.grantId);
+      return reply.header("Cache-Control", "no-store").send({ account });
     },
   );
 
@@ -201,10 +239,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.GetClientConnectionPlan,
         tags: ["Connection Setups"],
         description:
-          "Redeems one app's ticket for its plan, authenticated by the CLI grant's connect token. Single use, like the setup script.",
+          "Redeems one app's ticket for its plan. Single use, like the setup script. With `token`, the CLI grant's connect token, the setup belongs to that grant. Without it (a program from before the grant), the plan carries a legacy setup token.",
         body: z.object({
           ticket: TicketSchema,
-          token: RevokeTokenSchema,
+          token: RevokeTokenSchema.optional(),
           programVersion: ProgramVersionSchema.optional(),
         }),
         response: constructResponseSchema(
@@ -215,9 +253,16 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       await rateLimit({ ip: request.ip, action: "plan", maxRequests: 30 });
       const { ticket, token } = request.body;
-      const subject = await authenticateArchestraCliConnectToken(token);
+      const subject = token
+        ? await authenticateArchestraCliConnectToken(token)
+        : null;
       const bound = await ConnectionSetupModel.findByToken(ticket);
-      if (!bound || bound.oauthGrantId !== subject.grantId) {
+      // A grant's setup needs that grant's token; a setup with no grant is
+      // a legacy redemption (see LEGACY below) and takes no token.
+      if (
+        !bound ||
+        (bound.oauthGrantId ?? null) !== (subject?.grantId ?? null)
+      ) {
         throw new ApiError(404, UNKNOWN_SETUP_TOKEN);
       }
       // A used or expired ticket is 410 for every app, before the builder check.
@@ -236,16 +281,37 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const deploymentId = await connectDeploymentId();
       const plan = await redeemConnectionSetup({
         token: ticket,
-        render: async ({ setup, context, tx }): Promise<ConnectPlan> =>
-          buildPlan({
+        render: async ({ setup, context, tx }): Promise<ConnectPlan> => {
+          if (token) {
+            return buildPlan({
+              builder,
+              setup,
+              context,
+              tx,
+              baseUrl,
+              deploymentId,
+              token,
+            });
+          }
+          // LEGACY: a program from before the CLI grant (archestra 0.2.x)
+          // keeps a cst token per setup. Remove once no served program
+          // redeems a plan without a token.
+          const revoke = mintRevokeToken();
+          await ConnectionSetupModel.setRevokeTokenHash({
+            id: setup.id,
+            revokeTokenHash: revoke.hash,
+            tx,
+          });
+          return buildPlan({
             builder,
             setup,
             context,
             tx,
             baseUrl,
             deploymentId,
-            token,
-          }),
+            token: revoke.token,
+          });
+        },
       });
       logger.info(
         {
@@ -271,7 +337,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.RefreshClientConnectionPlan,
         tags: ["Connection Setups"],
         description:
-          "Gives the fresh plan of a setup owned by the CLI grant's connect token. Legacy setup tokens must be replaced by a new browser approval.",
+          "Gives the fresh plan of a redeemed setup, so that `archestra` connects an app again with no approval: the same person, app and setup, with what the deployment offers now. With the CLI grant's connect token, `setupId` names the setup. With a legacy setup token, the plan carries a new legacy token and the one sent stops working. A revoked setup is refused.",
         body: z.object({
           token: RevokeTokenSchema,
           setupId: z.string().uuid().optional(),
@@ -294,17 +360,24 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       await rateLimit({ ip: request.ip, action: "refresh", maxRequests: 30 });
       const { token } = request.body;
-      if (isLegacySetupToken(token)) {
-        throw new ApiError(410, LEGACY_SETUP_REFRESH);
-      }
-      const subject = await authenticateArchestraCliConnectToken(token);
-      if (!request.body.setupId) {
+      // LEGACY: a cst token names its setup itself. Remove with the legacy
+      // plan redemption.
+      const legacyHash = isLegacySetupToken(token) ? sha256Hex(token) : null;
+      const subject = legacyHash
+        ? null
+        : await authenticateArchestraCliConnectToken(token);
+      if (subject && !request.body.setupId) {
         throw new ApiError(400, "Name the setup to refresh.");
       }
-      const held = await ConnectionSetupModel.findByIdAndGrantId({
-        id: request.body.setupId,
-        grantId: subject.grantId,
-      });
+      const held = subject
+        ? await ConnectionSetupModel.findByIdAndGrantId({
+            id: request.body.setupId ?? "",
+            grantId: subject.grantId,
+          })
+        : await ConnectionSetupModel.findByRevokeTokenHash(legacyHash ?? "");
+      if (held && legacyHash && held.oauthGrantId) {
+        throw new ApiError(404, UNKNOWN_SETUP_TOKEN);
+      }
       if (!held) throw new ApiError(404, UNKNOWN_SETUP_TOKEN);
       if (held.revokedAt) throw new ApiError(410, SETUP_REVOKED);
       const builder = CONNECT_PLAN_BUILDERS[held.clientId];
@@ -332,12 +405,24 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       }
       const baseUrl = getPublicRequestOrigin(request);
       const deploymentId = await connectDeploymentId();
+      const next = legacyHash ? mintRevokeToken() : null;
       const plan = await refreshConnectionSetup({
         setup: held,
         claim: async (tx) => {
+          if (legacyHash && next) {
+            const current = await ConnectionSetupModel.rotateRevokeTokenHash({
+              id: held.id,
+              from: legacyHash,
+              to: next.hash,
+              tx,
+            });
+            // Revoked, or another call got the plan, since the setup was read.
+            if (!current) throw new ApiError(404, UNKNOWN_SETUP_TOKEN);
+            return current;
+          }
           const current = await ConnectionSetupModel.findByIdAndGrantId({
             id: held.id,
-            grantId: subject.grantId,
+            grantId: subject?.grantId ?? "",
             tx,
           });
           if (!current || current.revokedAt) {
@@ -353,7 +438,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             tx,
             baseUrl,
             deploymentId,
-            token,
+            token: next?.token ?? token,
             connectedAgain: true,
           }),
       });
@@ -462,26 +547,35 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.RevokeClientConnectionSetup,
         tags: ["Connection Setups"],
         description:
-          "Revokes a legacy setup by its cst token, or the whole CLI grant and every linked setup by its connect token. Repeating revocation succeeds.",
-        body: z.object({ token: RevokeTokenSchema }),
+          "Revokes a legacy setup by its cst token. With the CLI grant's connect token: `setupId` revokes that one setup and keeps the grant; without it, the whole grant and every linked setup end. Repeating revocation succeeds.",
+        body: z.object({
+          token: RevokeTokenSchema,
+          setupId: z.string().uuid().optional(),
+        }),
         response: { 204: z.undefined(), ...ErrorResponsesSchema },
       },
     },
     async (request, reply) => {
       await rateLimit({ ip: request.ip, action: "revoke", maxRequests: 30 });
-      const { token } = request.body;
+      const { token, setupId } = request.body;
       if (isLegacySetupToken(token)) {
         await revokeConnectionSetup(token);
       } else {
         try {
           const subject = await authenticateArchestraCliConnectToken(token);
-          await revokeArchestraCliGrant(subject.grantId);
+          if (setupId) {
+            const found = await revokeArchestraCliGrantSetup({
+              grantId: subject.grantId,
+              setupId,
+            });
+            if (!found) throw new ApiError(404, UNKNOWN_SETUP_TOKEN);
+          } else {
+            await revokeArchestraCliGrant(subject.grantId);
+          }
         } catch (error) {
-          if (
-            !isCliAccessToken(token) ||
-            !(error instanceof ApiError) ||
-            error.statusCode !== 401
-          ) {
+          // A token that is no longer valid has nothing left to revoke: the
+          // answer is the same as for a revoke that worked (RFC 7009).
+          if (!(error instanceof ApiError) || error.statusCode !== 401) {
             throw error;
           }
         }
@@ -581,21 +675,20 @@ function isLegacySetupToken(token: string): boolean {
   return token.startsWith("archestra_cst_");
 }
 
-function isCliAccessToken(token: string): boolean {
-  return token.startsWith("cli_at_");
-}
-
 const IdSchema = z.object({ id: z.string().regex(/^[a-f0-9]{48}$/) });
 const GatewayRefSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const PluginSlugSchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
 const DeviceCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const TicketSchema = z.string().min(20).max(256);
 const RevokeTokenSchema = z.string().min(20).max(256);
+const CliAccountSchema = z.object({
+  email: z.string(),
+  name: z.string(),
+  organizationName: z.string().nullable(),
+});
 const ProgramVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 const UNKNOWN_SETUP_TOKEN = "Unknown setup token";
 const SETUP_REVOKED = "This setup is revoked. Connect the app again.";
-const LEGACY_SETUP_REFRESH =
-  "This setup needs a new approval. Run archestra login again.";
 const SETUP_OF_ANOTHER_ACCOUNT =
   "This setup is of another account. Connect the app again.";
 const SETUP_OF_OTHER_CHOICES =

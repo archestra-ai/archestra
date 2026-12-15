@@ -58,17 +58,20 @@ export default function MessagingChannelSettingsLayout({
         ),
       documentTitle: label,
       description: PROVIDER_DESCRIPTIONS[id],
-      status: (
-        <Badge
-          variant="secondary"
-          className={cn(
-            "font-normal",
-            active && "bg-green-500/10 text-green-600 dark:text-green-400",
-          )}
-        >
-          {active ? "Active" : "Not set up"}
-        </Badge>
-      ),
+      // No badge until the status is known: "Not set up" would be wrong for
+      // a provider that works.
+      status:
+        active == null ? undefined : (
+          <Badge
+            variant="secondary"
+            className={cn(
+              "font-normal",
+              active && "bg-green-500/10 text-green-600 dark:text-green-400",
+            )}
+          >
+            {active ? "Active" : "Not set up"}
+          </Badge>
+        ),
     });
     return () => setPageHeader(null);
   }, [id, label, active, setPageHeader]);

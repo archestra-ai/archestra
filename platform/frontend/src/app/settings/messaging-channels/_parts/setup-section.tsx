@@ -4,6 +4,7 @@ import { CheckCircle2 } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ExternalDocsLink } from "./external-docs-link";
 
 export function SetupSection({
@@ -67,7 +68,11 @@ export function SetupSection({
           </p>
         )}
       </div>
-      {!isLoading && !collapsed && children}
+      {isLoading ? (
+        <Skeleton className="h-56 w-full" />
+      ) : (
+        !collapsed && children
+      )}
     </section>
   );
 }

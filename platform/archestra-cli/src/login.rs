@@ -289,7 +289,11 @@ pub async fn authorization(home: &Path, renew: bool) -> Result<String, LoginErro
     if !renew && current.expires_at > now() + REFRESH_BEFORE {
         return Ok(bearer(&current.access_token));
     }
-    let _lock = lock(home)?;
+    // Waiting for the turn blocks: not on the thread that runs the calls.
+    let lock_home = home.to_owned();
+    let _lock = tokio::task::spawn_blocking(move || lock(&lock_home))
+        .await
+        .map_err(|error| LoginError::Runtime(io::Error::other(error)))??;
     let latest = credential(home)?.ok_or(LoginError::NotLoggedIn)?;
     // Another program replaced it while this one waited for its turn.
     if latest.access_token != current.access_token && latest.expires_at > now() + REFRESH_BEFORE {

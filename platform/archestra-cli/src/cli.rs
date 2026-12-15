@@ -23,7 +23,7 @@ Connects this device to Archestra.
 Commands:
   login             Log in to your Archestra, with one approval in the
                     browser. The program then acts as you.
-  logout            Log out: delete the key of this device.
+  logout            Log out: end the login of this device.
   install           Install archestra on this device. It runs in the
                     background and keeps itself up to date.
   bridge <action>   The MCP bridge. It connects MCP servers on this device

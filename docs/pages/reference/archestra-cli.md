@@ -27,7 +27,7 @@ Every command acts on your own device. Add `--help` to any of them for details.
 | Command | What it does |
 | --- | --- |
 | `archestra login` | Logs the program in as you, after you approve it once in the browser. See [Log In](#log-in). |
-| `archestra logout` | Logs the program out, and deletes the key of this device. |
+| `archestra logout` | Logs the program out, and ends the login of this device in Archestra. |
 | `archestra bridge start` | Starts the MCP bridge in the background. |
 | `archestra bridge stop` | Stops the MCP bridge. With auto-start on, it starts again at the next login. |
 | `archestra bridge status` | Shows if the MCP bridge runs, the state of each MCP server, the version, and where the log file is. |
@@ -47,16 +47,18 @@ Every command acts on your own device. Add `--help` to any of them for details.
 
 ## Log In
 
-`archestra login --url <url>` opens a page of your Archestra in the browser. Check that the code there matches the code in your terminal, and click **Log in**. That is the only approval.
+`archestra login --url <url>` opens a page of your Archestra in the browser. Sign in if it asks, and click **Allow**. That is the only approval.
 
-Archestra then makes an API key for this device, and the program keeps it in `~/.archestra/login.json`. With it the program acts as you: it can do what you can do, and nothing more. The key shows on your **API keys** page under the name of the device, for example `CLI on MBP-0142`.
+The program then acts as you: it can do what you can do, and nothing more. It keeps the login in `~/.archestra/login.json`, and renews it by itself. A login that is not used for 30 days ends.
+
+Open the page in a browser on the same computer as the program: the browser sends the answer to it there.
 
 | Option | What it does |
 | --- | --- |
 | `--url <url>` | The address of your Archestra. Needed for the first login only. |
-| `--no-open` | Prints the approval link, and does not open the browser. |
+| `--no-open` | Prints the link, and does not open the browser. |
 
-A new login on the same device takes the place of the one before it. `archestra logout` deletes the key in Archestra and on your device. If you lost the device, delete the key on the **API keys** page.
+A new login on the same device takes the place of the one before it. `archestra logout` ends the login in Archestra and on your device. If you lost the device, go to **Settings > Sessions** and disconnect **Archestra CLI** under **Connected apps**.
 
 The login and the MCP bridge are separate: the MCP bridge has a key of its own, so logging out does not stop it.
 
@@ -79,6 +81,6 @@ Everything is in `~/.archestra`. On Windows, `~` is `%USERPROFILE%`.
 | File | What it holds |
 | --- | --- |
 | `~/.archestra/bin/archestra` | The program. |
-| `~/.archestra/login.json` | The address of your Archestra and the key of `archestra login`. Only you can read it. |
+| `~/.archestra/login.json` | The address of your Archestra and the login of `archestra login`. Only you can read it. |
 | `~/.archestra/mcp-bridge/config.yaml` | The key of your device and the servers you connected. Archestra rewrites it, so do not edit it. |
 | `~/.archestra/mcp-bridge/mcp-bridge.log` | The log of the MCP bridge, with the errors your MCP servers print. |

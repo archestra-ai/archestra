@@ -139,6 +139,12 @@ describe("archestra login with OAuth", () => {
 
   test("archestra logout revokes the refresh token and its access token", async () => {
     const tokens = (await logIn()).json();
+    expect(
+      await OAuthClientModel.listWithUserTokens({
+        userId: user.id,
+        activeOnly: true,
+      }),
+    ).toMatchObject([{ clientId: CLI_OAUTH_CLIENT_ID, name: "Archestra CLI" }]);
 
     const revoked = await app.inject({
       method: "POST",
@@ -152,6 +158,13 @@ describe("archestra login with OAuth", () => {
     });
 
     expect(revoked.statusCode).toBe(200);
+    // The program is not one of the user's connected apps any more.
+    expect(
+      await OAuthClientModel.listWithUserTokens({
+        userId: user.id,
+        activeOnly: true,
+      }),
+    ).toEqual([]);
     expect((await probe(`Bearer ${tokens.access_token}`)).statusCode).toBe(401);
     const refreshed = await token({
       grant_type: "refresh_token",

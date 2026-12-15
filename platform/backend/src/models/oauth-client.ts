@@ -4,7 +4,7 @@ import {
   CLI_OAUTH_SCOPES,
   OFFLINE_ACCESS_OAUTH_SCOPE,
 } from "@archestra/shared";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import type { CimdUpsertData } from "@/types";
 
@@ -54,6 +54,9 @@ class OAuthClientModel {
             and(
               eq(refresh.userId, params.userId),
               params.activeOnly ? gt(refresh.expiresAt, new Date()) : undefined,
+              // A revoked refresh token is a login that ended: the row
+              // stays for replay detection, the connection does not.
+              params.activeOnly ? isNull(refresh.revoked) : undefined,
             ),
           ),
       )

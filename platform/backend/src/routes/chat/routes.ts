@@ -33,6 +33,7 @@ import {
   createUIMessageStream,
   createUIMessageStreamResponse,
   generateId,
+  InvalidToolInputError,
   type ModelMessage,
   stepCountIs,
   type streamText,
@@ -1587,6 +1588,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 // handler render them as tool-level errors instead of failing
                 // the run.
                 const toolExecutionErrors = new Set<unknown>();
+                const invalidToolInputErrors = new Set<unknown>();
                 // Computed in the model stream's onFinish, emitted by the
                 // abortive-turn tracker's flush (which runs after it).
                 let turnNoticeChunk: UIMessageChunk | null = null;
@@ -1670,6 +1672,16 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     config.chat.modelStreamIdleTimeoutMs,
                   ),
                   messages: modelMessages,
+                  onChunk: ({ chunk }) => {
+                    if (
+                      chunk.type === "tool-call" &&
+                      chunk.invalid &&
+                      InvalidToolInputError.isInstance(chunk.error)
+                    ) {
+                      invalidToolInputErrors.add(chunk.error);
+                      invalidToolInputErrors.add(errorMessage(chunk.error));
+                    }
+                  },
                   experimental_onToolCallFinish: (event) => {
                     if (!event.success) {
                       toolExecutionErrors.add(event.error);
@@ -2226,6 +2238,14 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   onError: (error) => {
                     const incomingErrorMessage = errorMessage(error);
                     if (returnedChatErrorPayloads.has(incomingErrorMessage)) {
+                      return incomingErrorMessage;
+                    }
+
+                    if (
+                      invalidToolInputErrors.has(error) ||
+                      invalidToolInputErrors.has(incomingErrorMessage)
+                    ) {
+                      returnedChatErrorPayloads.add(incomingErrorMessage);
                       return incomingErrorMessage;
                     }
 

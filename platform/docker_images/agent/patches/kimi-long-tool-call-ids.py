@@ -15,10 +15,11 @@ the pinned CLI changes.
 from pathlib import Path
 import sys
 
+# Pipeline: (media, sanitizer, lines between `media` and `toolCallId`).
 PIPELINES = {
-    "anthropicPipeline": ("anthropicMedia", "sanitizeToolCallId"),
-    "openAIPipeline": ("openAIChatMedia", "sanitizeToolCallId"),
-    "openAIResponsesPipeline": ("openAIResponsesMedia", "sanitizeOpenAIResponsesCallId"),
+    "anthropicPipeline": ("anthropicMedia", "sanitizeToolCallId", ""),
+    "openAIPipeline": ("openAIChatMedia", "sanitizeToolCallId", "\t\treplaysPassthrough: true,\n"),
+    "openAIResponsesPipeline": ("openAIResponsesMedia", "sanitizeOpenAIResponsesCallId", ""),
 }
 
 path = Path(sys.argv[1] if len(sys.argv) > 1 else "/opt/kimi/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs")
@@ -30,9 +31,9 @@ if (
     or source.count("maxLength: 64") != len(PIPELINES)
 ):
     sys.exit("Kimi Code tool-call ID truncation changed; review kimi-long-tool-call-ids.py")
-for pipeline, (media, sanitize) in PIPELINES.items():
-    anchor = f"\t{pipeline} = {{\n\t\tmedia: {media},\n\t\ttoolCallId: {{\n\t\t\tnormalize: (id) => {sanitize}(id, 64),\n\t\t\tmaxLength: 64\n\t\t}},\n"
-    patch = f"\t{pipeline} = {{\n\t\tmedia: {media},\n\t\ttoolCallId: {{\n\t\t\tnormalize: (id) => {sanitize}(id) /* Archestra: keep the proxy's signed IDs */,\n\t\t\tmaxLength: void 0\n\t\t}},\n"
+for pipeline, (media, sanitize, between) in PIPELINES.items():
+    anchor = f"\t{pipeline} = {{\n\t\tmedia: {media},\n{between}\t\ttoolCallId: {{\n\t\t\tnormalize: (id) => {sanitize}(id, 64),\n\t\t\tmaxLength: 64\n\t\t}},\n"
+    patch = f"\t{pipeline} = {{\n\t\tmedia: {media},\n{between}\t\ttoolCallId: {{\n\t\t\tnormalize: (id) => {sanitize}(id) /* Archestra: keep the proxy's signed IDs */,\n\t\t\tmaxLength: void 0\n\t\t}},\n"
     if source.count(anchor) != 1:
         sys.exit(f"Kimi Code {pipeline} tool-call ID policy changed; review kimi-long-tool-call-ids.py")
     source = source.replace(anchor, patch)

@@ -89,7 +89,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME,
     title: "Update Connection Settings",
-    description: `Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills and the LLM proxy are offered. ${PATCH_NOTE}`,
+    description: `Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills, the LLM proxy and (beta) the desktop app are offered. ${PATCH_NOTE}`,
     schema: UpdateConnectionSettingsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);

@@ -27,6 +27,7 @@ import {
   useConversationUpdatedCacheSync,
   useCreateConversation,
   useDeleteConversation,
+  useHasPlaywrightMcpTools,
   useKeepViewedConversationRead,
   useMarkConversationRead,
   useMemberDefaultModel,
@@ -50,6 +51,9 @@ vi.mock("@archestra/shared", () => ({
     createChatConversation: vi.fn(),
     stopChatStream: vi.fn(),
     resolveChatMcpElicitation: vi.fn(),
+    getAgentTools: vi.fn(),
+    getInternalMcpCatalogTools: vi.fn(),
+    bulkAssignTools: vi.fn(),
   },
   PLAYWRIGHT_MCP_CATALOG_ID: "playwright-catalog-id",
   PLAYWRIGHT_MCP_SERVER_NAME: "playwright-mcp",
@@ -1267,5 +1271,78 @@ describe("conversation settings reach the wire", () => {
         body: expect.objectContaining({ thinkingEffort: "high" }),
       }),
     );
+  });
+});
+
+describe("useHasPlaywrightMcpTools tool assignment", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(archestraApiSdk.getAgentTools).mockResolvedValue({
+      data: [],
+      error: undefined,
+    } as unknown as Awaited<ReturnType<typeof archestraApiSdk.getAgentTools>>);
+  });
+
+  const assign = async () => {
+    const { result } = renderHook(() => useHasPlaywrightMcpTools("agent-1"), {
+      wrapper: createWrapper(),
+    });
+    let rejection: unknown;
+    await act(async () => {
+      rejection = await result.current
+        .assignToolsToAgent({ agentId: "agent-1" })
+        .catch((error: unknown) => error);
+    });
+    return rejection;
+  };
+
+  it("rejects with the API's failure when the catalog lookup fails", async () => {
+    vi.mocked(archestraApiSdk.getInternalMcpCatalogTools).mockResolvedValue(
+      errorResult(500) as Awaited<
+        ReturnType<typeof archestraApiSdk.getInternalMcpCatalogTools>
+      >,
+    );
+
+    // Not "No Playwright tools found": the catalog was never read.
+    expect(await assign()).toMatchObject({
+      name: "ReportedApiError",
+      message: "boom",
+    });
+    expect(archestraApiSdk.bulkAssignTools).not.toHaveBeenCalled();
+    // Shown once, where it was thrown; onError does not show it again.
+    expect(mockedHandleApiError).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the assignment request fails", async () => {
+    vi.mocked(archestraApiSdk.getInternalMcpCatalogTools).mockResolvedValue({
+      data: [{ id: "tool-1" }],
+      error: undefined,
+    } as unknown as Awaited<
+      ReturnType<typeof archestraApiSdk.getInternalMcpCatalogTools>
+    >);
+    vi.mocked(archestraApiSdk.bulkAssignTools).mockResolvedValue(
+      errorResult(500) as Awaited<
+        ReturnType<typeof archestraApiSdk.bulkAssignTools>
+      >,
+    );
+
+    expect(await assign()).toMatchObject({
+      name: "ReportedApiError",
+      message: "boom",
+    });
+  });
+
+  it("still says so when the catalog has no tools", async () => {
+    vi.mocked(archestraApiSdk.getInternalMcpCatalogTools).mockResolvedValue({
+      data: [],
+      error: undefined,
+    } as unknown as Awaited<
+      ReturnType<typeof archestraApiSdk.getInternalMcpCatalogTools>
+    >);
+
+    expect(await assign()).toMatchObject({
+      message: "No Playwright tools found",
+    });
+    expect(mockedHandleApiError).toHaveBeenCalledTimes(1);
   });
 });

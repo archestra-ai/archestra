@@ -2778,9 +2778,10 @@ class ToolModel {
    */
   static async getRawNamesByCatalogIds(
     catalogIds: string[],
+    tx?: Transaction,
   ): Promise<string[]> {
     if (catalogIds.length === 0) return [];
-    const rows = await db
+    const rows = await (tx ?? db)
       .select({
         name: schema.toolsTable.name,
         rawName: schema.toolsTable.rawName,

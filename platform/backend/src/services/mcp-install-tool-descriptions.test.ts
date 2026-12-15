@@ -25,6 +25,7 @@ import { AgentModel, McpServerModel, ToolModel } from "@/models";
 import { buildAgentMcpToolList } from "@/routes/mcp-gateway/utils";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { McpServer } from "@/types";
+import { syncInstallTools } from "./mcp-install-tool-sync";
 import { reloadToolsForServer } from "./mcp-reinstall";
 import { backfillMcpToolDescriptions } from "./mcp-tool-description-backfill";
 import { mcpToolListChangedSync } from "./mcp-tools-list-changed";
@@ -295,6 +296,50 @@ describe("backfill of installations that predate per-installation descriptions",
       tools[0].id,
       tools[0].id,
     ]);
+  });
+
+  test("backfills share the assigned ID when a sibling forces a shorter tool prefix", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      name: "planning_board_description_review_server",
+      serverType: "remote",
+    });
+    const install = () =>
+      makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+    const a = await install();
+    const b = await install();
+    const existing = await makeTool({
+      catalogId: catalog.id,
+      rawName: "read",
+      name: ToolModel.slugifyName(catalog.name, "read"),
+    });
+    const read = { name: "read", inputSchema: { type: "object" } };
+    await Promise.all([
+      syncInstallTools(
+        a,
+        [read, { ...read, name: "validate_description_review_requirements" }],
+        "backfill",
+      ),
+      syncInstallTools(b, [read], "backfill"),
+    ]);
+    const tools = await db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, catalog.id));
+    expect(tools).toHaveLength(2);
+    expect(tools.find((tool) => tool.id === existing.id)?.name).not.toBe(
+      existing.name,
+    );
+    const rows = await db
+      .select()
+      .from(schema.mcpServerToolDescriptionsTable)
+      .where(eq(schema.mcpServerToolDescriptionsTable.toolId, existing.id));
+    expect(rows.map((row) => row.mcpServerId).sort()).toEqual(
+      [a.id, b.id].sort(),
+    );
   });
 
   test("upgraded desktop installations backfill only after reaching success", async ({

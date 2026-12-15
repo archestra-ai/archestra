@@ -15,25 +15,6 @@ export async function syncInstallTools(
   mode: "install" | "refresh" | "desktop" | "backfill",
 ) {
   const { catalogId, id: mcpServerId } = server;
-  const toolNameFor = await mintCatalogToolNames({
-    catalogId,
-    rawToolNames: tools.map((tool) => tool.name),
-  });
-  const reported = tools.map((tool) => ({
-    name: toolNameFor(tool.name),
-    rawToolName: tool.name,
-    description: tool.description ?? null,
-    parameters: tool.inputSchema,
-    meta: {
-      _meta: tool._meta,
-      annotations: tool.annotations,
-      outputSchema: tool.outputSchema,
-    },
-    catalogId,
-  }));
-  const byRawName = new Map(
-    reported.map((t) => [t.rawToolName, t.description]),
-  );
   const result = await withDbTransaction(async (tx) => {
     const current = await McpServerToolDescriptionModel.beginSnapshot(
       tx,
@@ -47,6 +28,28 @@ export async function syncInstallTools(
         "The MCP connection changed during tool discovery. Refresh tools again.",
       );
     }
+    // A sibling's longer names can shorten the prefix and rename shared
+    // rows. Mint under the catalog lock so we match the same tool IDs.
+    const toolNameFor = await mintCatalogToolNames({
+      catalogId,
+      tx,
+      rawToolNames: tools.map((tool) => tool.name),
+    });
+    const reported = tools.map((tool) => ({
+      name: toolNameFor(tool.name),
+      rawToolName: tool.name,
+      description: tool.description ?? null,
+      parameters: tool.inputSchema,
+      meta: {
+        _meta: tool._meta,
+        annotations: tool.annotations,
+        outputSchema: tool.outputSchema,
+      },
+      catalogId,
+    }));
+    const byRawName = new Map(
+      reported.map((t) => [t.rawToolName, t.description]),
+    );
     let changes: Awaited<ReturnType<typeof ToolModel.syncToolsForCatalog>>;
     if (mode === "refresh") {
       changes = await ToolModel.syncToolsForCatalog(reported, {
@@ -94,7 +97,9 @@ export async function syncInstallTools(
   ) {
     await ToolModel.reconcileClonedCatalogTools({
       catalogId,
-      discoveredToolNames: new Set(reported.map((tool) => tool.name)),
+      discoveredToolNames: new Set(
+        [...result.created, ...result.unchanged].map((tool) => tool.name),
+      ),
     });
   }
   return result;

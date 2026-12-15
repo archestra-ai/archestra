@@ -1577,7 +1577,7 @@ class InternalMcpCatalogModel {
    * tool-name allocation (services/mcp-tool-names.ts) weighs one item's
    * prefix against.
    */
-  static async listToolPrefixInputs(): Promise<
+  static async listToolPrefixInputs(tx?: Transaction): Promise<
     Array<{
       id: string;
       name: string;
@@ -1585,7 +1585,7 @@ class InternalMcpCatalogModel {
       serverType: InternalMcpCatalogServerType;
     }>
   > {
-    return db
+    return (tx ?? db)
       .select({
         id: schema.internalMcpCatalogTable.id,
         name: schema.internalMcpCatalogTable.name,
@@ -1606,12 +1606,15 @@ class InternalMcpCatalogModel {
    * ids, assignments, and policies keyed by id are untouched. Returns the
    * renamed tools.
    */
-  static async applyToolPrefix(params: {
-    catalogIds: string[];
-    toolPrefix: string;
-  }): Promise<Array<{ oldName: string; newName: string }>> {
+  static async applyToolPrefix(
+    params: {
+      catalogIds: string[];
+      toolPrefix: string;
+    },
+    transaction?: Transaction,
+  ): Promise<Array<{ oldName: string; newName: string }>> {
     if (params.catalogIds.length === 0) return [];
-    return withDbTransaction(async (tx) => {
+    const apply = async (tx: Transaction) => {
       await tx
         .update(schema.internalMcpCatalogTable)
         .set({ toolPrefix: params.toolPrefix })
@@ -1630,7 +1633,8 @@ class InternalMcpCatalogModel {
         tx,
       );
       return toolNamePairs;
-    });
+    };
+    return transaction ? apply(transaction) : withDbTransaction(apply);
   }
 
   /**

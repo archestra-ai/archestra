@@ -33,7 +33,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useTeamAccess } from "@/lib/teams/team-access";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useTeams } from "@/lib/teams/team.query";
 import { formatRelativeTime } from "@/lib/utils/date-time";
 import {
   useAllVirtualApiKeys,
@@ -194,7 +194,7 @@ export function CreateVirtualKeyDialog({
 
   const isPassthrough = keyType === "passthrough";
   const [ownerId, setOwnerId] = useState<string | undefined>();
-  const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
+  const { data: readableTeams = [] } = useTeams({ includeMembers: false });
   const { holds: holdsOnTeam } = useTeamAccess();
   const isKeyAdmin = capabilities?.some(
     (grant) =>
@@ -205,7 +205,7 @@ export function CreateVirtualKeyDialog({
   const canChooseOwner =
     isKeyAdmin ||
     (!!billingTeamId &&
-      myTeams.some(
+      readableTeams.some(
         (team) =>
           holdsOnTeam(team.id, "update") &&
           (team.id === billingTeamId ||

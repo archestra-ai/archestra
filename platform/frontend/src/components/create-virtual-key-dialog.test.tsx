@@ -392,6 +392,22 @@ describe("CreateVirtualKeyDialog", () => {
     });
   });
 
+  it("lets the editor of a team they are not in bill it and choose the owner", async () => {
+    vi.mocked(useMyTeams).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useMyTeams>);
+    const user = userEvent.setup();
+    renderDialog("standard");
+
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.click(screen.getByLabelText("Who pays for this key?"));
+    await user.click(await screen.findByRole("option", { name: /^Platform/ }));
+
+    expect(
+      screen.getByRole("button", { name: "Key owner" }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps a cap period picked before the amount", async () => {
     const user = userEvent.setup();
     renderDialog("standard");

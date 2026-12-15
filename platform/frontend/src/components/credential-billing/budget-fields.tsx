@@ -28,7 +28,7 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLimits } from "@/lib/limits.query";
 import { useTeamAccess } from "@/lib/teams/team-access";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import { useTeams } from "@/lib/teams/team.query";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -542,14 +542,16 @@ function useBillableTeams(currentTeamId: string | null) {
     enabled: !!isCostManager,
   });
   const { holds: holdsOnTeam } = useTeamAccess();
-  const { data: myTeams = [] } = useMyTeams({
+  // Readable teams, not only the caller's own: edit access to a team they
+  // are not in still lets them bill it.
+  const { data: readableTeams = [] } = useTeams({
     enabled: !isCostManager,
-    includeDescendants: true,
+    includeMembers: false,
   });
   return useMemo(() => {
     const candidates = isCostManager
       ? allTeams
-      : myTeams.flatMap((team) =>
+      : readableTeams.flatMap((team) =>
           holdsOnTeam(team.id, "update")
             ? [
                 team,
@@ -565,7 +567,7 @@ function useBillableTeams(currentTeamId: string | null) {
     return [
       ...new Map(candidates.map((team) => [team.id, team])).values(),
     ].sort((a, b) => a.name.localeCompare(b.name));
-  }, [allTeams, currentTeamId, holdsOnTeam, isCostManager, myTeams]);
+  }, [allTeams, currentTeamId, holdsOnTeam, isCostManager, readableTeams]);
 }
 
 const CAP_PERIODS: LimitCleanupInterval[] = [

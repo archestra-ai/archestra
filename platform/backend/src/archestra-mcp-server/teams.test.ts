@@ -6,6 +6,7 @@ import {
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
@@ -308,6 +309,36 @@ describe("team tool execution", () => {
     const teams = (result.structuredContent as any).teams;
     expect(teams).toHaveLength(1);
     expect(teams[0].name).toBe("Mine");
+  });
+
+  test("list_teams shows a member the teams they may edit without belonging to them", async ({
+    makeTeam,
+    makeUser,
+    makeMember,
+  }) => {
+    const granted = await makeTeam(organizationId, adminUserId, {
+      name: "Granted",
+    });
+    await makeTeam(organizationId, adminUserId, { name: "Other" });
+    const editor = await makeUser();
+    await makeMember(editor.id, organizationId, { role: "member" });
+    await ResourcePermissionPolicyModel.addSubjectGrant({
+      organizationId,
+      resource: "team",
+      scope: granted.id,
+      subject: { type: "user", id: editor.id },
+      actions: ["read", "update"],
+    });
+
+    const result = await executeArchestraTool(
+      toolName("list_teams"),
+      {},
+      { ...mockContext, userId: editor.id },
+    );
+    expect(result.isError).toBe(false);
+    expect(
+      (result.structuredContent as any).teams.map((team: any) => team.name),
+    ).toEqual(["Granted"]);
   });
 
   // === edit_team ===

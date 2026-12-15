@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useTeamAccess } from "@/lib/teams/team-access";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useTeams } from "@/lib/teams/team.query";
 
 /**
  * Team admins open their teams' limits and their teams' costs, never the
@@ -14,15 +14,17 @@ export function useTeamLimitAccess() {
   const update = useHasPermissions({ llmLimit: ["update"] });
   const remove = useHasPermissions({ llmLimit: ["delete"] });
   const { holds: holdsOnTeam } = useTeamAccess();
-  const membership = useMyTeams({
+  // Every team the user can see, not only the ones they belong to: edit
+  // access to a team makes them its admin whether or not they are in it.
+  const readableTeams = useTeams({
     enabled: !!session?.data?.user,
-    includeDescendants: true,
+    includeMembers: false,
   });
   const globalCreate = !!create?.data;
   const globalUpdate = !!update?.data;
   const globalDelete = !!remove?.data;
   return useMemo(() => {
-    const roots = (membership?.data ?? []).filter((team) =>
+    const roots = (readableTeams?.data ?? []).filter((team) =>
       holdsOnTeam(team.id, "update"),
     );
     const descendants = roots.flatMap((team) =>
@@ -50,9 +52,9 @@ export function useTeamLimitAccess() {
       canRead,
       globalCreate,
       globalRead: !!read?.data,
-      isPending: read?.isPending || (!read?.data && membership?.isPending),
+      isPending: read?.isPending || (!read?.data && readableTeams?.isPending),
       /** Whether {@link isTeamAdmin} is still unknown. */
-      isTeamAdminPending: !!membership?.isPending,
+      isTeamAdminPending: !!readableTeams?.isPending,
       allows(action: "create" | "update" | "delete", target?: LimitTarget) {
         const global = {
           create: globalCreate,
@@ -70,8 +72,8 @@ export function useTeamLimitAccess() {
     };
   }, [
     holdsOnTeam,
-    membership?.data,
-    membership?.isPending,
+    readableTeams?.data,
+    readableTeams?.isPending,
     read?.data,
     read?.isPending,
     globalCreate,

@@ -6,7 +6,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useTeams } from "@/lib/teams/team.query";
 import { useTeamLimitAccess } from "./limits-access";
 
 vi.mock("@/lib/auth/auth.query");
@@ -20,7 +20,7 @@ beforeEach(() => {
     isPending: false,
   } as ReturnType<typeof useHasPermissions>);
   vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("a"));
-  vi.mocked(useMyTeams).mockReturnValue({
+  vi.mocked(useTeams).mockReturnValue({
     data: [
       {
         id: "a",
@@ -30,7 +30,7 @@ beforeEach(() => {
       { id: "b" },
     ],
     isPending: false,
-  } as ReturnType<typeof useMyTeams>);
+  } as ReturnType<typeof useTeams>);
 });
 it("opens Limits for a lead and grants writes to descendants while keeping the own ceiling read-only", () => {
   const { result } = renderHook(useTeamLimitAccess);
@@ -78,7 +78,7 @@ it("keeps a directly administered child writable through its parent while protec
   vi.mocked(useScopedCapabilities).mockReturnValue(
     teamEditGrants("parent", "child", "other"),
   );
-  vi.mocked(useMyTeams).mockReturnValue({
+  vi.mocked(useTeams).mockReturnValue({
     data: [
       {
         id: "parent",
@@ -88,7 +88,7 @@ it("keeps a directly administered child writable through its parent while protec
       { id: "other", descendantTeams: [] },
     ],
     isPending: false,
-  } as ReturnType<typeof useMyTeams>);
+  } as ReturnType<typeof useTeams>);
   const { result, rerender } = renderHook(useTeamLimitAccess);
   expect(result.current.managedTeams.map((team) => team.id)).toEqual(["child"]);
   for (const action of ["create", "update", "delete"] as const) {
@@ -107,10 +107,10 @@ it("keeps a directly administered child writable through its parent while protec
   expect(
     result.current.isLocked({ entityType: "team", entityId: "child" }),
   ).toBe(false);
-  vi.mocked(useMyTeams).mockReturnValue({
+  vi.mocked(useTeams).mockReturnValue({
     data: [{ id: "child", name: "Child", descendantTeams: [] }],
     isPending: false,
-  } as unknown as ReturnType<typeof useMyTeams>);
+  } as unknown as ReturnType<typeof useTeams>);
   rerender();
   expect(result.current.managedTeams).toEqual([]);
   expect(
@@ -119,9 +119,34 @@ it("keeps a directly administered child writable through its parent while protec
 });
 it("does not open Limits for ordinary members", () => {
   vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants());
-  vi.mocked(useMyTeams).mockReturnValue({
+  vi.mocked(useTeams).mockReturnValue({
     data: [{ id: "a" }],
     isPending: false,
-  } as ReturnType<typeof useMyTeams>);
+  } as ReturnType<typeof useTeams>);
   expect(renderHook(useTeamLimitAccess).result.current.canRead).toBe(false);
+});
+it("opens Limits for someone with edit access to a team they are not in", () => {
+  vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("a"));
+  // The readable list holds the team; the caller's own (?mine) list does not.
+  vi.mocked(useTeams).mockImplementation(
+    (params) =>
+      ({
+        data: params?.mine
+          ? []
+          : [
+              {
+                id: "a",
+                name: "Parent",
+                descendantTeams: [{ id: "child", name: "Child" }],
+              },
+            ],
+        isPending: false,
+      }) as unknown as ReturnType<typeof useTeams>,
+  );
+  const { result } = renderHook(useTeamLimitAccess);
+  expect(result.current.canRead).toBe(true);
+  expect(result.current.teams.map((team) => team.id)).toEqual(["a", "child"]);
+  expect(
+    result.current.allows("create", { entityType: "team", entityId: "child" }),
+  ).toBe(true);
 });

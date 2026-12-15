@@ -97,14 +97,14 @@ describe("BudgetFields billing team choices", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
     } as ReturnType<typeof useHasPermissions>);
-    // Rows as the server returns them for ?mine=true&includeRelations=false:
-    // the caller's role and a count, never member arrays.
-    vi.mocked(useMyTeams).mockReturnValue({
+    // Rows as the server returns them for ?includeMembers=false: a count,
+    // never member arrays.
+    vi.mocked(useTeams).mockReturnValue({
       data: [
         { id: "t-admin", name: "Platform", memberCount: 4 },
         { id: "t-member", name: "Research", memberCount: 9 },
       ],
-    } as unknown as ReturnType<typeof useMyTeams>);
+    } as unknown as ReturnType<typeof useTeams>);
     const user = userEvent.setup();
     render(
       <BudgetFields
@@ -125,6 +125,39 @@ describe("BudgetFields billing team choices", () => {
       "4 members",
     );
     expect(screen.queryByRole("option", { name: /^Research/ })).toBeNull();
+  });
+});
+
+describe("BudgetFields billing team for an editor outside the team", () => {
+  it("offers a team the caller may edit without belonging to it", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("t-admin"));
+    vi.mocked(useMyTeams).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useMyTeams>);
+    vi.mocked(useTeams).mockReturnValue({
+      data: [{ id: "t-admin", name: "Platform", memberCount: 4 }],
+    } as unknown as ReturnType<typeof useTeams>);
+    const user = userEvent.setup();
+    render(
+      <BudgetFields
+        subject="key"
+        idPrefix="test"
+        billingTeamId={null}
+        onBillingTeamIdChange={vi.fn()}
+        spendCap={null}
+        onSpendCapChange={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Who pays for this key?" }),
+    );
+
+    expect(screen.getByRole("option", { name: /^Platform/ })).toBeVisible();
   });
 });
 

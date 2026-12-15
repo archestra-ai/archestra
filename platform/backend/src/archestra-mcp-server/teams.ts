@@ -24,6 +24,7 @@ import {
   getTeam,
   listTeamExternalGroups,
   listTeamMembers,
+  listTeams,
   removeTeamExternalGroup,
   removeTeamMember,
   updateTeam,
@@ -588,17 +589,27 @@ async function handleListTeams(params: {
   }
 
   try {
-    // Non-manager visibility filtering below relies on `findByOrganization`
-    // hydrating each team's `members` relation.
     const teams = await TeamModel.findByOrganization(context.organizationId);
-    // Org-level team managers see every team; everyone else only the teams
-    // they belong to (mirrors the REST GET /api/teams behavior).
+    // Org-level team managers see every team; everyone else the teams they
+    // belong to or may read through a grant, as REST GET /api/teams does.
     const isManager = await isOrgTeamManager(context);
+    const caller = toolCaller(context);
+    const readableIds =
+      isManager || !caller
+        ? null
+        : new Set(
+            (
+              await listTeams({
+                ...caller,
+                limit: teams.length,
+                offset: 0,
+                includeRelations: false,
+              })
+            ).data.map((team) => team.id),
+          );
     const visible = isManager
       ? teams
-      : teams.filter((team) =>
-          team.members?.some((member) => member.userId === context.userId),
-        );
+      : teams.filter((team) => readableIds?.has(team.id));
 
     const nameFilter = args.name?.toLowerCase();
     const filtered = nameFilter

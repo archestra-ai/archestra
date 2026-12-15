@@ -143,6 +143,29 @@ it("exports consults as JSONL with the current filters", async () => {
   expect(exportRequest?.searchParams.has("cursor")).toBe(false);
 });
 
+it("spells out a labeler's nested answer in the Status column", async () => {
+  server.use(
+    http.get(eventsUrl, () =>
+      events({
+        ...CONSULT,
+        // A consult without an HTTP status shows its answer as the detail.
+        backend: "archestra",
+        httpStatus: null,
+        answer: {
+          delta: { trust: "suspicious", audience: ["internal", "public"] },
+          requires: {},
+        },
+      }),
+    ),
+  );
+  renderTable();
+
+  expect(
+    await screen.findByText("trust suspicious · audience internal, public"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/object Object/)).not.toBeInTheDocument();
+});
+
 it("opens a consult on its own page, which leads on to its session", async () => {
   renderTable();
 

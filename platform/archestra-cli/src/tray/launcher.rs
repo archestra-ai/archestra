@@ -348,6 +348,15 @@ pub(crate) fn app_served_program(app: &Path) -> PathBuf {
     app.join("Contents").join("Helpers").join("archestra")
 }
 
+/// The stamp of an app: the SHA-256 of the program that its program is a
+/// copy of. The signature of the app changes the bytes of the copy.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn program_stamp(app: &Path) -> PathBuf {
+    app.join("Contents")
+        .join("Resources")
+        .join("program.sha256")
+}
+
 /// The app whose program `program` is: the folder `<name>.app` of
 /// `<name>.app/Contents/MacOS/<program>`. `None`: a program of no app.
 #[cfg(any(target_os = "macos", test))]
@@ -558,7 +567,7 @@ impl<L: LaunchServices> AppBundle<L> {
     /// beside its icon names the program it copies.
     fn ensure_program(&self) -> io::Result<bool> {
         let inside = app_program(&self.app);
-        let stamp = self.app.join("Contents/Resources/program.sha256");
+        let stamp = program_stamp(&self.app);
         let program = crate::program::file_sha256(&self.program)?;
         let copied = std::fs::read_to_string(&stamp).ok();
         if copied.as_deref() == Some(program.as_str()) && inside.is_file() {

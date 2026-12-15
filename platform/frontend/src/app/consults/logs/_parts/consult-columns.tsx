@@ -17,6 +17,7 @@ import { formatCompactRelativeTime, formatDate } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import type { ConsultView } from "./consult-details";
 import { OUTCOME_LABEL } from "./consult-outcome-badge";
+import { answerValueText } from "./guardrail-terms";
 
 /**
  * The consults table's columns. The latency bar is scaled against the slowest
@@ -500,7 +501,7 @@ function outcomeDetail(view: ConsultView) {
               <span className="shrink-0">{entry[0]}</span>
               <span className="shrink-0 text-muted-foreground/70">→</span>
               <span className="truncate text-foreground/80">
-                {String(entry[1])}
+                {answerValueText(entry[1])}
               </span>
             </>
           );

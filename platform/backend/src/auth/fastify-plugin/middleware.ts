@@ -6,6 +6,7 @@ import {
 import * as Sentry from "@sentry/node";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasPermission } from "@/auth";
+import { recordAuthFailure } from "@/auth/auth-failure-rate-limit";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { requestScope } from "@/auth/request-scope";
 import { serviceAccountEmail } from "@/auth/service-account-user-id";
@@ -87,6 +88,7 @@ export class Authnz {
       // challenge here (it has no Bearer header, so it was not skipped above and
       // never reaches the route); an invalid Bearer token is challenged in-route.
       this.maybeSetConnectorChallenge(request, reply);
+      recordAuthFailure(request);
       throw new ApiError(401, "Unauthenticated");
     }
 

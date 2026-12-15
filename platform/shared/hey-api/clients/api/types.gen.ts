@@ -34982,6 +34982,7 @@ export type GetArchestraCliConnectManifestResponses = {
         resultFields: Array<'parts' | 'signIn'>;
         startFields: Array<'exclude'>;
         setupRefresh: boolean;
+        cliGrant?: boolean;
         icon: {
             sha256: string;
             darkSha256: string | null;
@@ -56451,6 +56452,7 @@ export type GetClientConnectionPlanData = {
         ticket: string;
         token?: string;
         programVersion?: string;
+        appVersion?: string;
     };
     path?: never;
     query?: never;
@@ -56561,6 +56563,17 @@ export type GetClientConnectionPlanResponses = {
                 at: Array<string>;
                 value: unknown;
                 ifAbsent?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonSetProgramCommand';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                args: Array<string>;
             } | {
                 id: string;
                 say?: string;
@@ -56693,6 +56706,7 @@ export type RefreshClientConnectionPlanData = {
         setupId?: string;
         run?: string;
         programVersion?: string;
+        appVersion?: string;
     };
     path?: never;
     query?: never;
@@ -56803,6 +56817,17 @@ export type RefreshClientConnectionPlanResponses = {
                 at: Array<string>;
                 value: unknown;
                 ifAbsent?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonSetProgramCommand';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                args: Array<string>;
             } | {
                 id: string;
                 say?: string;

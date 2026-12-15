@@ -34975,6 +34975,7 @@ export type GetArchestraCliConnectManifestResponses = {
         appName: string;
         programVersion: string | null;
         programSha256: string | null;
+        appTargets: Array<'darwin-arm64' | 'darwin-x86_64'>;
         platformVersion: string | null;
         minProgramVersion: string;
         mcpToolPrefix: string;
@@ -35209,6 +35210,24 @@ export type GetArchestraCliIconData = {
 };
 
 export type GetArchestraCliIconResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
+export type DownloadArchestraCliAppData = {
+    body?: never;
+    path: {
+        target: string;
+    };
+    query?: {
+        run?: string;
+    };
+    url: '/api/archestra-cli/{target}/app';
+};
+
+export type DownloadArchestraCliAppResponses = {
     /**
      * Default Response
      */

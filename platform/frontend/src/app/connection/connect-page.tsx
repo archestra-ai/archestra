@@ -708,11 +708,14 @@ function ConnectArea({
     ? (manifest?.apps.find((app) => app.id === client.id)?.command ?? null)
     : null;
   // The download is for this browser's system until the person picks another.
-  const [programTarget, setProgramTarget] = useProgramTarget();
+  const [programTarget, setProgramTarget, processorKnown] = useProgramTarget();
+  // A Mac gets the app where the deployment serves it, else the program file.
+  const appTargets = manifest?.appTargets ?? [];
   const programOs = programTargetOs(programTarget);
-  // Where the program's `archestra://` links work (not on macOS), one button
-  // connects: the program on this computer takes the click, or the page
-  // downloads it, and its first run connects. The command is the card's
+  // Where the program's `archestra://` links work (on macOS, only where the
+  // deployment serves the app), one button connects: the program on this
+  // computer takes the click, or the page downloads it, and its first run
+  // connects. The command is the card's
   // other way, as the terminal setup is Claude Desktop's.
   const browserSystem = detectPlatform();
   const oneButton =
@@ -826,6 +829,7 @@ function ConnectArea({
       exclude: leftOutParts,
     },
     target: clickTarget,
+    appTargets,
     downloadedByCard: downloaded !== null,
     onTaken: () => setPhase("run", {}),
     onDownloaded: () => setDownloaded(clickTarget),
@@ -1335,6 +1339,8 @@ function ConnectArea({
             }
             target={programTarget}
             onTargetChange={pickProgramTarget}
+            processorKnown={processorKnown}
+            appTargets={appTargets}
             clickRun={waitingRun}
             downloaded={clickTaken ? null : downloaded}
             onDownload={setDownloaded}

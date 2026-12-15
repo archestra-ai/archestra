@@ -321,6 +321,13 @@ export const ConnectManifestSchema = z.object({
   /** SHA-256 of the served file for the asked target. */
   programSha256: z.string().nullable(),
   /**
+   * The targets this deployment serves the macOS app for
+   * (`GET /api/archestra-cli/:target/app`, Archestra.app zipped). Empty for a
+   * release from before the app: a Mac then gets the bare program and its
+   * terminal command. A program of before ignores it.
+   */
+  appTargets: z.array(z.enum(["darwin-arm64", "darwin-x86_64"])),
+  /**
    * The release version of this deployment (`1.6.0`, `1.6.0-rc.1`); null
    * for a build that is no release. A program that this deployment serves
    * belongs to this release line. The program refuses to switch to a

@@ -38,10 +38,11 @@ export async function buildConnectManifest(params: {
   /** The program's `<system>-<cpu>`, for the hash of its file. */
   target: string | null;
 }): Promise<ConnectManifest> {
-  const [organization, programVersion, served] = await Promise.all([
+  const [organization, programVersion, served, appTargets] = await Promise.all([
     OrganizationModel.getFirst(),
     servedProgramService.getVersion(),
     servedProgramService.getServedProgram(params.target),
+    servedProgramService.getAppTargets(),
   ]);
   const shown = organization?.connectionShownClientIds ?? null;
   const icon = await brandIconService.describe(organization);
@@ -50,6 +51,7 @@ export async function buildConnectManifest(params: {
     ...deploymentNames(organization),
     programVersion,
     programSha256: served?.sha256 ?? null,
+    appTargets,
     platformVersion: getAppReleaseVersion(),
     minProgramVersion: CONNECT_MIN_PROGRAM_VERSION,
     mcpToolPrefix: archestraMcpBranding.toolPrefix,

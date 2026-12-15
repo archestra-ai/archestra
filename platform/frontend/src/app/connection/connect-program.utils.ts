@@ -87,12 +87,52 @@ export function programFileName(target: ProgramTarget): string {
   return programTargetOs(target) === "windows" ? "archestra.exe" : "archestra";
 }
 
+/** The Macs a deployment can serve the app for (the manifest's `appTargets`). */
+export type AppTarget = ConnectManifest["appTargets"][number];
+
+/**
+ * What the page downloads for a target: on a Mac, the app (Archestra.app,
+ * zipped, which Safari unpacks by itself) when the deployment serves it for
+ * that Mac, else the program file. With the page's connect run, as
+ * `programDownloadPath`.
+ */
+export function programDownload(params: {
+  target: ProgramTarget;
+  appTargets: readonly AppTarget[];
+  run?: string;
+}): { href: string; fileName: string; app: boolean } {
+  const { target, appTargets, run } = params;
+  if (!isServedApp(target, appTargets))
+    return {
+      href: programDownloadPath(target, run),
+      fileName: programFileName(target),
+      app: false,
+    };
+  const path = `/api/archestra-cli/${target}/app`;
+  return {
+    href: run ? `${path}?run=${encodeURIComponent(run)}` : path,
+    fileName: APP_FILE_NAME,
+    app: true,
+  };
+}
+
+/** Whether the deployment serves the app for this target. */
+export function isServedApp(
+  target: ProgramTarget,
+  appTargets: readonly AppTarget[],
+): boolean {
+  return (appTargets as readonly string[]).includes(target);
+}
+
 /**
  * The program's name in the page's click flow: the name it has on the
  * computer, which the browser shows when it asks to open it.
  */
 // white-label-ok: names the `archestra` program, which keeps its name in every deployment
 export const PROGRAM_NAME = "Archestra";
+
+/** The name the browser saves the macOS app under, before it is unpacked. */
+const APP_FILE_NAME = `${PROGRAM_NAME}.zip`;
 
 export function programTargetOs(
   target: ProgramTarget,
@@ -201,8 +241,9 @@ export function programLink(
 /**
  * Whether the page offers `archestra://` links: the program this deployment
  * serves opens them, and this browser's system has them once the program
- * ran. The program registers them on Windows and Linux; macOS gives links to
- * apps in another way, which the program does not take yet.
+ * ran. The program registers them on Windows and Linux. macOS gives links to
+ * apps only: there the deployment must serve the app (Archestra.app, whose
+ * Info.plist names the link type), which a release from before it does not.
  */
 export function offersProgramLinks(params: {
   manifest: ConnectManifest | null;
@@ -210,7 +251,7 @@ export function offersProgramLinks(params: {
 }): boolean {
   const { manifest, platform } = params;
   return (
-    platform !== "macos" &&
+    (platform !== "macos" || (manifest?.appTargets.length ?? 0) > 0) &&
     manifest?.programVersion != null &&
     programVersionAtLeast(
       manifest.programVersion,

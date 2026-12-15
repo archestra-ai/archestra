@@ -133,6 +133,22 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     );
   });
 
+  test("lists the Macs it serves the app for: none for a release from before the app", async () => {
+    const url = "/api/archestra-cli/connect-manifest?platform=macos";
+    expect((await ctx.app.inject({ url })).json().appTargets).toEqual([]);
+
+    await writeFile(path.join(downloadDir, "Archestra-darwin-x86_64.zip"), "");
+    expect((await ctx.app.inject({ url })).json().appTargets).toEqual([
+      "darwin-x86_64",
+    ]);
+
+    await writeFile(path.join(downloadDir, "Archestra-darwin-arm64.zip"), "");
+    expect((await ctx.app.inject({ url })).json().appTargets).toEqual([
+      "darwin-arm64",
+      "darwin-x86_64",
+    ]);
+  });
+
   test("the platform is required", async () => {
     const response = await ctx.app.inject({
       url: "/api/archestra-cli/connect-manifest",

@@ -25,10 +25,10 @@ import { cn } from "@/lib/utils/tailwind";
 import { SetupActionRow } from "./connect-page-parts";
 import { openProgramLink, saveFile } from "./connect-program-setup";
 import {
-  type ProgramTarget,
-  programDownloadPath,
-  programFileName,
+  type AppTarget,
+  programDownload,
   programLink,
+  type ProgramTarget,
 } from "./connect-program.utils";
 import {
   DOWNLOAD_AFTER_MS,
@@ -74,6 +74,8 @@ export function useConnectClick(params: {
     exclude?: ConnectSetupPart[];
   };
   target: ProgramTarget;
+  /** The Macs the deployment serves the app for: a Mac downloads the app. */
+  appTargets: readonly AppTarget[];
   /** The person downloaded the program with the download card already. */
   downloadedByCard: boolean;
   /** The program took the run: the page shows its status. */
@@ -159,8 +161,9 @@ export function useConnectClick(params: {
       const fresh = await readConnectRun(runId).catch(() => undefined);
       if (fresh && fresh.state !== "waiting") return;
       if (!stops.current.includes(stop)) return;
-      const { target } = latest.current;
-      saveFile(programDownloadPath(target, runId), programFileName(target));
+      const { target, appTargets } = latest.current;
+      const file = programDownload({ target, appTargets, run: runId });
+      saveFile(file.href, file.fileName);
       downloadedOnce.current = true;
       update(runId, { downloaded: true, waitOver: true });
       latest.current.onDownloaded?.(runId);

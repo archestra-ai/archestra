@@ -652,8 +652,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},
-  // Session uploads of the `archestra` program, authenticated by a connected
-  // client's setup token in the route.
+  // Session uploads of the `archestra` program, authenticated by its device
+  // key in the route.
   [RouteId.GetSessionUploadState]: {},
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},

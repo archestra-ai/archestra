@@ -17,9 +17,9 @@ import {
 
 /**
  * The `archestra` program uploads a person's coding sessions, rule files and
- * skills here. It signs each call with the token of a client it connected
+ * skills here. It signs each call with its device key
  * (`Authorization: Bearer`), so these routes are public in the auth
- * middleware and check the token themselves. They serve no page and get no
+ * middleware and check the key themselves. They serve no page and get no
  * built-in tool: their caller is a program.
  */
 const sessionUploadRoutes: FastifyPluginAsyncZod = async (fastify) => {

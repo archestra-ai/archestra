@@ -233,8 +233,8 @@ export class Authnz {
           // A connect run's id names the page's click; it grants nothing.
           url === "/api/client-connections/runs/take" ||
           url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
-      // The `archestra` program's session uploads carry a connected
-      // client's token, which the routes check.
+      // The `archestra` program's session uploads carry its device key,
+      // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the

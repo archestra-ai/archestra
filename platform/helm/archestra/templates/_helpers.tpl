@@ -622,8 +622,9 @@ the injection.
 - name: ARCHESTRA_KNOWLEDGE_BASE_TASK_WORKER_SHUTDOWN_TIMEOUT_SECONDS
   value: {{ include "archestra-platform.shutdownWorker" . | quote }}
 {{- end }}
+{{/* The backend's share of the pod grace: the pre-stop delay passes before the stop signal. */}}
 - name: ARCHESTRA_SERVER_POD_GRACE_SECONDS
-  value: {{ include "archestra-platform.shutdownPodGrace" . | quote }}
+  value: {{ sub (int (include "archestra-platform.shutdownPodGrace" .)) (int (include "archestra-platform.shutdownPreStop" .)) | quote }}
 
 {{- end }}
 
@@ -1811,8 +1812,23 @@ drainingTimeoutSec (0 turns draining off), else the pods' request drain.
 {{- end -}}
 {{- end -}}
 
+{{/*
+Seconds a web pod keeps serving after Kubernetes starts to terminate it. The
+stop signal, after which the server refuses new requests, follows this delay,
+so load balancers and proxies have stopped routing to the pod by then.
+*/}}
+{{- define "archestra-platform.shutdownPreStop" -}}
+{{- $settings := .Values.archestra.shutdown | default dict -}}
+{{- $value := 30 -}}
+{{- if and (hasKey $settings "preStopSeconds") (ne (toString (get $settings "preStopSeconds")) "<nil>") -}}
+{{- $value = get $settings "preStopSeconds" -}}
+{{- end -}}
+{{- include "archestra-platform.shutdownDuration" (dict "name" "preStopSeconds" "minimum" 0 "value" $value) -}}
+{{- end -}}
+
 {{- define "archestra-platform.shutdownPodGrace" -}}
-{{- $minimum := add (max (int (include "archestra-platform.shutdownDrain" .)) (int (include "archestra-platform.shutdownWorker" .))) (int (include "archestra-platform.shutdownCleanup" .)) 40 -}}
+{{- $preStop := int (include "archestra-platform.shutdownPreStop" .) -}}
+{{- $minimum := add $preStop (max (int (include "archestra-platform.shutdownDrain" .)) (int (include "archestra-platform.shutdownWorker" .))) (int (include "archestra-platform.shutdownCleanup" .)) 40 -}}
 {{- $provided := .Values.archestra.terminationGracePeriodSeconds -}}
 {{- if ne (toString $provided) "<nil>" -}}
 {{- $provided = include "archestra-platform.shutdownDuration" (dict "name" "terminationGracePeriodSeconds" "minimum" 1 "value" $provided) -}}
@@ -1822,9 +1838,9 @@ drainingTimeoutSec (0 turns draining off), else the pods' request drain.
 {{- if eq (include "archestra-platform.shutdownUnknown" (dict "root" . "field" "requestDrainSeconds" "name" "ARCHESTRA_SERVER_REQUEST_DRAIN_SECONDS")) "true" -}}{{- $knownDrain = 1 -}}{{- end -}}
 {{- if eq (include "archestra-platform.shutdownUnknown" (dict "root" . "field" "cleanupSeconds" "name" "ARCHESTRA_SERVER_SHUTDOWN_CLEANUP_SECONDS")) "true" -}}{{- $knownCleanup = 5 -}}{{- end -}}
 {{- if eq (include "archestra-platform.shutdownUnknown" (dict "root" . "field" "workerTaskTimeoutSeconds" "name" "ARCHESTRA_KNOWLEDGE_BASE_TASK_WORKER_SHUTDOWN_TIMEOUT_SECONDS")) "true" -}}{{- $knownWorker = 1 -}}{{- end -}}
-{{- $minimum = add (max $knownDrain $knownWorker) $knownCleanup 40 -}}
+{{- $minimum = add $preStop (max $knownDrain $knownWorker) $knownCleanup 40 -}}
 {{- if lt (int $provided) (int $minimum) -}}
-{{- fail (printf "terminationGracePeriodSeconds must be at least %d for the configured shutdown budgets" $minimum) -}}
+{{- fail (printf "terminationGracePeriodSeconds must be at least %d for the configured shutdown budgets and the %d second archestra.shutdown.preStopSeconds" $minimum $preStop) -}}
 {{- end -}}
 {{- $provided -}}
 {{- else -}}

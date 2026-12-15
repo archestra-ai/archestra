@@ -1,0 +1,15 @@
+{
+  "modules": ["./register.js"],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/client.mjs\" instructions"
+          }
+        ]
+      }
+    ]
+  }
+}

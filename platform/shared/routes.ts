@@ -906,6 +906,7 @@ export const RouteId = {
 
   // User Routes
   GetUserPermissionSources: "getUserPermissionSources",
+  GetCurrentUser: "getCurrentUser",
   GetUserPermissions: "getUserPermissions",
   GetImpersonableUsers: "getImpersonableUsers",
 

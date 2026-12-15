@@ -11,6 +11,7 @@
 //! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`
 //! ~/.archestra/url                         the address of the Archestra that the program comes from
 //! ~/.archestra/update-tried                the last program that an update tried, and how many times
+//! ~/.archestra/login.json                  the login: the address of Archestra and the API key of the person
 //! ~/.archestra/rooms/state.json            the rooms: the connection, and what each session joined
 //! ~/.archestra/rooms/state.lock            held while the file above is read and written
 //! ~/.archestra/dreamer/state.json          the dreamer: the connection
@@ -71,6 +72,17 @@ pub fn device_config_path(home: &Path) -> PathBuf {
 /// `archestra install --url` writes it, the updates read it.
 pub fn archestra_url_path(home: &Path) -> PathBuf {
     archestra_dir(home).join("url")
+}
+
+/// The login of `archestra login`: the address of Archestra and the tokens
+/// of the person. Only the person can read it.
+pub fn login_path(home: &Path) -> PathBuf {
+    archestra_dir(home).join("login.json")
+}
+
+/// Held while one program replaces the tokens of the login.
+pub fn login_lock_path(home: &Path) -> PathBuf {
+    archestra_dir(home).join("login.lock")
 }
 
 /// The folder of the rooms: the connection to Archestra, and what each

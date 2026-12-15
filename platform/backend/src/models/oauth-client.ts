@@ -1,4 +1,9 @@
-import { OFFLINE_ACCESS_OAUTH_SCOPE } from "@archestra/shared";
+import {
+  CLI_OAUTH_CLIENT_ID,
+  CLI_OAUTH_REDIRECT_URI,
+  CLI_OAUTH_SCOPES,
+  OFFLINE_ACCESS_OAUTH_SCOPE,
+} from "@archestra/shared";
 import { and, eq, gt, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import type { CimdUpsertData } from "@/types";
@@ -206,6 +211,33 @@ class OAuthClientModel {
         tokenEndpointAuthMethod: "client_secret_post",
         public: false,
         disabled: true,
+      })
+      .onConflictDoNothing({ target: schema.oauthClientsTable.clientId });
+  }
+
+  /**
+   * Insert, once, the first-party command-line client that `archestra login`
+   * signs in with: a public client with PKCE, a loopback redirect, and the
+   * `api` scope that only it may hold. Concurrent callers are safe.
+   */
+  static async ensureCliClient(): Promise<void> {
+    await db
+      .insert(schema.oauthClientsTable)
+      .values({
+        id: CLI_OAUTH_CLIENT_ID,
+        clientId: CLI_OAUTH_CLIENT_ID,
+        // white-label-ok: the name of the `archestra` program, shown on the consent page and in connected apps
+        name: "Archestra CLI",
+        clientSecret: null,
+        redirectUris: [CLI_OAUTH_REDIRECT_URI],
+        grantTypes: ["authorization_code", "refresh_token"],
+        responseTypes: ["code"],
+        scopes: [...CLI_OAUTH_SCOPES],
+        tokenEndpointAuthMethod: "none",
+        public: true,
+        requirePKCE: true,
+        type: "native",
+        applicationType: "native",
       })
       .onConflictDoNothing({ target: schema.oauthClientsTable.clientId });
   }

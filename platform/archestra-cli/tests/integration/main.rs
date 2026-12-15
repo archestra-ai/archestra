@@ -7,6 +7,7 @@
 
 mod bridge_control;
 mod harness;
+mod login;
 mod mock_control_plane;
 mod sign_in;
 mod tunnel;

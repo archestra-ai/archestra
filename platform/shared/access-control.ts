@@ -1566,6 +1566,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.ScimPatchUser]: { member: ["update", "delete"] },
   [RouteId.ScimDeleteUser]: { member: ["delete"] },
   [RouteId.GetUserPermissionSources]: {},
+  [RouteId.GetCurrentUser]: {}, // Who the caller is - available to all authenticated users
   [RouteId.GetUserPermissions]: {}, // User permissions route - available to all authenticated users (no specific permissions required)
   // Other members' saved browser logins: managing someone else's sessions is a
   // member-management action, so admins only

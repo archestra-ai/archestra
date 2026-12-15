@@ -7,6 +7,10 @@ import * as Sentry from "@sentry/node";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasPermission } from "@/auth";
 import { auth as betterAuth } from "@/auth/better-auth";
+import {
+  type CliAccessToken,
+  verifyCliAccessToken,
+} from "@/auth/cli-oauth-token";
 import { requestScope } from "@/auth/request-scope";
 import { serviceAccountEmail } from "@/auth/service-account-user-id";
 import config from "@/config";
@@ -339,6 +343,13 @@ export class Authnz {
       return true;
     }
 
+    // An access token of `archestra login`. It goes before the session lookup
+    // for the same reason: Better Auth would throw on it.
+    if (authHeader && (await this.verifyCliAccessToken(request, authHeader))) {
+      logger.trace("[Authnz] CLI access token verification succeeded");
+      return true;
+    }
+
     try {
       logger.trace("[Authnz] Attempting session-based authentication");
       // Reads the short-lived cookie cache when present (see session.cookieCache
@@ -567,6 +578,32 @@ export class Authnz {
    * Service-account token verification, once per request: the result stays on
    * the request for populateUserInfo and the route handlers.
    */
+  /**
+   * One lookup of the CLI access token per request: `isAuthenticated` and
+   * `populateUserInfo` both ask.
+   */
+  private cliTokenResults = new WeakMap<
+    FastifyRequest,
+    Promise<CliAccessToken | null>
+  >();
+
+  private verifyCliAccessToken = (
+    request: FastifyRequest,
+    authHeader: string,
+  ) => {
+    const cached = this.cliTokenResults.get(request);
+    if (cached) return cached;
+    const result = verifyCliAccessToken(authHeader).catch((error: unknown) => {
+      logger.debug(
+        { error: error instanceof Error ? error.message : "unknown" },
+        "[Authnz] CLI access token verification failed",
+      );
+      return null;
+    });
+    this.cliTokenResults.set(request, result);
+    return result;
+  };
+
   private verifyServiceAccountToken = async (
     request: FastifyRequest,
     authHeader: string,
@@ -615,6 +652,26 @@ export class Authnz {
         this.populateServiceAccountUserInfo(
           request,
           request.serviceAccountAuthResult,
+        );
+        return;
+      }
+
+      // An access token of `archestra login` acts as its user, with that
+      // user's current permissions, as an API key does.
+      const bearer = headers.get("authorization");
+      const cliToken = bearer
+        ? await this.verifyCliAccessToken(request, bearer)
+        : null;
+      if (cliToken) {
+        const { organizationId, ...user } = await UserModel.getById(
+          cliToken.userId,
+        );
+        request.user = user;
+        request.organizationId = organizationId;
+        request.authMethod = "oauth";
+        logger.trace(
+          { userId: user.id, organizationId },
+          "[Authnz] populateUserInfo: populated from CLI access token",
         );
         return;
       }

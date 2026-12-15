@@ -44,6 +44,22 @@ const userRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.get(
+    "/api/user/me",
+    {
+      schema: {
+        operationId: RouteId.GetCurrentUser,
+        description:
+          "Who the caller is. A program that signed in, such as `archestra login`, shows it to its user.",
+        tags: ["User"],
+        response: constructResponseSchema(
+          z.object({ id: z.string(), name: z.string(), email: z.string() }),
+        ),
+      },
+    },
+    async ({ user }) => ({ id: user.id, name: user.name, email: user.email }),
+  );
+
+  fastify.get(
     "/api/user/permissions",
     {
       schema: {

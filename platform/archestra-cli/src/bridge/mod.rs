@@ -42,7 +42,7 @@ mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
 pub(crate) mod instance;
 mod jsonrpc;
-mod open_url;
+pub(crate) mod open_url;
 mod process_tree;
 pub mod remove;
 mod report;

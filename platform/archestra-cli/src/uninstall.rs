@@ -51,6 +51,15 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             path: layout::bridge_dir(&home),
             source,
         })?;
+    // The login: its key is deleted in Archestra too, when it answers.
+    match runtime.block_on(crate::login::logout_in(&home)) {
+        Ok(
+            crate::login::LogoutOutcome::NotLoggedIn
+            | crate::login::LogoutOutcome::LoggedOut { .. },
+        ) => {}
+        Ok(left) => eprintln!("archestra: {}", left.text()),
+        Err(error) => eprintln!("archestra: the login was left as it is: {error}"),
+    }
     // The rooms, where a `rooms connect` put them on this device: what it
     // wrote into the files of the coding agents, and the connection.
     if let Err(error) = crate::rooms::remove_from_device(&home) {

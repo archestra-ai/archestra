@@ -48,7 +48,31 @@ export const OAUTH_CLIENT_REFERENCE_PREFIX = "oauth-client:";
  */
 export const OFFLINE_ACCESS_OAUTH_SCOPE = "offline_access";
 
+/**
+ * Scope for the REST API (`/api/*`): the holder acts as the user there, with
+ * the user's own permissions. Only the first-party command-line client
+ * ({@link CLI_OAUTH_CLIENT_ID}) may ask for it, and the API takes a token with
+ * this scope only from that client.
+ */
+export const API_OAUTH_SCOPE = "api";
+
+/**
+ * The `archestra` command-line program as an OAuth client: a public client
+ * (no secret, PKCE) that `archestra login` signs in with. The server makes
+ * its row on first use; nobody registers it.
+ */
+export const CLI_OAUTH_CLIENT_ID = "archestra-cli";
+/**
+ * Where the authorization code goes: a listener the program opens on this
+ * computer for the length of the login. The provider lets the port differ
+ * for a loopback address (RFC 8252 section 7.3).
+ */
+export const CLI_OAUTH_REDIRECT_URI = "http://127.0.0.1/callback";
+/** `offline_access` gives the program a refresh token. */
+export const CLI_OAUTH_SCOPES = [API_OAUTH_SCOPE, "offline_access"] as const;
+
 export const OAUTH_SCOPES = [
+  API_OAUTH_SCOPE,
   MCP_GATEWAY_OAUTH_SCOPE,
   A2A_OAUTH_SCOPE,
   LLM_PROXY_OAUTH_SCOPE,
@@ -64,6 +88,7 @@ export type OAuthScope = (typeof OAUTH_SCOPES)[number];
  * Used by the consent page to explain what each scope grants.
  */
 export const OAUTH_SCOPE_DESCRIPTIONS: Record<OAuthScope, string> = {
+  api: "Act as you: see and change everything you can",
   mcp: "Access MCP gateways and read skills you can access from the marketplace",
   a2a: "Access A2A agents",
   "llm:proxy": "Access LLM proxy endpoints",

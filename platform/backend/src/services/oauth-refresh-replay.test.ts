@@ -41,7 +41,10 @@ async function seedGrant(params: {
   clientId: string;
   userId: string;
   referenceId?: string | null;
+  /** As a rotation leaves the token before it: revoked, with `rotatedAt`. */
   revoked?: boolean;
+  /** As RFC 7009 revocation leaves it: revoked, never rotated. */
+  revokedByClient?: boolean;
 }) {
   const refreshToken = `refresh-${crypto.randomUUID()}`;
   const accessToken = `access-${crypto.randomUUID()}`;
@@ -62,10 +65,11 @@ async function seedGrant(params: {
     scopes: ["mcp", "offline_access"],
     expiresAt: new Date(Date.now() + 3600 * 1000),
   });
-  if (params.revoked) {
+  if (params.revoked || params.revokedByClient) {
+    const at = new Date();
     await db
       .update(schema.oauthRefreshTokensTable)
-      .set({ revoked: new Date() })
+      .set({ revoked: at, rotatedAt: params.revoked ? at : null })
       .where(eq(schema.oauthRefreshTokensTable.id, refreshRow.id));
   }
   return { refreshToken, accessToken, refreshRowId: refreshRow.id };
@@ -212,6 +216,37 @@ describe("shieldRefreshTokenGrant", () => {
     // (revoked) row are still there.
     expect(await grantStillExists(otherEntry.refreshToken)).toBe(true);
     expect(await grantStillExists(replayed.refreshToken)).toBe(true);
+  });
+
+  test("refuses a token its client revoked, also inside the grace window, and leaves other grants alone", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    const loggedOut = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      referenceId: "mcp-resource:profile-1",
+      revokedByClient: true,
+    });
+    const otherEntry = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      referenceId: "mcp-resource:profile-2",
+    });
+
+    const outcome = await shieldRefreshTokenGrant({
+      refreshToken: loggedOut.refreshToken,
+      clientId: CIMD_CLIENT_ID,
+    });
+
+    // A logout is not a lost rotation: no new pair comes out of it.
+    expect(outcome).toMatchObject({
+      action: "respond",
+      statusCode: 400,
+      body: { error: "invalid_grant" },
+    });
+    expect(await grantStillExists(otherEntry.refreshToken)).toBe(true);
   });
 
   test("invalidates only the replayed grant's lineage beyond the grace window", async ({

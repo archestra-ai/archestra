@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  */
 export type MutationCaller = "service_account" | "interactive";
 
-type RestAuthMethod = "session" | "api_key" | "service_account";
+type RestAuthMethod = "session" | "api_key" | "service_account" | "oauth";
 
 class MutationCallerScope {
   private storage = new AsyncLocalStorage<{ caller: MutationCaller }>();

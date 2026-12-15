@@ -32,7 +32,8 @@ import {
  * This module guards the two replay-sensitive endpoints before they reach
  * better-auth:
  *
- * - {@link shieldRefreshTokenGrant}: for a public client, a replay inside a
+ * - {@link shieldRefreshTokenGrant}: for a public client, a replay of a
+ *   rotated token inside a
  *   short grace window is treated as the rotation race it is — a fresh token
  *   pair is re-issued for the same grant. A replay beyond the window is still a
  *   theft signal, but invalidation is scoped to the replayed grant's lineage
@@ -100,6 +101,20 @@ export async function shieldRefreshTokenGrant(params: {
     !!client?.clientSecret && client.clientSecret !== "none";
   if (isConfidential) {
     return { action: "forward" };
+  }
+
+  // A token its client revoked (RFC 7009: a logout) was never rotated: there
+  // is no lost response to make up for and no newer token to protect. It is
+  // refused, inside the grace window too, and no other grant is touched.
+  if (!row.rotatedAt) {
+    return {
+      action: "respond",
+      statusCode: 400,
+      body: {
+        error: "invalid_grant",
+        error_description: "refresh token was revoked",
+      },
+    };
   }
 
   const revokedAgoMs = Date.now() - row.revoked.getTime();

@@ -1,6 +1,6 @@
 ---
 title: Archestra CLI
-description: The archestra program on your device, with the commands that start, stop, update, and remove the MCP bridge
+description: The archestra program on your device, with the commands that log in, and start, stop, update, and remove the MCP bridge
 order: 6
 beta: "The MCP bridge is in Beta."
 ---
@@ -26,6 +26,8 @@ Every command acts on your own device. Add `--help` to any of them for details.
 
 | Command | What it does |
 | --- | --- |
+| `archestra login` | Logs the program in as you, after you approve it once in the browser. See [Log In](#log-in). |
+| `archestra logout` | Logs the program out, and deletes the key of this device. |
 | `archestra bridge start` | Starts the MCP bridge in the background. |
 | `archestra bridge stop` | Stops the MCP bridge. With auto-start on, it starts again at the next login. |
 | `archestra bridge status` | Shows if the MCP bridge runs, the state of each MCP server, the version, and where the log file is. |
@@ -43,6 +45,21 @@ Every command acts on your own device. Add `--help` to any of them for details.
 | `--foreground` | Runs the MCP bridge in this terminal. Stop it with Ctrl-C. |
 | `--no-open` | Prints the approval link, and does not open the browser. |
 
+## Log In
+
+`archestra login --url <url>` opens a page of your Archestra in the browser. Check that the code there matches the code in your terminal, and click **Log in**. That is the only approval.
+
+Archestra then makes an API key for this device, and the program keeps it in `~/.archestra/login.json`. With it the program acts as you: it can do what you can do, and nothing more. The key shows on your **API keys** page under the name of the device, for example `CLI on MBP-0142`.
+
+| Option | What it does |
+| --- | --- |
+| `--url <url>` | The address of your Archestra. Needed for the first login only. |
+| `--no-open` | Prints the approval link, and does not open the browser. |
+
+A new login on the same device takes the place of the one before it. `archestra logout` deletes the key in Archestra and on your device. If you lost the device, delete the key on the **API keys** page.
+
+The login and the MCP bridge are separate: the MCP bridge has a key of its own, so logging out does not stop it.
+
 ## Update
 
 The MCP bridge updates by itself. When your Archestra offers another version, it installs that version when no tool call is running, and starts again.
@@ -51,7 +68,7 @@ To update manually, run `archestra update`.
 
 ## Uninstall
 
-`archestra uninstall` stops the MCP bridge, unlinks the device from your account, deletes the program and its files, and takes `archestra` off your `PATH`. Your MCP servers and other programs stay.
+`archestra uninstall` stops the MCP bridge, unlinks the device from your account, logs out, deletes the program and its files, and takes `archestra` off your `PATH`. Your MCP servers and other programs stay.
 
 To unlink a device you no longer have, go to **Personal Settings → Device**, and click **Unlink device** next to it.
 
@@ -62,5 +79,6 @@ Everything is in `~/.archestra`. On Windows, `~` is `%USERPROFILE%`.
 | File | What it holds |
 | --- | --- |
 | `~/.archestra/bin/archestra` | The program. |
+| `~/.archestra/login.json` | The address of your Archestra and the key of `archestra login`. Only you can read it. |
 | `~/.archestra/mcp-bridge/config.yaml` | The key of your device and the servers you connected. Archestra rewrites it, so do not edit it. |
 | `~/.archestra/mcp-bridge/mcp-bridge.log` | The log of the MCP bridge, with the errors your MCP servers print. |

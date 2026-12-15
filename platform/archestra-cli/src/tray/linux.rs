@@ -634,7 +634,9 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]): the badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// starts again from a program that an update installed meanwhile
+/// ([`super::instance::restart_for_installed`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -646,6 +648,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *lock(&shared.check) = check;
+            // An update installed another program while the tray icon ran:
+            // it starts again from it, when no run or dialog is open.
+            if super::instance::restart_for_installed(
+                &shared.home,
+                super::instance::at_start(&shared.home),
+                shared.runs.quiet(),
+            ) {
+                let _ = shared.events.send(Event::Restart);
+            }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
@@ -672,6 +683,8 @@ fn current_base_url(home: &Path) -> Option<String> {
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
     std::thread::spawn(move || {
+        // The restart after an update waits for it ([`Runs::quiet`]).
+        let _working = shared.runs.work();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let seams = Seams {
@@ -725,10 +738,7 @@ fn restart(shared: &Arc<Shared>) -> bool {
         Ok(_) => true,
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
-            let text = format!(
-                "The update is installed. Quit and start {} again to use it.",
-                shared.product()
-            );
+            let text = actions::restart_to_use(&shared.product());
             notify(
                 shared,
                 Notice {

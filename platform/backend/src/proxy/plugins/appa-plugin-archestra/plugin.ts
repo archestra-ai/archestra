@@ -21,6 +21,7 @@ import {
   truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { isOrdinaryAskUserQuestion } from "@/archestra-mcp-server/chat";
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import {
   type AllowedCacheKey,
@@ -3208,6 +3209,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     ) {
       return call;
     }
+    // A question the gateway would refuse stays its call, so the gateway
+    // refuses it rather than the client showing it.
+    if (
+      !review &&
+      !direct &&
+      !isOrdinaryAskUserQuestion(argumentRecordOf(call.arguments))
+    )
+      return call;
     const parsed = direct ?? parseAskUserArguments(call.arguments);
     if (!parsed) return call;
     if (parsed.allowMultiple && native.supportsMultiple === false) return call;

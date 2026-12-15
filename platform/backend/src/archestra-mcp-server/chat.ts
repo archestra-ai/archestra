@@ -262,7 +262,7 @@ const registry = defineArchestraTools([
       // route the offer to ask_user, but it cannot soften or replace the review.
       const effectiveArgs = inspectable?.card ?? promptArgs;
       const labels = effectiveArgs.options.map((option) => option.label);
-      if (new Set(labels).size !== labels.length) {
+      if (!hasDistinctLabels(effectiveArgs.options)) {
         return errorResult("Give each option a different label.");
       }
       // A guardrail review is a decision, so only ordinary questions take text.
@@ -452,6 +452,20 @@ export const toolEntries = registry.toolEntries;
 // === Exports ===
 
 export const tools = registry.tools;
+
+/**
+ * Whether model-written ask_user arguments make an ordinary question this
+ * tool would show. A proxy that hands the call to a client's own question
+ * tool checks it first, so the client never shows one the gateway refuses.
+ */
+export function isOrdinaryAskUserQuestion(args: unknown): boolean {
+  const parsed = OrdinaryAskUserSchema.safeParse(args);
+  return parsed.success && hasDistinctLabels(parsed.data.options);
+}
+
+function hasDistinctLabels(options: readonly { label: string }[]): boolean {
+  return new Set(options.map((option) => option.label)).size === options.length;
+}
 
 const REVIEW_NO_LONGER_PENDING =
   "This review is no longer pending. No ruling was recorded. Keep the call blocked and do not reopen the review automatically.";

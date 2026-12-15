@@ -22,15 +22,18 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 9] = [
+const STEP_TYPES: [&str; 12] = [
     "fileWrite",
     "jsonSet",
     "jsonRemove",
     "jsonListAdd",
     "jsonStringLines",
+    "tomlSet",
+    "tomlRemove",
     "command",
     "profileBlock",
     "claudeCodeMarketplace",
+    "codexMarketplace",
     "note",
 ];
 
@@ -133,9 +136,12 @@ pub enum Action {
     JsonRemove(JsonRemove),
     JsonListAdd(JsonListAdd),
     JsonStringLines(JsonStringLines),
+    TomlSet(JsonSet),
+    TomlRemove(JsonRemove),
     Command(CommandStep),
     ProfileBlock(ProfileBlock),
     ClaudeCodeMarketplace(Marketplace),
+    CodexMarketplace(Marketplace),
     Note(Note),
 }
 
@@ -179,7 +185,8 @@ impl FileMode {
     }
 }
 
-/// Sets the value at a key path of a JSON object file.
+/// Sets the value at a key path of a JSON object file (`jsonSet`), or of a
+/// TOML file (`tomlSet`: an object is a table).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsonSet {
@@ -190,7 +197,8 @@ pub struct JsonSet {
     pub if_absent: bool,
 }
 
-/// Removes a key, when it is there and `when` matches.
+/// Removes a key, when it is there and `when` matches: of a JSON file
+/// (`jsonRemove`) or of a TOML file (`tomlRemove`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsonRemove {
@@ -333,7 +341,9 @@ pub struct Shells {
     pub powershell: Option<String>,
 }
 
-/// Registers Claude Code's marketplace (program code, Claude Code only).
+/// Registers the skills marketplace with the app's own command: Claude
+/// Code's (`claudeCodeMarketplace`) or Codex's (`codexMarketplace`, which
+/// has no `autoUpdate`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Marketplace {
@@ -662,16 +672,22 @@ impl Plan {
             .filter(|detail| !detail.is_empty())
     }
 
-    /// The path bases the plan uses. A marketplace step uses Claude Code's
-    /// config folder.
+    /// The path bases the plan uses. A marketplace step uses the config
+    /// folder of its app.
     pub fn bases(&self) -> BTreeSet<Base> {
         let mut bases = BTreeSet::new();
         for step in &self.steps {
             step.action.visit_paths(&mut |path| {
                 bases.insert(path.base);
             });
-            if matches!(step.action, Action::ClaudeCodeMarketplace(_)) {
-                bases.insert(Base::ClaudeConfigDir);
+            match step.action {
+                Action::ClaudeCodeMarketplace(_) => {
+                    bases.insert(Base::ClaudeConfigDir);
+                }
+                Action::CodexMarketplace(_) => {
+                    bases.insert(Base::CodexHome);
+                }
+                _ => {}
             }
         }
         bases
@@ -697,13 +713,14 @@ impl Place {
         let key = |at: &[String]| at.iter().cloned().map(Segment::Key).collect();
         match action {
             Action::JsonSet(JsonSet { file, at, .. })
+            | Action::TomlSet(JsonSet { file, at, .. })
             | Action::JsonListAdd(JsonListAdd { file, at, .. })
             | Action::JsonStringLines(JsonStringLines { file, at, .. }) => vec![Self::Json {
                 file: file.clone(),
                 at: key(at),
                 removal: false,
             }],
-            Action::JsonRemove(remove) => vec![Self::Json {
+            Action::JsonRemove(remove) | Action::TomlRemove(remove) => vec![Self::Json {
                 file: remove.file.clone(),
                 at: remove.at.clone(),
                 removal: true,
@@ -722,6 +739,18 @@ impl Place {
                         "extraKnownMarketplaces".to_owned(),
                         marketplace.name.clone(),
                     ]),
+                    removal: false,
+                },
+            ],
+            // The marketplace's table in Codex's config.toml.
+            Action::CodexMarketplace(marketplace) => vec![
+                Self::Marketplace(marketplace.name.clone()),
+                Self::Json {
+                    file: PathRef {
+                        base: Base::CodexHome,
+                        rel: "config.toml".to_owned(),
+                    },
+                    at: key(&["marketplaces".to_owned(), marketplace.name.clone()]),
                     removal: false,
                 },
             ],
@@ -811,7 +840,14 @@ impl Step {
             Action::JsonSet(JsonSet { at, .. })
             | Action::JsonListAdd(JsonListAdd { at, .. })
             | Action::JsonStringLines(JsonStringLines { at, .. }) => check_at(at),
-            Action::JsonRemove(remove) => check_segments(&remove.at),
+            Action::TomlSet(set) => {
+                check_at(&set.at)?;
+                if set.value.is_null() {
+                    return Err("its value is null, which TOML cannot hold".to_owned());
+                }
+                Ok(())
+            }
+            Action::JsonRemove(remove) | Action::TomlRemove(remove) => check_segments(&remove.at),
             Action::Command(command) => {
                 check_argv(&command.argv, plan, app)?;
                 if let Some(argv) = &command.undo.argv {
@@ -835,7 +871,7 @@ impl Step {
                 Ok(())
             }
             Action::ProfileBlock(profile) => check_profile_block(profile),
-            Action::ClaudeCodeMarketplace(marketplace) => {
+            Action::ClaudeCodeMarketplace(marketplace) | Action::CodexMarketplace(marketplace) => {
                 let name = &marketplace.name;
                 if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':'])
                 {
@@ -857,8 +893,8 @@ impl Action {
     pub(crate) fn visit_paths(&self, visit: &mut dyn FnMut(&PathRef)) {
         match self {
             Self::FileWrite(step) => visit(&step.path),
-            Self::JsonSet(step) => visit(&step.file),
-            Self::JsonRemove(step) => visit(&step.file),
+            Self::JsonSet(step) | Self::TomlSet(step) => visit(&step.file),
+            Self::JsonRemove(step) | Self::TomlRemove(step) => visit(&step.file),
             Self::JsonListAdd(step) => visit(&step.file),
             Self::JsonStringLines(step) => visit(&step.file),
             Self::Command(step) => {
@@ -869,7 +905,10 @@ impl Action {
                     visit(&present.file);
                 }
             }
-            Self::ProfileBlock(_) | Self::ClaudeCodeMarketplace(_) | Self::Note(_) => {}
+            Self::ProfileBlock(_)
+            | Self::ClaudeCodeMarketplace(_)
+            | Self::CodexMarketplace(_)
+            | Self::Note(_) => {}
         }
     }
 }

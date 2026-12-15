@@ -22,7 +22,7 @@ use super::journal::{
     self, Journal, JournalEntry, JournalError, JournalMode, JournalState, JournalWriter,
 };
 use super::lock::{AppLock, LockError, LockStats};
-use super::paths::{Base, CLAUDE_CONFIG_DIR, Environment, Paths};
+use super::paths::{Base, CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, Paths};
 use super::plan::{Action, AppSpec, PROGRAM_VERSION, Part, Plan, PlanError};
 use super::progress::{Line, Progress};
 use super::receipt::{
@@ -280,8 +280,8 @@ fn now() -> String {
     crate::bridge::timestamp::format(SystemTime::now())
 }
 
-/// What the commands of a setup start with: its home folder and Claude
-/// Code's config folder, and the `PATH` of the environment.
+/// What the commands of a setup start with: its home folder, Claude
+/// Code's config folder and Codex's, and the `PATH` of the environment.
 pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
     let mut set = Vec::new();
     let mut remove = Vec::new();
@@ -296,6 +296,15 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
             Some(value) => set.push((CLAUDE_CONFIG_DIR.to_owned(), value.to_owned())),
             None => remove.push(CLAUDE_CONFIG_DIR.to_owned()),
         },
+    }
+    match paths.codex_home_variable() {
+        Some(Some(dir)) => set.push((CODEX_HOME.to_owned(), dir.into_os_string())),
+        Some(None) => remove.push(CODEX_HOME.to_owned()),
+        None => {
+            if let Some(value) = env.var(CODEX_HOME) {
+                set.push((CODEX_HOME.to_owned(), value.to_owned()));
+            }
+        }
     }
     CommandEnv {
         path: env.var("PATH").map(ToOwned::to_owned),
@@ -936,6 +945,7 @@ impl AppSession<'_, '_> {
                     Base::ArchestraDir,
                     Base::ClaudeConfigDir,
                     Base::ClaudeConfigHome,
+                    Base::CodexHome,
                 ];
                 let receipt = Receipt {
                     format: RECEIPT_FORMAT,
@@ -1169,7 +1179,7 @@ struct Made {
 
 fn made_by(undo: &Undo) -> Option<Made> {
     let (file, at, created_parents, created_file, created_dirs, blank) = match undo {
-        Undo::JsonKey(e) => (
+        Undo::JsonKey(e) | Undo::TomlKey(e) => (
             &e.file,
             &e.at,
             e.created_parents,
@@ -1232,7 +1242,7 @@ fn take_over_made(gone: &UndoEntry, entries: &mut [UndoEntry]) {
     };
     for entry in entries {
         let (file, at, created_parents, created_file, created_dirs, blank) = match &mut entry.undo {
-            Undo::JsonKey(e) => (
+            Undo::JsonKey(e) | Undo::TomlKey(e) => (
                 &e.file,
                 &e.at,
                 &mut e.created_parents,

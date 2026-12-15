@@ -21,6 +21,7 @@ use super::profile::{self, Markers, TakeOut, Text};
 
 pub use super::profile::BlockText;
 use super::progress::{Line, Progress};
+use super::toml_text::is_toml;
 
 /// One undo entry: what one step did, and how it is undone. Entries are
 /// kept in the order the steps ran, and replayed backwards.
@@ -47,6 +48,12 @@ pub enum Undo {
     ProfileBlock(ProfileBlockEntry),
     Command(CommandEntry),
     ClaudeCodeMarketplace(MarketplaceEntry),
+    /// A TOML key the setup set (Codex's `config.toml`). The fields are
+    /// those of a JSON key; `blank` is not used.
+    TomlKey(JsonKey),
+    /// A TOML key the setup removed; `position` and `text` are not used.
+    TomlKeyRemoved(JsonKeyRemoved),
+    CodexMarketplace(CodexMarketplaceEntry),
 }
 
 /// The state of a key before a change: absent, or a value.
@@ -406,6 +413,10 @@ pub struct StoredKey {
 impl StoredKey {
     /// `true` when the key is in the file now.
     pub(crate) fn exists(&self) -> bool {
+        if is_toml(&self.file) {
+            return super::steps::toml::read_file(&self.file)
+                .is_some_and(|document| document.get(&self.at).is_some());
+        }
         std::fs::read(&self.file)
             .ok()
             .and_then(|bytes| Document::parse(&bytes).ok())
@@ -463,6 +474,42 @@ impl fmt::Debug for MarketplaceEntry {
     }
 }
 
+/// Codex's marketplace, registered by the setup.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexMarketplaceEntry {
+    pub name: String,
+    pub was_present: bool,
+    pub codex_home: PathBuf,
+    /// In a journal only, never in a receipt: the earlier setup's source,
+    /// which a rollback registers again. It holds a credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<CodexMarketplaceRestore>,
+}
+
+/// The source of a Codex marketplace that a run replaced.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexMarketplaceRestore {
+    /// The earlier source, when `codex plugin marketplace add` can
+    /// register it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    /// This run's clone URL.
+    pub current: String,
+}
+
+impl fmt::Debug for CodexMarketplaceEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CodexMarketplaceEntry")
+            .field("name", &self.name)
+            .field("was_present", &self.was_present)
+            .field("codex_home", &self.codex_home)
+            .field("restore", &self.restore.as_ref().map(|_| "<hidden>"))
+            .finish()
+    }
+}
+
 /// What an entry changes: two entries with the same target are the same
 /// change of two setups (contract §5, "same target").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -487,6 +534,9 @@ impl UndoEntry {
             Undo::ProfileBlock(e) => Target::Block(e.file.clone(), e.block.clone()),
             Undo::Command(_) => Target::Step(self.step_id.clone()),
             Undo::ClaudeCodeMarketplace(e) => Target::Marketplace(e.name.clone()),
+            Undo::TomlKey(e) => Target::Json("tomlKey", e.file.clone(), e.at.clone()),
+            Undo::TomlKeyRemoved(e) => Target::Json("tomlKeyRemoved", e.file.clone(), e.at.clone()),
+            Undo::CodexMarketplace(e) => Target::Marketplace(format!("codex:{}", e.name)),
         }
     }
 
@@ -512,13 +562,19 @@ impl UndoEntry {
                     .join("plugins")
                     .join("known_marketplaces.json"),
             ],
+            Undo::TomlKey(e) => vec![e.file.clone()],
+            Undo::TomlKeyRemoved(e) => vec![e.file.clone()],
+            Undo::CodexMarketplace(e) => vec![e.codex_home.join("config.toml")],
         }
     }
 
     /// Commands and the marketplace: undone after the file-level entries
     /// in a disconnect.
     pub fn is_command(&self) -> bool {
-        matches!(self.undo, Undo::Command(_) | Undo::ClaudeCodeMarketplace(_))
+        matches!(
+            self.undo,
+            Undo::Command(_) | Undo::ClaudeCodeMarketplace(_) | Undo::CodexMarketplace(_)
+        )
     }
 }
 
@@ -528,7 +584,9 @@ impl fmt::Display for UndoEntry {
             Undo::JsonKey(JsonKey { file, at, .. })
             | Undo::JsonKeyRemoved(JsonKeyRemoved { file, at, .. })
             | Undo::JsonListItems(JsonListItems { file, at, .. })
-            | Undo::JsonStringLines(JsonStringLines { file, at, .. }) => {
+            | Undo::JsonStringLines(JsonStringLines { file, at, .. })
+            | Undo::TomlKey(JsonKey { file, at, .. })
+            | Undo::TomlKeyRemoved(JsonKeyRemoved { file, at, .. }) => {
                 write!(f, "{} in {}", at.join("."), file.display())
             }
             Undo::File(e) => write!(f, "{}", e.path.display()),
@@ -540,6 +598,7 @@ impl fmt::Display for UndoEntry {
                 None => write!(f, "the result of step \"{}\"", self.step_id),
             },
             Undo::ClaudeCodeMarketplace(e) => write!(f, "the \"{}\" marketplace", e.name),
+            Undo::CodexMarketplace(e) => write!(f, "the \"{}\" Codex marketplace", e.name),
         }
     }
 }
@@ -579,7 +638,8 @@ impl fmt::Display for LeftAlone {
     }
 }
 
-const CHANGED_SINCE: &str = "it was changed after the setup wrote it, so it was left as it is";
+pub(crate) const CHANGED_SINCE: &str =
+    "it was changed after the setup wrote it, so it was left as it is";
 
 /// Parents and files that an undo could not remove yet because something
 /// was still in them (a command that runs later can empty them).
@@ -593,6 +653,25 @@ pub(crate) struct Tidy {
     /// The blank text the file had before the setup: it goes back when the
     /// file is `{}`.
     blank: Option<String>,
+}
+
+impl Tidy {
+    /// The tidy of a TOML file: its empty parent tables, and the file
+    /// itself when the setup made it and it is empty.
+    pub(crate) fn toml(
+        file: &Path,
+        parents: Vec<Vec<String>>,
+        delete_file: bool,
+        folders: Vec<PathBuf>,
+    ) -> Self {
+        Self {
+            file: file.to_path_buf(),
+            parents,
+            delete_file,
+            folders,
+            blank: None,
+        }
+    }
 }
 
 /// What undoing one entry did.
@@ -658,6 +737,14 @@ pub(crate) fn undo_one(
         Undo::ProfileBlock(e) => undo_profile_block(e, cx, &reverse, journal),
         Undo::Command(e) => undo_command(e, cx).map(|()| Undone::default()),
         Undo::ClaudeCodeMarketplace(e) => super::marketplace::undo(e, cx),
+        Undo::TomlKey(e) => super::steps::toml::undo_key(e, cx, &reverse, journal),
+        Undo::TomlKeyRemoved(e) => {
+            if mode == Mode::Disconnect && e.owned {
+                return Ok(Undone::default());
+            }
+            super::steps::toml::undo_key_removed(e, cx, &reverse, journal)
+        }
+        Undo::CodexMarketplace(e) => super::codex_marketplace::undo(e, mode, cx),
     }
 }
 
@@ -734,7 +821,7 @@ struct JsonUndone {
     deleted: bool,
 }
 
-fn left_alone(file: &Path, at: &[String], reason: &str) -> Option<LeftAlone> {
+pub(crate) fn left_alone(file: &Path, at: &[String], reason: &str) -> Option<LeftAlone> {
     Some(LeftAlone {
         file: file.to_path_buf(),
         key: at.join("."),
@@ -1477,6 +1564,9 @@ pub(crate) fn remove_matching(
     at: &[Segment],
     when: Option<&When>,
 ) -> Result<(), StepError> {
+    if is_toml(file) {
+        return super::steps::toml::remove_matching(cx, file, at, when);
+    }
     let json_error = StepError::json(file);
     let result = edit::json_edit(
         &cx.edit,
@@ -1579,6 +1669,13 @@ pub(crate) fn replay(
 /// was blank before the setup and is `{}` now gets its blank text back.
 pub(crate) fn tidy(cx: &UndoCx<'_>, items: &[Tidy]) {
     for item in items {
+        if is_toml(&item.file) {
+            super::steps::toml::tidy(cx, &item.file, &item.parents, item.delete_file);
+            if !item.file.exists() {
+                files::remove_empty_folders(&item.folders);
+            }
+            continue;
+        }
         let json_error = StepError::json(&item.file);
         let result = edit::json_edit(
             &cx.edit,

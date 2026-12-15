@@ -5,28 +5,14 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "./client-icon";
 import { CONNECT_CLIENTS } from "./clients";
+import { PROGRAM_NAME } from "./connect-program.utils";
 import { GatewayLink } from "./gateway-link";
+import { joinNames } from "./program-request.utils";
 
-/**
- * What the browser shows once a terminal's connection request is approved:
- * the installer is waiting in the terminal, so the card sends the reader back
- * there and shows the prompts they are about to answer.
- */
-export function ApprovedHandoff({
-  clientId,
-  clientLabel,
-  appName,
-  platform,
-  gateway,
-  mcpServerName,
-  proxySelected,
-  skillsSelected,
-  clientSteps,
-}: {
+/** One app the approval connects, and what its setup gives it. */
+export interface HandoffApp {
   clientId: string;
   clientLabel: string;
-  appName: string;
-  platform: string;
   /** The gateway whose tools the client gets; null when tools are left out. */
   gateway: { id: string; name: string } | null;
   /** The name the client lists the gateway under, as the installer prints it. */
@@ -35,24 +21,58 @@ export function ApprovedHandoff({
   skillsSelected: boolean;
   /** What is left to do inside the client itself, such as Cursor's sign-in. */
   clientSteps: ReactNode;
+}
+
+/**
+ * What the browser shows once a connection request is approved. The
+ * installer is waiting in its terminal, so the card sends the reader back
+ * there and shows the lines they are about to see. The `archestra` program
+ * runs from its command or from a link, with or without a terminal, so the
+ * card says only that it finishes the setup. The installer connects one app;
+ * the program can connect several.
+ */
+export function ApprovedHandoff({
+  apps,
+  appName,
+  platform,
+  program = false,
+}: {
+  apps: readonly HandoffApp[];
+  appName: string;
+  platform: string;
+  /** The `archestra` program made the request, not the installer. */
+  program?: boolean;
 }) {
-  const client = CONNECT_CLIENTS.find((c) => c.id === clientId);
-  const desktop = clientId === "claude-desktop";
-  const lines = terminalLines({
-    clientId,
-    clientLabel,
-    appName,
-    platform,
-    gatewayName: gateway ? mcpServerName : null,
-  });
+  const several = apps.length > 1;
+  const desktop = !several && apps[0]?.clientId === "claude-desktop";
+  const labels = joinNames(apps.map((app) => app.clientLabel));
+  const lines = program
+    ? []
+    : terminalLines({
+        clientId: apps[0]?.clientId ?? "",
+        clientLabel: apps[0]?.clientLabel ?? "",
+        appName,
+        platform,
+        gatewayName: apps[0]?.gateway ? apps[0].mcpServerName : null,
+      });
   const firstPrompt = lines.findIndex((line) => line.kind === "prompt");
+  const clients = apps.flatMap((app) => {
+    const client = CONNECT_CLIENTS.find((c) => c.id === app.clientId);
+    return client ? [client] : [];
+  });
 
   return (
     <div className="space-y-5">
       <div className="flex items-start gap-3">
-        {client && (
-          <div className="relative shrink-0">
-            <ClientIcon client={client} size={40} />
+        {clients.length > 0 && (
+          <div className="relative flex shrink-0 gap-1.5">
+            {clients.map((client) => (
+              <ClientIcon
+                key={client.id}
+                client={client}
+                size={several ? 28 : 40}
+              />
+            ))}
             <CircleCheck
               aria-hidden
               className="absolute -right-1.5 -bottom-1.5 size-5 rounded-full bg-background text-emerald-600 dark:text-emerald-400"
@@ -64,40 +84,59 @@ export function ApprovedHandoff({
             Approved in the browser
           </p>
           <h2 className="text-base font-semibold leading-tight tracking-tight">
-            {desktop
-              ? "Finish in the setup terminal"
-              : "Switch back to your terminal"}
+            {program
+              ? `${PROGRAM_NAME} finishes the setup`
+              : desktop
+                ? "Finish in the setup terminal"
+                : "Switch back to your terminal"}
           </h2>
           <p className="text-muted-foreground">
             {desktop
-              ? `It applies the settings and restarts ${clientLabel}, so finish any active tasks there first. You can close this tab.`
-              : `The installer is waiting there to finish connecting ${clientLabel} to ${appName}. You can close this tab.`}
+              ? `It applies the settings and restarts ${labels}, so finish any active tasks there first. You can close this tab.`
+              : program
+                ? `It connects ${labels} to ${appName} on that computer. You can close this tab.`
+                : `The installer is waiting there to finish connecting ${labels} to ${appName}. You can close this tab.`}
           </p>
         </div>
       </div>
 
-      <figure className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 shadow-sm">
-        <div className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2">
-          <span aria-hidden className="flex gap-1.5">
-            <span className="size-2.5 rounded-full bg-zinc-700" />
-            <span className="size-2.5 rounded-full bg-zinc-700" />
-            <span className="size-2.5 rounded-full bg-zinc-700" />
-          </span>
-          <figcaption className="text-[11px] font-medium text-zinc-500">
-            Next in your terminal
-          </figcaption>
-        </div>
-        <div className="space-y-2 overflow-x-auto px-4 py-3.5 font-mono text-xs leading-relaxed">
-          {lines.map((line, index) => (
-            <TerminalLine
-              key={`${line.kind}-${line.text}`}
-              line={line}
-              waiting={index === firstPrompt}
-            />
-          ))}
-        </div>
-      </figure>
+      {lines.length > 0 && (
+        <figure className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 shadow-sm">
+          <div className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2">
+            <span aria-hidden className="flex gap-1.5">
+              <span className="size-2.5 rounded-full bg-zinc-700" />
+              <span className="size-2.5 rounded-full bg-zinc-700" />
+              <span className="size-2.5 rounded-full bg-zinc-700" />
+            </span>
+            <figcaption className="text-[11px] font-medium text-zinc-500">
+              Next in your terminal
+            </figcaption>
+          </div>
+          <div className="space-y-2 overflow-x-auto px-4 py-3.5 font-mono text-xs leading-relaxed">
+            {lines.map((line, index) => (
+              <TerminalLine
+                key={`${line.kind}-${line.text}`}
+                line={line}
+                waiting={index === firstPrompt}
+              />
+            ))}
+          </div>
+        </figure>
+      )}
 
+      {apps.map((app) => (
+        <AppGets key={app.clientId} app={app} />
+      ))}
+    </div>
+  );
+}
+
+/** What one app gets, and what is left to do in it. */
+function AppGets({ app }: { app: HandoffApp }) {
+  const { clientLabel, gateway, skillsSelected, proxySelected, clientSteps } =
+    app;
+  return (
+    <>
       {(gateway || skillsSelected || proxySelected) && (
         <section className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">
@@ -132,7 +171,7 @@ export function ApprovedHandoff({
           <div>{clientSteps}</div>
         </section>
       )}
-    </div>
+    </>
   );
 }
 

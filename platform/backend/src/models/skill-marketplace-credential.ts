@@ -105,6 +105,23 @@ class SkillMarketplaceCredentialModel {
       .returning({ id: schema.skillMarketplaceCredentialsTable.id });
     return deleted.length;
   }
+
+  /** Drop the credentials one setup minted, when that setup is revoked. */
+  static async deleteForConnectionSetup(params: {
+    connectionSetupId: string;
+    tx: Transaction;
+  }): Promise<number> {
+    const deleted = await params.tx
+      .delete(schema.skillMarketplaceCredentialsTable)
+      .where(
+        eq(
+          schema.skillMarketplaceCredentialsTable.connectionSetupId,
+          params.connectionSetupId,
+        ),
+      )
+      .returning({ id: schema.skillMarketplaceCredentialsTable.id });
+    return deleted.length;
+  }
 }
 
 export default SkillMarketplaceCredentialModel;

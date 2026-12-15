@@ -22,6 +22,8 @@ export const CacheKey = {
   OpenAppaPolicyCheck: "openappa-policy-check",
   ClientConnection: "client-connection",
   ClientConnectionRateLimit: "client-connection-rate-limit",
+  /** Public `archestra` program routes (connect manifest, known origins) per IP */
+  ArchestraCliRateLimit: "archestra-cli-rate-limit",
   DesktopDeviceSignIn: "desktop-device-sign-in",
   DesktopDeviceSignInRateLimit: "desktop-device-sign-in-rate-limit",
   DesktopMcpInstallAttempt: "desktop-mcp-install-attempt",

@@ -40,7 +40,7 @@ test("tool listing shares membership across catalogs and reloads it on the next 
   const measured = await recordQueries(() =>
     mcpClient.resolveToolInstallsForCaller(params),
   );
-  expect(measured.result).toEqual(expected);
+  expect(measured.result.installByToolName).toEqual(expected);
   expect(
     measured.statements.filter((statement) =>
       statement.includes('from "team_member"'),
@@ -54,7 +54,9 @@ test("tool listing shares membership across catalogs and reloads it on the next 
         eq(schema.teamMembersTable.userId, user.id),
       ),
     );
-  expect(await mcpClient.resolveToolInstallsForCaller(params)).toEqual(
-    new Map(),
+  const next = await mcpClient.resolveToolInstallsForCaller(params);
+  expect(next.installByToolName).toEqual(new Map());
+  expect(next.refusalByToolName).toEqual(
+    new Map(tools.map((tool) => [tool.name, "no_install"])),
   );
 });

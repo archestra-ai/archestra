@@ -19,12 +19,6 @@ import {
   resolveDynamicTool,
 } from "./dynamic-tools";
 
-vi.mock("@/clients/mcp-client", () => ({
-  default: {
-    executeToolCallForOwner: vi.fn(),
-  },
-}));
-
 const QUERY_KNOWLEDGE_SOURCES_FULL_NAME = getArchestraToolFullName(
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
 );
@@ -42,7 +36,9 @@ describe("Auto-tool-mode exclusions", () => {
   let context: ArchestraContext;
 
   beforeEach(async ({ makeAgent, makeMember, makeOrganization, makeUser }) => {
-    vi.clearAllMocks();
+    vi.spyOn(mcpClient, "executeToolCallForOwner").mockRejectedValue(
+      new Error("Unexpected upstream call"),
+    );
     const org = await makeOrganization();
     organizationId = org.id;
     const user = await makeUser();

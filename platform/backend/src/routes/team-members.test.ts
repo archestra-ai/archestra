@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import { AgentToolModel, TeamModel } from "@/models";
+import { AgentToolModel, MemberModel, TeamModel } from "@/models";
 import AgentTeamModel from "@/models/agent-team";
 import AuditLogModel from "@/models/audit-log";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -33,6 +33,12 @@ describe("team routes", () => {
   let app: FastifyInstanceWithZod;
   let adminUser: User;
   let organizationId: string;
+
+  // Team grants resolve the stored organization role even when the route's
+  // permission check is mocked. An admin has access to every team.
+  async function setCallerMemberRole() {
+    await MemberModel.updateRole(adminUser.id, organizationId, "member");
+  }
 
   beforeEach(async ({ makeAdmin, makeMember, makeOrganization }) => {
     vi.clearAllMocks();
@@ -416,6 +422,7 @@ describe("team routes", () => {
       makeTeam,
       makeTeamMember,
     }) => {
+      await setCallerMemberRole();
       const parent = await makeTeam(organizationId, adminUser.id);
       await makeTeamMember(parent.id, adminUser.id);
       vi.mocked(hasPermission).mockResolvedValue({
@@ -435,10 +442,11 @@ describe("team routes", () => {
       );
     });
 
-    test("lets a direct parent-team admin create a child without org-wide team management", async ({
+    test("lets a parent team editor create a child without org-wide team management", async ({
       makeTeam,
       makeTeamMember,
     }) => {
+      await setCallerMemberRole();
       const parent = await makeTeam(organizationId, adminUser.id);
       await makeTeamMember(parent.id, adminUser.id, { manages: true });
       vi.mocked(hasPermission).mockResolvedValue({
@@ -1276,6 +1284,7 @@ describe("team routes", () => {
     test("allows identity-provider readers to list external groups without team access", async ({
       makeTeam,
     }) => {
+      await setCallerMemberRole();
       const team = await makeTeam(organizationId, adminUser.id);
       // The caller is not a team manager and not a team member — they only
       // hold identityProvider:read (group sync is IdP configuration).
@@ -1297,6 +1306,7 @@ describe("team routes", () => {
     test("hides external groups from callers with neither team access nor identity-provider read", async ({
       makeTeam,
     }) => {
+      await setCallerMemberRole();
       const team = await makeTeam(organizationId, adminUser.id);
       vi.mocked(hasPermission).mockResolvedValue({
         success: false,
@@ -1314,6 +1324,7 @@ describe("team routes", () => {
     test("identity-provider read alone does not allow adding a mapping", async ({
       makeTeam,
     }) => {
+      await setCallerMemberRole();
       const team = await makeTeam(organizationId, adminUser.id);
       vi.mocked(hasPermission).mockImplementation(async (permissions) =>
         "identityProvider" in permissions

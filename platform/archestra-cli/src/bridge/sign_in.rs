@@ -127,7 +127,7 @@ fn poll_interval(seconds: f64) -> Duration {
 }
 
 /// The name of the device in Archestra: the hostname, with no domain.
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     #[cfg(unix)]
     let hostname = rustix::system::uname()
         .nodename()

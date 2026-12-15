@@ -492,6 +492,7 @@ function PluginDetailView({
           readOnly={isReadOnly}
           pluginSlug={plugin.pluginSlug}
           pluginId={plugin.id}
+          savedLabels={plugin.labels}
           isGithubPlugin={isGithubPlugin}
           activeSection={activeSection}
           nameTaken={nameTaken}

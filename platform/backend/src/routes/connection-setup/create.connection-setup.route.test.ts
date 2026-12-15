@@ -32,6 +32,43 @@ describe("POST /api/connection-setups", () => {
   let organizationId: string;
   let user: User;
 
+  test("a member's entire skill selection must be readable on both marketplace paths", async ({
+    makeSkill,
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const author = await makeUser();
+    await makeMember(author.id, organizationId);
+    const team = await makeTeam(organizationId, user.id);
+    await makeTeamMember(team.id, user.id);
+    const own = await makeSkill(organizationId, { authorId: user.id });
+    const shared = await makeSkill(organizationId, {
+      authorId: author.id,
+      access: { teams: [team.id] },
+    });
+    const personal = await makeSkill(organizationId, { authorId: author.id });
+    for (const clientId of ["chatgpt", "claude-code"]) {
+      const create = (skillIds: string[]) =>
+        app.inject({
+          method: "POST",
+          url: "/api/connection-setups",
+          payload: {
+            clientId,
+            baseUrl: "http://localhost:9000/v1",
+            skills: { skillIds, ttlDays: null },
+          },
+        });
+      const allowed = await create([own.id, shared.id]);
+      expect(allowed.statusCode, allowed.body).toBe(200);
+      const mixed = await create([own.id, personal.id]);
+      expect(mixed.statusCode, mixed.body).toBe(404);
+      const missing = await create([randomUUID()]);
+      expect(mixed.json()).toEqual(missing.json());
+    }
+  });
+
   test("Grok delivers authorized shared skills without native plugin registration", async ({
     makeSkill,
   }) => {
@@ -98,6 +135,37 @@ describe("POST /api/connection-setups", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain("at least one");
+  });
+
+  test("stores whether the skill and plugin lists were left on their defaults", async ({
+    makeSkill,
+  }) => {
+    const skill = await makeSkill(organizationId, {
+      authorId: user.id,
+      access: "org",
+    });
+    const create = async (payload: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/connection-setups",
+        payload: {
+          clientId: "claude-code",
+          baseUrl: "http://localhost:9000/v1",
+          skills: { skillIds: [skill.id], ttlDays: null },
+          ...payload,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return ConnectionSetupModel.findById(response.json().id);
+    };
+    expect(await create({ skillsDefault: true })).toMatchObject({
+      skillsDefault: true,
+      pluginsDefault: false,
+    });
+    expect(await create({})).toMatchObject({
+      skillsDefault: false,
+      pluginsDefault: false,
+    });
   });
 
   test("Grok defaults to native subscription without an organization provider key and requires platform attribution", async () => {

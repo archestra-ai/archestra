@@ -8,10 +8,7 @@ import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { SectionNav } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
-import {
-  useDisableInvitations,
-  useEnterpriseFeature,
-} from "@/lib/config/config.query";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname } from "@/lib/navigation";
 import { useSecretsType } from "@/lib/secrets.query";
@@ -23,6 +20,7 @@ import { AgentsSubnav } from "./agents/_parts/agents-navigation";
 import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
 import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
+import { useCanManageInvitations } from "./users/use-can-manage-invitations";
 
 const PAGE_CONFIG: Record<
   string,
@@ -131,11 +129,6 @@ const PAGE_CONFIG: Record<
 };
 
 /**
- * The invitations half of this page only exists when the deployment allows
- * invitations at all (`ARCHESTRA_AUTH_DISABLE_INVITATIONS`), so the blurb
- * stops promising it when the tab and the invite button are hidden.
- */
-/**
  * The link opens the built-in roles reference, a dialog the enterprise roles
  * page renders; without that feature there is nothing for it to open.
  */
@@ -161,8 +154,7 @@ function RolesDescription() {
 }
 
 function UsersDescription() {
-  const disableInvitations = useDisableInvitations();
-  return disableInvitations === false
+  return useCanManageInvitations()
     ? "Manage users, their roles, and user invitations."
     : "Manage users and their roles.";
 }

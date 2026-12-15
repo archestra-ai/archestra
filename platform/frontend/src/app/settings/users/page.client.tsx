@@ -40,10 +40,9 @@ import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { RoleSelect } from "@/components/ui/role-select";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useSession } from "@/lib/auth/auth.query";
 import { type BulkOutcome, reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
-import { useDisableInvitations } from "@/lib/config/config.query";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import {
   useCanImpersonate,
@@ -74,6 +73,7 @@ import {
   deactivatedUserNote,
   pendingSignupLabel,
 } from "./_parts/user-row-status";
+import { useCanManageInvitations } from "./use-can-manage-invitations";
 
 export default function UsersPageClient() {
   return (
@@ -92,10 +92,7 @@ function UsersPageContent() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const invitationsEnabled = useInvitationsEnabled();
-  // A deployment with invitations turned off has no invitations tab to select,
-  // so a `?tab=invitations` link (a bookmark, or one shared before the flag was
-  // flipped) resolves to the users tab rather than an unreachable panel.
+  const invitationsEnabled = useCanManageInvitations();
   const tabFromUrl = searchParams.get("tab") || "users";
   const activeTab =
     tabFromUrl === "invitations" && invitationsEnabled
@@ -164,21 +161,6 @@ const USER_TABS = [
   { id: "invitations", label: "Invitations" },
 ] as const;
 
-/**
- * Whether this deployment can invite anyone at all.
- *
- * Invitations are a deployment-level switch
- * (`ARCHESTRA_AUTH_DISABLE_INVITATIONS`), not a permission: with them off the
- * invite endpoints refuse, so every invitation affordance — the invite button
- * and the invitations tab — stays hidden rather than leading somewhere that
- * cannot work. `undefined` means the public config is still in flight; treat
- * that as off so the affordance never flashes in and then disappears.
- */
-function useInvitationsEnabled() {
-  const disableInvitations = useDisableInvitations();
-  return disableInvitations === undefined ? false : !disableInvitations;
-}
-
 function TabButtons({
   activeTab,
   onTabChange,
@@ -186,7 +168,7 @@ function TabButtons({
   activeTab: string;
   onTabChange: (tab: string) => void;
 }) {
-  const invitationsEnabled = useInvitationsEnabled();
+  const invitationsEnabled = useCanManageInvitations();
   const tabs = USER_TABS.filter(
     (tab) => tab.id !== "invitations" || invitationsEnabled,
   );
@@ -243,10 +225,9 @@ function TabButtons({
 
 function InviteUserButton({ organizationId }: { organizationId: string }) {
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
-  const { data: canInvite } = useHasPermissions({ invitation: ["create"] });
-  const invitationsEnabled = useInvitationsEnabled();
+  const invitationsEnabled = useCanManageInvitations();
 
-  if (!invitationsEnabled || !canInvite) return null;
+  if (!invitationsEnabled) return null;
 
   return (
     <>

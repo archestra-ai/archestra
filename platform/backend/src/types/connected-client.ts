@@ -1,3 +1,7 @@
+import {
+  ConnectResultDetailsSchema,
+  ConnectResultSignInStateSchema,
+} from "@archestra/shared/connect";
 import { z } from "zod";
 import type { ConnectionSetupPlatform } from "./connection-setup";
 
@@ -20,13 +24,43 @@ export const ConnectedClientSchema = z.object({
   name: z.string(),
   /** Most recent connect for this client. */
   lastConnectedAt: z.date(),
-  /** Machines the client was connected on, most recent first; empty when unknown. */
+  /**
+   * Machines the client is connected on, most recent first; empty when
+   * unknown. For a client with `disconnectedAt`: the machines it was
+   * disconnected on.
+   */
   deviceNames: z.array(z.string()),
   /**
    * Newest MCP gateway or LLM proxy call from this agent in the last 30 days;
    * null when none was seen, e.g. a setup that never ran or was removed.
    */
   lastSeenAt: z.date().nullable(),
+  /**
+   * The parts of the newest setup with their states, as the `archestra`
+   * program reported them; absent when it reported none.
+   */
+  parts: ConnectResultDetailsSchema.shape.parts,
+  /**
+   * The newest setup's sign-in to the MCP gateway, as the program last
+   * reported it, or done when the gateway issued the agent a token since;
+   * absent when nothing reported one. `howTo`: how to sign in by hand.
+   */
+  signIn: z
+    .object({
+      state: ConnectResultSignInStateSchema,
+      at: z.string().optional(),
+      howTo: z.string().optional(),
+    })
+    .optional(),
+  /** When the program last reported the newest setup. */
+  reportedAt: z.string().optional(),
+  /**
+   * For a client that the `archestra` program took off every machine it was
+   * set up on, and kept to connect again: when it did so for the newest
+   * setup. Such a client is not connected, and connects again without
+   * approval. Absent while one of its setups is connected.
+   */
+  disconnectedAt: z.string().optional(),
 });
 export type ConnectedClient = z.infer<typeof ConnectedClientSchema>;
 

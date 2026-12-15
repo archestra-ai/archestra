@@ -24,8 +24,11 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmModels, useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
-import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { useCreateVirtualApiKey } from "@/lib/virtual-api-keys.query";
 import { CreateVirtualKeyDialog } from "./create-virtual-key-dialog";
 
@@ -54,6 +57,7 @@ vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/teams/team.query", () => ({
   useTeams: vi.fn(),
   useMyTeams: vi.fn(),
+  useManagedTeams: vi.fn(),
 }));
 vi.mock("@/lib/hooks/use-app-name");
 // The owner picker searches users over the API; a stand-in picks another one.
@@ -87,6 +91,9 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.clearAllMocks();
   vi.mocked(useFeature).mockReturnValue(undefined);
   vi.mocked(useScopedCapabilities).mockReturnValue(

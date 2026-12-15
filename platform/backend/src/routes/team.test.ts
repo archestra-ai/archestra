@@ -261,7 +261,7 @@ describe("team routes", () => {
           action: "team.updated",
           after: expect.objectContaining({
             externalGroups: expect.arrayContaining([
-              `platform-leads [admin via ${okta.id}]`,
+              `platform-leads [via ${okta.id}]`,
             ]),
           }),
         }),

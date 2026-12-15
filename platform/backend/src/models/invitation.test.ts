@@ -92,30 +92,27 @@ describe("InvitationModel", () => {
     });
   });
 
-  describe("delete", () => {
-    test("should delete invitation successfully", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id);
+  test("deletes only canceled invitations in the matching organization", async ({
+    makeOrganization,
+    makeUser,
+    makeInvitation,
+  }) => {
+    const org = await makeOrganization();
+    const inviter = await makeUser();
+    const invitation = await makeInvitation(org.id, inviter.id);
 
-      await InvitationModel.delete(invitation.id);
-
-      const deletedInvitation = await InvitationModel.getById(invitation.id);
-      expect(deletedInvitation).toBeUndefined();
+    expect(await InvitationModel.deleteCanceled(invitation)).toBeUndefined();
+    await InvitationModel.patch(invitation.id, { status: "canceled" });
+    expect(
+      await InvitationModel.deleteCanceled({
+        id: invitation.id,
+        organizationId: crypto.randomUUID(),
+      }),
+    ).toBeUndefined();
+    expect(await InvitationModel.deleteCanceled(invitation)).toMatchObject({
+      id: invitation.id,
     });
-
-    test("should handle deletion of non-existent invitation gracefully", async () => {
-      const nonExistentId = crypto.randomUUID();
-
-      // Should not throw an error
-      await expect(
-        InvitationModel.delete(nonExistentId),
-      ).resolves.not.toThrow();
-    });
+    expect(await InvitationModel.getById(invitation.id)).toBeUndefined();
   });
 
   describe("accept", () => {

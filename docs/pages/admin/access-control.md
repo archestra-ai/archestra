@@ -120,11 +120,21 @@ An account gets the permissions of every role assigned to it directly, plus the 
 
 <span id="team-roles"></span>
 
-## Team Member and Admin Roles
+## Team Members and Team Permissions
 
-Within each team, a person is a **member** or an **admin**. Members receive the team's grants but cannot manage its limits just by being members. Admins manage only that team's members and settings.
+Team membership and team management are separate. A **member** receives what is shared with the team. Membership alone does not let a person change the team.
 
-Team admins can manage [child-team allocations and member key caps](/docs/llm-proxy/cost-controls/limits#team-limits-and-spend) across their team hierarchy, and see [those teams' costs](/docs/insights/usage#view-your-teams-costs). Their own team's ceiling stays protected unless they also administer a parent team.
+Who can see, edit, or delete a team is set in the team's **Permissions** tab (**Settings → Teams**, **Edit**), the same control as on other items:
+
+| Access          | What it allows                                                          |
+| --------------- | ----------------------------------------------------------------------- |
+| **Can read**    | See the team and its members.                                           |
+| **Can edit**    | Also change the team's details, its members, and its synced groups.     |
+| **Full access** | Also delete the team and change who has access to it.                   |
+
+The person who creates a team gets **Full access** to it. Roles with [`team:update`](/docs/reference/permissions#team:update) or [`team:delete`](/docs/reference/permissions#team:delete) keep that right on every team. To give access to every team at once, use **Permissions** beside **Create Team**.
+
+People who can edit a team are its team admins. Team admins can manage [child-team allocations and member key caps](/docs/llm-proxy/cost-controls/limits#team-limits-and-spend) across their team hierarchy, and see [those teams' costs](/docs/insights/usage#view-your-teams-costs). Their own team's ceiling stays protected unless they can also edit a parent team.
 
 <span id="delegation-and-concurrent-edits"></span>
 

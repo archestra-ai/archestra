@@ -132,6 +132,35 @@ class KbFileModel {
       );
   }
 
+  /** Load visible names and the requested permission together, without file bytes. */
+  static async findMutationTargets(params: {
+    ids: string[];
+    organizationId: string;
+    userId: string;
+    action: "update" | "delete";
+  }) {
+    if (params.ids.length === 0) return [];
+    const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
+      organizationId: params.organizationId,
+      userId: params.userId,
+    });
+    const files = schema.kbFilesTable;
+    return db
+      .select({
+        id: files.id,
+        filename: files.filename,
+        allowed: KbFileModel.hasGrant(principal, params.action),
+      })
+      .from(files)
+      .where(
+        and(
+          eq(files.organizationId, params.organizationId),
+          inArray(files.id, params.ids),
+          KbFileModel.hasGrant(principal, "read"),
+        ),
+      );
+  }
+
   static async create(params: {
     organizationId: string;
     directoryId: string | null;
@@ -195,6 +224,10 @@ class KbFileModel {
     data: Buffer;
     contentHash: string;
   }) {
+    const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
+      organizationId: params.organizationId,
+      userId: params.uploadedBy,
+    });
     const content = {
       filename: params.filename,
       mimeType: params.mimeType,
@@ -226,6 +259,7 @@ class KbFileModel {
             eq(schema.kbFilesTable.organizationId, params.organizationId),
             eq(schema.kbFilesTable.uploadedBy, params.uploadedBy),
             eq(schema.kbFilesTable.storageProvider, "db"),
+            KbFileModel.hasGrant(principal, "update"),
           ),
         })
         .returning();
@@ -949,16 +983,28 @@ class KbFileModel {
     organizationId: string;
     viewer: KbFileViewer;
   }) {
+    const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
+      organizationId: params.organizationId,
+      userId: params.viewer.userId,
+    });
+    return KbFileModel.hasGrant(principal, "read");
+  }
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  private static hasGrant(
+    principal: GrantPrincipal,
+    action: "read" | "update" | "delete",
+  ) {
     return ResourcePermissionPolicyModel.grantCondition({
-      ...(await ResourcePermissionSubjectModel.resolvePrincipal({
-        organizationId: params.organizationId,
-        userId: params.viewer.userId,
-      })),
+      ...principal,
       resource: "knowledgeFile",
       scopeColumn: schema.kbFilesTable.id,
-      action: "read",
+      action,
     });
   }
+  // SPDX-SnippetEnd
 }
 
 export default KbFileModel;

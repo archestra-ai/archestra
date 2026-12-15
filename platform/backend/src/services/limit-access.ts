@@ -45,7 +45,7 @@ export async function getLimitAccess(
   if (!caller.signedIn)
     throw new ApiError(
       403,
-      "Team limit management requires a signed-in team admin.",
+      "Team limit management requires a signed-in person who manages the team.",
     );
   const teamIds = await TeamModel.getAdministeredTeamIds(
     caller.userId,
@@ -53,10 +53,7 @@ export async function getLimitAccess(
     action !== "read",
   );
   if (!teamIds.length)
-    throw new ApiError(
-      403,
-      "You can only manage limits for teams you administer.",
-    );
+    throw new ApiError(403, "You can only manage limits for teams you manage.");
   return teamIds;
 }
 

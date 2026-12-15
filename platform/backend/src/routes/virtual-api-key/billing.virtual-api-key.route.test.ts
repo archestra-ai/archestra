@@ -46,7 +46,7 @@ describe("virtual key billing team and spend cap", () => {
     const team = await makeTeam(organizationId, caller.id, {
       name: "Platform",
     });
-    await makeTeamMember(team.id, caller.id, { role: "admin" });
+    await makeTeamMember(team.id, caller.id, { manages: true });
 
     const response = await createKey({
       billingTeamId: team.id,
@@ -74,7 +74,7 @@ describe("virtual key billing team and spend cap", () => {
     caller = await makeUser();
     await makeMember(caller.id, organizationId, { role: "member" });
     const team = await makeTeam(organizationId, caller.id);
-    await makeTeamMember(team.id, caller.id, { role: "member" });
+    await makeTeamMember(team.id, caller.id);
 
     const response = await createKey({ billingTeamId: team.id });
 

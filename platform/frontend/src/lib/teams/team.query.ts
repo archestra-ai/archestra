@@ -85,7 +85,7 @@ export function useTeams(params?: {
 }
 
 /**
- * One team with its labels and the caller's `myRole`, without the member
+ * One team with its labels, without the member
  * array: a large team's members are paged with `getTeamMembersPage`.
  */
 export function useTeam(id: string | undefined) {
@@ -131,7 +131,7 @@ export function useTeamLabelValues(params?: { key?: string }) {
 }
 
 /**
- * The teams the current user is a member of, with `myRole` and `memberCount`
+ * The teams the current user is a member of, with `memberCount`
  * but without members, labels or descendants.
  */
 export function useMyTeams(params?: {

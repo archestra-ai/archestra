@@ -2332,7 +2332,7 @@ describe("McpClient", () => {
         await makeMember(user.id, org.id, { role: "member" });
         const team = await makeTeam(org.id, user.id);
         const { TeamModel } = await import("@/models");
-        await TeamModel.addMember(team.id, user.id, "member");
+        await TeamModel.addMember(team.id, user.id);
 
         const { catalogItem, tool } = await makeDynamicCatalogTool(org.id);
         // The user has not connected their own account, but a connection for a
@@ -12301,7 +12301,7 @@ describe("executed-as identity", () => {
     await makeMember(caller.id, org.id, { role: "member" });
     const team = await makeTeam(org.id, caller.id, { name: "Platform Team" });
     const { TeamModel } = await import("@/models");
-    await TeamModel.addMember(team.id, caller.id, "member");
+    await TeamModel.addMember(team.id, caller.id);
     const agent = await makeAgent({ organizationId: org.id });
     const { catalogItem, tool } = await makeRemoteCatalogTool(agent.id, org.id);
     await makeConnection({

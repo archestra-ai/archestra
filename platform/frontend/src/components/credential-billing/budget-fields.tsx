@@ -1,6 +1,6 @@
 "use client";
 
-import { ADMIN_ROLE_NAME, DocsPage, getDocsUrl } from "@archestra/shared";
+import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { Info } from "lucide-react";
 import { useMemo, useState } from "react";
 import { EstimatedSpendBadge } from "@/components/estimated-spend-badge";
@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLimits } from "@/lib/limits.query";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { cn } from "@/lib/utils/tailwind";
@@ -540,6 +541,7 @@ function useBillableTeams(currentTeamId: string | null) {
     includeRelations: false,
     enabled: !!isCostManager,
   });
+  const { holds: holdsOnTeam } = useTeamAccess();
   const { data: myTeams = [] } = useMyTeams({
     enabled: !isCostManager,
     includeDescendants: true,
@@ -548,7 +550,7 @@ function useBillableTeams(currentTeamId: string | null) {
     const candidates = isCostManager
       ? allTeams
       : myTeams.flatMap((team) =>
-          team.myRole === ADMIN_ROLE_NAME
+          holdsOnTeam(team.id, "update")
             ? [
                 team,
                 ...(team.descendantTeams ?? []).map((child) => ({
@@ -563,7 +565,7 @@ function useBillableTeams(currentTeamId: string | null) {
     return [
       ...new Map(candidates.map((team) => [team.id, team])).values(),
     ].sort((a, b) => a.name.localeCompare(b.name));
-  }, [allTeams, currentTeamId, isCostManager, myTeams]);
+  }, [allTeams, currentTeamId, holdsOnTeam, isCostManager, myTeams]);
 }
 
 const CAP_PERIODS: LimitCleanupInterval[] = [

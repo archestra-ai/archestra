@@ -107,7 +107,6 @@ export const TOOL_ROUTE_TWINS: Partial<
   delete_team: [RouteId.DeleteTeam],
   list_team_members: [RouteId.GetTeamMembers],
   add_team_member: [RouteId.AddTeamMember],
-  update_team_member_role: [RouteId.UpdateTeamMember],
   remove_team_member: [RouteId.RemoveTeamMember],
   list_team_external_groups: [RouteId.GetTeamExternalGroups],
   add_team_external_group: [RouteId.AddTeamExternalGroup],

@@ -354,9 +354,9 @@ async function handTeamOverAndLeave(
 
   const addResponse = await page.request.post(
     `${UI_BASE_URL}/api/teams/${teamId}/members`,
-    { data: { userId: successor?.userId, role: "admin" } },
+    { data: { userId: successor?.userId } },
   );
-  await expectApiResponseOk(addResponse, "promote successor team admin");
+  await expectApiResponseOk(addResponse, "add successor team member");
 
   const removeResponse = await page.request.delete(
     `${UI_BASE_URL}/api/teams/${teamId}/members/${creatorMembership?.userId}`,

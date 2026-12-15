@@ -330,17 +330,24 @@ class MemberModel {
     );
     const table = schema.usersTable;
     const cursor = decodeCursor(params.pagination.cursor);
+    // Whoever manages a team sees the members of it and of the teams below.
+    const managedTeamIds = params.canSeeAllMembers
+      ? []
+      : await TeamModel.getManagedTeamIds(
+          params.viewerId,
+          params.organizationId,
+        );
     const visible = params.canSeeAllMembers
       ? undefined
       : and(
           sql`${table.id} <> ${params.viewerId}`,
           or(
-            sql`EXISTS (SELECT 1 FROM team_member lead_membership
-            INNER JOIN team lead_team ON lead_team.id = lead_membership.team_id
-            WHERE lead_membership.user_id = ${params.viewerId}
-              AND lead_membership.role = 'admin'
+            managedTeamIds.length
+              ? sql`EXISTS (SELECT 1 FROM team lead_team
+            WHERE ${inArray(sql`lead_team.id`, managedTeamIds)}
               AND lead_team.organization_id = ${params.organizationId}
-              AND ${TeamModel.effectiveMembershipCondition({ userId: table.id, teamIdColumn: sql`lead_membership.team_id` })})`,
+              AND ${TeamModel.effectiveMembershipCondition({ userId: table.id, teamIdColumn: sql`lead_team.id` })})`
+              : undefined,
             exists(
               db
                 .select({ one: sql`1` })

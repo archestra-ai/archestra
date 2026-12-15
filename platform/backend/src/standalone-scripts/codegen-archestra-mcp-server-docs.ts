@@ -108,14 +108,12 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
   post_channel_message:
     "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
   // Membership mutations gate on `team:read`, then require the caller to be an
-  // organization-level team manager (holds `team:update`) OR an admin
-  // (team-member role) of the target team.
+  // organization-level team manager (holds `team:update`) OR to hold edit
+  // access to the target team.
   add_team_member:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
-  update_team_member_role:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
+    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or hold **Can edit** on the target team.",
   remove_team_member:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
+    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or hold **Can edit** on the target team.",
   create_schedule_trigger:
     "Requires an acting user. Omitting `project_id` creates a private project with the task prompt as its instructions. Repeating the same new-project task returns the existing schedule. An existing project must be accessible to the caller.",
   get_schedule_trigger:

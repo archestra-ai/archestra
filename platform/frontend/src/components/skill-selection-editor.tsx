@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, X } from "lucide-react";
+import { BookOpen, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import {
   AssignmentCombobox,
@@ -111,11 +111,22 @@ function SkillPill({ skill, tone, onRemove }: SkillPillProps) {
             <span
               className={cn(
                 "h-2 w-2 shrink-0 rounded-full",
-                tone === "exclude" ? "bg-red-500" : "bg-green-500",
+                tone === "exclude"
+                  ? "bg-red-500"
+                  : skill.disabledReason
+                    ? "bg-amber-500"
+                    : "bg-green-500",
               )}
             />
             {skill.icon ?? <BookOpen className="h-3 w-3 shrink-0" />}
-            <span className="truncate font-medium">{skill.name}</span>
+            <span
+              className={cn(
+                "truncate font-medium",
+                skill.disabledReason && "text-muted-foreground line-through",
+              )}
+            >
+              {skill.name}
+            </span>
           </Button>
         </PopoverTrigger>
         <Button
@@ -130,40 +141,47 @@ function SkillPill({ skill, tone, onRemove }: SkillPillProps) {
         </Button>
       </div>
       <PopoverContent
-        className="w-[350px] p-0"
+        className="w-[300px] max-w-[calc(100vw-2rem)] p-0"
         side="bottom"
         align="start"
-        sideOffset={8}
+        sideOffset={6}
         avoidCollisions
+        collisionPadding={16}
       >
-        <div className="flex items-start justify-between gap-2 border-b p-4">
+        <div className="flex items-start justify-between gap-2 px-3 py-2.5">
           <div className="min-w-0 flex-1">
-            <h4 className="truncate font-semibold">{skill.name}</h4>
+            <h4 className="truncate text-sm font-semibold">{skill.name}</h4>
             {skill.description && (
               <ExpandableText
                 text={skill.description}
                 maxLines={2}
-                className="mt-1 text-sm text-muted-foreground"
+                className="mt-0.5 text-xs text-muted-foreground"
               />
             )}
           </div>
           <Button
             variant="ghost"
             size="icon-xs"
-            className="shrink-0"
+            className="-mr-1 shrink-0"
             onClick={() => setOpen(false)}
             aria-label="Close"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </Button>
         </div>
         {(skill.badge || skill.disabledReason) && (
-          <div className="space-y-1.5 p-4 text-sm">
+          <div className="space-y-1 border-t bg-muted/30 px-3 py-2 text-xs">
             {skill.badge && (
-              <p className="text-muted-foreground">{skill.badge}</p>
+              <p className="flex items-center gap-1.5 text-muted-foreground">
+                {skill.icon}
+                <span className="truncate">{skill.badge}</span>
+              </p>
             )}
             {skill.disabledReason && (
-              <p className="text-destructive">{skill.disabledReason}</p>
+              <p className="flex items-start gap-1.5 text-amber-600 dark:text-amber-500">
+                <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" />
+                <span>{skill.disabledReason}</span>
+              </p>
             )}
           </div>
         )}

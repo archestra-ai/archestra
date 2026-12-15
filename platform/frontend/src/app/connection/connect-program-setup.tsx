@@ -168,7 +168,7 @@ export function ProgramDownloadTile({
       </div>
       {/* The box of the next cards: the text at the left, the action at the right. */}
       <div className="@container mt-2">
-        <SetupActionRow wide>
+        <SetupActionRow wide compact>
           <Download
             aria-hidden
             className="size-4 shrink-0 text-muted-foreground"
@@ -179,7 +179,7 @@ export function ProgramDownloadTile({
           {/* One button in two parts: its body downloads for the system
               that it names, and the arrow after the line picks another. */}
           <ButtonGroup className="w-full @3xl:w-auto">
-            <Button asChild size="lg" className="h-12 flex-1 rounded-xl px-6">
+            <Button asChild className="flex-1">
               <a
                 href={programDownloadPath(target, clickRun)}
                 download={programFileName(target)}
@@ -354,7 +354,7 @@ function ProgramTargetSelect({
       onValueChange={(value) => onTargetChange(value as ProgramTarget)}
     >
       <SelectTrigger asChild aria-label="Download for">
-        <Button size="lg" className="h-12 rounded-xl px-3">
+        <Button>
           <span className="sr-only">
             <SelectValue />
           </span>

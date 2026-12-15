@@ -97,6 +97,7 @@ import {
 import {
   AgentSearch,
   approxTokens,
+  COMPACT_SCRIPT_BLOCK,
   fmt,
   nameOf,
   OneOf,
@@ -1236,7 +1237,6 @@ function ConnectArea({
               appLabel={nameOf(client)}
               disabled={!origin || data.revalidating}
               connectClick={connectClick}
-              sizingCommand={command ?? ""}
             />
           )}
 
@@ -1250,9 +1250,7 @@ function ConnectArea({
                 onSelectionCopy={textCopied}
                 // The box of the button it replaces: the switch moves
                 // nothing.
-                className={
-                  oneButton ? "flex min-h-20 items-center [&_pre]:flex-1" : ""
-                }
+                className={oneButton ? COMPACT_SCRIPT_BLOCK : ""}
               />
             ) : (
               <PromptRow

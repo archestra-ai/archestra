@@ -22,7 +22,7 @@ import {
   useStartConnectRun,
 } from "@/lib/client-connection-run.query";
 import { cn } from "@/lib/utils/tailwind";
-import { SetupActionArea, SetupActionRow } from "./connect-page-parts";
+import { SetupActionRow } from "./connect-page-parts";
 import { openProgramLink, saveFile } from "./connect-program-setup";
 import {
   type ProgramTarget,
@@ -214,13 +214,10 @@ export function ConnectProgramButton({
   appLabel,
   disabled,
   connectClick,
-  sizingCommand,
 }: {
   appLabel: string;
   disabled?: boolean;
   connectClick: ReturnType<typeof useConnectClick>;
-  /** The command that the box gives way to: it keeps the box's size. */
-  sizingCommand: string;
 }) {
   const { connect, starting, click, run } = connectClick;
   const waiting =
@@ -228,19 +225,19 @@ export function ConnectProgramButton({
     (!!click &&
       !click.waitOver &&
       (run === undefined || run?.state === "waiting"));
+  // The command box that the CLI shows in its place has the same height
+  // (COMPACT_SCRIPT_BLOCK): the switch moves nothing.
   return (
-    <SetupActionArea sizingCommand={sizingCommand}>
-      <SetupActionRow>
+    <div className="@container mt-2">
+      <SetupActionRow compact>
         <Plug aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {`Connect ${appLabel} for this setup`}
         </span>
         <Button
-          size="lg"
           disabled={disabled || starting}
           aria-busy={waiting || undefined}
           onClick={() => void connect()}
-          className="h-12 rounded-xl px-6"
         >
           {waiting ? (
             <Loader2 aria-hidden className="motion-safe:animate-spin" />
@@ -250,7 +247,7 @@ export function ConnectProgramButton({
           <span>Connect</span>
         </Button>
       </SetupActionRow>
-    </SetupActionArea>
+    </div>
   );
 }
 

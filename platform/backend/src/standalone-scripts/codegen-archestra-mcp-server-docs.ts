@@ -97,7 +97,7 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
   get_llm_usage:
     "Requires a user or service account token. Grouped by agent, person or credential, or filtered by credential, a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
   get_cost_statistics:
-    "Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the requests charged to the teams they administer and their sub-teams.",
+    "Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a person reads the requests charged to the teams they manage and their sub-teams.",
   get_overview_statistics:
     "Requires a user or service account token. Without [`member:read`](/docs/reference/permissions#member:read), the top agent reflects only the caller's own usage.",
   get_agent_statistics:

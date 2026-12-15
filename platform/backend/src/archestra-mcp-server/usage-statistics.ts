@@ -272,7 +272,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_GET_COST_STATISTICS_SHORT_NAME,
     title: "Get Cost Statistics",
     description:
-      "Get the cost overview for a timeframe: totals for requests, tokens and spend, active users, and a per-model series. Covers the organization with `usage:read`; a team admin without it gets the requests charged to the teams they administer and their sub-teams. Pass `teamId` for one team. Active users count only the caller without `member:read`.",
+      "Get the cost overview for a timeframe: totals for requests, tokens and spend, active users, and a per-model series. Covers the organization with `usage:read`; a person without it gets the requests charged to the teams they manage and their sub-teams. Pass `teamId` for one team. Active users count only the caller without `member:read`.",
     schema: CostStatisticsToolArgsSchema,
     outputSchema: CostStatisticsSchema,
     handler: report("getting cost statistics", async (args, caller) =>

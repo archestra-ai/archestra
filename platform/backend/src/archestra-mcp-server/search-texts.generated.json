@@ -332,8 +332,8 @@
     "searchText": "cost savings report: money saved by cost optimization, model routing and prompt caching against baseline spend for a timeframe; savings percentage, optimization impact, ROI of caching"
   },
   "get_cost_statistics": {
-    "definitionHash": "a28ab3ebbdb27180fb581a683d8f8aeac81726828a2f15bcc52d46daebc97c2d",
-    "searchText": "cost overview for a timeframe: total requests, tokens, spend, active users, per-model cost series; organization or one team; team admin scope; costs page summary, how much did we spend on AI, budget report"
+    "definitionHash": "ebad4bb640ffea6c8b415d8dcb6d5922fbfaec855fc91641dab2499f2b771e4c",
+    "searchText": "cost overview for a timeframe: total requests, tokens, spend, active users, per-model cost series; organization or one team; team manager scope; costs page summary, how much did we spend on AI, budget report"
   },
   "get_environment": {
     "definitionHash": "689d39e4d4fe8bf5a6dd4d513ca68d6af4eac64b6e17b49e1dee0312daa6c287",

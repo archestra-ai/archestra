@@ -151,7 +151,7 @@ Additional access requirement: Requires a user or service account token. Grouped
 
 Required RBAC permission: None
 
-Additional access requirement: Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the requests charged to the teams they administer and their sub-teams.
+Additional access requirement: Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a person reads the requests charged to the teams they manage and their sub-teams.
 
 #### Input
 

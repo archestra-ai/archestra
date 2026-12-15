@@ -122,7 +122,7 @@ describe("usage statistics tools", () => {
     });
     expect(foreign.isError).toBe(true);
     expect(text(foreign)).toContain(
-      "You can only view costs for teams you administer.",
+      "You can only view costs for teams you manage.",
     );
   });
 
@@ -132,7 +132,7 @@ describe("usage statistics tools", () => {
     const member = await call("get_team_statistics", users.childMember);
     expect(member.isError).toBe(true);
     expect(text(member)).toContain(
-      "You can only view costs for teams you administer.",
+      "You can only view costs for teams you manage.",
     );
 
     const serviceAccount = await makeServiceAccount(organizationId);
@@ -142,7 +142,7 @@ describe("usage statistics tools", () => {
     );
     expect(automation.isError).toBe(true);
     expect(text(automation)).toContain(
-      "Team cost reporting requires a signed-in team admin.",
+      "Team cost reporting requires a signed-in person who manages a team.",
     );
 
     const noCaller = await call("get_team_statistics", undefined);
@@ -249,7 +249,7 @@ describe("usage statistics tools", () => {
     expect(grouped.isError).toBe(true);
   });
 
-  test("get_cost_statistics scopes a team admin to the teams they administer", async () => {
+  test("get_cost_statistics scopes a team manager to the teams they manage", async () => {
     const own = await call("get_cost_statistics", users.lead);
     expect(own.isError, text(own)).toBe(false);
 
@@ -260,7 +260,7 @@ describe("usage statistics tools", () => {
 
     const member = await call("get_cost_statistics", users.childMember);
     expect(member.isError).toBe(true);
-    expect(text(member)).toContain("teams you administer");
+    expect(text(member)).toContain("teams you manage");
   });
 
   test("the reports narrow to the caller's own usage without member:read", async ({

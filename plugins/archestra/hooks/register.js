@@ -60,52 +60,41 @@ function sendLive($, job, task) {
 }
 
 async function execute($, job, signal) {
-  const reports = []
+  if (job.stopping || signal.aborted) return 'Archestra stopped.'
   const abort = () => stop($, job)
   signal.addEventListener('abort', abort, { once: true })
   try {
-    do {
-      if (job.stopping || signal.aborted) break
-      if (!job.ticket) {
-        const start = await client($, 'start', {
-          url: job.url, id: job.id, ...job.request, contextId: job.contextId
-        })
-        job.ticket = start.ticket
-        job.contextId = start.contextId
-        $.ui.log('Archestra ticket ' + job.ticket)
-      }
-      let result
-      do {
-        if (job.stopping || signal.aborted) {
-          await stop($, job)
-          return 'Archestra cancellation requested. Ticket ' + job.ticket
-        }
-        if (job.id && job.queue.length && !await sendLive($, job, job.queue.splice(0).join('\n\n'))) {
-          reports.push('Archestra did not confirm the queued follow-up.')
-        }
-        // A steer may start another turn just as a poll returns the previous
-        // answer. Poll again after delivery before reporting completion.
-        const previous = job.delivery
-        if (previous) await previous
-        result = await client($, 'wait', { url: job.url, id: job.id, ticket: job.ticket })
-        if (job.delivery !== previous) result = { state: 'WORKING' }
-      } while (['WORKING', 'SUBMITTED'].includes(result.state))
+    const target = { url: job.url, id: job.id }
+    if (!job.ticket) {
+      const start = await client($, 'start', { ...target, ...job.request })
+      job.ticket = start.ticket
+      $.ui.log('Archestra ticket ' + job.ticket)
+    }
+    const warnings = []
+    if (!job.stopping && job.earlyMessages?.length) {
+      const delivered = await sendLive($, job, job.earlyMessages.join('\n\n'))
+      if (!delivered) warnings.push('Archestra did not confirm the initial follow-up.')
+    }
+    while (!job.stopping && !signal.aborted) {
+      // A steer can start another turn while a poll returns the previous answer.
+      const previous = job.delivery
+      if (previous) await previous
+      const result = await client($, 'wait', { ...target, ticket: job.ticket })
+      if (job.delivery !== previous || ['WORKING', 'SUBMITTED'].includes(result.state)) continue
 
+      job.finished = true
+      const runId = job.ticket.split(':')[0]
       result.agent = job.agent
-      result.runUrl ||= job.url.replace(/\/(v2\/a2a|v1\/mcp)\/[^/]+$/, '/chat/runs/' + job.ticket.split(':')[0])
-      reports.push(JSON.stringify(result))
-      job.ticket = undefined
-      job.contextId = result.contextId || job.contextId
-      if (result.state !== 'COMPLETED' || !job.contextId) break
-      await $.store.set(job.key, { url: job.url, id: job.id, agent: job.agent, contextId: job.contextId })
-        .catch(() => reports.push('Could not save the context for future messages.'))
-      if (!job.queue.length) break
-      // A2A rejects writes to a running task. A queued message starts a new
-      // turn in the same workspace and never inherits permission to push.
-      job.request = { mode: 'answer', task: job.queue.splice(0).join('\n\n') }
-    } while (true)
-    if (job.queue.length) reports.push('Undelivered follow-ups: ' + job.queue.length)
-    return reports.join('\n') || 'Archestra stopped.'
+      result.runUrl ||= job.url.replace(/\/v1\/mcp\/[^/]+$/, '/chat/runs/' + runId)
+      if (result.state === 'COMPLETED') {
+        await $.store.set(job.key, { ...target, agent: job.agent, ticket: runId })
+          .catch(() => warnings.push('Could not save the run for future messages.'))
+      }
+      if (warnings.length) result.warnings = warnings
+      return JSON.stringify(result)
+    }
+    await stop($, job)
+    return 'Archestra cancellation requested. Ticket ' + job.ticket
   } finally {
     signal.removeEventListener('abort', abort)
   }
@@ -169,15 +158,15 @@ export function register(on) {
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) return next(e)
     const id = e.text.match(/^\[archestra ([^\]]+)\]\n/)?.[1]
-    const key = 'context:' + await $.session.id() + ':' + e.agentId
+    const key = 'run:' + await $.session.id() + ':' + e.agentId
     let job = active.get(e.agentId) || pending.get(id)
     if (!job) {
       const saved = await $.store.get(key)
       if (!saved) return next(e)
       const message = e.text.replace(/^The coordinator sent a message while you were working:\n([\s\S]+)\n\nAddress this before completing your current task\.$/, '$1')
-      job = { ...saved, request: { mode: 'answer', task: message } }
+      job = { ...saved, earlyMessages: [message] }
     }
-    Object.assign(job, { started: true, key, turn: e.turnId, queue: job.queue || [] })
+    Object.assign(job, { started: true, key, turn: e.turnId })
     active.set(e.agentId, job)
     return next(e)
   })
@@ -189,9 +178,9 @@ export function register(on) {
       if (matches.length === 1) job = matches[0]
     }
     if (!job || job.finished || job.stopping) return next(e)
-    if (job.id && job.ticket) return { isDelivered: await sendLive($, job, e.text) }
-    job.queue ??= []
-    job.queue.push(e.text)
+    if (job.ticket) return { isDelivered: await sendLive($, job, e.text) }
+    job.earlyMessages ??= []
+    job.earlyMessages.push(e.text)
     return { isDelivered: true }
   })
 

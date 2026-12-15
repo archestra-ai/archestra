@@ -2,8 +2,8 @@
 
 Use ordinary Claude Code subagents. A short Haiku request decides whether each
 eligible task stays local or runs on one of your Archestra agents. Claude Code
-manages the subagent and its background notifications. The plugin can use
-an Archestra MCP Gateway or an agent's A2A endpoint.
+manages the subagent and its background notifications. The plugin connects to
+Archestra through your MCP Gateway.
 
 ## Install and choose agents
 
@@ -63,25 +63,13 @@ the selection. The gateway returns up to 100 matches. Use
 `node plugins/archestra/setup.mjs --name Reviewer` to narrow the search or
 `--gateway URL` to switch gateways. Finish active tasks before switching.
 
-### Use direct A2A
-
-Leave **Archestra MCP Gateway** empty and set the agent URLs in **Archestra
-agents**. Copy each agent's page link from **Studio → Agents**. For example:
-
-```text
-review=https://archestra.example.com/agents/REVIEW_UUID, code=https://archestra.example.com/agents/CODE_UUID
-```
-
-Export your personal platform token as `ARCHESTRA_A2A_TOKEN` in the shell
-that starts Claude Code. Existing A2A settings keep working.
-
 ## Change routing
 
 Open `/config` in Claude Code or run `/plugin configure archestra@archestra-ai`.
 Edit **Archestra agents** and **Routing prompt** in your user settings.
 
-Use comma-separated `name=UUID` pairs with a gateway or `name=URL` pairs
-from one instance for direct A2A. Names start with a letter and can include
+Use comma-separated `name=UUID` pairs from the configured gateway.
+Names start with a letter and can include
 letters, digits, underscores and hyphens. Remove a pair to remove an agent.
 
 In **Routing prompt**, describe when to use each agent. The default is in
@@ -100,10 +88,6 @@ Haiku receives the names, policy, task and description. It can select a configur
 name or LOCAL. Each new task reads the current settings. Restart Claude Code
 to refresh instructions for the parent. Follow-ups and cancellation stay with
 the original endpoint. Keep that agent configured until its tasks finish.
-
-Without a gateway or agent list the plugin still supports `ARCHESTRA_A2A_URL` and the
-previous single-agent configuration in `~/.archestra/delegate.json`.
-The file's `instructions` field applies to all remote workers.
 
 For example, ask Claude to “use a subagent to review the public README at
 https://github.com/archestra-ai/archestra and suggest three improvements.”
@@ -131,12 +115,10 @@ These commands use the `archestra:remote` subagent. You can ask Claude to use it
 by name. Keep the complete ticket to resume polling after an interruption.
 The plugin also returns a link to the run.
 
-With a gateway, **SendMessage** sends `steer_agent_run` during execution
+**SendMessage** sends `steer_agent_run` during execution
 or continues the same run while its workspace is retained. **TaskStop**
 requests cancellation through `cancel_agent_run`.
 
-With A2A, **SendMessage** queues a follow-up until the current turn finishes
-and starts a new task in the same context. **TaskStop** calls `CancelTask`.
 Cancellation cannot undo a push. The plugin leaves approval decisions to you.
 
 ## GitHub branches

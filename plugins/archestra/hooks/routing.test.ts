@@ -13,8 +13,8 @@ function setup($: Engine, on: On, decision = 'review') {
   const prompts: string[] = []
   const settings = {
     agents: [
-      { name: 'code', url: 'https://example.org/v2/a2a/one' },
-      { name: 'review', url: 'https://example.org/v2/a2a/two' },
+      { name: 'code', url: 'https://example.org/v1/mcp/test', id: 'one' },
+      { name: 'review', url: 'https://example.org/v1/mcp/test', id: 'two' },
     ],
     prompt: 'Delegate reviews'
   }

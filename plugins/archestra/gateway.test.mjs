@@ -128,7 +128,7 @@ test("launch, live steering, completion, continuation and stop share the selecte
   assert.equal(result.answer, "verified");
   assert.equal(result.runUrl, run_url);
   status = "continued";
-  await client("start", { ...target, contextId: result.contextId, task: "More" });
+  assert.equal((await client("steer", { ...target, ticket: result.ticket, task: "More" })).status, "continued");
   assert.equal((await client("cancel", { ...target, ticket })).state, "CANCELED");
   assert.deepEqual(calls.slice(2).map(([name, args]) => [name, args.run_id]), [
     ["archestra__steer_agent_run", ticket], ["archestra__get_agent_run", ticket],

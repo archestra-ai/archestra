@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -6,6 +7,7 @@ import {
   OAuthClientModel,
   OAuthRefreshTokenModel,
 } from "@/models";
+import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
 
 /**
  * Shield in front of better-auth's refresh-token reuse detection.
@@ -195,9 +197,10 @@ export async function shieldRevocationRequest(params: {
  * goes, with the access tokens minted from it (RFC 7009 §2.1), so a later
  * refresh with it is an unknown token.
  *
- * Only this one token goes, not its lineage: a public client shares one
- * client_id across a person's computers, and signing one of them out must
- * leave the others signed in.
+ * Ordinary public clients lose only this token, not its lineage: one client_id
+ * can span a person's computers, and signing one out must leave the others
+ * signed in. The first-party CLI grant is the exception: its stable lineage id
+ * identifies one login, so revocation removes every parent and derived token.
  *
  * A no-op for an access token, an unknown token, and a refresh token that
  * better-auth did not revoke (a client that failed to authenticate).
@@ -210,6 +213,13 @@ export async function dropRevokedRefreshToken(params: {
     OAuthRefreshTokenModel.hashTokenForLookup(params.token),
   );
   if (!row?.revoked) return;
+  if (
+    row.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+    row.authorizationCodeId
+  ) {
+    await revokeArchestraCliGrant(row.authorizationCodeId);
+    return;
+  }
   // Access rows first: their refresh_id FK is ON DELETE SET NULL.
   await OAuthAccessTokenModel.deleteByRefreshIds([row.id]);
   await OAuthRefreshTokenModel.deleteByIds([row.id]);
@@ -250,6 +260,7 @@ async function reissueTokenPair(
     authTime: row.authTime,
     scopes,
     expiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
+    grantId: row.authorizationCodeId,
   });
   await OAuthAccessTokenModel.create({
     tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
@@ -260,6 +271,7 @@ async function reissueTokenPair(
     refreshId: refreshRow.id,
     scopes,
     expiresAt: new Date(expiresAtSeconds * 1000),
+    grantId: row.authorizationCodeId,
   });
 
   return {
@@ -282,8 +294,15 @@ async function reissueTokenPair(
 async function invalidateGrantLineage(row: RefreshTokenRow): Promise<{
   accessTokensDeleted: number;
   refreshTokensDeleted: number;
-  scope: "referenceId" | "sessionId" | "client+user";
+  scope: "grantId" | "referenceId" | "sessionId" | "client+user";
 }> {
+  if (
+    row.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+    row.authorizationCodeId
+  ) {
+    const revoked = await revokeArchestraCliGrant(row.authorizationCodeId);
+    return { ...revoked, scope: "grantId" };
+  }
   const lineageKey = row.referenceId
     ? { scope: "referenceId" as const, referenceId: row.referenceId }
     : row.sessionId

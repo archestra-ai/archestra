@@ -1242,6 +1242,7 @@ export const RouteId = {
   PollClientConnection: "pollClientConnection",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
+  RedeemClientConnectionGrant: "redeemClientConnectionGrant",
   GetClientConnectionPlan: "getClientConnectionPlan",
   RefreshClientConnectionPlan: "refreshClientConnectionPlan",
   ReissueClientConnectionTicket: "reissueClientConnectionTicket",

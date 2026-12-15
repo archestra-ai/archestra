@@ -11,12 +11,12 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 260
+          value: 290
         template: archestra-platform.yaml
         documentIndex: 1
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 260
+          value: 290
         template: archestra-worker.yaml
   - it: rejects a pod limit shorter than its application budgets
     template: migration-job.yaml
@@ -25,7 +25,7 @@ tests:
       archestra.terminationGracePeriodSeconds: 120
     asserts:
       - failedTemplate:
-          errorMessage: terminationGracePeriodSeconds must be at least 240 for the configured shutdown budgets
+          errorMessage: terminationGracePeriodSeconds must be at least 270 for the configured shutdown budgets and the 30 second archestra.shutdown.preStopSeconds
   - it: honors literal environment overrides in both budget and runtime
     set:
       archestra.env.ARCHESTRA_SERVER_REQUEST_DRAIN_SECONDS: "180"
@@ -33,7 +33,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 300
+          value: 330
         template: archestra-platform.yaml
         documentIndex: 1
   - it: rejects fractional drain seconds
@@ -120,7 +120,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_SERVER_POD_GRACE_SECONDS
-            value: "300"
+            value: "270"
 
   - it: preserves the default budget when an older values file has no shutdown block
     template: archestra-platform.yaml
@@ -130,22 +130,78 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 120
+          value: 150
 
   - it: permits a shorter imported budget and checks its actual values at startup
     template: archestra-platform.yaml
     documentIndex: 1
     set:
-      archestra.terminationGracePeriodSeconds: 60
+      archestra.terminationGracePeriodSeconds: 90
       archestra.envFrom:
         - configMapRef:
             name: short-timeouts
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 60
+          value: 90
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ARCHESTRA_SERVER_POD_GRACE_SECONDS
             value: "60"
+
+  - it: keeps a terminating web pod serving before the stop signal
+    template: archestra-platform.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.exec.command
+          value: ["node", "-e", "setTimeout(() => {}, 30000)"]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_SERVER_POD_GRACE_SECONDS
+            value: "120"
+
+  - it: adds a longer pre-stop delay to the derived pod grace
+    set:
+      archestra.worker.enabled: true
+      archestra.shutdown.preStopSeconds: 45
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.exec.command
+          value: ["node", "-e", "setTimeout(() => {}, 45000)"]
+        template: archestra-platform.yaml
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 165
+        template: archestra-platform.yaml
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 165
+        template: archestra-worker.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
+        template: archestra-worker.yaml
+
+  - it: removes the pre-stop hook when the delay is zero
+    template: archestra-platform.yaml
+    documentIndex: 1
+    set:
+      archestra.shutdown.preStopSeconds: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 120
+
+  - it: rejects an explicit pod limit that leaves no room for the pre-stop delay
+    template: migration-job.yaml
+    set:
+      archestra.terminationGracePeriodSeconds: 120
+    asserts:
+      - failedTemplate:
+          errorMessage: terminationGracePeriodSeconds must be at least 150 for the configured shutdown budgets and the 30 second archestra.shutdown.preStopSeconds

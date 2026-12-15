@@ -27,10 +27,16 @@ archestra:
   # as the HPA will manage the replica count dynamically
   replicaCount: 1
 
-  # null derives max(request drain, worker timeout) + cleanup + 40 seconds.
-  # An explicit value must cover that budget. Applies to web and worker pods.
+  # null derives pre-stop delay + max(request drain, worker timeout) + cleanup
+  # + 40 seconds. An explicit value must cover that budget. Applies to web and
+  # worker pods.
   terminationGracePeriodSeconds: null
   shutdown:
+    # Seconds a terminating web pod keeps serving before it gets the stop
+    # signal and refuses new requests. Load balancers and proxies stop routing
+    # to the pod in this time. Raise it if clients see "Server is shutting
+    # down" during rollouts; 0 removes the delay.
+    preStopSeconds: 30
     # null preserves envFrom, envFromSecrets and envWithValueFrom sources.
     # Runtime defaults are 60s drain, 20s cleanup and 30s worker task timeout.
     # Set explicit values here to override imported environment settings.

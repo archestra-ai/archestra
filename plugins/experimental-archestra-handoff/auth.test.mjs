@@ -105,7 +105,11 @@ async function runSetup(t, splitPorts) {
 case "$2 $4" in
   'install --marketplace')
     test -f "$5/.claude-plugin/marketplace.json" && test "$6" = --json || exit 1
-    echo '{"outcome":"ok","message":"3 userConfig options not yet set"}' ;;
+    echo '{"outcome":"ok","installedVersion":"0.6.0","availableVersion":"0.6.1","message":"3 userConfig options not yet set"}' ;;
+  'update --scope')
+    test "$3" = experimental-archestra-handoff@archestra-cli && test "$5" = user && test "$6" = --json || exit 1
+    echo updated > "$HOME/update"
+    echo '{"outcome":"ok","newVersion":"0.6.1"}' ;;
   'configure --json') echo '{"schema":{"gateway":{},"prompt":{"default":"English default"}},"inputs":{}}' ;;
   'configure --values-stdin') cat > "$HOME/settings.json" ;;
   *) exit 1 ;;
@@ -134,6 +138,7 @@ esac
     });
   }
   const log = await run("install");
+  if (!process.env.TEST_REAL_CLAUDE) assert.equal(await readFile(join(home, "update"), "utf8"), "updated\n");
   if (splitPorts) assert.match(log, /missing list_agents, start_agent_run, get_agent_run, steer_agent_run, cancel_agent_run/);
   assert.match(log, /Saved/);
   assert.doesNotMatch(log, /test-refresh|test-access|userConfig|\/plugin configure|--config KEY|Adding marketplace/);

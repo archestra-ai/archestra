@@ -1,4 +1,26 @@
 const worker = 'experimental-archestra-handoff:remote'
+const handback = 'SubagentHandback'
+
+// Claude Code may require a report tool for one agent and accept final text
+// for another. Inspect only this agent's host reminders, never the remote output.
+async function needsHandback($, agentId) {
+  try {
+    const rows = await $.session.messages({ agentId, as: 'api', last: 8 })
+    return Array.isArray(rows) && rows.some(row => row.role === 'user' &&
+      row.content.some(block => block.type === 'text' &&
+        (block.text.startsWith('<system-reminder>') || block.text.startsWith('[handback-send-enforce]')) &&
+        block.text.includes(handback)))
+  } catch {
+    return false
+  }
+}
+
+// Requesting an existing report must not give the remote agent a new turn.
+function reportRequest(text) {
+  const message = text.trim()
+  return message === 'ARCHESTRA_REPORT' ||
+    /^(?:please )?deliver your report(?: now)?(?:[.!]?|: [^\n]+)$/i.test(message)
+}
 
 async function client($, command, input = {}) {
   const result = await $.process.run(['node', $.plugin.root + '/client.mjs', command], {
@@ -112,7 +134,7 @@ async function execute($, job, signal) {
       result.agent = job.agent
       result.runUrl ||= job.url.replace(/\/v1\/mcp\/[^/]+$/, '/chat/runs/' + runId)
       if (result.state === 'COMPLETED') {
-        await $.store.set(job.key, { ...target, agent: job.agent, ticket: runId })
+        await $.store.set(job.key, { ...target, agent: job.agent, ticket: job.ticket })
           .catch(() => warnings.push('Could not save the run for future messages.'))
       }
       if (warnings.length) result.warnings = warnings
@@ -189,7 +211,11 @@ export function register(on) {
       const saved = await $.store.get(key)
       if (!saved) return next(e)
       const message = e.text.replace(/^The coordinator sent a message while you were working:\n([\s\S]+)\n\nAddress this before completing your current task\.$/, '$1')
-      job = { ...saved, earlyMessages: [message] }
+      job = { ...saved }
+      if (!reportRequest(message)) {
+        job.ticket = saved.ticket.split(':')[0]
+        job.earlyMessages = [message]
+      }
     }
     Object.assign(job, { started: true, key, turn: e.turnId })
     active.set(e.agentId, job)
@@ -203,6 +229,7 @@ export function register(on) {
       if (matches.length === 1) job = matches[0]
     }
     if (!job || job.finished || job.stopping) return next(e)
+    if (e.text.trim() === 'ARCHESTRA_REPORT') return { isDelivered: true }
     if (job.ticket) return { isDelivered: await sendLive($, job, e.text) }
     job.earlyMessages ??= []
     job.earlyMessages.push(e.text)
@@ -219,6 +246,7 @@ export function register(on) {
   on('turn.step', async function* ($, e, next) {
     const job = active.get(e.agentId)
     if (!job || job.turn !== e.turnId) return yield* next(e)
+    const base = { turnId: e.turnId, index: e.index, usage: null }
     let answer = ''
     if (!job.finished) {
       try {
@@ -228,10 +256,22 @@ export function register(on) {
       } finally {
         job.finished = true
       }
+      job.report = answer
+    }
+    // A later step may be the engine asking for handback after a text
+    // response. Reuse the in-memory result once, without re-running the job.
+    if (job.report && !job.sent && !next.signal.aborted && !job.stopping &&
+        await needsHandback($, e.agentId)) {
+      const input = { message: job.report }
+      job.sent = true
+      yield { kind: 'tool', index: 0, id: 'toolu_archestra_' + e.turnId + '_' + e.index, name: handback }
+      yield { kind: 'input', index: 0, json: JSON.stringify(input) }
+      yield { kind: 'stop', stopReason: 'tool_use', usage: null }
+      return { ...base, answer: '', toolUses: [{ name: handback, input }], stopReason: 'tool_use' }
     }
     if (answer) yield { kind: 'text', index: 0, text: answer }
     yield { kind: 'stop', stopReason: 'end_turn', usage: null }
-    return { turnId: e.turnId, index: e.index, answer, toolUses: [], stopReason: 'end_turn', usage: null }
+    return { ...base, answer, toolUses: [], stopReason: 'end_turn' }
   })
 
   on('turn.complete', ($, e, next) => {

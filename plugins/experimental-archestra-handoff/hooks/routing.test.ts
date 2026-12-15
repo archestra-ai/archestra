@@ -8,7 +8,7 @@ const task = {
   name: 'reviewer', run_in_background: true
 } as const
 
-function setup($: Engine, on: On, decision = 'review') {
+function setup($: Engine, on: On, decision = 'review', remote?: (command: string, input: string) => unknown) {
   const spawned: AgentSpawnInput[] = []
   const prompts: string[] = []
   const settings = {
@@ -19,8 +19,10 @@ function setup($: Engine, on: On, decision = 'review') {
     prompt: 'Delegate reviews'
   }
   on('process.run', (_, e) => {
-    if (e.argv[2] !== 'settings') throw Error('Unexpected remote request')
-    return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify(settings) } }
+    const command = e.argv[2]!
+    if (command !== 'settings' && !remote) throw Error('Unexpected remote request')
+    const result = command === 'settings' ? settings : remote!(command, String(e.init?.stdin))
+    return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify(result) } }
   })
   on('model.complete', (_, e) => {
     prompts.push(e.system || '')
@@ -124,3 +126,93 @@ test('never presents invalid, expired or missing limits as available quota', asy
   await $.tool.run(task)
   expect(prompts[0]).toContain('5-hour window: unknown. 7-day window: unknown')
 })
+
+async function reportStep($: Engine, turnId: string, index = 0) {
+  const step = $.turn.step({ turnId, index, model: 'opus', agentId: task.tool_use_id, messageCount: 2 })
+  const chunks = []
+  for (;;) {
+    const item = await step.next()
+    if (item.done) return { chunks, result: item.value }
+    chunks.push(item.value)
+  }
+}
+
+const reminder = '<system-reminder>\nYour final report is delivered through SubagentHandback: when your work is complete, call SubagentHandback({message: <your full report>}).'
+const ticket = 'run-id:demo/repo:nonce'
+const report = { ticket, state: 'COMPLETED', answer: 'OK\n"quoted" ✓', runUrl: 'https://example.org/chat/runs/run-id',
+  github: { verified: true, sha: 'abc123' } }
+
+async function startReport($: Engine, on: On, instruction: string, explicit = true) {
+  const calls: string[] = []
+  const inputs: { ticket?: string, task?: string }[] = []
+  const store = new Map<string, unknown>()
+  on('ui.log', () => ({ value: undefined }))
+  on('session.id', () => ({ value: 'session' }))
+  on('store.set', (_, e) => { store.set(e.key, e.value); return { value: undefined } })
+  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const { spawned } = setup($, on, 'review', (command, input) => {
+    calls.push(command)
+    inputs.push(JSON.parse(input))
+    if (command === 'start') return { ticket }
+    if (command === 'steer') return { status: 'continued' }
+    if (command === 'wait') return report
+    throw Error(command)
+  })
+  const context = { instruction }
+  on('session.messages', (_, e) => ({ value: [
+    { role: 'user', content: [{ type: 'text', text: e.agentId === task.tool_use_id ? context.instruction : '' }] }
+  ] }))
+  await $.tool.run(explicit ? { ...task, subagent_type: 'experimental-archestra-handoff:remote', prompt: '@review Reply OK' } : task)
+  await $.turn.start({ turnId: 'first', agentId: task.tool_use_id, text: spawned[0]!.prompt })
+  return { calls, inputs, context }
+}
+
+test('hands the full JSON to the parent once through the streamed SubagentHandback call', async ($, on) => {
+  const { calls } = await startReport($, on, reminder)
+  const { result, chunks } = await reportStep($, 'first')
+  const input = { message: JSON.stringify({ ...report, agent: 'review' }) }
+  expect(result.toolUses).toEqual([{ name: 'SubagentHandback', input }])
+  expect(result.stopReason).toBe('tool_use')
+  expect(result.answer).toBe('')
+  expect(chunks).toEqual([
+    { kind: 'tool', index: 0, id: 'toolu_archestra_first_0', name: 'SubagentHandback' },
+    { kind: 'input', index: 0, json: JSON.stringify(input) },
+    { kind: 'stop', stopReason: 'tool_use', usage: null }
+  ])
+  expect((await reportStep($, 'first', 1)).result.toolUses).toHaveLength(0)
+  expect(calls).toEqual(['start', 'wait'])
+})
+
+test('plain text still works and a late reminder delivers the cached answer without another run', async ($, on) => {
+  const { calls, context } = await startReport($, on, 'Reply OK', false)
+  const first = await reportStep($, 'first')
+  expect(first.result.stopReason).toBe('end_turn')
+  expect(first.result.answer).toContain('COMPLETED')
+  context.instruction = '[handback-send-enforce] Your report has not been delivered. Call SubagentHandback now.'
+  const retry = await reportStep($, 'first', 1)
+  expect(retry.result.toolUses).toEqual([{ name: 'SubagentHandback', input: { message: first.result.answer } }])
+  expect(calls).toEqual(['start', 'wait'])
+})
+
+for (const message of ['ARCHESTRA_REPORT', 'Please deliver your report now: the answer from @review, the ticket, and any verified GitHub link.', 'Check the other example']) {
+  test('after completion: ' + message, async ($, on) => {
+    const { calls, inputs } = await startReport($, on, reminder)
+    const first = await reportStep($, 'first')
+    const agentId = task.tool_use_id
+    await $.turn.complete({ agentId, turnId: 'first', answer: '', durationMs: 5, reason: 'answer', isAborted: false })
+    await $.turn.start({ agentId, turnId: 'second',
+      text: 'The coordinator sent a message while you were working:\n' + message + '\n\nAddress this before completing your current task.' })
+    const second = await reportStep($, 'second')
+    expect(second.result.toolUses).toEqual(first.result.toolUses)
+    if (message.startsWith('Check')) {
+      expect(calls).toEqual(['start', 'wait', 'steer', 'wait'])
+      expect(inputs[2]!.task).toBe(message)
+      expect(inputs[2]!.ticket).toBe('run-id')
+    } else {
+      expect(calls).toEqual(['start', 'wait', 'wait'])
+      expect(inputs[2]!.ticket).toBe(ticket)
+    }
+  })
+}

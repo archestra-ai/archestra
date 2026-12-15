@@ -7,13 +7,14 @@ import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { alias, gateway, gatewayUrl, MissingTools, uuid } from "./gateway.mjs";
 
-function install() {
-  const root = fileURLToPath(new URL("../../", import.meta.url));
+const plugin = "experimental-archestra-handoff";
+const pluginId = plugin + "@archestra-cli";
+
+function pluginCommand(...args) {
   // Claude's human-readable success message suggests a second configuration
   // flow. This wizard collects and saves the same settings below.
-  const result = spawnSync("claude", [
-    "plugin", "install", "experimental-archestra-handoff", "--marketplace", root, "--json",
-  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const result = spawnSync("claude", ["plugin", ...args, "--json"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (result.error?.code === "ENOENT") throw new Error("Install Claude Code and make sure claude is on your PATH.");
   if (result.error) throw result.error;
   let report;
@@ -21,10 +22,20 @@ function install() {
   if (result.status !== 0 || report?.outcome !== "ok") {
     throw new Error(report?.message || result.stderr.trim() || "Claude Code could not confirm installation. Update Claude Code and try again.");
   }
+  return report;
+}
+
+function install() {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const { installedVersion, availableVersion } = pluginCommand("install", plugin, "--marketplace", root);
+  // Reinstalling a local marketplace can succeed while retaining the old version.
+  if (installedVersion && availableVersion && installedVersion !== availableVersion) {
+    pluginCommand("update", pluginId, "--scope", "user");
+  }
 }
 
 function configure(options) {
-  return execFileSync("claude", ["plugin", "configure", "experimental-archestra-handoff@archestra-cli", options ? "--values-stdin" : "--json"], {
+  return execFileSync("claude", ["plugin", "configure", pluginId, options ? "--values-stdin" : "--json"], {
     input: JSON.stringify(options), encoding: "utf8", stdio: ["pipe", "pipe", "inherit"],
   });
 }

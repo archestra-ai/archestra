@@ -1,6 +1,6 @@
 {
   "name": "experimental-archestra-handoff",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Route ordinary Claude Code subagents to Archestra and return answers or verified GitHub branches.",
   "author": { "name": "Archestra" },
   "userConfig": {

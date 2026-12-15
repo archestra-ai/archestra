@@ -33,6 +33,8 @@ proceed? y/n
 
 Enter `y` to continue or `n` to cancel. The CLI installs `experimental-archestra-handoff` for your Claude Code user profile and starts interactive setup.
 
+To upgrade, run the same command with the updated Archestra CLI. Press Enter to keep your saved gateway, agents and routing prompt. Start a fresh Claude Code session to load the update.
+
 ### 3. Choose a gateway and sign in
 
 On first use, paste the URL from **MCP Gateways → your gateway → Connect**. It looks like `https://archestra.example.com/v1/mcp/my-gateway`. For a local deployment, paste the URL as shown, even if the browser uses a different localhost port. If the CLI lists a gateway you already configured in Claude Code, enter its number instead.
@@ -119,6 +121,12 @@ After a remote start, the plugin reports failures without repeating the work.
 These commands use the `experimental-archestra-handoff:remote` subagent. You can ask Claude to use it
 by name. Keep the complete ticket to resume polling after an interruption.
 The plugin also returns a link to the run.
+
+When Claude Code requires `SubagentHandback`, the plugin sends the full result
+through that tool. If a report goes missing, send exactly `ARCHESTRA_REPORT`
+with **SendMessage** to the same subagent. This reads the latest result without
+starting another remote turn. If you have the ticket, `@code resume TICKET`
+also works in a new session with the same agent.
 
 **SendMessage** sends `steer_agent_run` during execution
 or continues the same run while its workspace is retained. **TaskStop**

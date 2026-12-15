@@ -667,7 +667,8 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
-    let env = Environment::of_this_process(&shared.home);
+    // AppKit waits for the menu: no wait for the user's shell here.
+    let env = Environment::of_this_process_now(&shared.home);
     let check = lock(&shared.check).clone();
     let asked = lock(&shared.asked).clone();
     let state = snapshot::read(&Sources {

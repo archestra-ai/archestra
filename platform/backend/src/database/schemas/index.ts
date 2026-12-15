@@ -83,6 +83,7 @@ export {
   agentRunTranscriptsTable,
 } from "./agent-run-transcript";
 export { default as agentRuntimeUserAccountsTable } from "./agent-runtime-user-account";
+export { default as agentSetupItemsTable } from "./agent-setup-item";
 export { default as agentSkillsTable } from "./agent-skill";
 export { default as agentSuggestedPromptsTable } from "./agent-suggested-prompt";
 export { default as agentTeamsTable } from "./agent-team";
@@ -115,6 +116,8 @@ export { default as chatopsMsTeamsUserConnectionsTable } from "./chatops-ms-team
 export { default as chatopsProcessedMessagesTable } from "./chatops-processed-message";
 export { default as chatopsThreadContextsTable } from "./chatops-thread-context";
 export { default as chatopsUserAdmissionsTable } from "./chatops-user-admission";
+export { default as codingSessionsTable } from "./coding-session";
+export { default as codingSessionFilesTable } from "./coding-session-file";
 export {
   connectionSetupPluginsTable,
   connectionSetupSkillsTable,

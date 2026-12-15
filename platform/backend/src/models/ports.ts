@@ -156,6 +156,17 @@ export interface ChatOpsMessageReplayPort {
 }
 
 /**
+ * The dreamer's review of one uploaded coding session
+ * (services/session-upload-dreamer), for its task-queue handler.
+ */
+export interface CodingSessionMinePort {
+  handleCodingSessionMine: (
+    payload: Record<string, unknown>,
+    context: TaskHandlerContext,
+  ) => Promise<void>;
+}
+
+/**
  * Runs, or resumes, one dreamer run (services/dreamer-job), for its
  * task-queue handler.
  */
@@ -212,6 +223,7 @@ export interface Ports {
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
   dreamerRun: DreamerRunPort;
+  codingSessionMine: CodingSessionMinePort;
   archivedLogContent: ArchivedLogContentPort;
 }
 
@@ -275,6 +287,7 @@ const PORT_NAMES = [
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
   "dreamerRun",
+  "codingSessionMine",
   "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 

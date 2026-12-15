@@ -107,6 +107,7 @@
     "src/routes/service-account-federated-credential/service-account-federated-credential.routes.ts",
     "src/routes/service-account.ts",
     "src/routes/session/session.routes.ts",
+    "src/routes/session-upload/session-upload.routes.ts",
     "src/routes/site-notification.ts",
     "src/routes/skill-marketplace-public.ts",
     "src/routes/skill-marketplace/skill-marketplace.routes.ts",

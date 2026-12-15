@@ -1,5 +1,5 @@
 {
-  "id": "ea5d48fa-3fda-4294-921b-34f3e5f9c977",
+  "id": "87a87a2a-ed08-4774-bbd4-1ff677dd4516",
   "prevId": "fded3c9f-88ae-4fc0-836f-86f776a65b6f",
   "version": "7",
   "dialect": "postgresql",
@@ -26682,6 +26682,13 @@
           "notNull": true,
           "default": true
         },
+        "connection_app_enabled": {
+          "name": "connection_app_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "connection_runtime_handoff_instructions": {
           "name": "connection_runtime_handoff_instructions",
           "type": "text",
@@ -38557,12 +38564,6 @@
         "caller_id": {
           "name": "caller_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },

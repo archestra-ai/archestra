@@ -62,6 +62,11 @@ export {
   setTeamAttributes,
   setUserAttributes,
 } from "./attributes";
+export {
+  type CallerTraceContext,
+  continueCallerTrace,
+  readCallerTraceContext,
+} from "./caller-trace";
 export { startActiveChatSpan, updateActiveChatSpanAgent } from "./chat";
 export { startActiveLlmSpan } from "./llm";
 export {

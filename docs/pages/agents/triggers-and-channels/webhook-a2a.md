@@ -246,6 +246,10 @@ What to know:
 
 Push URLs must be public `https` addresses. A delivery can arrive twice, so your receiver must handle repeats. Manage push configs with `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, and `DeleteTaskPushNotificationConfig`.
 
+## Tracing
+
+Each run is traced under its session, with `contextId` as `gen_ai.conversation.id`. An OAuth client can instead have the run's spans join the trace named by the `traceparent` header of its request. See [Continue a Caller's Trace](/docs/admin/observability/tracing#continue-a-callers-trace).
+
 ## SDKs
 
 The A2A SDKs work with `/v2/a2a`: [a2a-python](https://github.com/a2aproject/a2a-python) and the 1.x [a2a-js](https://github.com/a2aproject/a2a-js) for TypeScript. Point the client at the agent's AgentCard URL and pass the token as a bearer header. To let an Archestra agent call another A2A agent, see [External Agents](/docs/agents/subagents/external).

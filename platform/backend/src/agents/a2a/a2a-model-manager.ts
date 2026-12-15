@@ -15,6 +15,7 @@ import type {
   A2AMessage,
   A2ATask,
   A2ATaskApprovalRequest,
+  A2ATaskTraceContext,
 } from "@/types";
 import { type A2AActor, A2AError, A2AErrorKind } from "./a2a-base";
 import { toStoredParts } from "./a2a-file-parts";
@@ -288,6 +289,7 @@ export class A2ATaskManager {
     state: A2AProtocolTaskState;
     approvalRequests: A2AArchestraApprovalRequest[];
     agentId?: string;
+    traceContext?: A2ATaskTraceContext | null;
     options?: A2AContextAccessOptions;
   }): Promise<A2ATaskWithData> {
     const {
@@ -316,6 +318,7 @@ export class A2ATaskManager {
       contextId: context.id,
       state,
       agentId: params.agentId,
+      traceContext: params.traceContext ?? null,
     });
 
     await A2ATaskApprovalRequestModel.bulkCreate({

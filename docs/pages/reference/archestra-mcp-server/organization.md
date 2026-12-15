@@ -306,6 +306,7 @@ Required RBAC permission: None
 | `client.autoRouterIds` | `string[]` | No | Auto routers the client may call by name, on the routers' own provider keys. Omit on update to keep them. Only applies to client_credentials clients. |
 | `client.includeFutureProviders` | `boolean` | No | Use current and future shared primary provider keys, with selected keys as overrides. Defaults to false on creation; omit on update to preserve the mode. Only valid for client_credentials with LLM Proxy access. |
 | `client.redirectUris` | `string[]` | No |  |
+| `client.a2aTraceMode` | `"session" \| "caller"` | No | Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope. |
 | `client.labels` | `object[]` | No | Key/value labels. Omit to leave existing labels untouched; pass [] to clear them. |
 | `client.labels[].key` | `string` | Yes |  |
 | `client.labels[].value` | `string` | Yes |  |

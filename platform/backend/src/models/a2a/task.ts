@@ -21,6 +21,7 @@ import type {
   A2ATaskApprovalRequest,
   A2ATaskFailure,
   A2ATaskState,
+  A2ATaskTraceContext,
   InsertA2AMessage,
   InsertA2ATask,
   InsertA2ATaskApprovalRequest,
@@ -79,6 +80,7 @@ class A2ATaskModel {
     contextId: string;
     agentId: string;
     userMessageId?: string;
+    traceContext?: A2ATaskTraceContext | null;
   }): Promise<A2ATask> {
     const now = new Date();
     const task = await db.transaction(async (tx) => {
@@ -90,6 +92,7 @@ class A2ATaskModel {
           state: "TASK_STATE_SUBMITTED",
           stateChangedAt: now,
           lastHeartbeatAt: now,
+          traceContext: params.traceContext ?? null,
         })
         .returning();
 

@@ -32,6 +32,43 @@ describe("POST /api/connection-setups", () => {
   let organizationId: string;
   let user: User;
 
+  test("a member's entire skill selection must be readable on both marketplace paths", async ({
+    makeSkill,
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    const author = await makeUser();
+    await makeMember(author.id, organizationId);
+    const team = await makeTeam(organizationId, user.id);
+    await makeTeamMember(team.id, user.id);
+    const own = await makeSkill(organizationId, { authorId: user.id });
+    const shared = await makeSkill(organizationId, {
+      authorId: author.id,
+      access: { teams: [team.id] },
+    });
+    const personal = await makeSkill(organizationId, { authorId: author.id });
+    for (const clientId of ["chatgpt", "claude-code"]) {
+      const create = (skillIds: string[]) =>
+        app.inject({
+          method: "POST",
+          url: "/api/connection-setups",
+          payload: {
+            clientId,
+            baseUrl: "http://localhost:9000/v1",
+            skills: { skillIds, ttlDays: null },
+          },
+        });
+      const allowed = await create([own.id, shared.id]);
+      expect(allowed.statusCode, allowed.body).toBe(200);
+      const mixed = await create([own.id, personal.id]);
+      expect(mixed.statusCode, mixed.body).toBe(404);
+      const missing = await create([randomUUID()]);
+      expect(mixed.json()).toEqual(missing.json());
+    }
+  });
+
   test("Grok delivers authorized shared skills without native plugin registration", async ({
     makeSkill,
   }) => {

@@ -16,6 +16,7 @@ import {
   SkillShareLinkModel,
   UserTokenModel,
 } from "@/models";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { MarketplaceMaterializer } from "@/skills/marketplace/materialize";
 import {
@@ -498,13 +499,31 @@ describe.skipIf(!GIT_HTTP_BACKEND_AVAILABLE)(
         expect(
           await fs.readFile(path.join(root, "assets/logo.svg"), "utf8"),
         ).toContain("<svg");
-        if (withSkills)
+        if (withSkills) {
           expect(
             await fs.readFile(
               path.join(root, "skills/connection-setup/SKILL.md"),
               "utf8",
             ),
           ).toContain("# connection-setup");
+
+          const key = {
+            organizationId: org.id,
+            resource: "skill" as const,
+            scope: params.skillIds[0],
+          };
+          const policy = await ResourcePermissionPolicyModel.find(key);
+          if (!policy) throw new Error("Missing skill policy");
+          await ResourcePermissionPolicyModel.replace({
+            ...key,
+            revision: policy.revision,
+            grants: [],
+          });
+          const response = await fetch(
+            `${baseUrl}/skills/m/${rawToken}/repo.git/info/refs?service=git-upload-pack`,
+          );
+          expect(response.status).toBe(404);
+        }
       }, 30_000);
     }
 

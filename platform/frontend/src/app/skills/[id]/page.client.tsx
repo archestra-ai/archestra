@@ -484,6 +484,7 @@ function SkillDetailView({
           resource="skill"
           scope={skill.id}
           onDirtyChange={setPermissionsDirty}
+          lockedReason={lockedReason && `${lockedReason}.`}
         />
       ) : section === "usage" ? (
         <SkillUsagePanel

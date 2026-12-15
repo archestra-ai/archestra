@@ -192,6 +192,48 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.get(
+    `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/:target/app`,
+    {
+      schema: {
+        operationId: RouteId.DownloadArchestraCliApp,
+        // white-label-ok: names the `archestra` program's macOS app, which keeps its name in every deployment
+        description:
+          "Download the archestra program as a macOS app, Archestra.app in a zip, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.zip. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).",
+        // white-label-ok: names the `archestra` program, which keeps its name in every deployment
+        tags: ["Archestra CLI"],
+        params: z.object({
+          target: z.string().regex(programTargetPattern()),
+        }),
+        querystring: z.object({
+          /**
+           * The Connect page's connect run, as for the program's own
+           * download: the file is the same, whatever the run.
+           */
+          run: z.string().optional(),
+        }),
+        // No response schema: the answer is a zip file, not JSON.
+      },
+    },
+    async (request, reply) => {
+      const file = await servedProgramService.findAppFile(
+        request.params.target,
+      );
+      if (!file) {
+        throw new ApiError(404, APP_NOT_OFFERED);
+      }
+      return reply
+        .header("Content-Length", file.size)
+        .header(
+          "Content-Disposition",
+          `attachment; filename="${file.downloadName}"`,
+        )
+        .header("X-Content-Type-Options", "nosniff")
+        .type("application/zip")
+        .send(createReadStream(file.path));
+    },
+  );
+
+  fastify.get(
     `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/:target/info`,
     {
       schema: {
@@ -295,6 +337,9 @@ const INSTALL_SCRIPTS = [
 
 const PROGRAM_NOT_OFFERED =
   "This deployment does not offer the archestra program for this system. Ask an administrator to put it in the folder that ARCHESTRA_CLI_DIR names.";
+
+const APP_NOT_OFFERED =
+  "This deployment does not offer the archestra app for this system. The app is for macOS; the program for this system downloads without /app.";
 
 async function rateLimit(params: {
   ip: string;

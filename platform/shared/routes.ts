@@ -1259,6 +1259,8 @@ export const RouteId = {
   GetDesktopDeviceServerLog: "getDesktopDeviceServerLog",
   // white-label-ok: wire identifier of the `archestra` program's download, not copy
   DownloadArchestraCli: "downloadArchestraCli",
+  // white-label-ok: wire identifier of the `archestra` program's macOS app download, not copy
+  DownloadArchestraCliApp: "downloadArchestraCliApp",
   // white-label-ok: wire identifier of the `archestra` program's update check, not copy
   GetArchestraCliInfo: "getArchestraCliInfo",
   // white-label-ok: wire identifier of the `archestra` program's install script, not copy

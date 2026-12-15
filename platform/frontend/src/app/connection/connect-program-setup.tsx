@@ -22,14 +22,15 @@ import {
 } from "@/components/ui/select";
 import { ScriptBlock, SetupActionRow, useCopy } from "./connect-page-parts";
 import {
+  type AppTarget,
   CONTEXT_FILE_DOWNLOAD_PATH,
   contextFileName,
   defaultProgramTarget,
+  isServedApp,
   PROGRAM_FIRST_START_COMMAND,
   PROGRAM_NAME,
   PROGRAM_TARGETS,
-  programDownloadPath,
-  programFileName,
+  programDownload,
   type ProgramTarget,
   programTargetOs,
 } from "./connect-program.utils";
@@ -96,14 +97,17 @@ export function useProgramTarget(): [
 /**
  * The card of its own for the program's download, above the setup card: the
  * one download of the program on the page, for the system the person picks,
- * and, after a download from this page for macOS or Linux, the command that
- * starts the file.
+ * and, after a download from this page, how to start it where a click on the
+ * browser's download does not: the app on macOS, the command that starts the
+ * file on Linux (and on macOS where the deployment serves no app).
  */
 export function ProgramDownloadTile({
   appName,
   addLink,
   target,
   onTargetChange,
+  processorKnown,
+  appTargets,
   clickRun,
   downloaded,
   onDownload,
@@ -118,6 +122,10 @@ export function ProgramDownloadTile({
   addLink?: string;
   target: ProgramTarget;
   onTargetChange: (target: ProgramTarget) => void;
+  /** The browser told its processor: the target is not a guess. */
+  processorKnown: boolean;
+  /** The Macs the deployment serves the app for. */
+  appTargets: readonly AppTarget[];
   /**
    * The run of the Connect click while it waits: the download names it, so
    * the program's first start connects without a second click.
@@ -130,6 +138,19 @@ export function ProgramDownloadTile({
   dim?: boolean;
 }) {
   const heading = `Download ${PROGRAM_NAME} desktop app`;
+  const file = programDownload({ target, appTargets, run: clickRun });
+  // A Mac whose browser does not tell its processor gets the Apple silicon
+  // download: the Intel one is a line away.
+  const intel: ProgramTarget = "darwin-x86_64";
+  const offerIntel =
+    !processorKnown &&
+    target === "darwin-arm64" &&
+    detectPlatform() === "macos";
+  const intelFile = programDownload({
+    target: intel,
+    appTargets,
+    run: clickRun,
+  });
   return (
     <Band label={heading} dim={dim}>
       {/* The heading's line, as in the setup card: at its right end, the
@@ -181,8 +202,8 @@ export function ProgramDownloadTile({
           <ButtonGroup className="w-full @3xl:w-auto">
             <Button asChild className="flex-1">
               <a
-                href={programDownloadPath(target, clickRun)}
-                download={programFileName(target)}
+                href={file.href}
+                download={file.fileName}
                 onClick={() => onDownload(target)}
               >
                 <Download />
@@ -198,12 +219,35 @@ export function ProgramDownloadTile({
           </ButtonGroup>
         </SetupActionRow>
       </div>
-      {/* Windows opens the file from the browser's downloads, which the
-          browser shows by itself. macOS and Linux open no downloaded
-          program with a click: one line in a terminal starts the file. */}
-      {downloaded && programTargetOs(downloaded) !== "windows" && (
-        <FirstStart appName={appName} />
+      {offerIntel && (
+        <p className="mt-2 px-1 text-xs text-muted-foreground">
+          On an Intel Mac?{" "}
+          <a
+            href={intelFile.href}
+            download={intelFile.fileName}
+            className={TEXT_LINK}
+            onClick={() => {
+              onTargetChange(intel);
+              onDownload(intel);
+            }}
+          >
+            Download the Intel version
+          </a>
+        </p>
       )}
+      {/* Windows opens the file from the browser's downloads, which the
+          browser shows by itself. A Mac opens the app from the Downloads
+          folder, unpacked first where the browser left the zip. Linux, and
+          a Mac where the deployment serves no app, open no downloaded
+          program with a click: one line in a terminal starts the file. */}
+      {downloaded &&
+        (isServedApp(downloaded, appTargets) ? (
+          <OpenMacApp />
+        ) : (
+          programTargetOs(downloaded) !== "windows" && (
+            <FirstStart appName={appName} />
+          )
+        ))}
     </Band>
   );
 }
@@ -369,6 +413,36 @@ function ProgramTargetSelect({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/**
+ * Where the downloaded app is on a Mac, in the words of the browser that
+ * saved it: Safari unpacks a zip by itself, Chrome and Firefox leave it.
+ * macOS asks once before it opens an app from the internet.
+ */
+function OpenMacApp() {
+  const zip = `${PROGRAM_NAME}.zip`;
+  return (
+    <p className="mt-3 px-1 text-sm">
+      {unpacksDownloads()
+        ? `Double-click ${PROGRAM_NAME} in your Downloads folder.`
+        : `Double-click ${zip} in your Downloads folder, then double-click ${PROGRAM_NAME}.`}{" "}
+      When macOS asks, choose Open.
+    </p>
+  );
+}
+
+/**
+ * Whether this browser unpacks a downloaded zip by itself: Safari does, by
+ * its default "Open safe files after downloading". Chromium and Firefox
+ * builds on a Mac name themselves in the user agent; Safari does not.
+ */
+function unpacksDownloads(): boolean {
+  const agent = navigator.userAgent;
+  return (
+    /Macintosh/.test(agent) &&
+    !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS|OPR/.test(agent)
   );
 }
 

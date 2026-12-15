@@ -6,8 +6,10 @@ import { expect, test } from "./fixtures";
 // setup card, on every system. On Windows and Linux the setup card has one
 // button: it makes a connect run and opens the program's `archestra://` link
 // with it; when nothing takes the run, the page downloads the program, and
-// once the program takes the run, the page shows its status. macOS gets the
-// command. "Or use the CLI" shows the command where the button is. The
+// once the program takes the run, the page shows its status. macOS has the
+// same button where the deployment serves the macOS app (Archestra.app,
+// zipped), which it downloads in place of the program file; without the app
+// macOS gets the command. "Or use the CLI" shows the command where the button is. The
 // command is one line on every system and names this deployment by the host
 // of the page's address. It opens the approval page in a new browser tab,
 // whose approval the Connect page hears. After a download for macOS or
@@ -43,10 +45,12 @@ const LATER = "2099-01-01T00:00:00.000Z";
 const CONNECT_LINK = new RegExp(
   `^archestra://connect\\?url=http%3A%2F%2F127\\.0\\.0\\.1%3A\\d+&app=claude-code&run=${RUN_ID}$`,
 );
+/** The file that names this deployment: it carries the page's host and port. */
+const CONTEXT_FILE = /^archestra-context-127\.0\.0\.1-\d+\.json$/;
 /** The link that adds this deployment to a program the person has. */
 const ADD_LINK = /^archestra:\/\/context\?url=http%3A%2F%2F127\.0\.0\.1%3A\d+$/;
 /** The setup card's command: it names the deployment by the page's host. */
-const COMMAND = /^\$ archestra connect claude-code --context 127\.0\.0\.1:\d+$/;
+const COMMAND = /^\$ archestra connect claude-code --host 127\.0\.0\.1:\d+$/;
 /** The line that starts a file downloaded for macOS or Linux. */
 const FIRST_START =
   "$ chmod +x ~/Downloads/archestra && ~/Downloads/archestra setup";
@@ -63,7 +67,7 @@ const downloadCard = (page: Page) =>
   page.getByRole("region", { name: CARD_NAME });
 /** The card's one download of the program. */
 const downloadLink = (page: Page) =>
-  downloadCard(page).getByRole("link", { name: "Download", exact: true });
+  downloadCard(page).getByRole("link", { name: /^Download for / });
 /**
  * The command boxes a person sees under `root`: the hidden box that only
  * keeps the size of the Connect button's box is not one.
@@ -86,6 +90,7 @@ test.beforeEach(async ({ mswControl }) => {
         appName: "Archestra",
         programVersion: "0.2.0",
         programSha256: null,
+        appTargets: [],
         minProgramVersion: "0.2.0",
         mcpToolPrefix: "archestra__",
         resultFields: ["parts", "signIn"],
@@ -176,7 +181,7 @@ test("one Connect button on Windows under the download card; the command on requ
   );
   await expect(
     band.getByRole("link", { name: "Download its profile" }),
-  ).toHaveAttribute("download", "archestra-context.json");
+  ).toHaveAttribute("download", CONTEXT_FILE);
   // The system is the download card's to pick. The command is the same on
   // every system.
   await expect(
@@ -440,7 +445,7 @@ test.describe("on macOS", () => {
     // line that starts the file.
     await expect(commands(card)).toHaveText(FIRST_START);
     await expect(card).toContainText(
-      "Copying the command also saves archestra-context.json to your Downloads folder. It tells the app which Archestra this is.",
+      /Copying the command also saves archestra-context-127\.0\.0\.1-\d+\.json to your Downloads folder\. It tells the app which Archestra this is\./,
     );
 
     // The copy, a gesture of its own, brings the file that names this
@@ -467,9 +472,106 @@ test.describe("on macOS", () => {
 
     // The link saves the file for a person who types the line.
     await card
-      .getByRole("link", { name: "Download archestra-context.json" })
+      .getByRole("link", {
+        name: /^Download archestra-context-127\.0\.0\.1-\d+\.json$/,
+      })
       .click();
     await expect.poll(saved).toEqual([program, contextFile, contextFile]);
+  });
+});
+
+test.describe("on macOS, where the deployment serves the app", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+  });
+
+  test.beforeEach(async ({ mswControl }) => {
+    await mswControl.registerMany([
+      {
+        method: "get",
+        url: "/api/archestra-cli/connect-manifest",
+        body: {
+          format: 1,
+          deploymentId: null,
+          appName: "Archestra",
+          programVersion: "0.2.0",
+          programSha256: null,
+          appTargets: ["darwin-arm64", "darwin-x86_64"],
+          minProgramVersion: "0.2.0",
+          mcpToolPrefix: "archestra__",
+          resultFields: ["parts", "signIn"],
+          setupRefresh: true,
+          platformVersion: "1.6.0",
+          icon: null,
+          apps: [
+            {
+              id: "claude-code",
+              label: "Claude Code",
+              enabled: true,
+              hasPlan: true,
+              revision: 1,
+              minProgramVersion: null,
+              command: "claude",
+              detect: [],
+              footprint: [],
+              quitsApp: false,
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  test("one Connect button; with nothing to take the run, the app's download and where to open it", async ({
+    page,
+  }, testInfo) => {
+    const downloads: Download[] = [];
+    page.on("download", (download) => downloads.push(download));
+    await page.goto("/connection?clientId=claude-code");
+    const band = page.getByRole("region", { name: "Connect", exact: true });
+    const card = downloadCard(page);
+    const app = /^\/api\/archestra-cli\/darwin-(arm64|x86_64)\/app$/;
+
+    // As on Windows: the download card, then one button, no command.
+    await expect(
+      band.getByRole("heading", {
+        name: "Set up Claude Code on this computer",
+      }),
+    ).toBeVisible();
+    await expect(connectButton(band)).toBeEnabled();
+    await expect(commands(band)).toHaveCount(0);
+    await expect(downloadLink(page)).toHaveAttribute("href", app);
+    await expect(downloadLink(page)).toHaveAttribute(
+      "download",
+      "Archestra.zip",
+    );
+    // The app takes the program's links.
+    await expect(
+      card.getByRole("link", { name: "Add this deployment to it" }),
+    ).toHaveAttribute("href", ADD_LINK);
+    await testInfo.attach("macos-one-button", {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
+
+    await connectButton(band).click();
+    await expect
+      .poll(() => pathsOf(downloads))
+      .toEqual([expect.stringMatching(app)]);
+    expect(new URL(downloads[0].url()).searchParams.get("run")).toBe(RUN_ID);
+    // Chrome leaves the zip: the card says to open it, then the app. No
+    // terminal on the way.
+    await expect(card).toContainText(
+      "Double-click Archestra.zip in your Downloads folder, then double-click Archestra. When macOS asks, choose Open.",
+    );
+    await expect(commands(card)).toHaveCount(0);
+    await expect(commands(band)).toHaveCount(0);
+    await expect(connectButton(band)).toBeVisible();
+    await testInfo.attach("macos-one-button-download", {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
   });
 });
 

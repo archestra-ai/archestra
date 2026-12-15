@@ -8,6 +8,7 @@ import {
   defaultProgramTarget,
   offersProgramLinks,
   PROGRAM_TARGETS,
+  programDownload,
   programDownloadPath,
   programFileName,
   programLink,
@@ -175,9 +176,32 @@ describe("offersProgramLinks", () => {
     }
   });
 
-  it("keeps the command alone on macOS", () => {
+  it("keeps the command alone on macOS where the deployment serves no app", () => {
     expect(
       offersProgramLinks({ manifest: manifest(), platform: "macos" }),
+    ).toBe(false);
+  });
+
+  it("offers the links on macOS where the deployment serves the app, which takes them", () => {
+    for (const appTargets of [
+      ["darwin-arm64", "darwin-x86_64"],
+      ["darwin-x86_64"],
+    ] as const) {
+      expect(
+        offersProgramLinks({
+          manifest: manifest({ appTargets: [...appTargets] }),
+          platform: "macos",
+        }),
+      ).toBe(true);
+    }
+    expect(
+      offersProgramLinks({
+        manifest: manifest({
+          appTargets: ["darwin-arm64"],
+          programVersion: null,
+        }),
+        platform: "macos",
+      }),
     ).toBe(false);
   });
 
@@ -248,6 +272,39 @@ describe("program downloads", () => {
     );
   });
 
+  it("downloads the app for a Mac the deployment serves it for, and the program file otherwise", () => {
+    const run = "0123456789abcdef0123456789abcdef";
+    const appTargets = ["darwin-arm64"] as const;
+    expect(programDownload({ target: "darwin-arm64", appTargets })).toEqual({
+      href: "/api/archestra-cli/darwin-arm64/app",
+      fileName: "Archestra.zip",
+      app: true,
+    });
+    expect(
+      programDownload({ target: "darwin-arm64", appTargets, run }),
+    ).toEqual({
+      href: `/api/archestra-cli/darwin-arm64/app?run=${run}`,
+      fileName: "Archestra.zip",
+      app: true,
+    });
+    // No app for this Mac, or none at all: the program file, as before.
+    for (const [target, served] of [
+      ["darwin-x86_64", appTargets],
+      ["darwin-arm64", []],
+    ] as const) {
+      expect(programDownload({ target, appTargets: served, run })).toEqual({
+        href: `/api/archestra-cli/${target}?run=${run}`,
+        fileName: "archestra",
+        app: false,
+      });
+    }
+    expect(programDownload({ target: "windows-x86_64", appTargets })).toEqual({
+      href: "/api/archestra-cli/windows-x86_64",
+      fileName: "archestra.exe",
+      app: false,
+    });
+  });
+
   it("offers this browser's system first, with its processor when known", () => {
     expect(
       defaultProgramTarget({ platform: "macos", architecture: null }),
@@ -297,6 +354,7 @@ function manifest(overrides: Partial<ConnectManifest> = {}): ConnectManifest {
     appName: "Example Platform",
     programVersion: "0.2.0",
     programSha256: null,
+    appTargets: [],
     minProgramVersion: "0.2.0",
     mcpToolPrefix: "archestra__",
     resultFields: ["parts", "signIn"],

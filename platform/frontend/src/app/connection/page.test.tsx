@@ -316,6 +316,7 @@ function programManifest(
     appName: "Example Platform",
     programVersion: "0.2.0",
     programSha256: null,
+    appTargets: [],
     minProgramVersion: "0.2.0",
     mcpToolPrefix: "archestra__",
     resultFields: ["parts", "signIn"],
@@ -2760,7 +2761,7 @@ describe("ConnectPage with the archestra program", () => {
     for (const frame of document.querySelectorAll("iframe")) frame.remove();
   });
 
-  it("keeps the download and the command on a Mac, approved in a browser tab", async () => {
+  it("keeps the download and the command on a Mac where the deployment serves no app, approved in a browser tab", async () => {
     onSystem(macBrowser);
     mockProgram({ manifest: programManifest() });
     show();
@@ -3437,6 +3438,173 @@ describe("ConnectPage with the archestra program", () => {
     expect(screen.queryByRole("button", { name: /^Connect / })).toBeNull();
     expect(noTile()).toBe(true);
     expect(download()).toBeNull();
+  });
+
+  describe("on a Mac where the deployment serves the app", () => {
+    const withApp = () =>
+      programManifest({ appTargets: ["darwin-arm64", "darwin-x86_64"] });
+    const macChromeBrowser =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+    /** The app's download, for this run. */
+    const appFile = (target: string, run?: string) => ({
+      href: `/api/archestra-cli/${target}/app${run ? `?run=${run}` : ""}`,
+      download: "Archestra.zip",
+    });
+    const intelLink = () =>
+      screen.queryByRole("link", { name: "Download the Intel version" });
+    const openInSafari =
+      "Double-click Archestra in your Downloads folder. When macOS asks, choose Open.";
+    const openFromZip =
+      "Double-click Archestra.zip in your Downloads folder, then double-click Archestra. When macOS asks, choose Open.";
+    /** The browser tells its processor, as Chromium's client hints do. */
+    function processorIs(architecture: string) {
+      Object.defineProperty(window.navigator, "userAgentData", {
+        configurable: true,
+        value: { getHighEntropyValues: async () => ({ architecture }) },
+      });
+    }
+    afterEach(() => {
+      delete (window.navigator as { userAgentData?: unknown }).userAgentData;
+    });
+
+    it("connects with one button, downloads the app when nothing takes the run, and says how to open it", async () => {
+      onSystem(macBrowser);
+      mockProgram({ manifest: withApp() });
+      show();
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "Set up Claude Code on this computer",
+        }),
+      ).toBeVisible();
+      // The app, as on Windows: no command until asked.
+      expect(pres(document)).toHaveLength(0);
+      expect(screen.getByRole("button", { name: useTheCommand })).toBeVisible();
+      expect(download()).toHaveAttribute("href", appFile("darwin-arm64").href);
+      expect(download()).toHaveAttribute("download", "Archestra.zip");
+      expect(
+        within(tile()).getByRole("combobox", { name: "Download for" }),
+      ).toHaveTextContent("macOS, Apple silicon");
+      // The app takes the program's links: a person who has it adds this
+      // deployment by one.
+      expect(addDeploymentLink()).toHaveAttribute(
+        "href",
+        "archestra://context?url=http%3A%2F%2Flocalhost%3A3000",
+      );
+      // Safari does not tell the processor: the Intel app is a line away.
+      expect(tile()).toHaveTextContent(
+        "On an Intel Mac? Download the Intel version",
+      );
+      expect(intelLink()).toHaveAttribute(
+        "href",
+        appFile("darwin-x86_64").href,
+      );
+      expect(intelLink()).toHaveAttribute("download", "Archestra.zip");
+      expect(tile()).not.toHaveTextContent(/Double-click/);
+
+      await userEvent.click(await findConnectButton());
+      await waitFor(() =>
+        expect(runStarts).toEqual([
+          { clientId: "claude-code", platform: "macos", exclude: [] },
+        ]),
+      );
+      await waitFor(() => expect(openedLinks()).toEqual([connectLink()]));
+      // Nothing takes the run: the page downloads the app, whose address
+      // names the run, and says where it is.
+      await waitFor(() =>
+        expect(saved).toEqual([appFile("darwin-arm64", runIds[0])]),
+      );
+      expect(within(tile()).getByText(openInSafari)).toBeVisible();
+      // No terminal on the way: the app opens with a double-click.
+      expect(pres(document)).toHaveLength(0);
+      expect(tile()).not.toHaveTextContent(/terminal/);
+      expect(connectButton()).toBeVisible();
+      expect(download()).toHaveAttribute(
+        "href",
+        appFile("darwin-arm64", runIds[0]).href,
+      );
+      expectNoNothingHappened();
+
+      // The app starts and takes the run.
+      runIs("approval", { approval: { expiresAt: later } });
+      await waitFor(
+        () => expect(status()).toHaveTextContent("Connecting Claude Code"),
+        nextRead,
+      );
+      expect(download()).toHaveAttribute("href", appFile("darwin-arm64").href);
+      expect(saved).toHaveLength(1);
+    });
+
+    it("says to open the zip first in a browser that leaves it", async () => {
+      onSystem(macChromeBrowser);
+      mockProgram({ manifest: withApp() });
+      show();
+
+      await clickDownload(
+        await screen.findByRole("link", { name: /^Download for / }),
+      );
+      expect(within(tile()).getByText(openFromZip)).toBeVisible();
+      expect(pres(document)).toHaveLength(0);
+      // The card's own download is one gesture, one file.
+      expect(saved).toEqual([]);
+    });
+
+    it("downloads the Intel app from its line, and the click uses it from then on", async () => {
+      onSystem(macBrowser);
+      mockProgram({ manifest: withApp() });
+      show();
+
+      await findConnectButton();
+      await clickDownload(intelLink());
+      expect(download()).toHaveAttribute("href", appFile("darwin-x86_64").href);
+      expect(
+        within(tile()).getByRole("combobox", { name: "Download for" }),
+      ).toHaveTextContent("macOS, Intel");
+      expect(intelLink()).toBeNull();
+      expect(within(tile()).getByText(openInSafari)).toBeVisible();
+
+      // A click after it downloads no second copy.
+      await userEvent.click(await findConnectButton());
+      await waitFor(() => expect(openedLinks()).toEqual([connectLink()]));
+      await pastTheWaits();
+      expect(saved).toEqual([]);
+    });
+
+    it("offers the app of the processor the browser tells, with no Intel line", async () => {
+      for (const [architecture, target] of [
+        ["x86", "darwin-x86_64"],
+        ["arm", "darwin-arm64"],
+      ]) {
+        processorIs(architecture);
+        onSystem(macChromeBrowser);
+        mockProgram({ manifest: withApp() });
+        const { unmount } = show();
+
+        await waitFor(() =>
+          expect(download()).toHaveAttribute("href", appFile(target).href),
+        );
+        expect(intelLink()).toBeNull();
+        unmount();
+      }
+    });
+
+    it("offers the program file and its command for a Mac the deployment has no app for", async () => {
+      onSystem(macBrowser);
+      mockProgram({
+        manifest: programManifest({ appTargets: ["darwin-arm64"] }),
+      });
+      show();
+
+      await findConnectButton();
+      expect(download()).toHaveAttribute("href", appFile("darwin-arm64").href);
+      expect(intelLink()).toHaveAttribute(
+        "href",
+        "/api/archestra-cli/darwin-x86_64",
+      );
+      expect(intelLink()).toHaveAttribute("download", "archestra");
+      await clickDownload(intelLink());
+      expectFirstStartInTile();
+    });
   });
 
   it("downloads the Mac program on a Mac", async () => {

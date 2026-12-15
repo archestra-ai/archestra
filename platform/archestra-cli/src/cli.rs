@@ -409,6 +409,8 @@ Installs archestra on this device. It needs no sign-in:
   program every 15 minutes and installs it by itself, when Archestra allows
   it. The first install also turns auto-start on: archestra then starts at
   each login.
+- With --url, adds that Archestra as a context, so commands can use it.
+  It does not switch from another current context.
 
 The MCP bridge stays off: `archestra bridge start` turns it on.
 

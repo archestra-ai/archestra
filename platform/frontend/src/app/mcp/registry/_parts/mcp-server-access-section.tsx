@@ -19,10 +19,13 @@ export function McpServerAccessSection({
   catalogId,
   memberView,
   onDirtyChange,
+  lockedReason,
 }: {
   catalogId: string;
   memberView: boolean;
   onDirtyChange: (dirty: boolean) => void;
+  /** Why nobody may change this server's access here, when it is locked. */
+  lockedReason?: string;
 }) {
   // Same query key as the editor below, so this costs no extra request. The
   // chip reads the saved grants: it states what is true now, not the draft.
@@ -57,6 +60,7 @@ export function McpServerAccessSection({
           hideAudience
           memberView={memberView}
           onDirtyChange={onDirtyChange}
+          lockedReason={lockedReason}
         />
       </div>
     </SettingsSection>

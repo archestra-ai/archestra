@@ -10,8 +10,9 @@ import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
-import { ConnectionSetupModel } from "@/models";
+import { AgentModel, ConnectionSetupModel } from "@/models";
 import { currentTrajectory } from "@/openappa/current-trajectory";
+import { environmentKey } from "@/openappa/environment-key";
 import { refusalAction, refusalGuidance } from "@/openappa/refusal-outcome";
 import {
   endTurn,
@@ -206,10 +207,11 @@ export async function handleCursorHook(params: {
     : await disconnecting({ setup, session, step, event });
   if (disconnectUntil !== undefined) return { answer: {}, disconnectUntil };
 
+  const { mcpGatewayId: gatewayId } = setup;
   const answer = await withCapturedGuardrailsActivation("active", () =>
     webCall
-      ? answerWebChildStep({ step, event, session })
-      : answerStep({ step, event, session }),
+      ? answerWebChildStep({ step, event, session, gatewayId })
+      : answerStep({ step, event, session, gatewayId }),
   );
   return { answer };
 }
@@ -294,8 +296,9 @@ async function answerWebChildStep(params: {
   step: CursorHookRequest["step"];
   event: Record<string, unknown>;
   session: OpenAppaSession;
+  gatewayId: string | null;
 }): Promise<CursorHookAnswer> {
-  const { step, event, session } = params;
+  const { step, event, session, gatewayId } = params;
   // The CLI keeps a copy of each web result in its own data folder and
   // reports the save as a write. The copy is the web tool's result, which
   // the calling chat's hook checks when the tool returns; nothing reads the
@@ -303,7 +306,7 @@ async function answerWebChildStep(params: {
   if (isWebResultCopy(event)) return {};
   switch (step) {
     case "preToolUse":
-      return ruleOnCall({ session, event });
+      return ruleOnCall({ session, event, gatewayId });
     case "postToolUse":
     case "postToolUseFailure":
       return reportResult(session, event, step === "postToolUseFailure");
@@ -334,8 +337,9 @@ async function answerStep(params: {
   step: CursorHookRequest["step"];
   event: Record<string, unknown>;
   session: OpenAppaSession;
+  gatewayId: string | null;
 }): Promise<CursorHookAnswer> {
-  const { step, event, session } = params;
+  const { step, event, session, gatewayId } = params;
   const generationId = stringField(event.generation_id);
   switch (step) {
     case "sessionStart":
@@ -356,7 +360,7 @@ async function answerStep(params: {
         await notePrompt(session, `prompt:${generationId}`);
       return {};
     case "preToolUse":
-      return ruleOnCall({ session, event });
+      return ruleOnCall({ session, event, gatewayId });
     case "postToolUse":
     case "postToolUseFailure":
       return withMarks(
@@ -469,6 +473,8 @@ async function openCalls(
 async function ruleOnCall(params: {
   session: OpenAppaSession;
   event: Record<string, unknown>;
+  /** The MCP gateway this connection was set up for, when it has one. */
+  gatewayId: string | null;
 }): Promise<CursorHookAnswer> {
   const { session, event } = params;
   const id = cursorCallId(event);
@@ -537,10 +543,20 @@ async function ruleOnCall(params: {
   const review = tool.gateway && isReviewQuestion(tool.name, input);
   // What the model wrote: a trajectory it supplied itself names no session.
   const { trajectory: _trajectory, ...clientArguments } = input;
+  // The connection's gateway serves one environment's servers, so a gateway
+  // tool is ruled as that environment's server's, as the proxy rules it.
+  const gatewayEnvironment = tool.gateway
+    ? await gatewayEnvironmentKey(params.gatewayId)
+    : null;
   const [decision] = await evaluateToolCalls(
     session,
     [{ id, name: tool.name, arguments: review ? clientArguments : input }],
-    { canonicalize: (name) => name },
+    {
+      canonicalize: (name) => name,
+      ...(gatewayEnvironment === null
+        ? {}
+        : { environmentKeyOf: () => gatewayEnvironment }),
+    },
   );
   if (decision.kind !== "deny") {
     // A subagent can outlive the loop that started it: its open call is
@@ -1002,6 +1018,19 @@ function routedThroughProxy(model: unknown): boolean {
     separator < name.length - 1 &&
     SupportedProviders.some((provider) => provider === name.slice(0, separator))
   );
+}
+
+/**
+ * The key of the environment the MCP gateway a connection was set up for is
+ * in: its tools are that environment's servers'. Null for a connection
+ * without a gateway, which has no gateway tool to attribute.
+ */
+async function gatewayEnvironmentKey(
+  gatewayId: string | null,
+): Promise<string | null> {
+  return gatewayId
+    ? environmentKey(await AgentModel.findEnvironmentId(gatewayId))
+    : null;
 }
 
 /**

@@ -25,6 +25,8 @@ import { gitClient } from "@/git-hosts/git-access";
 import logger from "@/logging";
 import { RuntimeCredentialDefinitionModel } from "@/models";
 import AgentModel from "@/models/agent";
+import EnvironmentModel from "@/models/environment";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import MemberModel from "@/models/member";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
@@ -47,24 +49,77 @@ import {
   type PolicyResolution,
 } from "@/openappa/declarations";
 import {
+  ENVIRONMENT_POLICY_FILE,
+  ENVIRONMENTS_BRANCH,
+  ENVIRONMENTS_MOVE_BRANCH,
+  ENVIRONMENTS_FOLDER,
+  type EnvironmentFolderListing,
+  type EnvironmentPath,
+  environmentLevelScaffold,
+  environmentManifests,
+  environmentManifestText,
+  environmentPathOf,
+  ENVIRONMENT_MANIFEST_FILE,
+  ENVIRONMENT_VALIDATIONS_FOLDER,
+  isArchestraManifest,
+  placedEnvironmentFolders,
+  resolveEnvironmentFolders,
+} from "@/openappa/environment-folders";
+import {
+  namespaceParts,
+  reachedBy,
+  serverAliases,
+} from "@/openappa/environment-identities";
+import {
+  DEFAULT_ENVIRONMENT_KEY,
+  environmentKey,
+} from "@/openappa/environment-key";
+import { environmentLevelErrors } from "@/openappa/environment-levels";
+import {
+  carriedFolderFiles,
+  type FolderCarryOver,
+  folderCarryOverOf,
+} from "@/openappa/folder-carry-over";
+import {
   asRecord,
+  carriedPolicyText,
+  carryOverOf,
+  commentedOutServerFile,
+  type GuardrailsDeletion,
+  guardrailsDeletionOf,
+  isCarryOverBranch,
   isPolicyChangeBranch,
   isServerRulesBranch,
   isServerRulesFile,
   isServerRulesFolder,
+  parsePolicyToml,
   repositoryIncludePaths,
   requesterOf,
   SELF_SERVICE_INCLUDE_BRANCH,
+  serverFileHoldsRules,
   serverRulesFolderOf,
   serverRulesInclude,
-  serverRulesPrefix,
+  serverRulesPath,
+  serverRulesNamespace,
   withIncludeEntry,
   withoutRepositoryIncludes,
   withRequester,
+  withServerGuardrailsCommentedOut,
+  withServerGuardrailsRestored,
+  withServerRulesPrefix,
 } from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
+import {
+  localValidationFolder,
+  validationPlace,
+} from "@/openappa/validation-environments";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
-import { guardrailsPolicyService } from "@/services/guardrails-policy";
+import {
+  defaultEnvironmentName,
+  guardrailsPolicyService,
+  type LevelReplacement,
+  levelAccess,
+} from "@/services/guardrails-policy";
 import {
   checkGrantsAfterRefusal,
   githubFetch,
@@ -76,6 +131,7 @@ import {
   withGithubMessage,
 } from "@/services/openappa-github";
 import {
+  catalogEnvironmentKeys,
   firstFileAtEachPath,
   githubAppLogin,
   githubAppPermissionGrants,
@@ -84,6 +140,7 @@ import {
   hasRepositoryIncludeGlob,
   MissingGithubPermission,
   openappaRepositoryIncludes,
+  type RepositoryOverlay,
   type RepositorySource,
   rememberSetupCommit,
   repositoryPath,
@@ -132,21 +189,73 @@ export async function getAppaGithubSync(organizationId: string) {
     };
   // The accepted bytes never leave the database.
   const { content, ...source } = row;
-  const [templateFiles, check] = await Promise.all([
-    row.repo ? getTemplateFilesState(organizationId) : undefined,
-    policyCheckState(row),
-  ]);
+  const stuck = row.repo
+    ? await stuckMergeReasons({ organizationId, repo: row.repo })
+    : {};
+  // A pull request the App merges by itself asks nothing of anyone unless
+  // something keeps it from merging.
+  const mergeHeld = (pull: { number: number } | undefined) => {
+    const reason = pull ? stuck[String(pull.number)] : undefined;
+    return reason ? { mergeHeld: reason } : {};
+  };
+  const [templateFiles, environmentFolders, environmentsMove, check] =
+    await Promise.all([
+      row.repo ? getTemplateFilesState(organizationId) : undefined,
+      row.repo
+        ? port("environmentFolders").then((folders) =>
+            folders.getEnvironmentFoldersState(organizationId),
+          )
+        : undefined,
+      row.repo
+        ? port("environmentsMove").then((move) =>
+            move.getEnvironmentsMoveState(organizationId),
+          )
+        : undefined,
+      policyCheckState(row),
+    ]);
+  // The rest of what the App merges by itself and could not: a moved
+  // server's rules, a change a person asked for.
+  const named = new Set(
+    [environmentFolders?.pull, environmentsMove?.pull].flatMap((pull) =>
+      pull ? [String(pull.number)] : [],
+    ),
+  );
+  const heldMerges = Object.entries(stuck)
+    .filter(([number]) => !named.has(number))
+    .map(([number, reason]) => ({ number: Number(number), reason }))
+    .sort((a, b) => a.number - b.number);
   return {
     enabled: enterpriseTier.isOpenappaActive(),
     source,
-    selfService: { ...selfServiceState(row), ...(await leftoverRule(row)) },
+    selfService: {
+      ...selfServiceState(row),
+      ...(await leftoverRule(row)),
+    },
     autoMerge: autoMergeState(row),
     hasPolicy: content !== null,
     validationDirectory,
     githubWebUrl,
     provider,
     ...(templateFiles ? { templateFiles } : {}),
+    ...(environmentFolders
+      ? {
+          environmentFolders: {
+            ...environmentFolders,
+            ...mergeHeld(environmentFolders.pull),
+          },
+        }
+      : {}),
+    ...(environmentsMove
+      ? {
+          environmentsMove: {
+            ...environmentsMove,
+            autoMerge: autoMergeActive(row),
+            ...mergeHeld(environmentsMove.pull),
+          },
+        }
+      : {}),
     ...(check ? { check } : {}),
+    ...(heldMerges.length > 0 ? { heldMerges } : {}),
   };
 }
 
@@ -282,6 +391,35 @@ export async function getAppaSelfService(organizationId: string) {
       !!row?.sourceCommit,
   };
 }
+
+/**
+ * The same for one member, with the environments their own grants keep them
+ * out of: self-service is on for every environment at once, and each
+ * environment's own access decides who reads and changes its servers' rules.
+ */
+export async function getAppaSelfServiceFor(params: {
+  organizationId: string;
+  userId: string;
+}) {
+  const { organizationId, userId } = params;
+  const { enabled } = await getAppaSelfService(organizationId);
+  if (!enabled) return { enabled, closedEnvironments: [] };
+  const ids = (await EnvironmentModel.listForOrganization(organizationId)).map(
+    (environment) => environment.id,
+  );
+  const access = await levelAccess({
+    organizationId,
+    userId,
+    environmentIds: ids,
+  });
+  return {
+    enabled,
+    closedEnvironments: ids.filter(
+      (id) => !access.readable(environmentKey(id)),
+    ),
+  };
+}
+
 export async function configureAppaGithubSync(params: {
   organizationId: string;
   userId: string;
@@ -428,6 +566,12 @@ export async function createAppaGithubRepository(params: {
     organizationId: params.organizationId,
     seed,
     current: policy.content,
+    servers: selfService ? selfServiceDirectory : undefined,
+  });
+  // As a repository that holds no environment's folder yet takes them.
+  const fresh = placedTransfer(transfer, {
+    path: "appa.toml",
+    validationDirectory,
   });
 
   let created: {
@@ -456,10 +600,8 @@ export async function createAppaGithubRepository(params: {
       repo,
       token,
       policy: seed,
-      transferred: transferredFiles(transfer, {
-        path: "appa.toml",
-        validationDirectory,
-      }),
+      transferred: fresh.files,
+      carried: fresh.carried,
     });
     created = { full_name: repo, default_branch: seeded.branch, private: true };
     setupPullRequestNumber = seeded.setupPullRequestNumber;
@@ -550,10 +692,7 @@ export async function createAppaGithubRepository(params: {
       // its checks work from the first pull request.
       const files = firstFileAtEachPath([
         { path: "appa.toml", content: seed },
-        ...transferredFiles(transfer, {
-          path: "appa.toml",
-          validationDirectory,
-        }),
+        ...fresh.files,
         ...(templateFilesApply({ path: "appa.toml", validationDirectory })
           ? await driftedTemplateFiles((path) =>
               githubFileAt({ base, token, commit: parent, path }),
@@ -581,7 +720,7 @@ export async function createAppaGithubRepository(params: {
         message: await setupMessage(params.userId),
         pull: {
           title: SETUP_TITLE,
-          body: setupPullBody(transfer, false, "github"),
+          body: setupPullBody(fresh.carried, false, "github"),
         },
         direct: true,
       });
@@ -675,9 +814,27 @@ async function proposeSetupPullRequest(params: {
     // The files beside the policy that this version ships, where the
     // repository lacks them or holds older ones: the pull request that brings
     // the policy brings its checks too, so they pass from the first review.
+    const placed = placedTransfer(
+      params.transfer,
+      { path, validationDirectory },
+      // The folders the repository has for these environments already.
+      params.transfer.environments
+        ? await openappaRepositoryIncludes.environmentFolders({
+            source: {
+              organizationId: params.organizationId,
+              repo,
+              path,
+              githubPatId: null,
+              githubAppConfigId: params.source.githubAppConfigId ?? null,
+              gitlabTokenId: null,
+            },
+            commit: parent,
+          })
+        : [],
+    );
     const files = firstFileAtEachPath([
       { path, content: params.seed },
-      ...transferredFiles(params.transfer, { path, validationDirectory }),
+      ...placed.files,
       ...(templateFilesApply({ path, validationDirectory })
         ? await driftedTemplateFiles((file) =>
             githubFileAt({ base, token, commit: parent, path: file }),
@@ -703,7 +860,7 @@ async function proposeSetupPullRequest(params: {
       message: await setupMessage(params.userId),
       pull: {
         title: SETUP_TITLE,
-        body: setupPullBody(params.transfer, true, "github"),
+        body: setupPullBody(placed.carried, true, "github"),
       },
       direct: false,
     });
@@ -830,6 +987,28 @@ async function createAppaGitlabProject(params: {
       const client = gitClient(access);
       const branch =
         params.ref ?? (await openappaGitlab.defaultBranch({ access, repo }));
+      const placed = placedTransfer(
+        transfer,
+        { path, validationDirectory },
+        // The folders the project has for these environments already.
+        transfer.environments
+          ? await openappaRepositoryIncludes.environmentFolders({
+              source: {
+                organizationId: params.organizationId,
+                repo,
+                path,
+                githubPatId: null,
+                githubAppConfigId: null,
+                gitlabTokenId: params.gitlabTokenId,
+              },
+              commit: await openappaGitlab.branchCommit({
+                access,
+                repo,
+                branch,
+              }),
+            })
+          : [],
+      );
       const proposed = await openappaGitlab.proposeSetup({
         access,
         repo,
@@ -838,7 +1017,7 @@ async function createAppaGitlabProject(params: {
         content: policy.content,
         files: [
           { path, content: policy.content },
-          ...transferredFiles(transfer, { path, validationDirectory }),
+          ...placed.files,
           ...(templateFilesApply({ path, validationDirectory })
             ? await driftedTemplateFiles(async (file) => {
                 const bytes = await client.readFile({
@@ -852,7 +1031,7 @@ async function createAppaGitlabProject(params: {
             : []),
         ],
         title: "Seed current OpenAPPA policy",
-        summary: setupPullBody(transfer, true, "gitlab"),
+        summary: setupPullBody(placed.carried, true, "gitlab"),
       });
       seeded = {
         repo,
@@ -869,10 +1048,10 @@ async function createAppaGitlabProject(params: {
           access,
           repo,
           policy: policy.content,
-          transferred: transferredFiles(transfer, {
+          transferred: placedTransfer(transfer, {
             path: "appa.toml",
             validationDirectory,
-          }),
+          }).files,
         })),
       };
   } else {
@@ -881,10 +1060,10 @@ async function createAppaGitlabProject(params: {
       namespace: params.owner || null,
       name: params.name,
       policy: policy.content,
-      transferred: transferredFiles(transfer, {
+      transferred: placedTransfer(transfer, {
         path: "appa.toml",
         validationDirectory,
-      }),
+      }).files,
     });
   }
   if (
@@ -1012,7 +1191,7 @@ async function setSelfService(params: {
       "Self-service needs a GitHub App: connect the policy repository through one first.",
     );
   // The folder is chosen when turning on. Moving it while on would turn the
-  // servers' files into organization policy, so that takes off and on again.
+  // servers' files into part of the policy alone, so that takes off and on again.
   const directory = params.enabled
     ? (params.directory ?? state.directory)
     : undefined;
@@ -1250,7 +1429,7 @@ export async function syncAppaGithubPolicy(organizationId: string) {
     }
     const { content } = read;
     const commit = { sha: read.commitSha };
-    const { local } = await checkCommitPolicy({
+    const { local, levels } = await checkCommitPolicy({
       organizationId,
       source: { ...row, repo },
       commitSha: commit.sha,
@@ -1260,7 +1439,7 @@ export async function syncAppaGithubPolicy(organizationId: string) {
     const published = await OpenAppaGithubSyncModel.finish({
       organizationId,
       revision: row.revision,
-      outcome: { content, contentHash, sourceCommit: commit.sha },
+      outcome: { content, contentHash, sourceCommit: commit.sha, levels },
     });
     // A download that raced a source edit or a disconnect published nothing, so
     // the declarations it would have carried upstream are still unpublished.
@@ -1283,6 +1462,8 @@ export async function syncAppaGithubPolicy(organizationId: string) {
       path,
       sourceCommit: commit.sha,
     });
+    await maintainEnvironmentFoldersAfterPull(organizationId);
+    await maintainEnvironmentsMoveAfterPull(organizationId);
   } catch (error) {
     logger.warn({ err: error, organizationId }, "OpenAPPA GitHub sync failed");
     // Never persist raw transport/native diagnostics, which can contain credentials or policy bytes.
@@ -1313,6 +1494,44 @@ export async function syncAppaGithubPolicy(organizationId: string) {
 }
 
 /**
+ * The environments' folders are brought in line with the organization's
+ * environments at the accepted commit: what differs is proposed as a pull
+ * request, as the template's files are. Never fails the pull; the outcome
+ * shows in the Git sync settings.
+ */
+async function maintainEnvironmentFoldersAfterPull(organizationId: string) {
+  try {
+    const folders = await port("environmentFolders");
+    await folders.maintainEnvironmentFolders(organizationId);
+  } catch (error) {
+    logger.warn(
+      { organizationId, error },
+      "OpenAPPA could not bring the environments' folders in line",
+    );
+  }
+}
+
+/**
+ * The servers' rules files beside the policy move into the other
+ * environments' folders: what can move at the accepted commit is proposed
+ * as one pull request, merged by the App when auto-merge is on and by people
+ * otherwise. Never fails the pull;
+ * the outcome shows in the Git sync settings.
+ */
+async function maintainEnvironmentsMoveAfterPull(organizationId: string) {
+  try {
+    await (
+      await port("environmentsMove")
+    ).maintainEnvironmentsMove(organizationId);
+  } catch (error) {
+    logger.warn(
+      { organizationId, error },
+      "OpenAPPA could not propose moving the servers' rules into the environments' folders",
+    );
+  }
+}
+
+/**
  * What self-service still needs from the policy file is proposed at once,
  * as the template's files are: the include of the servers' folder waits in
  * the Git sync setup as a pull request, never as a step that asks for one.
@@ -1333,20 +1552,70 @@ async function proposeIncludeAfterPull(organizationId: string) {
   }
 }
 /**
+ * Whether a pull would accept `commit` with a write's files in place of its
+ * own: every check `checkCommitPolicy` makes, the policy file read from the
+ * write when it changes it. A preview sees what the pull request's own check
+ * and the pull after its merge will see. Errors are the pull's refusal;
+ * a check that could not run for now throws.
+ */
+export async function checkWrittenPolicy(params: {
+  organizationId: string;
+  source: RepositorySource & { path: string };
+  commit: string;
+  files: RepositoryOverlay;
+}): Promise<{ valid: true } | { valid: false; errors: string[] }> {
+  const { source } = params;
+  // The policy file is read like an include entry beside it.
+  const name = source.path.slice(source.path.lastIndexOf("/") + 1);
+  try {
+    const content = (
+      await openappaRepositoryIncludes.read({
+        source,
+        commit: params.commit,
+        paths: [name],
+        overlay: params.files,
+      })
+    ).get(name);
+    if (content === undefined)
+      return {
+        valid: false,
+        errors: [`${source.path} is not in the repository after this change`],
+      };
+    await checkCommitPolicy({
+      organizationId: params.organizationId,
+      source,
+      commitSha: params.commit,
+      content,
+      overlay: params.files,
+    });
+    return { valid: true };
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return { valid: false, errors: error.message.split("\n") };
+    throw error;
+  }
+}
+
+/**
  * Every check a pull makes before it accepts a commit's policy, storing
- * nothing: the repository files folded in at that commit, the credential
- * declarations, the bindings a pull may not hand to new code, and APPA's own
- * validation. Throws an ApiError naming why the commit would be refused.
+ * nothing: the repository files folded in at that commit, the environments'
+ * own levels in their folders there, the credential declarations, the
+ * bindings a pull may not hand to new code, and APPA's own validation of the
+ * root with every level. Throws an ApiError naming why the commit would be
+ * refused. `levels` are the environments' levels a pull saves with the root.
  */
 async function checkCommitPolicy(params: {
   organizationId: string;
   source: RepositorySource;
   commitSha: string;
   content: string;
+  /** Files a write changes, read in place of the commit's. */
+  overlay?: RepositoryOverlay;
 }): Promise<{
   local: Awaited<ReturnType<typeof guardrailsPolicyService.get>>;
+  levels: RepositoryLevel[];
 }> {
-  const { organizationId, content } = params;
+  const { organizationId, content, overlay } = params;
   const local = await guardrailsPolicyService.get(organizationId);
   // The repository files the pulled policy includes are read at the same
   // commit and checked folded in; the policy text is stored as written.
@@ -1357,10 +1626,18 @@ async function checkCommitPolicy(params: {
       source: params.source,
       commit: params.commitSha,
       paths: repositoryIncludePaths(content),
+      overlay,
     }),
   });
   if (pulled.errors.length > 0)
     throw new ApiError(400, pulled.errors.join("\n"));
+  const levels = await commitLevels({
+    organizationId,
+    source: params.source,
+    commitSha: params.commitSha,
+    root: content,
+    overlay,
+  });
   const kept = await openappaRepositoryIncludes.expand({
     organizationId,
     content: local.content,
@@ -1380,28 +1657,39 @@ async function checkCommitPolicy(params: {
     local: previous,
     pulled: pulled.content,
   });
-  const validation = await guardrailsPolicyService
-    .validate(pulled.content, {
-      organizationId,
-      previous,
-      resolved: { submitted: resolved.pulled, previous: resolved.local },
-    })
-    .catch((error) => {
-      logger.warn(
-        { organizationId, error },
-        "OpenAPPA could not check a pulled policy",
-      );
-      // An outage, not a verdict on the policy: the caller tries again.
+  const check = (withLevels: boolean) =>
+    guardrailsPolicyService
+      .validate(pulled.content, {
+        organizationId,
+        previous,
+        resolved: { submitted: resolved.pulled, previous: resolved.local },
+        ...(withLevels ? { levels: levels.replacements } : {}),
+      })
+      .catch((error) => {
+        logger.warn(
+          { organizationId, error },
+          "OpenAPPA could not check a pulled policy",
+        );
+        // An outage, not a verdict on the policy: the caller tries again.
+        throw new ApiError(
+          503,
+          "APPA could not check this policy right now. Git sync tries again at its next check.",
+        );
+      });
+  const validation = await check(levels.replacements.length > 0);
+  if (!validation.valid) {
+    // A root that composes with the stored levels leaves the commit's
+    // levels to change, so they are named with what the check found.
+    if (levels.replacements.length > 0 && (await check(false)).valid)
       throw new ApiError(
-        503,
-        "APPA could not check this policy right now. Git sync tries again at its next check.",
+        400,
+        `The environments' policies under ${ENVIRONMENTS_FOLDER}/ do not compose with this policy:\n${validation.errors.join("\n")}`,
       );
-    });
-  if (!validation.valid)
     throw new ApiError(
       400,
       "APPA rejected this policy. Use a valid, self-contained TOML policy whose battery includes this deployment can answer.",
     );
+  }
   const granted = uploadedGrants(resolved);
   if (granted.length > 0)
     throw new ApiError(
@@ -1415,7 +1703,119 @@ async function checkCommitPolicy(params: {
           ", and ",
         )}. A pull cannot give a credential to new code; remove the include, or unbind the variable.`,
     );
-  return { local };
+  return { local, levels: levels.saved };
+}
+
+/** An environment's level a commit holds, as a pull saves it. */
+type RepositoryLevel = {
+  environmentRef: string;
+  content: string;
+  contentHash: string;
+};
+
+/**
+ * The environments' own levels at a commit, each read from its folder under
+ * `environments/` beside the policy file, found by the manifest there and
+ * never by the folder's name. Throws, as for any refused commit, when a
+ * manifest cannot be read, two folders are for one environment, a level has
+ * no manifest beside it, a level holds what a level may not, or a file a
+ * level includes is refused. A folder for an environment marked deleted,
+ * for one this organization does not have, or for another organization is
+ * left out. `replacements` are the levels the commit's root is checked
+ * with: each folder's, its files folded in, and each stored level of an
+ * environment without a folder that includes repository files, which reads
+ * them at this commit as composition will. `saved` are the folders' levels,
+ * as written.
+ */
+async function commitLevels(params: {
+  organizationId: string;
+  source: RepositorySource;
+  commitSha: string;
+  /** The root policy at the commit, as written. */
+  root: string;
+  overlay?: RepositoryOverlay;
+}): Promise<{ replacements: LevelReplacement[]; saved: RepositoryLevel[] }> {
+  const { organizationId, source, overlay } = params;
+  const commit = params.commitSha;
+  const [listings, environments, stored] = await Promise.all([
+    openappaRepositoryIncludes.environmentFolders({ source, commit, overlay }),
+    EnvironmentModel.listForOrganization(organizationId),
+    GuardrailsEnvironmentPolicyModel.findLatestForOrganization(organizationId),
+  ]);
+  // The built-in environment has no folder: its files are the policy's own.
+  const live = new Set(
+    environments.map((environment) => environmentKey(environment.id)),
+  );
+  // A folder without a manifest is refused. The manifest it held before
+  // says, most often, which environment's folder was renamed away from it,
+  // so the refusal can say where its files go now: read only then.
+  const formerManifests = new Map<string, string>();
+  for (const listing of listings) {
+    if (listing.manifest !== null) continue;
+    const former = await openappaRepositoryIncludes.formerManifest({
+      source,
+      commit,
+      folder: listing.folder,
+    });
+    if (former !== null) formerManifests.set(listing.folder, former);
+  }
+  const { folders, errors, skipped } = resolveEnvironmentFolders({
+    listings,
+    organizationId,
+    live,
+    formerManifests,
+  });
+  if (errors.length > 0) throw new ApiError(400, errors.join("\n"));
+  if (skipped.length > 0)
+    logger.info(
+      { organizationId, commit, skipped },
+      "OpenAPPA left environment folders out of a pulled commit",
+    );
+  const version = asRecord(parsePolicyToml(params.root)?.policy)?.version;
+  const written = [...folders].map(([key, listing]) => ({
+    key,
+    folder: listing.folder,
+    // A folder with a manifest and no level holds an empty one.
+    content: listing.policy ?? "",
+  }));
+  const defaultName = await defaultEnvironmentName(organizationId);
+  const levelErrors = written.flatMap(({ folder, content }) =>
+    environmentLevelErrors(content, { version, defaultName }).map(
+      (error) => `${folder}/${ENVIRONMENT_POLICY_FILE}: ${error}`,
+    ),
+  );
+  if (levelErrors.length > 0) throw new ApiError(400, levelErrors.join("\n"));
+  const others = stored.flatMap((level) =>
+    live.has(level.environmentRef) &&
+    !folders.has(level.environmentRef) &&
+    repositoryIncludePaths(level.content).length > 0
+      ? [{ key: level.environmentRef, content: level.content }]
+      : [],
+  );
+  const folded = await openappaRepositoryIncludes.foldLevels({
+    organizationId,
+    source,
+    commit,
+    folders: new Map(written.map(({ key, folder }) => [key, folder])),
+    levels: [...written, ...others],
+    root: params.root,
+    overlay,
+  });
+  const foldErrors = [...folded.values()].flatMap((result) => result.errors);
+  if (foldErrors.length > 0) throw new ApiError(400, foldErrors.join("\n"));
+  return {
+    replacements: [...written, ...others].map(({ key, content }) => {
+      const result = folded.get(key);
+      return result
+        ? { key, content: result.content, written: content }
+        : { key, content };
+    }),
+    saved: written.map(({ key, content }) => ({
+      environmentRef: key,
+      content,
+      contentHash: createHash("sha256").update(content).digest("hex"),
+    })),
+  };
 }
 
 async function queuePolicyValidation(
@@ -1531,9 +1931,19 @@ type CheckedResult = {
    * What the pull request changes that Git sync reads, whether it may, and
    * whether auto-merge may take it: opened by this deployment's App on a
    * branch it opens for a change, a policy change or one MCP server's rules,
-   * for a member who may make that change.
+   * for a member who may make that change. `carryOver` marks one the App
+   * opened to carry a server's guardrails over to its clone or its new name,
+   * checked to be that and nothing more: it merges whoever asked.
    */
-  judged: Verdict & { governed: string[]; autoMergeable: boolean };
+  judged: Verdict & {
+    governed: string[];
+    autoMergeable: boolean;
+    carryOver?: boolean;
+    /** One that brings the environments' folders in line: it merges whoever asked. */
+    mirror?: boolean;
+    /** The verified move of the servers' files into the environments' folders. */
+    move?: boolean;
+  };
 };
 
 /** One check's outcome as stored. */
@@ -1559,13 +1969,23 @@ type Verdict = {
  *
  * With auto-merge in force, a pull request Archestra opened for a change whose check passed is
  * merged through the App right after, and on later passes while it stays
- * open, so a merge that failed for now is tried again.
+ * open, so a merge that failed for now is tried again. A pull request that
+ * carries a server's guardrails over to its clone or its new name merges the
+ * same way whether auto-merge is on or not.
  */
 async function checkAppaGithubPullRequests(organizationId: string) {
   const row = await OpenAppaGithubSyncModel.find(organizationId);
   if (!row?.repo || !row.path || !row.interval || !row.githubAppConfigId)
     return;
-  const source = { ...row, repo: row.repo, path: row.path };
+  const source = {
+    ...row,
+    repo: row.repo,
+    path: row.path,
+    // Where the validations are read from, which the suite keeps.
+    validationDirectory:
+      (await OpenAppaPolicyTestsModel.find(organizationId))?.directory ??
+      VALIDATION_DIRECTORY,
+  };
   const refused = refusedChecksKey(organizationId, source.repo);
   if (await cacheManager.get(refused)) return;
   // A merge whose pull was not queued (the process stopped in between) is
@@ -1594,7 +2014,9 @@ async function checkAppaGithubPullRequests(organizationId: string) {
     row.sourceCommit ?? "",
   );
   const checking = pulls.slice(0, MAX_CHECKED_PULLS);
-  const merger = autoMergeActive(row) ? new AutoMerger(source) : null;
+  // A carry-over merges with auto-merge on or off, so the merger is there
+  // either way and is told whether auto-merge is in force for the rest.
+  const merger = new AutoMerger(source, { changes: autoMergeActive(row) });
   // What the source reads decides which files a pull request governs, so a
   // policy file or servers' folder moved makes every stored result stale,
   // the unrelated ones included.
@@ -1624,7 +2046,7 @@ async function checkAppaGithubPullRequests(organizationId: string) {
           (previous.policy.accepted ||
             now - previous.policy.checkedAt < RECHECK_REFUSED)));
     if (judgedStands && policyStands) {
-      await merger?.mergeIfDue({ pull, result: previous, key });
+      await merger.mergeIfDue({ pull, result: previous, key });
       continue;
     }
     const judged = judgedStands
@@ -1644,6 +2066,9 @@ async function checkAppaGithubPullRequests(organizationId: string) {
                 ...made,
                 governed: read.governed,
                 autoMergeable: read.autoMergeable,
+                ...(read.carryOver ? { carryOver: true } : {}),
+                ...(read.mirror ? { mirror: true } : {}),
+                ...(read.move ? { move: true } : {}),
               }
             : null;
         })();
@@ -1715,15 +2140,17 @@ async function checkAppaGithubPullRequests(organizationId: string) {
           "OpenAPPA could not record a posted policy check; the next pass checks it again",
         ),
       );
-    await merger?.mergeIfDue({ pull, result, key });
+    await merger.mergeIfDue({ pull, result, key });
   }
+  await merger.forgetSettled(pulls);
 }
 
 /**
  * Merges the pull requests Archestra opened for a change through the App
- * while auto-merge is in force. The token that may write, and the merge
- * method the repository allows, are read once per pass, and only when a pull
- * request is due.
+ * while auto-merge is in force, and those that carry a server's guardrails
+ * over to its clone or its new name always. The token that may write, and
+ * the merge method the repository allows, are read once per pass, and only
+ * when a pull request is due.
  */
 class AutoMerger {
   private access: Promise<{
@@ -1732,7 +2159,65 @@ class AutoMerger {
     method: "merge" | "squash" | "rebase";
   } | null> | null = null;
 
-  constructor(private readonly source: PolicySource) {}
+  constructor(
+    private readonly source: PolicySource,
+    /** Whether auto-merge is in force for the pull requests opened for a change. */
+    private readonly options: { changes: boolean },
+  ) {}
+
+  /** What kept the App's own pull requests from merging, read once per pass. */
+  private stuckMerges: Promise<Record<string, string>> | null = null;
+
+  /**
+   * Keep why a pull request the App merges by itself did not merge, or
+   * forget it once nothing is in its way.
+   */
+  private async stuck(pull: CheckedPull, reason: string | null) {
+    if (!pull.number) return;
+    this.stuckMerges ??= stuckMergeReasons(this.source);
+    const known = await this.stuckMerges;
+    const slot = String(pull.number);
+    if ((known[slot] ?? null) === reason) return;
+    if (reason === null) delete known[slot];
+    else known[slot] = reason;
+    await cacheManager
+      .set(
+        stuckMergesKey(this.source.organizationId, this.source.repo),
+        known,
+        CHECKED_TTL,
+      )
+      .catch((err) =>
+        logger.warn(
+          { organizationId: this.source.organizationId, err },
+          "OpenAPPA could not record what keeps a pull request from merging",
+        ),
+      );
+  }
+
+  /**
+   * Forget what kept a pull request from merging once it is open no more:
+   * merged or closed by someone, it waits on nobody.
+   */
+  async forgetSettled(open: readonly CheckedPull[]) {
+    this.stuckMerges ??= stuckMergeReasons(this.source);
+    const known = await this.stuckMerges;
+    const numbers = new Set(open.map((pull) => String(pull.number)));
+    const settled = Object.keys(known).filter((slot) => !numbers.has(slot));
+    if (settled.length === 0) return;
+    for (const slot of settled) delete known[slot];
+    await cacheManager
+      .set(
+        stuckMergesKey(this.source.organizationId, this.source.repo),
+        known,
+        CHECKED_TTL,
+      )
+      .catch((err) =>
+        logger.warn(
+          { organizationId: this.source.organizationId, err },
+          "OpenAPPA could not forget what kept a settled pull request from merging",
+        ),
+      );
+  }
 
   /** Whether the branch rules take the check from this App now, read once per pass. */
   private ruleset: Promise<boolean> | null = null;
@@ -1745,8 +2230,9 @@ class AutoMerger {
 
   /**
    * Merge a pull request whose check passed when Archestra opened it for a
-   * change, unless GitHub refused it at this head: once, it is tried again
-   * the next minute; more than once, fifteen minutes later.
+   * change, or when it carries a server's guardrails over, unless GitHub
+   * refused it at this head: once, it is tried again the next minute; more
+   * than once, fifteen minutes later.
    */
   async mergeIfDue(params: {
     pull: CheckedPull;
@@ -1755,6 +2241,38 @@ class AutoMerger {
   }) {
     const { pull, result } = params;
     const { organizationId, repo } = this.source;
+    // A carry-over is the policy as it was, under the server's new name or
+    // for its clone, and the environments' folders brought in line change no
+    // rule: each merges at once, with or without auto-merge.
+    const mirror =
+      result.judged.mirror === true &&
+      !!pull.number &&
+      pull.ref === ENVIRONMENTS_BRANCH;
+    const carryOver =
+      mirror ||
+      (result.judged.carryOver === true &&
+        !!pull.number &&
+        !!pull.ref &&
+        isCarryOverBranch(pull.ref));
+    // The servers' files moved into the environments' folders change no
+    // ruling either, and wait for auto-merge all the same: the move rewrites
+    // files people keep, so they merge it themselves unless they chose to
+    // have the App merge what it opens.
+    const move =
+      this.options.changes &&
+      result.judged.move === true &&
+      !!pull.number &&
+      pull.ref === ENVIRONMENTS_MOVE_BRANCH;
+    if (!carryOver && !this.options.changes) return;
+    // One the App merges by itself once nothing is in its way: what is in
+    // its way is kept for the settings, which ask a person for it only then.
+    const own =
+      !!pull.number &&
+      (carryOver ||
+        move ||
+        (result.judged.autoMergeable &&
+          !!pull.ref &&
+          isChangeBranch(pull.ref)));
     let refusal = await mergeRefusalOf(this.source, pull);
     // A merge the ruleset held is not left for fifteen minutes once the
     // ruleset is fixed on GitHub: each minute reads the branch rules again,
@@ -1763,48 +2281,75 @@ class AutoMerger {
       await forgetRulesetRefusals(organizationId, repo);
       refusal = undefined;
     }
+    const refusedMoments =
+      refusal &&
+      Date.now() - refusal.at <
+        // A ruleset that takes the check from another App waits for its fix,
+        // which forgets the refusal; a first refusal of another kind is
+        // tried again next minute.
+        (refusal.ruleset || refusal.count > 1 ? RETRY_REFUSED_MERGE : 0);
     const skipped = !result.accepted
       ? "its check did not pass"
       : result.judged.governed.length === 0
         ? "it changes no policy file"
-        : !result.judged.autoMergeable
-          ? `${archestraMcpBranding.appName} did not open it for a change`
-          : !pull.number || !pull.ref || !isChangeBranch(pull.ref)
-            ? `it is not on a branch ${archestraMcpBranding.appName} opens for a change`
-            : refusal &&
-                Date.now() - refusal.at <
-                  // A ruleset that takes the check from another App waits
-                  // for its fix, which forgets the refusal; a first refusal
-                  // of another kind is tried again next minute.
-                  (refusal.ruleset || refusal.count > 1
-                    ? RETRY_REFUSED_MERGE
-                    : 0)
-              ? "GitHub refused it a moment ago"
-              : null;
+        : carryOver || move
+          ? refusedMoments
+            ? "GitHub refused it a moment ago"
+            : null
+          : !result.judged.autoMergeable
+            ? `${archestraMcpBranding.appName} did not open it for a change`
+            : !pull.number || !pull.ref || !isChangeBranch(pull.ref)
+              ? `it is not on a branch ${archestraMcpBranding.appName} opens for a change`
+              : refusedMoments
+                ? "GitHub refused it a moment ago"
+                : null;
     if (skipped) {
       logger.debug(
         { organizationId, repo, number: pull.number, reason: skipped },
         "OpenAPPA is not merging this pull request",
       );
+      if (own && !result.accepted)
+        await this.stuck(pull, `its ${POLICY_CHECK_NAME} check did not pass`);
       return;
     }
     this.access ??= this.resolveAccess();
     const access = await this.access;
-    if (!access) return;
+    if (!access) {
+      if (own)
+        await this.stuck(
+          pull,
+          (await heldMergeReason(this.source)) ?? HELD_NO_PERMISSION,
+        );
+      return;
+    }
     // Every check on the pull request must have passed, not only this one:
     // GitHub enforces only the checks a rule requires, and the repository's
-    // own workflow is rarely one of them.
+    // own workflow is rarely one of them. A carry-over does not wait for
+    // checks to register: the server runs under its rules again only once
+    // it merges, and a check already running or failed still holds it.
     const readiness = await mergeReadiness({
       token: access.token,
       base: access.base,
       number: pull.number as number,
       head: pull.head,
-      ...(pull.openedAt !== undefined ? { openedAt: pull.openedAt } : {}),
+      ...(pull.openedAt !== undefined && !carryOver
+        ? { openedAt: pull.openedAt }
+        : {}),
     }).catch(() => ({ state: "waiting" as const, waitingFor: [] }));
     if (readiness.state !== "ready") {
       logger.debug(
         { organizationId, repo, number: pull.number, readiness },
         "OpenAPPA waits for the pull request's other checks before merging it",
+      );
+      // Checks still running are on their way; a failed one or a conflict
+      // waits for a person.
+      await this.stuck(
+        pull,
+        readiness.state === "failed"
+          ? `${readiness.failed.length === 1 ? "a check" : "checks"} on it failed: ${readiness.failed.join(", ")}`
+          : readiness.state === "held"
+            ? readiness.reason
+            : null,
       );
       return;
     }
@@ -1817,8 +2362,13 @@ class AutoMerger {
     if (merged.ok) {
       logger.info(
         { organizationId, repo, number: pull.number },
-        "OpenAPPA merged a policy pull request it opened",
+        mirror
+          ? "OpenAPPA merged a pull request that brings the environments' folders in line"
+          : carryOver
+            ? "OpenAPPA merged a pull request that carries an MCP server's Guardrails over to its clone or its new name"
+            : "OpenAPPA merged a policy pull request it opened",
       );
+      await this.stuck(pull, null);
       // A pull applies the merge now rather than at the next schedule.
       await noteSyncOwed(organizationId, repo);
       await queueSyncAfterMerge(organizationId, repo);
@@ -1851,10 +2401,12 @@ class AutoMerger {
         },
         "GitHub refused to merge a policy pull request OpenAPPA opened; it is left for people, and tried again later",
       );
+      const explained = explainMergeRefusal(merged);
       await recordMergeRefusal(this.source, pull, {
-        ...explainMergeRefusal(merged),
+        ...explained,
         count: (refusal?.count ?? 0) + 1,
       });
+      await this.stuck(pull, explained.reason);
       return;
     }
     logger.warn(
@@ -2218,6 +2770,28 @@ export type MergeRefusal = {
   ruleset?: boolean;
 };
 
+/** One repository's pull requests the App merges by itself and could not, by number. */
+function stuckMergesKey(organizationId: string, repo: string) {
+  return checkKey("merge-stuck", organizationId, repo);
+}
+
+/**
+ * Why each pull request the App merges by itself has not merged, by its
+ * number: a check that did not pass, a conflict, a merge GitHub refused.
+ * One with nothing in its way is not listed.
+ */
+export async function stuckMergeReasons(source: {
+  organizationId: string;
+  repo: string;
+}): Promise<Record<string, string>> {
+  const stuck = await cacheManager
+    .get<Record<string, string>>(
+      stuckMergesKey(source.organizationId, source.repo),
+    )
+    .catch(() => undefined);
+  return { ...stuck };
+}
+
 /** One repository's refused merges, by pull request number and head. */
 function mergeRefusalsKey(organizationId: string, repo: string) {
   return checkKey("merge-refused", organizationId, repo);
@@ -2334,10 +2908,25 @@ function explainMergeRefusal(refused: { status: number; message?: string }): {
   return { ruleset: false, reason: refusalReason(refused) };
 }
 
-/** Why GitHub refused a merge, in its words where it gave any. */
+/**
+ * Why GitHub refused a merge, in its words where it gave any, as one line a
+ * sentence can end: GitHub writes a rule's refusal as a heading that says
+ * only that a rule refused, then the rules, each on a line that ends itself.
+ */
 function refusalReason(refused: { status: number; message?: string }): string {
-  return refused.message
-    ? `GitHub answered ${refused.status}: ${refused.message}`
+  const lines = (refused.message ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const said = (
+    lines.length > 1 && /^Repository rule violations found$/i.test(lines[0])
+      ? lines.slice(1)
+      : lines
+  )
+    .join(" ")
+    .replace(/[.\s]+$/, "");
+  return said
+    ? `GitHub answered ${refused.status}: ${said}`
     : `GitHub answered ${refused.status}`;
 }
 
@@ -2368,6 +2957,7 @@ function checkKey(
     | "refused"
     | "merge"
     | "merge-refused"
+    | "merge-stuck"
     | "resync"
     | "leftover"
     | "leftover-posted"
@@ -2467,6 +3057,18 @@ type Judged = {
   governed: string[];
   outcome: PullOutcome;
   autoMergeable: boolean;
+  /** A verified carry-over of a server's guardrails, which merges whoever asked. */
+  carryOver?: boolean;
+  /**
+   * A verified pull request that brings the environments' folders in line
+   * with the environments in Archestra, which merges whoever asked.
+   */
+  mirror?: boolean;
+  /**
+   * The verified move of the servers' rules files into the environments'
+   * folders, which changes no ruling: it merges while auto-merge is on.
+   */
+  move?: boolean;
 };
 
 export type PolicySource = RepositorySource & {
@@ -2732,6 +3334,67 @@ async function judgeGithubPull(params: {
       autoMergeable: false,
       outcome: { accepted: true },
     };
+  // The environments' folders brought in line with the environments in
+  // Archestra change no rule: whoever created, renamed or deleted an
+  // environment brings them along, once the change is shown to be that.
+  if (params.ref === ENVIRONMENTS_BRANCH) {
+    const mirrored = await judgeEnvironmentsMirror({
+      source,
+      token,
+      base,
+      number,
+      own,
+      changed,
+    });
+    if (mirrored === null) return null;
+    return {
+      governed: paths,
+      autoMergeable: false,
+      ...(mirrored.accepted ? { mirror: true } : {}),
+      outcome: mirrored,
+    };
+  }
+  // The servers' rules files moved from beside the policy into the
+  // environments' folders change no ruling. Once the pull request is shown
+  // to be exactly the move Archestra proposes, the App merges it while
+  // auto-merge is on, and people review and merge it otherwise.
+  if (params.ref === ENVIRONMENTS_MOVE_BRANCH) {
+    const moved = await judgeEnvironmentsMove({
+      source,
+      token,
+      base,
+      number,
+      own,
+      changed,
+    });
+    if (moved === null) return null;
+    return {
+      governed: paths,
+      autoMergeable: false,
+      ...(moved.accepted ? { move: true } : {}),
+      outcome: moved,
+    };
+  }
+  // A server's guardrails carried over to its clone or its new name are the
+  // policy as it was: whoever cloned or renamed the server may carry them,
+  // once the change is shown to be that carry-over and nothing more.
+  if (isCarryOverBranch(params.ref ?? "")) {
+    const carried = await judgeCarryOver({
+      source,
+      token,
+      base,
+      number,
+      own,
+      changed,
+    });
+    if (carried === null) return null;
+    return {
+      governed: paths,
+      autoMergeable: false,
+      ...(carried.accepted ? { carryOver: true } : {}),
+      outcome: carried,
+    };
+  }
   const requester = await archestraPullRequester({
     ...params,
     own,
@@ -2756,29 +3419,88 @@ async function judgeGithubPull(params: {
       outcome: { accepted: true },
     };
   const { userId, email } = requester;
-  const prefixes = governed.some((file) => file.prefix !== null)
+  // The validations that go along with the servers' rules the pull request
+  // moves into environments' folders take what moving those rules takes,
+  // and nothing more: each copy is the built-in environment's validation as it was.
+  const alongside = await validationsTakenAlong({ ...params, governed });
+  if (alongside === null) return null;
+  const judged = governed.filter((file) => !alongside.has(file.path));
+  // An environment's folder is that environment's: who may change each of
+  // its files is judged against it alone.
+  const inEnvironments = judged.filter((file) => file.environment);
+  if (inEnvironments.length > 0) {
+    const refusal = await environmentFilesRefusal({
+      source,
+      base,
+      head: params.head,
+      branch: params.branch,
+      ref: params.ref,
+      userId,
+      email,
+      files: inEnvironments,
+    });
+    if (refusal === null) return null;
+    if (refusal)
+      return { governed: paths, autoMergeable: false, outcome: refusal };
+  }
+  // A server's rules file beside the policy that the pull request
+  // removes once every environment with a server it governs holds all its
+  // rules in its own folder rules no call any more: removing it takes no
+  // access to those servers. One that some call is still ruled by is judged
+  // as any change to it.
+  const removable = await shadowedRootFiles({
+    ...params,
+    files: judged.filter(
+      (file) => !file.environment && file.namespace !== null,
+    ),
+  });
+  if (removable === null) return null;
+  const beside = judged.filter(
+    (file) => !file.environment && !removable.has(file.path),
+  );
+  const prefixes = beside.some((file) => file.namespace !== null)
     ? await catalogToolPrefixes(source.organizationId)
     : null;
+  // The names the policy in force binds: a file named for one governs the
+  // servers it is bound to.
+  const aliases = prefixes
+    ? serverAliases(
+        (await guardrailsPolicyService.get(source.organizationId)).content,
+      )
+    : new Map<string, string[]>();
   // The files that are the policy's own matter: the policy file, the rest
-  // beside it, the validations, and a server file no server carries.
+  // beside it, the validations, and a server file that governs no server.
   const policyFiles: string[] = [];
-  for (const file of governed) {
+  for (const file of beside) {
+    const servers =
+      file.namespace && prefixes
+        ? await rulesFileServers({
+            organizationId: source.organizationId,
+            namespace: file.namespace,
+            aliases,
+            prefixes,
+          })
+        : [];
     if (
-      !file.prefix ||
-      !prefixes?.byPrefix.get(file.prefix)?.size ||
-      governsBuiltInTools(file.prefix, prefixes)
+      !file.namespace ||
+      !prefixes ||
+      servers.length === 0 ||
+      reachesBuiltInTools(
+        reachedBy({ aliases, namespace: file.namespace }),
+        prefixes,
+      )
     ) {
-      // No server carries that prefix, or the built-in tools do: the policy's
+      // No server is governed by it, or the built-in tools are: the policy's
       // own matter.
       policyFiles.push(file.path);
       continue;
     }
-    // The file governs every server whose tools carry its prefix, so the
-    // requester needs edit access to each one that owns it.
+    // The file governs every server its name reaches, so the requester needs
+    // edit access to each one that owns it.
     const refused = await ownersNotEditable({
       organizationId: source.organizationId,
       userId,
-      servers: await rulesFileServers(file.prefix, prefixes),
+      servers,
     });
     if (refused.length > 0)
       return {
@@ -2949,18 +3671,34 @@ async function batteryChangeRefusal(params: {
         : (included.get(entry) ?? null),
   });
   if ("refused" in change) return refuse(change.refused);
-  for (const prefix of change.prefixes) {
-    if (
-      !prefixes.byPrefix.get(prefix)?.size ||
-      governsBuiltInTools(prefix, prefixes)
-    )
+  // A binding that appears or goes also moves the rules written under the
+  // battery's own name: a server whose tools carry that name is held too.
+  const touched = new Set([
+    ...change.prefixes,
+    ...[...change.selves].filter(
+      (namespace) => prefixes.byPrefix.get(namespace)?.size,
+    ),
+  ]);
+  for (const prefix of touched) {
+    // A target is a tool prefix, or one environment's server of it.
+    const target = namespaceParts(prefix);
+    const servers = governsBuiltInTools(target.prefix, prefixes)
+      ? []
+      : await targetServers({
+          organizationId: source.organizationId,
+          targets: [target],
+          prefixes,
+        });
+    if (!servers.some((server) => server.owner))
       return refuse(
         `it changes the batteries of the tool prefix ${JSON.stringify(prefix)}, which no MCP server a member may edit carries`,
       );
+    // As a server's rules file: the editors of every server that owns the
+    // prefix change its batteries.
     const refused = await ownersNotEditable({
       organizationId: source.organizationId,
       userId: params.userId,
-      servers: await rulesFileServers(prefix, prefixes),
+      servers,
     });
     if (refused.length > 0)
       return refuse(
@@ -2976,25 +3714,33 @@ async function batteryChangeRefusal(params: {
   return false;
 }
 
+/** A changed file Git sync reads, and what it is to the policy. */
+type GovernedFile = {
+  /** Its path in the repository. */
+  path: string;
+  /** A server rules file's namespace; null for any other file. */
+  namespace: string | null;
+  /** Where it sits in an environment's folder, with its policy-relative path. */
+  environment?: EnvironmentPath & { path: string };
+};
+
 /**
- * The changed files Git sync reads, with the tool prefix of each server
+ * The changed files Git sync reads, with the rules namespace of each server
  * rules file: the policy file and any `.toml` beside or below it, and the
  * validations folder.
  */
-function governedFiles(
-  source: PolicySource,
-  paths: string[],
-): Array<{ path: string; prefix: string | null }> {
+function governedFiles(source: PolicySource, paths: string[]): GovernedFile[] {
   const folder = repositoryPath(source, "");
-  const validations = repositoryPath(
-    source,
-    source.validationDirectory || "traces",
-  );
+  // From the repository's root, as the validations are read; empty when
+  // they are turned off.
+  const validations = source.validationDirectory ?? VALIDATION_DIRECTORY;
   const within = (path: string, parent: string) =>
     parent === "" || path === parent || path.startsWith(`${parent}/`);
   // Sync reads the `.appa` files directly in the validations folder and
-  // nothing else there: a README beside them is not the policy's.
+  // nothing else there: a README beside them is not the policy's. An
+  // environment's own validations are in its folder, and judged with it.
   const validation = (path: string) =>
+    validations !== "" &&
     path.startsWith(`${validations}/`) &&
     path.endsWith(".appa") &&
     !path.slice(validations.length + 1).includes("/");
@@ -3004,14 +3750,27 @@ function governedFiles(
     if (seen.has(path)) return [];
     seen.add(path);
     const relative = folder === "" ? path : path.slice(folder.length + 1);
+    // An environment's folder: its servers' files are server files, in that
+    // environment alone, and the rest is that environment's policy.
+    const environment = within(path, folder)
+      ? environmentPathOf(relative, servers)
+      : null;
+    if (environment && (environment.file !== "other" || path.endsWith(".toml")))
+      return [
+        {
+          path,
+          namespace: environment.namespace ?? null,
+          environment: { ...environment, path: relative },
+        },
+      ];
     if (within(path, folder) && isServerRulesFile(servers, relative))
-      return [{ path, prefix: serverRulesPrefix(servers, relative) }];
+      return [{ path, namespace: serverRulesNamespace(servers, relative) }];
     if (
       path === source.path ||
       (within(path, folder) && path.endsWith(".toml")) ||
       validation(path)
     )
-      return [{ path, prefix: null }];
+      return [{ path, namespace: null }];
     return [];
   });
 }
@@ -3088,6 +3847,1119 @@ async function archestraPullRequester(params: {
       reason: `${appName} opened this pull request for someone who is no longer a member. Propose the change again from the APPA Keeper or Settings → Guardrails.`,
     },
   };
+}
+
+/**
+ * Whether a pull request on a carry-over branch is what it says: an MCP
+ * server's guardrails carried over to its clone or its new name, and nothing
+ * more. It holds one commit GitHub signed for the App, whose trailer names
+ * the carry-over, and each file it changes is exactly that carry-over of the
+ * same file at the commit it was made on: the server's own rules file copied
+ * or moved under the other prefix, every other policy file rewritten for it.
+ * A move takes its prefix only from a server that no longer has it. Who asked
+ * is not judged: whoever may clone or rename a server carries its guardrails
+ * along. Null for a read that failed for now.
+ */
+async function judgeCarryOver(params: {
+  source: PolicySource;
+  token: string;
+  base: string;
+  number: number;
+  own: { login: string };
+  changed: ReadonlyArray<{ filename?: string; previous_filename?: string }>;
+}): Promise<PullOutcome | null> {
+  const { source, own } = params;
+  const appName = archestraMcpBranding.appName;
+  const refused = (reason: string): PullOutcome => ({
+    accepted: false,
+    title:
+      "This pull request is not only a carry-over of a server's guardrails",
+    reason,
+  });
+  const commits = await pagedGithub<{
+    sha?: string;
+    parents?: Array<{ sha?: string }>;
+    commit?: { message?: string; verification?: { verified?: boolean } };
+    author?: { login?: string } | null;
+    committer?: { login?: string } | null;
+  }>({
+    token: params.token,
+    url: `${params.base}/pulls/${params.number}/commits`,
+    max: MAX_PULL_COMMITS,
+  });
+  if (commits === null) return null;
+  const ours = (login: string | undefined) =>
+    login?.toLowerCase() === own.login.toLowerCase();
+  const commit = commits === "over" || commits.length !== 1 ? null : commits[0];
+  if (
+    !commit ||
+    commit.commit?.verification?.verified !== true ||
+    !(ours(commit.author?.login) || ours(commit.committer?.login))
+  )
+    return refused(
+      `It has commits ${appName} did not make, so it is not the carry-over ${appName} opened. Close it; clone or rename the server again to carry its guardrails over.`,
+    );
+  const carry = carryOverOf(commit.commit?.message);
+  // The same carry-over in the environments' folders, beside the root's or,
+  // for a clone into another environment under the same prefix, alone.
+  const folderCarry = folderCarryOverOf(commit.commit?.message);
+  const head = commit.sha ?? "";
+  const parent = commit.parents?.[0]?.sha ?? "";
+  const shas = /^[a-f0-9]{40}$/.test(head) && /^[a-f0-9]{40}$/.test(parent);
+  // A deleted server's guardrails commented out, or back on its restore.
+  const deletion =
+    carry || folderCarry ? null : guardrailsDeletionOf(commit.commit?.message);
+  if (deletion && shas)
+    return judgeDeletionChange({ ...params, head, parent, deletion, refused });
+  if ((!carry && !folderCarry) || !shas)
+    return refused(`Its commit names no carry-over ${appName} can read.`);
+  if (carry) {
+    const prefixes = await catalogToolPrefixes(source.organizationId, {
+      targets: [carry.from, carry.to],
+      catalogIds: [],
+    });
+    // Rules for a prefix govern every server whose tools carry it: carried to
+    // one that two servers carry, they would change the other one's too.
+    if ((prefixes.byPrefix.get(carry.to)?.size ?? 0) > 1)
+      return refused(
+        `More than one MCP server's tools carry the prefix ${carry.to}__, so rules carried over to it would govern each of them.`,
+      );
+    if (carry.mode === "move" && prefixes.byPrefix.get(carry.from)?.size)
+      return refused(
+        `An MCP server's tools still carry the prefix ${carry.from}__, so its rules cannot move to ${carry.to}__.`,
+      );
+  }
+  // A carry-over under the same prefix touches the environments' folders
+  // only; under another prefix the root's carry-over goes with it, between
+  // the same two prefixes.
+  if (
+    folderCarry &&
+    (folderCarry.from === folderCarry.to
+      ? carry !== null
+      : carry?.from !== folderCarry.from || carry?.to !== folderCarry.to)
+  )
+    return refused(
+      `Its commit names carry-overs ${appName} does not make together.`,
+    );
+  const named = (carry ?? folderCarry) as { from: string; to: string };
+  const what =
+    folderCarry && folderCarry.mode !== "move"
+      ? folderCarry.mode === "clone"
+        ? "a copy"
+        : "a rename"
+      : carry?.mode === "copy"
+        ? "a copy"
+        : "a move";
+  const notOnly = (path: string) =>
+    refused(
+      `${path} is not ${what} of the guardrails of the ${named.from}__ tools to ${named.to}__ and nothing more.`,
+    );
+  const changedPaths = policyPathsOf(source, params.changed);
+  if ("outside" in changedPaths)
+    return refused(
+      `It changes ${changedPaths.outside}, which is outside the policy.`,
+    );
+  const paths = changedPaths.inside;
+  // Out of the built-in environment, whose policy is the root: the move of
+  // that one server's rules into its environment's folder, made again at
+  // the commit it was made on.
+  if (
+    folderCarry?.mode === "move" &&
+    folderCarry.source === DEFAULT_ENVIRONMENT_KEY
+  )
+    return judgeServerLeavingDefault({
+      source,
+      head,
+      parent,
+      carry: folderCarry,
+      paths,
+      refused,
+    });
+  const servers = serverRulesFolderOf(source);
+  const fromFile = serverRulesPath(servers, named.from);
+  const toFile = serverRulesPath(servers, named.to);
+  const root = source.path.slice(source.path.lastIndexOf("/") + 1);
+  let after: Map<string, string>;
+  let before: Map<string, string>;
+  // What the carry-over writes in the environments' folders, made again at
+  // the commit it was made on.
+  let folderPlan: Awaited<ReturnType<typeof carriedFolderFiles>> | null = null;
+  try {
+    [after, before] = await Promise.all(
+      [head, parent].map((commitSha) =>
+        openappaRepositoryIncludes.read({
+          source,
+          commit: commitSha,
+          paths: [...new Set([...paths, fromFile])],
+        }),
+      ),
+    );
+    if (folderCarry) {
+      const live = await liveEnvironmentNames(source.organizationId);
+      folderPlan = await carriedFolderFiles({
+        carry: folderCarry,
+        rootCarry: carry,
+        organizationId: source.organizationId,
+        rootName: root,
+        servers,
+        listings: await openappaRepositoryIncludes.environmentFolders({
+          source,
+          commit: parent,
+        }),
+        read: (wanted) =>
+          openappaRepositoryIncludes.read({
+            source,
+            commit: parent,
+            paths: [...wanted],
+          }),
+        environment: async (key) => ({
+          name: live.get(key) ?? key,
+          level: (
+            await guardrailsPolicyService.getLevel({
+              organizationId: source.organizationId,
+              environment: key,
+            })
+          ).content,
+        }),
+      });
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return refused(error.message);
+    return null;
+  }
+  if (folderPlan && "refusal" in folderPlan)
+    return refused(
+      folderPlan.refusal === "conflict"
+        ? `The guardrails of the ${named.from}__ tools use the annotator ${folderPlan.annotator}, which the environment they go to declares differently.`
+        : folderPlan.refusal === "held"
+          ? `The environment the ${named.from}__ tools go to holds rules under that name already, and its commit does not say which ones stand.`
+          : `The guardrails of the ${named.from}__ tools cannot follow the server into that environment as they are.`,
+    );
+  const folderFiles =
+    folderPlan && "files" in folderPlan ? folderPlan.files : null;
+  // Written into the policy every environment follows, a moved server's
+  // rules would rule another server of its name too. Where that policy held
+  // rules under the name already, each such server follows them as it did.
+  if (
+    folderCarry?.mode === "move" &&
+    folderCarry.target === DEFAULT_ENVIRONMENT_KEY &&
+    folderPlan &&
+    "files" in folderPlan &&
+    !folderPlan.held
+  ) {
+    const carrying = await catalogToolPrefixes(source.organizationId, {
+      targets: [folderCarry.to],
+      catalogIds: [],
+    });
+    if ((carrying.byPrefix.get(folderCarry.to)?.size ?? 0) > 1)
+      return refused(
+        `More than one MCP server's tools carry the prefix ${folderCarry.to}__, so rules moved into the policy every environment follows would govern each of them.`,
+      );
+  }
+  const carriesFile = paths.has(toFile);
+  const ownFile = before.get(fromFile);
+  for (const path of paths) {
+    // A file in an environment's folder, or one beside the policy that a
+    // move into the built-in environment writes: exactly what the
+    // carry-over writes there.
+    if (folderFiles?.has(path) || environmentPathOf(path, servers) !== null) {
+      const expected = folderFiles?.get(path);
+      if (expected === undefined || expected !== (after.get(path) ?? null))
+        return notOnly(path);
+      continue;
+    }
+    // The root's files change only with the root's own carry-over.
+    if (!carry) return notOnly(path);
+    const was = before.get(path) ?? null;
+    // What the carry-over makes of this file: the server's own file under
+    // the other prefix, over one a deletion commented out whole, the
+    // server's file gone after a move, or another policy file with the
+    // server's names carried over. Undefined: a file a carry-over never
+    // changes.
+    const expected =
+      path === toFile
+        ? (was === null || !serverFileHoldsRules(was)) &&
+          ownFile !== undefined &&
+          serverFileHoldsRules(ownFile)
+          ? withServerRulesPrefix({
+              content: ownFile,
+              from: carry.from,
+              to: carry.to,
+            })
+          : undefined
+        : path === fromFile
+          ? carry.mode === "move" && carriesFile
+            ? null
+            : undefined
+          : was !== null &&
+              (path === root || path.endsWith(".toml")) &&
+              !isServerRulesFile(servers, path)
+            ? carriedPolicyText({
+                content: was,
+                mode: carry.mode,
+                from: carry.from,
+                to: carry.to,
+                folder: servers,
+                serverFile: path === root && carriesFile,
+              })
+            : undefined;
+    if (expected === undefined || expected !== (after.get(path) ?? null))
+      return notOnly(path);
+  }
+  // Every file the carry-over writes in a folder is in it.
+  const missing = folderFiles
+    ? [...folderFiles.keys()].find((path) => !paths.has(path))
+    : undefined;
+  if (missing !== undefined)
+    return refused(
+      `It leaves out ${missing}, which ${what.replace("a ", "the ")} of the guardrails of the ${named.from}__ tools writes.`,
+    );
+  return { accepted: true };
+}
+
+/**
+ * Whether a pull request on a carry-over branch is what an MCP server that
+ * left the built-in environment takes along, and nothing more: the rules
+ * the policy holds for it and the policy's file for it, moved into the
+ * folder of the environment it is in now as `plannedServerLeavingDefault`
+ * moves them at the commit the pull request was made on. Null for a read
+ * that failed for now.
+ */
+async function judgeServerLeavingDefault(params: {
+  source: PolicySource;
+  head: string;
+  parent: string;
+  carry: FolderCarryOver;
+  /** Every file the pull request changes, by path from the policy's folder. */
+  paths: ReadonlySet<string>;
+  refused: (reason: string) => PullOutcome;
+}): Promise<PullOutcome | null> {
+  const { source, carry, paths, refused } = params;
+  const what = `the move of the guardrails of the ${carry.from}__ tools out of the built-in environment's policy`;
+  try {
+    const expected = await (
+      await port("environmentsMove")
+    ).serverLeavingDefaultDocuments({
+      organizationId: source.organizationId,
+      parent: params.parent,
+      environment: carry.target,
+      prefix: carry.from,
+      ...(carry.held ? { held: carry.held } : {}),
+    });
+    if (expected === null || expected.size === 0)
+      return refused(
+        `The guardrails of the ${carry.from}__ tools cannot follow the server into that environment as they are.`,
+      );
+    const after = await openappaRepositoryIncludes.read({
+      source,
+      commit: params.head,
+      paths: [...new Set([...paths, ...expected.keys()])],
+    });
+    for (const path of paths)
+      if (
+        !expected.has(path) ||
+        expected.get(path) !== (after.get(path) ?? null)
+      )
+        return refused(`${path} is not ${what} and nothing more.`);
+    const missing = [...expected.keys()].find((path) => !paths.has(path));
+    if (missing !== undefined)
+      return refused(`It leaves out ${missing}, which ${what} writes.`);
+    return { accepted: true };
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return refused(error.message);
+    logger.warn(
+      { organizationId: source.organizationId, error },
+      "OpenAPPA could not check the guardrails of a server that left the built-in environment; it tries again next minute",
+    );
+    return null;
+  }
+}
+
+/**
+ * Whether a pull request on a carry-over branch is a deleted server's
+ * guardrails commented out under the note its trailer names, or uncommented
+ * again when the server was restored, and nothing more: each file it changes
+ * is exactly that change of the same file at the commit it was made on. The
+ * rules are commented out only while no server's tools carry the prefix, and
+ * come back only while one does. Null for a read that failed for now.
+ */
+async function judgeDeletionChange(params: {
+  source: PolicySource;
+  head: string;
+  parent: string;
+  deletion: GuardrailsDeletion;
+  changed: ReadonlyArray<{ filename?: string; previous_filename?: string }>;
+  refused: (reason: string) => PullOutcome;
+}): Promise<PullOutcome | null> {
+  const { source, deletion, refused } = params;
+  // A name with a `.` is one environment's server, and one no server carries
+  // is a name an alias bound: neither is a tool prefix a server could carry.
+  const prefixes =
+    deletion.kind === "restore"
+      ? [deletion.prefix]
+      : deletion.names.filter((name) => !name.includes("."));
+  const carried = (
+    await catalogToolPrefixes(source.organizationId, {
+      targets: prefixes,
+      catalogIds: [],
+    })
+  ).byPrefix;
+  const stillCarried = prefixes.find((prefix) => carried.get(prefix)?.size);
+  if (deletion.kind === "comment-out" && stillCarried)
+    return refused(
+      `An MCP server's tools carry the prefix ${stillCarried}__ again, so its Guardrails rules stay in force.`,
+    );
+  if (deletion.kind === "restore" && !stillCarried)
+    return refused(
+      `No MCP server's tools carry the prefix ${deletion.prefix}__ any more, so its Guardrails rules stay commented out.`,
+    );
+  const changedPaths = policyPathsOf(source, params.changed);
+  if ("outside" in changedPaths)
+    return refused(
+      `It changes ${changedPaths.outside}, which is outside the policy.`,
+    );
+  const paths = changedPaths.inside;
+  const servers = serverRulesFolderOf(source);
+  const root = source.path.slice(source.path.lastIndexOf("/") + 1);
+  let after: Map<string, string>;
+  let before: Map<string, string>;
+  try {
+    [after, before] = await Promise.all(
+      [params.head, params.parent].map((commitSha) =>
+        openappaRepositoryIncludes.read({
+          source,
+          commit: commitSha,
+          paths: [...paths],
+        }),
+      ),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return refused(error.message);
+    return null;
+  }
+  for (const path of paths) {
+    const was = before.get(path);
+    // What the change makes of this file: its parts that are the server's
+    // commented out, or back. A deleted server's own file takes its
+    // annotators along; another server's file is never changed by a deletion.
+    // Undefined: a file it never changes.
+    let expected: string | null | undefined;
+    if (was !== undefined && (path === root || path.endsWith(".toml"))) {
+      const own =
+        deletion.kind === "comment-out"
+          ? deletion.names.filter(
+              (name) => serverRulesPath(servers, name) === path,
+            )
+          : [];
+      if (deletion.kind === "restore")
+        expected = withServerGuardrailsRestored({
+          content: was,
+          label: deletion.label,
+          deleted: deletion.deleted,
+        });
+      else if (own.length > 0)
+        expected = commentedOutServerFile({
+          content: was,
+          prefix: own,
+          note: deletion.note,
+        });
+      else if (!isServerRulesFile(servers, path))
+        expected = withServerGuardrailsCommentedOut({
+          content: was,
+          prefix: deletion.names,
+          note: deletion.note,
+        });
+    }
+    if (
+      expected === undefined ||
+      expected === null ||
+      expected === was ||
+      expected !== after.get(path)
+    )
+      return refused(
+        `${path} is not the guardrails of ${deletion.kind === "comment-out" ? `${deletion.names.join(", ")} commented out` : "the restored server uncommented"} and nothing more.`,
+      );
+  }
+  return { accepted: true };
+}
+
+/**
+ * Whether a pull request on the environments' branch is what it says: the
+ * environments' folders brought in line with the environments in Archestra,
+ * and nothing more. It holds one commit GitHub signed for the App, changes
+ * only files under `environments/`, and each file it changes is one of
+ * these at the commit it was made on: a manifest as Archestra writes it for
+ * a live environment, or for a gone one marked deleted; a new folder's level
+ * as the environment's stored level starts it; a renamed folder's files,
+ * the same bytes under the folder's new name, and gone from its old one.
+ * No rule changes, so who asked is not judged. Null for a read that failed
+ * for now.
+ */
+async function judgeEnvironmentsMirror(params: {
+  source: PolicySource;
+  token: string;
+  base: string;
+  number: number;
+  own: { login: string };
+  changed: ReadonlyArray<{ filename?: string; previous_filename?: string }>;
+}): Promise<PullOutcome | null> {
+  const { source, own } = params;
+  const { organizationId } = source;
+  const appName = archestraMcpBranding.appName;
+  const refused = (reason: string): PullOutcome => ({
+    accepted: false,
+    title:
+      "This pull request is not only the environments' folders brought in line",
+    reason,
+  });
+  const commits = await pagedGithub<{
+    sha?: string;
+    parents?: Array<{ sha?: string }>;
+    commit?: { verification?: { verified?: boolean } };
+    author?: { login?: string } | null;
+    committer?: { login?: string } | null;
+  }>({
+    token: params.token,
+    url: `${params.base}/pulls/${params.number}/commits`,
+    max: MAX_PULL_COMMITS,
+  });
+  if (commits === null) return null;
+  const ours = (login: string | undefined) =>
+    login?.toLowerCase() === own.login.toLowerCase();
+  const commit = commits === "over" || commits.length !== 1 ? null : commits[0];
+  const head = commit?.sha ?? "";
+  const parent = commit?.parents?.[0]?.sha ?? "";
+  if (
+    !commit ||
+    commit.commit?.verification?.verified !== true ||
+    !(ours(commit.author?.login) || ours(commit.committer?.login)) ||
+    !/^[a-f0-9]{40}$/.test(head) ||
+    !/^[a-f0-9]{40}$/.test(parent)
+  )
+    return refused(
+      `It has commits ${appName} did not make, so it is not the pull request ${appName} opened. Close it: ${appName} opens a new one when an environment changes again.`,
+    );
+  const changedPaths = policyPathsOf(source, params.changed);
+  if ("outside" in changedPaths)
+    return refused(
+      `It changes ${changedPaths.outside}, which is outside the policy.`,
+    );
+  const servers = serverRulesFolderOf(source);
+  const paths = [...changedPaths.inside];
+  const stray = paths.find((path) => !environmentPathOf(path, servers));
+  if (stray)
+    return refused(
+      `It changes ${stray}, which is outside the environments' folders.`,
+    );
+  let manifests: { before: Map<string, string>; after: Map<string, string> };
+  let texts: { before: Map<string, string>; after: Map<string, string> };
+  try {
+    const [before, after] = await Promise.all(
+      [parent, head].map(async (commitSha) =>
+        folderKeys(
+          await openappaRepositoryIncludes.environmentFolders({
+            source,
+            commit: commitSha,
+          }),
+          organizationId,
+        ),
+      ),
+    );
+    manifests = { before, after } as typeof manifests;
+    // A renamed folder's file is read under both names, at both commits.
+    const counterparts = paths.flatMap((path) => {
+      const at = environmentPathOf(path, servers);
+      if (!at) return [];
+      const rest = path.slice(at.folder.length);
+      const key =
+        manifests.after.get(at.folder) ?? manifests.before.get(at.folder);
+      return [
+        ...folderOfKey(manifests.before, key),
+        ...folderOfKey(manifests.after, key),
+      ].map((folder) => `${folder}${rest}`);
+    });
+    const wanted = [...new Set([...paths, ...counterparts])];
+    const [textsBefore, textsAfter] = await Promise.all(
+      [parent, head].map((commitSha) =>
+        openappaRepositoryIncludes.read({
+          source,
+          commit: commitSha,
+          paths: wanted,
+        }),
+      ),
+    );
+    texts = {
+      before: textsBefore as Map<string, string>,
+      after: textsAfter as Map<string, string>,
+    };
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return refused(error.message);
+    return null;
+  }
+  const [live, stored] = await Promise.all([
+    liveEnvironmentNames(organizationId),
+    storedLevels(organizationId),
+  ]);
+  for (const path of paths) {
+    const at = environmentPathOf(path, servers);
+    if (!at) continue;
+    const rest = path.slice(at.folder.length);
+    const before = texts.before.get(path) ?? null;
+    const after = texts.after.get(path) ?? null;
+    const notMirror = refused(
+      `${path} is not ${appName}'s record of an environment, nor its folder moved under the environment's name, and nothing more.`,
+    );
+    if (at.file === "manifest" && after !== null) {
+      if (!isArchestraManifest({ text: after, organizationId, live }))
+        return notMirror;
+      continue;
+    }
+    // A file that stays, or comes: a renamed folder's file in its new
+    // folder, as it was in the old one, or a new folder's level.
+    if (after !== null) {
+      const key = manifests.after.get(at.folder);
+      if (key === undefined) return notMirror;
+      const [from] = folderOfKey(manifests.before, key);
+      if (from !== undefined && from !== at.folder) {
+        if (texts.before.get(`${from}${rest}`) !== after) return notMirror;
+        continue;
+      }
+      if (
+        from === undefined &&
+        at.file === "level" &&
+        after ===
+          (await environmentLevelScaffold({
+            level: stored.get(key) ?? "",
+            servers,
+          }))
+      )
+        continue;
+      return notMirror;
+    }
+    // A file that goes: only from a folder renamed away, where the new
+    // folder holds it as it was; the manifest there names the new name.
+    const key = manifests.before.get(at.folder);
+    const [to] = folderOfKey(manifests.after, key);
+    if (
+      key === undefined ||
+      to === undefined ||
+      to === at.folder ||
+      (at.file !== "manifest" && texts.after.get(`${to}${rest}`) !== before)
+    )
+      return notMirror;
+  }
+  return { accepted: true };
+}
+
+/**
+ * Whether a pull request on the move's branch is the move of the servers'
+ * rules files into the environments' folders Archestra would propose on the
+ * commit it was made on, and nothing more: one commit Archestra made, whose
+ * files are exactly those the move writes, each with the same text. Null for
+ * a read that failed for now.
+ */
+async function judgeEnvironmentsMove(params: {
+  source: PolicySource;
+  token: string;
+  base: string;
+  number: number;
+  own: { login: string };
+  changed: ReadonlyArray<{ filename?: string; previous_filename?: string }>;
+}): Promise<PullOutcome | null> {
+  const { source, own } = params;
+  const appName = archestraMcpBranding.appName;
+  const refused = (reason: string): PullOutcome => ({
+    accepted: false,
+    title:
+      "This pull request is not only the move of the servers' rules into the environments' folders",
+    reason,
+  });
+  const commits = await pagedGithub<{
+    sha?: string;
+    parents?: Array<{ sha?: string }>;
+    commit?: { verification?: { verified?: boolean } };
+    author?: { login?: string } | null;
+    committer?: { login?: string } | null;
+  }>({
+    token: params.token,
+    url: `${params.base}/pulls/${params.number}/commits`,
+    max: MAX_PULL_COMMITS,
+  });
+  if (commits === null) return null;
+  const ours = (login: string | undefined) =>
+    login?.toLowerCase() === own.login.toLowerCase();
+  const commit = commits === "over" || commits.length !== 1 ? null : commits[0];
+  const head = commit?.sha ?? "";
+  const parent = commit?.parents?.[0]?.sha ?? "";
+  if (
+    !commit ||
+    commit.commit?.verification?.verified !== true ||
+    !(ours(commit.author?.login) || ours(commit.committer?.login)) ||
+    !/^[a-f0-9]{40}$/.test(head) ||
+    !/^[a-f0-9]{40}$/.test(parent)
+  )
+    return refused(
+      `It has commits ${appName} did not make, so it is not the pull request ${appName} opened. Close it: ${appName} proposes the move again after the next sync.`,
+    );
+  // Every file it changes, from the repository's root: the move also takes
+  // validations out of the validations' directory, which may sit outside
+  // the policy's folder, and the comparison below refuses any other path.
+  const changedPaths = new Set(
+    params.changed.flatMap((file) =>
+      [file.filename, file.previous_filename].filter(
+        (path): path is string => typeof path === "string",
+      ),
+    ),
+  );
+  try {
+    const refusal = await (
+      await port("environmentsMove")
+    ).environmentsMoveRefusal({
+      organizationId: source.organizationId,
+      parent,
+      head,
+      paths: changedPaths,
+    });
+    return refusal === null ? { accepted: true } : refused(refusal);
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return refused(error.message);
+    logger.warn(
+      { organizationId: source.organizationId, error },
+      "OpenAPPA could not check the move of the servers' rules; it tries again next minute",
+    );
+    return null;
+  }
+}
+
+/**
+ * The servers' rules files beside the policy that a pull request
+ * removes and no call is ruled by any more: every environment with a server
+ * such a file governs holds all its rules in its own folder at the pull
+ * request's head, and nothing else keeps it (see `unshadowedRootFile`).
+ * Empty when it removes none, or one some call is still ruled by; null for
+ * a read that failed for now.
+ */
+async function shadowedRootFiles(params: {
+  source: PolicySource;
+  base: string;
+  head: string;
+  branch: string;
+  files: ReadonlyArray<{ path: string }>;
+}): Promise<Set<string> | null> {
+  const { source } = params;
+  if (params.files.length === 0) return new Set();
+  // Read and judged by path from the policy's folder; returned as the
+  // repository's paths, as the files came.
+  const folder = repositoryPath(source, "");
+  const relative = new Map(
+    params.files.map((file) => [
+      folder === "" ? file.path : file.path.slice(folder.length + 1),
+      file.path,
+    ]),
+  );
+  try {
+    const paths = [...relative.keys()];
+    const atHead = await openappaRepositoryIncludes.read({
+      source,
+      commit: params.head,
+      paths,
+    });
+    const removed = paths.filter((path) => !atHead.has(path));
+    if (removed.length === 0) return new Set();
+    const parent = await mergeBaseOf(params);
+    if (parent === null) return null;
+    const unshadowed = await (
+      await port("environmentsMove")
+    ).unshadowedRootFile({
+      organizationId: source.organizationId,
+      parent,
+      head: params.head,
+      paths: removed,
+    });
+    // One file a call is still ruled by: every removed file is judged as a
+    // change, and that one refuses the pull request with its reason.
+    return unshadowed === null
+      ? new Set(removed.map((path) => relative.get(path) ?? path))
+      : new Set();
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500) return new Set();
+    logger.warn(
+      { organizationId: source.organizationId, error },
+      "OpenAPPA could not read whether the removed server files still rule a call; it tries again next minute",
+    );
+    return null;
+  }
+}
+
+/**
+ * The validations a pull request copies into environments' folders and
+ * removes from the built-in environment's that go along with the servers' rules it
+ * moves there (see `validationsTakenAlong` of the environments' move), by
+ * path. Empty when it changes none, or changes them another way; null for a
+ * read that failed for now.
+ */
+async function validationsTakenAlong(params: {
+  source: PolicySource;
+  base: string;
+  head: string;
+  branch: string;
+  governed: readonly GovernedFile[];
+}): Promise<Set<string> | null> {
+  const { source } = params;
+  const paths = params.governed
+    .filter(
+      (file) =>
+        file.path.endsWith(".appa") &&
+        (file.environment
+          ? file.environment.file === "validation"
+          : file.namespace === null),
+    )
+    .map((file) => file.path);
+  if (paths.length === 0) return new Set();
+  try {
+    const parent = await mergeBaseOf(params);
+    if (parent === null) return null;
+    return await (
+      await port("environmentsMove")
+    ).validationsTakenAlong({
+      organizationId: source.organizationId,
+      parent,
+      head: params.head,
+      paths,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500) return new Set();
+    logger.warn(
+      { organizationId: source.organizationId, error },
+      "OpenAPPA could not read whether a pull request's validations go along with the rules it moves; it tries again next minute",
+    );
+    return null;
+  }
+}
+
+/**
+ * Whether the member who asked may make a pull request's changes to the
+ * environments' folders: false when they may, else the refusal to post; null
+ * for a read that failed for now. A manifest is Archestra's record of the
+ * environment and is accepted only as Archestra writes it. A server file in
+ * an environment's folder takes what a server file takes, over that
+ * environment's servers alone. A new folder's level as Archestra starts it
+ * takes nothing more, nor does a server's branch that only includes the
+ * folder's servers' files. Every other change is that environment's own
+ * policy: the guardrailsPolicy:update permission, and access that lets the
+ * member deploy MCP servers in the environment.
+ */
+async function environmentFilesRefusal(params: {
+  source: PolicySource;
+  base: string;
+  head: string;
+  branch: string;
+  ref: string | null;
+  userId: string;
+  email: string;
+  files: readonly GovernedFile[];
+}): Promise<PullOutcome | false | null> {
+  const { source, userId, email } = params;
+  const { organizationId } = source;
+  const appName = archestraMcpBranding.appName;
+  const refuse = (path: string, reason: string): PullOutcome => ({
+    accepted: false,
+    title: "The requester may not change these rules",
+    reason: `${email} may not change ${path}: ${reason}`,
+  });
+  const mergeBase = await mergeBaseOf(params);
+  if (!mergeBase) return null;
+  const relative = params.files.flatMap((file) =>
+    file.environment ? [file.environment.path] : [],
+  );
+  let keys: { before: Map<string, string>; after: Map<string, string> };
+  let texts: { before: Map<string, string>; after: Map<string, string> };
+  try {
+    const [keysBefore, keysAfter, textsBefore, textsAfter] = await Promise.all([
+      ...[mergeBase, params.head].map(async (commit) =>
+        folderKeys(
+          await openappaRepositoryIncludes.environmentFolders({
+            source,
+            commit,
+          }),
+          organizationId,
+        ),
+      ),
+      ...[mergeBase, params.head].map((commit) =>
+        openappaRepositoryIncludes.read({ source, commit, paths: relative }),
+      ),
+    ]);
+    keys = {
+      before: keysBefore as Map<string, string>,
+      after: keysAfter as Map<string, string>,
+    };
+    texts = {
+      before: textsBefore as Map<string, string>,
+      after: textsAfter as Map<string, string>,
+    };
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode < 500)
+      return { accepted: false, reason: error.message };
+    logger.warn(
+      { organizationId, repo: source.repo, error },
+      "OpenAPPA could not read the environments' folders of a pull request; it tries again next minute",
+    );
+    return null;
+  }
+  const [live, stored] = await Promise.all([
+    liveEnvironmentNames(organizationId),
+    storedLevels(organizationId),
+  ]);
+  const servers = serverRulesFolderOf(source);
+  // What the member may do, read once and only when a file needs it.
+  let permissions: Promise<{ update: boolean }> | undefined;
+  const mayUpdate = async () => {
+    permissions ??= RoleCompositionModel.getUserPermissions({
+      userId,
+      organizationId,
+    }).then((granted) => ({
+      update: granted.guardrailsPolicy?.includes("update") === true,
+    }));
+    return (await permissions).update;
+  };
+  /** What the member's own grants give them in that environment. */
+  const levels = new Map<string, ReturnType<typeof levelAccess>>();
+  const levelOf = (key: string) => {
+    const read =
+      levels.get(key) ??
+      levelAccess({ organizationId, userId, environmentIds: [key] });
+    levels.set(key, read);
+    return read;
+  };
+  /** Whether the member may see that environment, as the Guardrails page shows it. */
+  const maySee = async (key: string) => (await levelOf(key)).readable(key);
+  /** Whether the member may change that environment's own policy. */
+  const mayChange = async (key: string) => (await levelOf(key)).changeable(key);
+  let prefixes: ToolPrefixes | undefined;
+  let rootAliases: Map<string, string[]> | undefined;
+  for (const file of params.files) {
+    const at = file.environment;
+    if (!at) continue;
+    const key = keys.after.get(at.folder) ?? keys.before.get(at.folder) ?? null;
+    const before = texts.before.get(at.path) ?? null;
+    const after = texts.after.get(at.path) ?? null;
+    if (at.file === "manifest") {
+      if (
+        after !== null &&
+        isArchestraManifest({ text: after, organizationId, live })
+      )
+        continue;
+      return refuse(
+        file.path,
+        `it names the environment its folder is for, and ${appName} writes it from the environment in Archestra. Create, rename or delete the environment in Archestra, and ${appName} proposes its folder's change.`,
+      );
+    }
+    if (at.file === "level" && key !== null && after !== null) {
+      // A new folder's level as Archestra starts it.
+      if (
+        !folderOfKey(keys.before, key).length &&
+        after ===
+          (await environmentLevelScaffold({
+            level: stored.get(key) ?? "",
+            servers,
+          }))
+      )
+        continue;
+      // A server's change that only includes the folder's servers' files.
+      if (
+        before !== null &&
+        isServerRulesBranch(params.ref ?? "") &&
+        after !== before &&
+        after === (await environmentLevelScaffold({ level: before, servers }))
+      )
+        continue;
+    }
+    if (at.file === "server" && key !== null && at.namespace) {
+      prefixes ??= await catalogToolPrefixes(organizationId);
+      rootAliases ??= serverAliases(
+        (await guardrailsPolicyService.get(organizationId)).content,
+      );
+      const aliases = new Map([
+        ...rootAliases,
+        ...serverAliases(stored.get(key) ?? ""),
+      ]);
+      const owners = (
+        await rulesFileServers({
+          organizationId,
+          namespace: at.namespace,
+          aliases,
+          prefixes,
+        })
+      ).filter((server) => environmentKey(server.environmentId) === key);
+      if (
+        owners.length > 0 &&
+        !reachesBuiltInTools(
+          reachedBy({ aliases, namespace: at.namespace }),
+          prefixes,
+        )
+      ) {
+        // Its servers' editors change it, in an environment they may see.
+        const notEditable = await ownersNotEditable({
+          organizationId,
+          userId,
+          servers: owners,
+        });
+        const editor = notEditable.length === 0;
+        if (editor && (await maySee(key))) continue;
+        // Who may change this environment's own policy may write the same
+        // rule there, so its servers' files are theirs to change too.
+        if ((await mayUpdate()) && (await mayChange(key))) continue;
+        return refuse(
+          file.path,
+          editor
+            ? `that takes access to the ${live.get(key) ?? "removed"} environment.`
+            : `that takes edit access to ${await ownersAsNamedFor({
+                organizationId,
+                userId,
+                servers: notEditable,
+              })} in the MCP registry.`,
+        );
+      }
+    }
+    // The environment's own policy.
+    if (!(await mayUpdate()))
+      return refuse(
+        file.path,
+        "that takes the guardrailsPolicy:update permission.",
+      );
+    if (key !== null && !(await mayChange(key)))
+      return refuse(
+        file.path,
+        `that takes access that lets them deploy MCP servers in the ${live.get(key) ?? "removed"} environment.`,
+      );
+  }
+  return false;
+}
+
+/**
+ * The organization's environments that have a folder now, by key, with
+ * their names: the names manifests are written with, and checked against.
+ * The built-in environment is not among them: its files are the policy's
+ * own folder, whatever it is named.
+ */
+export async function liveEnvironmentNames(
+  organizationId: string,
+): Promise<Map<string, string>> {
+  const environments =
+    await EnvironmentModel.listForOrganization(organizationId);
+  return new Map(
+    environments.map(
+      (environment) =>
+        [environmentKey(environment.id), environment.name] as const,
+    ),
+  );
+}
+
+/** Each environment's level as stored, by key. */
+async function storedLevels(
+  organizationId: string,
+): Promise<Map<string, string>> {
+  return new Map(
+    (
+      await GuardrailsEnvironmentPolicyModel.findLatestForOrganization(
+        organizationId,
+      )
+    ).map((level) => [level.environmentRef, level.content]),
+  );
+}
+
+/**
+ * The key of the environment each folder's manifest names for this
+ * organization, by folder; a manifest marked deleted counts.
+ */
+function folderKeys(
+  listings: readonly EnvironmentFolderListing[],
+  organizationId: string,
+): Map<string, string> {
+  return new Map(
+    [...environmentManifests(listings)].flatMap(([folder, manifest]) =>
+      manifest.organization === null || manifest.organization === organizationId
+        ? [[folder, manifest.key] as const]
+        : [],
+    ),
+  );
+}
+
+/** The folders a key's manifest is in, by name; none for no key. */
+function folderOfKey(
+  keys: ReadonlyMap<string, string>,
+  key: string | undefined | null,
+): string[] {
+  if (!key) return [];
+  return [...keys]
+    .filter(([, named]) => named === key)
+    .map(([folder]) => folder)
+    .sort();
+}
+
+/**
+ * The commit a pull request's branch left the base branch at, read with a
+ * token for the repository's contents: the check's own token posts checks
+ * and reads pull requests. Null when GitHub cannot say now.
+ */
+async function mergeBaseOf(params: {
+  source: PolicySource;
+  base: string;
+  branch: string;
+  head: string;
+}): Promise<string | null> {
+  const { source } = params;
+  const { token } = await resolveOpenAppaGithubAccess(source, {
+    contents: "read",
+  });
+  if (!token) return null;
+  const compared = await githubCall<{ merge_base_commit?: { sha?: string } }>({
+    token,
+    url: `${params.base}/compare/${encodeURIComponent(params.branch)}...${params.head}`,
+  }).catch(() => null);
+  const sha = compared?.ok ? compared.body.merge_base_commit?.sha : null;
+  if (!sha || !/^[a-f0-9]{40}$/.test(sha)) {
+    logger.warn(
+      {
+        organizationId: source.organizationId,
+        repo: source.repo,
+        status: compared?.status,
+      },
+      "OpenAPPA could not compare a pull request with its base branch; it tries again next minute",
+    );
+    return null;
+  }
+  return sha;
+}
+
+/**
+ * The paths a pull request changes, beside the policy file, or the first one
+ * outside the policy's folder.
+ */
+function policyPathsOf(
+  source: PolicySource,
+  changed: ReadonlyArray<{ filename?: string; previous_filename?: string }>,
+): { inside: Set<string> } | { outside: string } {
+  const folder = repositoryPath(source, "");
+  const inside = new Set<string>();
+  for (const file of changed)
+    for (const path of [file.filename, file.previous_filename]) {
+      if (typeof path !== "string") continue;
+      const inPolicy =
+        folder === ""
+          ? path
+          : path.startsWith(`${folder}/`)
+            ? path.slice(folder.length + 1)
+            : null;
+      if (inPolicy === null) return { outside: path };
+      inside.add(inPolicy);
+    }
+  return { inside };
 }
 
 /**
@@ -3511,6 +5383,8 @@ async function seedEmptyRepository(params: {
   token: string;
   policy: string;
   transferred: SetupFile[];
+  /** What of them the pull request says it carries. */
+  carried: SetupCarried;
 }): Promise<{
   branch: string;
   setupPullRequestNumber?: number;
@@ -3550,7 +5424,7 @@ async function seedEmptyRepository(params: {
     message,
     pull: {
       title: message,
-      body: setupPullBody(params.transferred, false, "github"),
+      body: setupPullBody(params.carried, false, "github"),
     },
     direct: true,
   });
@@ -3604,8 +5478,31 @@ async function githubFileAt(params: {
 type SetupTransfer = {
   /** By include entry, as the policy names it. */
   includes: Map<string, string>;
-  /** By file name, each placed in the validation folder. */
+  /** The built-in environment's validations, by file name. */
   validations: SetupFile[];
+  /**
+   * The environments that keep validations of their own, or servers' files
+   * in the repository left behind, so the same rules decide and are checked
+   * for the same environment from the first pull. Their folders are named
+   * once the repository they go to is known: `placedTransfer`.
+   */
+  environments: {
+    organizationId: string;
+    /** Every live environment, so a folder is named as their folders are. */
+    live: Array<{ key: string; name: string }>;
+    /** The servers' folder in each environment's folder, as its level includes it. */
+    servers: string;
+    own: Array<{
+      key: string;
+      /** The manifest that says whose folder it is, and the level kept for it. */
+      manifest: string;
+      level: string;
+      /** The servers' files its level includes, by file name. */
+      serverFiles: SetupFile[];
+      /** Its validations, by file name. */
+      validations: SetupFile[];
+    }>;
+  } | null;
 };
 
 async function collectSetupTransfer(params: {
@@ -3614,6 +5511,8 @@ async function collectSetupTransfer(params: {
   seed: string;
   /** The current policy, whose own includes must be readable; an entry only the seed adds has no files to carry yet. */
   current: string;
+  /** The folder the new source keeps its servers' files in, when it names one. */
+  servers?: string;
 }): Promise<SetupTransfer> {
   const { organizationId } = params;
   const entries = repositoryIncludePaths(params.seed);
@@ -3644,8 +5543,11 @@ async function collectSetupTransfer(params: {
       includes.set(path, text);
   }
   const validations: SetupFile[] = [];
+  const own = new Map<string, SetupFile[]>();
+  const serverFiles = new Map<string, SetupFile[]>();
+  const live = await liveEnvironmentNames(organizationId);
   if (accepted?.interval) {
-    const directory = suite?.directory ?? VALIDATION_DIRECTORY;
+    const directory = suite?.directory || VALIDATION_DIRECTORY;
     for (const file of await loadAppaGithubPolicyTests({
       source: accepted,
       directory,
@@ -3655,54 +5557,228 @@ async function collectSetupTransfer(params: {
         path: file.path.slice(directory.length + 1),
         content: file.content,
       });
+    // Each environment's own, from its folder in the repository left behind.
+    const folders = placedEnvironmentFolders({
+      listings: await openappaRepositoryIncludes.environmentFolders({
+        source: accepted,
+        commit: accepted.sourceCommit,
+      }),
+      organizationId,
+      wanted: [...live].map(([key, name]) => ({ key, name })),
+    });
+    // And the servers' files its level includes there: without them the
+    // new repository would decide that environment's calls by fewer rules.
+    const leftServers = serverRulesFolderOf(accepted);
+    for (const [key, place] of folders) {
+      if (place.from === null) continue;
+      const folder = `${place.from}/${ENVIRONMENT_VALIDATIONS_FOLDER}`;
+      const files = await openappaRepositoryIncludes.filesDirectlyIn({
+        source: accepted,
+        commit: accepted.sourceCommit,
+        folder,
+        suffix: ".appa",
+      });
+      if (files.size > 0)
+        own.set(
+          key,
+          [...files].map(([path, content]) => ({
+            path: path.slice(folder.length + 1),
+            content,
+          })),
+        );
+      const rules = `${place.from}/${leftServers}`;
+      const ruleFiles = await openappaRepositoryIncludes.filesDirectlyIn({
+        source: accepted,
+        commit: accepted.sourceCommit,
+        folder: rules,
+        suffix: ".toml",
+      });
+      if (ruleFiles.size > 0)
+        serverFiles.set(
+          key,
+          [...ruleFiles].map(([path, content]) => ({
+            path: path.slice(rules.length + 1),
+            content,
+          })),
+        );
+    }
   } else {
+    const kept = [...live.keys()].map((key) => ({
+      environment: key,
+      folder: localValidationFolder(key),
+    }));
     for (const file of suite?.files ?? []) {
+      const place = validationPlace({
+        path: file.path,
+        source: "local",
+        directory: "",
+        environments: kept,
+      });
+      // One kept for an environment that is gone is checked nowhere, and
+      // stays behind.
+      if ("error" in place) continue;
       const name = file.path.slice(file.path.lastIndexOf("/") + 1);
-      if (validations.some((kept) => kept.path === name))
+      const files =
+        place.environment === null
+          ? validations
+          : (own.get(place.environment) ?? []);
+      if (place.environment !== null) own.set(place.environment, files);
+      if (files.some((other) => other.path === name))
         throw new ApiError(
           400,
           `Two validations are both named ${name}. Rename one before setting up the repository.`,
         );
-      validations.push({ path: name, content: file.content });
+      files.push({ path: name, content: file.content });
     }
   }
-  return { includes, validations };
+  const carried = [...new Set([...own.keys(), ...serverFiles.keys()])];
+  if (carried.length === 0)
+    return { includes, validations, environments: null };
+  // An environment's validations go where its policy will be: a folder named
+  // as the environments' folders are, with the manifest that says whose it
+  // is and the level stored for it.
+  const stored = await storedLevels(organizationId);
+  const servers = serverRulesFolderOf({ selfServiceDirectory: params.servers });
+  return {
+    includes,
+    validations,
+    environments: {
+      organizationId,
+      live: [...live].map(([key, name]) => ({ key, name })),
+      servers,
+      own: await Promise.all(
+        carried.map(async (key) => ({
+          key,
+          manifest: environmentManifestText({
+            key,
+            name: live.get(key) ?? "",
+            organizationId,
+          }),
+          level: await environmentLevelScaffold({
+            level: stored.get(key) ?? "",
+            servers,
+          }),
+          serverFiles: serverFiles.get(key) ?? [],
+          validations: own.get(key) ?? [],
+        })),
+      ),
+    },
+  };
 }
 
-/** The transfer's files at their paths beside the policy file at `path`. */
-function transferredFiles(
+/**
+ * The transfer's files at their paths beside the policy file at `path`, and
+ * what the pull request says of them. `listings` are the environments'
+ * folders the repository holds already: an environment that has one there
+ * keeps it, policy and servers' files, and gets its validations alone; any
+ * other gets a folder of its own, with its manifest, level and servers'
+ * files.
+ */
+function placedTransfer(
   transfer: SetupTransfer,
   target: { path: string; validationDirectory: string },
-): SetupFile[] {
-  return [
-    ...[...transfer.includes].map(([entry, content]) => ({
-      path: repositoryPath({ path: target.path }, entry),
-      content,
-    })),
-    ...transfer.validations.map((file) => ({
-      path: `${target.validationDirectory}/${file.path}`,
-      content: file.content,
-    })),
-  ];
+  listings: readonly EnvironmentFolderListing[] = [],
+): { files: SetupFile[]; carried: SetupCarried } {
+  const environments = transfer.environments;
+  const placed = environments
+    ? placedEnvironmentFolders({
+        listings,
+        organizationId: environments.organizationId,
+        wanted: environments.live,
+      })
+    : new Map<string, { folder: string; from: string | null }>();
+  const carried: SetupCarried = {
+    included: transfer.includes.size,
+    validations: transfer.validations.length,
+    keptFolders: false,
+  };
+  const ofEnvironments = (environments?.own ?? []).flatMap((own) => {
+    const place = placed.get(environmentKey(own.key));
+    if (!place) return [];
+    const folder = place.from ?? place.folder;
+    carried.validations += own.validations.length;
+    if (place.from === null) carried.included += own.serverFiles.length;
+    else carried.keptFolders = true;
+    return [
+      ...(place.from === null
+        ? [
+            {
+              path: `${folder}/${ENVIRONMENT_MANIFEST_FILE}`,
+              content: own.manifest,
+            },
+            {
+              path: `${folder}/${ENVIRONMENT_POLICY_FILE}`,
+              content: own.level,
+            },
+            ...own.serverFiles.map((file) => ({
+              path: `${folder}/${environments?.servers}/${file.path}`,
+              content: file.content,
+            })),
+          ]
+        : []),
+      ...own.validations.map((file) => ({
+        path: `${folder}/${ENVIRONMENT_VALIDATIONS_FOLDER}/${file.path}`,
+        content: file.content,
+      })),
+    ];
+  });
+  return {
+    files: [
+      ...[...transfer.includes].map(([entry, content]) => ({
+        path: repositoryPath({ path: target.path }, entry),
+        content,
+      })),
+      ...transfer.validations.map((file) => ({
+        path: `${target.validationDirectory}/${file.path}`,
+        content: file.content,
+      })),
+      ...ofEnvironments.map((file) => ({
+        path: repositoryPath({ path: target.path }, file.path),
+        content: file.content,
+      })),
+    ],
+    carried,
+  };
 }
+
+/** What a setup pull request carries beside the policy, as its text says it. */
+type SetupCarried = {
+  /** Files the policy, or an environment's, reads beside itself. */
+  included: number;
+  validations: number;
+  /** An environment's folder was in the repository already, and keeps its policy. */
+  keptFolders: boolean;
+};
 
 /** What the setup pull request tells its reviewer. */
 function setupPullBody(
-  transfer: SetupTransfer | SetupFile[],
+  carried: SetupCarried,
   existing: boolean,
   host: "github" | "gitlab",
 ): string {
   const request = host === "gitlab" ? "merge request" : "pull request";
   const hostName = host === "gitlab" ? "GitLab" : "GitHub";
-  const carried = Array.isArray(transfer)
-    ? transfer.length
-    : transfer.includes.size + transfer.validations.length;
+  const parts = [
+    ...(carried.included === 0
+      ? []
+      : [
+          `${carried.included === 1 ? "the file" : `the ${carried.included} files`} the policy reads beside itself`,
+        ]),
+    ...(carried.validations === 0
+      ? []
+      : [
+          carried.validations === 1
+            ? "the validation"
+            : `the ${carried.validations} validations`,
+        ]),
+  ];
   const files =
-    carried === 0
-      ? ""
-      : ` It also carries ${carried === 1 ? "the file" : `the ${carried} files`} the policy reads beside itself.`;
+    parts.length === 0 ? "" : ` It also carries ${parts.join(" and ")}.`;
+  const kept = carried.keptFolders
+    ? " An environment's folder this repository already holds keeps its own policy, and gets that environment's validations."
+    : "";
   return existing
-    ? `This ${request} puts your current OpenAPPA policy in place of the one in this repository.${files} Merge it as it is, or change this branch first to combine the two. Your current policy stays active until this ${request} is merged.`
+    ? `This ${request} puts your current OpenAPPA policy in place of the one in this repository.${files}${kept} Merge it as it is, or change this branch first to combine the two. Your current policy stays active until this ${request} is merged.`
     : `Review and merge this ${request} to finish ${hostName} policy sync setup.${files} Your current policy stays active until this ${request} is merged.`;
 }
 
@@ -4069,7 +6145,12 @@ export async function loadAppaGithubPolicyTests(params: {
   ).catch((err) => {
     if (err instanceof MissingGithubPermission) throw err;
     logger.warn({ err }, "OpenAPPA could not resolve the GitHub credential");
-    throw new ApiError(400, "The configured GitHub credential is unavailable");
+    // A credential that is gone is an answer; one GitHub could not be
+    // asked for is a read to try again.
+    throw new ApiError(
+      err instanceof ApiError && err.statusCode < 500 ? 400 : 503,
+      "The configured GitHub credential is unavailable",
+    );
   });
   const signal = AbortSignal.timeout(20000);
   const base = `${api}/repos/${source.repo}/contents/`;
@@ -4080,6 +6161,17 @@ export async function loadAppaGithubPolicyTests(params: {
       accept: raw ? "application/vnd.github.raw+json" : undefined,
       signal,
     });
+    // A used-up request quota arrives as 403 too: a read to try again,
+    // not the credential's answer.
+    if (
+      response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" ||
+        response.headers.has("retry-after"))
+    )
+      throw new ApiError(
+        503,
+        "GitHub's request limit is used up, so the policy tests could not be loaded. Try again later.",
+      );
     if (response.status === 401 || response.status === 403)
       throw new ApiError(
         400,
@@ -4092,7 +6184,9 @@ export async function loadAppaGithubPolicyTests(params: {
       );
     if (!response.ok)
       throw new ApiError(
-        400,
+        // GitHub's own failure says nothing of the files: the read is one
+        // to try again, not an answer.
+        response.status >= 500 || response.status === 429 ? 503 : 400,
         `GitHub could not load policy tests (HTTP ${response.status})`,
       );
     const bytes = await readResponseBodyWithLimit(response, limit);
@@ -4101,7 +6195,11 @@ export async function loadAppaGithubPolicyTests(params: {
         400,
         "GitHub policy test response exceeds the size limit",
       );
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new ApiError(400, `${path} is not UTF-8 text`);
+    }
   };
   let listing: string;
   try {
@@ -4206,7 +6304,7 @@ export function rulesFileRefusal(params: {
   if (stray.length > 0)
     return `${catalog.name} has no rules file: some of its tools carry other prefixes than ${prefix}__ (${stray.join(", ")}).`;
   if (governsBuiltInTools(prefix, prefixes))
-    return `${catalog.name} has no rules file: its tools carry the prefix ${prefix}__ of the built-in ${archestraMcpBranding.catalogName} tools, which only the organization's own policy governs.`;
+    return `${catalog.name} has no rules file: its tools carry the prefix ${prefix}__ of the built-in ${archestraMcpBranding.catalogName} tools, which the policy itself governs, not a server's rules.`;
   if (
     [...(prefixes.byPrefix.get(prefix) ?? [])].some(
       (id) => id !== catalog.id && prefixes.conflicting.has(id),
@@ -4235,32 +6333,80 @@ type RulesFileServer = {
   name: string;
   scope: "personal" | "team" | "org";
   owner: boolean;
+  /** The server's environment; null is the Default environment. */
+  environmentId: string | null;
 };
 
 /**
- * Every server a rules file governs: each catalog whose tools carry its
- * prefix, since rules are keyed by tool name. The shared entries (scope
- * `org` or `team`) own the file; members' personal copies follow it and
- * gate nothing, unless no shared entry carries the prefix.
+ * Every server a rules file governs: the servers its namespace reaches, as
+ * composition resolves the name. The file's own namespace, or the targets an
+ * `[aliases.mcp]` line of the policy in force binds it to (a renamed server's
+ * file keeps its earlier name), each a tool prefix for that name's server in
+ * every environment, or `<prefix>.<environment key>` for one environment's.
+ * Whoever the rules govern owns the file: the shared entries (scope `org` or
+ * `team`); members' personal copies follow it and gate nothing, unless no
+ * shared entry is reached.
  */
-export async function rulesFileServers(
-  prefix: string,
-  prefixes: ToolPrefixes,
-): Promise<RulesFileServer[]> {
+export async function rulesFileServers(params: {
+  organizationId: string;
+  /** The rules namespace the file is named for. */
+  namespace: string;
+  /** The `[aliases.mcp]` lines of the policy in force. */
+  aliases: ReadonlyMap<string, readonly string[]>;
+  prefixes: ToolPrefixes;
+}): Promise<RulesFileServer[]> {
+  return targetServers({ ...params, targets: reachedBy(params) });
+}
+
+/**
+ * The servers these targets name: each catalog whose tools carry a target's
+ * prefix, in the target's environment when it names one.
+ */
+async function targetServers(params: {
+  organizationId: string;
+  targets: ReadonlyArray<{ prefix: string; environmentKey: string | null }>;
+  prefixes: ToolPrefixes;
+}): Promise<RulesFileServer[]> {
+  const { targets, prefixes } = params;
   const catalogs = await InternalMcpCatalogModel.getByIds([
-    ...(prefixes.byPrefix.get(prefix) ?? []),
+    ...new Set(
+      targets.flatMap(({ prefix }) => [
+        ...(prefixes.byPrefix.get(prefix) ?? []),
+      ]),
+    ),
   ]);
-  const shared = [...catalogs.values()].some(
-    (catalog) => catalog.scope !== "personal",
+  // A target's environment is named by key, so only then are keys read.
+  const keys = targets.some((target) => target.environmentKey !== null)
+    ? await catalogEnvironmentKeys([...catalogs.keys()])
+    : new Map<string, string>();
+  const reached = [...catalogs.values()].filter((catalog) =>
+    targets.some(
+      ({ prefix, environmentKey: key }) =>
+        prefixes.byPrefix.get(prefix)?.has(catalog.id) === true &&
+        (key === null || keys.get(catalog.id) === key),
+    ),
   );
-  return [...catalogs.values()]
+  const shared = reached.some((catalog) => catalog.scope !== "personal");
+  return reached
     .map((catalog) => ({
       id: catalog.id,
       name: catalog.name,
       scope: catalog.scope,
       owner: !shared || catalog.scope !== "personal",
+      environmentId: catalog.environmentId ?? null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+/**
+ * Whether any server these targets name is one of the built-in tools' own,
+ * which only the policy itself governs.
+ */
+function reachesBuiltInTools(
+  targets: ReadonlyArray<{ prefix: string }>,
+  prefixes: ToolPrefixes,
+): boolean {
+  return targets.some(({ prefix }) => governsBuiltInTools(prefix, prefixes));
 }
 
 /** Names as a sentence lists them: "a", "a and b", "a, b and c". */
@@ -4307,6 +6453,30 @@ export async function ownersAsNamedFor(params: {
   if (named.length === 0) return listedNames(hidden);
   const items = [...named, ...hidden];
   return `the MCP server${items.length > 1 ? "s" : ""} ${listedNames(items)}`;
+}
+
+/**
+ * The names of environments as messages show them, by id: the Default
+ * environment (null) under the organization's name for it.
+ */
+export async function environmentLabels(params: {
+  organizationId: string;
+  environmentIds: ReadonlyArray<string | null>;
+}): Promise<Map<string | null, string>> {
+  const ids = [...new Set(params.environmentIds)];
+  const named = ids.filter((id): id is string => id !== null);
+  const [names, defaultName] = await Promise.all([
+    EnvironmentModel.findNamesForOrganization(params.organizationId, named),
+    ids.includes(null)
+      ? defaultEnvironmentName(params.organizationId)
+      : Promise.resolve(""),
+  ]);
+  return new Map(
+    ids.map((id) => [
+      id,
+      id === null ? defaultName : (names.get(id) ?? "removed"),
+    ]),
+  );
 }
 
 /** The owners of a rules file a member may not edit in the MCP registry. */
@@ -4616,8 +6786,15 @@ async function beforeSourceChange(
     !next ||
     current?.repo !== next.repo ||
     (current.ref ?? null) !== (next.ref ?? null)
-  )
+  ) {
     await forgetTemplateFilesState(organizationId);
+    await (
+      await port("environmentFolders")
+    ).forgetEnvironmentFoldersState(organizationId);
+    await (
+      await port("environmentsMove")
+    ).forgetEnvironmentsMoveState(organizationId);
+  }
   if (
     !current?.interval ||
     !current.repo ||

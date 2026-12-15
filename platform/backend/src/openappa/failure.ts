@@ -6,6 +6,7 @@ import {
   archestraAnnotatorFailureNotice,
   isArchestraAnnotator,
 } from "./annotator-status";
+import { plainAnnotatorName, plainToolName } from "./environment-identities";
 import { isPolicyMoved } from "./policy-moved";
 
 /**
@@ -112,7 +113,10 @@ export function unansweredAnnotationNotice(
   if (!message.startsWith(PROCESSING_INTERRUPTED)) return null;
   const refusal = unansweredAnnotation(message);
   if (!refusal) return null;
-  const name = JSON.stringify(summarize(refusal.annotator, MAX_NAME));
+  // An environment's annotator reads by the name its policy declares.
+  const name = JSON.stringify(
+    summarize(plainAnnotatorName(refusal.annotator), MAX_NAME),
+  );
   const ran =
     stage === "proposed"
       ? "The call did not run."
@@ -340,8 +344,10 @@ function classifyCode(code: RuntimeFailureCode, message: string): Failure {
         detail: `The Guardrails policy needs a deployment setting this server lacks (${summarize(message)}). The operator of this deployment must set it.`,
       };
     case "undeclared_tool": {
-      // The runtime names the tool; a tool name carries no credential.
-      const tool = UNDECLARED_TOOL.exec(message)?.[1];
+      // The runtime names the tool; a tool name carries no credential. An
+      // environment's server reads by its own name, without the environment.
+      const named = UNDECLARED_TOOL.exec(message)?.[1];
+      const tool = named ? plainToolName({ tool: named }) : null;
       return {
         statusCode: 500,
         detail: `Guardrails cannot check ${tool ? `the tool ${JSON.stringify(summarize(tool, MAX_NAME))}` : "a tool of this request"} because the organization's policy does not declare it. An administrator can add it on the ${POLICY_PAGE} page.`,
@@ -553,8 +559,9 @@ function classifyAnnotation(message: string): Failure {
       inner.slice(`annotator=${DO_SOMETHING} error=`.length),
     );
   const refusal = unansweredAnnotation(message);
+  // An environment's annotator reads by the name its policy declares.
   const name = refusal
-    ? JSON.stringify(summarize(refusal.annotator, MAX_NAME))
+    ? JSON.stringify(summarize(plainAnnotatorName(refusal.annotator), MAX_NAME))
     : null;
   const what = name ? `its annotator ${name}` : "an annotator";
   const why = refusal

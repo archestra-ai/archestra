@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { parseFullToolName } from "@archestra/shared";
+import { buildFullToolName, parseFullToolName } from "@archestra/shared";
+import { stringify as stringifyToml } from "smol-toml";
 import {
   type AllowedCacheKey,
   CacheKey,
@@ -20,16 +21,27 @@ import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connec
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ToolModel from "@/models/tool";
 import {
+  ENVIRONMENT_MANIFEST_FILE,
+  ENVIRONMENT_POLICY_FILE,
+  type EnvironmentFolderListing,
+  ENVIRONMENTS_FOLDER,
+  resolveEnvironmentFolders,
+} from "@/openappa/environment-folders";
+import { serverAliases } from "@/openappa/environment-identities";
+import { environmentKey } from "@/openappa/environment-key";
+import {
   expandRepositoryIncludes,
   globFileNameMatches,
   isRepositoryInclude,
   MAX_REPOSITORY_FILES,
   parseIncludeGlob,
+  parsePolicyToml,
   repositoryFileHash,
   repositoryIncludePaths,
-  serverCatchAllPrefixes,
+  serverCatchAllNamespaces,
   serverFilesDeclareAnnotators,
   serverRulesFolderOf,
+  serverRulesNamespace,
   withoutRepositoryIncludes,
 } from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
@@ -592,8 +604,8 @@ class OpenAppaRepositoryIncludes {
     sizeOf: (text) => text.length,
     defaultTtl: 0,
   });
-  /** The files directly in one folder at one commit, by name. */
-  private readonly listings = new LRUCacheManager<Map<string, string>>({
+  /** What one folder holds directly at one commit. */
+  private readonly listings = new LRUCacheManager<FolderListing>({
     maxSize: 512,
     defaultTtl: 0,
   });
@@ -665,11 +677,12 @@ class OpenAppaRepositoryIncludes {
       content: params.content,
       files,
       serverRulesFolder,
-      serverTools: await serverToolsFor(
-        params.organizationId,
+      serverTools: await serverToolsFor({
+        organizationId: params.organizationId,
+        content: params.content,
         files,
         serverRulesFolder,
-      ),
+      }),
       batteryHelpers: await batteryHelpersFor({
         ...params,
         files,
@@ -696,11 +709,12 @@ class OpenAppaRepositoryIncludes {
       content: params.content,
       files: params.files,
       serverRulesFolder,
-      serverTools: await serverToolsFor(
-        params.organizationId,
-        params.files,
+      serverTools: await serverToolsFor({
+        organizationId: params.organizationId,
+        content: params.content,
+        files: params.files,
         serverRulesFolder,
-      ),
+      }),
       batteryHelpers: await batteryHelpersFor({ ...params, serverRulesFolder }),
     });
   }
@@ -710,31 +724,327 @@ class OpenAppaRepositoryIncludes {
     organizationId: string;
     paths: readonly string[];
   }): Promise<Map<string, string>> {
-    const source = await OpenAppaGithubSyncModel.find(params.organizationId);
-    // While a setup pull request carries the policy and its files to a
-    // repository, nothing is accepted there yet: the files are read from
-    // the request's commit, which holds what was accepted before, until the
-    // merge accepts a commit.
-    const commit =
-      source?.repo &&
-      (source.sourceCommit ??
-        (source.setupPullRequestNumber
-          ? await this.pendingSetupCommit({
-              ...source,
-              repo: source.repo,
-              setupPullRequestNumber: source.setupPullRequestNumber,
-            })
-          : null));
-    if (!source?.repo || !commit)
-      throw new ApiError(
-        409,
-        `include: ${JSON.stringify(params.paths[0])} is a file in the policy repository, and Git sync has accepted no repository commit. Connect Git sync, or remove the include.`,
-      );
+    const accepted = await this.acceptedCommit(params.organizationId);
+    if (!accepted?.commit)
+      throw new ApiError(409, noAcceptedCommit(params.paths[0] ?? ""));
     return this.read({
-      source: { ...source, repo: source.repo },
-      commit,
+      source: accepted.source,
+      commit: accepted.commit,
       paths: params.paths,
     });
+  }
+
+  /**
+   * Every folder under `environments/` beside the policy file at `commit`,
+   * with the texts of its manifest and of its level: null for one it does
+   * not hold. Listed and read as the include fold lists and reads, so each
+   * folder is listed once per commit and a file's text is kept by its blob id.
+   * With `overlay`, the commit is read as a write would leave it: a folder
+   * whose files it all removes is gone.
+   */
+  async environmentFolders(params: {
+    source: RepositorySource;
+    commit: string;
+    overlay?: RepositoryOverlay;
+  }): Promise<EnvironmentFolderListing[]> {
+    const { source, commit, overlay } = params;
+    const failureKey = cacheKey(source, commit);
+    const failed = this.failures.get(failureKey);
+    if (failed !== undefined) throw new ApiError(502, failed);
+    let reader: RepositoryReader | undefined;
+    const open = async () => {
+      reader ??= await repositoryReader(source);
+      return reader;
+    };
+    const listed = (folder: string) =>
+      this.listing({ source, commit, folder, open, overlay });
+    let names: string[] = [];
+    try {
+      // The policy file's folder is listed first, as a read of the policy
+      // file itself lists it: a repository without environments' folders
+      // costs no further request.
+      const top = await listed("");
+      if (top.folders.includes(ENVIRONMENTS_FOLDER))
+        names = (await listed(ENVIRONMENTS_FOLDER)).folders;
+      // Listed here side by side: the reads below find each folder listed.
+      const settled = await mapWithConcurrency(names, 8, (name) =>
+        listed(`${ENVIRONMENTS_FOLDER}/${name}`),
+      );
+      for (const result of settled)
+        if (result.status === "rejected") throw result.reason;
+      // Git keeps no empty folder; a write can leave one, which is gone.
+      if (overlay) {
+        const holding = await Promise.all(
+          names.map((name) =>
+            this.holdsFiles(`${ENVIRONMENTS_FOLDER}/${name}`, listed),
+          ),
+        );
+        names = names.filter((_, index) => holding[index]);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode >= 500)
+        this.failures.set(failureKey, error.message);
+      throw error;
+    }
+    if (names.length === 0) return [];
+    const folders = names.map((name) => `${ENVIRONMENTS_FOLDER}/${name}`);
+    const files = await this.read({
+      source,
+      commit,
+      overlay,
+      paths: folders.flatMap((folder) => [
+        `${folder}/${ENVIRONMENT_MANIFEST_FILE}`,
+        `${folder}/${ENVIRONMENT_POLICY_FILE}`,
+      ]),
+    });
+    return folders.sort().map((folder) => ({
+      folder,
+      manifest: files.get(`${folder}/${ENVIRONMENT_MANIFEST_FILE}`) ?? null,
+      policy: files.get(`${folder}/${ENVIRONMENT_POLICY_FILE}`) ?? null,
+    }));
+  }
+
+  /**
+   * Every file a folder holds at `commit`, its subfolders' too, by path from
+   * the policy file's folder: what a folder's rename carries along.
+   */
+  async folderFiles(params: {
+    source: RepositorySource;
+    commit: string;
+    folder: string;
+  }): Promise<Map<string, string>> {
+    const { source, commit } = params;
+    let reader: RepositoryReader | undefined;
+    const open = async () => {
+      reader ??= await repositoryReader(source);
+      return reader;
+    };
+    const paths: string[] = [];
+    const walk = async (folder: string) => {
+      const listing = await this.listing({ source, commit, folder, open });
+      for (const name of listing.files.keys()) paths.push(`${folder}/${name}`);
+      for (const name of listing.folders) await walk(`${folder}/${name}`);
+    };
+    await walk(params.folder);
+    if (paths.length > MAX_REPOSITORY_FILES)
+      throw new ApiError(
+        400,
+        `${params.folder} holds ${paths.length} files; at most ${MAX_REPOSITORY_FILES} are read`,
+      );
+    return this.read({ source, commit, paths });
+  }
+
+  /**
+   * The files directly in a folder at `commit` whose names end in `suffix`,
+   * by path from the policy file's folder. A folder the commit does not hold
+   * has none.
+   */
+  async filesDirectlyIn(params: {
+    source: RepositorySource;
+    commit: string;
+    folder: string;
+    suffix: string;
+  }): Promise<Map<string, string>> {
+    const { source, commit, folder } = params;
+    let reader: RepositoryReader | undefined;
+    const open = async () => {
+      reader ??= await repositoryReader(source);
+      return reader;
+    };
+    const listing = await this.listing({ source, commit, folder, open });
+    const paths = [...listing.files.keys()]
+      .filter((name) => name.endsWith(params.suffix))
+      .map((name) => `${folder}/${name}`);
+    if (paths.length > MAX_REPOSITORY_FILES)
+      throw new ApiError(
+        400,
+        `${folder} holds ${paths.length} files; at most ${MAX_REPOSITORY_FILES} are read`,
+      );
+    return this.read({ source, commit, paths });
+  }
+
+  /**
+   * The manifest a folder held before the last commit up to `commit` that
+   * changed it: for a folder that has none at `commit`, the environment it
+   * was for. Null when there was none, or when the host cannot say now.
+   */
+  async formerManifest(params: {
+    source: RepositorySource;
+    commit: string;
+    folder: string;
+  }): Promise<string | null> {
+    const { source } = params;
+    const path = repositoryPath(
+      source,
+      `${params.folder}/${ENVIRONMENT_MANIFEST_FILE}`,
+    );
+    try {
+      const reader = await repositoryReader(source);
+      const before = await reader.beforeLastChange(params.commit, path);
+      return before ? await reader.text(before, path) : null;
+    } catch (error) {
+      logger.info(
+        { organizationId: source.organizationId, folder: params.folder, error },
+        "OpenAPPA could not read the manifest a folder held before",
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Fold the repository files each environment's level includes into it,
+   * read at `commit` from the level's own folder: its `include` entries are
+   * relative to that folder, as the root's are to the policy file's, and
+   * `mcp/*.toml` there names the environment's own servers' files. A level
+   * whose environment has no folder at that commit reads no file there.
+   * Only the levels that include repository files are answered for.
+   */
+  async foldLevels(params: {
+    organizationId: string;
+    source: RepositorySource;
+    commit: string;
+    /** Each environment's folder at `commit`, by environment key. */
+    folders: ReadonlyMap<string, string>;
+    levels: ReadonlyArray<{ key: string; content: string }>;
+    /** The root as written: its batteries and its `[aliases.mcp]` lines. */
+    root: string;
+    /** The servers' folder, within each level's; the source's unless given. */
+    serverRulesFolder?: string;
+    /** Files a write changes, read in place of the commit's. */
+    overlay?: RepositoryOverlay;
+  }): Promise<Map<string, ExpandedRoot>> {
+    const { organizationId } = params;
+    const including = params.levels.filter(
+      (level) => repositoryIncludePaths(level.content).length > 0,
+    );
+    const folded = new Map<string, ExpandedRoot>();
+    if (including.length === 0) return folded;
+    const serverRulesFolder =
+      params.serverRulesFolder ?? (await serverRulesFolderFor(organizationId));
+    const rootAliases = serverAliases(params.root);
+    for (const level of including) {
+      const folder = params.folders.get(level.key) ?? null;
+      const refused = (errors: string[]) =>
+        folded.set(level.key, { content: level.content, errors, included: [] });
+      const placed = inFolder(level.content, folder);
+      if ("errors" in placed) {
+        refused(placed.errors);
+        continue;
+      }
+      const servers = folder
+        ? `${folder}/${serverRulesFolder}`
+        : serverRulesFolder;
+      let files: Map<string, string>;
+      try {
+        files = folder
+          ? await this.read({
+              source: params.source,
+              commit: params.commit,
+              paths: repositoryIncludePaths(placed.content),
+              overlay: params.overlay,
+            })
+          : new Map();
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        refused([error.message]);
+        continue;
+      }
+      // A file named for one environment's server is the root's to write:
+      // in an environment's folder every server file is that one's.
+      const misnamed = [...files.keys()].filter(
+        (path) => serverRulesNamespace(servers, path)?.includes(".") === true,
+      );
+      if (misnamed.length > 0) {
+        refused(
+          misnamed.map(
+            (path) =>
+              `${path}: an environment's folder holds its own servers' files, each named by its tools' prefix alone`,
+          ),
+        );
+        continue;
+      }
+      const result = fold({
+        content: placed.content,
+        files,
+        serverRulesFolder: servers,
+        serverTools: await serverToolsFor({
+          organizationId,
+          content: placed.content,
+          files,
+          serverRulesFolder: servers,
+          level: { key: level.key, rootAliases },
+        }),
+        batteryHelpers: await batteryHelpersFor({
+          organizationId,
+          content: params.root,
+          files,
+          serverRulesFolder: servers,
+        }),
+      });
+      folded.set(
+        level.key,
+        folder === null && result.errors.length > 0
+          ? {
+              ...result,
+              errors: result.errors.map(
+                (error) =>
+                  `${error} (in the policy of the environment ${JSON.stringify(level.key)}, which no folder under ${ENVIRONMENTS_FOLDER}/ names)`,
+              ),
+            }
+          : result,
+      );
+    }
+    return folded;
+  }
+
+  /**
+   * `foldLevels` at the commit Git sync accepted, each environment's folder
+   * read from the manifests there. Nothing without a Git sync source: a
+   * level's `include` then reads no repository file, as before.
+   */
+  async foldLevelsAccepted(params: {
+    organizationId: string;
+    levels: ReadonlyArray<{ key: string; content: string }>;
+    root: string;
+  }): Promise<Map<string, ExpandedRoot>> {
+    const { organizationId } = params;
+    const including = params.levels.filter(
+      (level) => repositoryIncludePaths(level.content).length > 0,
+    );
+    if (including.length === 0) return new Map();
+    const accepted = await this.acceptedCommit(organizationId);
+    if (!accepted) return new Map();
+    const refused = (error: (level: { content: string }) => string) =>
+      new Map(
+        including.map((level) => [
+          level.key,
+          { content: level.content, errors: [error(level)], included: [] },
+        ]),
+      );
+    const { source, commit } = accepted;
+    if (!commit)
+      return refused((level) =>
+        noAcceptedCommit(repositoryIncludePaths(level.content)[0] ?? ""),
+      );
+    try {
+      const { folders } = resolveEnvironmentFolders({
+        listings: await this.environmentFolders({ source, commit }),
+        organizationId,
+      });
+      return await this.foldLevels({
+        organizationId,
+        source,
+        commit,
+        folders: new Map(
+          [...folders].map(([key, listing]) => [key, listing.folder]),
+        ),
+        levels: including,
+        root: params.root,
+      });
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      return refused(() => error.message);
+    }
   }
 
   /**
@@ -836,8 +1146,10 @@ class OpenAppaRepositoryIncludes {
     source: RepositorySource;
     commit: string;
     paths: readonly string[];
+    /** Files a write changes, read in place of the commit's. */
+    overlay?: RepositoryOverlay;
   }): Promise<Map<string, string>> {
-    const { source, commit } = params;
+    const { source, commit, overlay } = params;
     const failureKey = cacheKey(source, commit);
     const failed = this.failures.get(failureKey);
     if (failed !== undefined) throw new ApiError(502, failed);
@@ -847,18 +1159,8 @@ class OpenAppaRepositoryIncludes {
       return reader;
     };
     try {
-      const listed = async (folder: string) => {
-        // Keyed by the folder in the repository: entries relative to another
-        // policy folder name other folders.
-        const inRepository = repositoryPath(source, folder);
-        const key = cacheKey(source, commit, inRepository);
-        let names = this.listings.get(key);
-        if (!names) {
-          names = await (await open()).list(commit, inRepository);
-          this.listings.set(key, names);
-        }
-        return names;
-      };
+      const listed = async (folder: string) =>
+        (await this.listing({ source, commit, folder, open, overlay })).files;
       // Each file the entries name, by include entry, with its blob id.
       const wanted = new Map<string, string>();
       for (const entry of params.paths) {
@@ -892,6 +1194,11 @@ class OpenAppaRepositoryIncludes {
       const files = new Map<string, string>();
       const misses: Array<[string, string]> = [];
       for (const [path, blob] of wanted) {
+        const written = overlay?.get(path);
+        if (typeof written === "string") {
+          files.set(path, written);
+          continue;
+        }
         const cached = this.cache.get(blobKey(source, blob));
         if (cached === undefined) misses.push([path, blob]);
         else files.set(path, cached);
@@ -920,6 +1227,84 @@ class OpenAppaRepositoryIncludes {
         this.failures.set(failureKey, error.message);
       throw error;
     }
+  }
+
+  /**
+   * The source Git sync reads and the commit accepted there; null without a
+   * source. While a setup pull request carries the policy and its files to a
+   * repository, nothing is accepted there yet: the files are read from the
+   * request's commit, which holds what was accepted before, until the merge
+   * accepts a commit.
+   */
+  private async acceptedCommit(organizationId: string): Promise<{
+    source: RepositorySource;
+    commit: string | null;
+  } | null> {
+    const source = await OpenAppaGithubSyncModel.find(organizationId);
+    if (!source?.repo) return null;
+    const repo = source.repo;
+    const commit =
+      source.sourceCommit ??
+      (source.setupPullRequestNumber
+        ? await this.pendingSetupCommit({
+            ...source,
+            repo,
+            setupPullRequestNumber: source.setupPullRequestNumber,
+          })
+        : null);
+    return { source: { ...source, repo }, commit };
+  }
+
+  /**
+   * What one folder holds at one commit, listed once per commit. With
+   * `overlay`, as a write leaves it: the files it writes there are in it,
+   * those it removes are not, and a folder it writes files under is listed.
+   */
+  private async listing(params: {
+    source: RepositorySource;
+    commit: string;
+    /** The folder, from the policy file's folder. */
+    folder: string;
+    open: () => Promise<RepositoryReader>;
+    overlay?: RepositoryOverlay;
+  }): Promise<FolderListing> {
+    const { source, commit, folder, overlay } = params;
+    // Keyed by the folder in the repository: entries relative to another
+    // policy folder name other folders.
+    const inRepository = repositoryPath(source, folder);
+    const key = cacheKey(source, commit, inRepository);
+    let listing = this.listings.get(key);
+    if (!listing) {
+      listing = await (await params.open()).list(commit, inRepository);
+      this.listings.set(key, listing);
+    }
+    if (!overlay || overlay.size === 0) return listing;
+    const files = new Map(listing.files);
+    const folders = new Set(listing.folders);
+    const prefix = folder ? `${folder}/` : "";
+    for (const [path, text] of overlay) {
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      const slash = rest.indexOf("/");
+      if (slash >= 0) {
+        if (text !== null) folders.add(rest.slice(0, slash));
+      } else if (text === null) files.delete(rest);
+      // Never read from the host: the text is the overlay's.
+      else files.set(rest, `overlay:${repositoryFileHash(text)}`);
+    }
+    return { files, folders: [...folders] };
+  }
+
+  /** Whether a folder, as `listed` lists it, holds any file, deep down too. */
+  private async holdsFiles(
+    folder: string,
+    listed: (folder: string) => Promise<FolderListing>,
+  ): Promise<boolean> {
+    const listing = await listed(folder);
+    if (listing.files.size > 0) return true;
+    for (const name of listing.folders)
+      if (await this.holdsFiles(`${folder}/${name}`, listed)) return true;
+    return false;
   }
 }
 
@@ -1073,6 +1458,44 @@ export function strayGlobMatches(params: {
   return stray.sort();
 }
 
+/** Why a repository file cannot be read while no commit is accepted. */
+function noAcceptedCommit(entry: string): string {
+  return `include: ${JSON.stringify(entry)} is a file in the policy repository, and Git sync has accepted no repository commit. Connect Git sync, or remove the include.`;
+}
+
+/**
+ * A level's text with its repository `include` entries named from the policy
+ * file's folder, as the fold reads them: each is written relative to the
+ * level's own folder. Unchanged without a folder. Refused when the folder's
+ * name cannot stand in an include entry, so its files would go unread.
+ */
+function inFolder(
+  content: string,
+  folder: string | null,
+): { content: string } | { errors: string[] } {
+  const document = parsePolicyToml(content);
+  if (folder === null || !document || !Array.isArray(document.include))
+    return { content };
+  const include = document.include.map((entry: unknown) =>
+    typeof entry === "string" && isRepositoryInclude(entry)
+      ? `${folder}/${entry}`
+      : entry,
+  );
+  if (
+    include.some(
+      (entry, index) =>
+        entry !== (document.include as unknown[])[index] &&
+        !isRepositoryInclude(entry as string),
+    )
+  )
+    return {
+      errors: [
+        `${folder}: name the folder with letters, digits, "_", "-" and ".", starting with a letter, digit, "_" or "-", so the files its ${ENVIRONMENT_POLICY_FILE} includes can be read`,
+      ],
+    };
+  return { content: stringifyToml({ ...document, include }) };
+}
+
 /** The self-service folder of the organization's source, or the default. */
 async function serverRulesFolderFor(organizationId: string): Promise<string> {
   return serverRulesFolderOf(
@@ -1119,32 +1542,87 @@ async function batteryHelpersFor(params: {
 }
 
 /**
- * The current tools of each server whose file has a `<prefix>__*` rule, by
- * prefix; nothing is read when no file has one.
+ * The current tools each server file's namespace reaches, named under it,
+ * for every file with a `<namespace>__*` rule; nothing is read when no file
+ * has one. The namespace reaches what composition binds it to: the targets
+ * `[aliases.mcp]` gives it, or itself. The root's files reach those servers
+ * in every environment, and an environment's own files in that one alone.
  */
-async function serverToolsFor(
-  organizationId: string,
-  files: ReadonlyMap<string, string>,
-  serverRulesFolder: string,
-): Promise<Map<string, string[]> | undefined> {
-  const prefixes = serverCatchAllPrefixes(files, serverRulesFolder);
-  if (prefixes.length === 0) return undefined;
+async function serverToolsFor(params: {
+  organizationId: string;
+  /** The text being folded: its aliases bind the files' namespaces. */
+  content: string;
+  files: ReadonlyMap<string, string>;
+  serverRulesFolder: string;
+  /**
+   * The environment whose level is being folded, with the root's
+   * `[aliases.mcp]` lines its own stand ahead of.
+   */
+  level?: { key: string; rootAliases: ReadonlyMap<string, readonly string[]> };
+}): Promise<Map<string, string[]> | undefined> {
+  const { organizationId } = params;
+  const namespaces = serverCatchAllNamespaces(
+    params.files,
+    params.serverRulesFolder,
+  );
+  if (namespaces.length === 0) return undefined;
+  const { level } = params;
+  const aliases = new Map([
+    ...(level?.rootAliases ?? []),
+    ...serverAliases(params.content),
+  ]);
+  const reach = new Map(
+    namespaces.map((namespace) => [
+      namespace,
+      new Set(aliases.get(namespace) ?? [namespace]),
+    ]),
+  );
   const tools = await ToolModel.getToolNamesByPrefixes({
     scopeCatalogIds:
       await InternalMcpCatalogModel.findIdsVisibleToOrganization(
         organizationId,
       ),
-    prefixes,
+    prefixes: [...new Set([...reach.values()].flatMap((names) => [...names]))],
     catalogIds: [],
   });
-  const byPrefix = new Map<string, string[]>();
-  for (const { name } of tools) {
-    // A tool whose own name holds the separator belongs to a longer prefix.
-    const server = parseFullToolName(name).serverName;
-    if (server && prefixes.includes(server))
-      byPrefix.set(server, [...(byPrefix.get(server) ?? []), name]);
+  // An environment's files reach its own servers, so only then are keys read.
+  const keyOf = level
+    ? await catalogEnvironmentKeys([
+        ...new Set(tools.map((tool) => tool.catalogId)),
+      ])
+    : new Map<string, string>();
+  const byNamespace = new Map<string, string[]>();
+  for (const [namespace, reached] of reach) {
+    const names = new Set<string>();
+    for (const { name, catalogId } of tools) {
+      // A tool whose own name holds the separator belongs to a longer prefix.
+      const { serverName, toolName } = parseFullToolName(name);
+      if (
+        serverName !== null &&
+        reached.has(serverName) &&
+        (!level || keyOf.get(catalogId) === level.key)
+      )
+        names.add(buildFullToolName(namespace, toolName));
+    }
+    byNamespace.set(namespace, [...names]);
   }
-  return byPrefix;
+  return byNamespace;
+}
+
+/**
+ * The key of the environment each catalog is in, by catalog id: the
+ * environment's id, or `default` for the built-in one.
+ */
+export async function catalogEnvironmentKeys(
+  catalogIds: readonly string[],
+): Promise<Map<string, string>> {
+  const catalogs = await InternalMcpCatalogModel.getByIds([...catalogIds]);
+  return new Map(
+    [...catalogs.values()].map((catalog) => [
+      catalog.id,
+      environmentKey(catalog.environmentId),
+    ]),
+  );
 }
 
 /** One commit's key, or one folder's at that commit. */
@@ -1158,12 +1636,32 @@ function blobKey(source: RepositorySource, blob: string) {
   return [source.organizationId, source.repo, blob].join("\u0000");
 }
 
+/**
+ * The files a write changes, by path from the policy file's folder: a text
+ * the write leaves there, or null for a file it removes. A preview reads the
+ * accepted commit with it, as the pull would read the write's commit.
+ */
+export type RepositoryOverlay = ReadonlyMap<string, string | null>;
+
+/** What one folder holds directly at one commit. */
+type FolderListing = {
+  /** Its files, by name, with their blob ids. */
+  files: Map<string, string>;
+  /** The names of the folders in it. */
+  folders: string[];
+};
+
 /** Reads one repository at a commit, with the source's credential. */
 type RepositoryReader = {
-  /** The files directly in `folder` ("" for the top), by name, with their blob ids. */
-  list(commit: string, folder: string): Promise<Map<string, string>>;
+  /** What `folder` ("" for the top) holds directly. */
+  list(commit: string, folder: string): Promise<FolderListing>;
   /** One file's text; null when the commit has no such file. */
   text(commit: string, path: string): Promise<string | null>;
+  /**
+   * The commit before the last one up to `commit` that changed `path`:
+   * where `path` was as that change found it. Null when nothing changed it.
+   */
+  beforeLastChange(commit: string, path: string): Promise<string | null>;
 };
 
 async function repositoryReader(
@@ -1179,6 +1677,7 @@ async function repositoryReader(
       list: (commit, folder) =>
         hostErrors(folder, async () => {
           const names = new Map<string, string>();
+          const folders: string[] = [];
           let url: string | null =
             `${client.repoApi(source.repo)}/repository/tree?ref=${commit}&per_page=100&pagination=keyset${folder ? `&path=${encodeURIComponent(folder)}` : ""}`;
           for (let page = 0; url; page++) {
@@ -1189,7 +1688,7 @@ async function repositoryReader(
               );
             const response = await client.request(url);
             // A folder the commit does not hold.
-            if (response.status === 404) return names;
+            if (response.status === 404) return { files: names, folders };
             if (!response.ok)
               throw new ApiError(
                 502,
@@ -1202,12 +1701,14 @@ async function repositoryReader(
             }>)
               if (item.type === "blob" && item.id && item.name)
                 names.set(item.name, item.id);
+              else if (item.type === "tree" && item.name)
+                folders.push(item.name);
             url = nextPage(
               response.headers.get("link"),
               client.repoApi(source.repo),
             );
           }
-          return names;
+          return { files: names, folders };
         }),
       text: (commit, path) =>
         hostErrors(path, async () => {
@@ -1218,6 +1719,22 @@ async function repositoryReader(
             maxBytes: FILE_MAX_BYTES,
           });
           return bytes ? utf8(path, bytes) : null;
+        }),
+      beforeLastChange: (commit, path) =>
+        hostErrors(path, async () => {
+          const response = await client.request(
+            `${client.repoApi(source.repo)}/repository/commits?ref_name=${commit}&path=${encodeURIComponent(path)}&per_page=1`,
+          );
+          if (response.status === 404) return null;
+          if (!response.ok)
+            throw new ApiError(
+              502,
+              `GitLab returned HTTP ${response.status} reading the history of ${path}. Check repository access.`,
+            );
+          const [last] = (await response.json()) as Array<{
+            parent_ids?: string[];
+          }>;
+          return shaOrNull(last?.parent_ids?.[0]);
         }),
     };
   }
@@ -1245,7 +1762,7 @@ async function repositoryReader(
         what,
       );
       // A folder the commit does not hold.
-      if (response.status === 404) return new Map();
+      if (response.status === 404) return { files: new Map(), folders: [] };
       if (!response.ok)
         throw new ApiError(
           502,
@@ -1267,7 +1784,7 @@ async function repositoryReader(
         );
       }
       // A file, not a folder: it holds no include.
-      if (!Array.isArray(items)) return new Map();
+      if (!Array.isArray(items)) return { files: new Map(), folders: [] };
       // GitHub lists at most 1,000 entries of a folder, so a full page may
       // leave files out.
       if (items.length >= GITHUB_LISTING_LIMIT)
@@ -1276,6 +1793,7 @@ async function repositoryReader(
           `${what} holds ${GITHUB_LISTING_LIMIT} entries or more, more than GitHub lists at once`,
         );
       const names = new Map<string, string>();
+      const folders: string[] = [];
       for (const item of items as Array<{
         type?: string;
         name?: string;
@@ -1283,7 +1801,8 @@ async function repositoryReader(
       }>)
         if (item.type === "file" && item.sha && item.name)
           names.set(item.name, item.sha);
-      return names;
+        else if (item.type === "dir" && item.name) folders.push(item.name);
+      return { files: names, folders };
     },
     async text(commit, path) {
       const response = await get(
@@ -1301,7 +1820,31 @@ async function repositoryReader(
       if (!bytes) throw new ApiError(400, `${path} exceeds the 1 MiB limit`);
       return utf8(path, bytes);
     },
+    async beforeLastChange(commit, path) {
+      const response = await get(
+        `${api}/repos/${source.repo}/commits?sha=${commit}&path=${encodeURIComponent(path)}&per_page=1`,
+        "application/vnd.github+json",
+        path,
+      );
+      if (response.status === 404) return null;
+      if (!response.ok)
+        throw new ApiError(
+          502,
+          `GitHub returned HTTP ${response.status} reading the history of ${path}. Check repository access.`,
+        );
+      const [last] = (await response.json()) as Array<{
+        parents?: Array<{ sha?: string }>;
+      }>;
+      return shaOrNull(last?.parents?.[0]?.sha);
+    },
   };
+}
+
+/** A full commit id, or null for anything else. */
+function shaOrNull(value: unknown): string | null {
+  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value)
+    ? value
+    : null;
 }
 
 /** GitHub's most entries in one folder listing. */

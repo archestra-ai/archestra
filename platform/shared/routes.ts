@@ -34,6 +34,13 @@ export const RouteId = {
   GetGuardrailsPolicy: "getGuardrailsPolicy",
   ValidateGuardrailsPolicy: "validateGuardrailsPolicy",
   UpdateGuardrailsPolicy: "updateGuardrailsPolicy",
+  GetGuardrailsPolicyEnvironments: "getGuardrailsPolicyEnvironments",
+  GetGuardrailsEnvironmentPolicy: "getGuardrailsEnvironmentPolicy",
+  GetGuardrailsEnvironmentEffectivePolicy:
+    "getGuardrailsEnvironmentEffectivePolicy",
+  GetGuardrailsEnvironmentPolicyFiles: "getGuardrailsEnvironmentPolicyFiles",
+  ValidateGuardrailsEnvironmentPolicy: "validateGuardrailsEnvironmentPolicy",
+  UpdateGuardrailsEnvironmentPolicy: "updateGuardrailsEnvironmentPolicy",
   // Outbound A2A Agent Routes
   InspectA2aRemoteAgent: "inspectA2aRemoteAgent",
   ListA2aRemoteAgents: "listA2aRemoteAgents",
@@ -1094,6 +1101,9 @@ export const RouteId = {
   GetAppaSelfService: "getAppaSelfService",
   GetOpenappaServerRulesFiles: "getOpenappaServerRulesFiles",
   GetOpenappaServerRulesSource: "getOpenappaServerRulesSource",
+  GetOpenappaServerRulesCarryOver: "getOpenappaServerRulesCarryOver",
+  GetOpenappaServerRulesMovePreview: "getOpenappaServerRulesMovePreview",
+  GetOpenappaServerRulesMoveProgress: "getOpenappaServerRulesMoveProgress",
   ConfigureAppaGithubSync: "configureAppaGithubSync",
   CreateAppaGithubRepository: "createAppaGithubRepository",
   StartAppaGithubApp: "startAppaGithubApp",

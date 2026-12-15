@@ -51,6 +51,11 @@ export const CoverageRuleSchema = z.object({
   batteryStatus: CoverageBatteryStatusSchema.nullable(),
   /** The rule's header line in its source TOML, when it can be located. */
   line: z.number().int().nullable(),
+  /**
+   * The environment whose own policy holds the rule: its id, or `default`
+   * for the built-in one. Null for the root policy's, and a battery's.
+   */
+  environment: z.string().nullable(),
   /** The tool name as the rule spells it, without its selector. */
   name: z.string(),
   /** The argument selector between the parentheses, or null. */

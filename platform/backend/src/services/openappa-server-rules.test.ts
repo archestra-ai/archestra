@@ -5,7 +5,9 @@ import { HttpResponse, http } from "msw";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import db, { schema } from "@/database";
+import { createFastifyInstance } from "@/fastify-instance";
 import logger from "@/logging";
+import EnvironmentModel from "@/models/environment";
 import GithubAppConfigModel from "@/models/github-app-config";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -15,8 +17,16 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { packageContentHash } from "@/openappa/declarations";
+import { serverAliases } from "@/openappa/environment-identities";
+import { environmentKey } from "@/openappa/environment-key";
+import {
+  toolEntries,
+  withCarryOver,
+  withRequester,
+} from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { getChatRosterBootstrap } from "@/routes/agent";
+import internalMcpCatalogRoutes from "@/routes/internal-mcp-catalog";
 import { secretManager } from "@/secrets-manager";
 import { createGitlabToken } from "@/services/git-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
@@ -31,17 +41,20 @@ import {
   getAppaGithubAppPermissions,
   getAppaGithubSync,
   getAppaSelfService,
+  getAppaSelfServiceFor,
   getRepositoryProtection,
   POLICY_CHECK_NAME,
   rulesFileRefusal,
   syncAppaGithubPolicy,
   updateAppaGithubSync,
 } from "@/services/openappa-github-sync";
-import { expect, test, vi } from "@/test";
+import { beforeEach, expect, test, vi } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
+import { environmentFoldersInLine } from "@/test/openappa-environment-folders-in-line";
 import { ApiError } from "@/types";
+import { getServerRulesCarryOver } from "./openappa-server-carry-over";
 import {
   ensureSelfServiceInclude,
   followPolicyChangeStatus,
@@ -101,105 +114,97 @@ delta = { trust = "suspicious" }
 `;
 
 /**
+ * The environments' folders every commit of the test's repository holds: the
+ * manifest and the level Archestra writes for each of the organization's
+ * environments, Default included. These tests are about the servers' rules,
+ * so they start where an installation is once the pull request that brings
+ * the folders in has merged, and a pull proposes none. `follow` writes them
+ * anew after the test adds, renames or removes an environment.
+ */
+const environmentFolders = {
+  files: {} as Record<string, string>,
+  async follow(organizationId: string) {
+    this.files = await environmentFoldersInLine({ organizationId });
+  },
+};
+beforeEach(() => {
+  environmentFolders.files = {};
+});
+
+/**
  * A repository whose branch head and files the test moves. `reads` counts
- * each file's reads, and the `mcp` folder lists its files with blob ids.
+ * each file's reads. A folder lists what the commit holds in it, files with
+ * their blob ids, and a folder or a file the commit does not hold is not
+ * found.
  */
 function serveRepository(state: {
   head: string;
   files: Record<string, Record<string, string>>;
   reads?: Record<string, number>;
 }) {
-  const paths = [
-    "appa.toml",
-    ".github/CODEOWNERS",
-    "mcp/payments_api.toml",
-    "mcp/helpdesk.toml",
-    "mcp/github.toml",
-    "mcp/README.toml",
-    "teams/support.toml",
-    ...Object.keys(TEMPLATE_FILES),
-  ];
-  // Every commit holds the template's current files beside the policy, so
-  // no sync proposes an update to them here.
+  // Every commit holds the template's current files beside the policy, and
+  // the environments' folders as `connectApp` found them in line, so no sync
+  // proposes either here.
   const at = (request: Request) => {
     const files =
       state.files[new URL(request.url).searchParams.get("ref") ?? ""];
-    return files ? { ...TEMPLATE_FILES, ...files } : undefined;
+    return files
+      ? { ...TEMPLATE_FILES, ...environmentFolders.files, ...files }
+      : undefined;
   };
+  const contents = `${REPO}/contents`;
   server.use(
     http.get(`${REPO}/commits/:ref`, () =>
       HttpResponse.json({ sha: state.head }),
     ),
-    http.get(`${REPO}/contents`, ({ request }) =>
-      HttpResponse.json(
-        Object.entries(at(request) ?? {})
-          .filter(([path]) => !path.includes("/"))
-          .map(([path, text]) => ({
-            type: "file",
-            name: path,
-            path,
-            sha: createHash("sha1").update(text).digest("hex"),
-          })),
-      ),
-    ),
-    // A folder the repository does not have.
-    http.get(`${REPO}/contents/docs`, () =>
-      HttpResponse.json({ message: "Not Found" }, { status: 404 }),
-    ),
-    http.get(`${REPO}/contents/.github`, ({ request }) => {
-      const listed = Object.entries(at(request) ?? {}).filter(([path]) =>
-        path.startsWith(".github/"),
-      );
-      return listed.length === 0
-        ? new HttpResponse(null, { status: 404 })
-        : HttpResponse.json(
-            listed.map(([path, text]) => ({
-              type: "file",
-              name: path.slice(".github/".length),
-              path,
-              sha: createHash("sha1").update(text).digest("hex"),
-            })),
+    http.get(
+      ({ request }) =>
+        request.url.startsWith(`${contents}?`) ||
+        request.url.startsWith(`${contents}/`),
+      ({ request }) => {
+        const path = decodeURIComponent(
+          new URL(request.url).pathname.slice(
+            new URL(contents).pathname.length + 1,
+          ),
+        );
+        const files = at(request) ?? {};
+        const text = files[path];
+        if (text !== undefined) {
+          if (state.reads) state.reads[path] = (state.reads[path] ?? 0) + 1;
+          return HttpResponse.text(text);
+        }
+        const prefix = path ? `${path}/` : "";
+        const entries = new Map<string, object>();
+        for (const [file, content] of Object.entries(files)) {
+          if (!file.startsWith(prefix)) continue;
+          const rest = file.slice(prefix.length);
+          const slash = rest.indexOf("/");
+          const name = slash < 0 ? rest : rest.slice(0, slash);
+          entries.set(
+            name,
+            slash < 0
+              ? {
+                  type: "file",
+                  name,
+                  path: file,
+                  sha: createHash("sha1").update(content).digest("hex"),
+                }
+              : { type: "dir", name, path: `${prefix}${name}`, sha: TREE },
           );
-    }),
-    http.get(`${REPO}/contents/teams`, ({ request }) => {
-      const listed = Object.entries(at(request) ?? {}).filter(([path]) =>
-        path.startsWith("teams/"),
-      );
-      return listed.length === 0
-        ? new HttpResponse(null, { status: 404 })
-        : HttpResponse.json(
-            listed.map(([path, text]) => ({
-              type: "file",
-              name: path.slice("teams/".length),
-              path,
-              sha: createHash("sha1").update(text).digest("hex"),
-            })),
-          );
-    }),
-    http.get(`${REPO}/contents/mcp`, ({ request }) => {
-      const listed = Object.entries(at(request) ?? {}).filter(([path]) =>
-        path.startsWith("mcp/"),
-      );
-      return listed.length === 0
-        ? new HttpResponse(null, { status: 404 })
-        : HttpResponse.json([
-            ...listed.map(([path, text]) => ({
-              type: "file",
-              name: path.slice("mcp/".length),
-              path,
-              sha: createHash("sha1").update(text).digest("hex"),
-            })),
-            { type: "dir", name: "drafts", path: "mcp/drafts", sha: TREE },
-          ]);
-    }),
-    ...paths.map((path) =>
-      http.get(`${REPO}/contents/${path}`, ({ request }) => {
-        if (state.reads) state.reads[path] = (state.reads[path] ?? 0) + 1;
-        const text = at(request)?.[path];
-        return text === undefined
-          ? new HttpResponse(null, { status: 404 })
-          : HttpResponse.text(text);
-      }),
+        }
+        // The repository's top folder is always there.
+        if (path !== "" && entries.size === 0)
+          return new HttpResponse(null, { status: 404 });
+        // A folder in the servers' folder, which holds no server's file.
+        if (path === "mcp")
+          entries.set("drafts", {
+            type: "dir",
+            name: "drafts",
+            path: "mcp/drafts",
+            sha: TREE,
+          });
+        return HttpResponse.json([...entries.values()]);
+      },
     ),
   );
 }
@@ -207,7 +212,8 @@ function serveRepository(state: {
 /**
  * A GitHub App source for `example/policies`: every token request is
  * recorded, and one asking for a permission in `refuse` is refused as GitHub
- * refuses a permission the installation was not granted.
+ * refuses a permission the installation was not granted. The repository
+ * holds the folders of the environments the organization has by now.
  */
 async function connectApp(params: {
   organizationId: string;
@@ -247,6 +253,7 @@ async function connectApp(params: {
     validationDirectory: "",
     selfService: params.selfService ?? true,
   });
+  await environmentFolders.follow(params.organizationId);
   const tokens: Array<{
     repositories?: string[];
     permissions?: Record<string, string>;
@@ -549,7 +556,7 @@ delta = { trust = "suspicious" }
   state.head = THIRD;
   await syncAppaGithubPolicy(org.id);
   expect((await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError).toBe(
-    'mcp/README.toml: mcp/ holds one file per MCP server, named by its tools\' prefix; "README" is not a tool prefix',
+    `mcp/README.toml: mcp/ holds MCP servers' rules files, each named by its tools' prefix, or <prefix>.<environment> for one environment's server; "README" is neither`,
   );
 });
 
@@ -636,7 +643,9 @@ test("each open pull request carries the checks a pull would make on its merge r
     head: FIRST,
     files: {
       [FIRST]: { "appa.toml": root, "mcp/payments_api.toml": REFUNDS },
-      // The merge result of a pull request that changes Payments' own rules.
+      // A pull request that changes Payments' own rules: its head, where the
+      // check reads which files it removes, and its merge result.
+      [goodHead]: { "appa.toml": root, "mcp/payments_api.toml": INVOICES },
       [THIRD]: { "appa.toml": root, "mcp/payments_api.toml": INVOICES },
       // A pull request GitHub has no merge result for: its head is checked.
       [badHead]: {
@@ -984,7 +993,7 @@ test("on GitLab, a pull reads every page of mcp/, and the servers' rules stay th
   await checkDueAppaGithubSyncs();
   expect(gitlab.statuses).toEqual([]);
   expect(await getRepositoryProtection(org.id)).toBeNull();
-  expect(await getAppaSelfService(org.id)).toEqual({ enabled: false });
+  expect(await getAppaSelfService(org.id)).toMatchObject({ enabled: false });
   await expect(
     proposeServerRulesChange({
       organizationId: org.id,
@@ -1182,6 +1191,8 @@ test("a server's editors propose its rules as a pull request; readers and outsid
     userId: pat.id,
     catalogId: catalog.id,
   });
+  // The server is in the built-in environment, whose policy is the policy
+  // itself: its file is beside appa.toml, which does not include it yet.
   expect(read).toMatchObject({
     canEdit: true,
     path: "mcp/payments_api.toml",
@@ -1192,14 +1203,14 @@ test("a server's editors propose its rules as a pull request; readers and outsid
     organizationHelpers: { authorities: [], sanitizers: [] },
   });
   // No file yet: a starter names every tool, and is itself a valid file.
-  expect(read.starter).toContain('# name = "payments_api__refund_payment"');
-  expect(read.starter).toContain("[policy]\nversion = 2");
+  expect(starterOf(read)).toContain('# name = "payments_api__refund_payment"');
+  expect(starterOf(read)).toContain("[policy]\nversion = 2");
   expect(
     await previewServerRulesChange({
       organizationId: org.id,
       userId: pat.id,
       catalogId: catalog.id,
-      content: read.starter ?? "",
+      content: starterOf(read) ?? "",
       expectedCommit: FIRST,
     }),
   ).toMatchObject({ valid: true });
@@ -1266,9 +1277,12 @@ test("a server's editors propose its rules as a pull request; readers and outsid
       "asked to approve that call before it runs",
     ),
   });
+
   // The first server file brings every server's in, so no later one needs
   // its own line in appa.toml.
-  expect(preview.rootChange).toContain('+include = ["mcp/*.toml"]');
+  expect(preview).toMatchObject({
+    rootChange: expect.stringContaining('+include = ["mcp/*.toml"]'),
+  });
 
   const trees: Array<{ tree: Array<{ path: string; content: string }> }> = [];
   const commits: Array<{ message: string; author?: unknown }> = [];
@@ -1856,6 +1870,7 @@ test("MCP servers whose tools share a prefix share one rules file: a change take
     name: "Payments API",
     scope: "org",
     owner: true,
+    environmentId: null,
   };
   // Pat may edit both, so either server's file is Pat's to change; Cody's
   // copy is one Pat cannot see, and does not gate the file.
@@ -1894,7 +1909,13 @@ test("MCP servers whose tools share a prefix share one rules file: a change take
   expect(forCody.sharedWith).toEqual(
     expect.arrayContaining([
       shared,
-      { id: paymentsApi.id, name: "payments_api", scope: "org", owner: true },
+      {
+        id: paymentsApi.id,
+        name: "payments_api",
+        scope: "org",
+        owner: true,
+        environmentId: null,
+      },
     ]),
   );
   expect(forCody.instruction).toContain(
@@ -1922,7 +1943,7 @@ test("MCP servers whose tools share a prefix share one rules file: a change take
   });
   await expect(read(pat.id, legacy.id)).rejects.toMatchObject({
     statusCode: 409,
-    message: `${builtIn} has no rules file: its tools carry the prefix ${builtIn}__ of the built-in ${archestraMcpBranding.catalogName} tools, which only the organization's own policy governs.`,
+    message: `${builtIn} has no rules file: its tools carry the prefix ${builtIn}__ of the built-in ${archestraMcpBranding.catalogName} tools, which the policy itself governs, not a server's rules.`,
   });
 
   const change = {
@@ -1934,7 +1955,10 @@ test("MCP servers whose tools share a prefix share one rules file: a change take
   };
   expect(
     await previewServerRulesChange({ ...change, userId: pat.id }),
-  ).toMatchObject({ valid: true, path: "mcp/payments_api.toml" });
+  ).toMatchObject({
+    valid: true,
+    path: "mcp/payments_api.toml",
+  });
   await expect(
     previewServerRulesChange({ ...change, userId: bea.id }),
   ).rejects.toMatchObject({ statusCode: 403 });
@@ -2717,7 +2741,7 @@ test("self-service is opt-in: off, server rules are not read while the check is 
   await checkDueAppaGithubSyncs();
   expect(calls).toEqual(["GET pulls"]);
   calls.length = 0;
-  expect(await getAppaSelfService(org.id)).toEqual({ enabled: false });
+  expect(await getAppaSelfService(org.id)).toMatchObject({ enabled: false });
   expect((await getAppaGithubSync(org.id)).selfService).toEqual({
     enabled: false,
     setting: false,
@@ -2768,7 +2792,7 @@ test("self-service is opt-in: off, server rules are not read while the check is 
     settingsUrl: "https://github.com/example/policies/settings/rules",
     ruleset: expect.objectContaining({ name: CHECK }),
   });
-  expect(await getAppaSelfService(org.id)).toEqual({ enabled: true });
+  expect(await getAppaSelfService(org.id)).toMatchObject({ enabled: true });
   await checkDueAppaGithubSyncs();
   expect(calls).toEqual(["GET rules main", "GET pulls"]);
   // The administrator imported it: the next sync finds it.
@@ -2800,7 +2824,7 @@ test("self-service is opt-in: off, server rules are not read while the check is 
         value: "disabled",
       },
     });
-    expect(await getAppaSelfService(org.id)).toEqual({ enabled: false });
+    expect(await getAppaSelfService(org.id)).toMatchObject({ enabled: false });
     await expect(
       updateAppaGithubSync({
         organizationId: org.id,
@@ -2844,11 +2868,11 @@ test("self-service is opt-in: off, server rules are not read while the check is 
       enabled: true,
       setting: false,
     });
-    expect(await getAppaSelfService(org.id)).toEqual({ enabled: true });
+    expect(await getAppaSelfService(org.id)).toMatchObject({ enabled: true });
   } finally {
     delete config.openappa.selfService;
   }
-  expect(await getAppaSelfService(org.id)).toEqual({ enabled: false });
+  expect(await getAppaSelfService(org.id)).toMatchObject({ enabled: false });
   await OpenAppaGithubSyncModel.setSelfService(org.id, true);
 
   // Off again by the setting, with the rule back in place: named at once.
@@ -3364,6 +3388,12 @@ test("the policy check asks for edit access to each shared server a rules file g
           { "appa.toml": root, "mcp/payments_api.toml": INVOICES },
         ]),
       ),
+      // The fourth pull request adds a file for the built-in tools' prefix.
+      [results[4]]: {
+        "appa.toml": root,
+        "mcp/payments_api.toml": REFUNDS,
+        [`mcp/${builtIn}.toml`]: `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "${builtIn}__custom"\ndelta = {}\n`,
+      },
     },
   });
   await syncAppaGithubPolicy(org.id);
@@ -3485,6 +3515,16 @@ async function serveAutoMergeRepository(params: {
    * pull request changes that much more of the policy file.
    */
   batteryChange?: boolean | { more: string };
+  /**
+   * More of the repository: text after the policy file's own, files that are
+   * there from the first commit, and a self-served pull request, number 10,
+   * on the Payments API's branch, that writes the files named.
+   */
+  more?: {
+    root?: string;
+    files?: Record<string, string>;
+    changed?: Record<string, string>;
+  };
   /** Permissions the installation does not grant. */
   refuse?: string[];
 }) {
@@ -3492,7 +3532,8 @@ async function serveAutoMergeRepository(params: {
     organizationId: params.organizationId,
     ...(params.refuse ? { refuse: params.refuse } : {}),
   });
-  const root = `include = ["mcp/*.toml"]\n${RULES}`;
+  const root = `include = ["mcp/*.toml"]\n${RULES}${params.more?.root ?? ""}`;
+  const beside = params.more?.files ?? {};
   const results = Object.fromEntries(
     [1, 2, 3, 4, 5].map((number) => [number, String(number + 4).repeat(40)]),
   ) as Record<number, string>;
@@ -3500,28 +3541,42 @@ async function serveAutoMergeRepository(params: {
     {
       head: FIRST,
       files: {
-        [FIRST]: { "appa.toml": root, "mcp/payments_api.toml": REFUNDS },
+        [FIRST]: {
+          "appa.toml": root,
+          "mcp/payments_api.toml": REFUNDS,
+          ...beside,
+        },
         [results[1] as string]: {
           "appa.toml": root,
           "mcp/payments_api.toml": INVOICES,
+          ...beside,
         },
         // Rules for another server's tools: the policy check fails.
         [results[2] as string]: {
           "appa.toml": root,
           "mcp/payments_api.toml": `${REFUNDS}\n[[policy.tool]]\nname = "helpdesk__close_ticket"\ndelta = {}\n`,
+          ...beside,
         },
         [results[3] as string]: {
           "appa.toml": root,
           "mcp/payments_api.toml": INVOICES,
+          ...beside,
         },
-        [results[4] as string]: { "appa.toml": root },
+        [results[4] as string]: { "appa.toml": root, ...beside },
         [results[5] as string]: {
           "appa.toml": root,
           "mcp/payments_api.toml": INVOICES,
+          ...beside,
         },
       },
     };
   serveRepository(repo);
+  // Every pull request here left the branch at the first commit.
+  server.use(
+    http.get(`${REPO}/compare/:range`, () =>
+      HttpResponse.json({ merge_base_commit: { sha: FIRST } }),
+    ),
+  );
   await syncAppaGithubPolicy(params.organizationId);
   const bot = { id: 900, login: "acme-guardrails[bot]", type: "Bot" };
   const signed = (sha: string) => ({
@@ -3711,6 +3766,19 @@ async function serveAutoMergeRepository(params: {
       files: ["mcp/payments_api.toml"],
       commits: [signed(results[5] as string)],
     };
+  if (params.more?.changed) {
+    results[10] = "1c".repeat(20);
+    repo.files[results[10]] = {
+      ...(repo.files[FIRST] ?? {}),
+      ...params.more.changed,
+    };
+    pulls[10] = {
+      ref: "archestra/openappa-server-payments_api-1a2b3c4d",
+      user: bot,
+      files: Object.keys(params.more.changed),
+      commits: [signed(results[10])],
+    };
+  }
   const runs: Array<{ head_sha: string; conclusion: string }> = [];
   const merges: Array<{ number: number; sha: string; merge_method: string }> =
     [];
@@ -4068,17 +4136,30 @@ test("a policy pull request the APPA Keeper opened for a member without the perm
   expect(merges.map((entry) => entry.number)).not.toContain(8);
 });
 
-/** An organization with a server one member may edit and another only open. */
-async function batteryOwners(fixtures: {
-  makeOrganization: () => Promise<{ id: string }>;
-  makeUser: (user: { email: string }) => Promise<{ id: string; email: string }>;
-  makeMember: (
-    userId: string,
-    organizationId: string,
-    member: { role: "member" },
-  ) => Promise<unknown>;
-}) {
+/**
+ * An organization with a server one member may edit and another only open.
+ * With `launch`, the server is in a Launch environment, where self-service
+ * is offered or not, and an administrator is there too.
+ */
+async function batteryOwners(
+  fixtures: {
+    makeOrganization: () => Promise<{ id: string }>;
+    makeUser: (user: {
+      email: string;
+    }) => Promise<{ id: string; email: string }>;
+    makeMember: (
+      userId: string,
+      organizationId: string,
+      member: { role: "member" | "admin" },
+    ) => Promise<unknown>;
+  },
+  /** In the Launch environment, not the built-in one. */
+  inLaunch = false,
+) {
   const org = await fixtures.makeOrganization();
+  const environment = inLaunch
+    ? await EnvironmentModel.create({ organizationId: org.id, name: "Launch" })
+    : null;
   const tag = randomUUID().slice(0, 8);
   const editor = await fixtures.makeUser({
     email: `editor-${tag}@example.com`,
@@ -4094,6 +4175,7 @@ async function batteryOwners(fixtures: {
       serverType: "remote",
       serverUrl: "https://payments.example.com/mcp",
       scope: "org",
+      ...(environment ? { environmentId: environment.id } : {}),
     },
     {
       organizationId: org.id,
@@ -4130,6 +4212,8 @@ async function batteryOwners(fixtures: {
       enabled: true,
     });
     await checkDueAppaGithubSyncs();
+    // Stopped, so another organization's round of checks leaves this one alone.
+    await OpenAppaGithubSyncModel.setInterval(org.id, null);
     return {
       run: runs.find((run) => run.head_sha === results[9]) as
         | { conclusion: string; output?: { summary?: string } }
@@ -4137,7 +4221,7 @@ async function batteryOwners(fixtures: {
       merged: merges.some((entry) => entry.number === 9),
     };
   };
-  return { editor, reader, checked };
+  return { org, editor, reader, checked };
 }
 
 test("with self-service and auto-merge on, a battery change the APPA Keeper opened for a server's editor passes its check and merges, though they may not update guardrails", async ({
@@ -4182,6 +4266,78 @@ test("a battery change opened for a member who may not edit the server fails its
     },
     merged: false,
   });
+});
+
+test("a battery change for a server in another environment passes its check for the server's editor and merges: self-service is on in every environment", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+}) => {
+  config.openappa.enabled = true;
+  const { editor, checked } = await batteryOwners(
+    { makeOrganization, makeUser, makeMember },
+    true,
+  );
+  expect(
+    await checked({ requester: editor.email, batteryChange: true }),
+  ).toMatchObject({ run: { conclusion: "success" }, merged: true });
+});
+
+test("a battery attached to one server may not take the rules of another server that carries the battery's own name: the check holds its editor to that server too", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+}) => {
+  config.openappa.enabled = true;
+  const fixtures = { makeOrganization, makeUser, makeMember };
+  const withNamesake = async (editors: boolean) => {
+    const owners = await batteryOwners(fixtures);
+    // A server called as the battery is: rules written microsoft-learn__*
+    // are its own until a binding gives that name to other servers.
+    const namesake = await InternalMcpCatalogModel.create(
+      {
+        name: "microsoft-learn",
+        serverType: "remote",
+        serverUrl: "https://learn.example.com/mcp",
+        scope: "org",
+      },
+      {
+        organizationId: owners.org.id,
+        initialPermissionGrants: [
+          {
+            subject: { type: "user", id: owners.editor.id },
+            actions: editors ? ["read", "use", "update"] : ["read", "use"],
+          },
+        ],
+      },
+    );
+    await ToolModel.createToolIfNotExists({
+      name: "microsoft-learn__search",
+      description: "search",
+      parameters: {},
+      catalogId: namesake.id,
+    });
+    return owners;
+  };
+  const held = await withNamesake(false);
+  expect(
+    await held.checked({ requester: held.editor.email, batteryChange: true }),
+  ).toMatchObject({
+    run: {
+      conclusion: "failure",
+      output: {
+        summary: expect.stringContaining(
+          "changing the batteries of microsoft-learn takes edit access to",
+        ),
+      },
+    },
+    merged: false,
+  });
+  // Someone who may edit both makes the same change.
+  const both = await withNamesake(true);
+  expect(
+    await both.checked({ requester: both.editor.email, batteryChange: true }),
+  ).toMatchObject({ run: { conclusion: "success" }, merged: true });
 });
 
 test("a battery change that changes more of the policy file than which batteries govern which servers fails its check, even for the server's editor", async ({
@@ -4267,6 +4423,11 @@ test("a self-served pull request GitHub refuses to merge is logged and left for 
       number: 1,
     });
   merge.status = 405;
+  // As GitHub words a rule's refusal: a heading, then the rule on its own line.
+  merge.message =
+    "Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n\n";
+  const refused =
+    "GitHub answered 405: At least 1 approving review is required by reviewers with write access";
   const warn = vi.spyOn(logger, "warn");
 
   await checkDueAppaGithubSyncs();
@@ -4277,16 +4438,15 @@ test("a self-served pull request GitHub refuses to merge is logged and left for 
   expect(await status()).toMatchObject({
     phase: "merge_pending",
     done: false,
-    mergeRefused: {
-      reason: expect.stringContaining("Repository rule violations found"),
-    },
+    // The rule alone, as one line a sentence can end.
+    mergeRefused: { reason: refused },
     instruction: expect.stringContaining("tries again within a minute"),
   });
   expect(warn).toHaveBeenCalledWith(
     expect.objectContaining({
       number: 1,
       status: 405,
-      message: "Repository rule violations found",
+      message: merge.message,
     }),
     expect.stringContaining("GitHub refused to merge"),
   );
@@ -4305,6 +4465,14 @@ test("a self-served pull request GitHub refuses to merge is logged and left for 
   await checkDueAppaGithubSyncs();
   await checkDueAppaGithubSyncs();
   expect(merges).toHaveLength(2);
+  // The Git sync status names it for the setup's notice: it waits on a person.
+  expect(await getAppaGithubSync(org.id)).toMatchObject({
+    heldMerges: [
+      { number: 1, reason: refused },
+      // The other one it opened, whose check failed, waits on a person too.
+      { number: 2, reason: expect.stringContaining("check did not pass") },
+    ],
+  });
 
   // Fifteen minutes on, it is tried again, and merges.
   merge.status = 200;
@@ -4313,6 +4481,12 @@ test("a self-served pull request GitHub refuses to merge is logged and left for 
   await checkDueAppaGithubSyncs();
   expect(merges).toHaveLength(3);
   expect(await queuedSyncs()).toHaveLength(1);
+  // Merged, it waits on nobody.
+  expect(await getAppaGithubSync(org.id)).toMatchObject({
+    heldMerges: [
+      { number: 2, reason: expect.stringContaining("check did not pass") },
+    ],
+  });
 
   // GitHub failing for now on the repository read holds nothing: the next
   // minute merges.
@@ -4407,6 +4581,10 @@ test("a self-served pull request GitHub refuses to merge is logged and left for 
     selfServiceDirectory: "mcp",
     selfServiceAutoMerge: true,
   };
+  // The failing save names a validations folder GitHub cannot be read for.
+  server.use(
+    http.get(`${REPO}/contents/tests-nobody-wrote`, () => HttpResponse.error()),
+  );
   await expect(
     configureAppaGithubSync({
       organizationId: org.id,
@@ -6103,7 +6281,8 @@ test("the self-service folder is chosen when turning on: the servers' files live
   files.main = { "appa.toml": RULES };
 
   // The servers' files live in the chosen folder, and are held to their
-  // server there, as they were under mcp/.
+  // server there, as they were under mcp/. This server is in the built-in
+  // environment, so its file is in that folder beside appa.toml.
   const read = await getServerRules({
     organizationId: org.id,
     userId: admin.id,
@@ -6114,7 +6293,7 @@ test("the self-service folder is chosen when turning on: the servers' files live
     included: false,
     content: null,
   });
-  expect(read.starter).toContain("through rules/servers/*.toml");
+  expect(starterOf(read)).toContain("through rules/servers/*.toml");
   const change = {
     organizationId: org.id,
     userId: admin.id,
@@ -6125,11 +6304,12 @@ test("the self-service folder is chosen when turning on: the servers' files live
     ...change,
     content: REFUNDS,
   });
+  // The server's first file there brings the folder into appa.toml.
   expect(preview).toMatchObject({
     valid: true,
     path: "rules/servers/payments_api.toml",
+    rootChange: expect.stringContaining('"rules/servers/*.toml"'),
   });
-  expect(preview.rootChange).toContain('"rules/servers/*.toml"');
   await expect(
     previewServerRulesChange({
       ...change,
@@ -6388,7 +6568,9 @@ delta = { trust = "suspicious" }
     readServerRulesFile({ organizationId: org.id, userId, path });
   const paymentsFile = {
     path: "mcp/payments_api.toml",
-    servers: [{ id: paymentsApi.id, name: "payments_api" }],
+    servers: [
+      { id: paymentsApi.id, name: "payments_api", environmentId: null },
+    ],
   };
 
   // The editor sees the file and may change it; the helpdesk stays hidden.
@@ -6407,7 +6589,7 @@ delta = { trust = "suspicious" }
       { ...paymentsFile, canEdit: false },
       {
         path: "mcp/helpdesk.toml",
-        servers: [{ id: helpdesk.id, name: "helpdesk" }],
+        servers: [{ id: helpdesk.id, name: "helpdesk", environmentId: null }],
         canEdit: true,
       },
     ]),
@@ -6448,3 +6630,1684 @@ delta = { trust = "suspicious" }
     statusCode: 404,
   });
 });
+
+// =============================================================================
+// MCP Guardrails Self-Service per environment, and a clone's rules
+// =============================================================================
+
+/** An org-wide server the team edits, with one tool, in `environmentId`. */
+async function makeTeamServer(params: {
+  organizationId: string;
+  teamId: string;
+  name: string;
+  environmentId: string | null;
+  tool?: string;
+}) {
+  const catalog = await InternalMcpCatalogModel.create(
+    {
+      name: params.name,
+      serverType: "remote",
+      serverUrl: "https://server.example.com/mcp",
+      scope: "org",
+      environmentId: params.environmentId,
+    },
+    {
+      organizationId: params.organizationId,
+      initialPermissionGrants: [
+        {
+          subject: { type: "team", id: params.teamId },
+          actions: ["read", "use", "update"],
+        },
+      ],
+    },
+  );
+  await ToolModel.createToolIfNotExists({
+    name: `${catalogPrefixOf(params.name)}__${params.tool ?? "refund_payment"}`,
+    description: "tool",
+    parameters: {},
+    catalogId: catalog.id,
+  });
+  return catalog;
+}
+
+function catalogPrefixOf(name: string) {
+  return name.toLowerCase().replace(/\s+/g, "_");
+}
+
+/** Record the pull request a proposal opens, as GitHub answers it. */
+function servePullCreation() {
+  const trees: Array<{ tree: Array<{ path: string; content: string }> }> = [];
+  const commits: Array<{ message: string }> = [];
+  const refs: Array<{ ref: string }> = [];
+  const pulls: Array<{ title: string; body: string; head: string }> = [];
+  server.use(
+    http.get(`${REPO}/git/commits/${FIRST}`, () =>
+      HttpResponse.json({ tree: { sha: TREE } }),
+    ),
+    http.post(`${REPO}/git/trees`, async ({ request }) => {
+      trees.push((await request.json()) as (typeof trees)[number]);
+      return HttpResponse.json({ sha: "4".repeat(40) });
+    }),
+    http.post(`${REPO}/git/commits`, async ({ request }) => {
+      commits.push((await request.json()) as (typeof commits)[number]);
+      return HttpResponse.json({ sha: "5".repeat(40) });
+    }),
+    http.post(`${REPO}/git/refs`, async ({ request }) => {
+      refs.push((await request.json()) as (typeof refs)[number]);
+      return HttpResponse.json({});
+    }),
+    http.post(`${REPO}/pulls`, async ({ request }) => {
+      pulls.push((await request.json()) as (typeof pulls)[number]);
+      return HttpResponse.json({
+        number: 40 + pulls.length,
+        html_url: `https://github.com/example/policies/pull/${40 + pulls.length}`,
+      });
+    }),
+  );
+  return { trees, commits, refs, pulls };
+}
+
+test("self-service is on in every environment, and a member reaches an environment's servers' rules only with access to that environment: reads, previews, proposals and battery changes are refused without it and work once it is granted", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+  makeTeamMember,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ email: "admin@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  const pat = await makeUser({ email: "pat@example.com" });
+  await makeTeamMember(payments.id, pat.id);
+  // Explore is the whole organization's, as an environment starts out.
+  const explore = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Explore",
+  });
+  // Launch is its administrator's alone.
+  const launch = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Launch",
+    initialPermissionGrants: [
+      { subject: { type: "user", id: admin.id }, actions: ["read"] },
+    ],
+  });
+  const exploreServer = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: explore.id,
+  });
+  const launchServer = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "helpdesk",
+    environmentId: launch.id,
+    tool: "read_ticket",
+  });
+  const defaultServer = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "github",
+    environmentId: null,
+    tool: "list_issues",
+  });
+  await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        "appa.toml": `include = ["mcp/*.toml"]\n${RULES}`,
+        "environments/explore/mcp/payments_api.toml": REFUNDS,
+        "environments/launch/mcp/helpdesk.toml": `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "helpdesk__read_ticket"\nrequires = { trust = "trusted" }\n`,
+      },
+    },
+  });
+  await syncAppaGithubPolicy(org.id);
+  const read = (userId: string, catalogId: string) =>
+    getServerRules({ organizationId: org.id, userId, catalogId });
+  /** The servers' files the Policy page lists for the member. */
+  const listed = async (userId: string) =>
+    (await listServerRulesFiles({ organizationId: org.id, userId }))
+      .map((file) => file.path)
+      .sort();
+
+  // One switch for the organization: nothing says where.
+  expect(await getAppaSelfService(org.id)).toEqual({ enabled: true });
+  expect((await getAppaGithubSync(org.id)).selfService).not.toHaveProperty(
+    "environments",
+  );
+
+  // The built-in environment and one the member may see: the server's
+  // editor changes its rules.
+  expect(await read(pat.id, exploreServer.id)).toMatchObject({
+    canEdit: true,
+  });
+  expect(await read(pat.id, defaultServer.id)).toMatchObject({
+    canEdit: true,
+  });
+
+  // An environment the member has no access to: editing the server in the
+  // MCP registry does not open its Guardrails there.
+  const refused = {
+    statusCode: 403,
+    message:
+      "helpdesk is in the Launch environment, which you don't have access to. Its Guardrails rules are read and changed by members with access to that environment.",
+  };
+  await expect(read(pat.id, launchServer.id)).rejects.toMatchObject(refused);
+  // The registry learns which environments those are, so it offers the
+  // member no Guardrails for their servers.
+  expect(
+    await getAppaSelfServiceFor({ organizationId: org.id, userId: pat.id }),
+  ).toEqual({ enabled: true, closedEnvironments: [launch.id] });
+  // The Policy page leaves that environment's files out, as it leaves the
+  // environment out.
+  expect(await listed(pat.id)).toEqual([
+    "environments/explore/mcp/payments_api.toml",
+  ]);
+  const change = {
+    organizationId: org.id,
+    catalogId: launchServer.id,
+    content: `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "helpdesk__read_ticket"\ndelta = {}\n`,
+    expectedCommit: FIRST,
+  };
+  await expect(
+    previewServerRulesChange({ ...change, userId: pat.id }),
+  ).rejects.toMatchObject(refused);
+  const pulls = servePullCreation();
+  await expect(
+    proposeServerRulesChange({ ...change, userId: pat.id, summary: "x" }),
+  ).rejects.toMatchObject(refused);
+  expect(pulls.pulls).toHaveLength(0);
+  await expect(
+    previewServerBatteryChange({
+      organizationId: org.id,
+      userId: pat.id,
+      catalogId: launchServer.id,
+      battery: "microsoft-learn",
+      change: "attach",
+      expectedCommit: FIRST,
+    }),
+  ).rejects.toMatchObject(refused);
+
+  // Access to the environment is granted where every other access to it is:
+  // on the environment. The same editor then changes the server's rules.
+  const policy = await ResourcePermissionPolicyModel.find({
+    organizationId: org.id,
+    resource: "environment",
+    scope: launch.id,
+  });
+  await ResourcePermissionPolicyModel.replace({
+    organizationId: org.id,
+    resource: "environment",
+    scope: launch.id,
+    revision: policy?.revision ?? 0,
+    grants: [
+      ...(policy?.grants ?? []),
+      { subject: { type: "user", id: pat.id }, actions: ["read"] },
+    ],
+  });
+  expect(await read(pat.id, launchServer.id)).toMatchObject({
+    canEdit: true,
+    tools: ["helpdesk__read_ticket"],
+  });
+  expect(await listed(pat.id)).toEqual([
+    "environments/explore/mcp/payments_api.toml",
+    "environments/launch/mcp/helpdesk.toml",
+  ]);
+  expect(
+    await getAppaSelfServiceFor({ organizationId: org.id, userId: pat.id }),
+  ).toEqual({ enabled: true, closedEnvironments: [] });
+  expect(
+    await previewServerRulesChange({ ...change, userId: pat.id }),
+  ).toMatchObject({ valid: true });
+  await proposeServerRulesChange({
+    ...change,
+    userId: pat.id,
+    summary: "Tickets are read as they are.",
+  });
+  expect(pulls.pulls).toHaveLength(1);
+  // The pull request says on what ground the change was asked for.
+  expect(pulls.pulls[0]?.body).toContain("who may edit");
+});
+
+test("a server in a named environment has a rules file of its own beside the one every environment follows: its editors change it in an environment they have access to, whatever holds the same name elsewhere", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+  makeTeamMember,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ email: "admin@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  const pat = await makeUser({ email: "pat@example.com" });
+  await makeTeamMember(payments.id, pat.id);
+  const explore = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Explore",
+  });
+  // Launch is its administrator's alone.
+  const launch = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Launch",
+    initialPermissionGrants: [
+      { subject: { type: "user", id: admin.id }, actions: ["read"] },
+    ],
+  });
+  const inExplore = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: explore.id,
+  });
+  const inLaunch = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: launch.id,
+  });
+  const inDefault = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "github",
+    environmentId: null,
+    tool: "list_issues",
+  });
+  await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        "appa.toml": `include = ["mcp/*.toml"]\n${RULES}`,
+        "mcp/payments_api.toml": REFUNDS,
+      },
+    },
+  });
+  await syncAppaGithubPolicy(org.id);
+  const read = (catalogId: string, path?: string) =>
+    getServerRules({
+      organizationId: org.id,
+      userId: pat.id,
+      catalogId,
+      ...(path ? { path } : {}),
+    });
+
+  // The file every environment follows governs Launch's server too, so no
+  // server changes it. Explore's own file, in Explore's folder, is Pat's to
+  // change: it starts from the shared one, whose rules its first change
+  // takes along.
+  const own = await read(inExplore.id);
+  expect(own).toMatchObject({
+    path: "environments/explore/mcp/payments_api.toml",
+    namespace: "payments_api",
+    reaches: "own_environment",
+    environment: "Explore",
+    canEdit: true,
+    content: null,
+    starter: REFUNDS,
+    movesFrom: "mcp/payments_api.toml",
+    // Its rules name the tools as the shared file does.
+    tools: ["payments_api__refund_payment"],
+    // Only Explore's server follows it.
+    sharedWith: [],
+    files: [
+      {
+        path: "environments/explore/mcp/payments_api.toml",
+        namespace: "payments_api",
+        reaches: "own_environment",
+        exists: false,
+        canEdit: true,
+      },
+      {
+        path: "mcp/payments_api.toml",
+        namespace: "payments_api",
+        reaches: "every_environment",
+        exists: true,
+        canEdit: false,
+      },
+    ],
+  });
+  expect(own.instruction).toContain(
+    "payments_api's rules in Explore are still in `mcp/payments_api.toml`, a file of Default's policy, which every other environment follows. `starter` is that file: the first change writes it whole, with the user's edit, into `environments/explore/mcp/payments_api.toml`, Explore's own file, in one pull request",
+  );
+  // The shared rules reach the server too, so the read lists them: the
+  // root's, then the shared file's.
+  expect(own.rules.map((rule) => [rule.file, rule.name])).toEqual([
+    ["appa.toml", "payments_api__export_ledger"],
+    ["mcp/payments_api.toml", "payments_api__refund_payment"],
+  ]);
+  const shared = await read(inExplore.id, "mcp/payments_api.toml");
+  expect(shared).toMatchObject({
+    path: "mcp/payments_api.toml",
+    namespace: "payments_api",
+    reaches: "every_environment",
+    environment: "Explore",
+    canEdit: false,
+    reason:
+      "mcp/payments_api.toml is a file of Default's policy, which every environment's payments_api follows until its rules move: it is not changed here. A change goes to Explore's own file, environments/explore/mcp/payments_api.toml, and takes its rules along.",
+    content: REFUNDS,
+    sharedWith: [
+      expect.objectContaining({ id: inLaunch.id, environment: "Launch" }),
+    ],
+  });
+  expect(shared.instruction).toContain(
+    "`environments/explore/mcp/payments_api.toml` is Explore's own file for this server, where its changes go",
+  );
+
+  const ownRules = `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "payments_api__refund_payment"\ndelta = {}\n`;
+  const change = {
+    organizationId: org.id,
+    userId: pat.id,
+    catalogId: inExplore.id,
+    expectedCommit: FIRST,
+  };
+  // Launch's server still follows the shared file, and Launch's own is not
+  // Pat's to write: the shared file stays, and the preview says who follows it.
+  expect(
+    await previewServerRulesChange({ ...change, content: ownRules }),
+  ).toMatchObject({
+    valid: true,
+    path: "environments/explore/mcp/payments_api.toml",
+    before: REFUNDS,
+    after: ownRules,
+    moved: { from: "mcp/payments_api.toml", removed: false, copiedTo: [] },
+    // Explore's policy includes its servers' files already.
+    documents: [],
+    warnings: [
+      "mcp/payments_api.toml stays in Default's policy, and every environment's payments_api that holds no rules of its own still follows it: MCP servers in Launch still follow it from here.",
+    ],
+  });
+  // The shared file itself takes no change from a server.
+  await expect(
+    previewServerRulesChange({
+      ...change,
+      path: "mcp/payments_api.toml",
+      content: ownRules,
+    }),
+  ).rejects.toMatchObject({
+    statusCode: 400,
+    message:
+      "mcp/payments_api.toml is a file of Default's policy, which every environment's payments_api follows until its rules move. Changes go to Explore's own file, environments/explore/mcp/payments_api.toml, and take its rules along: omit path or pass that one.",
+  });
+  // The file holds its own server's rules alone.
+  await expect(
+    previewServerRulesChange({
+      ...change,
+      content: `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "github__list_issues"\ndelta = {}\n`,
+    }),
+  ).rejects.toMatchObject({
+    statusCode: 400,
+    message:
+      "environments/explore/mcp/payments_api.toml may hold only rules for the tools of the MCP server it is named for (payments_api__<tool>) and annotators named payments_api.<name>, and declares no authority or sanitizer; it sets github__list_issues",
+  });
+  const pulls = servePullCreation();
+  await proposeServerRulesChange({
+    ...change,
+    content: ownRules,
+    summary: "Refunds are free in Explore.",
+  });
+  expect(pulls.pulls).toHaveLength(1);
+  expect(pulls.pulls[0]).toMatchObject({
+    title: "Guardrails rules for payments_api in Explore",
+    head: expect.stringMatching(
+      /^archestra\/openappa-server-payments_api-[0-9a-f]{8}$/,
+    ),
+  });
+  expect(pulls.trees[0]?.tree.map((entry) => entry.path)).toEqual([
+    "environments/explore/mcp/payments_api.toml",
+  ]);
+
+  // Launch's server is out of reach without access to Launch: its own
+  // file, and the shared one from there.
+  const noAccess = {
+    statusCode: 403,
+    message: expect.stringContaining(
+      "is in the Launch environment, which you don't have access to",
+    ),
+  };
+  await expect(read(inLaunch.id)).rejects.toMatchObject(noAccess);
+  await expect(
+    read(inLaunch.id, "mcp/payments_api.toml"),
+  ).rejects.toMatchObject(noAccess);
+  await expect(
+    previewServerRulesChange({
+      ...change,
+      catalogId: inLaunch.id,
+      content: ownRules,
+    }),
+  ).rejects.toMatchObject(noAccess);
+  // A file of another environment, or of another server, is not this one's.
+  await expect(
+    read(inExplore.id, "environments/launch/mcp/payments_api.toml"),
+  ).rejects.toMatchObject({
+    statusCode: 400,
+    message:
+      "environments/launch/mcp/payments_api.toml is not one of payments_api's rules files: environments/explore/mcp/payments_api.toml and mcp/payments_api.toml.",
+  });
+  // A server in the Default environment has its file beside the policy,
+  // which is Default's and every other environment follows: that one alone.
+  const defaults = await read(inDefault.id);
+  expect(defaults.files).toEqual([
+    {
+      path: "mcp/github.toml",
+      kind: "root",
+      namespace: "github",
+      reaches: "every_environment",
+      exists: false,
+      canEdit: true,
+    },
+  ]);
+  // A first file with nothing to start from names the server's tools in
+  // its environment.
+  expect(starterOf(defaults)).toContain(
+    "# Guardrails rules for the MCP server github in Default (tools github__*),",
+  );
+  expect(starterOf(defaults)).toContain('# name = "github__list_issues"');
+  // The Policy page lists a file by the servers its name reaches, first the
+  // one whose environment's file the member may change: that is where a
+  // change to the shared file goes.
+  expect(
+    await listServerRulesFiles({ organizationId: org.id, userId: pat.id }),
+  ).toEqual([
+    {
+      path: "mcp/payments_api.toml",
+      servers: [
+        { id: inExplore.id, name: "payments_api", environmentId: explore.id },
+        { id: inLaunch.id, name: "payments_api", environmentId: launch.id },
+      ],
+      canEdit: true,
+    },
+  ]);
+});
+
+test("an environment's file decides for that environment's server: before the file every environment follows, after the organization's own rules, and alone once it has a catch-all", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser();
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  // Each environment's key: what a call to its server is ruled under.
+  const keys: Record<string, string> = {};
+  for (const name of ["Explore", "Launch"]) {
+    const environment = await EnvironmentModel.create({
+      organizationId: org.id,
+      name,
+    });
+    keys[name] = environmentKey(environment.id);
+    const catalog = await makeTeamServer({
+      organizationId: org.id,
+      teamId: payments.id,
+      name: "payments_api",
+      environmentId: environment.id,
+    });
+    for (const tool of ["get_invoice", "export_ledger"])
+      await ToolModel.createToolIfNotExists({
+        name: `payments_api__${tool}`,
+        description: "tool",
+        parameters: {},
+        catalogId: catalog.id,
+      });
+  }
+  const rule = (name: string, requires = "") =>
+    `[[policy.tool]]\nname = "${name}"\n${requires || "delta = {}"}\n`;
+  const blocked = 'requires = { attention = ["blocked"] }';
+  await connectApp({ organizationId: org.id });
+  serveRepository({
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        // The organization's own: no ledger export, anywhere.
+        "appa.toml": `include = ["mcp/*.toml"]\n[policy]\nversion = 2\n\n${rule("payments_api__export_ledger", blocked)}`,
+        // Every environment's server: all three tools run.
+        "mcp/payments_api.toml": `[policy]\nversion = 2\n\n${rule("payments_api__refund_payment")}\n${rule("payments_api__get_invoice")}\n${rule("payments_api__export_ledger")}`,
+        // Launch's own, in Launch's folder: no refunds, and it tries the
+        // export too.
+        "environments/launch/mcp/payments_api.toml": `[policy]\nversion = 2\n\n${rule("payments_api__refund_payment", blocked)}\n${rule("payments_api__export_ledger")}`,
+        // Explore's own, with a catch-all: nothing but invoices.
+        "environments/explore/mcp/payments_api.toml": `[policy]\nversion = 2\n\n${rule("payments_api__get_invoice")}\n${rule("payments_api__*", blocked)}`,
+      },
+    },
+  });
+  await syncAppaGithubPolicy(org.id);
+  expect(
+    (await OpenAppaGithubSyncModel.find(org.id))?.lastSyncError,
+  ).toBeNull();
+  const { content } = await openappaBatteriesService.getEffectivePolicy(org.id);
+  const calls: Record<string, "allow" | "deny"> = {
+    // A call whose environment is not known meets the shared file.
+    payments_api__refund_payment: "allow",
+    // Launch's file wins over the shared one for the tool it names, the
+    // shared file covers the rest, and the root's rule wins over both files.
+    [`payments_api.${keys.Launch}__refund_payment`]: "deny",
+    [`payments_api.${keys.Launch}__get_invoice`]: "allow",
+    [`payments_api.${keys.Launch}__export_ledger`]: "deny",
+    // Explore's catch-all covers every tool its file has no rule for, so the
+    // shared file no longer decides there; the root's rule still does.
+    [`payments_api.${keys.Explore}__refund_payment`]: "deny",
+    [`payments_api.${keys.Explore}__get_invoice`]: "allow",
+    [`payments_api.${keys.Explore}__export_ledger`]: "deny",
+  };
+  const native = await import("@archestra/openappa-rs");
+  const replayed = JSON.parse(
+    await native.replayOpenappaPolicy(
+      JSON.stringify({
+        content,
+        files: Object.entries(calls).map(([tool, expected], index) => ({
+          path: `${index}.appa`,
+          // A scenario names a tool as the engine does: mcp/<server>/<tool>.
+          content: `mcp/${tool.replace("__", "/")} {\n}\nexpect ${expected}\n`,
+        })),
+      }),
+    ),
+  ) as { files: Array<{ path: string; status: string; error?: string }> };
+  expect(
+    replayed.files
+      .filter((file) => file.status !== "passed")
+      .map(
+        (file) =>
+          `${Object.keys(calls)[Number.parseInt(file.path, 10)]}: ${file.status} ${file.error ?? ""}`,
+      ),
+  ).toEqual([]);
+});
+
+test("the policy check takes an environment's own rules file from its servers' editors who have access to that environment, and holds a file no server owns to guardrailsPolicy:update", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+  makeTeamMember,
+}) => {
+  config.openappa.enabled = true;
+  // One organization per case: the same repository, judged for each.
+  const scenario = async (changed: Record<string, string>) => {
+    const org = await makeOrganization();
+    const owner = await makeUser();
+    await makeMember(owner.id, org.id, { role: "admin" });
+    const team = await makeTeam(org.id, owner.id, { name: "Payments" });
+    const requester = await makeUser();
+    await makeMember(requester.id, org.id, { role: "member" });
+    await makeTeamMember(team.id, requester.id);
+    const explore = await EnvironmentModel.create({
+      organizationId: org.id,
+      name: "Explore",
+    });
+    // Launch is its administrator's alone.
+    const launch = await EnvironmentModel.create({
+      organizationId: org.id,
+      name: "Launch",
+      initialPermissionGrants: [
+        { subject: { type: "user", id: owner.id }, actions: ["read"] },
+      ],
+    });
+    // No server of the name is here.
+    await EnvironmentModel.create({
+      organizationId: org.id,
+      name: "Stage",
+    });
+    for (const environmentId of [explore.id, launch.id])
+      await makeTeamServer({
+        organizationId: org.id,
+        teamId: team.id,
+        name: "payments_api",
+        environmentId,
+      });
+    const repository = await serveAutoMergeRepository({
+      organizationId: org.id,
+      requester: requester.email,
+      more: { changed },
+    });
+    await OpenAppaGithubSyncModel.setSelfServiceAutoMerge(org.id, true);
+    await checkDueAppaGithubSyncs();
+    // Stopped, so the next case's round of checks leaves this one alone.
+    await OpenAppaGithubSyncModel.setInterval(org.id, null);
+    const run = (number: number) =>
+      repository.runs.find(
+        (entry) => entry.head_sha === repository.results[number],
+      ) as { conclusion: string; output?: { summary?: string } } | undefined;
+    return { ...repository, requester, run };
+  };
+  const rules = `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "payments_api__refund_payment"\ndelta = {}\n`;
+
+  // Explore's own file, in Explore's folder: its editor's change passes and
+  // merges.
+  const own = await scenario({
+    "environments/explore/mcp/payments_api.toml": rules,
+  });
+  expect(own.run(10)).toMatchObject({ conclusion: "success" });
+  // The file every environment follows, changed in the same repository's
+  // first pull request, is the built-in environment's: whoever may edit
+  // every server it governs changes it.
+  expect(own.run(1)).toMatchObject({ conclusion: "success" });
+  expect(own.merges.map((merge) => merge.number)).toEqual([1, 10]);
+
+  // Launch's own file takes access to Launch, which the editor lacks.
+  const other = await scenario({
+    "environments/launch/mcp/payments_api.toml": rules,
+  });
+  expect(other.run(10)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: `${other.requester.email} may not change environments/launch/mcp/payments_api.toml: that takes access to the Launch environment.`,
+    },
+  });
+  expect(other.merges.map((merge) => merge.number)).toEqual([1]);
+
+  // A file in the folder of an environment no server of that name is in
+  // governs nothing: that environment's own policy.
+  const nowhere = await scenario({
+    "environments/stage/mcp/payments_api.toml": rules,
+  });
+  expect(nowhere.run(10)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: `${nowhere.requester.email} may not change environments/stage/mcp/payments_api.toml: that takes the guardrailsPolicy:update permission.`,
+    },
+  });
+  expect(nowhere.merges.map((merge) => merge.number)).toEqual([1]);
+});
+
+test("a rules file under a name the policy binds to a renamed server is that server's: its editors read and change it, and the policy check takes it from them", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+  makeTeamMember,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser();
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  const pat = await makeUser({ email: "pat@example.com" });
+  await makeMember(pat.id, org.id, { role: "member" });
+  await makeTeamMember(payments.id, pat.id);
+  const riley = await makeUser({ email: "riley@example.com" });
+  await makeMember(riley.id, org.id, { role: "member" });
+  // Renamed from payments_eu: its rules stay under that name, bound to it.
+  const renamed = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_ops",
+    environmentId: null,
+  });
+  const earlier = `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "payments_eu__refund_payment"\nrequires = { trust = "trusted" }\n\n[[policy.tool]]\nname = "payments_eu__*"\ndelta = {}\n`;
+  const later = `${earlier}\n[[policy.tool]]\nname = "payments_eu__get_invoice"\ndelta = {}\n`;
+  const repository = await serveAutoMergeRepository({
+    organizationId: org.id,
+    requester: pat.email,
+    more: {
+      root: `\n[aliases.mcp]\npayments_eu = ["payments_ops"]\n`,
+      files: { "mcp/payments_eu.toml": earlier },
+      changed: { "mcp/payments_eu.toml": later },
+    },
+  });
+  // The file under the earlier name is the server's, and the one a change
+  // goes to: its own name has none yet.
+  const rules = await getServerRules({
+    organizationId: org.id,
+    userId: pat.id,
+    catalogId: renamed.id,
+  });
+  expect(rules).toMatchObject({
+    path: "mcp/payments_eu.toml",
+    namespace: "payments_eu",
+    canEdit: true,
+    content: earlier,
+    tools: ["payments_eu__refund_payment"],
+    // Its own name's file would be beside the policy, its environment's.
+    files: [
+      {
+        path: "mcp/payments_ops.toml",
+        exists: false,
+        canEdit: true,
+      },
+      { path: "mcp/payments_eu.toml", exists: true, canEdit: true },
+    ],
+  });
+  expect(
+    await previewServerRulesChange({
+      organizationId: org.id,
+      userId: pat.id,
+      catalogId: renamed.id,
+      content: later,
+      expectedCommit: FIRST,
+    }),
+  ).toMatchObject({ valid: true, path: "mcp/payments_eu.toml" });
+  // The file's own catch-all covers the renamed server's tools: the fold
+  // writes it out under the name the file is written in.
+  const composed = (await openappaBatteriesService.getEffectivePolicy(org.id))
+    .content;
+  expect(composed).toContain('name = "payments_eu__refund_payment"');
+  expect(serverAliases(composed).get("payments_eu")).toEqual(["payments_ops"]);
+  // Someone who may not edit the server reads nothing of it.
+  await expect(
+    getServerRules({
+      organizationId: org.id,
+      userId: riley.id,
+      catalogId: renamed.id,
+    }),
+  ).rejects.toMatchObject({ statusCode: 404 });
+
+  // The policy check goes by the same reach.
+  await updateAppaGithubSync({
+    organizationId: org.id,
+    action: "self_service_auto_merge",
+    enabled: true,
+  });
+  await checkDueAppaGithubSyncs();
+  expect(
+    repository.runs.find((run) => run.head_sha === repository.results[10]),
+  ).toMatchObject({ conclusion: "success" });
+  expect(repository.merges.map((merge) => merge.number)).toContain(10);
+});
+
+// =============================================================================
+// An MCP server's Guardrails follow its clone and its new name
+// =============================================================================
+
+/** The MCP registry's routes, as `user` calls them. */
+async function registryAs(user: { id: string }, organizationId: string) {
+  const app = createFastifyInstance();
+  app.addHook("onRequest", async (request) => {
+    Object.assign(request, { user, organizationId });
+  });
+  await app.register(internalMcpCatalogRoutes);
+  return app;
+}
+
+/**
+ * The pull requests the App opens on `example/policies`, as GitHub keeps
+ * them: each commit holds its parent's files with its tree's changes, the
+ * policy check is posted on its head, and a merge moves the branch to a merge
+ * commit holding the head's files. `open` puts one there by hand.
+ */
+function serveAppPulls(repo: {
+  head: string;
+  files: Record<string, Record<string, string>>;
+}) {
+  const bot = { id: 900, login: "acme-guardrails[bot]", type: "Bot" };
+  const trees = new Map<
+    string,
+    Array<{ path: string; content?: string; sha?: null }>
+  >();
+  const commits = new Map<
+    string,
+    { message: string; parent: string; paths: string[]; foreign?: boolean }
+  >();
+  const branches = new Map<string, string>();
+  const opened: Array<{
+    number: number;
+    ref: string;
+    head: string;
+    state: string;
+    merged: boolean;
+    mergeSha: string | null;
+  }> = [];
+  const runs: Array<{
+    head_sha: string;
+    conclusion: string;
+    output?: { title?: string; summary?: string };
+  }> = [];
+  const merges: Array<{ number: number; sha: string }> = [];
+  let sequence = 0;
+  const sha = (tag: string) =>
+    createHash("sha1").update(`${tag}:${sequence++}`).digest("hex");
+  const commit = (params: {
+    parent: string;
+    message: string;
+    files: Record<string, string | null>;
+    foreign?: boolean;
+  }) => {
+    const id = sha("commit");
+    const files = { ...(repo.files[params.parent] ?? {}) };
+    for (const [path, content] of Object.entries(params.files))
+      if (content === null) delete files[path];
+      else files[path] = content;
+    repo.files[id] = files;
+    commits.set(id, {
+      message: params.message,
+      parent: params.parent,
+      paths: Object.keys(params.files),
+      ...(params.foreign ? { foreign: true } : {}),
+    });
+    return id;
+  };
+  const open = (params: {
+    ref: string;
+    message: string;
+    files: Record<string, string | null>;
+    foreign?: boolean;
+  }) => {
+    const head = commit({ ...params, parent: repo.head });
+    const number = 41 + opened.length;
+    opened.push({
+      number,
+      ref: params.ref,
+      head,
+      state: "open",
+      merged: false,
+      mergeSha: null,
+    });
+    return { number, head };
+  };
+  const pullOf = (number: unknown) =>
+    opened.find((pull) => pull.number === Number(number));
+  server.use(
+    http.get(`${REPO}/git/commits/:sha`, () =>
+      HttpResponse.json({ tree: { sha: TREE } }),
+    ),
+    http.post(`${REPO}/git/trees`, async ({ request }) => {
+      const body = (await request.json()) as {
+        tree: Array<{ path: string; content?: string; sha?: null }>;
+      };
+      const id = sha("tree");
+      trees.set(id, body.tree);
+      return HttpResponse.json({ sha: id });
+    }),
+    http.post(`${REPO}/git/commits`, async ({ request }) => {
+      const body = (await request.json()) as {
+        message: string;
+        tree: string;
+        parents: string[];
+      };
+      return HttpResponse.json({
+        sha: commit({
+          parent: body.parents[0] as string,
+          message: body.message,
+          files: Object.fromEntries(
+            (trees.get(body.tree) ?? []).map((entry) => [
+              entry.path,
+              entry.sha === null ? null : (entry.content ?? ""),
+            ]),
+          ),
+        }),
+      });
+    }),
+    http.post(`${REPO}/git/refs`, async ({ request }) => {
+      const body = (await request.json()) as { ref: string; sha: string };
+      branches.set(body.ref.replace(/^refs\/heads\//, ""), body.sha);
+      return HttpResponse.json({});
+    }),
+    http.post(`${REPO}/pulls`, async ({ request }) => {
+      const body = (await request.json()) as { head: string };
+      const number = 41 + opened.length;
+      opened.push({
+        number,
+        ref: body.head,
+        head: branches.get(body.head) ?? "",
+        state: "open",
+        merged: false,
+        mergeSha: null,
+      });
+      return HttpResponse.json({
+        number,
+        html_url: `https://github.com/example/policies/pull/${number}`,
+      });
+    }),
+    http.get(`${REPO}/pulls`, () =>
+      HttpResponse.json(
+        opened
+          .filter((pull) => pull.state === "open")
+          .map((pull) => ({
+            number: pull.number,
+            head: { sha: pull.head, ref: pull.ref },
+            merge_commit_sha: null,
+            created_at: new Date().toISOString(),
+            user: bot,
+          })),
+      ),
+    ),
+    http.get(`${REPO}/pulls/:number`, ({ params }) => {
+      const pull = pullOf(params.number);
+      return pull
+        ? HttpResponse.json({
+            number: pull.number,
+            html_url: `https://github.com/example/policies/pull/${pull.number}`,
+            state: pull.state,
+            merged: pull.merged,
+            merge_commit_sha: pull.mergeSha,
+            mergeable_state: "clean",
+            draft: false,
+            base: { ref: "main" },
+            head: { sha: pull.head, ref: pull.ref },
+            changed_files: commits.get(pull.head)?.paths.length ?? 0,
+            created_at: new Date().toISOString(),
+          })
+        : new HttpResponse(null, { status: 404 });
+    }),
+    http.get(`${REPO}/pulls/:number/files`, ({ params }) =>
+      HttpResponse.json(
+        (commits.get(pullOf(params.number)?.head ?? "")?.paths ?? []).map(
+          (filename) => ({ filename }),
+        ),
+      ),
+    ),
+    http.get(`${REPO}/pulls/:number/commits`, ({ params }) => {
+      const head = pullOf(params.number)?.head ?? "";
+      const made = commits.get(head);
+      const signed = (id: string, parent: string) => ({
+        sha: id,
+        parents: [{ sha: parent }],
+        commit: {
+          message: made?.message,
+          verification: { verified: true, reason: "valid" },
+        },
+        author: bot,
+        committer: { login: "web-flow", type: "User" },
+      });
+      return HttpResponse.json(
+        made?.foreign
+          ? [
+              signed(head, made.parent),
+              {
+                sha: "9".repeat(40),
+                parents: [{ sha: head }],
+                commit: {
+                  message: "Loosen the refund rule",
+                  verification: { verified: false, reason: "unsigned" },
+                },
+                author: { login: "riley-gh" },
+                committer: { login: "riley-gh" },
+              },
+            ]
+          : [signed(head, made?.parent ?? "")],
+      );
+    }),
+    http.post(`${REPO}/check-runs`, async ({ request }) => {
+      runs.push((await request.json()) as (typeof runs)[number]);
+      return HttpResponse.json({ id: runs.length }, { status: 201 });
+    }),
+    http.get(`${REPO}/commits/:sha/check-runs`, ({ params }) => {
+      const listed = runs
+        .filter((run) => run.head_sha === params.sha)
+        .map((run) => ({
+          name: CHECK,
+          status: "completed",
+          conclusion: run.conclusion,
+          completed_at: new Date().toISOString(),
+        }));
+      return HttpResponse.json({
+        total_count: listed.length,
+        check_runs: listed,
+      });
+    }),
+    http.get(REPO, () =>
+      HttpResponse.json({
+        default_branch: "main",
+        allow_merge_commit: true,
+        allow_squash_merge: true,
+        allow_rebase_merge: true,
+      }),
+    ),
+    http.put(`${REPO}/pulls/:number/merge`, async ({ params, request }) => {
+      const pull = pullOf(params.number);
+      const body = (await request.json()) as { sha: string };
+      if (!pull) return new HttpResponse(null, { status: 404 });
+      merges.push({ number: pull.number, sha: body.sha });
+      const merged = sha("merge");
+      repo.files[merged] = repo.files[pull.head] ?? {};
+      repo.head = merged;
+      Object.assign(pull, { state: "closed", merged: true, mergeSha: merged });
+      return HttpResponse.json({ merged: true, sha: merged });
+    }),
+    http.delete(
+      `${REPO}/git/refs/heads/archestra/:branch`,
+      () => new HttpResponse(null, { status: 204 }),
+    ),
+    // Any server's file, at any commit.
+    http.get(`${REPO}/contents/mcp/:file`, ({ params, request }) => {
+      const ref = new URL(request.url).searchParams.get("ref") ?? "";
+      const text = repo.files[ref]?.[`mcp/${params.file}`];
+      return text === undefined
+        ? new HttpResponse(null, { status: 404 })
+        : HttpResponse.text(text);
+    }),
+  );
+  return { opened, runs, merges, trees, commits, open };
+}
+
+test("with Git sync, the App opens the pull request that carries a clone's or a renamed server's Guardrails over, its check accepts it whoever asked, and it merges at once and is pulled, with auto-merge off and outside the environments self-service is offered in", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeCustomRole,
+  makeTeam,
+  makeTeamMember,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ email: "admin@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const owner = await makeCustomRole(org.id, {
+    permission: { mcpRegistry: ["read", "create", "update"] },
+  });
+  const pat = await makeUser({ name: "Pat", email: "pat@example.com" });
+  await makeMember(pat.id, org.id, { role: owner.role });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  await makeTeamMember(payments.id, pat.id);
+  const launch = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Launch",
+  });
+  const source = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: null,
+  });
+  await connectApp({ organizationId: org.id });
+  const root = `include = ["mcp/*.toml"]\n${RULES}`;
+  const repo = {
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        "appa.toml": root,
+        "mcp/payments_api.toml": REFUNDS,
+        // Left by a helpdesk server since deleted.
+        "mcp/helpdesk.toml": `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "helpdesk__read_ticket"\ndelta = {}\n`,
+      },
+    } as Record<string, Record<string, string>>,
+  };
+  serveRepository(repo);
+  await syncAppaGithubPolicy(org.id);
+  const pulls = serveAppPulls(repo);
+  expect(
+    await getServerRulesCarryOver({
+      organizationId: org.id,
+      userId: pat.id,
+      catalogId: source.id,
+    }),
+  ).toEqual({ carried: true, delivery: "pull_request" });
+
+  // The pull requests that carry a server's Guardrails over. After each
+  // pull, the move of the servers' rules into the environments' folders is
+  // proposed in the same repository, on a branch of its own, for people.
+  const carryOvers = () =>
+    pulls.opened.filter((pull) =>
+      pull.ref.startsWith("archestra/openappa-carry-over-"),
+    );
+  const app = await registryAs(pat, org.id);
+  try {
+    const cloned = await app.inject({
+      method: "POST",
+      url: "/api/internal_mcp_catalog",
+      payload: {
+        name: "payments_launch",
+        serverType: "remote",
+        serverUrl: "https://server.example.com/mcp",
+        clonedFrom: source.id,
+        environmentId: launch.id,
+      },
+    });
+    expect(cloned.statusCode).toBe(200);
+    expect(cloned.json().guardrailsRules).toEqual({
+      state: "applied",
+      pullRequest: {
+        number: 41,
+        url: "https://github.com/example/policies/pull/41",
+      },
+    });
+    const [first] = pulls.opened;
+    expect(first?.ref).toMatch(
+      /^archestra\/openappa-carry-over-payments_launch-[0-9a-f]{8}$/,
+    );
+    expect(pulls.commits.get(first?.head ?? "")?.message).toBe(
+      "Guardrails for payments_launch, cloned from payments_api\n\nRequested-by: pat@example.com\nCarries-guardrails: copy payments_api payments_launch",
+    );
+    // The clone's own file, and its rule in appa.toml right after the source's.
+    const clonedFiles = repo.files[first?.head ?? ""] ?? {};
+    expect(clonedFiles["mcp/payments_launch.toml"]).toBe(
+      REFUNDS.replaceAll("payments_api__", "payments_launch__"),
+    );
+    expect(
+      toolEntries(clonedFiles["appa.toml"] ?? "").map((rule) => rule.name),
+    ).toEqual([
+      "payments_api__export_ledger",
+      "payments_launch__export_ledger",
+    ]);
+    // Its check passed, the App merged it at its head though auto-merge is
+    // off, and Git sync pulled the merge before the clone answered.
+    expect(pulls.runs.filter((run) => run.head_sha === first?.head)).toEqual([
+      expect.objectContaining({ head_sha: first?.head, conclusion: "success" }),
+    ]);
+    expect(pulls.merges).toEqual([{ number: 41, sha: first?.head }]);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.sourceCommit).toBe(
+      repo.head,
+    );
+    const effective = await openappaBatteriesService.getEffectivePolicy(org.id);
+    expect(effective.content).toContain("payments_launch__refund_payment");
+    expect(effective.content).toContain("payments_launch__export_ledger");
+
+    // Renamed: the file moves and appa.toml names the new prefix.
+    const renamed = await app.inject({
+      method: "PUT",
+      url: `/api/internal_mcp_catalog/${cloned.json().id}`,
+      payload: { name: "payments_ops" },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().guardrailsRules).toMatchObject({ state: "applied" });
+    // The rename's own pull request, by the number the rename answered with.
+    const second = pulls.opened.find(
+      (pull) =>
+        pull.number === renamed.json().guardrailsRules.pullRequest.number,
+    );
+    expect(carryOvers()).toEqual([first, second]);
+    expect(pulls.commits.get(second?.head ?? "")?.message).toContain(
+      "\nCarries-guardrails: move payments_launch payments_ops",
+    );
+    const movedFiles = repo.files[repo.head] ?? {};
+    expect(movedFiles["mcp/payments_launch.toml"]).toBeUndefined();
+    expect(movedFiles["mcp/payments_ops.toml"]).toBe(
+      REFUNDS.replaceAll("payments_api__", "payments_ops__"),
+    );
+    expect(
+      toolEntries(movedFiles["appa.toml"] ?? "").map((rule) => rule.name),
+    ).toEqual(["payments_api__export_ledger", "payments_ops__export_ledger"]);
+    // The App merged the two that carry Guardrails over, and nothing else.
+    expect(pulls.merges).toEqual([
+      { number: 41, sha: first?.head },
+      { number: second?.number, sha: second?.head },
+    ]);
+    expect(
+      (await openappaBatteriesService.getEffectivePolicy(org.id)).content,
+    ).toContain("payments_ops__refund_payment");
+
+    // A name whose rules file the repository holds already is refused, on
+    // the Name field, and no pull request is opened.
+    const taken = await app.inject({
+      method: "POST",
+      url: "/api/internal_mcp_catalog",
+      payload: {
+        name: "helpdesk",
+        serverType: "remote",
+        serverUrl: "https://server.example.com/mcp",
+        clonedFrom: source.id,
+      },
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toMatchObject({
+      message:
+        "Guardrails policy rules exist for server name helpdesk and would collide. Choose another name.",
+      internal_code: "catalog_name_conflict",
+    });
+    expect(carryOvers()).toHaveLength(2);
+
+    // GitHub refuses the pull request, past the checks made beforehand: the
+    // clone stands, and says why.
+    server.use(
+      http.post(`${REPO}/pulls`, () =>
+        HttpResponse.json({ message: "Validation Failed" }, { status: 422 }),
+      ),
+    );
+    const refused = await app.inject({
+      method: "POST",
+      url: "/api/internal_mcp_catalog",
+      payload: {
+        name: "payments_eu",
+        serverType: "remote",
+        serverUrl: "https://server.example.com/mcp",
+        clonedFrom: source.id,
+      },
+    });
+    expect(refused.statusCode).toBe(200);
+    expect(refused.json().guardrailsRules).toMatchObject({ state: "failed" });
+    expect(
+      await InternalMcpCatalogModel.findById(refused.json().id, {
+        expandSecrets: false,
+      }),
+    ).not.toBeNull();
+  } finally {
+    await app.close();
+  }
+});
+
+test("before Git sync's first pull, without the App, or with an App that may not open pull requests, a server with Guardrails is neither cloned under another name nor renamed, and nothing changes; a server without them, or a clone of the same name in another environment, goes ahead", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeCustomRole,
+  makeTeam,
+  makeTeamMember,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ email: "admin@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const owner = await makeCustomRole(org.id, {
+    permission: { mcpRegistry: ["read", "create", "update"] },
+  });
+  const pat = await makeUser({ name: "Pat", email: "pat@example.com" });
+  await makeMember(pat.id, org.id, { role: owner.role });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  await makeTeamMember(payments.id, pat.id);
+  const launch = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Launch",
+  });
+  const source = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: null,
+  });
+  const helpdesk = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "helpdesk",
+    environmentId: null,
+    tool: "read_ticket",
+  });
+  // The deployment's own policy, in force until Git sync's first pull.
+  await guardrailsPolicyService.update({
+    organizationId: org.id,
+    userId: admin.id,
+    content: REFUNDS,
+    expectedRevision: 0,
+  });
+  const repo = {
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        "appa.toml": `include = ["mcp/*.toml"]\n${RULES}`,
+        "mcp/payments_api.toml": REFUNDS,
+      },
+    } as Record<string, Record<string, string>>,
+  };
+  serveRepository(repo);
+  server.use(http.get(`${REPO}/pulls`, () => HttpResponse.json([])));
+
+  const app = await registryAs(pat, org.id);
+  const cloneAs = (name: string, environmentId?: string) =>
+    app.inject({
+      method: "POST",
+      url: "/api/internal_mcp_catalog",
+      payload: {
+        name,
+        serverType: "remote",
+        serverUrl: "https://server.example.com/mcp",
+        clonedFrom: source.id,
+        ...(environmentId ? { environmentId } : {}),
+      },
+    });
+  const renameTo = (id: string, name: string) =>
+    app.inject({
+      method: "PUT",
+      url: `/api/internal_mcp_catalog/${id}`,
+      payload: { name },
+    });
+  const catalogs = async () =>
+    (await InternalMcpCatalogModel.findIdsVisibleToOrganization(org.id)).sort();
+  try {
+    const catalogsBefore = await catalogs();
+    // Connected and not pulled yet: the deployment's own policy is in force,
+    // and a carry-over has nowhere to go. Not the name's fault, so the form
+    // says it in a toast; while a setup pull request waits, it names that.
+    await connect({ organizationId: org.id });
+    const notPulled = await cloneAs("payments_eu");
+    expect(notPulled.statusCode).toBe(409);
+    expect(notPulled.json().error.message).toBe(
+      "payments_api can't be cloned under another name until Git sync has pulled the policy repository: its Guardrails rules go along. Try again in a moment.",
+    );
+    expect(notPulled.json().error.internal_code).toBeUndefined();
+    await OpenAppaGithubSyncModel.save(org.id, {
+      repo: "example/policies",
+      ref: "main",
+      path: "appa.toml",
+      interval: "1h",
+      githubAppConfigId: null,
+      githubPatId: null,
+      validationDirectory: "",
+      setupPullRequestNumber: 7,
+    });
+    const settingUp = await renameTo(source.id, "payments_core");
+    expect(settingUp.statusCode).toBe(409);
+    expect(settingUp.json().error.message).toBe(
+      "payments_api can't be renamed while Git sync is being set up: its Guardrails rules go along, and the setup pull request is not merged yet. Try again once it is.",
+    );
+    await connect({ organizationId: org.id });
+
+    // Pulled without the App: nothing opens the pull request that carries
+    // the rules over.
+    await syncAppaGithubPolicy(org.id);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.sourceCommit).toBe(
+      FIRST,
+    );
+    const appName = archestraMcpBranding.appName;
+    const withoutApp = await cloneAs("payments_eu");
+    expect(withoutApp.statusCode).toBe(409);
+    expect(withoutApp.json().error.message).toBe(
+      `payments_api can't be cloned under another name: its Guardrails rules go along through the ${appName} GitHub App, and Git sync reads the policy repository without it. Ask an administrator to connect Git sync through the App.`,
+    );
+    const renamedWithoutApp = await renameTo(source.id, "payments_core");
+    expect(renamedWithoutApp.statusCode).toBe(409);
+    expect(renamedWithoutApp.json().error.message).toBe(
+      `payments_api can't be renamed: its Guardrails rules go along through the ${appName} GitHub App, and Git sync reads the policy repository without it. Ask an administrator to connect Git sync through the App.`,
+    );
+    expect(await catalogs()).toEqual(catalogsBefore);
+    expect(
+      await InternalMcpCatalogModel.findById(source.id, {
+        expandSecrets: false,
+      }),
+    ).toMatchObject({ name: "payments_api" });
+
+    // A clone of the same name shares the rules where it is: nothing to
+    // carry. Nor has a server without rules of its own, whatever its name.
+    const sameName = await cloneAs("payments_api", launch.id);
+    expect(sameName.statusCode).toBe(200);
+    expect(sameName.json().guardrailsRules).toBeUndefined();
+    const plain = await renameTo(helpdesk.id, "helpdesk_two");
+    expect(plain.statusCode).toBe(200);
+    expect(plain.json()).toMatchObject({ name: "helpdesk_two" });
+    expect(plain.json().guardrailsRules).toBeUndefined();
+
+    // Through an App whose grant to open pull requests was taken away: once
+    // the token it had expires, the rename is refused with what it lacks.
+    const refuse: string[] = [];
+    await connectApp({ organizationId: org.id, refuse, selfService: false });
+    await syncAppaGithubPolicy(org.id);
+    expect((await OpenAppaGithubSyncModel.find(org.id))?.sourceCommit).toBe(
+      FIRST,
+    );
+    refuse.push("pull_requests");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+    const appRefused = await renameTo(source.id, "payments_core");
+    vi.useRealTimers();
+    expect(appRefused.statusCode).toBe(409);
+    expect(appRefused.json().error.message).toBe(
+      `payments_api can't be renamed: its Guardrails rules go along through a pull request the ${appName} GitHub App opens. The GitHub App is missing the Pull requests (read and write) permission. Grant it in the App's settings on GitHub, then accept the change on its installation.`,
+    );
+    expect(
+      await InternalMcpCatalogModel.findById(source.id, {
+        expandSecrets: false,
+      }),
+    ).toMatchObject({ name: "payments_api" });
+  } finally {
+    vi.useRealTimers();
+    await app.close();
+  }
+});
+
+test("the policy check takes a carry-over pull request only as the carry-over it names, whoever asked: one more rule, a commit someone else pushed, or a move off a prefix a server still carries is refused and left open", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ email: "admin@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: null,
+  });
+  await connectApp({ organizationId: org.id });
+  const repo = {
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        "appa.toml": `include = ["mcp/*.toml"]\n${RULES}`,
+        "mcp/payments_api.toml": REFUNDS,
+      },
+    } as Record<string, Record<string, string>>,
+  };
+  serveRepository(repo);
+  await syncAppaGithubPolicy(org.id);
+  const pulls = serveAppPulls(repo);
+  const copy = REFUNDS.replaceAll("payments_api__", "payments_launch__");
+  const message = (mode: "copy" | "move", to: string) =>
+    withCarryOver(withRequester(`Guardrails for ${to}`, "nobody@example.com"), {
+      mode,
+      from: "payments_api",
+      to,
+    });
+  const exact = pulls.open({
+    ref: "archestra/openappa-carry-over-payments_launch-0a1b2c3d",
+    message: message("copy", "payments_launch"),
+    files: { "mcp/payments_launch.toml": copy },
+  });
+  const widened = pulls.open({
+    ref: "archestra/openappa-carry-over-payments_launch-4e5f6a7b",
+    message: message("copy", "payments_launch"),
+    files: {
+      "mcp/payments_launch.toml": `${copy}\n[[policy.tool]]\nname = "payments_launch__export_ledger"\ndelta = {}\n`,
+    },
+  });
+  const pushed = pulls.open({
+    ref: "archestra/openappa-carry-over-payments_launch-8c9d0e1f",
+    message: message("copy", "payments_launch"),
+    files: { "mcp/payments_launch.toml": copy },
+    foreign: true,
+  });
+  // Two servers of the same name in two environments share their prefix.
+  const ops = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Ops",
+  });
+  for (const environmentId of [null, ops.id])
+    await makeTeamServer({
+      organizationId: org.id,
+      teamId: payments.id,
+      name: "billing",
+      environmentId,
+    });
+  const shared = pulls.open({
+    ref: "archestra/openappa-carry-over-billing-6f7a8b9c",
+    message: message("copy", "billing"),
+    files: {
+      "mcp/billing.toml": REFUNDS.replaceAll("payments_api__", "billing__"),
+    },
+  });
+  const stolen = pulls.open({
+    ref: "archestra/openappa-carry-over-payments_v2-2a3b4c5d",
+    message: message("move", "payments_v2"),
+    files: {
+      "mcp/payments_v2.toml": REFUNDS.replaceAll(
+        "payments_api__",
+        "payments_v2__",
+      ),
+      "mcp/payments_api.toml": null,
+    },
+  });
+
+  await checkDueAppaGithubSyncs();
+  const run = (head: string) =>
+    pulls.runs.find((posted) => posted.head_sha === head);
+  // The exact copy passes and merges, with auto-merge off and a requester
+  // who is no member at all.
+  expect(run(exact.head)?.conclusion).toBe("success");
+  expect(run(widened.head)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: expect.stringContaining(
+        "mcp/payments_launch.toml is not a copy of the guardrails of the payments_api__ tools to payments_launch__ and nothing more",
+      ),
+    },
+  });
+  expect(run(pushed.head)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: expect.stringContaining("It has commits Archestra did not make"),
+    },
+  });
+  expect(run(shared.head)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: expect.stringContaining(
+        "More than one MCP server's tools carry the prefix billing__",
+      ),
+    },
+  });
+  expect(run(stolen.head)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: expect.stringContaining(
+        "An MCP server's tools still carry the prefix payments_api__",
+      ),
+    },
+  });
+  expect(pulls.merges).toEqual([{ number: exact.number, sha: exact.head }]);
+});
+
+test("with Git sync, the App's pull request comments a deleted server's Guardrails out, its own file whole, and a restore's brings them back; each merges at once and is pulled. Without the App, a server with Guardrails is not deleted, and nothing changes", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ name: "Ada Admin", email: "ada@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  const source = await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: null,
+  });
+  await connectApp({ organizationId: org.id, selfService: false });
+  const root = `include = ["mcp/*.toml"]\n${RULES}`;
+  const repo = {
+    head: FIRST,
+    files: {
+      [FIRST]: { "appa.toml": root, "mcp/payments_api.toml": REFUNDS },
+    } as Record<string, Record<string, string>>,
+  };
+  serveRepository(repo);
+  await syncAppaGithubPolicy(org.id);
+  const pulls = serveAppPulls(repo);
+  // The pull requests that comment a server's Guardrails out or bring them
+  // back. After a pull, the move of the servers' rules into the
+  // environments' folders is proposed in the same repository, on a branch of
+  // its own, for people.
+  const carryOvers = () =>
+    pulls.opened.filter((pull) =>
+      pull.ref.startsWith("archestra/openappa-carry-over-"),
+    );
+  const app = createFastifyInstance();
+  app.addHook("onRequest", async (request) => {
+    Object.assign(request, {
+      user: admin,
+      organizationId: org.id,
+      auditOccurredAt: new Date("2026-11-23T21:40:21.734Z"),
+    });
+  });
+  await app.register(internalMcpCatalogRoutes);
+  const note =
+    "payments_api was deleted by Ada Admin (ada@example.com) on 2026-11-23 at 21:40 UTC";
+  try {
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/api/internal_mcp_catalog/${source.id}`,
+    });
+    expect(deleted.statusCode).toBe(200);
+    expect(deleted.json()).toEqual({
+      success: true,
+      guardrailsRules: {
+        state: "applied",
+        pullRequest: {
+          number: 41,
+          url: "https://github.com/example/policies/pull/41",
+        },
+      },
+    });
+    const [first] = pulls.opened;
+    expect(first?.ref).toMatch(
+      /^archestra\/openappa-carry-over-payments_api-[0-9a-f]{8}$/,
+    );
+    expect(pulls.commits.get(first?.head ?? "")?.message).toBe(
+      `Comment out the Guardrails of payments_api, deleted\n\nRequested-by: ada@example.com\nComments-out-guardrails: payments_api\nDeletion-note: ${note}`,
+    );
+    // Its own file keeps the version every included file starts with.
+    const files = repo.files[first?.head ?? ""] ?? {};
+    expect(files["mcp/payments_api.toml"]).toBe(
+      `[policy]\nversion = 2\n\n# ${note}; commented out:\n# [[policy.tool]]\n# name = "payments_api__refund_payment"\n# requires = { trust = "trusted" }\n`,
+    );
+    expect(toolEntries(files["appa.toml"] ?? "")).toEqual([]);
+    expect(files["appa.toml"]).toContain(
+      `# ${note}; commented out:\n# [[policy.tool]]\n# name = "payments_api__export_ledger"`,
+    );
+    // Its check passed, and the App merged it at once; Git sync pulled it.
+    expect(pulls.runs).toEqual([
+      expect.objectContaining({ head_sha: first?.head, conclusion: "success" }),
+    ]);
+    expect(pulls.merges).toEqual([{ number: 41, sha: first?.head }]);
+    expect(
+      toolEntries(
+        (await openappaBatteriesService.getEffectivePolicy(org.id)).content,
+      ).map((rule) => rule.name),
+    ).toEqual(
+      expect.not.arrayContaining([
+        "payments_api__refund_payment",
+        "payments_api__export_ledger",
+      ]),
+    );
+
+    const restored = await app.inject({
+      method: "POST",
+      url: `/api/internal_mcp_catalog/${source.id}/restore`,
+    });
+    expect(restored.json()).toMatchObject({
+      success: true,
+      guardrailsRules: { state: "applied", pullRequest: { number: 42 } },
+    });
+    const second = pulls.opened.find((pull) => pull.number === 42);
+    expect(carryOvers()).toEqual([first, second]);
+    expect(pulls.commits.get(second?.head ?? "")?.message).toContain(
+      "\nRestores-guardrails: payments_api 2026-11-23T21:40",
+    );
+    const back = repo.files[repo.head] ?? {};
+    expect(back["mcp/payments_api.toml"]).toBe(REFUNDS);
+    expect(back["appa.toml"]).toBe(root);
+    // The App merged the two of them, and nothing else.
+    expect(pulls.merges).toEqual([
+      { number: 41, sha: first?.head },
+      { number: 42, sha: second?.head },
+    ]);
+    expect(
+      (await openappaBatteriesService.getEffectivePolicy(org.id)).content,
+    ).toContain("payments_api__refund_payment");
+
+    // Git sync without the App opens no pull request: the server stays.
+    await connect({ organizationId: org.id });
+    await syncAppaGithubPolicy(org.id);
+    const kept = await app.inject({
+      method: "DELETE",
+      url: `/api/internal_mcp_catalog/${source.id}`,
+    });
+    expect(kept.statusCode).toBe(409);
+    expect(kept.json().error.message).toBe(
+      "payments_api can't be deleted: its Guardrails rules get commented out through the Archestra GitHub App, and Git sync reads the policy repository without it. Comment them out in the policy repository, or ask an administrator to connect Git sync through the App.",
+    );
+    expect(
+      await InternalMcpCatalogModel.findById(source.id, {
+        expandSecrets: false,
+      }),
+    ).not.toBeNull();
+    expect(carryOvers()).toHaveLength(2);
+  } finally {
+    await app.close();
+  }
+});
+
+/** The starter a read offers for a server with no rules file yet. */
+function starterOf(read: object): string | undefined {
+  return "starter" in read && typeof read.starter === "string"
+    ? read.starter
+    : undefined;
+}

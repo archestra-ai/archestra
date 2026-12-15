@@ -14,6 +14,11 @@ import {
 export function resolveProposedPolicy(params: {
   current: { revision: number; content: string };
   proposal: GuardrailsPolicyProposal;
+  /**
+   * True for an environment's own policy, which edits may leave empty: the
+   * environment then follows the root policy alone.
+   */
+  mayBeEmpty?: boolean;
 }): string {
   const { content, edits } = params.proposal;
   const hasContent = typeof content === "string" && content.length > 0;
@@ -33,6 +38,7 @@ export function resolveProposedPolicy(params: {
     text: params.current.content,
     revision: params.current.revision,
     edits,
+    mayBeEmpty: params.mayBeEmpty === true,
   });
 }
 
@@ -66,6 +72,7 @@ function applyPolicyEdits(params: {
   text: string;
   revision: number;
   edits: GuardrailsPolicyEdit[];
+  mayBeEmpty: boolean;
 }): string {
   let text = params.text;
   for (const [index, edit] of params.edits.entries()) {
@@ -95,7 +102,7 @@ function applyPolicyEdits(params: {
     // join, not String.replace: replace would expand `$&`-style patterns in newText.
     text = parts.join(edit.newText);
   }
-  if (text.length === 0)
+  if (text.length === 0 && !params.mayBeEmpty)
     throw new ApiError(
       400,
       "The edits leave the policy empty. Send content to replace the whole policy.",

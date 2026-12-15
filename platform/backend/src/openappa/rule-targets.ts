@@ -3,16 +3,24 @@ import { levenshtein } from "@/utils/levenshtein";
 import { type ToolEntry, toolEntries } from "./policy-text";
 
 /**
- * What a root `[[policy.tool]]` name points at in the organization's MCP
- * inventory. Only names in an MCP spelling are checked: native client tools,
- * `host/`, `tool/` and `appa/` ids, and canonical ids of namespaces no server
- * uses never appear in an inventory, so their absence proves nothing.
+ * What a `[[policy.tool]]` name points at in an MCP inventory: the
+ * organization's for a rule of the root policy, one environment's for a rule
+ * of that environment's own. Only names in an MCP spelling are checked:
+ * native client tools, `host/`, `tool/` and `appa/` ids, and canonical ids of
+ * namespaces no server uses never appear in an inventory, so their absence
+ * proves nothing.
  */
 export type RuleTarget =
   | { kind: "known"; rule: string; tool: string }
   | { kind: "unknown_tool"; rule: string; server: string; closest: string[] }
   | { kind: "unknown_server"; rule: string; server: string; closest: string[] }
   | { kind: "unverifiable"; rule: string };
+
+/** How a policy names servers beyond their tools' own prefix. */
+export type RuleTargetNames = {
+  /** The `[aliases.mcp]` lines: a name bound there stands for its targets. */
+  aliases?: ReadonlyMap<string, readonly string[]>;
+};
 
 /** A touched tool's stored metadata, as the server that published it describes it. */
 export type DescribedTool = {
@@ -37,6 +45,7 @@ export function touchedRuleNames(content: string, previous: string): string[] {
 export function classifyRuleTarget(
   rule: string,
   inventory: ReadonlySet<string>,
+  names: RuleTargetNames = {},
 ): RuleTarget {
   if (inventory.has(rule)) return { kind: "known", rule, tool: rule };
   if (rule.includes("*") || rule.startsWith(AGENT_TOOL_PREFIX))
@@ -52,16 +61,22 @@ export function classifyRuleTarget(
     serverName.includes("__")
   )
     return { kind: "unverifiable", rule };
-  const full = `${serverName}__${toolName}`;
-  if (inventory.has(full)) return { kind: "known", rule, tool: full };
+  // A name the policy binds stands for its targets; a line that lists none
+  // binds nothing, and the name is its own server's.
+  const bound = names.aliases?.get(serverName) ?? [];
+  const reached = bound.length > 0 ? bound : [serverName];
+  const found = reached.find((prefix) =>
+    inventory.has(`${prefix}__${toolName}`),
+  );
+  if (found) return { kind: "known", rule, tool: `${found}__${toolName}` };
   const servers = toolsByServer(inventory);
-  const serverTools = servers.get(serverName);
-  if (serverTools)
+  const listed = reached.find((prefix) => servers.has(prefix));
+  if (listed)
     return {
       kind: "unknown_tool",
       rule,
       server: serverName,
-      closest: closest(toolName, serverTools).map(
+      closest: closest(toolName, servers.get(listed) ?? []).map(
         (tool) => `${serverName}__${tool}`,
       ),
     };

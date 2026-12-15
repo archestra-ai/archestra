@@ -414,7 +414,7 @@ describe("internal MCP catalog routes", () => {
     }
   });
 
-  test("a rename leaves a repository-managed policy alone and its battery without a server", async ({
+  test("a rename a repository-managed policy's battery binding could not follow is refused: the policy stays and the battery keeps its server", async ({
     makeInternalMcpCatalog,
     makeTool,
   }) => {
@@ -435,7 +435,8 @@ describe("internal MCP catalog routes", () => {
         namespace: "cloudflare",
         targets: ["cloud_prod"],
       });
-      // The repository owns the text from here on, so nothing may rewrite it.
+      // The repository owns the text from here on, so nothing here may
+      // rewrite it, and Git sync has not pulled it yet.
       await OpenAppaGithubSyncModel.save(organizationId, {
         repo: "example/policies",
         ref: null,
@@ -450,13 +451,17 @@ describe("internal MCP catalog routes", () => {
         url: `/api/internal_mcp_catalog/${catalog.id}`,
         payload: { name: "Cloud staging" },
       });
-      expect(renamed.statusCode).toBe(200);
+      expect(renamed.statusCode).toBe(409);
+      expect(renamed.json().error.message).toBe(
+        "Cloud prod can't be renamed until Git sync has pulled the policy repository: its Guardrails rules go along. Try again in a moment.",
+      );
 
+      expect(await InternalMcpCatalogModel.findById(catalog.id)).toMatchObject({
+        name: "Cloud prod",
+      });
       const latest = await guardrailsPolicyService.get(organizationId);
       expect(latest.content).toContain('cloudflare = ["cloud_prod"]');
-      expect(await batteryStatus(organizationId, "cloudflare")).toBe(
-        "server_missing",
-      );
+      expect(await batteryStatus(organizationId, "cloudflare")).toBe("active");
     } finally {
       config.openappa.enabled = wasEnabled;
     }

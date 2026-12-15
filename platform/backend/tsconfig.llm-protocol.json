@@ -24,6 +24,7 @@
     "src/openappa/command-normalization.ts",
     "src/openappa/grok-durable-history.ts",
     "src/openappa/compaction-carrier.ts",
+    "src/openappa/environment-key.ts",
     "src/openappa/notice.ts",
     "src/openappa/result-view.ts",
     "src/openappa/spawn-return-contract.ts",

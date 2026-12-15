@@ -8,6 +8,7 @@ import {
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
+import EnvironmentModel from "@/models/environment";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
@@ -16,6 +17,7 @@ import ToolModel from "@/models/tool";
 import { ARCHESTRA_BATTERY } from "@/openappa/archestra-audience";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { bundledEntry, openappaDeclarations } from "@/openappa/declarations";
+import { serverAliases } from "@/openappa/environment-identities";
 import { openappaFailure } from "@/openappa/failure";
 import {
   deleteRuntimeCredentialConnection,
@@ -744,6 +746,133 @@ describe("guardrails batteries", () => {
     ]);
   });
 
+  test("an alias the policy's own rules are written under is no unused alias and stays when its battery lets go of the server, so a renamed server keeps its rules", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    // Renamed from `notion`: its rules stayed under that name, bound by alias.
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "notion_ops",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "notion_ops__search",
+      rawName: "search",
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/openappa/battery-installs",
+      payload: { batteryName: "notion", catalogId: catalog.id },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const write = async (
+      change: (content: string) => string | Promise<string>,
+    ) => {
+      const latest = await guardrailsPolicyService.get(organizationId);
+      await guardrailsPolicyService.update({
+        organizationId,
+        userId: adminId,
+        content: await change(latest.content),
+        expectedRevision: latest.revision,
+      });
+    };
+    const OWN_RULE = '\n[[policy.tool]]\nname = "notion__search"\ndelta = {}\n';
+    await write((content) => `${content}${OWN_RULE}`);
+    expect(
+      serverAliases(
+        (await guardrailsPolicyService.get(organizationId)).content,
+      ).get("notion"),
+    ).toEqual(["notion_ops"]);
+
+    // The battery goes with its last server; the line the rule reaches the
+    // server through stays, and is not reported as binding nothing.
+    const row = (await installRows())[0];
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/openappa/battery-installs/${row.id}`,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const detached = (await guardrailsPolicyService.get(organizationId))
+      .content;
+    expect(detached).not.toContain("batteries/notion");
+    expect(serverAliases(detached).get("notion")).toEqual(["notion_ops"]);
+    expect(await declarations()).toMatchObject({
+      batteries: [],
+      unusedAliases: [],
+    });
+
+    // With the rule gone, the line binds nothing and is reported.
+    await write((content) => content.replace(OWN_RULE, ""));
+    expect((await declarations()).unusedAliases).toEqual([
+      expect.objectContaining({ namespace: "notion", servers: ["notion_ops"] }),
+    ]);
+
+    // A rule another environment writes under the name reaches its server
+    // of that name through the same line, which is in use again.
+    const explore = await EnvironmentModel.create({
+      organizationId,
+      name: "Explore",
+    });
+    const level = await guardrailsPolicyService.getLevel({
+      organizationId,
+      environment: explore.id,
+    });
+    await guardrailsPolicyService.updateLevel({
+      organizationId,
+      userId: adminId,
+      environment: explore.id,
+      content: `${level.content}${OWN_RULE}`,
+      expectedRevision: level.revision,
+    });
+    expect((await declarations()).unusedAliases).toEqual([]);
+  });
+
+  test("a battery's alias goes with its last server while a server still carries the name the policy's rules are written under", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "notion",
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "notion__search",
+      rawName: "search",
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/openappa/battery-installs",
+      payload: { batteryName: "notion", catalogId: catalog.id },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const latest = await guardrailsPolicyService.get(organizationId);
+    await guardrailsPolicyService.update({
+      organizationId,
+      userId: adminId,
+      content: `${latest.content}\n[[policy.tool]]\nname = "notion__search"\ndelta = {}\n`,
+      expectedRevision: latest.revision,
+    });
+    const row = (await installRows())[0];
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/openappa/battery-installs/${row.id}`,
+        })
+      ).statusCode,
+    ).toBe(200);
+    // The rule names the server directly again: no line is needed for it.
+    const detached = (await guardrailsPolicyService.get(organizationId))
+      .content;
+    expect(serverAliases(detached).has("notion")).toBe(false);
+    expect(detached).toContain('name = "notion__search"');
+  });
+
   test("one prefix two catalogs carry leaves the battery in a naming conflict", async ({
     makeInternalMcpCatalog,
     makeTool,
@@ -768,6 +897,82 @@ describe("guardrails batteries", () => {
       status: "naming_conflict",
       servers: [{ target: "notion", catalogId: null }],
     });
+  });
+
+  test("servers of one name in two environments are told apart, so a battery bound to the name governs both", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const environments = [
+      await EnvironmentModel.create({ organizationId, name: "Explore" }),
+      await EnvironmentModel.create({ organizationId, name: "Launch" }),
+    ];
+    const catalogs: Array<{ id: string }> = [];
+    for (const environment of environments) {
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        name: "notion",
+        environmentId: environment.id,
+      });
+      await makeTool({
+        catalogId: catalog.id,
+        name: "notion__search",
+        rawName: "search",
+      });
+      catalogs.push(catalog);
+    }
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/openappa/battery-installs",
+      payload: { batteryName: "notion", catalogId: catalogs[0].id },
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json()).toMatchObject({ status: "active" });
+    // The composition binds the battery's name to each environment's server,
+    // which it tells apart by the environment's id.
+    const composed = (
+      await openappaBatteriesService.getEffectivePolicy(organizationId)
+    ).content;
+    const bound = environments
+      .map((environment, index) => ({
+        target: "notion",
+        environment: environment.id,
+        catalogId: catalogs[index].id,
+      }))
+      .sort((a, b) => a.environment.localeCompare(b.environment));
+    expect(serverAliases(composed).get("notion")).toEqual([
+      "notion",
+      ...bound.map((server) => `notion.${server.environment}`),
+    ]);
+    // Each server is listed once, with its environment; the plain name
+    // stands for no server of its own.
+    expect(
+      (await declarations()).batteries.find(
+        (battery: { name: string }) => battery.name === "notion",
+      )?.servers,
+    ).toEqual(bound);
+    // Two servers that carry the name in one environment are still one too many.
+    const twin = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Notion twin",
+      environmentId: environments[0].id,
+    });
+    await makeTool({
+      catalogId: twin.id,
+      name: "notion__search",
+      rawName: "search",
+    });
+    await openappaBatteriesService.recompileOrganizations([organizationId]);
+    const listed = await app.inject({
+      method: "GET",
+      url: "/api/openappa/batteries",
+    });
+    const notion = listed
+      .json()
+      .find((battery: { name: string }) => battery.name === "notion");
+    expect(
+      notion.installs.map((install: { status: string }) => install.status),
+    ).toContain("naming_conflict");
   });
 
   test("the root revision moving recomposes the effective policy on the next read", async ({

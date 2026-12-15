@@ -38,7 +38,17 @@ import { useMswServer } from "@/test/msw";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import routes from "./openappa-github-sync.routes";
 
-const server = useMswServer();
+const server = useMswServer(
+  // Git sync lists the policy file's folder at each commit it checks, for
+  // environments' folders; none of these repositories holds one.
+  http.get(
+    ({ request }) =>
+      /^\/repos\/[^/]+\/[^/]+\/contents(\/guardrails)?$/.test(
+        new URL(request.url).pathname,
+      ),
+    () => HttpResponse.json([]),
+  ),
+);
 // The setup request's commit is kept in the shared cache.
 setupTestCacheManager();
 const commit = "a".repeat(40);

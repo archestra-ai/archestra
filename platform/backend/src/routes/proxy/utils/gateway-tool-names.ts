@@ -14,6 +14,10 @@ import {
 import { LRUCacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import { AgentModel, OrganizationModel, ToolModel } from "@/models";
+import {
+  DEFAULT_ENVIRONMENT_KEY,
+  environmentKey,
+} from "@/openappa/environment-key";
 import type { DeclaredToolSpelling } from "@/openappa/wire";
 import type { GatewayToolDeclaration } from "./gateway-tool-declarations";
 
@@ -40,6 +44,15 @@ export type ToolNameResolution = {
    * behind a client label nothing proves is ours.
    */
   looseRunToolDispatch: boolean;
+  /**
+   * The key of the environment a tool call is attributed to: the one whose
+   * MCP gateway served the tool, which tells its server from one of the same
+   * name elsewhere. Every call has one, so every call is ruled under one
+   * environment's policy: a named environment's under its server's identity
+   * there, the built-in environment's (`default`) under the tool's plain
+   * name, by the policy itself.
+   */
+  environmentKeyOf?: (toolName: string, namespace?: string) => string;
 };
 
 /** A declaration whose attestation marker verified, with what it attests. */
@@ -119,6 +132,27 @@ export async function resolveGatewayToolIdentity(params: {
   declarations: readonly GatewayToolDeclaration[];
   internalChat: boolean;
   clientBindings?: GatewayClientBindings;
+  /**
+   * The agent this request runs as. Chat's tools are that agent's own, so
+   * its environment is theirs; and a tool nothing else attributes is read as
+   * served where the request's own agent is.
+   */
+  agentId?: string;
+}): Promise<GatewayToolIdentity> {
+  const identity = await gatewayToolIdentity(params);
+  return {
+    ...identity,
+    environmentKeyOf: await environmentKeys({ ...params, identity }),
+  };
+}
+
+// === Internal helpers ===
+
+async function gatewayToolIdentity(params: {
+  organizationId: string;
+  declarations: readonly GatewayToolDeclaration[];
+  internalChat: boolean;
+  clientBindings?: GatewayClientBindings;
 }): Promise<GatewayToolIdentity> {
   const { organizationId, internalChat } = params;
   const declarations = dedupeDeclarations(params.declarations);
@@ -165,7 +199,49 @@ export async function resolveGatewayToolIdentity(params: {
   });
 }
 
-// === Internal helpers ===
+/**
+ * Which environment each tool call is attributed to: its gateway's when its
+ * marker verified; else the gateway's this client is installed for; else the
+ * one the request's own agent is in, which for Chat is the agent whose tools
+ * these are. A gateway serves its own environment's servers only, so its
+ * environment is the server's. An agent in no environment of its own is in
+ * the built-in one.
+ */
+async function environmentKeys(params: {
+  organizationId: string;
+  internalChat: boolean;
+  clientBindings?: GatewayClientBindings;
+  agentId?: string;
+  identity: GatewayToolIdentity;
+}): Promise<NonNullable<ToolNameResolution["environmentKeyOf"]>> {
+  const { identity } = params;
+  const fallbackGateway = params.internalChat
+    ? params.agentId
+    : (params.clientBindings?.gatewayId ?? params.agentId);
+  const gateways = [
+    ...new Set([
+      ...identity.verified.map((declaration) => declaration.gatewayId),
+      ...(fallbackGateway ? [fallbackGateway] : []),
+    ]),
+  ];
+  const keys = new Map(
+    await Promise.all(
+      gateways.map(
+        async (gatewayId) =>
+          [
+            gatewayId,
+            environmentKey(await AgentModel.findEnvironmentId(gatewayId)),
+          ] as const,
+      ),
+    ),
+  );
+  return (toolName, namespace) =>
+    keys.get(
+      identity.attestationOf(toolName, namespace)?.gatewayId ??
+        fallbackGateway ??
+        "",
+    ) ?? DEFAULT_ENVIRONMENT_KEY;
+}
 
 /**
  * Resolves tool identities in attested mode.

@@ -3,23 +3,31 @@ import { userHasPermission } from "@/auth";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import UserModel from "@/models/user";
+import { openappaBatteriesService } from "@/openappa/batteries";
 import { declaredCredentials } from "@/openappa/battery-target";
 import {
   addedGrants,
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
+import { ENVIRONMENT_POLICY_FILE } from "@/openappa/environment-folders";
 import { policyChangeBranch, withRequester } from "@/openappa/policy-text";
+import { validationPlace } from "@/openappa/validation-environments";
 import {
   guardrailsPolicyService,
   requireGrantPermission,
 } from "@/services/guardrails-policy";
 import { resolveProposedPolicy } from "@/services/guardrails-policy-proposal";
 import {
+  openFolderPull,
+  planFolderWrite,
+} from "@/services/openappa-environment-folder-writes";
+import {
   githubJson,
   githubPolicyChangeErrors,
 } from "@/services/openappa-github";
 import {
+  repositoryPath,
   resolveOpenAppaGithubAccess,
   resolveOpenAppaGitlabAccess,
 } from "@/services/openappa-github-access";
@@ -36,6 +44,11 @@ import {
   PolicyTestDirectorySchema,
   PolicyTestFilesSchema,
 } from "@/types/openappa-policy-tests";
+
+/** The organization's Git sync source, as its row reads. */
+type SyncSource = NonNullable<
+  Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>>
+>;
 
 type ChangeRequest = GuardrailsPolicyProposal & {
   organizationId: string;
@@ -308,10 +321,6 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
     repo: source.repo,
     number: pull.number,
   });
-  // Under auto-merge it is checked and merged now, not at the next minute's
-  // round of checks.
-  const autoMerge = autoMergeActive(source);
-  if (autoMerge) void checkAppaPullRequestsSoon(params.organizationId);
   return {
     delivery: "pull_request" as const,
     number: pull.number,
@@ -321,11 +330,105 @@ export async function publishOpenAppaPolicyChange(params: ChangeRequest) {
     warnings: validation.warnings,
     before: before.content,
     after: content,
-    autoMerge,
-    instruction: autoMerge
-      ? `Give the user the link. The pull request merges by itself once its ${POLICY_CHECK_NAME} check and the repository's other checks pass; nobody needs to merge it, and Git sync then applies it. Follow it now: call get_guardrails_policy_change_status with this number and wait=true; on each later call also pass the phase the last call returned as since. Tell the user each change in one short sentence, and keep calling until done is true. Then say whether the change is in force, or what went wrong and what to do.`
-      : "Give the user the link. The change applies once someone with write access merges it on GitHub and Git sync pulls it.",
+    ...pullRequestFollowUp({ organizationId: params.organizationId, source }),
   };
+}
+
+/**
+ * Publish a change to one environment's own policy: a new revision of that
+ * environment's level, which the organization's policy is then composed
+ * with. It takes the caller's access to the environment. Under Git sync the
+ * level is the `appa.toml` in the environment's folder of the policy
+ * repository, so the change is a pull request on that file, as one to the
+ * organization's policy is on its own: a folder the environment does not
+ * have yet comes with it.
+ */
+export async function publishOpenAppaLevelChange(
+  params: GuardrailsPolicyProposal & {
+    organizationId: string;
+    userId: string;
+    /**
+     * The named environment's id. The built-in environment's key is refused:
+     * its policy is the policy itself.
+     */
+    environment: string;
+    expectedRevision: number;
+    /** The pull request's title and description, under Git sync. */
+    title?: string;
+    summary?: string;
+  },
+) {
+  const { organizationId, userId } = params;
+  const environment = await guardrailsPolicyService.requireNamedEnvironment({
+    organizationId,
+    userId,
+    environment: params.environment,
+    change: true,
+  });
+  const before = await guardrailsPolicyService.getLevel({
+    organizationId,
+    environment,
+  });
+  if (before.revision !== params.expectedRevision)
+    throw new ApiError(
+      409,
+      "The policy changed. Read it again before proposing changes.",
+    );
+  const content = resolveProposedPolicy({
+    current: before,
+    proposal: params,
+    mayBeEmpty: true,
+  });
+  if (before.content === content)
+    throw new ApiError(400, "The proposed policy has no changes");
+  const source = await OpenAppaGithubSyncModel.find(organizationId);
+  if (source?.interval)
+    return publishLevelPullRequest({
+      organizationId,
+      userId,
+      environment,
+      source,
+      revision: before.revision,
+      before: before.content,
+      content,
+      title: params.title ?? "Update OpenAPPA policy",
+      summary: params.summary ?? "OpenAPPA policy change proposed in chat.",
+    });
+  const saved = await guardrailsPolicyService.saveLevel({
+    organizationId,
+    userId,
+    environment,
+    content,
+    expectedRevision: params.expectedRevision,
+  });
+  await openappaBatteriesService.recompileOrganizations([organizationId]);
+  return {
+    delivery: "revision" as const,
+    environment,
+    revision: saved.revision,
+    warnings: saved.warnings,
+    before: before.content,
+    after: saved.content,
+  };
+}
+
+/**
+ * Where a change to an environment's level goes under Git sync, as its
+ * preview tells it: the path, from the repository's root, of the
+ * `appa.toml` in the environment's folder that its pull request changes,
+ * and whether that pull request merges by itself. Null without Git sync,
+ * where the change is saved as a revision.
+ */
+export async function levelPullRequestTarget(params: {
+  organizationId: string;
+  /** The environment's key: its id, or `default`. */
+  environment: string;
+  content: string;
+}): Promise<{ path: string; autoMerge: boolean } | null> {
+  const source = await OpenAppaGithubSyncModel.find(params.organizationId);
+  if (!source?.interval) return null;
+  const { path } = await plannedLevelWrite({ ...params, source });
+  return { path, autoMerge: autoMergeActive(source) };
 }
 
 export async function getOpenAppaPolicyChangeStatus(params: {
@@ -535,7 +638,7 @@ export async function refuseCredentialLines(params: {
   });
 }
 
-function checkedPullUrl(params: {
+export function checkedPullUrl(params: {
   url: string;
   web: string;
   repo: string;
@@ -550,7 +653,7 @@ function checkedPullUrl(params: {
 
 async function assertPublishSource(params: {
   params: ChangeRequest;
-  source: NonNullable<Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>>>;
+  source: SyncSource;
 }) {
   const [current, policy, suite] = await Promise.all([
     OpenAppaGithubSyncModel.find(params.params.organizationId),
@@ -560,15 +663,7 @@ async function assertPublishSource(params: {
       : Promise.resolve(null),
   ]);
   if (
-    !current?.interval ||
-    current.revision !== params.source.revision ||
-    current.sourceCommit !== params.source.sourceCommit ||
-    current.repo !== params.source.repo ||
-    current.ref !== params.source.ref ||
-    current.path !== params.source.path ||
-    current.githubAppConfigId !== params.source.githubAppConfigId ||
-    current.githubPatId !== params.source.githubPatId ||
-    current.gitlabTokenId !== params.source.gitlabTokenId ||
+    sourceChanged(current, params.source) ||
     policy.revision !== params.params.expectedRevision ||
     (params.params.validationChanges &&
       ((suite?.directory ?? "traces") !==
@@ -579,6 +674,246 @@ async function assertPublishSource(params: {
       409,
       "The policy or GitHub source changed. Read it again before proposing changes.",
     );
+}
+
+/**
+ * Whether the Git sync source is not the one read before: gone or stopped,
+ * pulled since, or pointed at another repository, branch, file or
+ * credential.
+ */
+export function sourceChanged(
+  current: SyncSource | null,
+  source: SyncSource,
+): boolean {
+  return (
+    !current?.interval ||
+    current.revision !== source.revision ||
+    current.sourceCommit !== source.sourceCommit ||
+    current.repo !== source.repo ||
+    current.ref !== source.ref ||
+    current.path !== source.path ||
+    current.githubAppConfigId !== source.githubAppConfigId ||
+    current.githubPatId !== source.githubPatId ||
+    current.gitlabTokenId !== source.gitlabTokenId
+  );
+}
+
+/**
+ * What is left to do once a policy change opened its pull request on
+ * GitHub. Under auto-merge it is checked and merged now, not at the next
+ * minute's round of checks, and the Keeper follows it; otherwise someone
+ * merges it.
+ */
+export function pullRequestFollowUp(params: {
+  organizationId: string;
+  source: SyncSource;
+}) {
+  const autoMerge = autoMergeActive(params.source);
+  if (autoMerge) void checkAppaPullRequestsSoon(params.organizationId);
+  return {
+    autoMerge,
+    instruction: autoMerge
+      ? `Give the user the link. The pull request merges by itself once its ${POLICY_CHECK_NAME} check and the repository's other checks pass; nobody needs to merge it, and Git sync then applies it. Follow it now: call get_guardrails_policy_change_status with this number and wait=true; on each later call also pass the phase the last call returned as since. Tell the user each change in one short sentence, and keep calling until done is true. Then say whether the change is in force, or what went wrong and what to do.`
+      : "Give the user the link. The change applies once someone with write access merges it on GitHub and Git sync pulls it.",
+  };
+}
+
+/**
+ * A change to an environment's level under Git sync: one pull request (a
+ * merge request on GitLab) from the commit Git sync applied last, on the
+ * `appa.toml` in the environment's folder, with the folder's manifest when
+ * the folder is new. It takes what a change to the organization's policy
+ * takes: a Git credential, the permission to read it, and a level, a source
+ * and a branch unchanged since they were read.
+ */
+async function publishLevelPullRequest(params: {
+  organizationId: string;
+  userId: string;
+  /** The environment's key: its id, or `default`. */
+  environment: string;
+  source: SyncSource;
+  /** The level's revision the change was made on. */
+  revision: number;
+  before: string;
+  content: string;
+  title: string;
+  summary: string;
+}) {
+  const { organizationId, userId, environment, source } = params;
+  if (
+    !source.repo ||
+    !source.path ||
+    !(source.githubAppConfigId || source.githubPatId || source.gitlabTokenId)
+  )
+    throw new ApiError(
+      409,
+      "Connect a Git credential and policy file before proposing changes.",
+    );
+  if (!(await userHasPermission(userId, organizationId, "credential", "read")))
+    throw new ApiError(403, "GitHub credential read permission is required");
+  const validation = await guardrailsPolicyService.validateLevel(
+    params.content,
+    { organizationId, environment, previous: params.before, userId },
+  );
+  if (!validation.valid) throw new ApiError(400, validation.errors.join("\n"));
+  const web = await assertBranchAtAcceptedCommit({
+    ...source,
+    repo: source.repo,
+  });
+  const planned = await plannedLevelWrite({
+    organizationId,
+    source,
+    environment,
+    content: params.content,
+  });
+  // Planning read the repository: a pull or another change meanwhile would
+  // leave the pull request on a level or a commit nobody reviewed.
+  const [current, level] = await Promise.all([
+    OpenAppaGithubSyncModel.find(organizationId),
+    guardrailsPolicyService.getLevel({ organizationId, environment }),
+  ]);
+  if (sourceChanged(current, source) || level.revision !== params.revision)
+    throw new ApiError(
+      409,
+      "The policy or GitHub source changed. Read it again before proposing changes.",
+    );
+  // The commit names the person who asked, as one on the organization's
+  // policy does.
+  const requester = await UserModel.getById(userId);
+  const pull = await openFolderPull({
+    organizationId,
+    source: planned.source,
+    write: planned.write,
+    title: params.title,
+    body: params.summary,
+    message: requester
+      ? withRequester(params.title, requester.email)
+      : params.title,
+    head: policyChangeBranch(randomUUID()),
+  });
+  return {
+    delivery: "pull_request" as const,
+    environment,
+    number: pull.number,
+    url:
+      web === null
+        ? pull.url
+        : checkedPullUrl({
+            url: pull.url,
+            web,
+            repo: source.repo,
+            number: pull.number,
+          }),
+    repo: source.repo,
+    path: planned.path,
+    warnings: validation.warnings,
+    before: params.before,
+    after: params.content,
+    // As for the organization's policy: a GitLab merge request is left to
+    // people, and carries no policy check to follow.
+    ...(source.gitlabTokenId
+      ? {}
+      : pullRequestFollowUp({ organizationId, source })),
+  };
+}
+
+/**
+ * The write a change to an environment's level makes in the policy
+ * repository at the commit Git sync applied last, and the path, from the
+ * repository's root, of the level it changes.
+ */
+async function plannedLevelWrite(params: {
+  organizationId: string;
+  source: SyncSource;
+  environment: string;
+  content: string;
+}) {
+  const { source: row, environment } = params;
+  if (!row.repo || !row.path)
+    throw new ApiError(
+      409,
+      "Connect a Git credential and policy file before proposing changes.",
+    );
+  if (!row.sourceCommit)
+    throw new ApiError(
+      409,
+      `${row.gitlabTokenId ? "GitLab" : "GitHub"} has changed since the last policy sync. Sync the policy, then review the new revision.`,
+    );
+  const source = {
+    ...row,
+    repo: row.repo,
+    path: row.path,
+    sourceCommit: row.sourceCommit,
+  };
+  const write = await planFolderWrite({
+    organizationId: params.organizationId,
+    source,
+    edits: [{ kind: "level", key: environment, text: params.content }],
+  });
+  const folder = write.folders.get(environment);
+  if (!folder)
+    throw new ApiError(500, "The environment's folder could not be placed");
+  return {
+    source,
+    write,
+    path: repositoryPath(source, `${folder}/${ENVIRONMENT_POLICY_FILE}`),
+  };
+}
+
+/**
+ * Refuse a change while the source's branch is past the commit Git sync
+ * applied last, as a change to the organization's policy is refused: the
+ * pull request would undo what came since. Returns the host's web address
+ * for a GitHub source, whose pull request links are checked against it,
+ * and null for GitLab.
+ */
+export async function assertBranchAtAcceptedCommit(
+  source: SyncSource & { repo: string },
+): Promise<string | null> {
+  if (source.gitlabTokenId) {
+    const access = await resolveOpenAppaGitlabAccess({
+      organizationId: source.organizationId,
+      gitlabTokenId: source.gitlabTokenId,
+    });
+    const branch =
+      source.ref ??
+      (await openappaGitlab.defaultBranch({ access, repo: source.repo }));
+    const head = await openappaGitlab.branchCommit({
+      access,
+      repo: source.repo,
+      branch,
+    });
+    if (!source.sourceCommit || source.sourceCommit !== head)
+      throw new ApiError(
+        409,
+        "GitLab has changed since the last policy sync. Sync the policy, then review the new revision.",
+      );
+    return null;
+  }
+  const { token, api, web } = await resolveWriteToken(source);
+  const base = `${api}/repos/${source.repo}`;
+  const branch =
+    source.ref ??
+    (
+      await githubJson<{ default_branch: string }>({
+        url: base,
+        token,
+        errors: githubPolicyChangeErrors,
+      })
+    ).default_branch;
+  if (!branch || !/^[^\p{Cc}\s~^:?*[\\]+$/u.test(branch))
+    throw new ApiError(409, "The configured GitHub branch is invalid");
+  const head = await githubJson<{ commit: { sha: string } }>({
+    url: `${base}/branches/${encodeURIComponent(branch)}`,
+    token,
+    errors: githubPolicyChangeErrors,
+  });
+  if (!source.sourceCommit || source.sourceCommit !== head.commit?.sha)
+    throw new ApiError(
+      409,
+      "GitHub has changed since the last policy sync. Sync the policy, then review the new revision.",
+    );
+  return web;
 }
 
 /**
@@ -678,25 +1013,30 @@ async function assertValidationSource(params: ChangeRequest) {
     );
   const paths = [...changes.upsert.map((file) => file.path), ...changes.delete];
   const source = await OpenAppaGithubSyncModel.find(params.organizationId);
+  const collection = await getOpenAppaPolicyTests(
+    params.organizationId,
+    params.userId,
+  );
   if (
     new Set(paths).size !== paths.length ||
     paths.some(
       (path) =>
         !PolicyTestDirectorySchema.safeParse(path).success ||
         !path.endsWith(".appa") ||
-        !path.startsWith(`${changes.directory}/`) ||
-        path.slice(changes.directory.length + 1).includes("/") ||
+        "error" in
+          validationPlace({
+            path,
+            ...collection,
+            source: "github",
+            directory: changes.directory,
+          }) ||
         path === source?.path,
     )
   )
     throw new ApiError(
       400,
-      "Change only distinct .appa files directly inside the configured validation directory",
+      "Change only distinct .appa files directly inside the configured validation directory or an environment's own validation folder",
     );
-  const collection = await getOpenAppaPolicyTests(
-    params.organizationId,
-    params.userId,
-  );
   if (
     collection.source !== "github" ||
     collection.error ||
@@ -792,16 +1132,19 @@ async function assertRegularGitPaths(params: {
         cache.set(treeSha, entries);
       }
       const entry = entries.find((item) => item.path === segment);
+      // A folder the commit does not hold yet is created by the change: an
+      // environment's first validation, or the first one of all.
+      if (!entry) break;
       if (index < segments.length - 1) {
-        if (!entry || entry.type !== "tree" || entry.mode !== "040000")
+        if (entry.type !== "tree" || entry.mode !== "040000")
           throw new ApiError(
             409,
             "The policy or validation directory must be a regular Git directory",
           );
         treeSha = checkedSha(entry.sha);
       } else if (
-        entry &&
-        (entry.type !== "blob" || !["100644", "100755"].includes(entry.mode))
+        entry.type !== "blob" ||
+        !["100644", "100755"].includes(entry.mode)
       ) {
         throw new ApiError(
           409,

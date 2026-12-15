@@ -153,6 +153,7 @@ export async function prepareOpenappaRequest(
         declarations: state.tools,
         internalChat: isInternalChat,
         clientBindings: tools.clientBindings,
+        agentId: context.profileId,
       });
       threadRecord = {
         organizationId: context.organizationId,

@@ -94,6 +94,8 @@ export type PolicyResolution = {
  */
 type BoundPolicy = {
   content: string;
+  /** The text as given, before its repository files were folded in. */
+  written: string;
   resolution: PolicyResolution;
   credentialSource: Record<string, CredentialSource>;
   /** The repository files folded into `content`, when the root includes any. */
@@ -340,7 +342,13 @@ class OpenAppaDeclarations {
         read.has(binding.variable) && !(binding.variable in credentialSource),
     );
     if (filling.length === 0)
-      return { content, resolution, credentialSource, ...included };
+      return {
+        content,
+        written: params.content,
+        resolution,
+        credentialSource,
+        ...included,
+      };
     const native = await loadNative();
     const edited = await native.editOpenappaPolicy(
       content,
@@ -355,11 +363,18 @@ class OpenAppaDeclarations {
         { organizationId, errors: edited.errors },
         "OpenAPPA credential bindings could not be applied to the policy",
       );
-      return { content, resolution, credentialSource, ...included };
+      return {
+        content,
+        written: params.content,
+        resolution,
+        credentialSource,
+        ...included,
+      };
     }
     return {
       ...included,
       content: edited.content,
+      written: params.content,
       resolution: {
         ...resolution,
         credentials: {
@@ -508,6 +523,11 @@ class OpenAppaDeclarations {
     held?: ReadonlySet<string>;
     memberRosters?: Record<string, Record<string, string>>;
     helperOwner?: (entry: EntryResolution, deployed: DeployedBattery) => string;
+    /**
+     * The root with the environments' levels written in, as the recompose
+     * composes it (`lowerEnvironmentLevels`); the root itself without one.
+     */
+    lowered?: string;
   }): Promise<ComposedPolicy & { input: ComposePolicyInput }> {
     const native = await loadNative();
     const tokenEnv = this.publishBridgeToken();
@@ -522,9 +542,10 @@ class OpenAppaDeclarations {
         return { urlBase: helperUrlBase(owner), tokenEnv };
       },
     });
+    const environmentRoot = params.lowered ?? params.root;
     const augmentedRoot = withHostClientToolRules({
       root: withHostClientCodingAliases({
-        root: params.root,
+        root: environmentRoot,
         batteries,
       }),
       batteries,
@@ -536,9 +557,25 @@ class OpenAppaDeclarations {
       batteries,
     };
     let composed = await native.composeOpenappaPolicy(input);
-    if ((composed.content ?? null) === null && augmentedRoot !== params.root) {
-      input = { ...input, root: params.root };
+    if (
+      (composed.content ?? null) === null &&
+      augmentedRoot !== environmentRoot
+    ) {
+      input = { ...input, root: environmentRoot };
       composed = await native.composeOpenappaPolicy(input);
+    }
+    // A root refused as written says so in its own words: its errors name
+    // the text that was checked, not the one composed from it.
+    if (
+      (composed.content ?? null) === null &&
+      environmentRoot !== params.root
+    ) {
+      const asWritten = { ...input, root: params.root };
+      const written = await native.composeOpenappaPolicy(asWritten);
+      if ((written.content ?? null) === null) {
+        input = asWritten;
+        composed = written;
+      }
     }
     // A check answers as the served composition does, its host tool rules (yell
     // and the peer read) included.

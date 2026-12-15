@@ -541,6 +541,22 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetGuardrailsPolicy]: { guardrailsPolicy: ["read"] },
   [RouteId.ValidateGuardrailsPolicy]: { guardrailsPolicy: ["read"] },
   [RouteId.UpdateGuardrailsPolicy]: { guardrailsPolicy: ["update"] },
+  // An environment's own level also takes the caller's access to that
+  // environment, which the service checks.
+  [RouteId.GetGuardrailsPolicyEnvironments]: { guardrailsPolicy: ["read"] },
+  [RouteId.GetGuardrailsEnvironmentPolicy]: { guardrailsPolicy: ["read"] },
+  [RouteId.GetGuardrailsEnvironmentEffectivePolicy]: {
+    guardrailsPolicy: ["read"],
+  },
+  [RouteId.GetGuardrailsEnvironmentPolicyFiles]: {
+    guardrailsPolicy: ["read"],
+  },
+  [RouteId.ValidateGuardrailsEnvironmentPolicy]: {
+    guardrailsPolicy: ["read"],
+  },
+  [RouteId.UpdateGuardrailsEnvironmentPolicy]: {
+    guardrailsPolicy: ["update"],
+  },
   // Connecting an external agent, and inspecting a URL before connecting it,
   // needs Agent create, like building any other agent. The list and detail
   // reads need Agent read and return only the external agents the caller can
@@ -1925,6 +1941,9 @@ export const requiredEndpointPermissionsMap: Partial<
   // return only the files of servers the caller may open in the MCP registry.
   [RouteId.GetOpenappaServerRulesFiles]: { mcpRegistry: ["read"] },
   [RouteId.GetOpenappaServerRulesSource]: { mcpRegistry: ["read"] },
+  [RouteId.GetOpenappaServerRulesCarryOver]: { mcpRegistry: ["read"] },
+  [RouteId.GetOpenappaServerRulesMovePreview]: { mcpRegistry: ["read"] },
+  [RouteId.GetOpenappaServerRulesMoveProgress]: { mcpRegistry: ["read"] },
   [RouteId.ConfigureAppaGithubSync]: { organizationSettings: ["update"] },
   [RouteId.CreateAppaGithubRepository]: { organizationSettings: ["update"] },
   [RouteId.StartAppaGithubApp]: { organizationSettings: ["update"] },

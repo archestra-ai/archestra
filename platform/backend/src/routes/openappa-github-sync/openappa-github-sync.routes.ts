@@ -8,10 +8,15 @@ import {
   getAppaGithubAppGrants,
   getAppaGithubAppPermissions,
   getAppaGithubSync,
-  getAppaSelfService,
+  getAppaSelfServiceFor,
   getRepositoryProtection,
   updateAppaGithubSync,
 } from "@/services/openappa-github-sync";
+import {
+  followServerGuardrailsMove,
+  getServerRulesCarryOver,
+  previewServerGuardrailsMove,
+} from "@/services/openappa-server-carry-over";
 import {
   ensureSelfServiceInclude,
   withServersIncluded,
@@ -19,7 +24,11 @@ import {
   readServerRulesFile,
   selfServiceIncludeState,
 } from "@/services/openappa-server-rules";
-import { constructResponseSchema, DeleteObjectResponseSchema } from "@/types";
+import {
+  constructResponseSchema,
+  DeleteObjectResponseSchema,
+  UuidIdSchema,
+} from "@/types";
 import { BatteryPolicySourceSchema } from "@/types/openappa-batteries";
 import {
   AppaGithubAppAccountsSchema,
@@ -43,6 +52,9 @@ import {
   AppaRepositoryProtectionSchema,
   AppaSelfServiceAvailabilitySchema,
   CreateAppaGithubRepositorySchema,
+  ServerRulesCarryOverSchema,
+  ServerRulesMovePreviewSchema,
+  ServerRulesMoveProgressSchema,
   ServerRulesFilesSchema,
 } from "@/types/openappa-github-sync";
 
@@ -121,13 +133,88 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetAppaSelfService,
         description:
-          "Whether MCP server editors change their servers' Guardrails rules themselves, through pull requests on the policy repository",
+          "Whether MCP server editors change their servers' Guardrails rules themselves, through pull requests on the policy repository, and the environments whose servers' rules the caller's own access keeps them out of",
         tags: ["OpenAPPA"],
         response: constructResponseSchema(AppaSelfServiceAvailabilitySchema),
       },
     },
     async (request, reply) =>
-      reply.send(await getAppaSelfService(request.organizationId)),
+      reply.send(
+        await getAppaSelfServiceFor({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+        }),
+      ),
+  );
+  app.get(
+    "/api/openappa/server-rules/carry-over/:catalogId",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaServerRulesCarryOver,
+        description:
+          "Whether a clone of the MCP server carries its Guardrails over, and how: rewritten in the policy, or through a pull request on the policy repository",
+        tags: ["OpenAPPA"],
+        params: z.object({ catalogId: UuidIdSchema }),
+        response: constructResponseSchema(ServerRulesCarryOverSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await getServerRulesCarryOver({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          catalogId: request.params.catalogId,
+        }),
+      ),
+  );
+  app.get(
+    "/api/openappa/server-rules/move/:catalogId",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaServerRulesMovePreview,
+        description:
+          "What moving the MCP server to another environment does with its Guardrails rules, before the move is made: the policy texts it writes, the choice it asks for, or why it is refused",
+        tags: ["OpenAPPA"],
+        params: z.object({ catalogId: UuidIdSchema }),
+        querystring: z.object({
+          /** The environment it would go to; left out for the built-in one. */
+          environmentId: UuidIdSchema.optional(),
+        }),
+        response: constructResponseSchema(ServerRulesMovePreviewSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await previewServerGuardrailsMove({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          catalogId: request.params.catalogId,
+          environmentId: request.query.environmentId ?? null,
+        }),
+      ),
+  );
+  app.get(
+    "/api/openappa/server-rules/move/:catalogId/progress",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaServerRulesMoveProgress,
+        description:
+          "How far the pull request that carries a moved MCP server's Guardrails rules has come; null when no move of the server opened one",
+        tags: ["OpenAPPA"],
+        params: z.object({ catalogId: UuidIdSchema }),
+        response: constructResponseSchema(
+          ServerRulesMoveProgressSchema.nullable(),
+        ),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await followServerGuardrailsMove({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          catalogId: request.params.catalogId,
+        }),
+      ),
   );
   app.get(
     "/api/openappa/server-rules/files",

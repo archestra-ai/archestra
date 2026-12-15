@@ -113,7 +113,7 @@ const declaredGithub = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
     scope: "catalogs",
     composed: false,
     line: 4,
-    servers: [{ target: "code", catalogId }],
+    servers: [{ target: "code", environment: null, catalogId }],
     credentials: [
       {
         variable: "APPA_PROVIDER_GITHUB_TOKEN",
@@ -979,8 +979,8 @@ test("detaching a server deletes that server's install alone", async () => {
     batteries: [
       declaredGithub({
         servers: [
-          { target: "code", catalogId },
-          { target: "docs", catalogId: otherCatalogId },
+          { target: "code", environment: null, catalogId },
+          { target: "docs", environment: null, catalogId: otherCatalogId },
         ],
       }),
     ],
@@ -1050,8 +1050,8 @@ test("removing an entry takes its include out in one write", async () => {
     batteries: [
       declaredGithub({
         servers: [
-          { target: "code", catalogId },
-          { target: "docs", catalogId: otherCatalogId },
+          { target: "code", environment: null, catalogId },
+          { target: "docs", environment: null, catalogId: otherCatalogId },
         ],
       }),
     ],
@@ -1080,7 +1080,7 @@ test("an entry bound to no server this deployment carries is removed the same wa
     batteries: [
       declaredGithub({
         status: "server_missing",
-        servers: [{ target: "gone", catalogId: null }],
+        servers: [{ target: "gone", environment: null, catalogId: null }],
       }),
     ],
   });

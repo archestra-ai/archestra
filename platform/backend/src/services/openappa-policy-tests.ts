@@ -14,6 +14,20 @@ import {
   withDraftHelperSources,
 } from "@/openappa/draft-helper-sources";
 import {
+  ENVIRONMENT_VALIDATIONS_FOLDER,
+  resolveEnvironmentFolders,
+} from "@/openappa/environment-folders";
+import {
+  boundIdentities,
+  type ComposedNames,
+  composedNames,
+  plainToolNames,
+} from "@/openappa/environment-identities";
+import {
+  DEFAULT_ENVIRONMENT_KEY,
+  environmentKey,
+} from "@/openappa/environment-key";
+import {
   OpenappaCredentialError,
   runtimeFailureCode,
 } from "@/openappa/failure";
@@ -22,12 +36,28 @@ import {
   policyTestFilesHash,
 } from "@/openappa/policy-test-hashes";
 import { withOpenappaReplayOwner } from "@/openappa/replay-owner";
-import { guardrailsPolicyService } from "@/services/guardrails-policy";
-import { loadAppaGithubPolicyTests } from "@/services/openappa-github-sync";
+import {
+  environmentCalls,
+  localValidationFolder,
+  validationPlace,
+} from "@/openappa/validation-environments";
+import {
+  defaultEnvironmentName,
+  guardrailsPolicyService,
+} from "@/services/guardrails-policy";
+import {
+  openappaRepositoryIncludes,
+  repositoryPath,
+} from "@/services/openappa-github-access";
+import {
+  liveEnvironmentNames,
+  loadAppaGithubPolicyTests,
+} from "@/services/openappa-github-sync";
 import { ApiError } from "@/types";
 import {
   type PolicyTestCollection,
   type PolicyTestFile,
+  PolicyTestFileSchema,
   PolicyTestFilesSchema,
   PolicyTestInspectionSchema,
   PolicyTestResultSchema,
@@ -47,6 +77,10 @@ export type PolicyTestProgressEvent =
 // the request also carries the scenario files.
 const REPLAY_POLICY_MAX_BYTES = 2 * 1024 * 1024;
 const REPLAY_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
+// One replay takes at most 32 files, which is all a suite holds, of at most
+// 256 KiB each, 1 MiB together.
+const REPLAY_FILE_MAX_BYTES = 256 * 1024;
+const REPLAY_FILES_MAX_BYTES = 1024 * 1024;
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -78,6 +112,106 @@ async function loadPolicyTestCollection(
     OpenAppaGithubSyncModel.find(organizationId),
     OpenAppaPolicyTestsModel.find(organizationId),
   ]);
+  const kept = await validationEnvironments({ organizationId, source });
+  const collection = await loadPolicyTestFiles({
+    organizationId,
+    userId,
+    source,
+    local,
+    kept,
+  });
+  // Under Git sync with no validations' directory, no folder keeps any.
+  const environments = collection.activeDirectory
+    ? keptFolders({
+        kept,
+        builtInFolder:
+          collection.source === "github" ? collection.activeDirectory : "",
+      })
+    : [];
+  const environmentsError = kept.error ?? collection.environmentsError;
+  return {
+    ...collection,
+    environments,
+    environmentsError,
+    runsIn: validationsRunIn({
+      files: collection.files,
+      source: collection.source,
+      directory: collection.activeDirectory,
+      environments,
+      environmentsError,
+    }),
+  };
+}
+
+/**
+ * Where each environment's validations are kept, as a collection lists them:
+ * the built-in environment first, whose folder is the validations' own, then
+ * each named environment with its folder.
+ */
+function keptFolders(params: {
+  kept: KeptEnvironments;
+  /** The validations' directory under Git sync; the collection's root without it. */
+  builtInFolder: string;
+}): PolicyTestCollection["environments"] {
+  return [
+    {
+      environment: DEFAULT_ENVIRONMENT_KEY,
+      name: params.kept.builtInName,
+      folder: params.builtInFolder,
+    },
+    ...params.kept.environments.map(({ environment, name, folder }) => ({
+      environment,
+      name,
+      folder,
+    })),
+  ];
+}
+
+/**
+ * The environment each validation belongs to and runs in: the built-in one
+ * for a file of the validations' own folder, the environment whose folder
+ * holds it for any other. A file in no folder validations are kept in is
+ * left out.
+ */
+function validationsRunIn(params: {
+  files: PolicyTestFile[];
+  source: "local" | "github";
+  directory: string;
+  environments: PolicyTestCollection["environments"];
+  environmentsError: string | null;
+}): PolicyTestCollection["runsIn"] {
+  const names = new Map(
+    params.environments.map(({ environment, name }) => [environment, name]),
+  );
+  return params.files.flatMap((file) => {
+    const place = validationPlace({
+      path: file.path,
+      source: params.source,
+      directory: params.directory,
+      environments: params.environments,
+      environmentsError: params.environmentsError,
+    });
+    if ("error" in place) return [];
+    const environment = place.environment ?? DEFAULT_ENVIRONMENT_KEY;
+    return [
+      {
+        path: file.path,
+        environment,
+        name: names.get(environment) ?? environment,
+      },
+    ];
+  });
+}
+
+/** The validation files, from Git sync's repository or as saved here. */
+async function loadPolicyTestFiles(params: {
+  organizationId: string;
+  userId: string | null;
+  source: Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>>;
+  local: Awaited<ReturnType<typeof OpenAppaPolicyTestsModel.find>>;
+  kept: KeptEnvironments;
+}): Promise<Omit<PolicyTestCollection, "environments" | "runsIn">> {
+  const { organizationId, userId, source, local, kept } = params;
   const activeDirectory = source?.interval
     ? (local?.directory ?? "traces")
     : local?.directory || "traces";
@@ -91,6 +225,7 @@ async function loadPolicyTestCollection(
       directory: activeDirectory,
       activeDirectory,
       error: null,
+      environmentsError: null,
     };
   }
   if (
@@ -99,7 +234,7 @@ async function loadPolicyTestCollection(
     !(await userHasPermission(userId, organizationId, "credential", "read"))
   )
     throw new ApiError(403, "You do not have access to GitHub credentials");
-  const fallback: PolicyTestCollection = {
+  const fallback: Omit<PolicyTestCollection, "environments" | "runsIn"> = {
     source: "github",
     files: [],
     version: `unavailable:${source.revision}`,
@@ -107,6 +242,7 @@ async function loadPolicyTestCollection(
     directory,
     activeDirectory,
     error: null,
+    environmentsError: null,
   };
   if (!activeDirectory) {
     return {
@@ -139,8 +275,21 @@ async function loadPolicyTestCollection(
     };
   }
   try {
+    const inDirectory = await loadAppaGithubPolicyTests({
+      source,
+      directory,
+      allowEmpty: true,
+    });
+    // Each named environment's own, from its policy folder. While those
+    // cannot be read the built-in environment's still run, and nothing is
+    // kept as the commit's files: the next read tries again.
+    const ofEnvironments = kept.error
+      ? { files: [], error: kept.error }
+      : await environmentValidationFiles({ source, kept });
     const files = PolicyTestFilesSchema.parse(
-      await loadAppaGithubPolicyTests({ source, directory, allowEmpty: true }),
+      [...inDirectory, ...ofEnvironments.files].sort((a, b) =>
+        a.path.localeCompare(b.path),
+      ),
     );
     const version = githubPolicyTestVersion({
       repo: source.repo,
@@ -148,6 +297,13 @@ async function loadPolicyTestCollection(
       directory,
       files,
     });
+    if (ofEnvironments.error)
+      return {
+        ...fallback,
+        files,
+        version,
+        environmentsError: ofEnvironments.error,
+      };
     if (
       !(await OpenAppaPolicyTestsModel.cacheGithub({
         organizationId,
@@ -182,20 +338,44 @@ export async function updateOpenAppaPolicyTests(params: {
   expectedVersion: string;
 }) {
   enabled();
+  const kept = await validationEnvironments({
+    organizationId: params.organizationId,
+    source: null,
+  });
+  const environments = keptFolders({ kept, builtInFolder: "" });
+  for (const file of params.files) {
+    const place = validationPlace({
+      path: file.path,
+      source: "local",
+      directory: "",
+      environments,
+    });
+    if ("error" in place) throw new ApiError(400, place.error);
+  }
   const saved = await OpenAppaPolicyTestsModel.saveLocal(params);
   if (!saved)
     throw new ApiError(
       409,
       "The validation files changed or Git sync is enabled; reload before saving",
     );
+  const directory = saved.directory || "traces";
   return {
     source: "local" as const,
     files: saved.files,
     version: saved.version,
     sourceCommit: null,
-    directory: saved.directory || "traces",
-    activeDirectory: saved.directory || "traces",
+    directory,
+    activeDirectory: directory,
     error: null,
+    environments,
+    environmentsError: null,
+    runsIn: validationsRunIn({
+      files: saved.files,
+      source: "local",
+      directory,
+      environments,
+      environmentsError: null,
+    }),
   };
 }
 /**
@@ -229,6 +409,15 @@ type EvaluateParams = {
   sourceVersion: string;
   directory: string;
   proposedPolicy?: { content: string; expectedRevision: number };
+  /**
+   * One environment's own policy as proposed, composed under the root as it
+   * is saved: the environment's key, and the revision the text replaces.
+   */
+  proposedLevel?: {
+    environment: string;
+    content: string;
+    expectedRevision: number;
+  };
   /**
    * Told as each file starts and finishes, in order. Every file of the run
    * finishes before this returns, including ones that could not run.
@@ -265,10 +454,30 @@ async function evaluateWithDraftHelpers(
       "The policy changed; read it again before previewing",
     );
   const policyContent = params.proposedPolicy?.content ?? root.content;
-  const validation = await guardrailsPolicyService.validate(policyContent, {
-    organizationId: params.organizationId,
-    previous: root.content,
-  });
+  const level = params.proposedLevel
+    ? await guardrailsPolicyService.getLevel({
+        organizationId: params.organizationId,
+        environment: params.proposedLevel.environment,
+      })
+    : null;
+  if (level && params.proposedLevel?.expectedRevision !== level.revision)
+    throw new ApiError(
+      409,
+      "The policy changed; read it again before previewing",
+    );
+  const validation = params.proposedLevel
+    ? await guardrailsPolicyService.validateLevel(
+        params.proposedLevel.content,
+        {
+          organizationId: params.organizationId,
+          environment: params.proposedLevel.environment,
+          previous: level?.content,
+        },
+      )
+    : await guardrailsPolicyService.validate(policyContent, {
+        organizationId: params.organizationId,
+        previous: root.content,
+      });
   let effective: {
     content: string;
     contentHash: string;
@@ -276,7 +485,7 @@ async function evaluateWithDraftHelpers(
   };
   /** Set when the stored composition is run: whether an earlier one stays enforced. */
   let stillEnforced: string | null = null;
-  if (params.proposedPolicy) {
+  if (params.proposedPolicy || params.proposedLevel) {
     const bound = validation.valid
       ? await openappaDeclarations.resolveWithBindings({
           organizationId: params.organizationId,
@@ -306,6 +515,21 @@ async function evaluateWithDraftHelpers(
             root: bound.content,
             resolution: bound.resolution,
             deployed,
+            lowered: (
+              await guardrailsPolicyService.lowered({
+                organizationId: params.organizationId,
+                root: bound.content,
+                written: bound.written,
+                ...(params.proposedLevel
+                  ? {
+                      replacing: {
+                        key: environmentKey(params.proposedLevel.environment),
+                        content: params.proposedLevel.content,
+                      },
+                    }
+                  : {}),
+              })
+            ).content,
             memberRosters: memberRosters(
               await openappaBatteriesService.hostMemberRoster({
                 organizationId: params.organizationId,
@@ -381,35 +605,85 @@ async function evaluateWithDraftHelpers(
   const native = await import("@archestra/openappa-rs");
   let engineVersion = native.getOpenappaReplayEngineVersion();
   let files: PolicyTestRunResult["files"];
-  const progress = params.onProgress
-    ? new ReplayProgress(params.onProgress)
-    : null;
   const content = effective.content;
+  const bound = boundIdentities(content);
+  const names = composedNames(content);
+  const plain = (file: ReplayedFile) => plainResult({ file, names });
+  const unrun = (file: PolicyTestFile, error: string) => ({
+    path: file.path,
+    contentHash: hash(file.content),
+    assertionCount: 0,
+    status: "cannot_run" as const,
+    error,
+    steps: [],
+  });
   const cannotRun = (error: string) =>
-    params.files.map((file) => ({
+    params.files.map((file) => unrun(file, error));
+  // Each validation is replayed once: a named environment's with its calls
+  // made as that environment's servers, the built-in environment's exactly
+  // as written.
+  const unplaced = new Map<string, string>();
+  const replayed = params.files.flatMap((file): PolicyTestFile[] => {
+    const place = validationPlace({
       path: file.path,
-      contentHash: hash(file.content),
-      assertionCount: 0,
-      status: "cannot_run" as const,
-      error,
-      steps: [],
-    }));
+      source: collection.source,
+      directory: collection.activeDirectory,
+      environments: collection.environments,
+      environmentsError: collection.environmentsError,
+    });
+    if ("error" in place) {
+      unplaced.set(file.path, place.error);
+      return [];
+    }
+    if (place.environment === null) return [file];
+    const text = environmentCalls({
+      content: file.content,
+      environmentKey: place.environment,
+      bound,
+    });
+    if (Buffer.byteLength(text) > REPLAY_FILE_MAX_BYTES) {
+      unplaced.set(
+        file.path,
+        "This validation is too large to replay once its calls name its environment's servers. Split it into smaller files.",
+      );
+      return [];
+    }
+    return [{ path: file.path, content: text }];
+  });
+  const { onProgress } = params;
+  const progress = onProgress
+    ? new ReplayProgress((event) =>
+        onProgress(
+          event.phase === "file_finished"
+            ? { phase: event.phase, file: plain(event.file) }
+            : event,
+        ),
+      )
+    : null;
   const credentials =
-    validation.valid && params.files.length
+    validation.valid && replayed.length
       ? await replayCredentials(params.organizationId, effective.content)
       : { values: {} };
-  const replayInput = (annotatorContext?: string) =>
+  const replayInput = (
+    batch: readonly PolicyTestFile[],
+    annotatorContext?: string,
+  ) =>
     JSON.stringify({
       content,
-      files: params.files,
+      files: batch,
       credentials: "values" in credentials ? credentials.values : {},
       annotatorContext,
     });
+  const batches = replayBatches(replayed);
   const capacityError =
     Buffer.byteLength(content) > REPLAY_POLICY_MAX_BYTES
       ? "The effective policy exceeds the replay limit of 2 MiB; configuration validation succeeded but this validation run cannot execute"
       : // A capability adds a fixed-size UUID.
-        Buffer.byteLength(replayInput(randomUUID())) > REPLAY_REQUEST_MAX_BYTES
+        batches.some(
+            (batch) =>
+              Buffer.byteLength(replayInput(batch, randomUUID())) >
+              REPLAY_REQUEST_MAX_BYTES,
+          )
         ? "The encoded replay request exceeds the 4 MiB limit"
         : null;
   if (!validation.valid) {
@@ -423,32 +697,42 @@ async function evaluateWithDraftHelpers(
   } else {
     // Replay consults the helper bridge and the archestra annotator as a
     // dispatch does, so it reads the same host variables.
-    openappaDeclarations.publishBridgeToken();
-    const output = await withOpenappaReplayOwner(
-      { organizationId: params.organizationId, userId: params.userId },
-      (annotatorContext) =>
-        native.replayOpenappaPolicy(
-          replayInput(annotatorContext),
-          progress?.listener,
-        ),
-    ).finally(() => progress?.stopListening());
-    const response = z
-      .object({
-        engineVersion: z.string(),
-        files: z.array(PolicyTestResultSchema.omit({ contentHash: true })),
-      })
-      .parse(JSON.parse(output));
-    engineVersion = response.engineVersion;
-    files = response.files.map((file) => ({
-      ...file,
-      contentHash: hash(
-        params.files.find((input) => input.path === file.path)?.content ?? "",
-      ),
-    }));
+    if (batches.length > 0) openappaDeclarations.publishBridgeToken();
+    const answered = new Map<string, ReplayedFile>();
+    try {
+      for (const batch of batches) {
+        const output = await withOpenappaReplayOwner(
+          { organizationId: params.organizationId, userId: params.userId },
+          (annotatorContext) =>
+            native.replayOpenappaPolicy(
+              replayInput(batch, annotatorContext),
+              progress?.listener,
+            ),
+        );
+        const response = z
+          .object({
+            engineVersion: z.string(),
+            files: z.array(PolicyTestResultSchema.omit({ contentHash: true })),
+          })
+          .parse(JSON.parse(output));
+        engineVersion = response.engineVersion;
+        for (const result of response.files)
+          answered.set(result.path, plain(result));
+      }
+    } finally {
+      progress?.stopListening();
+    }
+    files = params.files.flatMap((file): PolicyTestRunResult["files"] => {
+      const result = answered.get(file.path);
+      if (result) return [{ ...result, contentHash: hash(file.content) }];
+      const error = unplaced.get(file.path);
+      return error === undefined ? [] : [unrun(file, error)];
+    });
   }
   progress?.settle(files);
   const draft =
     Boolean(params.proposedPolicy) ||
+    Boolean(params.proposedLevel) ||
     params.files.some(
       (file) =>
         collection.files.find((saved) => saved.path === file.path)?.content !==
@@ -479,16 +763,24 @@ async function evaluateWithDraftHelpers(
   };
 }
 /**
- * Replays the saved validations against an unsaved policy, without recording
- * a run, so a policy preview shows which checks the change would break. Null
+ * Replays the saved validations against an unsaved policy, or an unsaved
+ * policy of one environment under the saved root, without recording a run,
+ * so a policy preview shows which checks the change would break. Null
  * when there are no saved validations or they cannot be read or replayed: the
  * policy preview must not fail because of its checks.
  */
-export async function replaySavedValidations(params: {
-  organizationId: string;
-  userId: string;
-  proposedPolicy: { content: string; expectedRevision: number };
-}) {
+export async function replaySavedValidations(
+  params: { organizationId: string; userId: string } & (
+    | { proposedPolicy: { content: string; expectedRevision: number } }
+    | {
+        proposedLevel: {
+          environment: string;
+          content: string;
+          expectedRevision: number;
+        };
+      }
+  ),
+) {
   if (!enterpriseTier.isOpenappaActive()) return null;
   try {
     const collection = await loadPolicyTestCollection(
@@ -888,3 +1180,189 @@ class AutomaticPolicyValidationWorker {
   }
 }
 const automaticPolicyValidationWorker = new AutomaticPolicyValidationWorker();
+
+/** Where each named environment's validations are kept, and why that could not be told. */
+type KeptEnvironments = {
+  /** The built-in environment's name: its validations are the folder's own. */
+  builtInName: string;
+  environments: Array<{
+    environment: string;
+    name: string;
+    /** The folder, from the repository root or the local collection's root. */
+    folder: string;
+    /** The same folder from the policy file's folder, under Git sync. */
+    inPolicyFolder?: string;
+  }>;
+  /** Why the environments' folders could not be read from the repository. */
+  error: string | null;
+};
+
+/**
+ * Where each named environment's validations are kept: in `traces/` inside
+ * its policy folder. With Git sync that is the folder whose manifest names
+ * the environment's id at the accepted commit; an environment with no folder
+ * there yet keeps none until its folder exists. Without Git sync it is the
+ * folder under the environment's id in the saved collection. The built-in
+ * environment has no folder of its own: the validations' own is its.
+ */
+async function validationEnvironments(params: {
+  organizationId: string;
+  source: Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>> | null;
+}): Promise<KeptEnvironments> {
+  const { organizationId, source } = params;
+  // The built-in environment is not among the ones with a folder: its name
+  // is the organization's own.
+  const [live, builtInName] = await Promise.all([
+    liveEnvironmentNames(organizationId),
+    defaultEnvironmentName(organizationId),
+  ]);
+  const named = [...live].filter(([key]) => key !== DEFAULT_ENVIRONMENT_KEY);
+  if (!source?.interval)
+    return {
+      builtInName,
+      error: null,
+      environments: named.map(([environment, name]) => ({
+        environment,
+        name,
+        folder: localValidationFolder(environment),
+      })),
+    };
+  if (!source.repo || !source.sourceCommit)
+    return { builtInName, environments: [], error: null };
+  const repository = { ...source, repo: source.repo };
+  try {
+    const { folders } = resolveEnvironmentFolders({
+      listings: await openappaRepositoryIncludes.environmentFolders({
+        source: repository,
+        commit: source.sourceCommit,
+      }),
+      organizationId,
+      live: new Set(named.map(([key]) => key)),
+    });
+    return {
+      builtInName,
+      error: null,
+      environments: named.flatMap(([environment, name]) => {
+        const listing = folders.get(environment);
+        if (!listing) return [];
+        const inPolicyFolder = `${listing.folder}/${ENVIRONMENT_VALIDATIONS_FOLDER}`;
+        return [
+          {
+            environment,
+            name,
+            folder: repositoryPath(repository, inPolicyFolder),
+            inPolicyFolder,
+          },
+        ];
+      }),
+    };
+  } catch (error) {
+    logger.warn(
+      { err: error, organizationId },
+      "OpenAPPA could not read the environments' policy folders for validations",
+    );
+    return {
+      builtInName,
+      environments: [],
+      error: environmentsUnread(error),
+    };
+  }
+}
+
+/** Each named environment's own validations at the accepted commit. */
+async function environmentValidationFiles(params: {
+  source: NonNullable<Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>>>;
+  kept: KeptEnvironments;
+}): Promise<{ files: PolicyTestFile[]; error: string | null }> {
+  const { source, kept } = params;
+  if (!source.repo || !source.sourceCommit) return { files: [], error: null };
+  const repository = { ...source, repo: source.repo };
+  const files: PolicyTestFile[] = [];
+  let unnamed: string | null = null;
+  try {
+    for (const { folder, inPolicyFolder } of kept.environments) {
+      if (!inPolicyFolder) continue;
+      const read = await openappaRepositoryIncludes.filesDirectlyIn({
+        source: repository,
+        commit: source.sourceCommit,
+        folder: inPolicyFolder,
+        suffix: ".appa",
+      });
+      for (const [path, content] of read) {
+        const file = {
+          path: `${folder}${path.slice(inPolicyFolder.length)}`,
+          content,
+        };
+        if (PolicyTestFileSchema.safeParse(file).success) files.push(file);
+        else
+          unnamed ??= `${file.path} is not read: a validation is at most 64 KiB, and its name holds only letters, digits, ".", "_" and "-".`;
+      }
+    }
+  } catch (error) {
+    logger.warn(
+      { err: error, organizationId: source.organizationId },
+      "OpenAPPA could not read the environments' validations",
+    );
+    return { files: [], error: environmentsUnread(error) };
+  }
+  return { files, error: unnamed };
+}
+
+/** Why the environments' folders could not be read, for whoever runs validations. */
+function environmentsUnread(error: unknown): string {
+  const cause =
+    error instanceof ApiError && error.statusCode < 500
+      ? ` ${error.message}`
+      : " Try again in a minute.";
+  return `The environments' folders could not be read from the policy repository, so the environments' own validations cannot run.${cause}`;
+}
+
+/**
+ * The files in the groups one replay takes each: a file whose calls name its
+ * environment's servers is longer than it was saved, so a suite as replayed
+ * can hold more bytes than one replay takes.
+ */
+function replayBatches(files: readonly PolicyTestFile[]): PolicyTestFile[][] {
+  const batches: PolicyTestFile[][] = [];
+  let bytes = 0;
+  for (const file of files) {
+    const size = Buffer.byteLength(file.content);
+    const last = batches.at(-1);
+    if (!last || bytes + size > REPLAY_FILES_MAX_BYTES) {
+      batches.push([file]);
+      bytes = size;
+    } else {
+      last.push(file);
+      bytes += size;
+    }
+  }
+  return batches;
+}
+
+/** One file's result as replay reports it. */
+type ReplayedFile = Omit<PolicyTestRunResult["files"][number], "contentHash">;
+
+/**
+ * A file's result with each tool named as its validation names it: a call
+ * made as an environment's server is ruled under the server's identity
+ * there, which no validation and no reader names.
+ */
+function plainResult<T extends ReplayedFile>(params: {
+  file: T;
+  names: ComposedNames;
+}): T {
+  const { file, names } = params;
+  if (names.identities.size === 0 && names.annotators.size === 0) return file;
+  const plain = (text: string) => plainToolNames({ text, names });
+  return {
+    ...file,
+    ...(file.error ? { error: plain(file.error) } : {}),
+    steps: file.steps.map((step) => ({
+      ...step,
+      tool: plain(step.tool),
+      actual: step.actual === null ? null : plain(step.actual),
+      ...(step.error ? { error: plain(step.error) } : {}),
+      ...(step.reasons ? { reasons: step.reasons.map(plain) } : {}),
+    })),
+  };
+}

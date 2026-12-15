@@ -12,9 +12,11 @@ import {
   OPENAPPA_CONFIG_SUGGESTED_PROMPTS,
   PLATFORM_ADMIN_ROLE_NAME,
   SUBSCRIPTION_CREDENTIALS,
+  TOOL_LOAD_SKILL_FULL_NAME,
 } from "@archestra/shared";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { afterEach } from "vitest";
+import { executeArchestraTool } from "@/archestra-mcp-server";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import db, { schema } from "@/database";
@@ -558,6 +560,57 @@ Be neurodiversity friendly.
           },
         ],
       });
+    } finally {
+      config.openappa.enabled = original;
+    }
+  });
+
+  test("a member on a custom role loads the guide through the OpenAPPA agent, and through no other agent", async ({
+    makeOrganization,
+    makeAgent,
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    const original = config.openappa.enabled;
+    const organization = await makeOrganization();
+    try {
+      config.openappa.enabled = true;
+      await syncBuiltInAgents();
+      await syncBuiltInSkills();
+      await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+      await syncOpenAppaConfigAgentCapabilities();
+      const keeper = await AgentModel.getBuiltInAgent(
+        BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
+        organization.id,
+      );
+      // The guide's access list names the stock roles only, so a custom role
+      // is on nobody's list even though it carries skill:read.
+      const role = await makeCustomRole(organization.id, {
+        permission: { skill: ["read"], mcpRegistry: ["read"] },
+      });
+      const member = await makeUser();
+      await makeMember(member.id, organization.id, { role: role.role });
+      const load = (agent: { id: string; name: string }) =>
+        executeArchestraTool(
+          TOOL_LOAD_SKILL_FULL_NAME,
+          { name: "appa-guide" },
+          { agent, organizationId: organization.id, userId: member.id },
+        );
+
+      const throughKeeper = await load({
+        id: keeper?.id ?? "",
+        name: keeper?.name ?? "",
+      });
+      expect(throughKeeper.isError).toBeFalsy();
+      expect(JSON.stringify(throughKeeper.content)).toContain("appa-guide");
+
+      const other = await makeAgent({ organizationId: organization.id });
+      const throughOther = await load({ id: other.id, name: other.name });
+      expect(throughOther.isError).toBe(true);
+      expect(JSON.stringify(throughOther.content)).toContain(
+        'No skill named \\"appa-guide\\" exists',
+      );
     } finally {
       config.openappa.enabled = original;
     }

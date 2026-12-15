@@ -1,4 +1,8 @@
-import type { EnvironmentDeployKind, ScopedResource } from "@archestra/shared";
+import {
+  catalogToolPrefix,
+  type EnvironmentDeployKind,
+  type ScopedResource,
+} from "@archestra/shared";
 import { mutationCaller } from "@/auth/mutation-caller";
 import {
   actorFromUserId,
@@ -22,6 +26,7 @@ import {
   type InstallStatusReporter,
   updateMcpCatalogItem,
 } from "@/services/mcp-catalog-update";
+import { serverGuardrailsMoveRefusal } from "@/services/openappa-server-carry-over";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -411,6 +416,7 @@ async function checkDestination(params: {
       const refusal = await catalogRefusal({
         catalog: entry.catalog,
         organizationId: params.organizationId,
+        from: params.id,
         environmentId: to,
         destination,
       });
@@ -428,6 +434,8 @@ async function checkDestination(params: {
 async function catalogRefusal(params: {
   catalog: CatalogRow;
   organizationId: string;
+  /** The environment it is in, and the one it would go to. */
+  from: string;
   environmentId: string | null;
   destination: { name: string; egressMode: string };
 }): Promise<{ code: EnvironmentDependentBlockedCode; reason: string } | null> {
@@ -478,6 +486,18 @@ async function catalogRefusal(params: {
       reason: `${destination.name} already has an MCP server named "${catalog.name}".`,
     };
   }
+  // The server's Guardrails rules go where it goes.
+  const guardrails = await serverGuardrailsMoveRefusal({
+    organizationId,
+    server: {
+      prefix: catalogToolPrefix(catalog),
+      name: catalog.name,
+      catalogId: catalog.id,
+      environmentId: params.from,
+    },
+    environmentId,
+  });
+  if (guardrails) return { code: "guardrails", reason: guardrails };
   return null;
 }
 

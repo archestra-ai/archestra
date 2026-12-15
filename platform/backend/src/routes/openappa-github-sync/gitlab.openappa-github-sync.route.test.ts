@@ -518,27 +518,36 @@ describe("APPA GitLab sync", () => {
       summary: "Adds a comment.",
     });
 
+    // The project's first pull opened a merge request too, for the
+    // environments' folders: the change's own is the one under its title.
+    const requests = (
+      gitlab.projects.get("platform/policies")?.mergeRequests ?? []
+    ).filter((request) => request.title === "Tighten the policy");
+    expect(requests).toEqual([
+      expect.objectContaining({ state: "opened", targetBranch: "main" }),
+    ]);
+    const number = requests[0]?.iid ?? 0;
     expect(proposed).toMatchObject({
       delivery: "pull_request",
-      number: 1,
-      url: `${GITLAB}/platform/policies/-/merge_requests/1`,
+      number,
+      url: `${GITLAB}/platform/policies/-/merge_requests/${number}`,
     });
     // Nothing changes locally until the merge request merges.
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
       before.content,
     );
     await expect(
-      getOpenAppaPolicyChangeStatus({ organizationId, userId, number: 1 }),
+      getOpenAppaPolicyChangeStatus({ organizationId, userId, number }),
     ).resolves.toMatchObject({ state: "open", mergeable: true });
 
-    gitlab.merge("platform/policies", 1);
+    gitlab.merge("platform/policies", number);
     await syncAppaGithubPolicy(organizationId);
 
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
       changed,
     );
     await expect(
-      getOpenAppaPolicyChangeStatus({ organizationId, userId, number: 1 }),
+      getOpenAppaPolicyChangeStatus({ organizationId, userId, number }),
     ).resolves.toMatchObject({ state: "merged" });
   });
 
@@ -554,8 +563,11 @@ describe("APPA GitLab sync", () => {
         interval: "1h",
       },
     });
-    // Someone pushes to the branch after the last sync.
     const project = gitlab.projects.get("platform/policies");
+    // What the project's first pull opened: the merge request for the
+    // environments' folders.
+    const opened = [...(project?.mergeRequests ?? [])];
+    // Someone pushes to the branch after the last sync.
     project?.branches.set("main", "f".repeat(40));
     const before = await guardrailsPolicyService.get(organizationId);
 
@@ -569,7 +581,8 @@ describe("APPA GitLab sync", () => {
         summary: "",
       }),
     ).rejects.toThrow(/GitLab has changed since the last policy sync/);
-    expect(project?.mergeRequests).toHaveLength(0);
+    // The refused change opened none.
+    expect(project?.mergeRequests).toEqual(opened);
   });
 
   test("pulls a saved GitLab source on its schedule", async () => {

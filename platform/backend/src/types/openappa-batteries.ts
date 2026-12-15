@@ -302,9 +302,15 @@ export const BatterySummarySchema = z.object({
 });
 export type BatterySummary = z.infer<typeof BatterySummarySchema>;
 
-/** One `aliases.mcp` target beside the catalog it resolves to, if any does. */
+/**
+ * One server a battery is bound to: the tool prefix an `aliases.mcp` line
+ * names, the environment whose server it is where environments tell their
+ * servers apart (its id, or `default`), and the catalog it resolves to, if
+ * any does.
+ */
 const BatteryServerViewSchema = z.object({
   target: z.string(),
+  environment: z.string().nullable(),
   catalogId: z.string().nullable(),
 });
 
@@ -335,7 +341,10 @@ export const PolicyBatteryViewSchema = z.object({
 });
 export type PolicyBatteryView = z.infer<typeof PolicyBatteryViewSchema>;
 
-/** An alias whose namespace no included battery declares: inert, not refused. */
+/**
+ * An alias that binds nothing: no included battery declares its namespace
+ * and no rule of the policy is written under it. Not refused.
+ */
 const UnusedAliasViewSchema = z.object({
   namespace: z.string(),
   servers: z.array(z.string()),

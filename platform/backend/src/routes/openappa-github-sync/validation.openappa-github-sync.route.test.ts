@@ -48,7 +48,17 @@ describe("informational Git sync validation", () => {
     await app.register(routes);
     await app.register(policyRoutes);
   });
-  const server = useMswServer();
+  const server = useMswServer(
+    // Git sync lists the policy file's folder at each commit it checks, for
+    // environments' folders; none of these repositories holds one.
+    http.get(
+      ({ request }) =>
+        /^\/repos\/[^/]+\/[^/]+\/contents(\/guardrails)?$/.test(
+          new URL(request.url).pathname,
+        ),
+      () => HttpResponse.json([]),
+    ),
+  );
   let commit: string;
   let pulledPolicy: string;
   beforeEach(async ({ makeMember }) => {

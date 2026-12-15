@@ -46,6 +46,8 @@ const BINDINGS: PortBindings = {
     return { allows: (params) => ResourcePermissions.allows(params) };
   },
   selfServiceInclude: () => import("@/services/openappa-server-rules"),
+  environmentFolders: () => import("@/services/openappa-environment-mirror"),
+  environmentsMove: () => import("@/services/openappa-environments-move"),
   ownedResourceHandoff: () => import("@/services/owned-resource-handoff"),
   chatOpsMessageReplay: () => import("@/agents/chatops/chatops-message-replay"),
   dreamerRun: () => import("@/services/dreamer-job"),

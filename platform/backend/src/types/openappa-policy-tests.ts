@@ -60,8 +60,54 @@ export const PolicyTestCollectionSchema = z.object({
   directory: z.string(),
   activeDirectory: z.string(),
   error: z.string().nullable(),
+  /**
+   * Where each environment's validations are kept, the built-in environment
+   * first. The built-in environment's folder is the validations' own: the
+   * directory under Git sync, and the collection's root (`""`) without it,
+   * where every path outside `environments/` is its file. Another
+   * environment's folder is told by its id, never by its name, and a file
+   * directly in it is that environment's. `runsIn` says which environment
+   * each file belongs to.
+   */
+  environments: z.array(
+    z.object({
+      /** The environment's id, or `default` for the built-in one. */
+      environment: z.string(),
+      name: z.string(),
+      /** The folder, from the repository root or the local collection's root. */
+      folder: z.string(),
+    }),
+  ),
+  /**
+   * Why the environments' folders could not be read from the repository;
+   * their validations cannot run until they can. Null when they were read.
+   */
+  environmentsError: z.string().nullable(),
+  /**
+   * The environment each validation belongs to and runs in: the built-in
+   * one for a file of the validations' own folder, and the environment
+   * whose folder holds it for any other. A file in no folder validations
+   * are kept in is left out.
+   */
+  runsIn: z.array(
+    z.object({
+      path: z.string(),
+      environment: z.string(),
+      name: z.string(),
+    }),
+  ),
 });
 export type PolicyTestCollection = z.infer<typeof PolicyTestCollectionSchema>;
+const PolicyTestStepSchema = z.object({
+  line: z.number().int().nonnegative(),
+  tool: z.string(),
+  expected: z.string(),
+  actual: z.string().nullable(),
+  status: z.enum(["passed", "failed", "cannot_run"]),
+  error: z.string().nullable().optional(),
+  /** Why a blocked call was blocked; runs recorded before it have none. */
+  reasons: z.array(z.string()).optional(),
+});
 export const PolicyTestResultSchema = z.object({
   path: z.string(),
   assertionCount: z.number().int().nonnegative(),
@@ -70,18 +116,7 @@ export const PolicyTestResultSchema = z.object({
   contentHash: z.string(),
   /** Wall time replay spent on the file; absent on runs recorded before it was measured. */
   durationMs: z.number().int().nonnegative().optional(),
-  steps: z.array(
-    z.object({
-      line: z.number().int().nonnegative(),
-      tool: z.string(),
-      expected: z.string(),
-      actual: z.string().nullable(),
-      status: z.enum(["passed", "failed", "cannot_run"]),
-      error: z.string().nullable().optional(),
-      /** Why a blocked call was blocked; runs recorded before it have none. */
-      reasons: z.array(z.string()).optional(),
-    }),
-  ),
+  steps: z.array(PolicyTestStepSchema),
 });
 export const PolicyTestRunResultSchema = z.object({
   trigger: z.enum(["manual", "github_sync", "policy_change"]).optional(),

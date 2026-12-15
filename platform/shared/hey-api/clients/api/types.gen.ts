@@ -61754,7 +61754,7 @@ export type GetEnvironmentResponses = {
             name: string;
             canReassign: boolean;
             blockedReason: string | null;
-            blockedCode: 'egress' | 'configRule' | 'nameTaken' | 'permission';
+            blockedCode: 'egress' | 'configRule' | 'nameTaken' | 'permission' | 'guardrails';
         }>;
         usageLimitCount: number;
     };
@@ -69045,6 +69045,563 @@ export type ValidateGuardrailsPolicyResponses = {
 };
 
 export type ValidateGuardrailsPolicyResponse = ValidateGuardrailsPolicyResponses[keyof ValidateGuardrailsPolicyResponses];
+
+export type GetGuardrailsPolicyEnvironmentsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/guardrails-policy/environments';
+};
+
+export type GetGuardrailsPolicyEnvironmentsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetGuardrailsPolicyEnvironmentsError = GetGuardrailsPolicyEnvironmentsErrors[keyof GetGuardrailsPolicyEnvironmentsErrors];
+
+export type GetGuardrailsPolicyEnvironmentsResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        id: string | 'default';
+        name: string;
+        isDefault: boolean;
+        newServersDefault: boolean;
+        hasOverrides: boolean;
+        revision: number;
+        servers: number;
+        canUpdate: boolean;
+    }>;
+};
+
+export type GetGuardrailsPolicyEnvironmentsResponse = GetGuardrailsPolicyEnvironmentsResponses[keyof GetGuardrailsPolicyEnvironmentsResponses];
+
+export type GetGuardrailsEnvironmentPolicyData = {
+    body?: never;
+    path: {
+        environment: string | 'default';
+    };
+    query?: never;
+    url: '/api/guardrails-policy/environments/{environment}';
+};
+
+export type GetGuardrailsEnvironmentPolicyErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetGuardrailsEnvironmentPolicyError = GetGuardrailsEnvironmentPolicyErrors[keyof GetGuardrailsEnvironmentPolicyErrors];
+
+export type GetGuardrailsEnvironmentPolicyResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        organizationId: string;
+        environmentRef: string;
+        revision: number;
+        content: string;
+        contentHash: string;
+        updatedBy: string | null;
+        updatedAt: string | null;
+    };
+};
+
+export type GetGuardrailsEnvironmentPolicyResponse = GetGuardrailsEnvironmentPolicyResponses[keyof GetGuardrailsEnvironmentPolicyResponses];
+
+export type UpdateGuardrailsEnvironmentPolicyData = {
+    body: {
+        content: string;
+        expectedRevision: number;
+    };
+    path: {
+        environment: string | 'default';
+    };
+    query?: never;
+    url: '/api/guardrails-policy/environments/{environment}';
+};
+
+export type UpdateGuardrailsEnvironmentPolicyErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type UpdateGuardrailsEnvironmentPolicyError = UpdateGuardrailsEnvironmentPolicyErrors[keyof UpdateGuardrailsEnvironmentPolicyErrors];
+
+export type UpdateGuardrailsEnvironmentPolicyResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        organizationId: string;
+        environmentRef: string;
+        revision: number;
+        content: string;
+        contentHash: string;
+        updatedBy: string | null;
+        updatedAt: string | null;
+    };
+};
+
+export type UpdateGuardrailsEnvironmentPolicyResponse = UpdateGuardrailsEnvironmentPolicyResponses[keyof UpdateGuardrailsEnvironmentPolicyResponses];
+
+export type GetGuardrailsEnvironmentPolicyFilesData = {
+    body?: never;
+    path: {
+        environment: string | 'default';
+    };
+    query?: never;
+    url: '/api/guardrails-policy/environments/{environment}/files';
+};
+
+export type GetGuardrailsEnvironmentPolicyFilesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetGuardrailsEnvironmentPolicyFilesError = GetGuardrailsEnvironmentPolicyFilesErrors[keyof GetGuardrailsEnvironmentPolicyFilesErrors];
+
+export type GetGuardrailsEnvironmentPolicyFilesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        files: Array<{
+            path: string;
+            name: string;
+            mcpServerRules: boolean;
+            content: string;
+        }>;
+    };
+};
+
+export type GetGuardrailsEnvironmentPolicyFilesResponse = GetGuardrailsEnvironmentPolicyFilesResponses[keyof GetGuardrailsEnvironmentPolicyFilesResponses];
+
+export type GetGuardrailsEnvironmentEffectivePolicyData = {
+    body?: never;
+    path: {
+        environment: string | 'default';
+    };
+    query?: never;
+    url: '/api/guardrails-policy/environments/{environment}/effective';
+};
+
+export type GetGuardrailsEnvironmentEffectivePolicyErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetGuardrailsEnvironmentEffectivePolicyError = GetGuardrailsEnvironmentEffectivePolicyErrors[keyof GetGuardrailsEnvironmentEffectivePolicyErrors];
+
+export type GetGuardrailsEnvironmentEffectivePolicyResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        content: string | null;
+    };
+};
+
+export type GetGuardrailsEnvironmentEffectivePolicyResponse = GetGuardrailsEnvironmentEffectivePolicyResponses[keyof GetGuardrailsEnvironmentEffectivePolicyResponses];
+
+export type ValidateGuardrailsEnvironmentPolicyData = {
+    body: {
+        content: string;
+    };
+    path: {
+        environment: string | 'default';
+    };
+    query?: never;
+    url: '/api/guardrails-policy/environments/{environment}/validate';
+};
+
+export type ValidateGuardrailsEnvironmentPolicyErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type ValidateGuardrailsEnvironmentPolicyError = ValidateGuardrailsEnvironmentPolicyErrors[keyof ValidateGuardrailsEnvironmentPolicyErrors];
+
+export type ValidateGuardrailsEnvironmentPolicyResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        valid: boolean;
+        errors: Array<string>;
+        warnings: Array<string>;
+    };
+};
+
+export type ValidateGuardrailsEnvironmentPolicyResponse = ValidateGuardrailsEnvironmentPolicyResponses[keyof ValidateGuardrailsEnvironmentPolicyResponses];
 
 export type GetHealthData = {
     body?: never;
@@ -94921,6 +95478,25 @@ export type CreateInternalMcpCatalogItemResponses = {
             name: string | null;
             email: string | null;
         } | null;
+        guardrailsRules?: {
+            state: 'applied';
+            pullRequest?: {
+                number: number;
+                url: string;
+            };
+            note?: string;
+        } | {
+            state: 'pending';
+            pullRequest: {
+                number: number;
+                url: string;
+            };
+            reason?: string;
+            note?: string;
+        } | {
+            state: 'failed';
+            reason: string;
+        };
     };
 };
 
@@ -95772,6 +96348,25 @@ export type DeleteInternalMcpCatalogItemResponses = {
      */
     200: {
         success: boolean;
+        guardrailsRules?: {
+            state: 'applied';
+            pullRequest?: {
+                number: number;
+                url: string;
+            };
+            note?: string;
+        } | {
+            state: 'pending';
+            pullRequest: {
+                number: number;
+                url: string;
+            };
+            reason?: string;
+            note?: string;
+        } | {
+            state: 'failed';
+            reason: string;
+        };
     };
 };
 
@@ -96167,6 +96762,10 @@ export type UpdateInternalMcpCatalogItemData = {
         scope?: unknown;
         teams?: unknown;
         multitenant?: boolean;
+        /**
+         * For a move to an environment whose Guardrails policy already has rules for this server's name: `replace` writes the server's own rules over those for the same tools, `keep` leaves that policy as it is and removes the server's own rules from the policy of the environment it leaves. Without it such a move is refused with the code `guardrails_move_choice`.
+         */
+        guardrailsOnMove?: 'replace' | 'keep';
     };
     path: {
         id: string;
@@ -96404,6 +97003,25 @@ export type UpdateInternalMcpCatalogItemResponses = {
             name: string | null;
             email: string | null;
         } | null;
+        guardrailsRules?: {
+            state: 'applied';
+            pullRequest?: {
+                number: number;
+                url: string;
+            };
+            note?: string;
+        } | {
+            state: 'pending';
+            pullRequest: {
+                number: number;
+                url: string;
+            };
+            reason?: string;
+            note?: string;
+        } | {
+            state: 'failed';
+            reason: string;
+        };
     };
 };
 
@@ -97446,6 +98064,25 @@ export type DeleteInternalMcpCatalogItemByNameResponses = {
      */
     200: {
         success: boolean;
+        guardrailsRules?: {
+            state: 'applied';
+            pullRequest?: {
+                number: number;
+                url: string;
+            };
+            note?: string;
+        } | {
+            state: 'pending';
+            pullRequest: {
+                number: number;
+                url: string;
+            };
+            reason?: string;
+            note?: string;
+        } | {
+            state: 'failed';
+            reason: string;
+        };
     };
 };
 
@@ -97534,6 +98171,25 @@ export type RestoreInternalMcpCatalogItemResponses = {
      */
     200: {
         success: boolean;
+        guardrailsRules?: {
+            state: 'applied';
+            pullRequest?: {
+                number: number;
+                url: string;
+            };
+            note?: string;
+        } | {
+            state: 'pending';
+            pullRequest: {
+                number: number;
+                url: string;
+            };
+            reason?: string;
+            note?: string;
+        } | {
+            state: 'failed';
+            reason: string;
+        };
     };
 };
 
@@ -126066,6 +126722,7 @@ export type GetOpenappaPolicyDeclarationsResponses = {
             line: number;
             servers: Array<{
                 target: string;
+                environment: string | null;
                 catalogId: string | null;
             }>;
             credentials: Array<{
@@ -126627,6 +127284,7 @@ export type CreateOpenappaBatteryInstallResponses = {
         line: number;
         servers: Array<{
             target: string;
+            environment: string | null;
             catalogId: string | null;
         }>;
         credentials: Array<{
@@ -126924,6 +127582,7 @@ export type UpdateOpenappaBatteryInstallResponses = {
         line: number;
         servers: Array<{
             target: string;
+            environment: string | null;
             catalogId: string | null;
         }>;
         credentials: Array<{
@@ -127305,6 +127964,7 @@ export type SetOpenappaCredentialBindingResponses = {
             line: number;
             servers: Array<{
                 target: string;
+                environment: string | null;
                 catalogId: string | null;
             }>;
             credentials: Array<{
@@ -127775,6 +128435,7 @@ export type GetOpenappaCoverageToolsResponses = {
                 batteryEntry: string | null;
                 batteryStatus: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active' | 'pending' | null;
                 line: number | null;
+                environment: string | null;
                 name: string;
                 selector: string | null;
                 delta: {
@@ -128610,6 +129271,42 @@ export type GetAppaGithubSyncResponses = {
             detail?: string;
             checkedAt: string;
         };
+        environmentFolders?: {
+            state: 'current' | 'pull_open' | 'unavailable';
+            changes: Array<string>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        environmentsMove?: {
+            state: 'current' | 'pull_open' | 'declined' | 'unavailable';
+            moved: Array<{
+                path: string;
+                to: Array<string>;
+                removed: boolean;
+            }>;
+            kept: Array<{
+                path: string;
+                reasons: Array<string>;
+            }>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge?: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        heldMerges?: Array<{
+            number: number;
+            reason: string;
+        }>;
         check?: {
             name: string;
             state: 'posted' | 'refused' | 'none';
@@ -128772,6 +129469,42 @@ export type UpdateAppaGithubSyncResponses = {
             detail?: string;
             checkedAt: string;
         };
+        environmentFolders?: {
+            state: 'current' | 'pull_open' | 'unavailable';
+            changes: Array<string>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        environmentsMove?: {
+            state: 'current' | 'pull_open' | 'declined' | 'unavailable';
+            moved: Array<{
+                path: string;
+                to: Array<string>;
+                removed: boolean;
+            }>;
+            kept: Array<{
+                path: string;
+                reasons: Array<string>;
+            }>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge?: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        heldMerges?: Array<{
+            number: number;
+            reason: string;
+        }>;
         check?: {
             name: string;
             state: 'posted' | 'refused' | 'none';
@@ -128930,6 +129663,42 @@ export type ConfigureAppaGithubSyncResponses = {
             detail?: string;
             checkedAt: string;
         };
+        environmentFolders?: {
+            state: 'current' | 'pull_open' | 'unavailable';
+            changes: Array<string>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        environmentsMove?: {
+            state: 'current' | 'pull_open' | 'declined' | 'unavailable';
+            moved: Array<{
+                path: string;
+                to: Array<string>;
+                removed: boolean;
+            }>;
+            kept: Array<{
+                path: string;
+                reasons: Array<string>;
+            }>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge?: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        heldMerges?: Array<{
+            number: number;
+            reason: string;
+        }>;
         check?: {
             name: string;
             state: 'posted' | 'refused' | 'none';
@@ -129344,10 +130113,321 @@ export type GetAppaSelfServiceResponses = {
      */
     200: {
         enabled: boolean;
+        closedEnvironments: Array<string>;
     };
 };
 
 export type GetAppaSelfServiceResponse = GetAppaSelfServiceResponses[keyof GetAppaSelfServiceResponses];
+
+export type GetOpenappaServerRulesCarryOverData = {
+    body?: never;
+    path: {
+        catalogId: string;
+    };
+    query?: never;
+    url: '/api/openappa/server-rules/carry-over/{catalogId}';
+};
+
+export type GetOpenappaServerRulesCarryOverErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaServerRulesCarryOverError = GetOpenappaServerRulesCarryOverErrors[keyof GetOpenappaServerRulesCarryOverErrors];
+
+export type GetOpenappaServerRulesCarryOverResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        carried: boolean;
+        delivery: 'policy' | 'pull_request';
+    };
+};
+
+export type GetOpenappaServerRulesCarryOverResponse = GetOpenappaServerRulesCarryOverResponses[keyof GetOpenappaServerRulesCarryOverResponses];
+
+export type GetOpenappaServerRulesMovePreviewData = {
+    body?: never;
+    path: {
+        catalogId: string;
+    };
+    query?: {
+        environmentId?: string;
+    };
+    url: '/api/openappa/server-rules/move/{catalogId}';
+};
+
+export type GetOpenappaServerRulesMovePreviewErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaServerRulesMovePreviewError = GetOpenappaServerRulesMovePreviewErrors[keyof GetOpenappaServerRulesMovePreviewErrors];
+
+export type GetOpenappaServerRulesMovePreviewResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        from: string;
+        to: string;
+        delivery: 'policy' | 'pull_request';
+        outcome: 'none' | 'moves' | 'choice' | 'refused';
+        reason?: string;
+        rulesStay?: boolean;
+        documents?: Array<{
+            path: string;
+            change: 'added' | 'changed' | 'removed';
+            before: string;
+            after: string;
+            diff: string;
+            kind: 'policy' | 'server_rules' | 'manifest';
+            environment: string;
+            partial?: boolean;
+        }>;
+        choices?: {
+            replace: Array<{
+                path: string;
+                change: 'added' | 'changed' | 'removed';
+                before: string;
+                after: string;
+                diff: string;
+                kind: 'policy' | 'server_rules' | 'manifest';
+                environment: string;
+                partial?: boolean;
+            }>;
+            keep: Array<{
+                path: string;
+                change: 'added' | 'changed' | 'removed';
+                before: string;
+                after: string;
+                diff: string;
+                kind: 'policy' | 'server_rules' | 'manifest';
+                environment: string;
+                partial?: boolean;
+            }>;
+        };
+    };
+};
+
+export type GetOpenappaServerRulesMovePreviewResponse = GetOpenappaServerRulesMovePreviewResponses[keyof GetOpenappaServerRulesMovePreviewResponses];
+
+export type GetOpenappaServerRulesMoveProgressData = {
+    body?: never;
+    path: {
+        catalogId: string;
+    };
+    query?: never;
+    url: '/api/openappa/server-rules/move/{catalogId}/progress';
+};
+
+export type GetOpenappaServerRulesMoveProgressErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaServerRulesMoveProgressError = GetOpenappaServerRulesMoveProgressErrors[keyof GetOpenappaServerRulesMoveProgressErrors];
+
+export type GetOpenappaServerRulesMoveProgressResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        state: 'opened' | 'merged' | 'applied' | 'closed';
+        pullRequest: {
+            number: number;
+            url: string;
+        };
+        held?: string;
+        syncError?: string;
+    } | null;
+};
+
+export type GetOpenappaServerRulesMoveProgressResponse = GetOpenappaServerRulesMoveProgressResponses[keyof GetOpenappaServerRulesMoveProgressResponses];
 
 export type GetOpenappaServerRulesFilesData = {
     body?: never;
@@ -129434,6 +130514,7 @@ export type GetOpenappaServerRulesFilesResponses = {
             servers: Array<{
                 id: string;
                 name: string;
+                environmentId: string | null;
             }>;
             canEdit: boolean;
         }>;
@@ -129683,6 +130764,42 @@ export type CreateAppaGithubRepositoryResponses = {
             detail?: string;
             checkedAt: string;
         };
+        environmentFolders?: {
+            state: 'current' | 'pull_open' | 'unavailable';
+            changes: Array<string>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        environmentsMove?: {
+            state: 'current' | 'pull_open' | 'declined' | 'unavailable';
+            moved: Array<{
+                path: string;
+                to: Array<string>;
+                removed: boolean;
+            }>;
+            kept: Array<{
+                path: string;
+                reasons: Array<string>;
+            }>;
+            pull?: {
+                number: number;
+                url: string;
+            };
+            autoMerge?: boolean;
+            mergeHeld?: string;
+            detail?: string;
+            checkedAt: string;
+        };
+        heldMerges?: Array<{
+            number: number;
+            reason: string;
+        }>;
         check?: {
             name: string;
             state: 'posted' | 'refused' | 'none';
@@ -130823,6 +131940,17 @@ export type GetOpenAppaPolicyTestsResponses = {
         directory: string;
         activeDirectory: string;
         error: string | null;
+        environments: Array<{
+            environment: string;
+            name: string;
+            folder: string;
+        }>;
+        environmentsError: string | null;
+        runsIn: Array<{
+            path: string;
+            environment: string;
+            name: string;
+        }>;
     };
 };
 
@@ -130924,6 +132052,17 @@ export type UpdateOpenAppaPolicyTestsResponses = {
         directory: string;
         activeDirectory: string;
         error: string | null;
+        environments: Array<{
+            environment: string;
+            name: string;
+            folder: string;
+        }>;
+        environmentsError: string | null;
+        runsIn: Array<{
+            path: string;
+            environment: string;
+            name: string;
+        }>;
     };
 };
 

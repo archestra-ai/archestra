@@ -3,6 +3,7 @@ import {
   attestToolDescription,
   type ToolAttestationKind,
 } from "@/archestra-mcp-server/tool-attestation";
+import EnvironmentModel from "@/models/environment";
 import { describe, expect, test } from "@/test";
 import {
   extractGatewayToolDeclarations,
@@ -598,6 +599,91 @@ describe("resolveGatewayToolIdentity: attested", () => {
   });
 });
 
+describe("resolveGatewayToolIdentity: environments", () => {
+  test("every tool reports an environment: the one of the gateway that served it, else the installed client's gateway's, else the request's own agent's, and the built-in one when none of them is in a named environment", async ({
+    makeOrganization,
+    makeAgent,
+  }) => {
+    const organization = await makeOrganization();
+    const launch = await EnvironmentModel.create({
+      organizationId: organization.id,
+      name: "Launch",
+    });
+    const inLaunch = await makeAgent({
+      agentType: "mcp_gateway",
+      organizationId: organization.id,
+      environmentId: launch.id,
+    });
+    const inDefault = await makeAgent({
+      agentType: "mcp_gateway",
+      organizationId: organization.id,
+    });
+    const marker = (name: string, gatewayId: string) =>
+      markerOf(name, { gatewayId, organizationId: organization.id });
+    const declarations = [
+      {
+        name: "payments_api__refund_payment",
+        marker: marker("payments_api__refund_payment", inLaunch.id),
+      },
+      {
+        name: "helpdesk__read_ticket",
+        marker: marker("helpdesk__read_ticket", inDefault.id),
+      },
+      { name: "local__notes" },
+    ];
+    const identity = await resolve(declarations, {
+      organizationId: organization.id,
+    });
+    expect(identity.mode).toBe("attested");
+    // An environment is told by its id, which a rename leaves alone.
+    expect(identity.environmentKeyOf?.("payments_api__refund_payment")).toBe(
+      launch.id,
+    );
+    expect(identity.environmentKeyOf?.("helpdesk__read_ticket")).toBe(
+      "default",
+    );
+    expect(identity.environmentKeyOf?.("local__notes")).toBe("default");
+
+    // Chat assembles its agent's own tools: an unattested one is that agent's.
+    const chat = await resolve([{ name: "payments_api__refund_payment" }], {
+      organizationId: organization.id,
+      internalChat: true,
+      agentId: inLaunch.id,
+    });
+    expect(chat.environmentKeyOf?.("payments_api__refund_payment")).toBe(
+      launch.id,
+    );
+    // Outside Chat, a tool no gateway vouches for is the request's own
+    // agent's: its environment's policy rules the call.
+    const proxied = await resolve([{ name: "payments_api__refund_payment" }], {
+      organizationId: organization.id,
+      agentId: inLaunch.id,
+    });
+    expect(proxied.environmentKeyOf?.("payments_api__refund_payment")).toBe(
+      launch.id,
+    );
+    // A gateway's marker wins over the request's own agent.
+    const mixed = await resolve(declarations, {
+      organizationId: organization.id,
+      agentId: inDefault.id,
+    });
+    expect(mixed.environmentKeyOf?.("payments_api__refund_payment")).toBe(
+      launch.id,
+    );
+    // A client installed for one gateway names it for its unmarked tools.
+    const installed = await resolve(
+      [{ name: "payments_api__refund_payment" }],
+      {
+        organizationId: organization.id,
+        clientBindings: { gatewayId: inLaunch.id, serverNames: ["archestra"] },
+      },
+    );
+    expect(installed.environmentKeyOf?.("payments_api__refund_payment")).toBe(
+      launch.id,
+    );
+  });
+});
+
 describe("resolveGatewayToolIdentity: compat", () => {
   test("only infers gateway availability from an anchored declaration", async ({
     makeOrganization,
@@ -974,6 +1060,7 @@ async function resolve(
     internalChat?: boolean;
     organizationId?: string;
     clientBindings?: GatewayClientBindings;
+    agentId?: string;
   } = {},
 ) {
   return await resolveGatewayToolIdentity({
@@ -981,6 +1068,7 @@ async function resolve(
     declarations,
     internalChat: options.internalChat ?? false,
     clientBindings: options.clientBindings,
+    agentId: options.agentId,
   });
 }
 

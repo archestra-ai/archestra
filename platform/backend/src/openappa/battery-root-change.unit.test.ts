@@ -91,6 +91,34 @@ describe("batteryRootChange", () => {
     ]);
   });
 
+  test("a binding that appears or goes names the battery's own name too, unless it binds that name: the server called so is governed by its rules on one side only", async () => {
+    const attached = (target: string) =>
+      ROOT.replace(
+        '"mcp/*.toml",',
+        '"mcp/*.toml", "batteries/microsoft-learn/appa.toml",',
+      ).replace(
+        'cloudflare = ["cloudflare_docs"]',
+        `cloudflare = ["cloudflare_docs"]\nmicrosoft-learn = [${target}]`,
+      );
+    const selves = async (after: string, before = ROOT) => {
+      const result = await change(after, before);
+      if ("refused" in result) throw new Error(result.refused);
+      return [...result.selves].sort();
+    };
+    // Attached to another server: rules named microsoft-learn__* leave the
+    // server of that name, if there is one.
+    expect(await selves(attached('"docs"'))).toEqual(["microsoft-learn"]);
+    // Detached again: they come back to it.
+    expect(await selves(ROOT, attached('"docs"'))).toEqual(["microsoft-learn"]);
+    // Attached to the server of that name, alone or beside others: it keeps them.
+    expect(await selves(attached('"microsoft-learn"'))).toEqual([]);
+    expect(await selves(attached('"microsoft-learn", "docs"'))).toEqual([]);
+    // A binding that stays, with a target more or less, moves no name.
+    expect(
+      await selves(attached('"docs", "handbook"'), attached('"docs"')),
+    ).toEqual([]);
+  });
+
   test("formatting and comments alone do not count as a change to the rest", async () => {
     const after = `# Reviewed.\n${ROOT.replace(
       'cloudflare = ["cloudflare_docs"]',

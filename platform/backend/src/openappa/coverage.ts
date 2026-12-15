@@ -1,4 +1,8 @@
-import { calculatePaginationMeta, parseFullToolName } from "@archestra/shared";
+import {
+  buildFullToolName,
+  calculatePaginationMeta,
+  parseFullToolName,
+} from "@archestra/shared";
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import ToolModel from "@/models/tool";
@@ -25,6 +29,8 @@ import {
   effectiveToolRules,
 } from "./battery-target";
 import { enforcedBattery } from "./composition-view";
+import { namespaceParts, reachedBy } from "./environment-identities";
+import { environmentKey } from "./environment-key";
 import {
   asRecord,
   type ToolEntry,
@@ -37,10 +43,13 @@ import {
  *
  * The root text and every resolved battery's policy text are parsed here and
  * joined against the stored tool names: a tool matches a rule whose name,
- * without its argument selector, equals the tool's full name, battery rules
- * reaching it through `aliases.mcp`. Selectors, provider-run rules and
- * canonical `mcp/…` spellings in the root are not evaluated, so a named rule
- * is not proof that the runtime judges a given call by it.
+ * without its argument selector, names the tool on its server as the policy
+ * binds that name: the server's own, or one `aliases.mcp` binds to it, in
+ * every environment or, as `<prefix>.<environment>`, in its own alone. A rule
+ * for one environment comes before the shared ones, as composition checks it
+ * first. Selectors, provider-run rules and canonical `mcp/…` spellings in the
+ * root are not evaluated, so a named rule is not proof that the runtime
+ * judges a given call by it.
  *
  * Server pages sorted by metadata select their catalog page before the tools
  * and policy counts are hydrated.
@@ -317,10 +326,22 @@ class OpenAppaCoverageService {
       params.organizationId,
     );
     const { fallback, byMatch, rootContent, viewed } = matchRules(snapshot);
+    const levelOf = new Map(
+      snapshot.levels.map((level) => [level.key, level.content]),
+    );
     for (const toolName of new Set(params.toolNames)) {
+      // A call is recorded under the name it was ruled by: its server's
+      // identity where its environment's servers are told apart.
+      const { serverName, toolName: tool } = parseFullToolName(toolName);
+      const server = serverName === null ? null : namespaceParts(serverName);
       const matched =
-        byMatch.get(toolName)?.find((entry) => entry.rule.selector === null) ??
-        fallback;
+        byMatch
+          .get(server ? buildFullToolName(server.prefix, tool) : toolName)
+          ?.find(
+            (entry) =>
+              entry.rule.selector === null &&
+              entry.environmentKey === (server?.environmentKey ?? null),
+          ) ?? fallback;
       if (!matched) {
         rules.set(toolName, null);
         continue;
@@ -333,7 +354,9 @@ class OpenAppaCoverageService {
           ? deployed
             ? deployedSource(deployed)
             : null
-          : rootContent;
+          : matched.rule.environment
+            ? (levelOf.get(matched.rule.environment) ?? null)
+            : rootContent;
       rules.set(toolName, {
         rule: matched.rule,
         text:
@@ -431,6 +454,7 @@ function batteryRules(
       entry,
       spelled,
       match: tool.fullName,
+      environmentKey: null,
       source: {
         source: "battery",
         battery: null,
@@ -545,6 +569,7 @@ function matchRules(snapshot: CoverageSnapshot) {
           entry: fallbackEntry,
           spelled: splitSelector(fallbackEntry.name),
           match: "*",
+          environmentKey: null,
           source: {
             source: "catchall",
             battery: null,
@@ -555,28 +580,50 @@ function matchRules(snapshot: CoverageSnapshot) {
           enforced: true,
         })
       : null;
-  rootEntries.forEach((entry, index) => {
+  // The policy's own rules in the order composition checks them: each
+  // environment's ahead of the root's. A rule is shown as its own text
+  // spells it, and reaches what its name stands for once the levels are
+  // written into the root.
+  const targets = snapshot.lowered.aliases;
+  const written = new Map<string | null, WrittenRules>([
+    [null, { entries: rootEntries, lines: rootLines }],
+    ...snapshot.levels.map(
+      (level) => [level.key, writtenRules(level.content)] as const,
+    ),
+  ]);
+  const composedEntries =
+    snapshot.lowered.keys.length === 0
+      ? rootEntries
+      : toolEntries(snapshot.lowered.content);
+  snapshot.lowered.origins.forEach((origin, position) => {
+    const source = written.get(origin.key);
+    const entry = source?.entries[origin.index];
+    const composed = composedEntries[position];
+    if (!entry || !composed) return;
     const spelled = splitSelector(entry.name);
     if (spelled.base === "*") return;
-    candidates.push(
-      candidate({
-        entry,
-        spelled,
-        match: spelled.base,
-        source: {
-          source: "root",
-          battery: null,
-          batteryEntry: null,
-          batteryStatus: null,
-          line: rootLines[index] ?? null,
-        },
-        enforced: !refused,
-      }),
-    );
+    // The rule reaches each server the policy binds its name to.
+    for (const reached of reachedTools(
+      splitSelector(composed.name).base,
+      targets,
+    ))
+      candidates.push(
+        candidate({
+          entry,
+          spelled,
+          ...reached,
+          source: {
+            source: "root",
+            battery: null,
+            batteryEntry: null,
+            batteryStatus: null,
+            line: source?.lines[origin.index] ?? null,
+            environment: origin.key,
+          },
+          enforced: !refused,
+        }),
+      );
   });
-  const targets = new Map(
-    resolution.aliases.map((alias) => [alias.namespace, alias.servers]),
-  );
   // A base waiting only on its target's credentials composes, and so enforces.
   const composed = new Set(
     [...enforcedOf].flatMap(([name, enforced]) =>
@@ -593,12 +640,14 @@ function matchRules(snapshot: CoverageSnapshot) {
       const canonical = CANONICAL_RULE_NAME.exec(spelled.base);
       if (!canonical) continue;
       const [, namespace, toolName] = canonical;
-      for (const prefix of targets.get(namespace) ?? [])
+      for (const target of targets.get(namespace) ?? []) {
+        const { prefix, environmentKey: key } = namespaceParts(target);
         candidates.push(
           candidate({
             entry,
             spelled,
             match: `${prefix}__${toolName}`,
+            environmentKey: key,
             source: {
               source: "battery",
               battery: included.name,
@@ -609,6 +658,7 @@ function matchRules(snapshot: CoverageSnapshot) {
             enforced: !refused && composed.has(included.name),
           }),
         );
+      }
     }
   }
   const byMatch = new Map<string, Candidate[]>();
@@ -649,8 +699,53 @@ type Candidate = {
   rule: CoverageRule;
   /** The full tool name the rule matches. */
   match: string;
+  /**
+   * The environment whose server it reaches, where that environment's
+   * servers are told apart; null for the servers that carry plain names.
+   */
+  environmentKey: string | null;
   kind: Exclude<CoverageKind, "unlisted">;
 };
+
+/**
+ * The tools a composed rule's name reaches, as stored tool names: the name's
+ * namespace stands for the servers the policy binds it to, each one
+ * environment's where its key names one.
+ */
+function reachedTools(
+  name: string,
+  aliases: ReadonlyMap<string, readonly string[]>,
+): Array<Pick<Candidate, "match" | "environmentKey">> {
+  const { serverName, toolName } = parseFullToolName(name);
+  if (serverName === null) return [{ match: name, environmentKey: null }];
+  return reachedBy({ aliases, namespace: serverName }).map(
+    ({ prefix, environmentKey: key }) => ({
+      match: buildFullToolName(prefix, toolName),
+      environmentKey: key,
+    }),
+  );
+}
+
+/**
+ * The rules that reach one tool on one server, in the order they are
+ * checked. `serverKey` is the key of the server's environment where its
+ * servers are told apart, and null where they carry their plain names.
+ */
+function reaching(
+  matched: readonly Candidate[],
+  serverKey: string | null,
+): Candidate[] {
+  return matched.filter((entry) => entry.environmentKey === serverKey);
+}
+
+type WrittenRules = { entries: ToolEntry[]; lines: number[] };
+
+/** A text's `[[policy.tool]]` entries, with each one's header line when all can be located. */
+function writtenRules(content: string): WrittenRules {
+  const entries = toolEntries(content);
+  const lines = toolHeaderLines(content);
+  return { entries, lines: lines.length === entries.length ? lines : [] };
+}
 
 /**
  * `catalogId` reads only that catalog's tools. Each tool's row depends on its
@@ -662,14 +757,24 @@ async function buildReport(
   visibility?: CoverageVisibility,
   catalogId?: string,
 ): Promise<Report> {
-  const [snapshot, inventory] = await Promise.all([
+  const [snapshot, inventory, servers] = await Promise.all([
     openappaBatteriesService.coverageSnapshot(organizationId),
     ToolModel.findCoverageInventory(organizationId, {
       includeAppCatalogs: visibility?.includeAppCatalogs,
       catalogIds: visibility?.inventoryCatalogIds,
       catalogId,
     }),
+    InternalMcpCatalogModel.findWithEnvironment(organizationId),
   ]);
+  // Each server's environment as rules name it, where its servers are told
+  // apart; none where they carry their plain names.
+  const toldApart = new Set(snapshot.lowered.keys);
+  const keyOf = new Map(
+    servers.flatMap((server) => {
+      const key = environmentKey(server.environmentId);
+      return toldApart.has(key) ? [[server.id, key] as const] : [];
+    }),
+  );
   const { composition } = snapshot;
   const { statusOf, fallbackLine, fallback, byMatch } = matchRules(snapshot);
 
@@ -683,7 +788,10 @@ async function buildReport(
   for (const tool of inventory.tools) {
     const { serverName: prefix, toolName } = parseFullToolName(tool.name);
     if (prefix === null) continue;
-    const matched = byMatch.get(tool.name) ?? [];
+    const matched = reaching(
+      byMatch.get(tool.name) ?? [],
+      keyOf.get(tool.catalogId) ?? null,
+    );
     const base = {
       toolId: tool.id,
       catalogId: tool.catalogId,
@@ -822,10 +930,11 @@ function candidate(params: {
   entry: ToolEntry;
   spelled: { base: string; selector: string | null };
   match: string;
+  environmentKey: string | null;
   source: Pick<
     CoverageRule,
     "source" | "battery" | "batteryEntry" | "batteryStatus" | "line"
-  >;
+  > & { environment?: string | null };
   enforced: boolean;
 }): Candidate {
   const { entry, spelled, match, source, enforced } = params;
@@ -834,6 +943,7 @@ function candidate(params: {
   const requires = asRecord(entry.requires) ?? {};
   const rule: CoverageRule = {
     ...source,
+    environment: source.environment ?? null,
     name: spelled.base,
     selector: spelled.selector,
     delta: {
@@ -865,7 +975,7 @@ function candidate(params: {
   else if (rule.annotator !== null || rule.delta.trust || rule.delta.audience)
     kind = "read";
   else kind = "neutral";
-  return { rule, match, kind };
+  return { rule, match, environmentKey: params.environmentKey, kind };
 }
 
 /** An audience as a list, or an object whose `contains` list names it. */

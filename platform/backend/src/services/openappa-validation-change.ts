@@ -2,6 +2,7 @@ import logger from "@/logging";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import { openappaFailure } from "@/openappa/failure";
+import { validationPlace } from "@/openappa/validation-environments";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { publishOpenAppaPolicyChange } from "@/services/openappa-policy-change";
 import {
@@ -55,20 +56,14 @@ async function prepare(params: Caller & PreviewOpenAppaValidationChange) {
     filesByPath.delete(path);
   }
   for (const file of request.changes.upsert) filesByPath.set(file.path, file);
-  if (collection.source === "github") {
-    for (const path of [
-      ...request.changes.upsert.map((file) => file.path),
-      ...request.changes.delete,
-    ])
-      if (
-        !path.startsWith(`${collection.activeDirectory}/`) ||
-        path.slice(collection.activeDirectory.length + 1).includes("/") ||
-        path === source?.path
-      )
-        throw new ApiError(
-          400,
-          "Change only direct .appa files in the configured validation directory",
-        );
+  for (const path of [
+    ...request.changes.upsert.map((file) => file.path),
+    ...request.changes.delete,
+  ]) {
+    const place = validationPlace({ path, ...collection });
+    if ("error" in place) throw new ApiError(400, place.error);
+    if (collection.source === "github" && path === source?.path)
+      throw new ApiError(400, "A validation cannot replace the policy file");
   }
   const files = PolicyTestFilesSchema.parse(
     [...filesByPath.values()].sort((a, b) => a.path.localeCompare(b.path)),

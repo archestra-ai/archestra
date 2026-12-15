@@ -339,6 +339,76 @@ export const AppaTemplateFilesSchema = z.object({
 export type AppaTemplateFiles = z.infer<typeof AppaTemplateFilesSchema>;
 
 /**
+ * The environments' folders under `environments/` beside the policy, as the
+ * last look found them: one per environment, Default included, named for
+ * it, with a manifest that names it by its id, and each deleted one's marked
+ * deleted. When an environment is created, renamed or deleted in Archestra,
+ * the change is proposed as a pull request (a merge request on GitLab).
+ */
+export const AppaEnvironmentFoldersSchema = z.object({
+  /**
+   * `current`: the folders match the environments in Archestra.
+   * `pull_open`: the pull request that brings them in line waits.
+   * `unavailable`: the folders could not be read or proposed for now;
+   * `detail` says why.
+   */
+  state: z.enum(["current", "pull_open", "unavailable"]),
+  /** What the pull request changes, one line each. */
+  changes: z.array(z.string()),
+  pull: z.object({ number: z.number().int(), url: z.string() }).optional(),
+  /**
+   * Whether Archestra merges the pull request once its check passes: a
+   * GitHub App source's only. Someone merges any other.
+   */
+  autoMerge: z.boolean(),
+  /** Why a pull request Archestra merges itself has not merged, when something keeps it. */
+  mergeHeld: z.string().optional(),
+  detail: z.string().optional(),
+  checkedAt: z.string(),
+});
+export type AppaEnvironmentFolders = z.infer<
+  typeof AppaEnvironmentFoldersSchema
+>;
+
+/**
+ * The move of the MCP servers' rules files beside the root policy into the
+ * environments' folders, as the last look after a pull found it. Archestra
+ * proposes it as one pull request, which the App merges once its checks pass
+ * when auto-merge is on, and people review and merge otherwise; once someone
+ * closes it without merging, it is not proposed again.
+ */
+export const AppaEnvironmentsMoveSchema = z.object({
+  /**
+   * `current`: nothing is left to move, or what is left cannot move.
+   * `pull_open`: the pull request waits. `declined`: someone closed it
+   * without merging. `unavailable`: the repository could not be read or
+   * written now; `detail` says why.
+   */
+  state: z.enum(["current", "pull_open", "declined", "unavailable"]),
+  /** The root's server files the move copies, with the environments they go to and whether they leave. */
+  moved: z.array(
+    z.object({
+      path: z.string(),
+      to: z.array(z.string()),
+      removed: z.boolean(),
+    }),
+  ),
+  /** The root's server files that stay, each with why, in plain words. */
+  kept: z.array(z.object({ path: z.string(), reasons: z.array(z.string()) })),
+  pull: z.object({ number: z.number().int(), url: z.string() }).optional(),
+  /**
+   * Whether Archestra merges the pull request once its checks pass: while
+   * auto-merge is on. Someone merges it otherwise.
+   */
+  autoMerge: z.boolean().optional(),
+  /** Why a pull request Archestra merges itself has not merged, when something keeps it. */
+  mergeHeld: z.string().optional(),
+  detail: z.string().optional(),
+  checkedAt: z.string(),
+});
+export type AppaEnvironmentsMove = z.infer<typeof AppaEnvironmentsMoveSchema>;
+
+/**
  * The policy check Archestra posts on the repository's pull requests, whether
  * the credential may post it, and the ruleset that requires it when
  * self-service is on.
@@ -369,6 +439,18 @@ export const AppaGithubSyncStatusSchema = z.object({
   provider: GitProviderSchema,
   /** The template files beside the policy, as the last sync found them; absent before the first sync. */
   templateFiles: AppaTemplateFilesSchema.optional(),
+  /** The environments' folders in the repository, as the last look found them; absent before the first. */
+  environmentFolders: AppaEnvironmentFoldersSchema.optional(),
+  /** The move of the root's server files into the environments' folders, as the last look found it; absent before the first. */
+  environmentsMove: AppaEnvironmentsMoveSchema.optional(),
+  /**
+   * The other pull requests Archestra merges by itself that something keeps
+   * from merging, such as the one that carries a moved server's Guardrails
+   * rules: each by its number, with why it has not merged.
+   */
+  heldMerges: z
+    .array(z.object({ number: z.number().int(), reason: z.string() }))
+    .optional(),
   /** The policy check on the repository's pull requests; absent without a connected source. */
   check: AppaPolicyCheckSchema.optional(),
 });
@@ -407,6 +489,11 @@ export const AppaGithubSyncActionSchema = z.discriminatedUnion("action", [
 /** Whether the caller's organization lets server editors change their own rules now. */
 export const AppaSelfServiceAvailabilitySchema = z.object({
   enabled: z.boolean(),
+  /**
+   * The environments, by id, whose MCP servers' rules the caller's own grants
+   * keep them out of: nothing offers them those servers' rules.
+   */
+  closedEnvironments: z.array(z.string()),
 });
 
 /**
@@ -419,9 +506,124 @@ export const ServerRulesFilesSchema = z.object({
       /** The file's include path, such as `mcp/payments_api.toml`. */
       path: z.string(),
       /** The MCP servers it governs that the member may open. */
-      servers: z.array(z.object({ id: z.string(), name: z.string() })),
+      servers: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          /** The server's environment; null is the Default environment. */
+          environmentId: z.string().nullable(),
+        }),
+      ),
       /** Whether the member may change it from the MCP registry. */
       canEdit: z.boolean(),
     }),
   ),
+});
+
+const CarryOverPullRequestSchema = z.object({
+  number: z.number().int(),
+  url: z.string(),
+});
+
+/**
+ * What became of an MCP server's Guardrails when it was cloned or renamed,
+ * or deleted or restored: `applied` once the clone or the new name carries
+ * them, or they are commented out or back (in the policy at once, or through
+ * a pull request on the policy repository that merged and synced), `pending`
+ * while that pull request is still merging or syncing, `failed` with why
+ * nothing changed. `note` names a part left behind.
+ */
+export const CarriedGuardrailsSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("applied"),
+    pullRequest: CarryOverPullRequestSchema.optional(),
+    note: z.string().optional(),
+  }),
+  z.object({
+    state: z.literal("pending"),
+    pullRequest: CarryOverPullRequestSchema,
+    reason: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  z.object({ state: z.literal("failed"), reason: z.string() }),
+]);
+export type CarriedGuardrails = z.infer<typeof CarriedGuardrailsSchema>;
+
+/** One policy text a move of a server's Guardrails rules writes, before and after. */
+const ServerRulesMoveDocumentSchema = z.object({
+  /** The file in the policy repository, or the policy it is without Git sync. */
+  path: z.string(),
+  change: z.enum(["added", "changed", "removed"]),
+  before: z.string(),
+  after: z.string(),
+  /** The change as a unified diff, with the lines around each part of it. */
+  diff: z.string(),
+  /**
+   * What the text is: an environment's policy, the rules file of the MCP
+   * server beside it, which its editors change through self-service, or the
+   * manifest of an environment's new folder.
+   */
+  kind: z.enum(["policy", "server_rules", "manifest"]),
+  /** The environment it is of, by name. */
+  environment: z.string(),
+  /**
+   * `before` and `after` hold only the rules written for the server's tools:
+   * the caller may not read the rest of this policy.
+   */
+  partial: z.boolean().optional(),
+});
+
+/**
+ * What moving an MCP server to another environment does with its Guardrails
+ * rules, before the move is made: nothing (`none`), the texts it writes
+ * (`moves`), the texts either answer writes where the policy it goes to
+ * already holds rules for its name (`choice`), or why it is refused.
+ */
+export const ServerRulesMovePreviewSchema = z.object({
+  /** The environments it leaves and goes to, by name. */
+  from: z.string(),
+  to: z.string(),
+  /** How the rules get there: saved in the policy, or through a pull request. */
+  delivery: z.enum(["policy", "pull_request"]),
+  outcome: z.enum(["none", "moves", "choice", "refused"]),
+  /** Why it is refused, or what the choice is about. */
+  reason: z.string().optional(),
+  /** With `none`: the server has rules of its own where it is, and they stay there. */
+  rulesStay: z.boolean().optional(),
+  documents: z.array(ServerRulesMoveDocumentSchema).optional(),
+  choices: z
+    .object({
+      replace: z.array(ServerRulesMoveDocumentSchema),
+      keep: z.array(ServerRulesMoveDocumentSchema),
+    })
+    .optional(),
+});
+export type ServerRulesMovePreview = z.infer<
+  typeof ServerRulesMovePreviewSchema
+>;
+
+/**
+ * How far the pull request that carries a moved server's Guardrails rules
+ * has come: `opened` while it waits for its checks and its merge, `merged`
+ * until Git sync has applied it, `applied`, or `closed` without a merge.
+ */
+export const ServerRulesMoveProgressSchema = z.object({
+  state: z.enum(["opened", "merged", "applied", "closed"]),
+  pullRequest: z.object({ number: z.number().int(), url: z.string() }),
+  /** Why it has not merged by itself, when something keeps it. */
+  held: z.string().optional(),
+  /** What keeps Git sync from applying the merge. */
+  syncError: z.string().optional(),
+});
+export type ServerRulesMoveProgress = z.infer<
+  typeof ServerRulesMoveProgressSchema
+>;
+
+/**
+ * Whether a clone of the server carries Guardrails over, and how: in the
+ * policy itself, or through a pull request on the policy repository.
+ */
+export const ServerRulesCarryOverSchema = z.object({
+  carried: z.boolean(),
+  delivery: z.enum(["policy", "pull_request"]),
 });

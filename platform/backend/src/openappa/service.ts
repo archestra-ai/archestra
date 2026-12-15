@@ -22,6 +22,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { LRUCacheManager } from "@/cache-manager";
 import config from "@/config";
 import { encryptEncryptedChatValue } from "@/content-encryption/encrypted-chat";
 import { getDatabaseConnectionString } from "@/database";
@@ -58,6 +59,15 @@ import {
   openappaEncryptedChat,
   withOpenappaContentEncryption,
 } from "@/openappa/encrypted-chat";
+import {
+  boundIdentities,
+  type ComposedNames,
+  composedNames,
+  environmentTool,
+  plainReviewText,
+  plainToolName,
+  plainToolNames,
+} from "@/openappa/environment-identities";
 import {
   OpenappaRefusal,
   OpenappaRootOnlyError,
@@ -264,6 +274,8 @@ const NativeDecisionSchema = z
       decision: z.literal("mcp_result"),
       ...RefusalOutcomeFields,
       result: CallToolResultSchema.optional(),
+      // Set on a peer message that was read: the result is its sender's text.
+      peer_read: z.literal(true).optional(),
       offer: z
         .object({ status: z.enum(["known", "unknown"]) })
         .strict()
@@ -850,7 +862,7 @@ function sessionDispatch(session: OpenAppaSession, policy: SharedPolicy) {
           (encryption) => module.dispatchToolCalls(input, policy, encryption),
         ),
       ctx.policy,
-      (raw) => {
+      (raw, policy) => {
         const replies = z
           .array(
             z.union([
@@ -882,7 +894,9 @@ function sessionDispatch(session: OpenAppaSession, policy: SharedPolicy) {
             },
           );
         }
-        return replies;
+        return replies.map((reply) =>
+          "error" in reply ? reply : withPlainToolNames(reply, policy),
+        );
       },
     );
   };
@@ -937,8 +951,8 @@ async function withRuntime(
   ) => Promise<string>,
   batchPolicy?: DispatchPolicy,
 ) {
-  return withRuntimeResult(organizationId, call, batchPolicy, (raw) =>
-    NativeDecisionSchema.parse(raw),
+  return withRuntimeResult(organizationId, call, batchPolicy, (raw, policy) =>
+    withPlainToolNames(NativeDecisionSchema.parse(raw), policy),
   );
 }
 
@@ -949,7 +963,8 @@ async function withRuntimeResult<T>(
     policy: DispatchPolicy,
   ) => Promise<string>,
   batchPolicy: DispatchPolicy | undefined,
-  parse: (raw: unknown) => T,
+  /** Reads the runtime's reply, with the policy it was decided under. */
+  parse: (raw: unknown, policy: DispatchPolicy) => T,
 ) {
   let policy =
     batchPolicy ??
@@ -963,11 +978,92 @@ async function withRuntimeResult<T>(
             source: "dispatch",
             attempt,
           });
-        return parse(JSON.parse(await call(module, policy)));
+        return parse(JSON.parse(await call(module, policy)), policy);
       },
     });
   } catch (error) {
     throw await dispatchFailure({ organizationId, error });
+  }
+}
+
+/**
+ * A decision whose own words name each tool the way it is called, not by the
+ * identity its server is ruled under: see `plainToolNames`. What a tool, a
+ * subagent or another agent's message says is left as it is, and so is the
+ * call a review shows. A block's feedback is rewritten whole: a hint the
+ * policy's author wrote for it reads plainly too, if it happens to hold a
+ * name the composed policy names.
+ */
+function withPlainToolNames(
+  decision: NativeDecision,
+  policy: DispatchPolicy,
+): NativeDecision {
+  const plain = (text: string) =>
+    text.includes(".")
+      ? plainToolNames({ text, names: composedNamesOf(policy) })
+      : text;
+  switch (decision.decision) {
+    case "deny_call":
+      return {
+        ...decision,
+        feedback: plain(decision.feedback),
+        ...(decision.approved_output === undefined
+          ? {}
+          : { approved_output: plain(decision.approved_output) }),
+        ...(decision.review
+          ? {
+              review: decision.review.map((entry) => ({
+                ...entry,
+                text: entry.text.includes(".")
+                  ? plainReviewText({
+                      text: entry.text,
+                      names: composedNamesOf(policy),
+                    })
+                  : entry.text,
+              })),
+            }
+          : {}),
+      };
+    case "refuse":
+      return { ...decision, detail: plain(decision.detail) };
+    case "block":
+      return {
+        ...decision,
+        ...(decision.feedback === undefined
+          ? {}
+          : { feedback: plain(decision.feedback) }),
+        ...(decision.output_source === "runtime" &&
+        decision.approved_output !== undefined
+          ? { approved_output: plain(decision.approved_output) }
+          : {}),
+      };
+    case "replace_output":
+      return decision.output_source === "runtime"
+        ? { ...decision, approved_output: plain(decision.approved_output) }
+        : decision;
+    case "mcp_result":
+      if (decision.output_source !== "runtime" || decision.peer_read)
+        return decision;
+      return {
+        ...decision,
+        ...(decision.approved_output === undefined
+          ? {}
+          : { approved_output: plain(decision.approved_output) }),
+        ...(decision.result
+          ? {
+              result: {
+                ...decision.result,
+                content: decision.result.content.map((part) =>
+                  part.type === "text"
+                    ? { ...part, text: plain(part.text) }
+                    : part,
+                ),
+              },
+            }
+          : {}),
+      };
+    default:
+      return decision;
   }
 }
 
@@ -1049,6 +1145,65 @@ async function effectivePolicy(
       }
     },
   });
+}
+
+/**
+ * The environment identities each composition binds, by its hash: read once
+ * per composition, not once per call.
+ */
+const boundByComposition = new LRUCacheManager<ReadonlySet<string>>({
+  maxSize: 64,
+  defaultTtl: 60 * 60 * 1000,
+});
+
+/** The names each composition wrote, by its hash: see `composedNames`. */
+const namesByComposition = new LRUCacheManager<ComposedNames>({
+  maxSize: 64,
+  defaultTtl: 60 * 60 * 1000,
+});
+
+/**
+ * The names composition wrote into the policy the organization is served. A
+ * policy that cannot be read holds none here: its reader says so where it
+ * matters.
+ */
+async function servedNames(organizationId: string): Promise<ComposedNames> {
+  try {
+    const served =
+      await openappaBatteriesService.getEffectivePolicy(organizationId);
+    return composedNamesOf({
+      content: served.content,
+      compositionHash: served.contentHash,
+    });
+  } catch (error) {
+    logger.warn(
+      { err: error },
+      "OpenAPPA could not read the policy to name a reviewed tool",
+    );
+    return { identities: new Set(), annotators: new Set() };
+  }
+}
+
+function boundIdentitiesOf(
+  policy: Pick<DispatchPolicy, "content" | "compositionHash">,
+): ReadonlySet<string> {
+  const key = policy.compositionHash;
+  const cached = key ? boundByComposition.get(key) : undefined;
+  if (cached) return cached;
+  const bound = boundIdentities(policy.content);
+  if (key) boundByComposition.set(key, bound);
+  return bound;
+}
+
+function composedNamesOf(
+  policy: Pick<DispatchPolicy, "content" | "compositionHash">,
+): ComposedNames {
+  const key = policy.compositionHash;
+  const cached = key ? namesByComposition.get(key) : undefined;
+  if (cached) return cached;
+  const names = composedNames(policy.content);
+  if (key) namesByComposition.set(key, names);
+  return names;
 }
 
 /** One policy read shared by a batch of dispatches, taken by the first of them. */
@@ -1777,6 +1932,8 @@ export async function evaluateToolCalls(
   options: {
     canonicalize: ToolNameCanonicalizer;
     nativeDispatch?: ToolNameResolution["nativeDispatch"];
+    /** The environment a tool call is attributed to, by its key. */
+    environmentKeyOf?: ToolNameResolution["environmentKeyOf"];
     isUserQuestion?: (name: string, namespace?: string) => boolean;
     /** Compat only: recognize a `run_tool` wrapper behind any client label. */
     looseRunToolDispatch?: boolean;
@@ -1944,6 +2101,21 @@ export async function evaluateToolCalls(
         !declaresTool((await policy()).content, canonicalTool)
           ? SUBAGENT_TOOL
           : canonicalTool;
+      // The server as its environment tells it apart, where the composed
+      // policy binds it: the name the engine rules the call under. The model
+      // keeps its own spelling, and arguments are read by the tool's name.
+      const environmentKey = options.environmentKeyOf?.(
+        call.name,
+        call.namespace,
+      );
+      const identity =
+        environmentKey === undefined
+          ? tool
+          : environmentTool({
+              tool,
+              environmentKey,
+              bound: boundIdentitiesOf(await policy()),
+            });
       const spelling =
         spawnRetrySpelling({
           call,
@@ -1951,7 +2123,7 @@ export async function evaluateToolCalls(
           spawn,
           canonicalize: options.canonicalize,
         }) ??
-        (tool === canonicalTool
+        (identity === canonicalTool
           ? undefined
           : target.isRunToolDispatchTarget
             ? canonicalTool
@@ -1962,7 +2134,7 @@ export async function evaluateToolCalls(
       const event = {
         event: "tool_call",
         operation_id: `call:${call.id}`,
-        tool,
+        tool: identity,
         ...(spelling ? { spelling } : {}),
         ...(target.isRunToolDispatchTarget || target.isNativeDispatchTarget
           ? { dispatch: call.name }
@@ -3271,12 +3443,26 @@ export async function loadOfferReview(params: {
       ),
     );
     if (!result) return null;
+    // A requirement or an attention mark holds the call's or the author's own
+    // words, so the scope is returned as it is.
     const scope = parseReviewScope(result.scope);
+    // The reviewer reads each tool by the name the agent calls it under, and
+    // the call's arguments exactly as they are.
+    const names =
+      result.tool?.includes(".") || result.text.includes(".")
+        ? await servedNames(params.organizationId)
+        : null;
     return {
       offer_id: result.offerId,
-      text: result.text,
+      text: names ? plainReviewText({ text: result.text, names }) : result.text,
       session_id: result.sessionId,
-      ...(result.tool ? { tool: result.tool } : {}),
+      ...(result.tool
+        ? {
+            tool: names
+              ? plainToolName({ tool: result.tool, names })
+              : result.tool,
+          }
+        : {}),
       ...(result.arguments ? { arguments: result.arguments } : {}),
       ...(scope ? { scope } : {}),
       ...(result.hint ? { hint: result.hint } : {}),

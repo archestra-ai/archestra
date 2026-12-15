@@ -1781,6 +1781,7 @@ async function handleObservedLLMProxy<
         declarations: gatewayToolDeclarations,
         internalChat: isInternalChat,
         clientBindings,
+        agentId: resolvedAgent.id,
       });
     grokDeferred?.bindIdentity(toolIdentity);
 

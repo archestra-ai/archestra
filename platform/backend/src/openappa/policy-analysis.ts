@@ -6,7 +6,8 @@ import type { GuardrailsMode, PersonApproval } from "@/types/guardrails-policy";
 /**
  * What `content` shadows, changes and auto-approves next to `previous` (null: a
  * first policy), each composed as this deployment would compose it, with the
- * deployment's mode and person approval. Advisory: no call is checked. A side
+ * deployment's mode and person approval. With `level`, both are one
+ * environment's own policy, composed under the root. Advisory: no call is checked. A side
  * that does not compose, or an analysis that fails, gives `error` instead.
  * An `existing` shadowing is kept only on a tool the change touches, and never
  * between one battery's own rules; at most MAX_SHADOWING findings, new first.
@@ -15,14 +16,23 @@ export async function analyzePolicyChange(params: {
   organizationId: string;
   content: string;
   previous: string | null;
+  /**
+   * The root both texts are composed under, when they are one environment's
+   * own policy: its key, and the root as it is saved.
+   */
+  level?: { key: string; root: string };
 }): Promise<PolicyChangeAnalysis> {
   try {
+    const composed = (content: string) =>
+      composedInput({
+        organizationId: params.organizationId,
+        content,
+        ...(params.level ? { level: params.level } : {}),
+      });
     const [{ mode, personApproval }, current, proposed] = await Promise.all([
       getGuardrailsDeployment(),
-      params.previous === null
-        ? null
-        : composedInput(params.organizationId, params.previous),
-      composedInput(params.organizationId, params.content),
+      params.previous === null ? null : composed(params.previous),
+      composed(params.content),
     ]);
     const { analyzeOpenappaPolicy } = await import("@archestra/openappa-rs");
     const analysis = PolicyAnalysisSchema.parse(
@@ -41,10 +51,13 @@ export async function analyzePolicyChange(params: {
         (a, b) =>
           Number(a.status === "existing") - Number(b.status === "existing"),
       );
-    return {
-      deployment: { mode, personApproval },
+    const found = {
       ...analysis,
       shadowing: shadowing.slice(0, MAX_SHADOWING),
+    };
+    return {
+      deployment: { mode, personApproval },
+      ...(params.level ? underPlainNames(found, params.level.key) : found),
       ...(shadowing.length > MAX_SHADOWING && {
         shadowingOmitted: shadowing.length - MAX_SHADOWING,
       }),
@@ -94,11 +107,45 @@ function toolOf(rule: RuleRef): string {
   return rule.tool.split("(", 1)[0] ?? rule.tool;
 }
 
-async function composedInput(organizationId: string, content: string) {
-  const composed = await openappaBatteriesService.composeInDeployment({
-    organizationId,
-    content,
-  });
+/**
+ * An analysis as one environment's policy names its tools. The composition
+ * rules that environment's servers as `<server>.<key>`; every `tool` it names
+ * that way reads as the policy writes it, `<server>__<tool>`. A witness's
+ * arguments are left as they are.
+ */
+function underPlainNames<T>(value: T, key: string): T {
+  if (Array.isArray(value))
+    return value.map((entry) => underPlainNames(entry, key)) as T;
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, entry]) => [
+      name,
+      name === "arguments"
+        ? entry
+        : name === "tool" && typeof entry === "string"
+          ? entry
+              .replace(`.${key}__`, "__")
+              .replace(new RegExp(`^(mcp/[^/]+)\\.${key}/`), "$1/")
+          : underPlainNames(entry, key),
+    ]),
+  ) as T;
+}
+
+async function composedInput(params: {
+  organizationId: string;
+  content: string;
+  level?: { key: string; root: string };
+}) {
+  const { organizationId, content, level } = params;
+  const composed = await openappaBatteriesService.composeInDeployment(
+    level
+      ? {
+          organizationId,
+          content: level.root,
+          level: { key: level.key, content },
+        }
+      : { organizationId, content },
+  );
   if (composed.input === null)
     throw new Error(
       `the policy does not compose: ${composed.refusal.join("; ")}`,

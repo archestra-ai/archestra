@@ -1,18 +1,24 @@
 import { createHash } from "node:crypto";
 import {
   ARCHESTRA_TOOL_SHORT_NAMES,
+  catalogToolPrefix,
   TOOL_ASK_USER_SHORT_NAME,
   TOOL_RUN_COMMAND_SHORT_NAME,
 } from "@archestra/shared";
 import ipaddr from "ipaddr.js";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { hasAnyAgentTypeAdminPermission } from "@/auth";
+import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
+import EnvironmentModel from "@/models/environment";
+import EnvironmentResourceDefaultModel from "@/models/environment-resource-default";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
+import OrganizationModel from "@/models/organization";
 import ToolModel from "@/models/tool";
 import { ARCHESTRA_BATTERY } from "@/openappa/archestra-audience";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -23,12 +29,33 @@ import {
   openappaDeclarations,
   type PolicyResolution,
 } from "@/openappa/declarations";
+import { environmentPathOf } from "@/openappa/environment-folders";
+import { serverAliases } from "@/openappa/environment-identities";
+import {
+  DEFAULT_ENVIRONMENT_KEY,
+  environmentKey,
+} from "@/openappa/environment-key";
+import {
+  type EnvironmentLevel,
+  environmentLevelErrors,
+  environmentView,
+  holdsOverrides,
+  type LoweredRoot,
+  levelWarnings,
+  lowerEnvironmentLevels,
+} from "@/openappa/environment-levels";
 import {
   formatHostClientCodingAliases,
   formatHostClientSessionToolRules,
   formatHostClientSubagentToolRules,
 } from "@/openappa/host-tool-rules";
-import { withoutRepositoryIncludes } from "@/openappa/policy-text";
+import {
+  asRecord,
+  parsePolicyToml,
+  repositoryIncludePaths,
+  serverRulesFolderOf,
+  withoutRepositoryIncludes,
+} from "@/openappa/policy-text";
 import {
   classifyRuleTarget,
   type RuleTarget,
@@ -39,10 +66,28 @@ import { CredentialAccess } from "@/services/credential-access";
 import { CURSOR_WEB_SETUP_POLICY_TOOL } from "@/services/cursor-web-setup-tool-name";
 import { DOCS_MCP_TOOL_NAMES } from "@/services/docs-mcp-tool-names";
 import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import { SKILL_SANDBOX_TOOL_RESULTS_DIR } from "@/skills-sandbox/runtime-image";
 import { ApiError } from "@/types";
-import type { GuardrailsPolicy } from "@/types/guardrails-policy";
+import type {
+  GuardrailsEnvironmentPolicy,
+  GuardrailsEnvironmentPolicyFiles,
+  GuardrailsPolicy,
+  GuardrailsPolicyEnvironment,
+} from "@/types/guardrails-policy";
 import type { PolicyTestFile } from "@/types/openappa-policy-tests";
+
+/**
+ * A named environment's level read as another text than its stored one, for
+ * a check before it is saved. `written` is given when `content` already has
+ * its repository files folded in, as a pull folds a commit's; it is then the
+ * text as written.
+ */
+export type LevelReplacement = {
+  key: string;
+  content: string;
+  written?: string;
+};
 
 /**
  * A document and the revision it would replace, resolved together with the
@@ -102,6 +147,17 @@ async function deploymentRefusal(params: {
   organizationId: string;
   content: string;
   previous: string;
+  /**
+   * The environment whose level is the document being checked: `content` and
+   * `previous` are then the root both are composed under, unchanged.
+   */
+  level?: { key: string; content: string; previous: string };
+  /**
+   * Levels `content` is composed with, read as these texts instead of the
+   * stored ones, as a pull checks a commit's; `previous` is composed with
+   * the stored ones.
+   */
+  levels?: readonly LevelReplacement[];
 }): Promise<{
   errors: string[];
   warnings: string[];
@@ -111,21 +167,32 @@ async function deploymentRefusal(params: {
    */
   composed: () => Promise<string | null>;
 }> {
-  const { organizationId, content, previous } = params;
+  const { organizationId, content, previous, level } = params;
   const submitted = await openappaBatteriesService.composeInDeployment({
     organizationId,
     content,
+    ...(level
+      ? { level: { key: level.key, content: level.content } }
+      : params.levels
+        ? { level: params.levels }
+        : {}),
   });
   const composed = async () => submitted.composed;
   if (submitted.refusal.length === 0)
     return { errors: [], warnings: [], composed };
+  const unchanged = level
+    ? level.previous === level.content
+    : previous === content && params.levels === undefined;
   const kept = new Set(
-    previous === content
+    unchanged
       ? submitted.refusal
       : (
           await openappaBatteriesService.composeInDeployment({
             organizationId,
             content: previous,
+            ...(level
+              ? { level: { key: level.key, content: level.previous } }
+              : {}),
           })
         ).refusal,
   );
@@ -194,6 +261,325 @@ export const guardrailsPolicyService = {
     );
   },
 
+  /**
+   * An environment's own level of the policy: its latest saved text, or an
+   * empty one while it has none. `environment` is the environment's id. The
+   * built-in environment has no level, so it reads as empty whatever is
+   * stored under its key: its policy is the policy itself. A request that
+   * names an environment for its own level is refused that one first, by
+   * `requireNamedEnvironment`.
+   */
+  async getLevel(params: {
+    organizationId: string;
+    environment: string;
+  }): Promise<GuardrailsEnvironmentPolicy> {
+    requireEnabled();
+    const { organizationId } = params;
+    const environmentRef = environmentKey(params.environment);
+    return (
+      (environmentRef === DEFAULT_ENVIRONMENT_KEY
+        ? null
+        : await GuardrailsEnvironmentPolicyModel.findLatest({
+            organizationId,
+            environmentRef,
+          })) ?? {
+        organizationId,
+        environmentRef,
+        revision: 0,
+        content: "",
+        contentHash: hash(""),
+        updatedAt: null,
+        updatedBy: null,
+      }
+    );
+  },
+
+  /**
+   * The repository files a named environment's level includes, in include
+   * order, as composition folds them in: read from the environment's own
+   * folder at the commit Git sync accepted. None without Git sync, for a
+   * level that includes none, and while they cannot be read: the
+   * composition's own notice says why then.
+   */
+  async levelFiles(params: {
+    organizationId: string;
+    environment: string;
+  }): Promise<GuardrailsEnvironmentPolicyFiles> {
+    const { organizationId } = params;
+    const level = await this.getLevel(params);
+    if (repositoryIncludePaths(level.content).length === 0)
+      return { files: [] };
+    const [root, source] = await Promise.all([
+      GuardrailsPolicyModel.findLatest(organizationId),
+      OpenAppaGithubSyncModel.find(organizationId),
+    ]);
+    const folded = (
+      await openappaRepositoryIncludes.foldLevelsAccepted({
+        organizationId,
+        levels: [{ key: level.environmentRef, content: level.content }],
+        root: root?.content ?? initialPolicy(),
+      })
+    ).get(level.environmentRef);
+    const paths = (folded?.included ?? []).map((file) => file.path);
+    if (paths.length === 0) return { files: [] };
+    const texts = await openappaRepositoryIncludes.readAccepted({
+      organizationId,
+      paths,
+    });
+    const servers = serverRulesFolderOf(source);
+    return {
+      files: paths.flatMap((path) => {
+        const content = texts.get(path);
+        if (content === undefined) return [];
+        const place = environmentPathOf(path, servers);
+        return [
+          {
+            path,
+            name: place ? path.slice(place.folder.length + 1) : path,
+            mcpServerRules: place?.file === "server",
+            content,
+          },
+        ];
+      }),
+    };
+  },
+
+  /**
+   * Every named environment's level as composition reads it: one for each
+   * named environment that holds an MCP server or has a text of its own. The
+   * built-in environment has none: its servers are ruled by the policy
+   * itself, and a text stored or passed under its key is never read.
+   * `replacing` reads one environment's level, or several, as the given
+   * texts, for a check before they are saved. Under Git sync, a level that
+   * includes repository files has them folded in from its own folder at the
+   * accepted commit, as the root has its own.
+   */
+  async levels(params: {
+    organizationId: string;
+    /** The root as written, when the caller already read it. */
+    root?: string;
+    replacing?: LevelReplacement | readonly LevelReplacement[];
+    /** A server to leave out: one that is being deleted. */
+    except?: string;
+  }): Promise<{
+    levels: EnvironmentLevel[];
+    /**
+     * The key of the named environment each server is in, by catalog id. A
+     * built-in server, which serves every environment, and a server of the
+     * built-in environment have none: they are ruled under their plain names.
+     */
+    environmentOf: Map<string, string>;
+    /**
+     * Why a level's repository files could not be folded in; that level is
+     * then read without them, and a composition with it is refused.
+     */
+    foldErrors?: string[];
+  }> {
+    const { organizationId } = params;
+    const [servers, stored] = await Promise.all([
+      InternalMcpCatalogModel.findWithEnvironment(organizationId),
+      GuardrailsEnvironmentPolicyModel.findLatestForOrganization(
+        organizationId,
+      ),
+    ]);
+    const live = await EnvironmentModel.findNamesForOrganization(
+      organizationId,
+      stored.map((level) => level.environmentRef),
+    );
+    const contents = new Map<string, string>();
+    for (const level of stored)
+      // A deleted environment's text stays as its record and rules nothing.
+      if (live.has(level.environmentRef))
+        contents.set(level.environmentRef, level.content);
+    // A level read folded already keeps the text it was written as.
+    const written = new Map<string, string>();
+    for (const replacement of replacementsOf(params.replacing)) {
+      if (replacement.key === DEFAULT_ENVIRONMENT_KEY) continue;
+      contents.set(replacement.key, replacement.content);
+      if (replacement.written !== undefined)
+        written.set(replacement.key, replacement.written);
+    }
+    const foldErrors: string[] = [];
+    const including = [...contents].filter(
+      ([key, content]) =>
+        !written.has(key) && repositoryIncludePaths(content).length > 0,
+    );
+    if (including.length > 0) {
+      const folded = await openappaRepositoryIncludes.foldLevelsAccepted({
+        organizationId,
+        levels: including.map(([key, content]) => ({ key, content })),
+        root:
+          params.root ??
+          (await GuardrailsPolicyModel.findLatest(organizationId))?.content ??
+          initialPolicy(),
+      });
+      for (const [key, result] of folded) {
+        if (result.errors.length > 0) {
+          foldErrors.push(...result.errors);
+          continue;
+        }
+        written.set(key, contents.get(key) ?? "");
+        contents.set(key, result.content);
+      }
+    }
+    const { serversOf, environmentOf } = serversByEnvironment(
+      servers.filter((server) => server.id !== params.except),
+    );
+    serversOf.delete(DEFAULT_ENVIRONMENT_KEY);
+    for (const [id, key] of environmentOf)
+      if (key === DEFAULT_ENVIRONMENT_KEY) environmentOf.delete(id);
+    return {
+      levels: [...new Set([...contents.keys(), ...serversOf.keys()])]
+        .sort()
+        .map((key) => {
+          const text = written.get(key);
+          return {
+            key,
+            content: contents.get(key) ?? "",
+            ...(text === undefined ? {} : { written: text }),
+            servers: [...(serversOf.get(key) ?? [])].sort(),
+          };
+        }),
+      environmentOf,
+      ...(foldErrors.length > 0 ? { foldErrors } : {}),
+    };
+  },
+
+  /**
+   * The tool prefixes of each environment's servers, by environment key, the
+   * built-in environment's under `default`: the servers rules can name.
+   */
+  async environmentServers(
+    organizationId: string,
+  ): Promise<Map<string, Set<string>>> {
+    return serversByEnvironment(
+      await InternalMcpCatalogModel.findWithEnvironment(organizationId),
+    ).serversOf;
+  },
+
+  /**
+   * A root as composition reads it, with every named environment's level
+   * written in.
+   */
+  async lowered(params: {
+    organizationId: string;
+    /** The root, with its repository files folded in after its own rules. */
+    root: string;
+    /** The root as written, when `root` has files folded in. */
+    written?: string;
+    replacing?: LevelReplacement | readonly LevelReplacement[];
+  }): Promise<LoweredRoot> {
+    const { levels } = await this.levels({
+      ...params,
+      root: params.written ?? params.root,
+    });
+    return lowerEnvironmentLevels({
+      root: params.root,
+      ...(params.written === undefined ? {} : { written: params.written }),
+      levels,
+    });
+  },
+
+  /**
+   * The environments as the policy lists them. The built-in one comes
+   * first: its policy is the policy itself, so its revision is the policy's
+   * and the caller may change it when they may change the policy. Then each
+   * named environment whose own level the caller may read, with whether that
+   * level holds anything of its own. One that holds nothing follows the
+   * built-in environment's policy alone.
+   */
+  async listEnvironments(params: {
+    organizationId: string;
+    userId: string;
+  }): Promise<GuardrailsPolicyEnvironment[]> {
+    requireEnabled();
+    const { organizationId, userId } = params;
+    const [
+      defaultName,
+      root,
+      rows,
+      defaults,
+      { levels },
+      serversOf,
+      stored,
+      mayUpdate,
+    ] = await Promise.all([
+      defaultEnvironmentName(organizationId),
+      GuardrailsPolicyModel.findLatest(organizationId),
+      EnvironmentModel.listForOrganization(organizationId),
+      EnvironmentResourceDefaultModel.getForOrganization(organizationId),
+      this.levels({ organizationId }),
+      this.environmentServers(organizationId),
+      GuardrailsEnvironmentPolicyModel.findLatestForOrganization(
+        organizationId,
+      ),
+      userHasPermission(userId, organizationId, "guardrailsPolicy", "update"),
+    ]);
+    const access = await levelAccess({
+      organizationId,
+      userId,
+      environmentIds: rows.map((row) => row.id),
+    });
+    const revisions = new Map(
+      stored.map((level) => [level.environmentRef, level.revision]),
+    );
+    const levelOf = new Map(levels.map((level) => [level.key, level]));
+    const preferred = environmentKey(defaults.mcpRegistry);
+    return [
+      {
+        id: DEFAULT_ENVIRONMENT_KEY,
+        name: defaultName,
+        isDefault: true,
+        newServersDefault: preferred === DEFAULT_ENVIRONMENT_KEY,
+        hasOverrides: false,
+        revision: root?.revision ?? 0,
+        servers: serversOf.get(DEFAULT_ENVIRONMENT_KEY)?.size ?? 0,
+        canUpdate: mayUpdate,
+      },
+      ...rows
+        .map((row) => ({ id: environmentKey(row.id), name: row.name }))
+        .filter(({ id }) => access.readable(id))
+        .map(({ id, name }) => {
+          const level = levelOf.get(id);
+          return {
+            id,
+            name,
+            isDefault: false,
+            newServersDefault: id === preferred,
+            hasOverrides: level ? holdsOverrides(level.content) : false,
+            revision: revisions.get(id) ?? 0,
+            servers: level?.servers.length ?? 0,
+            canUpdate: access.changeable(id),
+          };
+        }),
+    ];
+  },
+
+  /**
+   * The served policy as one environment follows it. For a named environment
+   * that is the policy with the environment's own level applied, under the
+   * names its own servers carry. For the built-in one (`default`) it is the
+   * policy alone, with every named environment's own rules left out.
+   */
+  async effectiveFor(params: {
+    organizationId: string;
+    environment: string;
+  }): Promise<{ content: string | null }> {
+    requireEnabled();
+    const { organizationId } = params;
+    const key = environmentKey(params.environment);
+    const [composed, root] = await Promise.all([
+      openappaBatteriesService.servedComposition(organizationId),
+      this.get(organizationId),
+    ]);
+    if (composed === null) return { content: null };
+    const { keys } = await this.lowered({
+      organizationId,
+      root: root.content,
+    });
+    return { content: environmentView({ composed, key, keys }) };
+  },
+
   annotate() {
     requireEnabled();
     return {
@@ -236,6 +622,12 @@ export const guardrailsPolicyService = {
       files?: ReadonlyMap<string, string>;
       /** False skips the lines' fallback warnings, for a caller that reads only errors. */
       lineWarnings?: false;
+      /**
+       * Environments' levels the text is composed with instead of their
+       * stored ones, as a pull checks a commit's; the previous revision is
+       * composed with the stored ones.
+       */
+      levels?: readonly LevelReplacement[];
     },
   ): Promise<{ valid: boolean; errors: string[]; warnings: string[] }> {
     requireEnabled();
@@ -286,6 +678,14 @@ export const guardrailsPolicyService = {
           organizationId,
           resolution,
         }),
+        lowered: (
+          await this.lowered({
+            organizationId,
+            root: content,
+            written: text,
+            ...(params.levels ? { replacing: params.levels } : {}),
+          })
+        ).content,
       });
       if ((composed.content ?? null) === null) errors.push(...composed.errors);
       else {
@@ -293,6 +693,7 @@ export const guardrailsPolicyService = {
           organizationId,
           content,
           previous,
+          ...(params.levels ? { levels: params.levels } : {}),
         });
         errors.push(...deployed.errors);
         warnings.push(...deployed.warnings);
@@ -314,7 +715,7 @@ export const guardrailsPolicyService = {
   },
 
   /**
-   * What the root rules `content` adds or changes against `previous` point at,
+   * What the rules `content` adds or changes against `previous` point at,
    * checked against catalog and observed proxy tools visible to the caller,
    * so the answer never reveals a tool the caller could not otherwise see.
    */
@@ -323,6 +724,13 @@ export const guardrailsPolicyService = {
     userId: string;
     content: string;
     previous: string;
+    /**
+     * The environment whose level `content` is: its rules are then checked
+     * against that environment's servers alone, under the root's
+     * `[aliases.mcp]` lines it leaves as they are.
+     */
+    environment?: string;
+    rootAliases?: ReadonlyMap<string, readonly string[]>;
   }): Promise<RuleTarget[]> {
     const names = touchedRuleNames(params.content, params.previous);
     if (names.length === 0) return [];
@@ -334,13 +742,24 @@ export const guardrailsPolicyService = {
     const [{ tools }, proxyTools] = await Promise.all([
       ToolModel.findCoverageInventory(params.organizationId, {
         includeAppCatalogs: true,
-        catalogIds: visibleCatalogIds,
+        catalogIds: params.environment
+          ? await catalogsIn({
+              organizationId: params.organizationId,
+              environment: params.environment,
+              among: visibleCatalogIds,
+            })
+          : visibleCatalogIds,
       }),
       ToolModel.findProxyToolNames({
         organizationId: params.organizationId,
         userId: params.userId,
         isAgentAdmin,
       }),
+    ]);
+    // An environment's own lines stand ahead of the root's for its rules.
+    const aliases = new Map([
+      ...(params.rootAliases ?? []),
+      ...serverAliases(params.content),
     ]);
     // Built-in tools exist in code even when a feature flag keeps one unseeded.
     const inventory = new Set([
@@ -350,11 +769,13 @@ export const guardrailsPolicyService = {
         archestraMcpBranding.getToolName(name),
       ),
     ]);
-    return names.map((name) => classifyRuleTarget(name, inventory));
+    return names.map((name) =>
+      classifyRuleTarget(name, inventory, { aliases }),
+    );
   },
 
   /**
-   * Save a new revision of the organization's policy.
+   * Save a new revision of the policy.
    *
    * Every user-driven write of the text passes here, so this is where a credential
    * grant — an organization credential's value reaching a battery's helper sandbox,
@@ -425,7 +846,310 @@ export const guardrailsPolicyService = {
     }
     return { ...saved, warnings: validation.warnings };
   },
+
+  /**
+   * Check a named environment's level: that it holds only what a level may,
+   * and that the policy still composes with it written in. A refusal the
+   * level being replaced already meets is a warning.
+   */
+  async validateLevel(
+    text: string,
+    params: {
+      organizationId: string;
+      environment: string;
+      previous?: string;
+      /** Whose readable catalogs the added tool rules are checked against. */
+      userId?: string;
+    },
+  ): Promise<{ valid: boolean; errors: string[]; warnings: string[] }> {
+    requireEnabled();
+    const { organizationId } = params;
+    const key = await namedEnvironmentKey(params);
+    const [root, defaultName] = await Promise.all([
+      this.get(organizationId),
+      defaultEnvironmentName(organizationId),
+    ]);
+    const errors = environmentLevelErrors(text, {
+      version: asRecord(parsePolicyToml(root.content)?.policy)?.version,
+      defaultName,
+    });
+    if (errors.length > 0) return { valid: false, errors, warnings: [] };
+    const previous =
+      params.previous ??
+      (await this.getLevel({ organizationId, environment: key })).content;
+    const deployed = await deploymentRefusal({
+      organizationId,
+      content: root.content,
+      previous: root.content,
+      level: { key, content: text, previous },
+    });
+    if (deployed.errors.length > 0)
+      return { valid: false, errors: deployed.errors, warnings: [] };
+    const { levels } = await this.levels({ organizationId });
+    const rootAliases = serverAliases(root.content);
+    const warnings = [
+      ...deployed.warnings,
+      ...levelWarnings({
+        content: text,
+        servers: levels.find((level) => level.key === key)?.servers ?? [],
+        rootAliases,
+      }),
+    ];
+    if (params.userId)
+      for (const target of await this.touchedRuleTargets({
+        organizationId,
+        userId: params.userId,
+        content: text,
+        previous,
+        environment: key,
+        rootAliases,
+      })) {
+        const warning = ruleTargetWarning(target);
+        if (warning) warnings.push(warning);
+      }
+    return { valid: true, errors: [], warnings };
+  },
+
+  /**
+   * Save a new revision of a named environment's level. It takes the
+   * caller's access to that environment besides the route's own permission.
+   */
+  async updateLevel(params: {
+    organizationId: string;
+    userId: string;
+    environment: string;
+    content: string;
+    expectedRevision: number;
+  }) {
+    requireEnabled();
+    const environment = await this.requireNamedEnvironment({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      environment: params.environment,
+      change: true,
+    });
+    return this.saveLevel({ ...params, environment });
+  },
+
+  /**
+   * Save a new revision of a named environment's level, whatever the caller
+   * may change there: `updateLevel` asks first. An MCP server's Guardrails
+   * that follow it when it is cloned, renamed, moved or deleted are written
+   * this way, by whoever may do that to the server.
+   */
+  async saveLevel(params: {
+    organizationId: string;
+    userId: string;
+    /** The environment's key: its id. */
+    environment: string;
+    content: string;
+    expectedRevision: number;
+  }) {
+    requireEnabled();
+    const { organizationId, userId, content } = params;
+    const environment = await namedEnvironmentKey(params);
+    if ((await OpenAppaGithubSyncModel.find(organizationId))?.interval)
+      throw new ApiError(409, "Stop Git sync before editing this policy.");
+    const latest = await this.getLevel({ organizationId, environment });
+    const validation = await this.validateLevel(content, {
+      organizationId,
+      environment,
+      previous: latest.content,
+      userId,
+    });
+    if (!validation.valid)
+      throw new ApiError(400, validation.errors.join("\n"));
+    const saved = await GuardrailsEnvironmentPolicyModel.save({
+      organizationId,
+      environmentRef: environment,
+      updatedBy: userId,
+      content,
+      contentHash: hash(content),
+      expectedRevision: params.expectedRevision,
+    });
+    if (!saved)
+      throw new ApiError(
+        409,
+        "This policy changed since you opened it. Reload the latest revision before saving.",
+        GUARDRAILS_REVISION_CONFLICT,
+      );
+    return { ...saved, warnings: validation.warnings };
+  },
+
+  /**
+   * The key of the environment a request names, once the caller may read its
+   * own level, or change it. An environment the caller cannot read answers
+   * as one that does not exist. The built-in environment has no level to
+   * grant on: its key is returned as it is, for a read of the policy as that
+   * environment follows it. A read or change of a level takes
+   * `requireNamedEnvironment` instead.
+   */
+  async requireEnvironment(params: {
+    organizationId: string;
+    userId: string;
+    environment: string;
+    change?: boolean;
+  }): Promise<string> {
+    const { organizationId, userId } = params;
+    const key = environmentKey(params.environment);
+    if (key === DEFAULT_ENVIRONMENT_KEY) return key;
+    const environment = await EnvironmentModel.findByIdForOrganization(
+      key,
+      organizationId,
+    );
+    const access = await levelAccess({
+      organizationId,
+      userId,
+      environmentIds: environment ? [environment.id] : [],
+    });
+    if (!environment || !access.readable(key))
+      throw new ApiError(404, "Environment not found");
+    if (params.change && !access.changeable(key))
+      throw new ApiError(
+        403,
+        `You can read the Guardrails policy of ${environment.name}, and not change it. Changing it takes access that lets you deploy MCP servers there.`,
+      );
+    return key;
+  },
+
+  /**
+   * `requireEnvironment` for a request that reads, checks or changes an
+   * environment's own level. The built-in environment has none: naming it is
+   * refused, with where its policy is read and changed instead.
+   */
+  async requireNamedEnvironment(params: {
+    organizationId: string;
+    userId: string;
+    environment: string;
+    change?: boolean;
+  }): Promise<string> {
+    await namedEnvironmentKey(params);
+    return this.requireEnvironment(params);
+  },
 };
+
+/**
+ * The servers composition can tell apart: each one's environment key, by
+ * catalog id, and each environment's tool prefixes, by key.
+ */
+function serversByEnvironment(
+  servers: ReadonlyArray<{
+    id: string;
+    name: string;
+    toolPrefix: string | null;
+    environmentId: string | null;
+  }>,
+): {
+  serversOf: Map<string, Set<string>>;
+  environmentOf: Map<string, string>;
+} {
+  const serversOf = new Map<string, Set<string>>();
+  const environmentOf = new Map<string, string>();
+  for (const server of servers) {
+    const key = environmentKey(server.environmentId);
+    const prefix = catalogToolPrefix(server);
+    // A prefix OpenAPPA cannot take as a namespace is not told apart.
+    if (!prefix || prefix.includes("__") || prefix.includes(".")) continue;
+    environmentOf.set(server.id, key);
+    serversOf.set(key, (serversOf.get(key) ?? new Set()).add(prefix));
+  }
+  return { serversOf, environmentOf };
+}
+
+/** The built-in environment's name, as the organization calls it. */
+export async function defaultEnvironmentName(
+  organizationId: string,
+): Promise<string> {
+  return (
+    (await OrganizationModel.getById(organizationId))?.defaultEnvironmentName ??
+    "Default"
+  );
+}
+
+/**
+ * The key a named environment's level is stored under. The built-in
+ * environment has no level of its own, so none is checked or saved under its
+ * key: naming it is refused, with where its policy is read and changed
+ * instead.
+ */
+async function namedEnvironmentKey(params: {
+  organizationId: string;
+  environment: string;
+}): Promise<string> {
+  const key = environmentKey(params.environment);
+  if (key !== DEFAULT_ENVIRONMENT_KEY) return key;
+  const name = await defaultEnvironmentName(params.organizationId);
+  throw new ApiError(
+    400,
+    `${name} is the built-in environment: its policy is the policy itself, which every other environment follows. Read and change it without naming an environment.`,
+  );
+}
+
+/** The levels a `replacing` names, one or several, as a list. */
+function replacementsOf(
+  replacing: LevelReplacement | readonly LevelReplacement[] | undefined,
+): readonly LevelReplacement[] {
+  if (replacing === undefined) return [];
+  return "key" in replacing ? [replacing] : replacing;
+}
+
+/**
+ * What the caller may do with the Guardrails of these environments. The
+ * built-in environment has no row to grant on: its policy is the policy
+ * itself, open to whoever holds the Guardrails permission the request
+ * already took. Any other takes the caller's own grant on the environment:
+ * read to see its level, and one that deploys MCP servers there to change it.
+ */
+export async function levelAccess(params: {
+  organizationId: string;
+  userId: string;
+  environmentIds: string[];
+}): Promise<{
+  readable: (key: string) => boolean;
+  changeable: (key: string) => boolean;
+}> {
+  const [read, deploy] = await Promise.all([
+    ResourcePermissions.getPermittedIds({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      resource: "environment",
+      scopes: params.environmentIds,
+      action: "read",
+    }),
+    ResourcePermissions.getEnvironmentDeployKinds(params),
+  ]);
+  const readable = new Set([...read].map((id) => environmentKey(id)));
+  const changeable = new Set(
+    [...deploy]
+      .filter(([, kinds]) => kinds.includes("mcpRegistry"))
+      .map(([id]) => environmentKey(id)),
+  );
+  return {
+    readable: (key) =>
+      key === DEFAULT_ENVIRONMENT_KEY ||
+      readable.has(key) ||
+      changeable.has(key),
+    changeable: (key) => key === DEFAULT_ENVIRONMENT_KEY || changeable.has(key),
+  };
+}
+
+/** The catalogs among `among` that are in one environment. */
+async function catalogsIn(params: {
+  organizationId: string;
+  environment: string;
+  among: readonly string[] | undefined;
+}): Promise<string[]> {
+  const visible = params.among ? new Set(params.among) : null;
+  return (
+    await InternalMcpCatalogModel.findWithEnvironment(params.organizationId)
+  )
+    .filter(
+      (server) =>
+        environmentKey(server.environmentId) === params.environment &&
+        (visible === null || visible.has(server.id)),
+    )
+    .map((server) => server.id);
+}
 
 /**
  * A write that adds or rekeys a credential grant hands that credential's value

@@ -133,10 +133,7 @@ class OpenAppaGitlab {
             400,
             "Policy test collection exceeds the 512 KiB limit",
           );
-        files.push({
-          path,
-          content: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-        });
+        files.push({ path, content: utf8(path, bytes) });
       }
       return files;
     });
@@ -596,9 +593,23 @@ async function withGitlabErrors<T>(fn: () => Promise<T>): Promise<T> {
   } catch (error) {
     if (error instanceof GitHostError)
       throw new ApiError(
-        error.status === 401 || error.status === 403 ? 400 : 502,
+        // A used-up request quota is a read to try again, also when GitLab
+        // answers it as a refusal.
+        error.rateLimited
+          ? 503
+          : error.status === 401 || error.status === 403
+            ? 400
+            : 502,
         `GitLab: ${error.message}`,
       );
     throw error;
+  }
+}
+
+function utf8(path: string, bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ApiError(400, `${path} is not UTF-8 text`);
   }
 }

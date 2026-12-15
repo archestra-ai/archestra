@@ -11,7 +11,7 @@ const battery = (fields: Partial<PolicyBattery> = {}): PolicyBattery => ({
   scope: "catalogs",
   composed: true,
   line: 1,
-  servers: [{ target: "grain", catalogId: "catalog-grain" }],
+  servers: [{ target: "grain", environment: null, catalogId: "catalog-grain" }],
   credentials: [],
   helpers: [],
   served: null,
@@ -80,7 +80,7 @@ test("a missing server says whether none is attached or it was uninstalled", () 
   expect(
     hint({
       status: "server_missing",
-      servers: [{ target: "grain", catalogId: null }],
+      servers: [{ target: "grain", environment: null, catalogId: null }],
     }),
   ).toMatch(/^The MCP server attached to this battery was uninstalled\./);
 });
@@ -89,7 +89,7 @@ test("a server conflict names the shared prefix or the server with a bad prefix"
   expect(
     hint({
       status: "naming_conflict",
-      servers: [{ target: "jira", catalogId: null }],
+      servers: [{ target: "jira", environment: null, catalogId: null }],
     }),
   ).toBe(
     "More than one MCP server has the tool prefix jira. The battery cannot tell which server to check.",

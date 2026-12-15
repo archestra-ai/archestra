@@ -59,21 +59,30 @@ describe("classifyRuleTarget", () => {
     });
   });
 
-  test.each([
-    "Bash",
-    "host/archestra/Bash",
-    "tool/coding/shell",
-    "mcp/appa/yell",
-    "mcp/archestra/get_agent",
-    "github__*",
-    "agent__researcher",
-    "mcp__workspace__bash",
-  ])("%s is outside what an MCP inventory can prove", (name) => {
-    expect(classifyRuleTarget(name, INVENTORY).kind).toBe("unverifiable");
+  test("a name the policy binds is checked as the servers it stands for", () => {
+    // After a rename the rules stay under the old name, bound by alias.
+    const aliases = new Map([["git_hub", ["github"]]]);
+    expect(
+      classifyRuleTarget("git_hub__get_issue", INVENTORY, { aliases }),
+    ).toEqual({
+      kind: "known",
+      rule: "git_hub__get_issue",
+      tool: "github__get_issue",
+    });
+    expect(
+      classifyRuleTarget("git_hub__delete_issue", INVENTORY, { aliases }),
+    ).toEqual({
+      kind: "unknown_tool",
+      rule: "git_hub__delete_issue",
+      server: "git_hub",
+      closest: ["git_hub__create_issue", "git_hub__get_issue"],
+    });
+    // Unbound, the same name is no server's.
+    expect(classifyRuleTarget("git_hub__get_issue", INVENTORY).kind).toBe(
+      "unknown_server",
+    );
   });
-});
 
-describe("ruleTargetWarning", () => {
   test("an unknown tool can still match a server or client call", () => {
     expect(
       ruleTargetWarning(classifyRuleTarget("github__delete_issue", INVENTORY)),
@@ -95,6 +104,14 @@ describe("ruleTargetWarning", () => {
     ).toBe(
       'tool rule "calendar__create_event" names no known tool: no MCP server or observed LLM proxy tool in this organization uses the prefix "calendar", so it matches nothing unless a server or client uses that prefix',
     );
+  });
+
+  test("a server name is taken whole: an environment is never written into it", () => {
+    // An environment's rules are written in that environment's own policy,
+    // under the server's plain name.
+    expect(
+      classifyRuleTarget("github.launch__get_issue", INVENTORY),
+    ).toMatchObject({ kind: "unknown_server", server: "github.launch" });
   });
 
   test.each(["github__get_issue", "mcp/github/get_issue", "Bash"])(

@@ -411,6 +411,70 @@ describe("openappaFailure: configuration", () => {
     );
   });
 
+  test("a tool of one environment's server that the policy does not declare is named the way it is called", () => {
+    const key = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
+    for (const [tool, named] of [
+      [
+        `mcp/payments_api.${key}/export_ledger`,
+        "mcp/payments_api/export_ledger",
+      ],
+      [`payments_api.${key}__export_ledger`, "payments_api__export_ledger"],
+      // Only an environment's id is a key no server's own name holds.
+      [
+        "mcp/payments_api.default/export_ledger",
+        "mcp/payments_api.default/export_ledger",
+      ],
+    ])
+      for (const failure of [
+        runtimeFailure(
+          "undeclared_tool",
+          `OpenAPPA processing interrupted: tool ${tool} is not declared in this policy and no wildcard covers it; the call is refused before it runs`,
+        ),
+        runtimeFailure(
+          "remedy",
+          `OpenAPPA remedy interrupted: tool ${tool} is not declared in this policy and no wildcard covers it; the call is refused before it runs`,
+        ),
+      ])
+        expect(openappaFailure(failure).message).toBe(
+          `Guardrails cannot check the tool "${named}" because the organization's policy does not declare it. An administrator can add it on the Guardrails page. (code: undeclared_tool)`,
+        );
+  });
+
+  test("a request that fails on an environment's annotator names it as its policy declares it", () => {
+    const key = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
+    const timedOut = openappaFailure(
+      runtimeFailure(
+        "remedy",
+        `OpenAPPA remedy interrupted: annotator=refund-check.${key} error=timeout`,
+      ),
+    );
+    expectRetry(timedOut);
+    expect(timedOut.message).toBe(
+      'Guardrails could not check this request because its annotator "refund-check" did not answer in time. Retry the request in a few seconds.',
+    );
+
+    const unreadable = openappaFailure(
+      runtimeFailure(
+        "annotation_refused",
+        `annotator=refund-check.${key} error=malformed`,
+      ),
+    );
+    expectNoRetry(unreadable, 500);
+    expect(unreadable.message).toBe(
+      'Guardrails could not check this request because its annotator "refund-check" returned an answer OpenAPPA could not read. An administrator can check the annotator on the Guardrails page. (code: annotation_refused)',
+    );
+
+    // With no composed names at hand, `default` may be the author's own word.
+    expect(
+      openappaFailure(
+        runtimeFailure(
+          "annotation_refused",
+          "OpenAPPA remedy interrupted: annotator=secrets.default error=malformed",
+        ),
+      ).message,
+    ).toContain('its annotator "secrets.default" returned an answer');
+  });
+
   test("helpers that never settle need an administrator", () => {
     const failure = openappaFailure(
       runtimeFailure(
@@ -834,6 +898,26 @@ describe("unansweredAnnotationNotice", () => {
     expect(unansweredAnnotationNotice(failure)?.retry).toBe("later");
     expect(unansweredAnnotationNotice(failure)?.notice).toBe(
       '[appa] Not checked: OpenAPPA could not rule on this call because its annotator "archestra.tool-call" did not answer in time. The call did not run. The failure is temporary, on the Guardrails side. Make the same call again to retry. Do not switch to another tool or call yell to get around the check. If it fails the same way again, stop and tell the user that Guardrails could not check this call; with no user to tell, end the task and report that.',
+    );
+  });
+
+  test("names an environment's annotator as its policy declares it", () => {
+    const notice = (annotator: string) =>
+      unansweredAnnotationNotice(
+        openappaFailure(
+          runtimeFailure(
+            "annotation_refused",
+            `OpenAPPA processing interrupted: annotator=${annotator} error=timeout`,
+          ),
+        ),
+      )?.notice;
+    expect(
+      notice("refund-check.1a2efd78-e515-4d1a-a896-63031775fdb0"),
+    ).toContain('its annotator "refund-check" did not answer in time');
+    // The built-in environment's key ends no composed name: an author's own
+    // name can end in that word, and keeps it.
+    expect(notice("secrets.default")).toContain(
+      'its annotator "secrets.default" did not answer in time',
     );
   });
 

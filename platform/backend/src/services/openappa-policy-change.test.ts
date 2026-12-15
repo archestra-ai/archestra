@@ -24,6 +24,7 @@ import {
 const server = useMswServer();
 const baseSha = "a".repeat(40);
 const fileSha = "b".repeat(40);
+const directorySha = "d".repeat(40);
 const changed = `${initialPolicy()}\n# Reviewable policy change\n`;
 
 test("a locally managed policy refuses validation changes outside the validation workflow", async ({
@@ -88,7 +89,6 @@ for (const scenario of [
       patUserId: scenario.startsWith("pat-") ? user.id : undefined,
     });
     const treeSha = "c".repeat(40);
-    const directorySha = "d".repeat(40);
     const newTreeSha = "e".repeat(40);
     const newCommitSha = "f".repeat(40);
     const treeWrites: unknown[] = [];
@@ -394,6 +394,20 @@ async function configureValidationSource(params: {
           token: "test-validation-installation-token",
           expires_at: new Date(Date.now() + 3600000).toISOString(),
         }),
+    ),
+    // The policy's folder at the accepted commit, as the repository's tree
+    // has it: the policy, the validations' folder and a README, and no
+    // environments' folders.
+    http.get(
+      "https://api.github.com/repos/example/policies/contents",
+      ({ request }) => {
+        expect(new URL(request.url).searchParams.get("ref")).toBe(baseSha);
+        return HttpResponse.json([
+          { type: "file", name: "appa.toml", path: "appa.toml", sha: fileSha },
+          { type: "dir", name: "traces", path: "traces", sha: directorySha },
+          { type: "file", name: "README.md", path: "README.md", sha: fileSha },
+        ]);
+      },
     ),
     http.get(
       "https://api.github.com/repos/example/policies/contents/traces",

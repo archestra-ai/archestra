@@ -5,7 +5,6 @@ import {
   TOOL_TODO_WRITE_SHORT_NAME,
 } from "@archestra/shared";
 import { parse, stringify } from "smol-toml";
-import { afterEach, describe, expect, test } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import { openappaDeclarations } from "@/openappa/declarations";
@@ -13,11 +12,18 @@ import {
   withHostClientCodingAliases,
   withHostClientToolRules,
 } from "@/openappa/host-tool-rules";
-import { initialPolicy, UNDECLARED_TOOL_ANNOTATOR } from "./guardrails-policy";
+import { afterEach, describe, expect, test } from "@/test";
+import {
+  guardrailsPolicyService,
+  initialPolicy,
+  UNDECLARED_TOOL_ANNOTATOR,
+} from "./guardrails-policy";
 
 describe("initialPolicy", () => {
   const fullWhiteLabeling = config.enterpriseFeatures.fullWhiteLabeling;
+  const openappaEnabled = config.openappa.enabled;
   afterEach(() => {
+    config.openappa.enabled = openappaEnabled;
     config.enterpriseFeatures.fullWhiteLabeling = fullWhiteLabeling;
     archestraMcpBranding.syncFromOrganization(null);
   });
@@ -145,6 +151,27 @@ describe("initialPolicy", () => {
       name: "host/archestra/CursorWebSetup",
       delta: {},
     });
+  });
+
+  test("with no named environment the starting policy is composed exactly as written, and an environment starts with nothing of its own", async ({
+    makeOrganization,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    // The policy is the built-in environment's: its servers are ruled under
+    // their plain names, so composition adds nothing to it.
+    const lowered = await guardrailsPolicyService.lowered({
+      organizationId,
+      root: initialPolicy(),
+    });
+    expect(lowered.content).toBe(initialPolicy());
+    expect(lowered.keys).toEqual([]);
+    expect(
+      await guardrailsPolicyService.getLevel({
+        organizationId,
+        environment: "2f0e0a52-52b4-4d55-9d0c-6c1d2a3b4c5d",
+      }),
+    ).toMatchObject({ revision: 0, content: "" });
   });
 
   test.each([

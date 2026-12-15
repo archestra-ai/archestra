@@ -20,6 +20,7 @@ import EnvironmentResourceDefaultModel from "@/models/environment-resource-defau
 import GithubAppConfigModel from "@/models/github-app-config";
 import GithubPatModel from "@/models/github-pat";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import HookFileModel from "@/models/hook-file";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -127,6 +128,14 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "guardrailsPolicy.updated",
     resourceIdSource: "organizationContext",
     fetchById: (id, orgId) => GuardrailsPolicyModel.findByIdForAudit(id, orgId),
+  },
+  // An environment's own level of the policy, by the environment's id.
+  "/api/guardrails-policy/environments/:environment": {
+    resourceType: "guardrailsPolicy",
+    action: "guardrailsPolicy.updated",
+    resourceIdParam: "environment",
+    fetchById: (environment, orgId) =>
+      GuardrailsEnvironmentPolicyModel.findByIdForAudit(environment, orgId),
   },
   "/api/a2a/remote-agents/:id/transfer-ownership": {
     resourceType: "agent",

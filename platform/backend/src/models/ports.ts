@@ -20,6 +20,10 @@ import type {
   InternalMcpCatalog,
   TaskHandlerContext,
 } from "@/types";
+import type {
+  AppaEnvironmentFolders,
+  AppaEnvironmentsMove,
+} from "@/types/openappa-github-sync";
 
 /** Tears down an MCP server's Kubernetes deployment (k8s/mcp-server-runtime). */
 export interface McpServerRuntimePort {
@@ -133,6 +137,70 @@ export interface SelfServiceIncludePort {
 }
 
 /**
+ * Brings the environments' folders in the Git sync policy repository in line
+ * with the organization's environments (services/openappa-environment-mirror):
+ * after each pull, and soon after an environment is created, renamed or
+ * deleted. None of these throws.
+ */
+export interface EnvironmentFoldersPort {
+  maintainEnvironmentFolders: (
+    organizationId: string,
+  ) => Promise<AppaEnvironmentFolders | undefined>;
+  environmentFoldersSoon: (organizationId: string) => Promise<void>;
+  getEnvironmentFoldersState: (
+    organizationId: string,
+  ) => Promise<AppaEnvironmentFolders | undefined>;
+  forgetEnvironmentFoldersState: (organizationId: string) => Promise<void>;
+}
+
+/**
+ * Moves the MCP servers' rules files beside the Git sync root policy into
+ * the environments' folders (services/openappa-environments-move): proposed
+ * after each pull, and judged by the policy check, with a root file's
+ * removal once every environment holds its rules, and with what a server
+ * that left the built-in environment takes along. The maintenance never
+ * throws; the judges throw when the repository could not be read.
+ */
+export interface EnvironmentsMovePort {
+  maintainEnvironmentsMove: (
+    organizationId: string,
+  ) => Promise<AppaEnvironmentsMove | undefined>;
+  getEnvironmentsMoveState: (
+    organizationId: string,
+  ) => Promise<AppaEnvironmentsMove | undefined>;
+  forgetEnvironmentsMoveState: (organizationId: string) => Promise<void>;
+  environmentsMoveRefusal: (params: {
+    organizationId: string;
+    parent: string;
+    head: string;
+    /** Every file the pull request changes, from the repository's root. */
+    paths: ReadonlySet<string>;
+  }) => Promise<string | null>;
+  unshadowedRootFile: (params: {
+    organizationId: string;
+    parent: string;
+    head: string;
+    paths: readonly string[];
+  }) => Promise<string | null>;
+  validationsTakenAlong: (params: {
+    organizationId: string;
+    parent: string;
+    head: string;
+    /** From the repository's root. */
+    paths: readonly string[];
+  }) => Promise<Set<string>>;
+  serverLeavingDefaultDocuments: (params: {
+    organizationId: string;
+    parent: string;
+    /** The environment the server is in now, by its key, and its tool prefix. */
+    environment: string;
+    prefix: string;
+    /** The answer its commit names where that environment held rules of its own. */
+    held?: "replace" | "keep";
+  }) => Promise<Map<string, string | null> | null>;
+}
+
+/**
  * Gives the resources a departing member shared with others to an admin
  * (services/owned-resource-handoff), for the member removal and user
  * deletion paths. Never throws.
@@ -209,6 +277,8 @@ export interface Ports {
   embeddingFinalization: EmbeddingFinalizationPort;
   scopedPermissions: ScopedPermissionsPort;
   selfServiceInclude: SelfServiceIncludePort;
+  environmentFolders: EnvironmentFoldersPort;
+  environmentsMove: EnvironmentsMovePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
   dreamerRun: DreamerRunPort;
@@ -272,6 +342,8 @@ const PORT_NAMES = [
   "scopedPermissions",
   "embeddingFinalization",
   "selfServiceInclude",
+  "environmentFolders",
+  "environmentsMove",
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
   "dreamerRun",

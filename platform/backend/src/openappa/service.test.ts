@@ -415,6 +415,52 @@ describe("APPA feature boundary", () => {
     },
   );
 
+  test("a call is ruled as its environment's server where the policy tells that environment's servers apart, and the model keeps its own spelling; the built-in environment's server is ruled under its plain name always", async () => {
+    native.dispatchHook.mockResolvedValue(
+      JSON.stringify({ decision: "allow_call" }),
+    );
+    const launch = "7f1c2f0e-52b4-4d55-9d0c-6c1d2a3b4c5d";
+    // The last target is a name the policy's author wrote: no server is
+    // ruled under the built-in environment's key.
+    const policy = async () => ({
+      content: `[aliases.mcp]\npayments_api = ["payments_api", "payments_api.${launch}", "payments_api.default"]\n\n[policy]\nversion = 2\n`,
+      credentials: {},
+      compositionHash: "bound-launch",
+    });
+    await evaluateToolCalls(
+      session,
+      [
+        { id: "refund", name: "payments_api__refund_payment", arguments: {} },
+        // No server of this name is in Launch: ruled as it is.
+        { id: "ticket", name: "helpdesk__read_ticket", arguments: {} },
+        // The built-in environment's server of the same name: the plain name.
+        { id: "plain", name: "payments_api__get_invoice", arguments: {} },
+      ],
+      {
+        canonicalize: (name) => name,
+        environmentKeyOf: (name) =>
+          name === "payments_api__get_invoice" ? "default" : launch,
+      },
+      policy,
+    );
+    const events = native.dispatchHook.mock.calls.map(([raw]) =>
+      JSON.parse(raw),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        operation_id: "call:refund",
+        tool: `payments_api.${launch}__refund_payment`,
+        spelling: "payments_api__refund_payment",
+      }),
+    );
+    const plain = (id: string) =>
+      events.find((event) => event.operation_id === `call:${id}`);
+    expect(plain("ticket")).toMatchObject({ tool: "helpdesk__read_ticket" });
+    expect(plain("ticket").spelling).toBeUndefined();
+    expect(plain("plain")).toMatchObject({ tool: "payments_api__get_invoice" });
+    expect(plain("plain").spelling).toBeUndefined();
+  });
+
   test("a turn that began while enabled finishes after the switch turns off", async () => {
     // The proxy read the switch when this request began. Turning it off
     // mid-request must not fail the turn it already governs.

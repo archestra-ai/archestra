@@ -1,5 +1,6 @@
 import {
   calculatePaginationMeta,
+  catalogToolPrefix,
   classifyMcpRuntimeAlert,
   createMcpServerAlertFingerprint,
   createPaginatedResponseSchema,
@@ -99,6 +100,14 @@ import {
 } from "@/services/mcp-registry-attention";
 import { reinstallMultitenantCatalog } from "@/services/mcp-reinstall";
 import { decorateMcpServerListEntries } from "@/services/mcp-server-list";
+import {
+  assertServerGuardrailsCanBeRestored,
+  assertServerGuardrailsCanFollow,
+  assertServerNameUnbound,
+  carryServerGuardrails,
+  restoreServerGuardrails,
+  serverRemovalBy,
+} from "@/services/openappa-server-carry-over";
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -121,6 +130,10 @@ import {
   UnmuteMcpServerAlertQuerySchema,
   UuidIdSchema,
 } from "@/types";
+import {
+  type CarriedGuardrails,
+  CarriedGuardrailsSchema,
+} from "@/types/openappa-github-sync";
 import {
   catalogIconUrl,
   replyWithIconImage,
@@ -959,7 +972,16 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .max(200)
             .optional(),
         }),
-        response: constructResponseSchema(SelectInternalMcpCatalogSchema),
+        response: constructResponseSchema(
+          SelectInternalMcpCatalogSchema.extend({
+            /**
+             * A clone of a server with Guardrails: what became of their copy
+             * for the clone. Absent when nothing in the policy is the
+             * source's.
+             */
+            guardrailsRules: CarriedGuardrailsSchema.optional(),
+          }),
+        ),
       },
     },
     async (request, reply) => {
@@ -1090,6 +1112,53 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         nextLabels: restBody.labels,
       });
 
+      // Clone source must resolve under the CALLER's own access. `create` copies
+      // the source's tools, guardrail policies, and secret bags (OAuth client
+      // secret, local-config env, presets) onto the new item — which the caller
+      // owns and can therefore read back expanded. Resolving the source with a
+      // hardcoded admin flag would skip the personal/team scope checks and let
+      // any member clone someone else's item to harvest those values, so pass
+      // the caller's real privilege instead.
+      const cloneSource = restBody.clonedFrom
+        ? await InternalMcpCatalogModel.findById(restBody.clonedFrom, {
+            expandSecrets: false,
+            userId: request.user.id,
+            isAdmin: checker.isAdmin,
+            organizationId: request.organizationId,
+          })
+        : null;
+      if (restBody.clonedFrom && !cloneSource) {
+        throw new ApiError(400, "Clone source catalog item not found");
+      }
+      // A clone takes its source's Guardrails along: a name they could not
+      // follow is refused here, as a taken one is, before any secret is stored.
+      if (cloneSource)
+        await assertServerGuardrailsCanFollow({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          kind: "clone",
+          from: {
+            prefix: catalogToolPrefix(cloneSource),
+            name: cloneSource.name,
+            catalogId: cloneSource.id,
+            environmentId: cloneSource.environmentId,
+          },
+          to: {
+            prefix: catalogToolPrefix({ name: restBody.name }),
+            name: restBody.name,
+            environmentId: restBody.environmentId ?? null,
+          },
+        });
+      // A new server may not take a name the policy's rules are written
+      // under for another one.
+      else
+        await assertServerNameUnbound({
+          organizationId: request.organizationId,
+          name: restBody.name,
+          prefix: catalogToolPrefix({ name: restBody.name }),
+          environmentId: restBody.environmentId ?? null,
+        });
+
       let clientSecretId: string | undefined;
       let localConfigSecretId: string | undefined;
 
@@ -1183,37 +1252,17 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         environmentId: restBody.environmentId ?? null,
         organizationId: request.organizationId,
       });
-      // Clone source must resolve under the CALLER's own access. `create` copies
-      // the source's tools, guardrail policies, and secret bags (OAuth client
-      // secret, local-config env, presets) onto the new item — which the caller
-      // owns and can therefore read back expanded. Resolving the source with a
-      // hardcoded admin flag would skip the personal/team scope checks and let
-      // any member clone someone else's item to harvest those values, so pass
-      // the caller's real privilege instead.
       // Its stored secrets are copied only for someone who may edit the
       // source; anyone else who can merely see it gets a clone without them.
-      let inheritSecrets = true;
-      if (restBody.clonedFrom) {
-        const cloneSource = await InternalMcpCatalogModel.findById(
-          restBody.clonedFrom,
-          {
-            expandSecrets: false,
-            userId: request.user.id,
-            isAdmin: checker.isAdmin,
+      const inheritSecrets = cloneSource
+        ? await ResourcePermissions.allows({
             organizationId: request.organizationId,
-          },
-        );
-        if (!cloneSource) {
-          throw new ApiError(400, "Clone source catalog item not found");
-        }
-        inheritSecrets = await ResourcePermissions.allows({
-          organizationId: request.organizationId,
-          userId: request.user.id,
-          resource: "mcpRegistry",
-          scope: cloneSource.id,
-          action: "update",
-        });
-      }
+            userId: request.user.id,
+            resource: "mcpRegistry",
+            scope: cloneSource.id,
+            action: "update",
+          })
+        : true;
 
       const catalogItem = await withCatalogTeamFkErrorMapped(() =>
         InternalMcpCatalogModel.create(
@@ -1229,7 +1278,37 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       );
       await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
-      return reply.send(catalogItem);
+      // Guardrails rules a server under its environment's policy, so the
+      // policy is composed for the new one at once: a clone has its source's
+      // tools from the start.
+      await openappaBatteriesService.recompileForCatalog(
+        catalogItem.organizationId,
+      );
+      // A clone carries its source's Guardrails along, whoever clones it.
+      // They were checked above; a failure now, an outage or a race, leaves
+      // the clone standing and its outcome saying so.
+      const guardrailsRules = cloneSource
+        ? await carryServerGuardrails({
+            organizationId: request.organizationId,
+            userId: request.user.id,
+            kind: "clone",
+            from: {
+              prefix: catalogToolPrefix(cloneSource),
+              name: cloneSource.name,
+              environmentId: cloneSource.environmentId,
+            },
+            to: {
+              prefix: catalogToolPrefix(catalogItem),
+              name: catalogItem.name,
+              catalogId: catalogItem.id,
+              environmentId: catalogItem.environmentId,
+            },
+          })
+        : null;
+      return reply.send({
+        ...catalogItem,
+        ...(guardrailsRules ? { guardrailsRules } : {}),
+      });
     },
   );
 
@@ -1474,7 +1553,16 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
           id: UuidIdSchema,
         }),
         body: UpdateMcpCatalogItemBodySchema,
-        response: constructResponseSchema(SelectInternalMcpCatalogSchema),
+        response: constructResponseSchema(
+          SelectInternalMcpCatalogSchema.extend({
+            /**
+             * A rename or a move of a server with Guardrails: what became of
+             * them under the new name or in the new environment. Absent when
+             * nothing in the policy is the server's, or neither changed.
+             */
+            guardrailsRules: CarriedGuardrailsSchema.optional(),
+          }),
+        ),
       },
     },
     async (request, reply) => {
@@ -1703,6 +1791,16 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
+  /**
+   * A deletion or a restore, and what became of the server's Guardrails: the
+   * last server whose tools carry a prefix comments its rules out when it is
+   * deleted, and uncomments them when it is restored. Absent when nothing in
+   * the policy changed.
+   */
+  const CatalogItemRemovalResponseSchema = DeleteObjectResponseSchema.extend({
+    guardrailsRules: CarriedGuardrailsSchema.optional(),
+  });
+
   fastify.delete(
     "/api/internal_mcp_catalog/:id",
     {
@@ -1713,7 +1811,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: z.object({
           id: UuidIdSchema,
         }),
-        response: constructResponseSchema(DeleteObjectResponseSchema),
+        response: constructResponseSchema(CatalogItemRemovalResponseSchema),
       },
     },
     async (request, reply) => {
@@ -1721,10 +1819,15 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: request.params.id,
         organizationId: request.organizationId,
         userId: request.user.id,
+        at: request.auditOccurredAt,
       });
       if (change) broadcastMcpServersChanged(change);
-      const success = change !== null;
-      return reply.send({ success });
+      return reply.send({
+        success: change !== null,
+        ...(change?.guardrailsRules
+          ? { guardrailsRules: change.guardrailsRules }
+          : {}),
+      });
     },
   );
 
@@ -1738,7 +1841,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: z.object({
           name: z.string().min(1),
         }),
-        response: constructResponseSchema(DeleteObjectResponseSchema),
+        response: constructResponseSchema(CatalogItemRemovalResponseSchema),
       },
     },
     async (request, reply) => {
@@ -1746,10 +1849,15 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         name: request.params.name,
         organizationId: request.organizationId,
         userId: request.user.id,
+        at: request.auditOccurredAt,
       });
       if (change) broadcastMcpServersChanged(change);
-      const success = change !== null;
-      return reply.send({ success });
+      return reply.send({
+        success: change !== null,
+        ...(change?.guardrailsRules
+          ? { guardrailsRules: change.guardrailsRules }
+          : {}),
+      });
     },
   );
 
@@ -1764,7 +1872,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: z.object({
           id: UuidIdSchema,
         }),
-        response: constructResponseSchema(DeleteObjectResponseSchema),
+        response: constructResponseSchema(CatalogItemRemovalResponseSchema),
       },
     },
     async (request, reply) => {
@@ -1809,15 +1917,29 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(409, conflict, "catalog_name_conflict");
       }
 
+      // The Guardrails rules its deletion commented out come back with it:
+      // refused here, before it is restored, when they could not.
+      const removal = await serverRemovalBy({
+        organizationId: request.organizationId,
+        userId: request.user.id,
+        catalogItem,
+      });
+      await assertServerGuardrailsCanBeRestored(removal);
+
       const success = await InternalMcpCatalogModel.restore(id);
+      let guardrailsRules: CarriedGuardrails | null = null;
       // The restored tools rejoin the composed aliases.
       if (success) {
         await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
         await openappaBatteriesService.recompileForCatalog(
           catalogItem.organizationId,
         );
+        guardrailsRules = await restoreServerGuardrails(removal);
       }
-      return reply.send({ success });
+      return reply.send({
+        success,
+        ...(guardrailsRules ? { guardrailsRules } : {}),
+      });
     },
   );
 

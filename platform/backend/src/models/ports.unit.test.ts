@@ -62,6 +62,8 @@ function bindings(overrides: Partial<PortBindings> = {}): PortBindings {
     mountedSkillsReadability: unused,
     embeddingFinalization: unused,
     selfServiceInclude: unused,
+    environmentFolders: unused,
+    environmentsMove: unused,
     ownedResourceHandoff: unused,
     chatOpsMessageReplay: unused,
     dreamerRun: unused,

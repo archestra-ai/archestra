@@ -5,6 +5,7 @@ import { withDbTransaction } from "@/database";
 import {
   ConnectedClientModel,
   ConnectionSetupModel,
+  EnvironmentModel,
   MemberModel,
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
@@ -1268,6 +1269,79 @@ describe("Cursor hooks report chats to Guardrails", () => {
     });
     expect(answered.json()).toEqual({});
     expect(events.some((event) => event.event === "tool_result")).toBe(false);
+  });
+
+  test("a gateway tool is ruled as its environment's server: the environment of the MCP gateway the connection was set up for", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const launch = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: "Launch",
+    });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: ctx.organizationId,
+      name: "payments_api",
+      environmentId: launch.id,
+    });
+    await makeTool({
+      catalogId: catalog.id,
+      name: "payments_api__refund_payment",
+      rawName: "refund_payment",
+    });
+    const ruledAs = async (
+      call: { id: string; tool: string },
+      credential?: string,
+    ) => {
+      const answered = await report(
+        "preToolUse",
+        {
+          tool_use_id: call.id,
+          tool_name: call.tool,
+          tool_input: { payment: "p-1" },
+        },
+        credential,
+      );
+      expect(answered.json()).toEqual({});
+      return events.filter((event) => event.event === "tool_call").at(-1)?.tool;
+    };
+    const refund = "MCP:payments_api__refund_payment";
+    // This connection's gateway is in the Default environment, so the call
+    // meets the rules every environment's server shares.
+    expect(await ruledAs({ id: "call-default", tool: refund })).toBe(
+      "payments_api__refund_payment",
+    );
+
+    const gateway = await makeAgent({
+      organizationId: ctx.organizationId,
+      authorId: ctx.user.id,
+      agentType: "mcp_gateway",
+      environmentId: launch.id,
+    });
+    const { setup, rawToken } = await ConnectionSetupModel.create({
+      organizationId: ctx.organizationId,
+      userId: ctx.user.id,
+      clientId: "cursor",
+      platform: "windows",
+      baseUrl: "https://example.com/v1",
+      mcpGatewayId: gateway.id,
+      expiresAt: new Date(Date.now() + 60000),
+    });
+    await ConnectionSetupModel.claimByToken({ rawToken });
+    const launchToken = issueConnectionHooksToken({
+      setupId: setup.id,
+      secret: config.auth.secret ?? "",
+    });
+    // The server is told apart by the environment's id, which stays the
+    // same when the environment is renamed.
+    expect(
+      await ruledAs({ id: "call-launch", tool: refund }, launchToken),
+    ).toBe(`payments_api.${launch.id}__refund_payment`);
+    // One of Cursor's own tools is no server's, in any environment.
+    expect(await ruledAs({ id: "call-own", tool: "Shell" }, launchToken)).toBe(
+      "Shell",
+    );
   });
 
   test("a chat on a Model Router model is left to the LLM proxy", async () => {

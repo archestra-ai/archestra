@@ -18,6 +18,12 @@ import { asRecord, parsePolicyToml } from "@/openappa/policy-text";
  * declares its namespace. A battery added touches every target its
  * namespaces are bound to afterwards, one removed every target they were
  * bound to before, and a binding changed the targets it gains or loses.
+ *
+ * A name with a binding stands for its targets alone, and one without stands
+ * for itself. So a binding that appears or goes also changes what the
+ * namespace's own rules govern: a server whose tools carry the namespace as
+ * their prefix, unless the binding names it. `selves` lists those
+ * namespaces; the caller holds each one a server carries to the same access.
  */
 export async function batteryRootChange(params: {
   before: string;
@@ -33,7 +39,9 @@ export async function batteryRootChange(params: {
    * the entry.
    */
   includedNamespacesOf: (entry: string) => Promise<readonly string[] | null>;
-}): Promise<{ prefixes: Set<string> } | { refused: string }> {
+}): Promise<
+  { prefixes: Set<string>; selves: Set<string> } | { refused: string }
+> {
   const before = parsePolicyToml(params.before);
   const after = parsePolicyToml(params.after);
   if (!before || !after) return { refused: "the policy file does not parse" };
@@ -66,6 +74,7 @@ export async function batteryRootChange(params: {
     (entry) => !includedAfter.has(entry),
   );
   const prefixes = new Set<string>();
+  const selves = new Set<string>();
   const namespaces = new Map<string, readonly string[] | null>();
   const declared = async (entry: string) => {
     const name = BUNDLED_ENTRY.exec(entry)?.[1];
@@ -136,6 +145,12 @@ export async function batteryRootChange(params: {
         refused: `it binds the namespace ${JSON.stringify(namespace)} while the policy includes ${JSON.stringify(unreadable)}, whose namespaces could not be read`,
       };
     for (const target of moved) prefixes.add(target);
+    // Bound on one side only, and not to itself there: the server of that
+    // name is governed by the namespace's rules on the other side alone.
+    if (
+      was.size === 0 ? !is.has(namespace) : is.size === 0 && !was.has(namespace)
+    )
+      selves.add(namespace);
   }
   if (prefixes.size === 0)
     return {
@@ -144,7 +159,7 @@ export async function batteryRootChange(params: {
           ? "it includes or removes a battery without attaching it to an MCP server or detaching it from one"
           : CHANGES_MORE,
     };
-  return { prefixes };
+  return { prefixes, selves };
 }
 
 // ===

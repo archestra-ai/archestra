@@ -3990,6 +3990,7 @@ function toolNameResolution(params: {
       canonicalCallName(params, { name, namespace }),
     looseRunToolDispatch: params.identity.looseRunToolDispatch,
     nativeDispatch: params.adapter?.nativeDispatch?.bind(params.adapter),
+    environmentKeyOf: params.identity.environmentKeyOf,
   };
 }
 

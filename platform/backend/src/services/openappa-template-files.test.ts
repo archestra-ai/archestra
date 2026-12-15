@@ -20,7 +20,17 @@ import type {
   AppaTemplateFiles,
 } from "@/types/openappa-github-sync";
 
-const server = useMswServer();
+const server = useMswServer(
+  // Git sync lists the policy file's folder at each commit it checks, for
+  // environments' folders; none of these repositories holds one.
+  http.get(
+    ({ request }) =>
+      /^\/repos\/[^/]+\/[^/]+\/contents(\/guardrails)?$/.test(
+        new URL(request.url).pathname,
+      ),
+    () => HttpResponse.json([]),
+  ),
+);
 // The comparison's outcome is kept in the shared cache.
 setupTestCacheManager();
 
@@ -658,16 +668,20 @@ test("on GitLab the template's files are proposed as a merge request, and a merg
   });
 
   await syncAppaGithubPolicy(org.id);
-  const requests = gitlab.projects.get(project)?.mergeRequests ?? [];
-  expect(requests).toEqual([
-    expect.objectContaining({
-      iid: 1,
-      state: "opened",
-      title: "Update the OpenAPPA policy repository files",
-      targetBranch: "main",
-    }),
+  // The same pull proposes the environments' folders, in a merge request of
+  // its own: the template's are the ones under its title.
+  const templateRequests = () =>
+    (gitlab.projects.get(project)?.mergeRequests ?? []).filter(
+      (request) =>
+        request.title === "Update the OpenAPPA policy repository files",
+    );
+  expect(templateRequests()).toEqual([
+    expect.objectContaining({ state: "opened", targetBranch: "main" }),
   ]);
-  expect(gitlab.files(project, gitlab.sourceBranch(project, 1))).toMatchObject({
+  const number = templateRequests()[0]?.iid ?? 0;
+  expect(
+    gitlab.files(project, gitlab.sourceBranch(project, number)),
+  ).toMatchObject({
     "appa.toml": POLICY,
     ...TEMPLATE_FILES,
   });
@@ -675,7 +689,7 @@ test("on GitLab the template's files are proposed as a merge request, and a merg
   expect(status.templateFiles).toMatchObject({
     state: "pull_open",
     paths: Object.keys(TEMPLATE_FILES).sort(),
-    pull: { number: 1 },
+    pull: { number },
   });
   // A GitLab token posts no check.
   expect(status.check).toEqual({
@@ -683,11 +697,11 @@ test("on GitLab the template's files are proposed as a merge request, and a merg
     state: "none",
   });
 
-  gitlab.merge(project, 1);
+  gitlab.merge(project, number);
   await syncAppaGithubPolicy(org.id);
   expect((await syncStatus(org.id)).templateFiles).toMatchObject({
     state: "current",
     paths: [],
   });
-  expect(gitlab.projects.get(project)?.mergeRequests).toHaveLength(1);
+  expect(templateRequests()).toHaveLength(1);
 });

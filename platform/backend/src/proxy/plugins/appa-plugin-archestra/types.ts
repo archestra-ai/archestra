@@ -53,7 +53,10 @@ export type AppaTrustedContext = {
   /** Which of the request's tools are this platform's gateway tools, and as what. */
   toolIdentity: Pick<
     GatewayToolIdentity,
-    "canonicalize" | "attestationOf" | "looseRunToolDispatch"
+    | "canonicalize"
+    | "attestationOf"
+    | "looseRunToolDispatch"
+    | "environmentKeyOf"
   >;
   /** What the proxy prepared for this request before any adapter saw it. */
   request: AppaPreparedRequest;

@@ -8,7 +8,7 @@ import {
   includesServerRulesFolder,
   isRepositoryInclude,
   repositoryIncludePaths,
-  serverCatchAllPrefixes,
+  serverCatchAllNamespaces,
   serverFilesDeclareAnnotators,
   serverRulesPath,
   withIncludeEntry,
@@ -440,7 +440,7 @@ on = ["tool_output"]
     expect(
       includedFileErrors("mcp/Payments API.toml", "[policy]\nversion = 2\n"),
     ).toEqual([
-      'mcp/Payments API.toml: mcp/ holds one file per MCP server, named by its tools\' prefix; "Payments API" is not a tool prefix',
+      `mcp/Payments API.toml: mcp/ holds MCP servers' rules files, each named by its tools' prefix, or <prefix>.<environment> for one environment's server; "Payments API" is neither`,
     ]);
     expect(
       includedFileErrors(
@@ -551,13 +551,13 @@ delta = { audience = ["self"] }
 `;
     expect(includedFileErrors("mcp/payments_api.toml", payments)).toEqual([]);
     const all = files({ "mcp/payments_api.toml": payments });
-    expect(serverCatchAllPrefixes(all)).toEqual(["payments_api"]);
+    expect(serverCatchAllNamespaces(all)).toEqual(["payments_api"]);
     expect(
-      serverCatchAllPrefixes(files({ "mcp/helpdesk.toml": HELPDESK })),
+      serverCatchAllNamespaces(files({ "mcp/helpdesk.toml": HELPDESK })),
     ).toEqual([]);
     // An escaped spelling of the catch-all is the catch-all too.
     expect(
-      serverCatchAllPrefixes(
+      serverCatchAllNamespaces(
         files({
           "mcp/helpdesk.toml": `[policy]\nversion = 2\n\n[[policy.tool]]\nname = "helpdesk__\\u002a"\ndelta = {}\n`,
         }),

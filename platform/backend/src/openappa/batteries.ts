@@ -28,6 +28,7 @@ import { CredentialAccess } from "@/services/credential-access";
 import {
   GUARDRAILS_REVISION_CONFLICT,
   guardrailsPolicyService,
+  type LevelReplacement,
 } from "@/services/guardrails-policy";
 import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
 import { ApiError, GITHUB_COM_API_URL, type GitHubUserId } from "@/types";
@@ -86,11 +87,18 @@ import {
   packageContentHash,
   uploadedEntry,
 } from "./declarations";
+import { namespaceParts } from "./environment-identities";
+import {
+  type LoweredRoot,
+  levelNamespaces,
+  lowerEnvironmentLevels,
+} from "./environment-levels";
 import {
   withHostClientCodingAliases,
   withHostClientToolRules,
   withHostToolRules,
 } from "./host-tool-rules";
+import { namesServerGuardrails } from "./policy-text";
 
 /** A battery after a write, and the derived row that write stands for. */
 type BatteryWriteResult = {
@@ -316,16 +324,22 @@ class OpenAppaBatteriesService {
   /** The one root and resolved composition used to classify coverage rows. */
   async coverageSnapshot(organizationId: string): Promise<{
     rootContent: string;
+    /** The root with the environments' levels written in, as it is composed. */
+    lowered: LoweredRoot;
+    /** Each environment's level as written, by the environment's key. */
+    levels: Array<{ key: string; content: string }>;
     resolution: PolicyResolution;
     batteries: PolicyBatteryView[];
     viewed: DeployedEntries;
     rootRevision: number;
     composition: CompositionView;
   }> {
-    const { root, resolution, batteries, policy } =
+    const { root, resolution, batteries, policy, lowered, levels } =
       await this.current(organizationId);
     return {
       rootContent: root.content,
+      lowered,
+      levels,
       resolution,
       batteries,
       viewed: await this.deployedBatteries({
@@ -485,6 +499,11 @@ class OpenAppaBatteriesService {
   async composeInDeployment(params: {
     organizationId: string;
     content: string;
+    /**
+     * One environment's level read as this text, or several, for a check
+     * before a save: a pull checks every level a commit holds.
+     */
+    level?: LevelReplacement | readonly LevelReplacement[];
   }): Promise<{
     refusal: string[];
     heldBack: string[];
@@ -502,6 +521,7 @@ class OpenAppaBatteriesService {
       organizationId,
       root: { ...root, content },
       governed: installs.flatMap((install) => install.catalogId ?? []),
+      ...(params.level ? { level: params.level } : {}),
     });
     const held = heldBack(planned.batteries);
     const composed = await openappaDeclarations.composeForCheck({
@@ -509,15 +529,20 @@ class OpenAppaBatteriesService {
       resolution: planned.resolution,
       deployed: planned.deployed,
       held: new Set(held.map((battery) => battery.name)),
+      lowered: planned.lowered.content,
     });
+    // Repository files that cannot be read refuse the composition, as a
+    // recompose refuses it.
+    const refused =
+      (composed.content ?? null) === null ||
+      (planned.foldErrors?.length ?? 0) > 0;
     return {
-      refusal:
-        (composed.content ?? null) === null
-          ? [...(planned.foldErrors ?? []), ...composed.errors]
-          : [],
+      refusal: refused
+        ? [...(planned.foldErrors ?? []), ...composed.errors]
+        : [],
       heldBack: held.map(heldBackNote),
-      composed: composed.content ?? null,
-      input: (composed.content ?? null) === null ? null : composed.input,
+      composed: refused ? null : (composed.content ?? null),
+      input: refused ? null : composed.input,
     };
   }
 
@@ -764,6 +789,7 @@ class OpenAppaBatteriesService {
         if (catalog === null) return [];
         return this.catalogBindingEdits({
           organizationId,
+          content: latest.content,
           resolution,
           catalog,
           batteryName: existing.batteryName,
@@ -892,7 +918,13 @@ class OpenAppaBatteriesService {
           (namespace) =>
             remainingTargets({ resolution, namespace, targets }).length > 0,
         );
-        const keep = otherNamespaces(resolution, existing.batteryName);
+        const keep = await keptNamespaces({
+          organizationId,
+          content: latest.content,
+          resolution,
+          batteryName: existing.batteryName,
+          namespaces,
+        });
         const edits: PolicyEditInput[] = [
           // With no target left anywhere the battery governs nothing, so the
           // entry that declares it goes with its last catalog.
@@ -955,7 +987,13 @@ class OpenAppaBatteriesService {
             resolution,
             namespaces,
             targets,
-            keep: otherNamespaces(resolution, name),
+            keep: await keptNamespaces({
+              organizationId,
+              content: latest.content,
+              resolution,
+              batteryName: name,
+              namespaces,
+            }),
           }),
         ];
       },
@@ -1060,7 +1098,13 @@ class OpenAppaBatteriesService {
           resolution,
           namespaces: battery.namespaces,
           targets,
-          keep: others,
+          keep: await keptNamespaces({
+            organizationId,
+            content,
+            resolution,
+            batteryName,
+            namespaces: battery.namespaces,
+          }),
         }),
       ];
       assertDetaches({ edits, battery: batteryName, catalog: catalog.name });
@@ -1333,6 +1377,7 @@ class OpenAppaBatteriesService {
         installs,
         now,
         foldErrors: planned.foldErrors,
+        lowered: planned.lowered.content,
       });
       const policy = await OpenAppaEffectivePolicyModel.save({
         organizationId,
@@ -1437,8 +1482,13 @@ class OpenAppaBatteriesService {
     installs: readonly BatteryInstall[];
     /** When this composition is stored; its record says it was composed then. */
     now: Date;
-    /** Why the root's repository files could not be read, named in the refusal. */
+    /**
+     * Why the repository files of the root, or of a level, could not be
+     * read: the composition is refused, and they are named in the refusal.
+     */
     foldErrors?: readonly string[];
+    /** The root with the environments' levels written in. */
+    lowered: string;
   }): Promise<EffectivePolicyValues> {
     const {
       root,
@@ -1450,9 +1500,12 @@ class OpenAppaBatteriesService {
     } = params;
     const native = await loadNative();
     const rosters = memberRosters(params.roster);
+    // The environments' levels are never left out of a composition: their
+    // rules, and the root's for every server told apart, would rule nothing.
+    const environmentRoot = params.lowered;
     const augmentedRoot = withHostClientToolRules({
       root: withHostClientCodingAliases({
-        root: root.content,
+        root: environmentRoot,
         batteries: composed,
       }),
       batteries: composed,
@@ -1463,18 +1516,35 @@ class OpenAppaBatteriesService {
       batteries: composed,
       memberRosters: rosters,
     });
-    if ((result.content ?? null) === null && augmentedRoot !== root.content) {
+    if (
+      (result.content ?? null) === null &&
+      augmentedRoot !== environmentRoot
+    ) {
       result = await native.composeOpenappaPolicy({
-        root: root.content,
+        root: environmentRoot,
         batteries: composed,
         memberRosters: rosters,
       });
     }
+    // A root refused as written says so in its own words: its errors name
+    // the text the organization saved, not the one composed from it.
+    if ((result.content ?? null) === null && environmentRoot !== root.content) {
+      const written = await native.composeOpenappaPolicy({
+        root: root.content,
+        batteries: composed,
+        memberRosters: rosters,
+      });
+      if ((written.content ?? null) === null) result = written;
+    }
     // A refused composition carries no document. napi renders that absence as
     // `undefined`, not the `null` the generated typing spells, so normalize it
     // before deciding whether the runtime refused: an identity test against
-    // `null` alone silently stores a refusal as a clean composition.
-    const composedContent = result.content ?? null;
+    // `null` alone silently stores a refusal as a clean composition. Files a
+    // level includes that cannot be read refuse it too: the level's rules
+    // would compose without them, where the root's unread files are refused
+    // by the runtime itself.
+    const composedContent =
+      (params.foldErrors?.length ?? 0) > 0 ? null : (result.content ?? null);
     const accepted =
       composedContent === null
         ? null
@@ -1550,6 +1620,8 @@ class OpenAppaBatteriesService {
     root: GuardrailsPolicy;
     /** Catalogs the organization already governs; read even if no target names them. */
     governed: readonly string[];
+    /** Levels read as these texts, for a check before a save. */
+    level?: LevelReplacement | readonly LevelReplacement[];
   }): Promise<PlannedComposition> {
     const { organizationId, governed } = params;
     const bound = await openappaDeclarations.resolveWithBindings({
@@ -1563,13 +1635,56 @@ class OpenAppaBatteriesService {
       ...params.root,
       content: bound.foldErrors ? params.root.content : bound.content,
     };
+    // The environments' levels are written into the root before anything
+    // reads what it binds: a level binds a battery to its environment's
+    // servers, and every server told apart is a target of its own.
+    const {
+      levels,
+      environmentOf,
+      foldErrors: levelFoldErrors,
+    } = await guardrailsPolicyService.levels({
+      organizationId,
+      root: params.root.content,
+      ...(params.level ? { replacing: params.level } : {}),
+    });
+    const foldErrors = [
+      ...(bound.foldErrors ?? []),
+      ...(levelFoldErrors ?? []),
+    ];
+    const lowered = lowerEnvironmentLevels({
+      root: root.content,
+      written: params.root.content,
+      levels,
+    });
+    const toldApart = new Set(lowered.keys);
     const [prefixes, bindable] = await Promise.all([
       catalogToolPrefixes(organizationId, {
-        targets: resolution.aliases.flatMap((alias) => alias.servers),
+        // A target may name one environment's server: its prefix carries the tools.
+        targets: [...lowered.aliases.values()].flatMap((targets) =>
+          targets.map((target) => namespaceParts(target).prefix),
+        ),
         catalogIds: governed,
       }),
       this.bindableKeys(organizationId),
     ]);
+    const toldApartIn = new Map(
+      levels.flatMap((level) =>
+        toldApart.has(level.key)
+          ? [[level.key, new Set(level.servers)] as const]
+          : [],
+      ),
+    );
+    const toldApartServers = new Set(
+      [...toldApartIn.values()].flatMap((servers) => [...servers]),
+    );
+    // A server no environment tells apart keeps its plain name: a built-in
+    // one, which serves every environment, one in the built-in environment,
+    // whose servers the policy itself rules, and tools under a prefix other
+    // than their server's own.
+    const plain = (catalogId: string, prefix: string) => {
+      const key = environmentOf.get(catalogId);
+      return key === undefined || !toldApartIn.get(key)?.has(prefix);
+    };
     const deployed = deployEntries({
       resolution,
       keyOf: (variable) => resolution.credentials[variable] ?? null,
@@ -1580,9 +1695,7 @@ class OpenAppaBatteriesService {
       resolution,
       deployed,
     });
-    const aliases = new Map(
-      resolution.aliases.map((alias) => [alias.namespace, alias.servers]),
-    );
+    const aliases = lowered.aliases;
     const reads = (entry: (typeof resolution.entries)[number]) =>
       entry.battery ? declaredCredentials(entry.battery) : [];
     const readers = new Map<string, string[]>();
@@ -1607,12 +1720,44 @@ class OpenAppaBatteriesService {
       const scope = batteryScope(entry.battery);
       const organizationWide = scope === "organization";
       const namespaces = entry.battery?.namespaces ?? [];
-      const servers = namespaces
+      const bound = namespaces
         .flatMap((namespace) => aliases.get(namespace) ?? [])
-        .map((target) => ({
-          target,
-          catalogs: prefixes.byPrefix.get(target) ?? new Set<string>(),
-        }));
+        .map((written) => {
+          const { prefix, environmentKey: key } = namespaceParts(written);
+          const carrying = [...(prefixes.byPrefix.get(prefix) ?? [])];
+          // A target that names one environment's server is that one's
+          // alone; a plain name is the server of every environment that is
+          // not told apart.
+          const catalogs = new Set(
+            carrying.filter((id) =>
+              key === null ? plain(id, prefix) : environmentOf.get(id) === key,
+            ),
+          );
+          // Servers of one name are told apart by environment: only two
+          // under one name leave a target ambiguous.
+          return {
+            target: prefix,
+            environment: key,
+            catalogs,
+            ambiguous: catalogs.size > 1,
+          };
+        });
+      // A plain name whose servers are each told apart stands for no server
+      // itself: its environments' servers answer for it, or their own lines
+      // say what the name stands for there.
+      const servers = bound.filter(
+        (server, index) =>
+          !(
+            server.environment === null &&
+            server.catalogs.size === 0 &&
+            toldApartServers.has(server.target)
+          ) &&
+          bound.findIndex(
+            (other) =>
+              other.target === server.target &&
+              other.environment === server.environment,
+          ) === index,
+      );
       // A battery with targets is missing its credentials until every variable
       // its multi-user target reads is bound, though its base alone composes.
       const credentials = reads(entry).map((variable) => ({
@@ -1665,6 +1810,7 @@ class OpenAppaBatteriesService {
     // composes its own rules; a stubbed battery's rules route nothing.
     const routed = new Set([
       ...resolution.routedAnnotators,
+      ...lowered.routedAnnotators,
       ...drafts
         .filter(({ composed }) => composed)
         .flatMap(
@@ -1700,8 +1846,9 @@ class OpenAppaBatteriesService {
         scope,
         composed: draft.composed,
         helpers: entry.battery?.helpers ?? [],
-        servers: servers.map(({ target, catalogs }) => ({
+        servers: servers.map(({ target, environment, catalogs }) => ({
           target,
+          environment,
           catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,
         })),
         credentials,
@@ -1723,6 +1870,10 @@ class OpenAppaBatteriesService {
     const declared = new Set(
       resolution.entries.flatMap((entry) => entry.battery?.namespaces ?? []),
     );
+    // The names the environments' own rules and lines are written under.
+    const namedByLevels = new Set(
+      levels.flatMap((level) => levelNamespaces(level.content)),
+    );
     return {
       root,
       resolution,
@@ -1731,11 +1882,26 @@ class OpenAppaBatteriesService {
       serverName: archestraMcpBranding.serverName,
       batteries,
       rows: [...rows.values()],
+      lowered,
+      levels: levels.map((level) => ({
+        key: level.key,
+        content: level.content,
+      })),
+      // A line the policy's own rules are written under binds them to a
+      // server, as a rename leaves one, and so does one an environment's
+      // rules are written under: neither is unused.
       unusedAliases: resolution.aliases.filter(
-        (alias) => !declared.has(alias.namespace),
+        (alias) =>
+          !declared.has(alias.namespace) &&
+          !namedByLevels.has(alias.namespace) &&
+          !namesServerGuardrails({
+            content: root.content,
+            prefix: alias.namespace,
+            aliasTargets: false,
+          }),
       ),
       ...(bound.included ? { included: bound.included } : {}),
-      ...(bound.foldErrors ? { foldErrors: bound.foldErrors } : {}),
+      ...(foldErrors.length > 0 ? { foldErrors } : {}),
     };
   }
 
@@ -1906,7 +2072,17 @@ class OpenAppaBatteriesService {
     userId: string;
     renames: ReadonlyMap<string, string>;
   }): Promise<void> {
-    const { organizationId, catalogId, userId, renames } = params;
+    const { organizationId, catalogId, userId } = params;
+    // A prefix another server still carries stays that server's alias
+    // target: the renamed one was named beside it with its guardrails.
+    const carried = await catalogToolPrefixes(organizationId, {
+      targets: [...params.renames.keys()],
+      catalogIds: [],
+    });
+    const renames = new Map(
+      [...params.renames].filter(([from]) => !carried.byPrefix.get(from)?.size),
+    );
+    if (renames.size === 0) return;
     const latest = await guardrailsPolicyService.get(organizationId);
     const resolution = await openappaDeclarations.resolve({
       organizationId,
@@ -2054,6 +2230,8 @@ class OpenAppaBatteriesService {
   /** The alias edits that attach or detach one catalog from an included battery. */
   private async catalogBindingEdits(params: {
     organizationId: string;
+    /** The policy text the resolution was read from. */
+    content: string;
     resolution: PolicyResolution;
     catalog: { id: string; name: string };
     batteryName: string;
@@ -2075,7 +2253,13 @@ class OpenAppaBatteriesService {
           resolution,
           namespaces,
           targets,
-          keep: otherNamespaces(resolution, batteryName),
+          keep: await keptNamespaces({
+            organizationId,
+            content: params.content,
+            resolution,
+            batteryName,
+            namespaces,
+          }),
         });
         assertDetaches({
           edits: unbind,
@@ -2281,6 +2465,7 @@ export function memberRosters(
 
 type PlannedComposition = {
   root: GuardrailsPolicy;
+  /** The root's text before its repository files were folded in. */
   resolution: PolicyResolution;
   deployed: DeployedEntries;
   roster: HostMemberRoster;
@@ -2288,9 +2473,16 @@ type PlannedComposition = {
   batteries: PlannedBattery[];
   rows: BatteryInstallRow[];
   unusedAliases: PolicyDeclarationsView["unusedAliases"];
+  /** The root with the environments' levels written in, as it is composed. */
+  lowered: LoweredRoot;
+  /** Each environment's level as it was read, by the environment's key. */
+  levels: Array<{ key: string; content: string }>;
   /** The repository files folded into the root, when it includes any. */
   included?: Array<{ path: string; sha256: string; tools?: string[] }>;
-  /** Why the root's repository files could not be read; it is then refused. */
+  /**
+   * Why the repository files of the root, or of a level, could not be read;
+   * the composition is then refused.
+   */
   foldErrors?: string[];
 };
 
@@ -2303,8 +2495,9 @@ type Slot<T> = { running: Promise<T>; queued: Promise<T> | null };
 
 /**
  * The status precedence of the design: an entry that resolves to nothing first,
- * then a variable no key can be bound to, then an ambiguous prefix, then a target
- * no catalog carries. A battery governing the organization has no server to
+ * then a variable no key can be bound to, then an ambiguous prefix (two servers
+ * in one environment carry it; the servers of one name in different
+ * environments are told apart), then a target no catalog carries. A battery governing the organization has no server to
  * resolve: after its credentials, `plan` checks a rule routes to its annotators.
  */
 function batteryStatus(params: {
@@ -2326,7 +2519,7 @@ function batteryStatus(params: {
       return "active";
     case "catalogs": {
       const { servers, conflicting } = governs;
-      if (conflicting || servers.some((server) => server.catalogs.size > 1))
+      if (conflicting || servers.some((server) => server.ambiguous))
         return "naming_conflict";
       if (
         servers.length === 0 ||
@@ -2347,7 +2540,12 @@ type BatteryGovernance =
   | { kind: "organization" }
   | {
       kind: "catalogs";
-      servers: ReadonlyArray<{ target: string; catalogs: ReadonlySet<string> }>;
+      servers: ReadonlyArray<{
+        target: string;
+        catalogs: ReadonlySet<string>;
+        /** Two of its catalogs answer to the name: rules cannot tell them apart. */
+        ambiguous: boolean;
+      }>;
       conflicting: boolean;
     };
 
@@ -2453,6 +2651,10 @@ function compositionFingerprint(params: {
         // organization keeps the fingerprint its stored composition carries.
         ...(planned.included ? { included: planned.included } : {}),
         ...(planned.foldErrors ? { foldErrors: planned.foldErrors } : {}),
+        // Absent while no environment's servers are told apart, likewise.
+        ...(planned.lowered.keys.length > 0
+          ? { lowered: hash(planned.lowered.content) }
+          : {}),
       }),
     ) +
     (root.revision === 0 ? `:${root.contentHash}` : "")
@@ -2569,13 +2771,14 @@ function bindEdits(params: {
 /**
  * The alias edits that take `targets` out of every namespace. An alias another
  * included battery declares is that battery's server list too, so emptying it
- * would silently un-govern it: such a namespace is left as it stands.
+ * would silently un-govern it: such a namespace is left as it stands, as is
+ * one that keeps a server's own rules on it (see {@link keptNamespaces}).
  */
 function unbindEdits(params: {
   resolution: PolicyResolution;
   namespaces: readonly string[];
   targets: ReadonlySet<string>;
-  /** Namespaces another included battery declares; never unbound. */
+  /** Namespaces whose line stays when its last target goes. */
   keep?: ReadonlySet<string>;
 }): PolicyEditInput[] {
   const { resolution, namespaces, targets, keep } = params;
@@ -2592,6 +2795,42 @@ function unbindEdits(params: {
   if (emptied.length > 0)
     edits.push({ kind: "unbindServers", namespaces: emptied });
   return edits;
+}
+
+/**
+ * The namespaces whose alias line stays when a battery lets go of its last
+ * server there: the ones another included battery declares, and the ones
+ * that keep a server's own rules on it. Rules the policy writes under a name
+ * no server carries reach a server through that line alone, as after a
+ * rename, and would name nothing without it.
+ */
+async function keptNamespaces(params: {
+  organizationId: string;
+  /** The policy text the resolution was read from. */
+  content: string;
+  resolution: PolicyResolution;
+  batteryName: string;
+  namespaces: readonly string[];
+}): Promise<ReadonlySet<string>> {
+  const { organizationId, content } = params;
+  const kept = new Set(otherNamespaces(params.resolution, params.batteryName));
+  const ruled = params.namespaces.filter(
+    (namespace) =>
+      !kept.has(namespace) &&
+      namesServerGuardrails({
+        content,
+        prefix: namespace,
+        aliasTargets: false,
+      }),
+  );
+  if (ruled.length === 0) return kept;
+  const carried = await catalogToolPrefixes(organizationId, {
+    targets: ruled,
+    catalogIds: [],
+  });
+  for (const namespace of ruled)
+    if (!carried.byPrefix.has(namespace)) kept.add(namespace);
+  return kept;
 }
 
 /** The namespaces the included batteries other than `name` declare. */

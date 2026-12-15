@@ -2,13 +2,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
+import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { WebSocket as WS } from "ws";
 import config from "@/config";
+import db, { schema } from "@/database";
+import EnvironmentModel from "@/models/environment";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import ToolModel from "@/models/tool";
+import { openappaBatteriesService } from "@/openappa/batteries";
 import {
   type OpenappaReplayOwner,
   openappaReplayOwner,
@@ -439,6 +445,193 @@ describe("policy replay runs", () => {
       url: "/api/openappa/policy-tests/runs",
     });
     expect(history.json()[0]).toMatchObject({ id: run.json().id });
+  });
+  test("every validation belongs to one environment and is replayed once there: another environment's with its calls made as that environment's servers, the built-in environment's exactly as written", async () => {
+    const organizationId = ctx.organizationId;
+    const launch = await EnvironmentModel.create({
+      organizationId,
+      name: "Launch",
+    });
+    // One server name in both: the built-in environment's and Launch's.
+    for (const environmentId of [null, launch.id]) {
+      const catalog = await InternalMcpCatalogModel.create(
+        {
+          name: "payments_api",
+          serverType: "remote",
+          serverUrl: "https://server.example.com/mcp",
+          scope: "org",
+          environmentId,
+        },
+        { organizationId },
+      );
+      await ToolModel.createToolIfNotExists({
+        name: "payments_api__refund_payment",
+        description: "tool",
+        parameters: {},
+        catalogId: catalog.id,
+      });
+    }
+    // The policy lets payments_api refund. Launch's own policy does not.
+    const policy = `[policy]
+version = 2
+[[policy.tool]]
+name = "payments_api__refund_payment"
+delta = {}
+`;
+    await GuardrailsPolicyModel.save({
+      organizationId,
+      content: policy,
+      contentHash: hash(policy),
+      updatedBy: ctx.user.id,
+      expectedRevision: 1,
+    });
+    const own = `[[policy.tool]]
+name = "payments_api__refund_payment"
+requires = { attention = ["blocked"] }
+`;
+    await GuardrailsEnvironmentPolicyModel.save({
+      organizationId,
+      environmentRef: launch.id,
+      content: own,
+      contentHash: hash(own),
+      updatedBy: ctx.user.id,
+      expectedRevision: 0,
+    });
+    await openappaBatteriesService.recompileOrganizations([organizationId]);
+
+    const refund = (expected: string) =>
+      `mcp/payments_api/refund_payment {}\nexpect ${expected}\n`;
+    const folder = `environments/${launch.id}/traces`;
+    const scenarios = [
+      // The built-in environment's: its server is ruled by the policy alone.
+      { path: "traces/refund.appa", content: refund("allow") },
+      // Launch's: its own rule wins for its server.
+      { path: `${folder}/blocked.appa`, content: refund("deny") },
+      { path: `${folder}/mistaken.appa`, content: refund("allow") },
+    ];
+    const environments = [
+      { environment: "default", name: "Default", folder: "" },
+      { environment: launch.id, name: "Launch", folder },
+    ];
+    const runsIn = [
+      { path: scenarios[0].path, environment: "default", name: "Default" },
+      { path: scenarios[1].path, environment: launch.id, name: "Launch" },
+      { path: scenarios[2].path, environment: launch.id, name: "Launch" },
+    ];
+    const saved = await ctx.app.inject({
+      method: "PUT",
+      url: "/api/openappa/policy-tests",
+      payload: { files: scenarios, expectedVersion: "empty" },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ environments, runsIn });
+    const collection = await ctx.app.inject({
+      method: "GET",
+      url: "/api/openappa/policy-tests",
+    });
+    expect(collection.json()).toMatchObject({
+      source: "local",
+      environments,
+      environmentsError: null,
+      runsIn,
+    });
+
+    const run = await ctx.app.inject({
+      method: "POST",
+      url: "/api/openappa/policy-tests/run",
+      payload: { files: scenarios, sourceVersion: saved.json().version },
+    });
+    expect(run.statusCode, run.body).toBe(200);
+    // One result a file. The built-in environment's is not replayed in
+    // Launch, where its call would be blocked.
+    expect(
+      run.json().files.map((file: Record<string, unknown>) => ({
+        path: file.path,
+        status: file.status,
+        assertionCount: file.assertionCount,
+      })),
+    ).toEqual([
+      { path: scenarios[0].path, status: "passed", assertionCount: 1 },
+      { path: scenarios[1].path, status: "passed", assertionCount: 1 },
+      { path: scenarios[2].path, status: "failed", assertionCount: 1 },
+    ]);
+    // A step names its tool as the validation does, not by the identity the
+    // call was ruled under.
+    expect(run.json().files[2].steps[0]).toMatchObject({
+      tool: "mcp/payments_api/refund_payment",
+      expected: "allow",
+      status: "failed",
+    });
+    expect(JSON.stringify(run.json().files)).not.toContain(
+      `payments_api.${launch.id}`,
+    );
+    for (const file of run.json().files) {
+      expect(file).not.toHaveProperty("environments");
+      expect(file).not.toHaveProperty("replays");
+    }
+
+    // A path in no folder validations are kept in is refused, with where
+    // each environment's are.
+    const misplaced = await ctx.app.inject({
+      method: "PUT",
+      url: "/api/openappa/policy-tests",
+      payload: {
+        files: [
+          ...scenarios,
+          {
+            path: "environments/launch/traces/x.appa",
+            content: refund("deny"),
+          },
+        ],
+        expectedVersion: saved.json().version,
+      },
+    });
+    expect(misplaced.statusCode).toBe(400);
+    expect(misplaced.json().error.message).toBe(
+      `environments/launch/traces/x.appa is in no folder validations are kept in. Default's validations sit outside environments/, and another environment's directly in its own folder: ${folder}.`,
+    );
+  });
+  test("a run recorded when one validation had a result in each environment is still read, without those results", async () => {
+    const sourceVersion = await saveFiles();
+    const run = await ctx.app.inject({
+      method: "POST",
+      url: "/api/openappa/policy-tests/run",
+      payload: { files, sourceVersion },
+    });
+    expect(run.statusCode, run.body).toBe(200);
+    const [stored] = await OpenAppaPolicyTestsModel.listRuns(
+      ctx.organizationId,
+    );
+    const result = stored.result as { files: Record<string, unknown>[] };
+    await db
+      .update(schema.openappaPolicyTestRunsTable)
+      .set({
+        result: {
+          ...stored.result,
+          files: result.files.map((file) => ({
+            ...file,
+            environments: [
+              { environment: "default", name: "Default", status: file.status },
+            ],
+            replays: [{ environments: ["default"], status: file.status }],
+          })),
+        },
+      })
+      .where(eq(schema.openappaPolicyTestRunsTable.id, stored.id));
+    const history = await ctx.app.inject({
+      method: "GET",
+      url: "/api/openappa/policy-tests/runs",
+    });
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json()).toHaveLength(1);
+    expect(history.json()[0]).toMatchObject({
+      id: run.json().id,
+      files: run.json().files,
+    });
+    for (const file of history.json()[0].files) {
+      expect(file).not.toHaveProperty("environments");
+      expect(file).not.toHaveProperty("replays");
+    }
   });
   test("saved runs reject stale versions, subsets and draft bytes without replacing history", async () => {
     const sourceVersion = await saveFiles();

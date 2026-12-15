@@ -1,4 +1,5 @@
 import {
+  catalogToolPrefix,
   isBuiltInCatalogId,
   isMetadataOnlyEdit,
   SERVER_NAME_PLACEHOLDER,
@@ -60,6 +61,12 @@ import {
   requiresNewUserInputForReinstall,
 } from "@/services/mcp-reinstall";
 import { reallocateCatalogToolPrefix } from "@/services/mcp-tool-names";
+import {
+  assertServerGuardrailsCanFollow,
+  assertServerGuardrailsCanMove,
+  carryServerGuardrails,
+  moveServerGuardrails,
+} from "@/services/openappa-server-carry-over";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -70,6 +77,7 @@ import {
   PartialUpdateInternalMcpCatalogSchema,
   RetiredSharingUpdateFieldSchema,
 } from "@/types";
+import type { CarriedGuardrails } from "@/types/openappa-github-sync";
 
 // Match the schema from getMcpServerTools endpoint
 
@@ -98,6 +106,13 @@ export const UpdateMcpCatalogItemBodySchema =
     // refused with a 400 instead of silently dropped; the unchanged
     // value is fine, since edit forms send it back.
     multitenant: z.boolean().optional(),
+    // Not a column: read by a move to another environment alone.
+    guardrailsOnMove: z
+      .enum(["replace", "keep"])
+      .optional()
+      .describe(
+        "For a move to an environment whose Guardrails policy already has rules for this server's name: `replace` writes the server's own rules over those for the same tools, `keep` leaves that policy as it is and removes the server's own rules from the policy of the environment it leaves. Without it such a move is refused with the code `guardrails_move_choice`.",
+      ),
   });
 export async function cascadeReinstallForCatalog(
   originalCatalogItem: InternalMcpCatalog,
@@ -415,6 +430,7 @@ export async function updateMcpCatalogItem(params: {
 
   const {
     multitenant: requestedMultitenant,
+    guardrailsOnMove,
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -700,6 +716,10 @@ export async function updateMcpCatalogItem(params: {
   const nameChanges =
     newCatalogName !== undefined &&
     newCatalogName !== originalCatalogItemForGate.name;
+  let guardrailsRules: CarriedGuardrails | null = null;
+  // The tool prefix Guardrails rules name the server by, as it stands: a
+  // rename below changes it before the move.
+  let guardrailsPrefix = catalogToolPrefix(originalCatalogItemForGate);
 
   // When the environment assignment changes, gate it the same way create
   // does — the target must belong to this org, and a restricted environment
@@ -748,6 +768,20 @@ export async function updateMcpCatalogItem(params: {
           toolPrefix: originalCatalogItemForGate.toolPrefix,
         });
       }
+      // The server's Guardrails go where it goes: a move they could not
+      // follow is refused here, before anything changes.
+      await assertServerGuardrailsCanMove({
+        organizationId,
+        userId,
+        server: {
+          prefix: guardrailsPrefix,
+          name: originalCatalogItemForGate.name,
+          catalogId: id,
+          environmentId: originalCatalogItem.environmentId,
+        },
+        environmentId: governingEnvironmentId,
+        held: guardrailsOnMove,
+      });
     }
 
     // Enforce the governing environment's allowlist regex. Validate when
@@ -823,6 +857,24 @@ export async function updateMcpCatalogItem(params: {
         excludeId: id,
       });
     }
+    // The server's Guardrails follow its new name: a name they could not
+    // follow is refused here, as a taken one is, before the rename.
+    await assertServerGuardrailsCanFollow({
+      organizationId,
+      userId,
+      kind: "rename",
+      from: {
+        prefix: catalogToolPrefix(originalCatalogItemForGate),
+        name: originalCatalogItemForGate.name,
+        catalogId: id,
+        environmentId: originalCatalogItem.environmentId,
+      },
+      to: {
+        prefix: catalogToolPrefix({ name: newCatalogName }),
+        name: newCatalogName,
+        environmentId: originalCatalogItem.environmentId,
+      },
+    });
 
     // The rename is committed on its own, before the rest of this
     // request. Ask the environment first. A value bound to a credential
@@ -868,15 +920,41 @@ export async function updateMcpCatalogItem(params: {
       cascadedTools,
       await reallocateCatalogToolPrefix(id),
     );
-    // The rename moved every tool prefix a policy's alias targets spell, so
-    // those targets follow it where the deployment owns the text, and the
-    // recompose shows `server_missing` where the repository owns it.
+    // Where no server anywhere carries the old prefix any more, the root's
+    // alias targets follow the rename where the deployment owns the text,
+    // and the recompose shows `server_missing` where the repository owns it.
     await openappaBatteriesService.onCatalogPrefixesRenamed({
       catalogId: id,
       organizationId: originalCatalogItem.organizationId,
       userId: userId,
       renamedTools,
     });
+    // The server's Guardrails follow its new name, whoever renames it:
+    // bound to it in the policy at once, as the root stands now, or
+    // through a pull request the App merges and Git sync pulls straight
+    // away.
+    const renamed = await InternalMcpCatalogModel.findById(id, {
+      expandSecrets: false,
+    });
+    if (renamed) {
+      guardrailsRules = await carryServerGuardrails({
+        organizationId,
+        userId,
+        kind: "rename",
+        from: {
+          prefix: guardrailsPrefix,
+          name: originalCatalogItemForGate.name,
+          environmentId: originalCatalogItem.environmentId,
+        },
+        to: {
+          prefix: catalogToolPrefix(renamed),
+          name: renamed.name,
+          catalogId: renamed.id,
+          environmentId: originalCatalogItem.environmentId,
+        },
+      });
+      guardrailsPrefix = catalogToolPrefix(renamed);
+    }
 
     // Downstream must see NO name diff: the row is already renamed, and
     // the reinstall gates below would otherwise misread the rename as a
@@ -1120,7 +1198,32 @@ export async function updateMcpCatalogItem(params: {
     }
 
     await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
-    return catalogItem;
+    // Moved to another environment, the server is another one to
+    // Guardrails: its rules go to the policy of the environment it is in
+    // now, whoever moves it, and the policy is composed for where it is.
+    if (environmentChanged) {
+      const moved = await moveServerGuardrails({
+        organizationId,
+        userId,
+        server: {
+          prefix: guardrailsPrefix,
+          name: catalogItem.name,
+          catalogId: id,
+          environmentId: originalCatalogItem.environmentId,
+        },
+        environmentId: catalogItem.environmentId,
+        held: guardrailsOnMove,
+      });
+      // What could not follow is what the caller has to know about.
+      if (moved && guardrailsRules?.state !== "failed") guardrailsRules = moved;
+      await openappaBatteriesService.recompileForCatalog(
+        catalogItem.organizationId,
+      );
+    }
+    return {
+      ...catalogItem,
+      ...(guardrailsRules ? { guardrailsRules } : {}),
+    };
   } catch (error) {
     if (params.expectedEnvironmentId !== undefined) {
       await InternalMcpCatalogModel.update(id, {

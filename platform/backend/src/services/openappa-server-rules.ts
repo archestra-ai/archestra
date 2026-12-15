@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
+  buildFullToolName,
   catalogToolPrefix,
   isBuiltInCatalogId,
+  parseFullToolName,
   TimeInMs,
 } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { userHasPermission } from "@/auth";
+import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
 import { type AllowedCacheKey, CacheKey } from "@/cache-manager";
 import logger from "@/logging";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -18,6 +20,15 @@ import {
   openappaBatteriesService,
 } from "@/openappa/batteries";
 import {
+  namespacesOf,
+  reachedBy,
+  serverAliases,
+} from "@/openappa/environment-identities";
+import {
+  DEFAULT_ENVIRONMENT_KEY,
+  environmentKey,
+} from "@/openappa/environment-key";
+import {
   asRecord,
   governsServerTool,
   includedFileErrors,
@@ -25,6 +36,7 @@ import {
   includesServerRulesFolder,
   isPolicyChangeBranch,
   isServerRulesBranch,
+  isServerRulesNamespace,
   parsePolicyToml,
   repositoryIncludePaths,
   requesterOf,
@@ -32,13 +44,39 @@ import {
   serverRulesBranch,
   serverRulesFolderOf,
   serverRulesInclude,
+  serverRulesNamespace,
   serverRulesPath,
-  serverRulesPrefix,
   withRequester,
   withServerRulesFolderIncluded,
 } from "@/openappa/policy-text";
-import { guardrailsPolicyService } from "@/services/guardrails-policy";
+import {
+  plannedServerFilesMove,
+  type ServerFileKeptReason,
+} from "@/openappa/server-files-move";
+import {
+  defaultEnvironmentName,
+  guardrailsPolicyService,
+  levelAccess,
+} from "@/services/guardrails-policy";
 import { policyDiff } from "@/services/guardrails-policy-proposal";
+import {
+  checkFolderWrite,
+  type FolderEdit,
+  openFolderPull,
+  openGithubPullFrom,
+  planFolderWrite,
+} from "@/services/openappa-environment-folder-writes";
+import {
+  environmentPlaces,
+  keptReasonText,
+  repositoryValidations,
+  ruleFilePath,
+  serverFilesState,
+  type ValidationsOutcome,
+  validationsMoveEdits,
+  validationsMoveLines,
+  validationsOutcome,
+} from "@/services/openappa-environments-move";
 import {
   githubFetch,
   githubJson,
@@ -53,6 +91,7 @@ import {
   autoMergeActive,
   checkAppaPullRequestsSoon,
   checkIntegrationId,
+  environmentLabels,
   getAppaSelfService,
   heldMergeReason,
   listedNames,
@@ -60,9 +99,9 @@ import {
   mergeReadyPullRequestsSoon,
   mergeRefusalOf,
   ownersAsNamedFor,
-  ownersNotEditable,
   POLICY_CHECK_NAME,
   RETRY_REFUSED_MERGE,
+  ownersNotEditable,
   rulesFileRefusal,
   rulesFileServers,
   getAppaGithubSync,
@@ -75,9 +114,17 @@ import { ApiError } from "@/types";
 
 /**
  * An MCP server's own Guardrails rules, kept in its file in the Git sync
- * repository's self-service folder (`mcp/<tool prefix>.toml` by default) and
- * included by `appa.toml`, by name or with every server's through
- * `<folder>/*.toml`.
+ * repository. The policy's own folder is the built-in environment's: a
+ * server there keeps its rules in `mcp/<tool prefix>.toml` beside
+ * `appa.toml` (by default), which includes it through `mcp/*.toml`, and its
+ * changes go to that file. Every other environment follows that policy and
+ * has a folder of its own: a server there keeps its rules in
+ * `environments/<name>/mcp/<tool prefix>.toml`, which that environment's
+ * `appa.toml` includes. For such a server the file beside the policy rules
+ * it until its rules move: read-only from there, it is copied into the
+ * environment's folder with the first change to the server's rules, and
+ * leaves once no environment's server of its name follows it and the
+ * built-in environment has none.
  *
  * Archestra decides only who may propose a change: whoever may edit the
  * server in the MCP registry, by the same rule as the registry's own edit.
@@ -91,36 +138,82 @@ type Caller = { organizationId: string; userId: string };
 /** A server's rules file as one member may open it. */
 type ServerRulesFile = {
   path: string;
-  /** The servers it governs that the member may open, by name. */
-  servers: { id: string; name: string }[];
+  /**
+   * The servers it governs that the member may open, by name, each with its
+   * environment (null is the built-in environment); one the member may change
+   * the rules of first.
+   */
+  servers: { id: string; name: string; environmentId: string | null }[];
   canEdit: boolean;
 };
 
-/** What a caller reads about one server's rules. */
-export async function getServerRules(params: Caller & { catalogId: string }) {
+/**
+ * What a caller reads about one server's rules: its environment's file for
+ * it, or the one `path` names among its files.
+ */
+export async function getServerRules(
+  params: Caller & { catalogId: string; path?: string },
+) {
   const [root, source] = await Promise.all([
     guardrailsPolicyService.get(params.organizationId),
     OpenAppaGithubSyncModel.find(params.organizationId),
   ]);
-  const server = await serverFor(params, serverRulesFolderOf(source));
-  // Off, there is nothing to read: the file is the organization's policy,
+  const server = await serverFor(params, source);
+  // Off, there is nothing to read: the file is part of the policy alone,
   // and the registry shows no action. The Keeper passes the reason on.
   if (source?.interval && source.repo && !selfServiceActive(source))
     throw new ApiError(409, SELF_SERVICE_OFF);
-  const included = includesServerRules(root.content, server.path);
+  const folder = serverRulesFolderOf(source);
+  const { environment } = server;
+  // An environment's file applies once its level folds it in; a write
+  // into the folder adds the include. A file beside the policy, once the
+  // policy folds it in.
+  const included =
+    server.kind === "environment"
+      ? includesServerRules(
+          environment.level,
+          serverRulesPath(folder, server.namespace),
+        )
+      : includesServerRules(root.content, server.path);
   const accepted = await acceptedFile({
     organizationId: params.organizationId,
     path: server.path,
   });
-  // Every rule for this server's tools, wherever the policy keeps it: the
-  // root's own, then each repository file the root includes, the server's
-  // own file among them. A change still goes to the server's own file.
+  // Every rule for this server's tools, wherever the policy keeps it, in
+  // the order the environment reads them: its own level, the policy itself,
+  // the files its level includes, then those the policy includes.
+  // Rules reach the server under each name bound to it: its tool prefix, and
+  // one an alias binds it under since it was renamed.
+  const names = await ruleNamesOf({
+    organizationId: params.organizationId,
+    root: root.content,
+    server,
+  });
   const rules = await serverRulesAcross({
     organizationId: params.organizationId,
     root: root.content,
     rootPath: source?.path ?? "appa.toml",
-    prefix: server.prefix,
+    level: environment.folder
+      ? {
+          folder: environment.folder,
+          text: environment.level,
+          exists: environment.exists,
+        }
+      : null,
+    prefixes: names,
   });
+  // The root's file for this server, which its first change moves into the
+  // environment's folder.
+  const movesFrom =
+    server.kind === "environment" && accepted === null && server.rootFile
+      ? server.rootFile
+      : null;
+  const rootText = movesFrom
+    ? await acceptedFile({
+        organizationId: params.organizationId,
+        path: movesFrom.path,
+      })
+    : null;
   return {
     mcpServer: {
       id: server.id,
@@ -128,40 +221,81 @@ export async function getServerRules(params: Caller & { catalogId: string }) {
       toolPrefix: server.prefix,
     },
     canEdit: server.canEdit,
+    ...(server.canEdit ? {} : { reason: await server.refusal("the user") }),
     path: server.path,
+    // What this file's rules name a tool by, and which servers they reach.
+    namespace: server.namespace,
+    reaches: server.reaches,
+    environment: environment.name,
+    files: server.files,
     sharedWith: server.sharedWith,
     hiddenCopies: server.hiddenCopies,
     included,
     content: accepted,
-    // A server without a file yet starts from one that names every tool.
+    // A server without a file of its own yet starts from the file beside
+    // the policy for it, which the change moves, or from one that names
+    // every tool.
     ...(accepted === null
-      ? {
-          starter: starterServerRules(
-            server,
-            root.content,
-            serverRulesInclude(serverRulesFolderOf(source)),
-          ),
-        }
+      ? rootText !== null && movesFrom
+        ? { starter: rootText, movesFrom: movesFrom.path }
+        : {
+            starter: starterServerRules({
+              server,
+              root: root.content,
+              include: serverRulesInclude(folder),
+              defaultName: server.defaultName,
+            }),
+          }
       : {}),
     repository: repositoryView(source),
     tools: server.tools,
-    // The organization's own rules for these tools come first, so they win.
+    // The policy's own rules for these tools come before the files.
     rootRules: rootToolRules(root.content)
-      .filter((rule) => governsServerTool(server.prefix, rule))
+      .filter((rule) => names.some((name) => governsServerTool(name, rule)))
       .map((rule) => rule.name),
     rules,
     organizationHelpers: organizationHelpers(root.content),
     instruction: !repositoryView(source)
       ? "Git sync is not set up, so server rules cannot be proposed. Tell the user an administrator sets it up under Settings → Guardrails."
       : !server.canEdit
-        ? `The user may read these rules but not propose a change: that takes edit access to ${server.needs(unseenServers("the user"))} in the MCP registry.${sharedSentence(server)}`
+        ? server.readOnly
+          ? `${await server.refusal("the user")}${sharedSentence(server)}${filesSentence(server)}`
+          : `The user may read these rules but not propose a change: that takes edit access to ${server.needs(unseenServers("the user"))} in the MCP registry.${sharedSentence(server)}${filesSentence(server)}`
         : `${
             accepted === null
-              ? `This server has no rules file of its own yet${rules.length > 0 ? "; `rules` lists the rules other files of the policy keep for its tools, which stay where they are" : ""}. Start from \`starter\`, which lists every tool with the organization's defaults; write the whole file, preview it with preview_guardrails_server_rules_change, say what it does, then call propose_guardrails_server_rules_change: the user approves that call before it runs.`
-              : "`rules` lists every rule for this server's tools across the policy, with the file each comes from; only the server's own file at `path` is changed here. To change it, write the whole file, preview it with preview_guardrails_server_rules_change, say what it does, then call propose_guardrails_server_rules_change: the user approves that call before it runs."
-          }${sharedSentence(server)}`,
+              ? movesFrom && rootText !== null
+                ? `${server.name}'s rules in ${environment.name} are still in \`${movesFrom.path}\`, a file of ${server.defaultName}'s policy, which every other environment follows. \`starter\` is that file: the first change writes it whole, with the user's edit, into \`${server.path}\`, ${environment.name}'s own file, in one pull request, and copies it unchanged into the other environments whose ${server.name} the user may change. \`${movesFrom.path}\` leaves once every environment with a server of this name holds its rules and ${server.defaultName} has no server of this name; until then the preview says why it stays. Write the whole file from \`starter\`, preview it with preview_guardrails_server_rules_change, say what it does, then call propose_guardrails_server_rules_change: the user approves that call before it runs.`
+                : `This server has no rules file in ${environment.name} yet${rules.length > 0 ? "; `rules` lists the rules other files of the policy keep for its tools, which stay where they are" : ""}. Start from \`starter\`, which lists every tool with the policy's defaults; write the whole file, preview it with preview_guardrails_server_rules_change, say what it does, then call propose_guardrails_server_rules_change: the user approves that call before it runs.`
+              : "`rules` lists every rule for this server's tools across the policy, with the file each comes from; only the file at `path` is changed here. To change it, write the whole file, preview it with preview_guardrails_server_rules_change, say what it does, then call propose_guardrails_server_rules_change: the user approves that call before it runs."
+          }${sharedSentence(server)}${filesSentence(server)}`,
     expectedCommit: source?.sourceCommit ?? null,
   };
+}
+
+/** What the Keeper is told about the server's other rules files, if any. */
+function filesSentence(server: {
+  name: string;
+  path: string;
+  namespace: string;
+  environment: { name: string };
+  defaultName: string;
+  files: ReadonlyArray<{
+    kind: RulesFile["kind"];
+    path: string;
+    namespace: string;
+  }>;
+}): string {
+  const others = server.files.filter((file) => file.path !== server.path);
+  if (others.length === 0) return "";
+  const named = others.map(
+    (file) =>
+      ({
+        environment: `\`${file.path}\` is ${server.environment.name}'s own file for this server, where its changes go`,
+        root: `\`${file.path}\`, a file of ${server.defaultName}'s policy, holds rules every environment's server of this name follows until they move: it is read-only here, and the first change to ${server.environment.name}'s own file takes its rules along`,
+        alias: `\`${file.path}\` holds rules under the earlier name ${file.namespace}, which the policy still binds to this server in every environment, written as \`${file.namespace}__<tool>\``,
+      })[file.kind],
+  );
+  return ` This server has ${others.length === 1 ? "another rules file" : "other rules files"} (\`files\`): ${named.join("; ")}. Rules in \`${server.path}\` are written as \`${server.namespace}__<tool>\`. To read another file, pass its \`path\`.`;
 }
 
 /** The most tools the starter file lists one by one. */
@@ -170,37 +304,60 @@ const STARTER_TOOLS = 60;
 /**
  * The first version of a server's rules file: every tool named, with no
  * rule, so the first proposal decides about each one on purpose. A tool the
- * file writes no rule for keeps the organization's own defaults.
+ * file writes no rule for keeps the policy's own defaults.
  */
-function starterServerRules(
-  server: { name: string; prefix: string; tools: string[] },
-  root: string,
-  include: string,
-): string {
+function starterServerRules(params: {
+  server: {
+    name: string;
+    kind: RulesFile["kind"];
+    namespace: string;
+    environment: { name: string };
+    tools: string[];
+  };
+  root: string;
+  /** The include entry that folds the file in, from the folder of the policy that includes it. */
+  include: string;
+  /** The built-in environment's name. */
+  defaultName: string;
+}): string {
+  const { server, root, include, defaultName } = params;
   const governed = new Set(
     rootToolRules(root)
-      .filter((rule) => governsServerTool(server.prefix, rule))
+      .filter((rule) => governsServerTool(server.namespace, rule))
       .map((rule) => rule.name),
   );
+  const own = server.kind === "environment";
   const lines = [
-    `# Guardrails rules for the MCP server ${server.name} (tools ${server.prefix}__*),`,
-    "# kept by the people who may edit the server in the MCP registry. The",
-    `# organization's appa.toml includes this file through ${include}.`,
-    "# A rule appa.toml keeps for the same tool wins over one written here.",
+    server.kind === "alias"
+      ? `# Guardrails rules for the MCP server ${server.name} (tools ${server.namespace}__*),`
+      : `# Guardrails rules for the MCP server ${server.name} in ${server.environment.name} (tools ${server.namespace}__*),`,
+    "# kept by the people who may edit the server in the MCP registry.",
+    own
+      ? `# ${server.environment.name}'s appa.toml includes this file through ${include}.`
+      : `# appa.toml, ${defaultName}'s policy, includes this file through ${include}.`,
+    own
+      ? `# A rule ${server.environment.name}'s appa.toml or ${defaultName}'s policy keeps for the same tool wins over one written here.`
+      : "# A rule appa.toml keeps for the same tool wins over one written here.",
+    ...(own
+      ? []
+      : [
+          "# Every other environment follows this policy: a server of this name there",
+          "# follows these rules too, until it has a rules file of its own.",
+        ]),
     "",
     "[policy]",
     "version = 2",
     "",
-    "# Each tool of the server. A tool with no rule here keeps the organization's",
+    "# Each tool of the server. A tool with no rule here keeps the policy's",
     "# defaults. Write a rule for one by uncommenting its entry; a rule for",
-    `# "${server.prefix}__*" covers every tool this file names no rule for,`,
+    `# "${server.namespace}__*" covers every tool this file names no rule for,`,
     "# including tools the server gains later.",
   ];
   for (const tool of server.tools.slice(0, STARTER_TOOLS)) {
     lines.push(
       "",
       governed.has(tool)
-        ? `# ${tool}: appa.toml keeps its own rule for this tool, which wins.`
+        ? `# ${tool}: ${own ? `${defaultName}'s policy` : "appa.toml"} keeps its own rule for this tool, which wins.`
         : `# ${tool}`,
       "# [[policy.tool]]",
       `# name = ${JSON.stringify(tool)}`,
@@ -211,7 +368,7 @@ function starterServerRules(
   if (server.tools.length > STARTER_TOOLS)
     lines.push(
       "",
-      `# ... and ${server.tools.length - STARTER_TOOLS} more tools, all ${server.prefix}__*.`,
+      `# ... and ${server.tools.length - STARTER_TOOLS} more tools, all ${server.namespace}__*.`,
     );
   return `${lines.join("\n")}\n`;
 }
@@ -220,12 +377,18 @@ function starterServerRules(
 export async function previewServerRulesChange(
   params: Caller & {
     catalogId: string;
+    /** One of the server's rules files; its environment's unless given. */
+    path?: string;
     content: string;
     expectedCommit: string;
   },
 ) {
   const change = await checkedChange(params);
   const autoMerge = autoMergeActive(change.source);
+  const moved =
+    change.kind === "environment" && change.moved
+      ? ` Say too that the pull request moves the rules out of ${change.moved.from}${change.moved.removed ? ", which leaves" : ", which stays: name the environments the warnings say still follow it"}.${change.validations ? ` Say in one more sentence what \`validations\` tells: which of ${change.server.defaultName}'s validations it copies into which environments' own folders (\`copied\`), which it removes from ${change.server.defaultName}'s (\`removed\`), and which stay and why (\`kept\`, or \`notCopied\`).` : ""}`
+      : "";
   return {
     stage: "preview" as const,
     // A server's rules always change through a pull request.
@@ -238,7 +401,7 @@ export async function previewServerRulesChange(
     autoMerge,
     instruction: !change.view.valid
       ? "Fix the errors and preview again."
-      : `If this is the change the user asked for, say in one or two sentences what it does to agents, then call propose_guardrails_server_rules_change now with the same content and expectedCommit and a plain summary. The user is shown this preview's diff and asked to approve that call before it runs, so do not ask them in text as well, and do not repeat the file. ${autoMerge ? "Auto-merge is on: once approved, the pull request merges by itself when its checks pass." : "Once approved, the pull request opens for the user to merge."}`,
+      : `If this is the change the user asked for, say in one or two sentences what it does to agents, then call propose_guardrails_server_rules_change now with the same content and expectedCommit and a plain summary.${moved} The user is shown this preview's diff and asked to approve that call before it runs, so do not ask them in text as well, and do not repeat the file. ${autoMerge ? "Auto-merge is on: once approved, the pull request merges by itself when its checks pass." : "Once approved, the pull request opens for the user to merge."}`,
   };
 }
 
@@ -246,6 +409,8 @@ export async function previewServerRulesChange(
 export async function proposeServerRulesChange(
   params: Caller & {
     catalogId: string;
+    /** One of the server's rules files; its environment's unless given. */
+    path?: string;
     content: string;
     expectedCommit: string;
     summary: string;
@@ -254,39 +419,79 @@ export async function proposeServerRulesChange(
   const change = await checkedChange(params);
   if (!change.view.valid)
     throw new ApiError(400, change.view.errors.join("\n"));
-  if (!change.rootChanged && change.view.before === params.content)
-    throw new ApiError(400, "The proposed rules have no changes");
   const requester = await UserModel.getById(params.userId);
-  const title = `Guardrails rules for ${change.server.name}`;
-  const body = [
-    params.summary.trim(),
-    "",
-    `Requested in ${archestraMcpBranding.appName} by ${requester?.name ?? "a user"}${requester?.email ? ` (${requester.email})` : ""}, who may edit ${await ownersAsNamedFor({ organizationId: params.organizationId, userId: params.userId, servers: change.server.owners })} in the MCP registry.`,
-    `This changes \`${change.server.path}\`${change.rootChanged ? `, and adds \`${change.include}\` to \`${change.source.path}\`'s include list, so every MCP server's own rules file applies from then on` : ""}. It applies once merged and pulled by Git sync.`,
-  ].join("\n");
-  const files = [
-    {
-      path: repositoryPath(change.source, change.server.path),
-      content: params.content,
-    },
-    ...(change.rootChanged
-      ? [{ path: change.source.path, content: change.rootAfter }]
-      : []),
-  ];
+  const requested = `Requested in ${archestraMcpBranding.appName} by ${requester?.name ?? "a user"}${requester?.email ? ` (${requester.email})` : ""}, ${await requesterBasis({ ...params, servers: [change.server] })}.`;
   const head = serverRulesBranch(
     change.server.prefix,
     randomUUID().slice(0, 8),
   );
-  // The commit names the person who asked, in a trailer GitHub's signature
-  // for the App covers: the policy check reads it from there.
-  const opened = await openGithubPull({
-    ...change,
-    title,
-    message: requester ? withRequester(title, requester.email) : title,
-    body,
-    files,
-    head,
-  });
+  let opened: { number: number; url: string };
+  if (change.kind === "environment") {
+    // A move with no edit still changes the repository: the file moves.
+    if (change.write.files.length === 0)
+      throw new ApiError(400, "The proposed rules have no changes");
+    const title = `Guardrails rules for ${change.server.name} in ${change.server.environment.name}`;
+    const pull = await openFolderPull({
+      organizationId: params.organizationId,
+      source: change.source,
+      write: change.write,
+      title,
+      // The commit names the person who asked, in a trailer GitHub's
+      // signature for the App covers: the policy check reads it from there.
+      message: requester ? withRequester(title, requester.email) : title,
+      body: [
+        params.summary.trim(),
+        "",
+        requested,
+        environmentChangeSentence(change),
+        ...(change.view.warnings.length > 0
+          ? ["", ...change.view.warnings.map((warning) => `- ${warning}`)]
+          : []),
+        // After the notes: a list of validations right under them would
+        // read as more of the notes.
+        ...(change.validations
+          ? [
+              "",
+              ...validationsMoveLines(
+                change.validations,
+                change.server.defaultName,
+              ),
+            ]
+          : []),
+      ].join("\n"),
+      head,
+    });
+    opened = { number: pull.number, url: pull.url };
+  } else {
+    if (!change.rootChanged && change.view.before === params.content)
+      throw new ApiError(400, "The proposed rules have no changes");
+    const title = `Guardrails rules for ${change.server.name}`;
+    const body = [
+      params.summary.trim(),
+      "",
+      requested,
+      `This changes \`${change.server.path}\`${change.rootChanged ? `, and adds \`${change.include}\` to \`${change.source.path}\`'s include list, so every MCP server's own rules file applies from then on` : ""}. It applies once merged and pulled by Git sync.`,
+    ].join("\n");
+    const files = [
+      {
+        path: repositoryPath(change.source, change.server.path),
+        content: params.content,
+      },
+      ...(change.rootChanged
+        ? [{ path: change.source.path, content: change.rootAfter }]
+        : []),
+    ];
+    // The commit names the person who asked, in a trailer GitHub's signature
+    // for the App covers: the policy check reads it from there.
+    opened = await openGithubPull({
+      ...change,
+      title,
+      message: requester ? withRequester(title, requester.email) : title,
+      body,
+      files,
+      head,
+    });
+  }
   // Under auto-merge it is checked and merged now, not at the next minute's
   // round of checks.
   if (autoMergeActive(change.source))
@@ -344,18 +549,10 @@ export async function proposeServerBatteryChange(
     change.servers.length > 1
       ? `Change which servers the ${params.battery} battery governs`
       : `${first.change === "attach" ? "Attach" : "Detach"} the ${params.battery} battery ${first.change === "attach" ? "to" : "from"} ${first.server.name}`;
-  // Each owning server once, however many of the named servers share it.
-  const owners = [
-    ...new Map(
-      change.servers
-        .flatMap(({ server }) => server.owners)
-        .map((owner) => [owner.id, owner] as const),
-    ).values(),
-  ];
   const body = [
     params.summary.trim(),
     "",
-    `Requested in ${archestraMcpBranding.appName} by ${requester?.name ?? "a user"}${requester?.email ? ` (${requester.email})` : ""}, who may edit ${await ownersAsNamedFor({ organizationId: params.organizationId, userId: params.userId, servers: owners })} in the MCP registry.`,
+    `Requested in ${archestraMcpBranding.appName} by ${requester?.name ?? "a user"}${requester?.email ? ` (${requester.email})` : ""}, ${await requesterBasis({ ...params, servers: change.servers.map(({ server }) => server) })}.`,
     `This changes \`${change.source.path}\` only in which batteries govern the tools of ${names}. It applies once merged and pulled by Git sync.`,
   ].join("\n");
   // A server's branch: the policy check holds the change to the servers the
@@ -405,15 +602,17 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
   ];
   if (new Set(steps.map((step) => step.catalogId)).size !== steps.length)
     throw new ApiError(400, "Name each MCP server once in a battery change.");
-  const folder = serverRulesFolderOf(source);
   const servers: {
     server: Awaited<ReturnType<typeof serverFor>>;
     change: BatteryStep;
   }[] = [];
   for (const step of steps) {
+    // A battery changes the policy's appa.toml, for the server of this
+    // name in every environment: it takes what that server's file beside
+    // the policy takes.
     const server = await serverFor(
-      { ...params, catalogId: step.catalogId },
-      folder,
+      { ...params, catalogId: step.catalogId, organizationWide: true },
+      source,
     );
     if (!server.canEdit)
       throw new ApiError(
@@ -445,7 +644,7 @@ async function checkedBatteryChange(params: Caller & ServerBatteryChange) {
   });
   const [first, ...others] = servers;
   const diff = policyDiff({ before: root.content, after, path: source.path });
-  // A server's editor needs no permission to read the organization's policy:
+  // A server's editor needs no permission to read the policy itself:
   // without it they see only the lines the change touches, with their
   // context, and the rest of the file stays blank.
   const shown = (await userHasPermission(
@@ -544,36 +743,112 @@ const SETTLED: ReadonlySet<ChangePhase> = new Set([
  * The servers' rules files the policy includes that a member may open on the
  * Policy page, with no Guardrails permission: each file that governs a server
  * the member may open in the MCP registry, and whether they may change it
- * there. Empty while self-service is off: the files are then the
- * organization's policy alone.
+ * there. An environment's file governs that environment's servers of its
+ * name; a file beside the policy, the servers of its name in every
+ * environment: the built-in environment's server changes that file itself,
+ * and another environment's by moving its rules into its environment's
+ * file. Empty while self-service is off: the files are then part of the
+ * policy alone.
  */
 export async function listServerRulesFiles(
   params: Caller,
 ): Promise<ServerRulesFile[]> {
   const { organizationId, userId } = params;
   if (!(await getAppaSelfService(organizationId)).enabled) return [];
-  const folder = serverRulesFolderOf(
-    await OpenAppaGithubSyncModel.find(organizationId),
-  );
-  const { repositoryFiles } =
-    await openappaBatteriesService.policyDeclarations(organizationId);
-  const named = repositoryFiles.flatMap(({ path }) => {
-    const prefix = serverRulesPrefix(folder, path);
-    return prefix === null ? [] : [{ path, prefix }];
+  const source = await OpenAppaGithubSyncModel.find(organizationId);
+  const folder = serverRulesFolderOf(source);
+  const [{ repositoryFiles }, root, places] = await Promise.all([
+    openappaBatteriesService.policyDeclarations(organizationId),
+    guardrailsPolicyService.get(organizationId),
+    environmentPlaces({
+      organizationId,
+      source: source?.interval ? source : null,
+    }),
+  ]);
+  // A file governs the servers its name reaches, as the policy that folds
+  // it in binds the name: the policy itself, or the environment's level
+  // with the policy's lines under it.
+  const rootAliases = serverAliases(root.content);
+  const named: Array<{
+    path: string;
+    namespace: string;
+    /** The environment whose folder holds it; null beside the policy. */
+    key: string | null;
+    aliases: ReadonlyMap<string, readonly string[]>;
+  }> = repositoryFiles.flatMap(({ path }) => {
+    const namespace = serverRulesNamespace(folder, path);
+    return namespace === null
+      ? []
+      : [{ path, namespace, key: null, aliases: rootAliases }];
   });
+  const existing = [...places.folders].filter(([, place]) => place.exists);
+  // The environments the reader's own grants let them see, as the Guardrails
+  // page shows them: the files of any other stay out of the list.
+  const levels = levelAccess({
+    organizationId,
+    userId,
+    environmentIds: existing.map(([key]) => key),
+  });
+  let inFolders = new Map<string, string>();
+  if (existing.length > 0)
+    try {
+      inFolders = await openappaRepositoryIncludes.readAccepted({
+        organizationId,
+        paths: existing.map(([, place]) => `${place.folder}/${folder}/*.toml`),
+      });
+    } catch (error) {
+      // No accepted commit yet: no folder holds a file.
+      if (!(error instanceof ApiError && error.statusCode === 409)) throw error;
+    }
+  for (const [key, place] of existing) {
+    const aliases = new Map([...rootAliases, ...serverAliases(place.level)]);
+    for (const path of inFolders.keys()) {
+      const namespace = serverRulesNamespace(`${place.folder}/${folder}`, path);
+      // A file its level folds in, as the environment reads it.
+      if (
+        namespace !== null &&
+        includesServerRules(place.level, serverRulesPath(folder, namespace))
+      )
+        named.push({ path, namespace, key, aliases });
+    }
+  }
   if (named.length === 0) return [];
   const prefixes = await catalogToolPrefixes(organizationId, {
-    targets: named.map((file) => file.prefix),
+    targets: [
+      ...new Set(
+        named.flatMap(({ namespace, aliases }) =>
+          reachedBy({ aliases, namespace }).map((target) => target.prefix),
+        ),
+      ),
+    ],
     catalogIds: [],
   });
   const files = await Promise.all(
-    named.map(async ({ path, prefix }) => {
-      const servers = await rulesFileServers(prefix, prefixes);
+    named.map(async ({ path, namespace, key, aliases }) => {
+      const governed = await rulesFileServers({
+        organizationId,
+        namespace,
+        aliases,
+        prefixes,
+      });
+      const servers =
+        key === null
+          ? governed
+          : governed.filter(
+              (server) => environmentKey(server.environmentId) === key,
+            );
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       // The registry's own rules: whoever may open a server the file governs
-      // reads it, and whoever may edit every server that owns it changes it.
+      // reads it, in an environment their grants let them see. An
+      // environment's file, whoever may edit every server of that
+      // environment that owns it.
+      // A file beside the policy that is no alias's is the built-in
+      // environment's server's own, which whoever may edit every server it
+      // governs changes; for another environment's server it changes by
+      // moving into that environment's file, so whoever may change one of
+      // those does too.
       const readable = await Promise.all(
         servers.map((server) =>
           ResourcePermissions.allows({
@@ -587,16 +862,85 @@ export async function listServerRulesFiles(
       );
       const seen = servers.filter((_, index) => readable[index]);
       if (seen.length === 0) return null;
-      const notEditable = await ownersNotEditable({
-        organizationId,
-        userId,
-        servers,
-      });
+      if (key !== null && !(await levels).readable(key)) return null;
+      let canEdit: boolean;
+      let editable = new Set<string>();
+      if (key !== null)
+        canEdit = (
+          await environmentFileAccess({
+            organizationId,
+            userId,
+            key,
+            servers,
+          })
+        ).canEdit;
+      else if (rootAliases.has(namespace))
+        canEdit = (await rulesFileAccess({ organizationId, userId, servers }))
+          .canEdit;
+      else {
+        const keys = [
+          ...new Set(
+            seen.map((server) => environmentKey(server.environmentId)),
+          ),
+        ];
+        const changeable = new Set<string>();
+        for (const candidate of keys) {
+          const place = places.folders.get(candidate);
+          if (!place) continue;
+          const owners = (
+            await rulesFileServers({
+              organizationId,
+              namespace,
+              aliases: new Map([...rootAliases, ...serverAliases(place.level)]),
+              prefixes,
+            })
+          ).filter(
+            (server) => environmentKey(server.environmentId) === candidate,
+          );
+          if (
+            owners.length > 0 &&
+            (
+              await environmentFileAccess({
+                organizationId,
+                userId,
+                key: candidate,
+                servers: owners,
+              })
+            ).canEdit
+          )
+            changeable.add(candidate);
+        }
+        const builtIn = (server: { environmentId: string | null }) =>
+          environmentKey(server.environmentId) === DEFAULT_ENVIRONMENT_KEY;
+        const direct =
+          seen.some(builtIn) &&
+          (await rulesFileAccess({ organizationId, userId, servers })).canEdit;
+        canEdit = changeable.size > 0 || direct;
+        editable = new Set(
+          seen
+            .filter(
+              (server) =>
+                changeable.has(environmentKey(server.environmentId)) ||
+                (direct && builtIn(server)),
+            )
+            .map((server) => server.id),
+        );
+      }
       // SPDX-SnippetEnd
+      // The Policy page changes a file from its first server: one whose
+      // environment's file the member may change comes first.
+      const ordered = [
+        ...seen.filter((server) => editable.has(server.id)),
+        ...seen.filter((server) => !editable.has(server.id)),
+      ];
       return {
         path,
-        servers: seen.map(({ id, name }) => ({ id, name })),
-        canEdit: notEditable.length === 0,
+        servers: ordered.map(({ id, name, environmentId }) => ({
+          id,
+          name,
+          environmentId,
+        })),
+        canEdit,
       };
     }),
   );
@@ -648,7 +992,7 @@ export async function getServerRulesChangeStatus(
   },
 ) {
   const source = await requireSource(params.organizationId);
-  const server = await serverFor(params, serverRulesFolderOf(source));
+  const server = await serverFor(params, source);
   return followChangeStatus({
     ...params,
     source,
@@ -1073,13 +1417,34 @@ function changeInstruction(phase: ChangePhase, extra: StatusExtra): string {
 
 // ===
 
-/** One server as its rules see it, and whether the caller may change them. */
+/**
+ * One server as one of its rules files sees it, and whether the caller may
+ * change that file.
+ *
+ * A server's rules files are those whose namespace reaches it: the file named
+ * for its tool prefix in its environment's folder, which its changes go to;
+ * the one beside the policy, which the server of that name follows in every
+ * environment until its rules move, read-only from another environment; and
+ * an existing file under a name the policy's `[aliases.mcp]` binds to it,
+ * which a renamed server's rules keep. The built-in environment has no
+ * folder: the policy's own is its, so its server's changes go to the file
+ * beside the policy. `path` chooses one of them; without it, the server's
+ * own file, or a renamed server's file under its earlier name when no file
+ * holds its rules under the new name. With `organizationWide`, the file
+ * beside the policy, as a battery's change to the policy's `appa.toml` takes
+ * it: every environment's server of the name owns it.
+ */
 async function serverFor(
-  params: Caller & { catalogId: string },
-  /** The self-service folder its file lives in. */
-  folder: string,
+  params: Caller & {
+    catalogId: string;
+    path?: string;
+    organizationWide?: boolean;
+  },
+  /** The Git sync source: its self-service folder and the environments' folders. */
+  source: Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>>,
 ) {
   const { organizationId, userId, catalogId } = params;
+  const folder = serverRulesFolderOf(source);
   const catalog = await InternalMcpCatalogModel.findById(catalogId, {
     organizationId,
     userId,
@@ -1090,7 +1455,7 @@ async function serverFor(
   if (isBuiltInCatalogId(catalog.id))
     throw new ApiError(
       400,
-      "The built-in tools are governed by the organization's own policy, not by a server's rules",
+      "The built-in tools are governed by the policy itself, not by a server's rules",
     );
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -1111,26 +1476,147 @@ async function serverFor(
       409,
       `${catalog.name} has no tools yet. Connect it first, so its rules have tools to name.`,
     );
-  // The file is named by the server's own tool prefix, and governs every
-  // server whose tools carry that prefix: those servers share it.
   const prefix = catalogToolPrefix(catalog);
+  const ownEnvironment = catalog.environmentId ?? null;
+  const key = environmentKey(ownEnvironment);
+  // The built-in environment's files are the policy's own: it has no folder.
+  const builtIn = key === DEFAULT_ENVIRONMENT_KEY;
+  const [root, places, defaultName] = await Promise.all([
+    guardrailsPolicyService.get(organizationId),
+    environmentPlaces({
+      organizationId,
+      source: source?.interval ? source : null,
+    }),
+    defaultEnvironmentName(organizationId),
+  ]);
+  const place = places.folders.get(key);
+  /**
+   * The server's environment, with its folder and its own level; the
+   * built-in one has neither.
+   */
+  const environment = {
+    key,
+    name: builtIn ? defaultName : (places.names.get(key) ?? "its environment"),
+    folder: place?.folder ?? null,
+    exists: place?.exists ?? false,
+    level: place?.level ?? "",
+  };
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // An environment's Guardrails are shown to whoever the member's own grants
+  // let into it, here as on the Guardrails page.
+  if (
+    !builtIn &&
+    !(
+      await levelAccess({ organizationId, userId, environmentIds: [key] })
+    ).readable(key)
+  )
+    throw new ApiError(
+      403,
+      `${catalog.name} is in the ${environment.name} environment, which you don't have access to. Its Guardrails rules are read and changed by members with access to that environment.`,
+    );
+  // SPDX-SnippetEnd
+  const rootAliases = serverAliases(root.content);
+  // The environment's level binds names on top of the policy's own.
+  const levelAliases = new Map([
+    ...rootAliases,
+    ...serverAliases(environment.level),
+  ]);
+  const candidates = await rulesFilesOf({
+    organizationId,
+    folder,
+    root: root.content,
+    rootAliases,
+    levelAliases,
+    prefix,
+    environment,
+    builtIn,
+  });
+  const files = candidates.filter((candidate) => candidate.listed);
+  const beside = candidates.find((candidate) => candidate.kind === "root");
+  // The file the server's changes go to: its environment's, which for the
+  // built-in environment is the one beside the policy.
+  const own = builtIn
+    ? beside
+    : files.find((candidate) => candidate.kind === "environment");
+  const earlier = files.find((candidate) => candidate.kind === "alias");
+  // The file beside the policy, whose rules the first change takes along.
+  const moves = !builtIn && beside?.listed;
+  const file = params.organizationWide
+    ? (beside ?? earlier)
+    : params.path === undefined
+      ? own && (own.exists || moves || !earlier)
+        ? own
+        : earlier
+      : files.find((candidate) => candidate.path === params.path);
+  if (!file)
+    throw new ApiError(
+      params.path === undefined ? 409 : 400,
+      params.path === undefined
+        ? `${catalog.name} has no rules file of its own: the policy binds the name ${prefix} to another MCP server under [aliases.mcp], so rules written under it would govern that one. Someone who may update the Guardrails policy changes that binding first.`
+        : `${params.path} is not one of ${catalog.name}'s rules files: ${listedNames(files.map((candidate) => candidate.path))}.`,
+    );
+  const { namespace } = file;
+  // Each file governs every server its namespace reaches: those share it.
   const prefixes = await catalogToolPrefixes(organizationId, {
-    targets: [prefix],
+    targets: [
+      ...new Set([
+        prefix,
+        ...candidates.flatMap((candidate) =>
+          reachedBy({
+            aliases:
+              candidate.kind === "environment" ? levelAliases : rootAliases,
+            namespace: candidate.namespace,
+          }).map((target) => target.prefix),
+        ),
+      ]),
+    ],
     catalogIds: [catalog.id],
   });
   const refusal = rulesFileRefusal({ catalog, tools, prefixes });
   if (refusal) throw new ApiError(409, refusal);
-  const servers = await rulesFileServers(prefix, prefixes);
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  // The registry's own edit rule: whoever may edit every server that owns
-  // the file may propose its rules.
-  const notEditable = await ownersNotEditable({
-    organizationId,
-    userId,
-    servers,
-  });
+  // The registry's own edit rule. An environment's file: whoever may edit
+  // every server of that environment that owns it. A file beside the
+  // policy: whoever may edit every server that owns it, in every
+  // environment.
+  const governedBy = async (candidate: RulesFile) => {
+    const governed = await rulesFileServers({
+      organizationId,
+      namespace: candidate.namespace,
+      aliases: candidate.kind === "environment" ? levelAliases : rootAliases,
+      prefixes,
+    });
+    if (candidate.kind !== "environment")
+      return {
+        servers: governed,
+        access: await rulesFileAccess({
+          organizationId,
+          userId,
+          servers: governed,
+        }),
+      };
+    const inEnvironment = governed.filter(
+      (server) => environmentKey(server.environmentId) === key,
+    );
+    return {
+      servers: inEnvironment,
+      access: await environmentFileAccess({
+        organizationId,
+        userId,
+        key,
+        servers: inEnvironment,
+      }),
+    };
+  };
+  const { servers, access } = await governedBy(file);
+  // From another environment, the file beside the policy changes only by
+  // moving into that environment's: no change is proposed to it there.
+  const readOnly = file.kind === "root" && !builtIn && !params.organizationWide;
+  const notEditable = access.notEditable;
   // SPDX-SnippetEnd
   const readable = new Set(
     await McpCatalogTeamModel.getUserAccessibleCatalogIds(
@@ -1140,31 +1626,314 @@ async function serverFor(
     ),
   );
   const others = servers.filter((server) => server.id !== catalog.id);
+  // A server shared from another environment is named with it, so an editor
+  // sees why the file takes edit access there.
+  const environments = await environmentLabels({
+    organizationId,
+    environmentIds: others.map((server) => server.environmentId),
+  });
+  const needs = (hidden: (count: number) => string) => {
+    const named = notEditable
+      .filter((server) => server.id === catalog.id || readable.has(server.id))
+      .map((server) => server.name);
+    const unseen = notEditable.length - named.length;
+    return listedNames([...named, ...(unseen > 0 ? [hidden(unseen)] : [])]);
+  };
+  const ownFile = own?.path ?? null;
   return {
     id: catalog.id,
     name: catalog.name,
     prefix,
-    path: serverRulesPath(folder, prefix),
-    canEdit: notEditable.length === 0,
+    environmentId: ownEnvironment,
+    /** The server's environment: its key, name, folder and level. */
+    environment,
+    /** The built-in environment's name, whose policy every other follows. */
+    defaultName,
+    /** Each environment's folder, as a write places it. */
+    places,
+    /** The names the policy itself binds under `[aliases.mcp]`. */
+    rootAliases,
+    prefixes,
+    /** Which of the server's files this is. */
+    kind: file.kind,
+    /** The name this file's rules are written under: `<namespace>__<tool>`. */
+    namespace,
+    path: file.path,
+    /** Whether the file governs this server in every environment or its own. */
+    reaches: file.reaches,
+    /** The server's own file, which its changes go to. */
+    ownFile,
+    /**
+     * The file beside the policy for the server's name, while it holds one
+     * the policy folds in and the server is in another environment: its
+     * rules move with the server's first change.
+     */
+    rootFile: moves && beside ? { path: beside.path } : null,
+    /** Every rules file of the server, this one among them. */
+    files: await Promise.all(
+      files.map(async (candidate) => ({
+        path: candidate.path,
+        kind: candidate.kind,
+        namespace: candidate.namespace,
+        reaches: candidate.reaches,
+        exists: candidate.exists,
+        canEdit:
+          candidate.kind === "root" && !builtIn
+            ? false
+            : candidate === file
+              ? access.canEdit
+              : (await governedBy(candidate)).access.canEdit,
+      })),
+    ),
+    canEdit: access.canEdit && !readOnly,
+    /** Whether the file changes only by its rules moving into the server's own. */
+    readOnly,
     /**
      * The owners the caller may not edit, named when the caller may see
      * them; the rest counted as `hidden` words them.
      */
-    needs: (hidden: (count: number) => string) => {
-      const named = notEditable
-        .filter((server) => server.id === catalog.id || readable.has(server.id))
-        .map((server) => server.name);
-      const unseen = notEditable.length - named.length;
-      return listedNames([...named, ...(unseen > 0 ? [hidden(unseen)] : [])]);
+    needs,
+    /** Why the caller may not propose a change, for `who`: "you" or "the user". */
+    refusal: async (who: "you" | "the user") => {
+      if (readOnly)
+        return `${file.path} is a file of ${defaultName}'s policy, which every environment's ${catalog.name} follows until its rules move: it is not changed here. A change goes to ${environment.name}'s own file${ownFile ? `, ${ownFile},` : ""} and takes its rules along.`;
+      return `A change takes edit access to ${needs(unseenServers(who))} in the MCP registry.`;
     },
     owners: servers.filter((server) => server.owner),
-    sharedWith: others.filter((server) => readable.has(server.id)),
+    sharedWith: others
+      .filter((server) => readable.has(server.id))
+      .map((server) => ({
+        ...server,
+        ...(server.environmentId !== ownEnvironment
+          ? { environment: environments.get(server.environmentId) ?? "" }
+          : {}),
+      })),
     hiddenCopies: others.filter(
       (server) => server.scope === "personal" && !readable.has(server.id),
     ).length,
-    tools,
+    /** The server's tools as this file's rules name them. */
+    tools: tools.map((tool) =>
+      buildFullToolName(namespace, parseFullToolName(tool).toolName),
+    ),
   };
 }
+
+/** What an environment's change does to the repository, for its pull request. */
+function environmentChangeSentence(
+  change: Extract<
+    Awaited<ReturnType<typeof checkedChange>>,
+    { kind: "environment" }
+  >,
+): string {
+  const { server, moved } = change;
+  const environment = server.environment.name;
+  if (!moved)
+    return `This changes \`${server.path}\`, ${environment}'s own rules file for ${server.name}. It applies once merged and pulled by Git sync.`;
+  return [
+    `This moves ${server.name}'s rules out of \`${moved.from}\`, a file of ${server.defaultName}'s policy, which every other environment follows, into \`${server.path}\`, ${environment}'s own file, with the change`,
+    moved.copiedTo.length > 0
+      ? `, and copies them unchanged into the own files of ${listedNames(moved.copiedTo)}`
+      : "",
+    moved.removed
+      ? `. \`${moved.from}\` leaves: every environment with a server of this name now holds its rules.`
+      : `. \`${moved.from}\` stays in ${server.defaultName}'s policy; the notes below say why.`,
+    " It applies once merged and pulled by Git sync.",
+  ].join("");
+}
+
+/** One server as `serverFor` reads it. */
+type ServerView = Awaited<ReturnType<typeof serverFor>>;
+
+/** One of a server's rules files, by the namespace its rules are written under. */
+type RulesFile = {
+  /**
+   * `environment`: the file in the server's environment's folder.
+   * `root`: the file beside the policy named for its prefix, which is the
+   * built-in environment's server's own.
+   * `alias`: one beside the policy under a name `[aliases.mcp]` binds to it.
+   */
+  kind: "environment" | "root" | "alias";
+  namespace: string;
+  /** From the policy's folder: an environment's file under its folder. */
+  path: string;
+  /** The server in every environment that holds one of its name, or in its own alone. */
+  reaches: "every_environment" | "own_environment";
+  /** Whether the accepted commit holds the file. */
+  exists: boolean;
+  /**
+   * Whether it is one of the server's files: its own always, in its
+   * environment's folder or, for the built-in environment's server, beside
+   * the policy; any other file beside the policy once the commit holds it,
+   * and the root folds in the prefix's.
+   */
+  listed: boolean;
+};
+
+/**
+ * A server's rules files: the file named for its tool prefix in its
+ * environment's folder; the one beside the policy; and each
+ * existing file under a name the policy's `[aliases.mcp]` binds to the
+ * server. A name that a policy binds to other servers alone is left out:
+ * rules written under it would not reach this one.
+ */
+async function rulesFilesOf(params: {
+  organizationId: string;
+  folder: string;
+  root: string;
+  rootAliases: ReadonlyMap<string, readonly string[]>;
+  /** The environment's level's on top of the policy's own. */
+  levelAliases: ReadonlyMap<string, readonly string[]>;
+  prefix: string;
+  environment: { key: string; folder: string | null };
+  /** Whether the server is in the built-in environment, whose file is the one beside the policy. */
+  builtIn: boolean;
+}): Promise<RulesFile[]> {
+  const { organizationId, folder, root, prefix, environment } = params;
+  // How a name's rules reach this server, as composition resolves the name:
+  // through a target that names it in every environment, or in its own.
+  const reaching = (
+    aliases: ReadonlyMap<string, readonly string[]>,
+    namespace: string,
+  ): RulesFile["reaches"] | null => {
+    const targets = reachedBy({ aliases, namespace }).filter(
+      (target) =>
+        target.prefix === prefix &&
+        (target.environmentKey === null ||
+          target.environmentKey === environment.key),
+    );
+    if (targets.length === 0) return null;
+    return targets.some((target) => target.environmentKey === null)
+      ? "every_environment"
+      : "own_environment";
+  };
+  const candidates: Array<Omit<RulesFile, "exists" | "listed">> = [];
+  if (environment.folder !== null && reaching(params.levelAliases, prefix))
+    candidates.push({
+      kind: "environment",
+      namespace: prefix,
+      path: `${environment.folder}/${serverRulesPath(folder, prefix)}`,
+      reaches: "own_environment",
+    });
+  const rootReaches = reaching(params.rootAliases, prefix);
+  if (rootReaches)
+    candidates.push({
+      kind: "root",
+      namespace: prefix,
+      path: serverRulesPath(folder, prefix),
+      reaches: rootReaches,
+    });
+  for (const namespace of [...params.rootAliases.keys()].sort()) {
+    if (namespace === prefix || !isServerRulesNamespace(namespace)) continue;
+    const reaches = reaching(params.rootAliases, namespace);
+    if (reaches)
+      candidates.push({
+        kind: "alias",
+        namespace,
+        path: serverRulesPath(folder, namespace),
+        reaches,
+      });
+  }
+  let accepted = new Map<string, string>();
+  try {
+    accepted = await openappaRepositoryIncludes.readAccepted({
+      organizationId,
+      paths: candidates.map(({ path }) => path),
+    });
+  } catch (error) {
+    // No accepted commit yet: no file is there.
+    if (!(error instanceof ApiError && error.statusCode === 409)) throw error;
+  }
+  return candidates.map((candidate): RulesFile => {
+    const exists = accepted.has(candidate.path);
+    return {
+      ...candidate,
+      exists,
+      listed:
+        candidate.kind === "environment" ||
+        (candidate.kind === "root" && params.builtIn) ||
+        (exists &&
+          (candidate.kind === "alias" ||
+            includesServerRules(root, candidate.path))),
+    };
+  });
+}
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/** Who may change a rules file, and the owners that stand in the way. */
+type RulesFileAccess = {
+  canEdit: boolean;
+  /** The owners the member may not edit in the MCP registry. */
+  notEditable: Awaited<ReturnType<typeof rulesFileServers>>;
+};
+
+/**
+ * Who may change a file beside the policy, as the policy check judges it:
+ * whoever may edit, in the MCP registry, every server that owns it.
+ */
+async function rulesFileAccess(params: {
+  organizationId: string;
+  userId: string;
+  servers: Awaited<ReturnType<typeof rulesFileServers>>;
+}): Promise<RulesFileAccess> {
+  const notEditable = await ownersNotEditable(params);
+  return { canEdit: notEditable.length === 0, notEditable };
+}
+
+/**
+ * Who may change an environment's file for a server, as the policy check
+ * judges it: whoever may edit, in the MCP registry, each server of that
+ * environment that owns it, in an environment their own grants let them
+ * see, as the Guardrails page shows it.
+ */
+async function environmentFileAccess(params: {
+  organizationId: string;
+  userId: string;
+  key: string;
+  servers: Awaited<ReturnType<typeof rulesFileServers>>;
+}): Promise<RulesFileAccess> {
+  const access = await rulesFileAccess(params);
+  if (!access.canEdit) return access;
+  const levels = await levelAccess({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    environmentIds: [params.key],
+  });
+  return { ...access, canEdit: levels.readable(params.key) };
+}
+
+/**
+ * Whether the caller may change another environment's file for a server of
+ * this name, so a move copies its rules there too.
+ */
+async function mayChangeEnvironmentFile(
+  params: Caller & {
+    server: Pick<ServerView, "prefix" | "rootAliases" | "prefixes">;
+    key: string;
+    level: string;
+  },
+): Promise<boolean> {
+  const { organizationId, userId, server, key } = params;
+  const owners = (
+    await rulesFileServers({
+      organizationId,
+      namespace: server.prefix,
+      aliases: new Map([...server.rootAliases, ...serverAliases(params.level)]),
+      prefixes: server.prefixes,
+    })
+  ).filter((owner) => environmentKey(owner.environmentId) === key);
+  if (owners.length === 0) return false;
+  return (
+    await environmentFileAccess({
+      organizationId,
+      userId,
+      key,
+      servers: owners,
+    })
+  ).canEdit;
+}
+// SPDX-SnippetEnd
 
 /** Owners of a file the caller cannot see, as a sentence counts them. */
 function unseenServers(who: string): (count: number) => string {
@@ -1174,13 +1943,38 @@ function unseenServers(who: string): (count: number) => string {
       : `${count} MCP servers ${who} cannot see`;
 }
 
+/**
+ * Why the requester may change these servers' rules, as the pull request's
+ * body says it: edit access to their owners in the MCP registry.
+ */
+async function requesterBasis(
+  params: Caller & {
+    servers: ReadonlyArray<Awaited<ReturnType<typeof serverFor>>>;
+  },
+): Promise<string> {
+  const { organizationId, userId, servers } = params;
+  // Each owning server once, however many of the named servers share it.
+  const owners = [
+    ...new Map(
+      servers
+        .flatMap((server) => server.owners)
+        .map((owner) => [owner.id, owner] as const),
+    ).values(),
+  ];
+  return `who may edit ${await ownersAsNamedFor({ organizationId, userId, servers: owners })} in the MCP registry`;
+}
+
 /** What the Keeper says about a file other servers share, if any. */
 function sharedSentence(server: {
-  sharedWith: Array<{ name: string }>;
+  sharedWith: Array<{ name: string; environment?: string }>;
   hiddenCopies: number;
 }): string {
   const names = [
-    ...server.sharedWith.map((other) => other.name),
+    ...server.sharedWith.map((other) =>
+      other.environment
+        ? `${other.name} in the ${other.environment} environment`
+        : other.name,
+    ),
     ...(server.hiddenCopies > 0
       ? [
           `${server.hiddenCopies} personal ${server.hiddenCopies === 1 ? "copy" : "copies"} the user cannot see`,
@@ -1189,31 +1983,59 @@ function sharedSentence(server: {
   ];
   return names.length === 0
     ? ""
-    : ` The file is shared: its rules also govern ${listedNames(names)}, whose tools carry the same prefix.`;
+    : ` The file is shared: its rules also govern ${listedNames(names)}, which the same name reaches.`;
 }
 
 /** The checks a preview and a proposal share, and what the change would do. */
 async function checkedChange(
   params: Caller & {
     catalogId: string;
+    path?: string;
     content: string;
     expectedCommit: string;
   },
 ) {
   const source = await requireSource(params.organizationId);
-  const folder = serverRulesFolderOf(source);
-  const include = serverRulesInclude(folder);
-  const server = await serverFor(params, folder);
-  if (!server.canEdit)
+  const server = await serverFor(params, source);
+  // From another environment, the file beside the policy changes only by
+  // moving into that environment's: a change names the server's own file,
+  // or none.
+  if (server.readOnly)
+    throw new ApiError(
+      400,
+      `${server.path} is a file of ${server.defaultName}'s policy, which every environment's ${server.name} follows until its rules move. Changes go to ${server.environment.name}'s own file${server.ownFile ? `, ${server.ownFile},` : ""} and take its rules along: omit path${server.ownFile ? " or pass that one" : ""}.`,
+    );
+  if (!server.canEdit) {
     throw new ApiError(
       403,
       `You may propose ${server.name}'s Guardrails rules only if you may edit ${server.needs(unseenServers("you"))} in the MCP registry`,
     );
+  }
   if (source.sourceCommit !== params.expectedCommit)
     throw new ApiError(
       409,
       "The policy repository moved on since these rules were read. Read them again.",
     );
+  if (server.kind === "environment")
+    return environmentChange({ ...params, source, server });
+  return {
+    kind: "beside" as const,
+    ...(await besideChange({ ...params, source, server })),
+  };
+}
+
+/**
+ * A change to a file beside the policy: the built-in environment's server's
+ * own file, or a renamed server's file under its earlier name. The policy's
+ * `appa.toml` folds it in, and gains the servers' folder include when it
+ * folds in no server's file yet.
+ */
+async function besideChange(
+  params: Caller & { content: string; source: Source; server: ServerView },
+) {
+  const { source, server } = params;
+  const folder = serverRulesFolderOf(source);
+  const include = serverRulesInclude(folder);
   // The same check Git sync makes on every commit, scope included.
   const shape = includedFileErrors(server.path, params.content, folder);
   if (shape.length > 0) throw new ApiError(400, shape.join("\n"));
@@ -1261,36 +2083,386 @@ async function checkedChange(
 }
 
 /**
- * Every `[[policy.tool]]` rule for the server's tools across the policy:
- * the root's first, which win, then each repository file the root includes
- * (a glob's matches with it), as merged at the accepted commit. A file that
- * cannot be read, or no accepted commit yet, leaves the root's rules alone.
+ * A change to the server's file in its environment's folder. While the
+ * file beside the policy for the server's name still holds its rules and
+ * the environment has no file of its own, the change moves that file: the
+ * environment's file starts from it, with the edit, and the same pull
+ * request copies it unchanged into each other environment whose server of
+ * this name the caller may change, and removes it once every environment
+ * with such a server holds its rules and the built-in environment, whose
+ * file it is, has no server of that name. What stays says why, as warnings.
+ */
+async function environmentChange(
+  params: Caller & {
+    content: string;
+    source: Source;
+    server: ServerView;
+  },
+) {
+  const { organizationId, userId, source, server, content } = params;
+  const { environment } = server;
+  const servers = serverRulesFolderOf(source);
+  // The same check Git sync makes on every commit, scope included.
+  const shape = includedFileErrors(
+    server.path,
+    content,
+    `${environment.folder}/${servers}`,
+  );
+  if (shape.length > 0) throw new ApiError(400, shape.join("\n"));
+  const state = await serverFilesState({
+    organizationId,
+    source,
+    places: server.places,
+  });
+  const named = (key: string) => state.names.get(key) ?? null;
+  const pathOf = (file: Parameters<typeof ruleFilePath>[1]) =>
+    ruleFilePath(state, file);
+  const rootPath = serverRulesPath(servers, server.prefix);
+  const rootFile = server.rootFile
+    ? (state.rootFiles.find((file) => file.path === rootPath) ?? null)
+    : null;
+  const kept =
+    state.environments
+      .find((candidate) => candidate.key === environment.key)
+      ?.files.get(server.prefix) ?? null;
+  const before = kept ?? rootFile?.text ?? "";
+  const edits: FolderEdit[] = [
+    {
+      kind: "serverFile",
+      key: environment.key,
+      namespace: server.prefix,
+      text: content,
+    },
+  ];
+  const warnings: string[] = [];
+  let moved: { from: string; removed: boolean; copiedTo: string[] } | null =
+    null;
+  let validations: ValidationsOutcome | null = null;
+  if (rootFile && kept === null) {
+    // The environments the move copies the file into: the caller's, then
+    // each other one with a server of this name whose file they may change.
+    const scope = [environment.key];
+    for (const other of state.environments)
+      if (
+        other.key !== environment.key &&
+        other.servers.includes(server.prefix) &&
+        (await mayChangeEnvironmentFile({
+          organizationId,
+          userId,
+          server,
+          key: other.key,
+          level: other.level,
+        }))
+      )
+        scope.push(other.key);
+    const plan = await plannedServerFilesMove({
+      root: state.root,
+      rootFiles: state.rootFiles,
+      folder: servers,
+      environments: state.environments,
+      defaultServers: state.defaultServers,
+      defaultName: state.defaultName,
+      scope: scope.map((key) => ({ key, prefix: server.prefix })),
+      shared: state.shared,
+      clientTools: state.clientTools,
+    });
+    if (!plan)
+      throw new ApiError(
+        409,
+        "A server file beside the policy is not valid TOML, so no rules can move out of it. Someone who may update the Guardrails policy fixes it first.",
+      );
+    const move = plan.moves.find((entry) => entry.path === rootPath);
+    if (!move?.copiedTo.includes(environment.key))
+      throw new ApiError(
+        409,
+        moveRefusal({
+          server,
+          rootPath,
+          policyPath: source.path,
+          reasons: move?.kept ?? [],
+          named,
+          pathOf,
+          defaultName: state.defaultName,
+        }),
+      );
+    const removed = plan.removed.includes(rootPath);
+    const copiedTo = move.copiedTo.filter((key) => key !== environment.key);
+    for (const key of copiedTo) {
+      const text = plan.files.get(key)?.get(server.prefix);
+      if (text !== undefined)
+        edits.push({
+          kind: "serverFile",
+          key,
+          namespace: server.prefix,
+          text,
+        });
+    }
+    if (removed) edits.push({ kind: "rootFile", path: rootPath, text: null });
+    else {
+      const shown = move.kept.some((reason) => reason.kind === "client_tool")
+        ? await clientToolsShown({ organizationId, userId })
+        : new Set<string>();
+      warnings.push(
+        `${rootPath} stays in ${state.defaultName}'s policy, and every environment's ${server.name} that holds no rules of its own still follows it: ${move.kept
+          .map((reason) =>
+            keptReasonText({
+              reason,
+              named,
+              pathOf,
+              defaultName: state.defaultName,
+              shown,
+            }),
+          )
+          .join(" ")}`,
+      );
+    }
+    moved = {
+      from: rootPath,
+      removed,
+      copiedTo: copiedTo.map((key) => named(key) ?? key),
+    };
+    // The built-in environment's validations that call this server go
+    // along, into each environment its rules move into.
+    const along = validationsMoveEdits({
+      validations: await repositoryValidations({
+        organizationId,
+        source,
+        places: state,
+      }),
+      environments: state.environments.map((each) => ({
+        key: each.key,
+        level: plan.levels.get(each.key) ?? each.level,
+        servers: each.servers,
+      })),
+      defaultServers: state.defaultServers,
+      carried: [environment.key, ...copiedTo].map((key) => ({
+        key,
+        prefix: server.prefix,
+      })),
+      root: state.root,
+      rootFiles: state.rootFiles.filter(
+        (file) => !(removed && file.path === rootPath),
+      ),
+    });
+    if (along) {
+      edits.push(...along.edits);
+      validations = validationsOutcome({
+        move: along.move,
+        named,
+        defaultName: state.defaultName,
+      });
+    }
+  }
+  // The file beside the policy is read after the environment's own: while
+  // it stays, a rule taken out of the environment's file still applies from it.
+  if (rootFile && !moved?.removed) {
+    const rootNames = new Set(
+      rootToolRules(rootFile.text).map((rule) => String(rule.name)),
+    );
+    const afterNames = new Set(
+      rootToolRules(content).map((rule) => String(rule.name)),
+    );
+    const lifted = [
+      ...new Set(rootToolRules(before).map((rule) => String(rule.name))),
+    ].filter((name) => rootNames.has(name) && !afterNames.has(name));
+    if (lifted.length > 0 && !afterNames.has(`${server.prefix}__*`))
+      warnings.push(
+        `${rootPath} still has ${lifted.length === 1 ? "a rule" : "rules"} for ${listedNames(lifted)}, and ${environment.name} reads it after its own file: taking ${lifted.length === 1 ? "that rule" : "those rules"} out of ${server.path} does not lift ${lifted.length === 1 ? "it" : "them"} in ${environment.name} while ${rootPath} stays.`,
+      );
+  }
+  const write = await planFolderWrite({ organizationId, source, edits });
+  const checked = await checkFolderWrite({ organizationId, source, write });
+  // Every other file the pull request changes: the copies, the removal, and
+  // the folder's level and manifest when it starts or includes its files.
+  const others = [...write.documents].filter(([path]) => path !== server.path);
+  const now =
+    others.length > 0
+      ? await openappaRepositoryIncludes.read({
+          source,
+          commit: write.commit,
+          paths: others.map(([path]) => path),
+        })
+      : new Map<string, string>();
+  return {
+    kind: "environment" as const,
+    server,
+    source,
+    write,
+    moved,
+    validations,
+    view: {
+      mcpServer: { id: server.id, name: server.name },
+      path: server.path,
+      environment: environment.name,
+      before,
+      after: content,
+      ...policyDiff({ before, after: content, path: server.path }),
+      ...(moved ? { moved } : {}),
+      ...(validations ? { validations } : {}),
+      documents: others.map(([path, after]) => {
+        const was = now.get(path) ?? "";
+        return {
+          path,
+          change:
+            after === null
+              ? ("removed" as const)
+              : now.has(path)
+                ? ("changed" as const)
+                : ("added" as const),
+          before: was,
+          after: after ?? "",
+          diff: policyDiff({ before: was, after: after ?? "", path }).diff,
+        };
+      }),
+      valid: checked.valid,
+      errors: checked.errors,
+      warnings,
+    },
+  };
+}
+
+/**
+ * Why the file beside the policy for a server cannot move into its
+ * environment's folder with this change, in plain words.
+ */
+function moveRefusal(params: {
+  server: Pick<ServerView, "name" | "prefix" | "environment">;
+  rootPath: string;
+  policyPath: string;
+  reasons: readonly ServerFileKeptReason[];
+  named: (key: string) => string | null;
+  pathOf: Parameters<typeof keptReasonText>[0]["pathOf"];
+  /** The built-in environment's name. */
+  defaultName: string;
+}): string {
+  const { server, rootPath, reasons, named, pathOf, defaultName } = params;
+  const { key, name } = server.environment;
+  for (const reason of reasons) {
+    if (reason.kind === "order" && reason.environment === key)
+      return `${server.name}'s rules can't move out of ${rootPath} into ${name}'s folder without changing which rule decides some of its calls: ${reason.after} in ${pathOf(reason.file)} is read before them. Someone who may update the Guardrails policy moves it first.`;
+    if (
+      reason.kind === "annotator" &&
+      !reason.routed &&
+      (reason.environment === key || reason.environment === null)
+    )
+      return `${rootPath} and ${
+        reason.file
+          ? pathOf(reason.file)
+          : reason.environment === null
+            ? params.policyPath
+            : `${name}'s appa.toml`
+      } each declare the annotator ${reason.annotator} differently: rename one of them first.`;
+    if (reason.kind === "refused" && reason.environment === key)
+      return `${name}'s policy cannot hold ${rootPath}'s rules: ${reason.errors.join(" ")}`;
+    if (reason.kind === "aliased")
+      return `${rootPath} can't move: the policy's [aliases.mcp] binds ${server.prefix} to ${reason.targets.join(", ")}, so it stands for those servers in every environment. Someone who may update the Guardrails policy changes that binding first.`;
+  }
+  return `${server.name}'s rules can't move out of ${rootPath} into ${name}'s folder: ${
+    reasons.length > 0
+      ? reasons
+          .map((reason) =>
+            keptReasonText({ reason, named, pathOf, defaultName }),
+          )
+          .join(" ")
+      : "the move does not reach it."
+  } Someone who may update the Guardrails policy moves them first.`;
+}
+
+/**
+ * The clients' own tools the caller may see by name: those LLM proxy
+ * traffic showed in the agents they may open, every one for an agent admin.
+ */
+async function clientToolsShown(params: Caller): Promise<ReadonlySet<string>> {
+  const { organizationId, userId } = params;
+  const known = await ToolModel.findProxyToolNames({
+    organizationId,
+    userId,
+    isAgentAdmin: await hasAnyAgentTypeAdminPermission({
+      organizationId,
+      userId,
+    }),
+  });
+  return new Set(known.map(({ name }) => name));
+}
+
+/**
+ * Every `[[policy.tool]]` rule for the server's tools across the policy, in
+ * the order its environment reads them: the environment's level, the
+ * policy itself, the files the level includes (from its folder), then the
+ * files the policy includes, as merged at the accepted commit. A
+ * file that cannot be read, or no accepted commit yet, leaves the policies'
+ * own rules alone.
  */
 async function serverRulesAcross(params: {
   organizationId: string;
   root: string;
   rootPath: string;
-  prefix: string;
+  /** The environment's level: its folder, text, and whether the folder exists. */
+  level: { folder: string; text: string; exists: boolean } | null;
+  /** The names rules reach the server under: see `ruleNamesOf`. */
+  prefixes: readonly string[];
 }): Promise<
   Array<{ file: string; name: string; rule: Record<string, unknown> }>
 > {
-  const files = new Map<string, string>([[params.rootPath, params.root]]);
-  const entries = repositoryIncludePaths(params.root);
+  const { level } = params;
+  const files = new Map<string, string>();
+  if (level) files.set(`${level.folder}/appa.toml`, level.text);
+  files.set(params.rootPath, params.root);
+  // A level's includes are read from its folder; one with no folder yet
+  // includes nothing the repository holds.
+  const entries = [
+    ...(level?.exists
+      ? repositoryIncludePaths(level.text).map(
+          (entry) => `${level.folder}/${entry}`,
+        )
+      : []),
+    ...repositoryIncludePaths(params.root),
+  ];
   if (entries.length > 0)
     try {
-      for (const [path, text] of await openappaRepositoryIncludes.readAccepted({
+      const read = await openappaRepositoryIncludes.readAccepted({
         organizationId: params.organizationId,
         paths: entries,
-      }))
+      });
+      // The level's files first, then the policy's own.
+      const levelFiles = [...read].filter(
+        ([path]) => level?.exists && path.startsWith(`${level.folder}/`),
+      );
+      for (const [path, text] of [
+        ...levelFiles,
+        ...[...read].filter(([path]) => !levelFiles.some(([p]) => p === path)),
+      ])
         files.set(path, text);
     } catch (error) {
       if (!(error instanceof ApiError && error.statusCode === 409)) throw error;
     }
   return [...files].flatMap(([file, text]) =>
     rootToolRules(text)
-      .filter((rule) => governsServerTool(params.prefix, rule))
+      .filter((rule) =>
+        params.prefixes.some((prefix) => governsServerTool(prefix, rule)),
+      )
       .map((rule) => ({ file, name: String(rule.name), rule })),
   );
+}
+
+/**
+ * The rule namespaces that reach a server, by the aliases of the root and
+ * of its environment's level: its tool prefix, and a name an alias binds it
+ * under.
+ */
+async function ruleNamesOf(params: {
+  organizationId: string;
+  root: string;
+  server: { prefix: string; environment: { level: string } };
+}): Promise<string[]> {
+  const { prefix, environment } = params.server;
+  return namespacesOf({
+    aliases: new Map([
+      ...serverAliases(params.root),
+      ...serverAliases(environment.level),
+    ]),
+    server: { prefix, identity: prefix },
+  });
 }
 
 /** The root's own `[[policy.tool]]` entries, `server` qualifier included. */
@@ -1303,7 +2475,7 @@ function rootToolRules(root: string): Array<Record<string, unknown>> {
 }
 
 /**
- * The organization's authorities and sanitizers, which a server's rules use
+ * The policy's authorities and sanitizers, which a server's rules use
  * but never declare: a rule reaches an authority through an attention mark
  * it permits (`requires = { attention = [...] }`), or by its tags, and a
  * sanitizer by its tags. A `tool_output` sanitizer also needs the tool under
@@ -1451,7 +2623,7 @@ async function includeSituation(params: {
     await OpenAppaGithubSyncModel.enqueue(organizationId);
     return { state: "included" };
   }
-  const pull = await openPullFor({
+  const pull = await openGithubPullFrom({
     token,
     base,
     repo,
@@ -2006,13 +3178,14 @@ async function appSource(organizationId: string): Promise<Source | null> {
 type Source = NonNullable<
   Awaited<ReturnType<typeof OpenAppaGithubSyncModel.find>>
 > & { repo: string; path: string; sourceCommit: string };
-type ChangedFile = { path: string; content: string };
+/** A file the commit writes, or removes when its content is null. */
+type ChangedFile = { path: string; content: string | null };
 
 /**
  * One commit on a new branch from the accepted commit, then a pull request
  * into the source branch: the repository's review sees exactly the change.
  */
-async function openGithubPull(params: {
+export async function openGithubPull(params: {
   source: Source;
   title: string;
   /** The commit message: the title, and who asked. */
@@ -2038,11 +3211,12 @@ async function openGithubPull(params: {
     method: "POST",
     body: {
       base_tree: checkedSha(commit.tree?.sha),
+      // A null sha removes the file from the tree.
       tree: params.files.map((file) => ({
         path: file.path,
         mode: "100644",
         type: "blob",
-        content: file.content,
+        ...(file.content === null ? { sha: null } : { content: file.content }),
       })),
     },
   });
@@ -2085,7 +3259,7 @@ async function openGithubPull(params: {
     // Without GitHub's answer the pull request may have opened all the same.
     const opened = answered
       ? null
-      : await openPullFor({
+      : await openGithubPullFrom({
           token,
           base,
           repo: source.repo,
@@ -2095,42 +3269,6 @@ async function openGithubPull(params: {
     // A lookup that failed too leaves the branch: it may hold a pull request.
     if (opened === null) await deleteBranch({ token, base, head: params.head });
     throw error;
-  }
-}
-
-/**
- * The open pull request from `head`, null when there is none, or undefined
- * when GitHub could not say.
- */
-async function openPullFor(params: {
-  token: string;
-  base: string;
-  repo: string;
-  head: string;
-}): Promise<
-  { number: number; url: string; headSha?: string } | null | undefined
-> {
-  const owner = params.repo.slice(0, params.repo.indexOf("/"));
-  try {
-    const pulls = await github<
-      Array<{ number?: number; html_url?: string; head?: { sha?: string } }>
-    >({
-      token: params.token,
-      url: `${params.base}/pulls?state=open&head=${encodeURIComponent(`${owner}:${params.head}`)}`,
-    });
-    const pull = pulls[0];
-    return pull?.number && pull.html_url
-      ? {
-          number: pull.number,
-          url: pull.html_url,
-          ...(typeof pull.head?.sha === "string"
-            ? { headSha: pull.head.sha }
-            : {}),
-        }
-      : null;
-  } catch (err) {
-    logger.warn({ err }, "OpenAPPA could not look for a rules pull request");
-    return undefined;
   }
 }
 

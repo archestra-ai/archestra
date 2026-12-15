@@ -21,6 +21,7 @@ import {
   OrganizationModel,
   PlaywrightRuntimeModel,
 } from "@/models";
+import { port } from "@/models/ports";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   SRE_ENVIRONMENT_ID,
@@ -55,6 +56,25 @@ function reconcileEnvironmentEngine(environment: Environment): void {
         logger.error(
           { err, environmentId: environment.id },
           "[CodeSandbox] background reconcile failed",
+        ),
+      ),
+  );
+}
+
+/**
+ * Bring the environments' folders in the Git sync policy repository in line
+ * with this change, soon and in the background: the folder of an environment
+ * created, renamed or deleted here follows it by pull request. Never fails
+ * the change.
+ */
+function environmentFoldersSoon(organizationId: string): void {
+  trackBackgroundWork(
+    port("environmentFolders")
+      .then((folders) => folders.environmentFoldersSoon(organizationId))
+      .catch((err) =>
+        logger.warn(
+          { err, organizationId },
+          "OpenAPPA could not bring the environments' folders in line",
         ),
       ),
   );
@@ -269,6 +289,7 @@ export async function createEnvironment(params: {
 
   reconcileEnvironmentEngine(created);
   await reconcilePlaywrightRuntime(created);
+  environmentFoldersSoon(organizationId);
   return created;
 }
 
@@ -313,6 +334,7 @@ export async function updateEnvironment(params: {
   }
 
   reconcileEnvironmentEngine(updated);
+  if (data.name !== undefined) environmentFoldersSoon(organizationId);
   // Agents with their own policy run their engine in their environment's
   // namespace, so a namespace change moves those engines too.
   if (data.namespace !== undefined) {
@@ -515,6 +537,7 @@ export async function deleteEnvironment(params: {
   // Its agents are now unbound, so their own engines move to the
   // organization's default namespace.
   reconcileAgentEngines({ organizationId });
+  environmentFoldersSoon(organizationId);
 }
 
 // === Internal helpers ===

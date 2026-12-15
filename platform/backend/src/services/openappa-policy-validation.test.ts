@@ -349,6 +349,30 @@ describe("automatic validation of local policy changes", () => {
       }),
     ).toBe(true);
     server.use(
+      // The policy's folder at either commit: the policy and the validations'
+      // folder, and no environments' folders.
+      http.get(
+        "https://api.github.com/repos/example/policies/contents",
+        ({ request }) => {
+          expect([commit, nextCommit]).toContain(
+            new URL(request.url).searchParams.get("ref"),
+          );
+          return HttpResponse.json([
+            {
+              type: "file",
+              name: "appa.toml",
+              path: "appa.toml",
+              sha: createHash("sha1").update(policy).digest("hex"),
+            },
+            {
+              type: "dir",
+              name: "traces",
+              path: "traces",
+              sha: "9".repeat(40),
+            },
+          ]);
+        },
+      ),
       http.get(
         "https://api.github.com/repos/example/policies/contents/traces",
         ({ request }) => {

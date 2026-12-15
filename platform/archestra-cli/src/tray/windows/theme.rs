@@ -158,6 +158,12 @@ unsafe fn function<F: Copy>(library: HMODULE, name: Name) -> Option<F> {
 
 /// The look that the person chose.
 pub(super) fn current() -> Look {
+    // The look tests show either theme without a change to the person's
+    // choice: ARCHESTRA_LOOK_THEME=light or dark.
+    #[cfg(test)]
+    if let Ok(theme) = std::env::var("ARCHESTRA_LOOK_THEME") {
+        return Look::choose(Some(u32::from(theme == "light")), false);
+    }
     Look::choose(apps_use_light_theme(), high_contrast())
 }
 

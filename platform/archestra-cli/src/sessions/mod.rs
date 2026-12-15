@@ -303,12 +303,13 @@ fn decide(
         store.save_entry(&session.id, &entry)?;
     }
     let sessions = plural(changed.len(), "session");
+    let them = if changed.len() == 1 { "it" } else { "them" };
     println!(
         "{}",
         match change {
-            Change::Exclude => format!("Left out {sessions}. They do not go to Archestra."),
+            Change::Exclude => format!("Left out {sessions}. The upload does not send {them}."),
             Change::Include => format!(
-                "Included {sessions}. The next upload sends them: `archestra sessions upload`."
+                "Included {sessions}. The next upload sends {them}: `archestra sessions upload`."
             ),
             Change::Again =>
                 format!("The next upload sends {sessions} again: `archestra sessions upload`."),

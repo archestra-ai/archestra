@@ -801,7 +801,7 @@ fn step_view() -> Option<StepView> {
                         String::new()
                     } else {
                         format!(
-                            "You can close this window: the upload goes on. {SESSIONS} in the menu of the icon shows how far it is."
+                            "You can close this window: the upload goes on. To see how far it is, open {SESSIONS} in the menu of the icon."
                         )
                     },
                     search_state: String::new(),

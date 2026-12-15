@@ -142,7 +142,9 @@ describe("AccessSection", () => {
       within(platform as HTMLElement).getByText("You manage this team"),
     ).toBeInTheDocument();
     const design = within(teams).getByText("Design").closest("li");
-    expect(within(design as HTMLElement).queryByText("You manage this team")).toBeNull();
+    expect(
+      within(design as HTMLElement).queryByText("You manage this team"),
+    ).toBeNull();
     expect(teams).not.toHaveTextContent("member");
   });
 

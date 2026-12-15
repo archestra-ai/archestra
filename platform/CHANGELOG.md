@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.4.50](https://github.com/archestra-ai/archestra/compare/platform-v1.4.49...platform-v1.4.50) (2026-12-15)
+
+
+### Features
+
+* **db:** support Drizzle SQL migration backports on release/1.3+ (backport release/1.4) ([#12123](https://github.com/archestra-ai/archestra/issues/12123)) ([e8e1ef2](https://github.com/archestra-ai/archestra/commit/e8e1ef231034156bfcf6b33a82c927d58df5c0c1))
+
+
+### Bug Fixes
+
+* **llm-proxy:** omit empty replay turns (backport release/1.4) ([#12152](https://github.com/archestra-ai/archestra/issues/12152)) ([0a50315](https://github.com/archestra-ai/archestra/commit/0a5031573fce3c43924e5d43f79dc2c6832428d8))
+* **mcp-registry:** stop counting All-tools agents as users of a server (backport release/1.4) ([#12174](https://github.com/archestra-ai/archestra/issues/12174)) ([97b0d9c](https://github.com/archestra-ai/archestra/commit/97b0d9c72632299c718fa73d440d9b9083eecfc7))
+* **security:** harden MCP install environment input (backport release/1.4) ([#12155](https://github.com/archestra-ai/archestra/issues/12155)) ([07b96be](https://github.com/archestra-ai/archestra/commit/07b96bef69daf2c406c54e03c3dc3736e3fb1a30))
+
+
+### Dependencies
+
+* bump the rust-dependencies group across 1 directory with 2 updates ([#12051](https://github.com/archestra-ai/archestra/issues/12051)) ([2a74c01](https://github.com/archestra-ai/archestra/commit/2a74c010c6ec32d06390780ef38ed5a42e069290))
+
 ## [1.4.49](https://github.com/archestra-ai/archestra/compare/platform-v1.4.48...platform-v1.4.49) (2026-12-13)
 
 

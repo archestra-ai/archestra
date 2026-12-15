@@ -629,7 +629,9 @@ describe("limit tool execution", () => {
     );
 
     expect(read.isError).toBe(true);
-    expect(JSON.stringify(read.content)).toContain("signed-in team admin");
+    expect(JSON.stringify(read.content)).toContain(
+      "signed-in person who manages the team",
+    );
     expect(create.isError).toBe(true);
     expect(await LimitModel.findAll("team", team.id)).toHaveLength(0);
   });

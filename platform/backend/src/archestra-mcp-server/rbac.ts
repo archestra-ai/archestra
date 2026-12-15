@@ -295,6 +295,27 @@ export const TOOL_PERMISSIONS: Record<
   // admin to the teams they administer.
   get_team_statistics: null,
   get_llm_usage: { resource: "usage", action: "read" },
+  // Open like its route, with the same team admin scoping as get_team_statistics.
+  get_cost_statistics: null,
+  get_overview_statistics: { resource: "usage", action: "read" },
+  get_cost_savings_statistics: { resource: "usage", action: "read" },
+  get_agent_statistics: { resource: "usage", action: "read" },
+  get_model_statistics: { resource: "usage", action: "read" },
+  get_user_statistics: { resource: "usage", action: "read" },
+  get_llm_proxy_statistics: { resource: "usage", action: "read" },
+  get_model_usage: { resource: "usage", action: "read" },
+  // Open like their routes: they report only the caller's own usage.
+  get_my_statistics: null,
+  get_my_usage_breakdown: null,
+  get_my_model_usage: null,
+  get_agent_usage: { resource: "usage", action: "read" },
+  get_mcp_tool_call_usage: { resource: "usage", action: "read" },
+  // The app and skill reports also require app:read or skill:read, as their
+  // routes do; the handlers check the route's whole entry.
+  get_app_statistics: { resource: "usage", action: "read" },
+  get_app_usage: { resource: "usage", action: "read" },
+  get_skill_statistics: { resource: "usage", action: "read" },
+  get_skill_usage: { resource: "usage", action: "read" },
   get_llm_session_logs: { resource: "log", action: "read" },
 
   // Tool Assignment — as on the REST routes, each agent or gateway named is

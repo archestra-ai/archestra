@@ -44,6 +44,7 @@ Find tool inputs, output fields, and access requirements by topic.
 - [Knowledge and MCP](/docs/reference/archestra-mcp-server/knowledge-and-mcp): Manage knowledge sources, MCP servers, gateways, and tool assignments.
 - [Guardrails](/docs/reference/archestra-mcp-server/guardrails): Inspect policy decisions, request reviews, and resolve blocked actions.
 - [Organization](/docs/reference/archestra-mcp-server/organization): Manage limits, teams, and plugins.
+- [Usage](/docs/reference/archestra-mcp-server/usage): Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.
 :::
 
 <details>
@@ -346,8 +347,30 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="get_llm_interaction"></span>[`get_llm_interaction`](/docs/reference/archestra-mcp-server/organization#get_llm_interaction)
 - <span id="list_llm_sessions"></span>[`list_llm_sessions`](/docs/reference/archestra-mcp-server/organization#list_llm_sessions)
 - <span id="get_llm_session_logs"></span>[`get_llm_session_logs`](/docs/reference/archestra-mcp-server/organization#get_llm_session_logs)
-- <span id="get_team_statistics"></span>[`get_team_statistics`](/docs/reference/archestra-mcp-server/organization#get_team_statistics)
-- <span id="get_llm_usage"></span>[`get_llm_usage`](/docs/reference/archestra-mcp-server/organization#get_llm_usage)
+
+<span id="usage"></span>
+
+**[Usage](/docs/reference/archestra-mcp-server/usage)**
+
+- <span id="get_team_statistics"></span>[`get_team_statistics`](/docs/reference/archestra-mcp-server/usage#get_team_statistics)
+- <span id="get_llm_usage"></span>[`get_llm_usage`](/docs/reference/archestra-mcp-server/usage#get_llm_usage)
+- <span id="get_cost_statistics"></span>[`get_cost_statistics`](/docs/reference/archestra-mcp-server/usage#get_cost_statistics)
+- <span id="get_overview_statistics"></span>[`get_overview_statistics`](/docs/reference/archestra-mcp-server/usage#get_overview_statistics)
+- <span id="get_cost_savings_statistics"></span>[`get_cost_savings_statistics`](/docs/reference/archestra-mcp-server/usage#get_cost_savings_statistics)
+- <span id="get_agent_statistics"></span>[`get_agent_statistics`](/docs/reference/archestra-mcp-server/usage#get_agent_statistics)
+- <span id="get_model_statistics"></span>[`get_model_statistics`](/docs/reference/archestra-mcp-server/usage#get_model_statistics)
+- <span id="get_user_statistics"></span>[`get_user_statistics`](/docs/reference/archestra-mcp-server/usage#get_user_statistics)
+- <span id="get_llm_proxy_statistics"></span>[`get_llm_proxy_statistics`](/docs/reference/archestra-mcp-server/usage#get_llm_proxy_statistics)
+- <span id="get_model_usage"></span>[`get_model_usage`](/docs/reference/archestra-mcp-server/usage#get_model_usage)
+- <span id="get_my_statistics"></span>[`get_my_statistics`](/docs/reference/archestra-mcp-server/usage#get_my_statistics)
+- <span id="get_my_usage_breakdown"></span>[`get_my_usage_breakdown`](/docs/reference/archestra-mcp-server/usage#get_my_usage_breakdown)
+- <span id="get_my_model_usage"></span>[`get_my_model_usage`](/docs/reference/archestra-mcp-server/usage#get_my_model_usage)
+- <span id="get_agent_usage"></span>[`get_agent_usage`](/docs/reference/archestra-mcp-server/usage#get_agent_usage)
+- <span id="get_mcp_tool_call_usage"></span>[`get_mcp_tool_call_usage`](/docs/reference/archestra-mcp-server/usage#get_mcp_tool_call_usage)
+- <span id="get_app_statistics"></span>[`get_app_statistics`](/docs/reference/archestra-mcp-server/usage#get_app_statistics)
+- <span id="get_app_usage"></span>[`get_app_usage`](/docs/reference/archestra-mcp-server/usage#get_app_usage)
+- <span id="get_skill_statistics"></span>[`get_skill_statistics`](/docs/reference/archestra-mcp-server/usage#get_skill_statistics)
+- <span id="get_skill_usage"></span>[`get_skill_usage`](/docs/reference/archestra-mcp-server/usage#get_skill_usage)
 
 <span id="teams"></span>
 

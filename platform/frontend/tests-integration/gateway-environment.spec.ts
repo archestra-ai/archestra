@@ -78,7 +78,7 @@ test("opening and saving a gateway preserves its saved restricted environment", 
     });
   }
   const catalog = makeCatalogItem({
-    id: "test-env-catalog",
+    id: "12345678-1234-4234-8234-123456789060",
     name: "Environment test tools",
     environmentId: gateway.environmentId,
     toolCount: 1,

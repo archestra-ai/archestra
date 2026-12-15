@@ -138,6 +138,8 @@ Every new stable line ships `docs/pages/admin/upgrade-vA-B-to-vX-Y.md` (for exam
 
 `release/X.Y` is cut from an RC commit, so it inherits the guide as it was on `main` at that commit. Finish it with a PR to `main` and a `cherry-pick -x` PR to `release/X.Y` (or finish it on `main` before the RC you cut from). When a later `X.Y.Z` patch adds an admin action, update the page in the same backport.
 
+Once `X.Y.0` publishes, delete the guide from `main` and redirect its URL to `/docs/vX.Y/...` in `docs/redirects.json`. The guide stays on `release/X.Y`; `main` carries only the draft for the next line.
+
 ### Release Please Configuration
 
 `cut` sets `packages.platform` in `.github/release-please/release-please-config.json`:

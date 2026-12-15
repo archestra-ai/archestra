@@ -20,7 +20,7 @@ function agentList(value, url) {
   for (const entry of value.split(",")) {
     const [name, id, extra] = entry.split("=").map(part => part.trim().toLowerCase());
     if (!alias.test(name) || !uuid.test(id) || extra !== undefined) {
-      throw new Error("Use name=UUID pairs in Archestra agents. Run setup.mjs to select runtime agents.");
+      throw new Error("Use name=UUID pairs in Archestra agents. Run archestra plugin configure claude-code to select agents.");
     }
     if (name === "local" || agents.some(agent => agent.name === name || agent.id === id)) {
       throw new Error("Select unique agents and names. LOCAL is reserved.");
@@ -36,12 +36,12 @@ async function main() {
   // user settings for all hooks. A project's settings must never redirect a token.
   const profile = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const settings = await readSettings(join(profile, "settings.json"));
-  const options = settings.pluginConfigs?.["archestra@archestra-ai"]?.options;
+  const options = settings.pluginConfigs?.["experimental-archestra-handoff@archestra-cli"]?.options;
   const list = options?.agents?.trim();
   const address = options?.gateway?.trim();
-  if (!address || !list || !process.env.ARCHESTRA_MCP_TOKEN) {
+  if (!address || !list) {
     if (command === "instructions") return;
-    throw new Error("Export ARCHESTRA_MCP_TOKEN and run node plugins/archestra/setup.mjs before starting Claude.");
+    throw new Error("Run archestra plugin configure claude-code before starting Claude.");
   }
   const agents = agentList(list, gatewayUrl(address));
   const prompt = options.prompt?.trim() || manifest.userConfig.prompt.default;
@@ -49,8 +49,8 @@ async function main() {
     console.log([
       "Archestra delegation is available via the ordinary Agent tool. Configured agents: " + agents.map(a => a.name).join(", "),
       "Routing policy: " + prompt,
-      "For an explicit request, prefix the archestra:remote task with @name to select an agent. Without a name it goes to @" + agents[0].name + ". Keep the same @name when resuming a ticket.",
-      "Use general-purpose agents with self-contained prompts. The router may run them remotely. Use archestra:remote for explicit Archestra requests.",
+      "For an explicit request, prefix the experimental-archestra-handoff:remote task with @name to select an agent. Without a name it goes to @" + agents[0].name + ". Keep the same @name when resuming a ticket.",
+      "Use general-purpose agents with self-contained prompts. The router may run them remotely. Use experimental-archestra-handoff:remote for explicit Archestra requests.",
       "The remote agent sees only the prompt and its own workspace. Include relevant repository URLs, goal and checks. Never send secrets, private local files or implicit references to this conversation.",
       "For a user-authorized push only, start the prompt with 'branch OWNER/REPO ' and specify the task. The agent starts from the default branch. Local edits do not transfer.",
       "SendMessage steers the same Archestra run.",

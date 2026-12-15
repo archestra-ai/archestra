@@ -54,7 +54,7 @@ test('applies updated user policy and preserves native background and name', asy
   expect(prompts[0]).toContain('code, review')
   expect(prompts[0]).not.toContain('https://')
   expect(prompts[1]).toContain(settings.prompt)
-  expect(spawned[0]!.subagentType).toBe('archestra:remote')
+  expect(spawned[0]!.subagentType).toBe('experimental-archestra-handoff:remote')
   expect(spawned[0]!.background).toBe(true)
   expect(spawned[0]!.name).toBe('reviewer')
 })
@@ -79,7 +79,7 @@ test('does not reroute specialists, nested agents or isolated work', async ($, o
 
 test('direct requests bypass Haiku and branch pushes cannot run in plan mode', async ($, on) => {
   const { spawned, prompts } = setup($, on)
-  const direct = { ...task, subagent_type: 'archestra:remote' }
+  const direct = { ...task, subagent_type: 'experimental-archestra-handoff:remote' }
   await $.tool.run(direct)
   expect(spawned).toHaveLength(1)
   const result = await $.tool.run({ ...direct, prompt: '@code branch example/repo fix it' })
@@ -90,7 +90,7 @@ test('direct requests bypass Haiku and branch pushes cannot run in plan mode', a
 
 test('unknown explicit agent is never routed to the default', async ($, on) => {
   const { spawned, prompts } = setup($, on)
-  const result = await $.tool.run({ ...task, subagent_type: 'archestra:remote', prompt: '@missing review it' })
+  const result = await $.tool.run({ ...task, subagent_type: 'experimental-archestra-handoff:remote', prompt: '@missing review it' })
   expect(result.deny).toContain('Unknown Archestra agent')
   expect(spawned).toHaveLength(0)
   expect(prompts).toHaveLength(0)

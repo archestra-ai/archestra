@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,13 +41,19 @@ async function fixture(t, respond, wrapped = false) {
   });
   const url = `http://127.0.0.1:${server.address().port}/v1/mcp/test`;
   const settings = join(home, "settings.json");
-  const env = { HOME: home, CLAUDE_CONFIG_DIR: home, PATH: home + ":" + process.env.PATH, ARCHESTRA_MCP_TOKEN: "test-token" };
+  const oauth = join(home, ".archestra", "claude-code", "oauth");
+  await mkdir(oauth, { mode: 0o700, recursive: true });
+  const hash = createHash("sha256").update(url).digest("base64url");
+  await writeFile(join(oauth, hash + ".json"), JSON.stringify({
+    resource: url, access: "test-token", expires: Date.now() + 600000,
+  }), { mode: 0o600 });
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: home, PATH: home + ":" + process.env.PATH };
   // Execute the real setup and helper processes. Only Claude's profile writer is substituted.
   await writeFile(join(home, "claude"), `#!/bin/sh
-[ "$1 $2 $3" = "plugin configure archestra@archestra-ai" ] || exit 1
+[ "$1 $2 $3" = "plugin configure experimental-archestra-handoff@archestra-cli" ] || exit 1
 case "$4" in
   --json) echo '{"schema":{"gateway":{},"prompt":{"default":"English default"}},"inputs":{}}' ;;
-  --values-stdin) printf '{"pluginConfigs":{"archestra@archestra-ai":{"options":%s}}}' "$(cat)" > "$HOME/settings.json" ;;
+  --values-stdin) printf '{"pluginConfigs":{"experimental-archestra-handoff@archestra-cli":{"options":%s}}}' "$(cat)" > "$HOME/settings.json" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
@@ -74,18 +80,18 @@ const agents = [reviewer, { name: "Local helper", id: randomUUID(), executionMod
 
 test("picker filters runtime agents, saves chosen order and aliases, and rejects a removed target", async t => {
   const { url, setup, client, calls, settings } = await fixture(t, () => ({ agents, total: 101 }), true);
-  const output = await setup("2=code,1=review\nUse review for reviews\n", "--name", "Code");
+  const output = await setup("\n2=code,1=review\nUse review for reviews\n", "--name", "Code");
   assert.doesNotMatch(output, /Local helper|test-token/);
   assert.match(output, /Test model/);
   assert.match(output, /@code-reviewer-2/);
-  assert.match(output, /--name/);
+  assert.match(output, /name filter/);
   assert.deepEqual(calls, [["archestra__list_agents", { limit: 100, name: "Code" }]]);
   assert.doesNotMatch(await readFile(settings, "utf8"), /test-token/);
   assert.deepEqual(await client("settings"), {
     agents: [{ name: "code", id: other.id, url }, { name: "review", id: reviewer.id, url }],
     prompt: "Use review for reviews",
   });
-  await setup("1\n\n");
+  await setup("\n1\n\n");
   await assert.rejects(client("start", { id: other.id, url, task: "unexpected" }), /agent changed/);
   await assert.rejects(client("start", { id: reviewer.id, url: url + "-other", task: "unexpected" }), /agent changed/);
   assert.equal(calls.length, 2);

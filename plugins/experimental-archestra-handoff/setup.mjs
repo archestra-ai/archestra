@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { alias, gateway, gatewayUrl, uuid } from "./gateway.mjs";
 
 function configure(options) {
-  return execFileSync("claude", ["plugin", "configure", "archestra@archestra-ai", options ? "--values-stdin" : "--json"], {
+  return execFileSync("claude", ["plugin", "configure", "experimental-archestra-handoff@archestra-cli", options ? "--values-stdin" : "--json"], {
     input: JSON.stringify(options), encoding: "utf8", stdio: ["pipe", "pipe", "inherit"],
   });
 }
@@ -13,10 +17,48 @@ function label(text) {
   return stripVTControlCharacters(String(text || "")).replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 90);
 }
 
+async function chooseGateway(ask, previous, origin) {
+  const known = new Map();
+  if (previous) known.set(gatewayUrl(previous), "Current");
+  // Only user-level HTTP endpoints. Do not read project entries or credentials.
+  const path = process.env.CLAUDE_CONFIG_DIR
+    ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json") : join(homedir(), ".claude.json");
+  try {
+    const config = JSON.parse(await readFile(path, "utf8"));
+    for (const [name, server] of Object.entries(config.mcpServers || {})) {
+      if (!server?.url) continue;
+      try {
+        const url = gatewayUrl(server.url);
+        if (!known.has(url) && (!origin || new URL(url).origin === origin)) known.set(url, label(name));
+      } catch { /* Other MCP servers are unrelated. */ }
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") console.warn("Could not list Claude Code gateways. Paste a gateway URL.");
+  }
+  if (origin) console.log("Archestra deployment: " + origin);
+  const urls = [...known.keys()];
+  for (const [i, url] of urls.entries()) console.log((i + 1) + ". " + known.get(url) + "  " + url);
+  const choice = await ask(urls.length
+    ? "Gateway number or URL (Enter for 1, sign-in to reconnect to 1):"
+    : "Paste the URL from MCP Gateways → Connect:");
+  const force = choice === "sign-in";
+  const value = !choice || force ? urls[0] : /^\d+$/.test(choice) ? urls[Number(choice) - 1] : choice;
+  if (!value) throw new Error("Choose a listed number or paste your gateway URL.");
+  return { url: gatewayUrl(value), force };
+}
+
 async function main() {
-  const { values } = parseArgs({ options: { gateway: { type: "string" }, name: { type: "string" } } });
+  if (Number(process.versions.node.split(".")[0]) < 20) throw new Error("Install Node.js 20 or newer.");
+  const { values } = parseArgs({ options: {
+    install: { type: "boolean" }, origin: { type: "string" },
+    gateway: { type: "string" }, name: { type: "string" },
+  } });
+  if (values.install) {
+    const root = fileURLToPath(new URL("../../", import.meta.url));
+    execFileSync("claude", ["plugin", "install", "experimental-archestra-handoff", "--marketplace", root], { stdio: "inherit" });
+  }
   const { inputs, schema } = JSON.parse(configure());
-  if (!schema.gateway) throw new Error("Install the latest plugin from this checkout before setup.");
+  if (!schema.gateway) throw new Error("Run archestra plugin install claude-code first.");
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   const lines = terminal[Symbol.asyncIterator]();
   async function ask(question) {
@@ -26,11 +68,16 @@ async function main() {
     return line.value.trim();
   }
   try {
-    const url = gatewayUrl(values.gateway || inputs.gateway || await ask("MCP Gateway URL:"));
+    const { url, force } = values.gateway ? { url: gatewayUrl(values.gateway) }
+      : await chooseGateway(ask, inputs.gateway, values.origin);
     console.log("Gateway " + url);
     console.log("Use a gateway without subagent load balancing to pin the selected agents.");
-    const list = await gateway(url)("list_agents", { limit: 100, ...(values.name && { name: values.name }) });
-    if (list.total > list.agents.length) console.log("Showing the first 100 matches. Use --name to narrow the search.");
+    const call = gateway(url, { interactive: true, force });
+    let list = await call("list_agents", { limit: 100, ...(values.name && { name: values.name }) });
+    if (list.total > list.agents.length) {
+      const name = await ask("Showing up to 100 matches. Enter a name filter or press Enter to continue:");
+      if (name) list = await call("list_agents", { limit: 100, name });
+    }
     const agents = list.agents.filter(a => a.executionMode === "runtime" && uuid.test(a.id));
     if (!agents.length) throw new Error("No matching runtime agents available. Check access or the name filter.");
 
@@ -74,7 +121,7 @@ async function main() {
     const options = { gateway: url, agents: agentsValue };
     if (prompt) options.prompt = prompt === "/default" ? schema.prompt.default : prompt;
     configure(options);
-    console.log("Saved. Start Claude Code in this shell and try /archestra:delegate @" + selected.values().next().value + " Reply OK");
+    console.log("Saved. Start a new Claude Code session and try /experimental-archestra-handoff:delegate @" + selected.values().next().value + " Reply OK");
   } finally {
     terminal.close();
   }

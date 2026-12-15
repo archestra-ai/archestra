@@ -1,19 +1,30 @@
 # archestra
 
-The program a user runs on their own computer to connect it to Archestra. It does two things:
+The program a user runs on their own computer to connect it to Archestra.
 
 - `archestra connect` sets up the apps on the computer (Claude Code and more) for Archestra, and `archestra disconnect` takes the setups out again. See [Connect and disconnect](#connect-and-disconnect).
-- The MCP bridge, its one component, connects MCP servers on the computer to Archestra.
+- The [Claude Code plugin](#claude-code-plugin) delegates tasks to remote agents.
+- The MCP bridge connects MCP servers on the computer to Archestra.
 
 The MCP bridge is the tunnel client. It lets agents in Archestra use MCP servers that only work on that computer, such as the ones that control a desktop application.
 
 The computer opens every connection: the client polls Archestra for MCP messages and posts the answers. Archestra never connects to the computer. The wire protocol is the one of the OpenAI `tunnel-client` (its `docs/protocol.md`), with no `shard_token`.
+
+## Claude Code plugin
+
+Run `archestra plugin install claude-code` to install the bundled
+`experimental-archestra-handoff` plugin. Choose an MCP Gateway, approve
+access in the browser and select runtime agents by number. Use
+`archestra plugin configure claude-code` to change agents or the routing
+prompt. See the [setup guide](../../plugins/experimental-archestra-handoff/README.md).
 
 ## Commands
 
 ```bash
 archestra connect
 archestra disconnect
+archestra plugin install claude-code
+archestra plugin configure claude-code
 archestra context
 archestra bridge start
 archestra bridge stop

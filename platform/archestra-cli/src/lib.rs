@@ -24,6 +24,7 @@ pub mod dreamer;
 pub mod install;
 pub mod layout;
 pub mod links;
+pub mod plugin;
 pub mod program;
 pub mod rooms;
 pub mod shell_path;

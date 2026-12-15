@@ -1,3 +1,4 @@
+import { accessToken } from "./auth.mjs";
 import { randomUUID } from "node:crypto";
 
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -16,12 +17,12 @@ export function gatewayUrl(value) {
 
 // Archestra's stateless HTTP transport. Each helper invocation can reconnect
 // independently, including a cancellation while another process polls.
-export function gateway(value) {
+export function gateway(value, options) {
   const url = gatewayUrl(value);
-  const token = process.env.ARCHESTRA_MCP_TOKEN;
-  if (!token) throw new Error("Export ARCHESTRA_MCP_TOKEN with your personal platform token.");
+  let token;
   const version = "2026-07-28";
   async function rpc(method, params) {
+    token ??= await accessToken(url, options);
     const id = randomUUID();
     const response = await fetch(url, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
@@ -38,6 +39,7 @@ export function gateway(value) {
         "io.modelcontextprotocol/clientCapabilities": {},
       } } }),
     });
+    if (response.status === 401) throw new Error("Sign in again with archestra plugin configure claude-code.");
     if (!response.ok) throw new Error("Archestra Gateway returned HTTP " + response.status);
     const reply = await response.json();
     if (reply.error) throw new Error("Gateway error: " + reply.error.message);

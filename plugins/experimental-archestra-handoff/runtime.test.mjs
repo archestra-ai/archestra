@@ -73,28 +73,28 @@ test("rejects unsafe branch destinations and incomplete resume tickets before ca
   assert.deepEqual(calls, []);
 });
 
-test("requires gateway settings and selected agent IDs, and keeps the token out of instructions", async t => {
+test("requires gateway settings and selected agent IDs, and keeps gateway details out of instructions", async t => {
   const home = await mkdtemp(join(tmpdir(), "archestra-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const env = { HOME: home, ARCHESTRA_MCP_TOKEN: "secret-token", CLAUDE_CONFIG_DIR: home };
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: home };
   const script = fileURLToPath(new URL("./client.mjs", import.meta.url));
   const run = command => execFileSync(process.execPath, [script, command], { env, encoding: "utf8", stdio: "pipe" });
   const setOptions = options => writeFile(join(home, "settings.json"), JSON.stringify({
-    pluginConfigs: { "archestra@archestra-ai": { options } },
+    pluginConfigs: { "experimental-archestra-handoff@archestra-cli": { options } },
   }));
   const gateway = "https://example.org/v1/mcp/test";
   const id = randomUUID();
   const agents = "review=" + id;
   await setOptions({ agents: "review=https://example.org/agents/" + id });
   assert.equal(run("instructions"), "");
-  assert.throws(() => run("settings"), /setup.mjs/);
+  assert.throws(() => run("settings"), /plugin configure claude-code/);
   await setOptions({ gateway, agents: "review=https://example.org/agents/" + id });
   assert.throws(() => run("settings"), /name=UUID/);
   await setOptions({ gateway, agents });
   assert.match(JSON.parse(run("settings")).prompt, /Choose the agent/);
   await setOptions({ gateway, agents, prompt: "Delegate only reviews" });
   assert.match(run("instructions"), /Delegate only reviews/);
-  assert.doesNotMatch(run("instructions"), /secret-token/);
+  assert.doesNotMatch(run("instructions"), /example.org/);
   await setOptions({ gateway, agents: agents + ", REVIEW=" + randomUUID() });
   assert.throws(() => run("settings"), /unique agents/);
   await setOptions({ gateway, agents: agents + ", code=" + id });

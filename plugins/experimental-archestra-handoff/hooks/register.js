@@ -1,4 +1,4 @@
-const worker = 'archestra:remote'
+const worker = 'experimental-archestra-handoff:remote'
 
 async function client($, command, input = {}) {
   const result = await $.process.run(['node', $.plugin.root + '/client.mjs', command], {

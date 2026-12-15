@@ -22,6 +22,7 @@ use archestra_cli::connect::commands::{ConnectArgs, DisconnectArgs};
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
 use archestra_cli::install::InstallArgs;
+use archestra_cli::plugin::PluginAction;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_cli::tray::TrayArgs;
 use archestra_cli::update::UpdateArgs;
@@ -34,6 +35,7 @@ Connects this device to Archestra.
 Commands:
   install           Install archestra on this device. It runs in the
                     background and keeps itself up to date.
+  plugin <action>   Install or configure the Claude Code plugin.
   connect [<app>]   Connect the apps on this device to Archestra: Claude
                     Code and more.
   disconnect [<app>]
@@ -75,6 +77,14 @@ fn main_help_tray() -> String {
 
 /// Where the help of `connect` lists the apps.
 const APPS_PLACE: &str = "{apps}";
+
+const PLUGIN_HELP: &str = "\
+Usage: archestra plugin install claude-code
+       archestra plugin configure claude-code
+
+Installs the bundled Claude Code plugin or changes its settings.
+Choose an MCP gateway, sign in through your browser, select runtime
+agents and edit the routing prompt. Requires Claude Code and Node.js 20+.";
 
 const CONNECT_HELP: &str = "\
 Usage: archestra connect [<app>] [options]
@@ -583,6 +593,7 @@ pub enum Invocation {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Install(InstallArgs),
+    Plugin(PluginAction),
     /// `archestra background`: the process that the OS runs. Not in the help.
     Background(BackgroundArgs),
     Connect(ConnectArgs),
@@ -633,6 +644,7 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
     Main,
+    Plugin,
     Install,
     Connect,
     Disconnect,
@@ -657,6 +669,7 @@ impl Help {
     pub fn text(self) -> &'static str {
         match self {
             Self::Main => MAIN_HELP,
+            Self::Plugin => PLUGIN_HELP,
             Self::Install => INSTALL_HELP,
             Self::Connect => CONNECT_HELP,
             Self::Disconnect => DISCONNECT_HELP,
@@ -753,6 +766,7 @@ impl std::fmt::Display for Help {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Main => "",
+            Self::Plugin => "plugin",
             Self::Install => INSTALL,
             Self::Connect => CONNECT,
             Self::Disconnect => DISCONNECT,
@@ -806,6 +820,7 @@ pub fn parse(
         "-h" | "--help" => Ok(Invocation::Help(Help::Main)),
         "-V" | "--version" => Ok(Invocation::Version),
         INSTALL => parse_install(arguments),
+        "plugin" => parse_plugin(arguments),
         BACKGROUND => parse_background(arguments),
         CONNECT => parse_connect(arguments),
         DISCONNECT => parse_disconnect(arguments),
@@ -834,6 +849,32 @@ pub fn parse(
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
+}
+
+fn parse_plugin(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let words: Vec<_> = arguments.collect();
+    if words
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        return Ok(Invocation::Help(Help::Plugin));
+    }
+    let invalid = || CliError::Apps {
+        command: Help::Plugin,
+        text: "Choose plugin install claude-code or plugin configure claude-code.".into(),
+    };
+    let [action, app] = words.as_slice() else {
+        return Err(invalid());
+    };
+    if app != "claude-code" {
+        return Err(invalid());
+    }
+    let action = match action.as_str() {
+        "install" => PluginAction::Install,
+        "configure" => PluginAction::Configure,
+        _ => return Err(invalid()),
+    };
+    Ok(Invocation::Run(Command::Plugin(action)))
 }
 
 fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -1666,6 +1707,26 @@ mod tests {
             arguments.iter().map(|argument| (*argument).to_owned()),
             Enabled::default(),
         )
+    }
+
+    #[test]
+    fn plugin_requires_an_explicit_action_and_target() {
+        for (action, expected) in [
+            ("install", PluginAction::Install),
+            ("configure", PluginAction::Configure),
+        ] {
+            assert_eq!(
+                parse_strs(&["plugin", action, "claude-code"]),
+                Ok(Invocation::Run(Command::Plugin(expected)))
+            );
+        }
+        assert_eq!(
+            parse_strs(&["plugin", "install", "--help"]),
+            Ok(Invocation::Help(Help::Plugin))
+        );
+        assert!(parse_strs(&["plugin", "install"]).is_err());
+        assert!(parse_strs(&["plugin", "install", "other"]).is_err());
+        assert!(parse_strs(&["plugin", "configure", "claude-code", "extra"]).is_err());
     }
 
     #[test]

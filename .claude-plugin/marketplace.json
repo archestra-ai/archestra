@@ -1,11 +1,11 @@
 {
-  "name": "archestra-ai",
+  "name": "archestra-cli",
   "metadata": { "description": "Claude Code plugins for Archestra." },
   "owner": { "name": "Archestra" },
   "plugins": [
     {
-      "name": "archestra",
-      "source": "./plugins/archestra",
+      "name": "experimental-archestra-handoff",
+      "source": "./plugins/experimental-archestra-handoff",
       "description": "Delegate work to Archestra Agent Runtime from Claude Code."
     }
   ]

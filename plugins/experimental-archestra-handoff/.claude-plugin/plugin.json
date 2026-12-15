@@ -1,18 +1,18 @@
 {
-  "name": "archestra",
-  "version": "0.5.0",
+  "name": "experimental-archestra-handoff",
+  "version": "0.6.0",
   "description": "Route ordinary Claude Code subagents to Archestra and return answers or verified GitHub branches.",
   "author": { "name": "Archestra" },
   "userConfig": {
     "gateway": {
       "type": "string",
       "title": "Archestra MCP Gateway",
-      "description": "Gateway URL from the Connect tab. Run setup.mjs to discover runtime agents."
+      "description": "Gateway URL from the Connect tab. Run archestra plugin configure claude-code to discover runtime agents."
     },
     "agents": {
       "type": "string",
       "title": "Archestra agents",
-      "description": "Comma-separated name=UUID pairs selected through setup.mjs. The first agent is the default for direct requests."
+      "description": "Comma-separated name=UUID pairs selected through the Archestra CLI. The first agent is the default for direct requests."
     },
     "prompt": {
       "type": "string",

@@ -166,7 +166,7 @@ describe("programLink", () => {
 
 describe("installAddsContext", () => {
   it("is one command from the program that adds the deployment at its install", () => {
-    expect(installAddsContext(manifest({ programVersion: "0.2.3" }))).toBe(
+    expect(installAddsContext(manifest({ programVersion: "0.2.4" }))).toBe(
       true,
     );
     expect(installAddsContext(manifest({ programVersion: "0.3.0" }))).toBe(
@@ -175,7 +175,7 @@ describe("installAddsContext", () => {
   });
 
   it("keeps the context add for an older program, none served, or no manifest", () => {
-    expect(installAddsContext(manifest({ programVersion: "0.2.2" }))).toBe(
+    expect(installAddsContext(manifest({ programVersion: "0.2.3" }))).toBe(
       false,
     );
     expect(installAddsContext(manifest({ programVersion: null }))).toBe(false);

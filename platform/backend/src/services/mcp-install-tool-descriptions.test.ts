@@ -342,6 +342,48 @@ describe("backfill of installations that predate per-installation descriptions",
     );
   });
 
+  test("personal copies sharing a slug converge on one shortened prefix", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const create = async (name: string) => {
+      const catalog = await makeInternalMcpCatalog({
+        name,
+        serverType: "remote",
+      });
+      return makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+    };
+    const a = await create("planning_board_description_review_server");
+    const b = await create("Planning Board Description Review Server");
+    const read = { name: "read", inputSchema: { type: "object" } };
+    await Promise.all(
+      [a, b].map((server, index) =>
+        syncInstallTools(
+          server,
+          [
+            read,
+            {
+              ...read,
+              name:
+                index === 0
+                  ? "validate_description_review"
+                  : "validate_description_review_requirements",
+            },
+          ],
+          "backfill",
+        ),
+      ),
+    );
+    const readers = await db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.rawName, "read"));
+    expect(readers.map((row) => row.name)).toEqual([
+      "planning_board__read",
+      "planning_board__read",
+    ]);
+  });
+
   test("upgraded desktop installations backfill only after reaching success", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

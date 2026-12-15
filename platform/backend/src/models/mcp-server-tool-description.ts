@@ -1,5 +1,16 @@
-import { and, eq, inArray, notInArray, sql, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction } from "@/database";
+import { slugifyMcpServerNameSql } from "@/database/utils/slug-sql";
 
 /**
  * Tool descriptions as each MCP server installation reported them. See the
@@ -22,10 +33,25 @@ class McpServerToolDescriptionModel {
   ) {
     const catalogs = schema.internalMcpCatalogTable;
     const servers = schema.mcpServersTable;
+    // Prefix allocation may rename every non-app catalog sharing the slug.
+    // Lock that whole group in stable order before taking an install lock,
+    // so two personal copies can't each hold a row the other needs.
+    const source = alias(catalogs, "source_catalog");
+    const slug = tx
+      .select({ slug: slugifyMcpServerNameSql(source.name) })
+      .from(source)
+      .where(eq(source.id, server.catalogId));
     await tx
       .select({ id: catalogs.id })
       .from(catalogs)
-      .where(eq(catalogs.id, server.catalogId))
+      .where(
+        and(
+          isNull(catalogs.deletedAt),
+          ne(catalogs.serverType, "app"),
+          eq(slugifyMcpServerNameSql(catalogs.name), slug),
+        ),
+      )
+      .orderBy(asc(catalogs.id))
       .for("update");
     // Discard discovery that raced with a credential swap or uninstall, and
     // don't let a slow backfill overwrite a completed refresh.

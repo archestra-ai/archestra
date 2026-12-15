@@ -506,7 +506,8 @@ export async function previewEnvironmentFolders(params: {
     documents: [],
   };
   if (!enterpriseTier.isOpenappaActive() || !source) return nothing;
-  const names = new Map(await liveEnvironmentNames(organizationId));
+  const live = new Map(await liveEnvironmentNames(organizationId));
+  const names = new Map(live);
   names.set(
     params.environmentId
       ? environmentKey(params.environmentId)
@@ -553,7 +554,7 @@ export async function previewEnvironmentFolders(params: {
   const nameOf = new Map(names);
   for (const key of folders.keys())
     if (key.endsWith("\u0000before"))
-      nameOf.set(key, names.get(key.slice(0, -"\u0000before".length)) ?? key);
+      nameOf.set(key, live.get(key.slice(0, -"\u0000before".length)) ?? key);
   const documents = [...write.documents].map(([path, after]) => {
     const was = before.get(path) ?? null;
     const shown = repositoryPath(source, path);
@@ -587,7 +588,7 @@ export async function previewEnvironmentFolders(params: {
  * The key a new environment's folder is planned under before it has an id:
  * its manifest shows this in place of the id it gets.
  */
-const NEW_ENVIRONMENT_KEY = "the-new-environment-id";
+const NEW_ENVIRONMENT_KEY = "(given when saved)";
 
 /**
  * The name of the environment whose folder holds a file: by the folder a

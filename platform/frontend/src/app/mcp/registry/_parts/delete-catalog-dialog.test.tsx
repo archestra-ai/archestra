@@ -191,7 +191,9 @@ describe("DeleteCatalogDialog", () => {
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "Delete notes?" });
-    expect(dialog).not.toHaveTextContent("Guardrails");
+    expect(dialog).toHaveTextContent(
+      "notes has no Guardrails rules of its own, so the policy does not change.",
+    );
     mutate.mockImplementationOnce((_variables, { onSuccess }) =>
       onSuccess({ success: true }),
     );

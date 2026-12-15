@@ -266,7 +266,7 @@ test("an environment created, renamed or deleted replaces the open pull request:
   expect(pulls.filesOf(pull)["environments/staging/environment.toml"]).toBe(
     asked.documents
       .find((document) => document.kind === "manifest")
-      ?.after.replace("the-new-environment-id", staging.id),
+      ?.after.replace("(given when saved)", staging.id),
   );
 
   // Before a rename, the form shows every file the replaced pull request
@@ -320,7 +320,12 @@ test("an environment created, renamed or deleted replaces the open pull request:
     renaming.documents.find(
       (document) => document.path === "environments/launch/appa.toml",
     ),
-  ).toMatchObject({ change: "removed", environment: "Production" });
+  ).toMatchObject({ change: "removed", environment: "Launch" });
+  expect(
+    renaming.documents.find(
+      (document) => document.path === "environments/production/appa.toml",
+    ),
+  ).toMatchObject({ change: "added", environment: "Production" });
   expect(files["environments/production/appa.toml"]).toBe(launchLevel);
   expect(files["environments/production/mcp/payments_api.toml"]).toBe(
     SERVER_FILE,

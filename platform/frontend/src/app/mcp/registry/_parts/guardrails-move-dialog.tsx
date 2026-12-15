@@ -317,7 +317,11 @@ export function GuardrailsMoveDialog({
             {found.outcome === "refused" ? (
               <p className="text-sm">{found.reason}</p>
             ) : null}
-            {deleting ? null : found.outcome === "none" && named ? (
+            {deleting && found.outcome === "none" ? (
+              <p className="text-sm">
+                {`${server} has no Guardrails rules of its own, so the policy does not change.`}
+              </p>
+            ) : deleting ? null : found.outcome === "none" && named ? (
               <p className="text-sm">
                 {named.kind === "clone"
                   ? `${server} has no Guardrails rules of its own to copy.`
@@ -457,7 +461,11 @@ function documentLabel(document: MovedDocument, server: string): string {
   return document.kind === "server_rules"
     ? `Self-service rules of ${server} in ${document.environment}`
     : document.kind === "manifest"
-      ? `New policy folder of ${document.environment}`
+      ? document.change === "removed"
+        ? `Former policy folder of ${document.environment}`
+        : document.change === "added"
+          ? `New policy folder of ${document.environment}`
+          : `Policy folder of ${document.environment}`
       : `Policy of ${document.environment}`;
 }
 

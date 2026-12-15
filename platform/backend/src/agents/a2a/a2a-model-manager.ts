@@ -325,6 +325,50 @@ export class A2ATaskManager {
     return { ...task, approvalRequests, history: [], artifacts: [] };
   }
 
+  /**
+   * Accept a submission that starts a new task run: the task and the user
+   * message that started it are stored together, with a new context when the
+   * submission named none. Returns null when the `messageId` is already
+   * stored, in which case nothing was written and the caller answers from
+   * the stored submission instead.
+   */
+  static async acceptSubmission(params: {
+    context: A2AContext | undefined;
+    actor: A2AActor;
+    agentId: string;
+    message: A2AProtocolMessage;
+    uiMessage: UIMessage;
+  }): Promise<{ context: A2AContext; task: A2ATaskWithData } | null> {
+    const { actor, message, uiMessage } = params;
+    try {
+      const accepted = await A2ATaskModel.acceptSubmission({
+        context: params.context ?? { actorKind: actor.kind, actorId: actor.id },
+        agentId: params.agentId,
+        userMessage: {
+          id: message.messageId,
+          role: message.role,
+          parts: toStoredParts(message.parts || []),
+          content: uiMessage,
+        },
+      });
+      message.contextId = accepted.context.id;
+      return {
+        context: accepted.context,
+        task: {
+          ...accepted.task,
+          approvalRequests: [],
+          history: [accepted.message],
+          artifacts: [],
+        },
+      };
+    } catch (error) {
+      if (error instanceof A2AMessageIdExistsError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   static async addMessageToTask(params: {
     task: A2ATaskWithData;
     message: A2AProtocolMessage;

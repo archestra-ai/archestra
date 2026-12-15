@@ -13,6 +13,16 @@ export class A2AMessageIdExistsError extends Error {
   }
 }
 
+/** Whether a failed insert lost to an existing `a2a_message` row with the same id. */
+export function isA2AMessageIdConflict(error: unknown): boolean {
+  const err = error as {
+    cause?: { code?: string; constraint?: string };
+  };
+  return (
+    err.cause?.code === "23505" && err.cause?.constraint === "a2a_message_pkey"
+  );
+}
+
 class A2AMessageModel {
   private static async touchContext(contextId: string): Promise<void> {
     await db
@@ -32,13 +42,7 @@ class A2AMessageModel {
 
       return message;
     } catch (error) {
-      const err = error as {
-        cause?: { code?: string; constraint?: string };
-      };
-      if (
-        err.cause?.code === "23505" &&
-        err.cause?.constraint === "a2a_message_pkey"
-      ) {
+      if (isA2AMessageIdConflict(error)) {
         throw new A2AMessageIdExistsError();
       }
       throw error;

@@ -5,7 +5,7 @@ import { AgentRunModel } from "@/models";
 import { agentRunTranscriptStore } from "@/services/agent-runtime/transcript-store";
 import { describe, expect, test, vi } from "@/test";
 import A2AContextModel from "./context";
-import A2AMessageModel from "./message";
+import A2AMessageModel, { A2AMessageIdExistsError } from "./message";
 import A2ATaskModel from "./task";
 
 async function createContext() {
@@ -44,6 +44,51 @@ describe("A2ATaskModel", () => {
 
       expect(updatedContext.updatedAt.getTime()).toBeGreaterThan(
         originalUpdatedAt.getTime(),
+      );
+    });
+  });
+
+  describe("acceptSubmission", () => {
+    test("a second submission with the same message id is refused and leaves no task or context behind", async ({
+      makeAgent,
+    }) => {
+      const agent = await makeAgent();
+      const owner = { actorKind: "user", actorId: crypto.randomUUID() };
+      const userMessage = {
+        id: crypto.randomUUID(),
+        role: "ROLE_USER",
+        parts: [{ text: "ask" }],
+        content: { id: "u", role: "user", parts: [] },
+      };
+
+      const accepted = await A2ATaskModel.acceptSubmission({
+        context: owner,
+        agentId: agent.id,
+        userMessage,
+      });
+      expect(accepted.task.state).toBe(A2AProtocolTaskState.Submitted);
+      expect(accepted.message).toMatchObject({
+        id: userMessage.id,
+        taskId: accepted.task.id,
+        contextId: accepted.context.id,
+      });
+
+      // Both ways a duplicate arrives: naming no context, and naming the one
+      // the first submission created.
+      for (const context of [owner, accepted.context]) {
+        await expect(
+          A2ATaskModel.acceptSubmission({
+            context,
+            agentId: agent.id,
+            userMessage,
+          }),
+        ).rejects.toBeInstanceOf(A2AMessageIdExistsError);
+      }
+
+      expect(await A2ATaskModel.getTotalCount()).toBe(1);
+      expect(await A2AContextModel.getTotalCount()).toBe(1);
+      expect(await A2AMessageModel.findByTaskId(accepted.task.id)).toHaveLength(
+        1,
       );
     });
   });

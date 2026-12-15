@@ -281,8 +281,21 @@ async fn the_arguments_of_the_user_reach_the_server_and_a_change_starts_it_again
     assert!(load(&dir).mcp.commands[0].arguments.is_empty());
     let text = std::fs::read_to_string(dir.config_path()).expect("the config file");
     assert!(!text.contains("arguments:"), "{text}");
+    // The new MCP server answers once it is up. Until then the bridge
+    // answers 502, and a slow computer takes a while to start Python.
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
-    assert_eq!(mock.call(FILES, list).await["resp_code"], json!(200));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let response = mock.call(FILES, list.clone()).await;
+        if response["resp_code"] == json!(200) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the server did not start again: {response}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]

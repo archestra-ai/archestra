@@ -35,6 +35,9 @@ const config: KnipConfig = {
     "scripts/generate-grok-toml.mjs!",
     // Test infrastructure used by *.test.ts files (dev-only entries)
     "src/test/**/*.ts",
+    // Helpers that only the tests beside them import (as in
+    // tsconfig.test-support.json).
+    "src/**/*.test-*.ts",
     // Loaded by `vitest run --config` for the opt-in session storage benchmark.
     "vitest.benchmark.config.ts",
     // `pnpm check:layers` and the layer table it checks (also its

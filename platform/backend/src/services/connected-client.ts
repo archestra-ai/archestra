@@ -76,6 +76,7 @@ export async function listConnectedClients(params: {
     const consented = consents.length > 0 ? Math.max(...consents) : first;
     const client = byClient.get(clientId);
     if (client) {
+      signedInSinceReport(client, matches);
       if (first < client.connectedAt.getTime())
         client.connectedAt = new Date(first);
       if (consented > client.lastConnectedAt.getTime())
@@ -213,4 +214,22 @@ export async function disconnectClient(params: {
 
 function nameKey(name: string): string {
   return `name:${name.trim().toLowerCase()}`;
+}
+
+/**
+ * A sign-in the program reported as not done is done once the gateway issued
+ * the agent a token after that report: the person signed in by hand, which
+ * the program does not see.
+ */
+function signedInSinceReport(
+  client: ConnectedClientRecord,
+  tokens: readonly { lastIssuedAt: Date }[],
+) {
+  if (!client.signIn || client.signIn.state === "done" || !client.reportedAt)
+    return;
+  const reportedAt = Date.parse(client.reportedAt);
+  const issued = Math.max(...tokens.map((t) => t.lastIssuedAt.getTime()));
+  if (issued > reportedAt) {
+    client.signIn = { state: "done", at: new Date(issued).toISOString() };
+  }
 }

@@ -82,76 +82,9 @@ describe("auth routes with the OAuth provider", () => {
   test("a native MCP client signs in with a gateway resource, refreshes, and outlives the user's browser session", async ({
     makeUser,
   }) => {
-    const user = await makeUser();
-    const password = "test-only-password-strong-482!";
-    await AccountModel.createCredentialAccount({
-      userId: user.id,
-      passwordHash: await hashPassword(password),
-    });
-    const signIn = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-in/email",
-      headers: BROWSER_HEADERS,
-      payload: { email: user.email, password },
-    });
-    expect(signIn.statusCode).toBe(200);
-    const cookie = [signIn.headers["set-cookie"]]
-      .flat()
-      .filter((value): value is string => typeof value === "string")
-      .map((value) => value.split(";")[0])
-      .join("; ");
-
-    const redirectUri = "http://localhost:53682/callback";
-    const registration = await register({
-      redirect_uris: [redirectUri],
-      scope: "mcp offline_access",
-    });
-    const clientId = registration.json().client_id;
-    const verifier = randomBytes(32).toString("base64url");
-
-    // MCP clients send the gateway URL as the RFC 8707 resource.
-    const authorize = await app.inject({
-      method: "GET",
-      url: `/api/auth/oauth2/authorize?${new URLSearchParams({
-        response_type: "code",
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        scope: "mcp offline_access",
-        state: "state",
-        code_challenge: createHash("sha256")
-          .update(verifier)
-          .digest("base64url"),
-        code_challenge_method: "S256",
-        resource: GATEWAY_RESOURCE,
-      })}`,
-      headers: { host: HOST, cookie },
-    });
-    expect(authorize.statusCode).toBe(302);
-    const consentLocation = String(authorize.headers.location);
-    expect(consentLocation).not.toContain("error=");
-
-    const consent = await app.inject({
-      method: "POST",
-      url: "/api/auth/oauth2/consent",
-      headers: { ...BROWSER_HEADERS, cookie },
-      payload: {
-        accept: true,
-        scope: "mcp offline_access",
-        oauth_query: consentLocation.slice(consentLocation.indexOf("?") + 1),
-      },
-    });
-    const code = new URL(consent.json().redirectTo).searchParams.get("code");
-
-    const issued = await token({
-      grant_type: "authorization_code",
-      code: code ?? "",
-      code_verifier: verifier,
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      resource: GATEWAY_RESOURCE,
-    });
-    expect(issued.statusCode).toBe(200);
-    expect(await isAccepted(issued.json().access_token)).toBe(true);
+    const { cookie, clientId, issued } = await signInNativeClient(
+      await makeUser(),
+    );
 
     const refreshed = await token({
       grant_type: "refresh_token",
@@ -180,6 +113,145 @@ describe("auth routes with the OAuth provider", () => {
     expect(afterSignOut.statusCode).toBe(200);
     expect(await isAccepted(afterSignOut.json().access_token)).toBe(true);
   });
+
+  // What a client does when its person signs it out (`claude mcp logout`):
+  // it revokes its own tokens at the endpoint the metadata names.
+  test("a native MCP client that revokes its tokens is signed out, and only it", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    const { clientId, issued } = await signInNativeClient(user);
+    // The same person and the same client on a second computer.
+    const other = await signInNativeClient(user, { clientId });
+
+    for (const name of ["access_token", "refresh_token"]) {
+      const revoked = await revoke({
+        token: issued.json()[name],
+        token_type_hint: name,
+        client_id: clientId,
+      });
+      expect(revoked.statusCode).toBe(200);
+    }
+
+    expect(await isAccepted(issued.json().access_token)).toBe(false);
+    const refreshed = await token({
+      grant_type: "refresh_token",
+      refresh_token: issued.json().refresh_token,
+      client_id: clientId,
+    });
+    expect(refreshed.statusCode).toBe(400);
+
+    expect(await isAccepted(other.issued.json().access_token)).toBe(true);
+    const otherRefreshed = await token({
+      grant_type: "refresh_token",
+      refresh_token: other.issued.json().refresh_token,
+      client_id: clientId,
+    });
+    expect(otherRefreshed.statusCode).toBe(200);
+  });
+
+  /**
+   * A person signs in to the app, and a native MCP client (a public client
+   * with a loopback redirect) gets its tokens for a gateway. `clientId`: a
+   * client that is registered already.
+   */
+  async function signInNativeClient(
+    user: { id: string; email: string },
+    registered?: { clientId: string },
+  ) {
+    const password = "test-only-password-strong-482!";
+    if (!registered) {
+      await AccountModel.createCredentialAccount({
+        userId: user.id,
+        passwordHash: await hashPassword(password),
+      });
+    }
+    const signIn = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email",
+      headers: BROWSER_HEADERS,
+      payload: { email: user.email, password },
+    });
+    expect(signIn.statusCode).toBe(200);
+    const cookie = [signIn.headers["set-cookie"]]
+      .flat()
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => value.split(";")[0])
+      .join("; ");
+
+    const redirectUri = "http://localhost:53682/callback";
+    const clientId =
+      registered?.clientId ??
+      (
+        await register({
+          redirect_uris: [redirectUri],
+          scope: "mcp offline_access",
+        })
+      ).json().client_id;
+    const verifier = randomBytes(32).toString("base64url");
+
+    // MCP clients send the gateway URL as the RFC 8707 resource.
+    const authorize = await app.inject({
+      method: "GET",
+      url: `/api/auth/oauth2/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        scope: "mcp offline_access",
+        state: "state",
+        code_challenge: createHash("sha256")
+          .update(verifier)
+          .digest("base64url"),
+        code_challenge_method: "S256",
+        resource: GATEWAY_RESOURCE,
+      })}`,
+      headers: { host: HOST, cookie },
+    });
+    expect(authorize.statusCode).toBe(302);
+    const consentLocation = String(authorize.headers.location);
+    expect(consentLocation).not.toContain("error=");
+
+    // A client with consent already is sent back with its code at once.
+    let redirectTo = consentLocation;
+    if (!new URL(consentLocation, `http://${HOST}`).searchParams.get("code")) {
+      const consent = await app.inject({
+        method: "POST",
+        url: "/api/auth/oauth2/consent",
+        headers: { ...BROWSER_HEADERS, cookie },
+        payload: {
+          accept: true,
+          scope: "mcp offline_access",
+          oauth_query: consentLocation.slice(consentLocation.indexOf("?") + 1),
+        },
+      });
+      redirectTo = consent.json().redirectTo;
+    }
+    const code = new URL(redirectTo).searchParams.get("code");
+
+    const issued = await token({
+      grant_type: "authorization_code",
+      code: code ?? "",
+      code_verifier: verifier,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      resource: GATEWAY_RESOURCE,
+    });
+    expect(issued.statusCode).toBe(200);
+    expect(await isAccepted(issued.json().access_token)).toBe(true);
+    return { cookie, clientId, issued };
+  }
+
+  async function revoke(params: Record<string, string>) {
+    return app.inject({
+      method: "POST",
+      url: "/api/auth/oauth2/revoke",
+      headers: {
+        host: HOST,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      payload: new URLSearchParams(params).toString(),
+    });
+  }
 
   async function register(metadata: Record<string, unknown>) {
     return app.inject({

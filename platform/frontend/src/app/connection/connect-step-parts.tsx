@@ -31,10 +31,13 @@ export function StepPill({ children }: { children: ReactNode }) {
 }
 
 export function Band({
+  label = "Connect",
   busy,
   dim,
   children,
 }: {
+  /** The card's name for assistive technology. */
+  label?: string;
   /** Settings are being re-read: hold actions until they land. */
   busy?: boolean;
   /** Connected: the next step is in the card below. */
@@ -44,7 +47,7 @@ export function Band({
   // Same accent as the heading's marker.
   return (
     <section
-      aria-label="Connect"
+      aria-label={label}
       aria-busy={busy}
       inert={busy}
       className={cn(
@@ -57,7 +60,14 @@ export function Band({
   );
 }
 
-export function StepHeading({ step }: { step: string }) {
+export function StepHeading({
+  step,
+  mark = <ArrowDown strokeWidth={2.5} />,
+}: {
+  step: string;
+  /** The icon in the circle; a card of another kind has its own. */
+  mark?: ReactNode;
+}) {
   return (
     // Times the fade-in alone: a transition duration would also apply to
     // visibility, so a heading OneOf hides would stay painted over the next.
@@ -69,7 +79,7 @@ export function StepHeading({ step }: { step: string }) {
         aria-hidden
         className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground [&_svg]:size-3.5"
       >
-        <ArrowDown strokeWidth={2.5} />
+        {mark}
       </span>
       {step}
     </h2>

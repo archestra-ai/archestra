@@ -67,6 +67,7 @@ import {
   type InternalMcpCatalog,
   type LocalConfig,
   mergedAwsIamSettings,
+  workloadGrantConfigConflict,
   PartialUpdateInternalMcpCatalogSchema,
   RetiredSharingUpdateFieldSchema,
 } from "@/types";
@@ -502,13 +503,14 @@ export async function updateMcpCatalogItem(params: {
     );
   }
 
-  const awsIamConflict = awsIamConfigConflict(
-    mergedAwsIamSettings({
-      update: restBody,
-      current: originalCatalogItem,
-    }),
-  );
-  if (awsIamConflict) throw new ApiError(400, awsIamConflict);
+  const mergedSignIn = mergedAwsIamSettings({
+    update: restBody,
+    current: originalCatalogItem,
+  });
+  const signInConflict =
+    awsIamConfigConflict(mergedSignIn) ??
+    workloadGrantConfigConflict(mergedSignIn);
+  if (signInConflict) throw new ApiError(400, signInConflict);
 
   const isAppCatalog = originalCatalogItem.serverType === "app";
   const linkedAppId = isAppCatalog

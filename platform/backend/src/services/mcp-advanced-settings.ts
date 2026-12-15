@@ -78,6 +78,7 @@ const MCP_RUNTIME_FIELDS = [
   "oauthConfig",
   "enterpriseManagedConfig",
   "awsIamConfig",
+  "workloadGrantConfig",
   "requiresAuth",
   "authDescription",
   "authFields",

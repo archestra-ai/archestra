@@ -88,20 +88,29 @@ class SpiffeIssuer {
         "JWT-SVIDs are issued only for this deployment's own SPIFFE IDs",
       );
     }
-    const signingKey = await this.getSigningKey();
     const now = Math.floor(Date.now() / 1000);
-    return new SignJWT({})
-      .setProtectedHeader({
-        alg: SIGNING_ALGORITHM,
-        kid: signingKey.kid,
-        typ: "JWT",
-      })
-      .setIssuer(this.issuer)
-      .setSubject(params.spiffeId)
-      .setAudience(params.audience)
-      .setIssuedAt(now)
-      .setExpirationTime(now + SVID_LIFETIME_SECONDS)
-      .setJti(randomUUID())
+    return this.sign(
+      new SignJWT({})
+        .setIssuer(this.issuer)
+        .setSubject(params.spiffeId)
+        .setAudience(params.audience)
+        .setIssuedAt(now)
+        .setExpirationTime(now + SVID_LIFETIME_SECONDS)
+        .setJti(randomUUID()),
+      "JWT",
+    );
+  }
+
+  /**
+   * Signs a token with the agents' current signing key, under the given
+   * `typ`. For the other tokens Archestra vouches for its agents with, such
+   * as Workload Authorization Grants: they are verified with the same key
+   * set, and told apart by their issuer and type.
+   */
+  async sign(jwt: SignJWT, typ: string): Promise<string> {
+    const signingKey = await this.getSigningKey();
+    return jwt
+      .setProtectedHeader({ alg: SIGNING_ALGORITHM, kid: signingKey.kid, typ })
       .sign(signingKey.privateKey);
   }
 

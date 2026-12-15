@@ -290,7 +290,10 @@ export function transformFormToApiData(
           headerName: values.enterpriseManagedConfig.headerName,
         }
       : null;
-  } else if (values.authMethod === "aws_iam" && values.awsIamConfig) {
+  } else if (
+    (values.authMethod === "aws_iam" && values.awsIamConfig) ||
+    values.authMethod === "workload_grant"
+  ) {
     data.userConfig = buildStaticHeaderUserConfig(values);
     data.oauthConfig = null;
     data.enterpriseManagedConfig = null;
@@ -320,6 +323,20 @@ export function transformFormToApiData(
           service: values.awsIamConfig.service.trim(),
           ...(values.awsIamConfig.audience?.trim() && {
             audience: values.awsIamConfig.audience.trim(),
+          }),
+        }
+      : null;
+  const grantScopes = (values.workloadGrantConfig?.scopes ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const grantAuthorizationServer =
+    values.workloadGrantConfig?.authorizationServer?.trim();
+  data.workloadGrantConfig =
+    values.serverType === "remote" && values.authMethod === "workload_grant"
+      ? {
+          ...(grantScopes.length > 0 && { scopes: grantScopes }),
+          ...(grantAuthorizationServer && {
+            authorizationServer: grantAuthorizationServer,
           }),
         }
       : null;
@@ -378,6 +395,8 @@ export function transformCatalogItemToFormValues(
     authMethod = "none";
   } else if (item.awsIamConfig) {
     authMethod = "aws_iam";
+  } else if (item.workloadGrantConfig) {
+    authMethod = "workload_grant";
   } else if (item.enterpriseManagedConfig) {
     authMethod =
       item.enterpriseManagedConfig.assertionMode === "passthrough"
@@ -590,6 +609,13 @@ export function transformCatalogItemToFormValues(
     additionalHeaders,
     enterpriseManagedConfig: item.enterpriseManagedConfig ?? null,
     awsIamConfig: item.awsIamConfig ?? null,
+    workloadGrantConfig: item.workloadGrantConfig
+      ? {
+          scopes: (item.workloadGrantConfig.scopes ?? []).join(" "),
+          authorizationServer:
+            item.workloadGrantConfig.authorizationServer ?? "",
+        }
+      : null,
     oauthConfig,
     localConfig,
     desktopConfig:

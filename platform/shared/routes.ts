@@ -667,6 +667,10 @@ export const RouteId = {
   GetSpiffeDiscoveryDocument: "getSpiffeDiscoveryDocument",
   GetSpiffeJwks: "getSpiffeJwks",
   GetSpiffeTrustBundle: "getSpiffeTrustBundle",
+  GetWorkloadGrantIssuerDiscoveryDocument:
+    "getWorkloadGrantIssuerDiscoveryDocument",
+  GetWorkloadGrantIssuerMetadata: "getWorkloadGrantIssuerMetadata",
+  GetWorkloadGrantIssuerJwks: "getWorkloadGrantIssuerJwks",
 
   // Agent Runtime
   GetAgentRuntimePreflight: "getAgentRuntimePreflight",
@@ -740,6 +744,16 @@ export const RouteId = {
   CreateOauthClientFederatedCredential: "createOauthClientFederatedCredential",
   UpdateOauthClientFederatedCredential: "updateOauthClientFederatedCredential",
   DeleteOauthClientFederatedCredential: "deleteOauthClientFederatedCredential",
+  GetOauthClientWorkloadIdentityProviders:
+    "getOauthClientWorkloadIdentityProviders",
+  CreateOauthClientWorkloadIdentityProvider:
+    "createOauthClientWorkloadIdentityProvider",
+  UpdateOauthClientWorkloadIdentityProvider:
+    "updateOauthClientWorkloadIdentityProvider",
+  DeleteOauthClientWorkloadIdentityProvider:
+    "deleteOauthClientWorkloadIdentityProvider",
+  GetOauthClientWorkloadAgents: "getOauthClientWorkloadAgents",
+  DeleteOauthClientWorkloadAgent: "deleteOauthClientWorkloadAgent",
   GetOauthClientLabelKeys: "oauthClientLabelKeys",
   GetOauthClientLabelValues: "oauthClientLabelValues",
   CreateOauthClient: "createOauthClient",

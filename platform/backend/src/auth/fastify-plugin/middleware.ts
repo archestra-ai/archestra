@@ -44,6 +44,8 @@ import {
   SKILL_MARKETPLACE_PREFIX,
   SKILL_MARKETPLACE_STATIC_PATH,
   SPIFFE_ISSUER_PATH,
+  WORKLOAD_GRANT_ISSUER_METADATA_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
   WELL_KNOWN_ACME_PREFIX,
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
@@ -292,6 +294,11 @@ export class Authnz {
       // The SPIFFE issuer's discovery document, key set and trust bundle are
       // public by design: verifiers fetch them to trust agents' JWT-SVIDs.
       (isGetOrHead && url.startsWith(`${SPIFFE_ISSUER_PATH}/`)) ||
+      // The issuers of agents' Workload Authorization Grants: public
+      // metadata and keys, like the SPIFFE issuer's.
+      (isGetOrHead &&
+        (url.startsWith(`${WORKLOAD_GRANT_ISSUER_PATH}/`) ||
+          url.startsWith(`${WORKLOAD_GRANT_ISSUER_METADATA_PATH}/`))) ||
       // Public existence check for connected remotes (Claude Code startup
       // guard) — the querystring rides along on request.url
       (isGetOrHead &&

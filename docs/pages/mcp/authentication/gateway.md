@@ -17,6 +17,7 @@ Each client proves who it is before the gateway shows any tools. Pick the method
 | A client that already holds a token from your identity provider | [Identity provider JWT](#identity-provider-jwks): pass that token | The person in the token |
 | A GitHub Actions workflow on a pull request | [GitHub Actions](#github-actions): trade the job's GitHub token | The pull request's author, or whoever started the run |
 | Your own app or service | [OAuth client](/docs/mcp/authentication/applications): the app gets its own identity | The app, or the person using it |
+| An agent on another agent platform | [Workload Authorization Grant](/docs/admin/identity/workload-identity#workload-authorization-grants): the agent presents a grant its platform signed | The OAuth client that trusts the platform |
 
 Not sure? Use OAuth. It works with any MCP client. By default, you register nothing in Archestra first.
 

@@ -157,6 +157,11 @@ export const AuditEventNameSchema = z.enum([
   "oauthClientFederatedCredential.created",
   "oauthClientFederatedCredential.updated",
   "oauthClientFederatedCredential.deleted",
+  "oauthClientWorkloadIdentityProvider.created",
+  "oauthClientWorkloadIdentityProvider.updated",
+  "oauthClientWorkloadIdentityProvider.deleted",
+  // An agent the provider introduced was forgotten, revoking its tokens.
+  "oauthClientWorkloadIdentityProvider.agent_removed",
   "llmProviderApiKey.created",
   "llmProviderApiKey.updated",
   "llmProviderApiKey.deleted",

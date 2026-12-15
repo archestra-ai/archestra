@@ -38,6 +38,7 @@ import ModelModel from "@/models/model";
 import ModelCostBackfillModel from "@/models/model-cost-backfill";
 import ModelPoolModel from "@/models/model-pool";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
+import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -1272,6 +1273,27 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) =>
       OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
   },
+  "/api/oauth-clients/:id/workload-identity-providers": {
+    resourceType: "oauthClientWorkloadIdentityProvider",
+    resourceIdParam: "providerId",
+    fetchById: (id, orgId) =>
+      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/oauth-clients/:id/workload-identity-providers/:providerId": {
+    resourceType: "oauthClientWorkloadIdentityProvider",
+    resourceIdParam: "providerId",
+    fetchById: (id, orgId) =>
+      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  // The provider is the audited resource; the agent is in the path.
+  "/api/oauth-clients/:id/workload-identity-providers/:providerId/agents/:agentId":
+    {
+      resourceType: "oauthClientWorkloadIdentityProvider",
+      resourceIdParam: "providerId",
+      action: "oauthClientWorkloadIdentityProvider.agent_removed",
+      fetchById: (id, orgId) =>
+        OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+    },
   // SPDX-SnippetEnd
   "/api/oauth-clients/:id/rotate-secret": {
     resourceType: "oauthClient",

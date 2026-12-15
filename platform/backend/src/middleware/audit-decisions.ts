@@ -31,6 +31,7 @@ import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
+import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -1136,6 +1137,15 @@ export const AUDIT_DECISIONS = {
   oauthClientFederatedCredentialsTable: {
     audited: true,
     model: OauthClientFederatedCredentialModel,
+  },
+  oauthClientWorkloadIdentityProvidersTable: {
+    audited: true,
+    model: OauthClientWorkloadIdentityProviderModel,
+  },
+  oauthClientWorkloadAgentsTable: {
+    audited: false,
+    reason:
+      "written by the token endpoint as agents exchange grants; each exchange and each removal is audited on the provider",
   },
   serviceAccountTokensTable: {
     audited: false,

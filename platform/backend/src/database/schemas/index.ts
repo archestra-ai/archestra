@@ -256,6 +256,8 @@ export { default as oauthClientFederatedCredentialsTable } from "./oauth-client-
 export { default as oauthClientLabelsTable } from "./oauth-client-label";
 export { default as oauthClientResourcesTable } from "./oauth-client-resource";
 export { default as oauthClientTeamsTable } from "./oauth-client-team";
+export { default as oauthClientWorkloadAgentsTable } from "./oauth-client-workload-agent";
+export { default as oauthClientWorkloadIdentityProvidersTable } from "./oauth-client-workload-identity-provider";
 export { default as oauthConsentsTable } from "./oauth-consent";
 export { default as oauthRefreshTokensTable } from "./oauth-refresh-token";
 export { default as oauthResourcesTable } from "./oauth-resource";

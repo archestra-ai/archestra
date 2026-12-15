@@ -1,8 +1,10 @@
 export { default as spiffeRoutes } from "./agent-identity/spiffe.routes";
+export { default as workloadGrantIssuerRoutes } from "./agent-identity/workload-grant-issuer.routes";
 export { default as customRoleRoutes } from "./custom-role.ee";
 export { default as identityProviderRoutes } from "./identity-provider.ee";
 export { default as logArchiveRoutes } from "./log-archive/log-archive.routes.ee";
 export { default as oauthClientFederatedCredentialRoutes } from "./oauth-client-federated-credential/oauth-client-federated-credential.routes";
+export { default as oauthClientWorkloadIdentityProviderRoutes } from "./oauth-client-workload-identity-provider/oauth-client-workload-identity-provider.routes";
 export { default as resourcePermissionRoutes } from "./resource-permission/resource-permission.routes";
 export { default as rumRoutes } from "./rum/rum.routes.ee";
 export { default as scimRoutes } from "./scim/scim.routes.ee";

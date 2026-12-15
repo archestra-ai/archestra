@@ -223,6 +223,7 @@ const activeAuthFormSchema = z
       "enterprise_managed",
       "idp_jwt",
       "aws_iam",
+      "workload_grant",
     ]),
     includeBearerPrefix: z.boolean(),
     authHeaderName: headerNameSchema.optional().or(z.literal("")),
@@ -238,6 +239,19 @@ const activeAuthFormSchema = z
         region: z.string(),
         service: z.string(),
         audience: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
+    // Workload Authorization Grant sign-in. Scopes are typed as one line.
+    workloadGrantConfig: z
+      .object({
+        scopes: z.string().optional(),
+        authorizationServer: z
+          .string()
+          .trim()
+          .url({ message: "Enter the authorization server's issuer URL." })
+          .optional()
+          .or(z.literal("")),
       })
       .nullable()
       .optional(),

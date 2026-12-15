@@ -88,6 +88,10 @@ class OAuthAccessTokenModel {
     referenceId?: string | null;
     /** Set when the client authenticated with a federated credential. */
     federatedCredentialId?: string | null;
+    /** Set when the token was issued for a Workload Authorization Grant. */
+    workloadAgentId?: string | null;
+    /** The one gateway the token may be used at, or null for no limit. */
+    boundGatewayId?: string | null;
   }) {
     const [accessToken] = await db
       .insert(schema.oauthAccessTokensTable)
@@ -99,6 +103,8 @@ class OAuthAccessTokenModel {
         scopes: params.scopes,
         referenceId: params.referenceId ?? null,
         federatedCredentialId: params.federatedCredentialId ?? null,
+        workloadAgentId: params.workloadAgentId ?? null,
+        boundGatewayId: params.boundGatewayId ?? null,
         createdAt: new Date(),
       })
       .returning();
@@ -210,6 +216,8 @@ class OAuthAccessTokenModel {
         sessionId: schema.oauthAccessTokensTable.sessionId,
         userId: schema.oauthAccessTokensTable.userId,
         referenceId: schema.oauthAccessTokensTable.referenceId,
+        boundGatewayId: schema.oauthAccessTokensTable.boundGatewayId,
+        workloadAgentId: schema.oauthAccessTokensTable.workloadAgentId,
         refreshId: schema.oauthAccessTokensTable.refreshId,
         expiresAt: schema.oauthAccessTokensTable.expiresAt,
         createdAt: schema.oauthAccessTokensTable.createdAt,

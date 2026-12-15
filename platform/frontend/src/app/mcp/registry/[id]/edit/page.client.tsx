@@ -54,7 +54,9 @@ export function McpCatalogItemEditPage({ id }: { id: string }) {
     getRequiredOAuthAppCredentialState({
       serverType: item?.serverType,
       oauthConfig:
-        item?.awsIamConfig || item?.enterpriseManagedConfig
+        item?.awsIamConfig ||
+        item?.workloadGrantConfig ||
+        item?.enterpriseManagedConfig
           ? undefined
           : item?.oauthConfig,
       hasSavedSecret: Boolean(item?.clientSecretId),

@@ -47,6 +47,8 @@ export const CacheKey = {
   McpGatewayRateLimit: "mcp-gateway-rate-limit",
   /** GitHub Actions OIDC token ids already exchanged, until they expire. */
   GitHubActionsTokenJti: "github-actions-token-jti",
+  /** Workload Authorization Grant ids already exchanged, until they expire. */
+  WorkloadAuthorizationGrantJti: "workload-authorization-grant-jti",
   /** GitHub Actions token exchange requests, before verifying the OIDC token. */
   GitHubActionsTokenRateLimit: "github-actions-token-rate-limit",
   /** Workload identity token exchange requests, before verifying the OIDC token. */

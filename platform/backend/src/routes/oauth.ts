@@ -69,7 +69,7 @@ interface OAuthScopeConfig {
  * Discover OAuth resource metadata (for MCP servers)
  * Sends MCP-Protocol-Version header for MCP-aware servers
  */
-async function discoverOAuthResourceMetadata(
+export async function discoverOAuthResourceMetadata(
   serverUrl: string,
   overrides?: OAuthDiscoveryOverrides,
 ) {
@@ -1051,7 +1051,9 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           getRequiredOAuthAppCredentialState({
             serverType: catalogItem.serverType,
             oauthConfig:
-              catalogItem.awsIamConfig || catalogItem.enterpriseManagedConfig
+              catalogItem.awsIamConfig ||
+              catalogItem.workloadGrantConfig ||
+              catalogItem.enterpriseManagedConfig
                 ? undefined
                 : oauthConfig,
           });

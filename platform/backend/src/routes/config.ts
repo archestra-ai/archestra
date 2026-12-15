@@ -33,6 +33,7 @@ import {
   PUBLIC_CONFIG_PATH,
   SPIFFE_BUNDLE_PATH,
   SPIFFE_JWKS_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
 } from "./route-paths";
 
 export const publicConfigRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -104,6 +105,14 @@ export const ConfigResponseSchema = z.strictObject({
       issuer: z.string(),
       jwksUri: z.string(),
       bundleUri: z.string(),
+    }),
+    /**
+     * Where organizations' issuers of Workload Authorization Grants live: an
+     * organization's issuer is this URL followed by its ID. An admin gives
+     * it to an authorization server that should trust their agents.
+     */
+    agentIdentityWorkloadGrant: z.strictObject({
+      issuerBase: z.string(),
     }),
     // SPDX-SnippetEnd
     // SPDX-SnippetBegin
@@ -235,6 +244,9 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
         issuer: spiffeIssuer.issuer,
         jwksUri: `${config.frontendBaseUrl}${SPIFFE_JWKS_PATH}`,
         bundleUri: `${config.frontendBaseUrl}${SPIFFE_BUNDLE_PATH}`,
+      },
+      agentIdentityWorkloadGrant: {
+        issuerBase: `${config.frontendBaseUrl}${WORKLOAD_GRANT_ISSUER_PATH}`,
       },
       // SPDX-SnippetEnd
       // SPDX-SnippetBegin

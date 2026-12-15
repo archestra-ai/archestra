@@ -68,6 +68,22 @@ fn main() -> ExitCode {
         }
     };
 
+    // The OS started these with its own `PATH` (launchd's is
+    // `/usr/bin:/bin:/usr/sbin:/sbin`): their runs find the apps' commands
+    // on the `PATH` of the user's shell, asked in the background now.
+    if matches!(
+        &command,
+        Command::Tray(tray::TrayArgs {
+            foreground: true,
+            ..
+        }) | Command::Link { from_os: true, .. }
+            | Command::Setup {
+                by_double_click: true
+            }
+    ) {
+        archestra_cli::user_path::start();
+    }
+
     // A double-click, or a link that the OS started with no terminal: the
     // run shows no terminal window. Windows before 11 version 24H2 made a
     // console for it, which closes here.

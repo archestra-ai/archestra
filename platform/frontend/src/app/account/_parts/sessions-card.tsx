@@ -1,10 +1,19 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRound, Laptop, LogOut, Smartphone, Trash2 } from "lucide-react";
+import {
+  KeyRound,
+  Laptop,
+  LogOut,
+  Smartphone,
+  Tablet,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 import { UAParser } from "ua-parser-js";
 import { QueryLoadError } from "@/components/query-load-error";
 import { TableRowActions } from "@/components/table-row-actions";
+import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
@@ -17,6 +26,11 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useSession } from "@/lib/auth/auth.query";
 import {
   StaleSessionError,
@@ -27,7 +41,7 @@ import {
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useRouter } from "@/lib/navigation";
-import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
+import { formatDate, formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 
 type AccountSession = NonNullable<
   ReturnType<typeof useListSessions>["data"]
@@ -56,7 +70,12 @@ export function SessionsCard() {
   const currentSessionId = session?.session?.id;
   const isCurrent = (row: AccountSession) => row.id === currentSessionId;
 
-  const rows = sessions ?? [];
+  // This device first, then the most recently active.
+  const rows = [...(sessions ?? [])].sort(
+    (a, b) =>
+      Number(b.id === currentSessionId) - Number(a.id === currentSessionId) ||
+      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  );
   const {
     rowSelection,
     setRowSelection,
@@ -77,7 +96,7 @@ export function SessionsCard() {
 
   const columns: ColumnDef<AccountSession>[] = [
     createSelectColumn<AccountSession>({
-      rowLabel: (row) => `Select session ${row.ipAddress ?? row.id}`,
+      rowLabel: (row) => `Select session ${row.ipAddress || row.id}`,
       allLabel: "Select all sessions on this page",
       // Signing yourself out is the row's own action; doing it inside a batch
       // would kill the request revoking the rest.
@@ -89,23 +108,29 @@ export function SessionsCard() {
       header: "Device",
       size: 320,
       cell: ({ row }) => {
-        const { deviceType, label } = describeUserAgent(row.original.userAgent);
+        const { deviceType, client, platform } = describeUserAgent(
+          row.original.userAgent,
+        );
+        const DeviceIcon = DEVICE_ICONS[deviceType];
+        // An unknown IP is left out rather than spelled out.
+        const details = [platform, row.original.ipAddress]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <div className="flex items-center gap-3">
-            {deviceType === "mobile" ? (
-              <Smartphone className="h-4 w-4 shrink-0 text-muted-foreground" />
-            ) : (
-              <Laptop className="h-4 w-4 shrink-0 text-muted-foreground" />
-            )}
+            <DeviceIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0">
-              <div className="truncate text-sm font-medium">
-                {isCurrent(row.original)
-                  ? "Current session"
-                  : (row.original.ipAddress ?? "Unknown")}
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-medium">{client}</span>
+                {isCurrent(row.original) && (
+                  <Badge variant="secondary">This device</Badge>
+                )}
               </div>
-              <div className="truncate text-xs text-muted-foreground">
-                {label}
-              </div>
+              {details && (
+                <div className="truncate text-xs text-muted-foreground">
+                  {details}
+                </div>
+              )}
             </div>
           </div>
         );
@@ -114,22 +139,20 @@ export function SessionsCard() {
     {
       id: "signed-in",
       header: "Signed in",
-      size: 130,
-      cell: ({ row }) => (
-        <span className="text-sm text-muted-foreground">
-          {formatRelativeTimeFromNow(row.original.createdAt)}
-        </span>
-      ),
+      size: 140,
+      cell: ({ row }) => <TimeCell date={row.original.createdAt} />,
+    },
+    {
+      id: "last-active",
+      header: "Last active",
+      size: 140,
+      cell: ({ row }) => <TimeCell date={row.original.updatedAt} />,
     },
     {
       id: "expires",
       header: "Expires",
       size: 130,
-      cell: ({ row }) => (
-        <span className="text-sm text-muted-foreground">
-          {formatRelativeTimeFromNow(row.original.expiresAt)}
-        </span>
-      ),
+      cell: ({ row }) => <TimeCell date={row.original.expiresAt} />,
     },
     {
       id: "actions",
@@ -137,7 +160,7 @@ export function SessionsCard() {
       size: 90,
       cell: ({ row }) => (
         <TableRowActions
-          itemName={row.original.ipAddress ?? "this session"}
+          itemName={row.original.ipAddress || "this session"}
           actions={[
             {
               icon: isCurrent(row.original) ? (
@@ -236,7 +259,12 @@ export function SessionsCard() {
             isLoading={isFetching}
             emptyMessage="No active sessions."
             hidePaginationWhenSinglePage
-            fixedWidthColumnIds={["signed-in", "expires", "actions"]}
+            fixedWidthColumnIds={[
+              "signed-in",
+              "last-active",
+              "expires",
+              "actions",
+            ]}
             flexibleColumnIds={["device"]}
           />
         </>
@@ -245,19 +273,76 @@ export function SessionsCard() {
   );
 }
 
+type DeviceType = "desktop" | "mobile" | "tablet" | "cli";
+
+const DEVICE_ICONS = {
+  desktop: Laptop,
+  mobile: Smartphone,
+  tablet: Tablet,
+  cli: Terminal,
+} satisfies Record<DeviceType, typeof Laptop>;
+
+/** Relative time in the cell, the exact timestamp on hover. */
+function TimeCell({ date }: { date: Date | string }) {
+  const iso = new Date(date).toISOString();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="text-sm text-muted-foreground">
+          {formatRelativeTimeFromNow(date)}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        {formatDate({ date: iso, dateFormat: "MMM d, yyyy, h:mm a" })}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Splits a user agent into the client ("Chrome 131") and where it runs
+ * ("macOS · Mac"). OS versions are left out: browsers freeze them (every Mac
+ * reports 10.15.7), so they would be wrong more often than right.
+ */
 function describeUserAgent(userAgent: string | null | undefined): {
-  deviceType: "mobile" | "desktop";
-  label: string;
+  deviceType: DeviceType;
+  client: string;
+  platform: string | null;
 } {
   if (!userAgent) {
-    return { deviceType: "desktop", label: "Unknown device" };
+    return { deviceType: "desktop", client: "Unknown device", platform: null };
   }
 
   const parsed = UAParser(userAgent);
-  const parts = [parsed.os.name, parsed.browser.name].filter(Boolean);
+  const browser = [parsed.browser.name, parsed.browser.major]
+    .filter(Boolean)
+    .join(" ");
+
+  // No browser and no OS: a command-line or API client such as "curl/8.7.1".
+  if (!browser && !parsed.os.name) {
+    return {
+      deviceType: "cli",
+      client: userAgent.split(" ")[0].replace("/", " "),
+      platform: null,
+    };
+  }
+
+  const os = parsed.os.name === "Mac OS" ? "macOS" : parsed.os.name;
+  const model = [parsed.device.vendor, parsed.device.model]
+    .filter(Boolean)
+    .join(" ")
+    .replace("Apple Macintosh", "Mac")
+    .replace(/^Apple /, "");
+  const platform = [os, model].filter(Boolean).join(" · ");
 
   return {
-    deviceType: parsed.device.type === "mobile" ? "mobile" : "desktop",
-    label: parts.length > 0 ? parts.join(", ") : userAgent,
+    deviceType:
+      parsed.device.type === "mobile"
+        ? "mobile"
+        : parsed.device.type === "tablet"
+          ? "tablet"
+          : "desktop",
+    client: browser || os || userAgent,
+    platform: platform || null,
   };
 }

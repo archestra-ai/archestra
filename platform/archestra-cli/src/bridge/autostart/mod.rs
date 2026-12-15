@@ -377,6 +377,11 @@ pub(crate) fn spawn_detached(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        // The MCP bridge that the tray icon starts runs the commands of
+        // local MCP servers (`npx`, `uvx`): on the PATH of a terminal.
+        if let Some(path) = crate::user_path::path() {
+            command.env("PATH", path);
+        }
         command
     };
     #[cfg(any(target_os = "linux", target_os = "macos"))]

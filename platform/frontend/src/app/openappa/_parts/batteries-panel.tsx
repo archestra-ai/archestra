@@ -64,6 +64,7 @@ import {
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { DEFAULT_FILTER_ALL } from "@/consts";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useGuardrailsPolicyEnvironments } from "@/lib/guardrails-policy.query";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpRegistryIssueIndex } from "@/lib/mcp/mcp-registry.query";
@@ -136,7 +137,7 @@ const knownFilter = (
     : DEFAULT_FILTER_ALL;
 
 /**
- * What the organization's policy text includes, as the text declares it. The
+ * What the policy's text includes, as the text declares it. The
  * battery list is a read of the document, not of a table: an entry is included
  * because a line spells it, and every control here edits that line.
  */
@@ -626,7 +627,7 @@ function BatteryDialog({
   // Under Git sync the dialog's changes wait for Save, which asks the
   // configuration agent for all of them at once: one proposal to approve,
   // one pull request. A server's editor changes only servers, never the
-  // organization's batteries, and only a bundled battery: an uploaded
+  // batteries of the policy itself, and only a bundled battery: an uploaded
   // package stays with who may update guardrails.
   const staging =
     changes === "agent" ||
@@ -677,6 +678,17 @@ function BatteryDialog({
   const badge = status ? batteryStatusBadge(status) : null;
   const installs = summary?.installs ?? [];
   const servers = included?.servers ?? [];
+  // Where environments tell their servers apart, a server names the one it is
+  // in. The name is read from the environments the reader may open; a server
+  // in any other shows none.
+  const environments = useGuardrailsPolicyEnvironments(
+    servers.some((server) => server.environment !== null),
+  );
+  const environmentName = (id: string | null) =>
+    id === null
+      ? null
+      : (environments.data?.find((environment) => environment.id === id)
+          ?.name ?? null);
   const governed = new Set(
     servers
       .map((server) => server.catalogId)
@@ -827,12 +839,14 @@ function BatteryDialog({
                   staged.detach.some(({ id }) => id === serverId);
                 return (
                   <ServerRow
-                    key={server.target}
+                    // A tool prefix is one server's within its environment.
+                    key={`${server.environment ?? ""}:${server.target}`}
                     catalogEntry={
                       catalog.find((entry) => entry.id === server.catalogId) ??
                       null
                     }
                     name={name}
+                    environment={environmentName(server.environment)}
                     detail={
                       detaching
                         ? "Detached when you save"
@@ -902,6 +916,7 @@ function BatteryDialog({
                   key={entry.id}
                   catalogEntry={entry}
                   name={entry.name}
+                  environment={null}
                   detail="Attached when you save"
                   action={
                     <UndoButton
@@ -1082,11 +1097,14 @@ function agentPermissions(changes: BatteryChanges): Permissions {
 function ServerRow({
   catalogEntry,
   name,
+  environment,
   detail,
   action,
 }: {
   catalogEntry: CatalogEntry | null;
   name: string;
+  /** The name of the environment the server is in, where that tells servers apart. */
+  environment: string | null;
   detail: string;
   action: ReactNode;
 }) {
@@ -1102,7 +1120,14 @@ function ServerRow({
       {/* Name over the tool pattern, so neither squeezes the other or the
           action on a narrow dialog. */}
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{name}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium">{name}</span>
+          {environment && (
+            <Badge variant="outline" className="shrink-0 text-muted-foreground">
+              <span className="max-w-32 truncate">{environment}</span>
+            </Badge>
+          )}
+        </span>
         <span
           className={cn(
             "block truncate text-xs text-muted-foreground",

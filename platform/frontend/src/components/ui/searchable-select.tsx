@@ -24,7 +24,9 @@ interface SearchableSelectItem {
   checked?: boolean;
   /**
    * A heading the option is listed under. Headings show only when the
-   * (filtered) options span more than one group; keep each group contiguous.
+   * (filtered) options span more than one group, or with `headingForOneGroup`;
+   * options that follow one another with the same group share one heading,
+   * so give them in group order.
    */
   group?: string;
   /** Shown before the label, e.g. the `Plus` on a "Create new" action. */
@@ -65,6 +67,11 @@ interface SearchableSelectProps {
    * value like any option, so the caller intercepts it.
    */
   footerItems?: Array<SearchableSelectItem>;
+  /**
+   * Show the heading even when every option is in one group, where it tells
+   * the options apart from the pinned ones.
+   */
+  headingForOneGroup?: boolean;
   className?: string;
   size?: "default" | "sm";
   disabled?: boolean;
@@ -107,6 +114,7 @@ export function SearchableSelect({
   items,
   pinnedItems,
   footerItems,
+  headingForOneGroup = false,
   className,
   size = "default",
   disabled = false,
@@ -144,6 +152,23 @@ export function SearchableSelect({
       ]),
     );
   }, [items, searchQuery]);
+
+  // The options as they are listed: each run of one group under its heading.
+  const groupId = React.useId();
+  const runs = React.useMemo(() => {
+    const listed: Array<{ group?: string; items: SearchableSelectItem[] }> = [];
+    const groups = new Set(
+      filteredItems.map((item) => item.group).filter(Boolean),
+    ).size;
+    const grouped = groups > 1 || (groups === 1 && headingForOneGroup);
+    if (!grouped) return [{ items: filteredItems }];
+    for (const item of filteredItems) {
+      const last = listed.at(-1);
+      if (last && last.group === item.group) last.items.push(item);
+      else listed.push({ group: item.group, items: [item] });
+    }
+    return listed;
+  }, [filteredItems, headingForOneGroup]);
 
   const selectedItem = [...(pinnedItems ?? []), ...items].find(
     (item) => item.value === value,
@@ -322,21 +347,43 @@ export function SearchableSelect({
         >
           {(pinnedItems ?? []).map(renderOption)}
           {filteredItems.length === 0 ? (
-            <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-              {allowCustom && searchQuery ? (
-                <>
-                  Press{" "}
-                  <kbd className="px-2 py-1 text-xs bg-muted rounded">
-                    Enter
-                  </kbd>{" "}
-                  to use &quot;{searchQuery}&quot;
-                </>
-              ) : (
-                emptyMessage
-              )}
-            </div>
+            // An empty message is none: pinned items can be the whole list.
+            !emptyMessage && !(allowCustom && searchQuery) ? null : (
+              <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+                {allowCustom && searchQuery ? (
+                  <>
+                    Press{" "}
+                    <kbd className="px-2 py-1 text-xs bg-muted rounded">
+                      Enter
+                    </kbd>{" "}
+                    to use &quot;{searchQuery}&quot;
+                  </>
+                ) : (
+                  emptyMessage
+                )}
+              </div>
+            )
           ) : (
-            renderGrouped(filteredItems, renderOption)
+            runs.map((run, index) =>
+              run.group === undefined ? (
+                run.items.map(renderOption)
+              ) : (
+                <div
+                  key={`${run.group}:${run.items[0].value}`}
+                  // oxlint-disable-next-line archestra/use-semantic-elements -- a listbox groups its options with role="group"; a fieldset holds form controls
+                  role="group"
+                  aria-labelledby={`${groupId}-${index}`}
+                >
+                  <div
+                    id={`${groupId}-${index}`}
+                    className="px-2 pb-1 pt-2.5 text-xs font-medium text-muted-foreground"
+                  >
+                    {run.group}
+                  </div>
+                  {run.items.map(renderOption)}
+                </div>
+              ),
+            )
           )}
         </div>
         {footerItems && footerItems.length > 0 && (
@@ -345,29 +392,4 @@ export function SearchableSelect({
       </PopoverContent>
     </Popover>
   );
-}
-
-// === Internal helpers
-
-/** Options under their group headings, when they span more than one group. */
-function renderGrouped(
-  items: SearchableSelectItem[],
-  renderOption: (item: SearchableSelectItem) => React.ReactNode,
-) {
-  const showHeadings =
-    new Set(items.map((item) => item.group).filter(Boolean)).size > 1;
-  if (!showHeadings) return items.map(renderOption);
-  return items.map((item, index) => {
-    const startsGroup = item.group && item.group !== items[index - 1]?.group;
-    return (
-      <React.Fragment key={item.value}>
-        {startsGroup && (
-          <div className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-            {item.group}
-          </div>
-        )}
-        {renderOption(item)}
-      </React.Fragment>
-    );
-  });
 }

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
+  validationEnvironment,
   validationFileStates,
+  validationKeptOutOfSight,
   validationName,
   validationRunBars,
   validationRunStatus,
@@ -180,6 +182,40 @@ describe("validationFileStates", () => {
       runLabel: "Manual run",
       error: "unknown battery slack",
     });
+  });
+});
+
+describe("a validation's environment", () => {
+  const LAUNCH = "4803e4de-936b-462c-b841-ae64bf683c12";
+  const own = `environments/${LAUNCH}/traces/refund.appa`;
+  const runsIn = [
+    { path: "traces/refund.appa", environment: "default", name: "Default" },
+    { path: own, environment: LAUNCH, name: "Launch" },
+  ];
+
+  test("is the one the collection places it in, whatever its folder is called", () => {
+    expect(validationEnvironment(own, runsIn)).toMatchObject({
+      environment: LAUNCH,
+      name: "Launch",
+    });
+    expect(validationEnvironment("traces/refund.appa", runsIn)).toMatchObject({
+      environment: "default",
+    });
+    // A folder named like an environment's places nothing by itself.
+    expect(
+      validationEnvironment(`environments/${LAUNCH}/traces/other.appa`, runsIn),
+    ).toBeNull();
+  });
+
+  test("only another environment's file without Git sync is kept out of sight", () => {
+    const kept = (path: string, source: "local" | "github") =>
+      validationKeptOutOfSight(path, { source, runsIn });
+    expect(kept(own, "local")).toBe(true);
+    // Under Git sync the folder is a place in the repository.
+    expect(kept(own, "github")).toBe(false);
+    // The built-in environment's files are the collection's own.
+    expect(kept("traces/refund.appa", "local")).toBe(false);
+    expect(kept("unplaced.appa", "local")).toBe(false);
   });
 });
 

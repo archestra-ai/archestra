@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus, TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Editor } from "@/components/editor";
 import { PageBackLink } from "@/components/page-back-link";
@@ -23,7 +23,9 @@ import {
   APPA_LANGUAGE_ID,
   registerAppaLanguage,
 } from "../../_parts/appa-language";
+import { EnvironmentSelect } from "../../_parts/environment-select";
 import { POLICY_EDITOR_OPTIONS } from "../../_parts/policy-editor-options";
+import { BUILT_IN_VALIDATION_ENVIRONMENT } from "../../_parts/validation-run-history";
 import { useValidationHistoryGuard } from "../_parts/use-validation-history-guard";
 import {
   useValidation,
@@ -55,9 +57,50 @@ export default function NewValidationPage() {
   const form = useForm<{ path: string; content: string }>({
     defaultValues: { path: `scenario-${number}.appa`, content: "" },
   });
+  // A validation belongs to one environment and runs there alone. The
+  // built-in environment's are the collection's own files; another's are
+  // kept in that environment's folder. A draft keeps the whole path, so the
+  // folder says which environment it was written for.
+  const environments = suite.collection.environments;
+  const [restoredIn] = useState(() =>
+    restored ? composedFor(restored.values.path, environments) : null,
+  );
+  const [chosen, setChosen] = useState<string | null>(
+    restored
+      ? (restoredIn?.environment ?? BUILT_IN_VALIDATION_ENVIRONMENT)
+      : null,
+  );
+  // Until one is chosen: the environment the list was filtered to, else the
+  // built-in one, which is listed first.
+  const filteredTo = new URLSearchParams(listHref.split("?")[1]).get(
+    "environment",
+  );
+  const environment =
+    environments.find((item) => item.environment === (chosen ?? filteredTo)) ??
+    environments[0] ??
+    null;
+  const folder =
+    environment && environment.environment !== BUILT_IN_VALIDATION_ENVIRONMENT
+      ? environment.folder
+      : null;
+  const pathOf = (name: string) => (folder ? `${folder}/${name}` : name);
+  // A name that was refused is checked again in its new place.
+  const { isSubmitted } = form.formState;
+  useEffect(() => {
+    if (isSubmitted) void form.trigger("path");
+  }, [folder, isSubmitted, form]);
   useLayoutEffect(() => {
-    if (restored) form.reset(restored.values, { keepDefaultValues: true });
-  }, [form, restored]);
+    if (restored)
+      form.reset(
+        {
+          ...restored.values,
+          path: restoredIn
+            ? restored.values.path.slice(restoredIn.folder.length + 1)
+            : restored.values.path,
+        },
+        { keepDefaultValues: true },
+      );
+  }, [form, restored, restoredIn]);
   const values = form.watch();
   useLayoutEffect(() => {
     if (form.formState.isDirty)
@@ -65,10 +108,13 @@ export default function NewValidationPage() {
         scope: suite.sessionKey,
         route: "new",
         baseline,
-        values,
+        values: {
+          ...values,
+          path: folder ? `${folder}/${values.path}` : values.path,
+        },
       });
     else clearValidationDraft(suite.sessionKey, "new");
-  }, [form.formState.isDirty, values, baseline, suite.sessionKey]);
+  }, [form.formState.isDirty, values, folder, baseline, suite.sessionKey]);
   function clearDraft() {
     clearValidationDraft(suite.sessionKey, "new");
   }
@@ -135,20 +181,37 @@ export default function NewValidationPage() {
         onSubmit={form.handleSubmit((file) => {
           if (disabled) return;
           form.clearErrors("root");
+          const path = pathOf(file.path);
           suite.createFile(
-            file,
+            { ...file, path },
             baseline.version,
             () => {
               clearDraft();
               form.reset(file);
-              router.push(validationFileHref(file.path));
+              router.push(validationFileHref(path));
             },
             (error) => form.setError("root", { message: error.message }),
           );
         })}
       >
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="w-full max-w-xl space-y-1.5">
+          {
+            // With one environment there is nothing to choose.
+            environment && environments.length > 1 && (
+              <EnvironmentSelect
+                // As tall as the filename field it shares the row with.
+                className="h-9"
+                options={environments.map((item) => ({
+                  id: item.environment,
+                  name: item.name,
+                }))}
+                value={environment.environment}
+                onChange={setChosen}
+                disabled={disabled}
+              />
+            )
+          }
+          <div className="w-full max-w-xl flex-1 space-y-1.5">
             <Label htmlFor="new-validation-filename">Filename</Label>
             <Input
               id="new-validation-filename"
@@ -157,6 +220,9 @@ export default function NewValidationPage() {
               aria-invalid={Boolean(form.formState.errors.path)}
               {...form.register("path", {
                 validate: (path) => {
+                  // Another environment's validations sit directly in its folder.
+                  if (folder && !/^[a-zA-Z0-9_.-]+\.appa$/.test(path))
+                    return "Use a file name ending in .appa, without folders.";
                   if (
                     !/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(
                       path,
@@ -166,7 +232,7 @@ export default function NewValidationPage() {
                       .some((part) => part === "." || part === "..")
                   )
                     return "Use a repository-relative filename ending in .appa.";
-                  if (paths.has(path))
+                  if (paths.has(pathOf(path)))
                     return "A validation with this filename already exists.";
                   return true;
                 },
@@ -224,5 +290,23 @@ export default function NewValidationPage() {
         onDiscard={guard.discardChanges}
       />
     </div>
+  );
+}
+
+/**
+ * The environment a draft's path was composed for: the one, other than the
+ * built-in, whose folder holds the file directly. Null for the built-in
+ * environment's, which is kept outside every such folder.
+ */
+function composedFor<
+  Environment extends { environment: string; folder: string },
+>(path: string, environments: readonly Environment[]): Environment | null {
+  const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  return (
+    environments.find(
+      (item) =>
+        item.environment !== BUILT_IN_VALIDATION_ENVIRONMENT &&
+        item.folder === folder,
+    ) ?? null
   );
 }

@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { guardrailsPolicyQuery } from "@/lib/guardrails-policy.query";
+import {
+  guardrailsEnvironmentPolicyQuery,
+  guardrailsPolicyQuery,
+} from "@/lib/guardrails-policy.query";
 import {
   batteryPolicySourceQuery,
   effectivePolicyQuery,
@@ -56,7 +59,11 @@ describe("usePolicyDownload", () => {
         file({ kind: "validation", entry: "traces/deploy.json" }),
       ],
       validations: {
-        files: [{ path: "traces/deploy.json", content: "trace" }],
+        files: [
+          { path: "traces/deploy.json", content: "trace" },
+          // Another environment's validation is not among the files listed.
+          { path: "environments/Production/merge.appa", content: "merge" },
+        ],
       },
     });
 
@@ -67,6 +74,62 @@ describe("usePolicyDownload", () => {
       { path: "batteries/team/appa.toml", content: "uploaded battery" },
       { path: "rules/internal.toml", content: "repository file" },
       { path: "traces/deploy.json", content: "trace" },
+      { path: "effective-policy.toml", content: "composed" },
+    ]);
+  });
+
+  it("zips another environment's own rules and validations alone, and no rules file for one that has none", async () => {
+    const client = cachedClient();
+    client.setQueryData(
+      guardrailsEnvironmentPolicyQuery("env-production").queryKey,
+      { content: "production rules" } as never,
+    );
+    client.setQueryData(
+      guardrailsEnvironmentPolicyQuery("env-staging").queryKey,
+      { content: "" } as never,
+    );
+    client.setQueryData(effectivePolicyQuery.queryKey, {
+      content: "composed",
+    } as never);
+    const rulesOf = (environmentId: string, name: string) =>
+      file({
+        kind: "environment",
+        entry: null,
+        path: `environments/${name}/appa.toml`,
+        environmentId,
+      });
+    const validations = {
+      files: [
+        { path: "traces/deploy.json", content: "trace" },
+        { path: "environments/Production/merge.appa", content: "merge" },
+      ],
+    };
+
+    const withRules = renderDownload(client, {
+      files: [
+        rulesOf("env-production", "Production"),
+        file({
+          kind: "validation",
+          entry: "validation:environments/Production/merge.appa",
+          path: "environments/Production/merge.appa",
+        }),
+      ],
+      validations,
+    });
+    expect(await withRules?.files()).toEqual([
+      {
+        path: "environments/Production/appa.toml",
+        content: "production rules",
+      },
+      { path: "environments/Production/merge.appa", content: "merge" },
+      { path: "effective-policy.toml", content: "composed" },
+    ]);
+
+    const withoutRules = renderDownload(client, {
+      files: [rulesOf("env-staging", "Staging")],
+      validations,
+    });
+    expect(await withoutRules?.files()).toEqual([
       { path: "effective-policy.toml", content: "composed" },
     ]);
   });

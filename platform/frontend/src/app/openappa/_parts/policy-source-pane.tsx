@@ -11,8 +11,14 @@ import {
 } from "react";
 import { WorkspaceEditor } from "@/components/file-workspace/workspace-editor";
 import { QueryLoadError } from "@/components/query-load-error";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useGuardrailsPolicy } from "@/lib/guardrails-policy.query";
+import {
+  useGuardrailsEnvironmentPolicy,
+  useGuardrailsEnvironmentPolicyFiles,
+  useGuardrailsPolicy,
+  useGuardrailsPolicyEnvironments,
+} from "@/lib/guardrails-policy.query";
 import {
   type PolicyDeclarations,
   useBatteryPolicySource,
@@ -26,12 +32,17 @@ import {
   policyAnnotations,
 } from "./policy-decorations";
 import { POLICY_EDITOR_OPTIONS } from "./policy-editor-options";
-import { type PolicyFile, policyIncludeLinks } from "./policy-files";
+import {
+  noOwnRulesText,
+  type PolicyFile,
+  policyIncludeLinks,
+} from "./policy-files";
 
 /**
  * The open file, read-only, in an editor that fills the box it is given. The
- * organization policy marks each include and unused alias in its gutter, and
- * its include paths open their file on Cmd/Ctrl+click.
+ * policy itself marks each include and unused alias in its gutter, and its
+ * include paths open their file on Cmd/Ctrl+click. An environment with no
+ * rules of its own says whose policy it follows in place of an empty editor.
  */
 export function PolicySourcePane({
   file,
@@ -39,8 +50,15 @@ export function PolicySourcePane({
   focusLine,
   onOpenEntry,
   serverRules,
+  builtIn = null,
   className,
 }: {
+  /**
+   * The built-in environment, whose policy an environment with no rules of
+   * its own follows: its name, and how its policy is opened. Null until it
+   * is read.
+   */
+  builtIn?: { name: string; onOpen: () => void } | null;
   /** Read the file as an MCP server's rules, with no Guardrails permission. */
   serverRules?: boolean;
   file: PolicyFile;
@@ -50,15 +68,39 @@ export function PolicySourcePane({
   onOpenEntry: (entry: string) => void;
   className?: string;
 }) {
-  return file.kind === "root" ? (
-    <RootSource
-      path={file.path}
-      files={files}
-      focusLine={focusLine}
-      onOpenEntry={onOpenEntry}
-      className={className}
-    />
-  ) : (
+  if (file.kind === "root")
+    return (
+      <RootSource
+        path={file.path}
+        files={files}
+        focusLine={focusLine}
+        onOpenEntry={onOpenEntry}
+        className={className}
+      />
+    );
+  if (file.kind === "environment")
+    return (
+      <EnvironmentRulesSource
+        // One query per environment: another's rules start from their own loading state.
+        key={file.key}
+        file={file}
+        builtIn={builtIn}
+        focusLine={focusLine}
+        className={className}
+      />
+    );
+  if (file.ownerEnvironmentId)
+    return (
+      <EnvironmentFileSource
+        key={file.key}
+        environmentId={file.ownerEnvironmentId}
+        path={file.path}
+        name={file.label}
+        focusLine={focusLine}
+        className={className}
+      />
+    );
+  return (
     <IncludeSource
       // One query per entry: a new file starts from its own loading state.
       key={file.key}
@@ -228,7 +270,7 @@ function RootSource({
     <PolicyPaneEditor
       path={path}
       content={policy.data.content}
-      ariaLabel="Organization guardrails policy"
+      ariaLabel="Guardrails policy"
       focusLine={focusLine}
       // The annotations are line numbers into the revision they were read at.
       declarations={
@@ -237,6 +279,116 @@ function RootSource({
           : null
       }
       includeLinks={{ files, onOpenEntry }}
+      className={className}
+    />
+  );
+}
+
+/**
+ * The rules of an environment other than the built-in one. With none, the
+ * pane says whose policy the environment follows instead of opening an
+ * editor on nothing.
+ */
+function EnvironmentRulesSource({
+  file,
+  builtIn,
+  focusLine,
+  className,
+}: {
+  file: PolicyFile;
+  builtIn: { name: string; onOpen: () => void } | null;
+  focusLine?: number;
+  className?: string;
+}) {
+  const environments = useGuardrailsPolicyEnvironments();
+  const rules = useGuardrailsEnvironmentPolicy(file.environmentId ?? null);
+  // A link opened this file before the environments were read: which
+  // environment it is comes with them.
+  if (file.environmentId === undefined)
+    return environments.isLoading ? (
+      <PolicyPaneSkeleton className={className} />
+    ) : (
+      <div className={cn("p-3", className)}>
+        <QueryLoadError
+          title="Could not load environments"
+          error={environments.error}
+          onRetry={() => environments.refetch()}
+        />
+      </div>
+    );
+  if (rules.isPending) return <PolicyPaneSkeleton className={className} />;
+  if (rules.isError || !rules.data)
+    return (
+      <div className={cn("p-3", className)}>
+        <QueryLoadError
+          title="Could not load the environment's rules"
+          error={rules.error}
+          onRetry={() => rules.refetch()}
+        />
+      </div>
+    );
+  if (rules.data.content.trim() === "")
+    return (
+      <div
+        className={cn(
+          "flex flex-col items-center justify-center gap-3 bg-muted/30 px-4 text-center text-sm text-muted-foreground",
+          className,
+        )}
+      >
+        <span className="max-w-sm">
+          {noOwnRulesText(file.label, builtIn?.name)}
+        </span>
+        {builtIn && (
+          <Button size="sm" variant="outline" onClick={builtIn.onOpen}>
+            {`View ${builtIn.name}'s policy`}
+          </Button>
+        )}
+      </div>
+    );
+  return (
+    <PolicyPaneEditor
+      path={file.path}
+      content={rules.data.content}
+      ariaLabel={`${file.label} environment rules`}
+      focusLine={focusLine}
+      className={className}
+    />
+  );
+}
+
+/** One file another environment's own rules include from its folder. */
+function EnvironmentFileSource({
+  environmentId,
+  path,
+  name,
+  focusLine,
+  className,
+}: {
+  environmentId: string;
+  path: string;
+  name: string;
+  focusLine?: number;
+  className?: string;
+}) {
+  const files = useGuardrailsEnvironmentPolicyFiles(environmentId);
+  if (files.isPending) return <PolicyPaneSkeleton className={className} />;
+  const file = files.data?.find((candidate) => candidate.path === path);
+  if (files.isError || !file)
+    return (
+      <div className={cn("p-3", className)}>
+        <QueryLoadError
+          title="Could not load the file"
+          error={files.error}
+          onRetry={() => files.refetch()}
+        />
+      </div>
+    );
+  return (
+    <PolicyPaneEditor
+      path={path}
+      content={file.content}
+      ariaLabel={`${name} TOML`}
+      focusLine={focusLine}
       className={className}
     />
   );

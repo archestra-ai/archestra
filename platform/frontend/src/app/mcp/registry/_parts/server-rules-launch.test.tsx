@@ -26,8 +26,8 @@ beforeEach(() => {
 
 test("links a server's editors to the Keeper while self-service is on", () => {
   vi.mocked(useAppaSelfService).mockReturnValue({
-    data: { enabled: true },
-  } as ReturnType<typeof useAppaSelfService>);
+    data: { enabled: true, closedEnvironments: [] },
+  } as unknown as ReturnType<typeof useAppaSelfService>);
   render(<ServerRulesButton catalog={catalog}>Edit rules</ServerRulesButton>);
   const link = screen.getByRole("link", { name: "Edit rules" });
   const href = link.getAttribute("href") ?? "";
@@ -39,12 +39,32 @@ test("links a server's editors to the Keeper while self-service is on", () => {
 
 test("shows nothing while self-service is off, as before the feature", () => {
   vi.mocked(useAppaSelfService).mockReturnValue({
-    data: { enabled: false },
-  } as ReturnType<typeof useAppaSelfService>);
+    data: { enabled: false, closedEnvironments: [] },
+  } as unknown as ReturnType<typeof useAppaSelfService>);
   const { container } = render(
     <ServerRulesButton catalog={catalog}>Edit rules</ServerRulesButton>,
   );
   expect(container).toBeEmptyDOMElement();
   // The Keeper is not even looked up for it.
   expect(vi.mocked(useChatAgentBootstrap)).toHaveBeenCalledWith(false);
+});
+
+test("offers nothing for a server in an environment the viewer has no access to", () => {
+  vi.mocked(useAppaSelfService).mockReturnValue({
+    data: { enabled: true, closedEnvironments: ["env-launch"] },
+  } as unknown as ReturnType<typeof useAppaSelfService>);
+  const { container, rerender } = render(
+    <ServerRulesButton catalog={{ ...catalog, environmentId: "env-launch" }}>
+      Edit rules
+    </ServerRulesButton>,
+  );
+  expect(container).toBeEmptyDOMElement();
+
+  // A server of an environment they can see keeps the link.
+  rerender(
+    <ServerRulesButton catalog={{ ...catalog, environmentId: "env-explore" }}>
+      Edit rules
+    </ServerRulesButton>,
+  );
+  expect(screen.getByRole("link", { name: "Edit rules" })).toBeInTheDocument();
 });

@@ -9,7 +9,9 @@ import {
   environmentKeys,
   useDeleteEnvironment,
   useEnvironmentDependents,
+  useUpdateEnvironment,
 } from "./environment.query";
+import { guardrailsPolicyEnvironmentsQueryKey } from "./openappa-policy-views";
 
 vi.mock("sonner");
 
@@ -45,6 +47,8 @@ test("loads actual dependents and refreshes environment and catalog lists after 
     ["mcp-servers"],
     ["apps"],
     ["agents"],
+    guardrailsPolicyEnvironmentsQueryKey,
+    ["openappa-policy-tests"],
   ];
   keys.forEach((key) => client.setQueryData(key, []));
   let target: string | null = null;
@@ -100,6 +104,36 @@ test("loads actual dependents and refreshes environment and catalog lists after 
   expect(target).toBe("default");
   await waitFor(() => expect(result.current.dependents.isFetching).toBe(false));
   expect(dependentRequests).toBe(1);
+  keys.forEach((key) =>
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+  );
+  client.clear();
+});
+
+test("a renamed environment refreshes the Guardrails pages that name it", async () => {
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  const keys = [
+    environmentKeys.list(),
+    guardrailsPolicyEnvironmentsQueryKey,
+    ["openappa-policy-tests"],
+  ];
+  keys.forEach((key) => client.setQueryData(key, []));
+  server.use(
+    http.patch(`${origin}/api/environments/source`, () =>
+      HttpResponse.json({ id: "source", name: "Preprod" }),
+    ),
+  );
+  const { result } = renderHook(() => useUpdateEnvironment(), {
+    wrapper: createWrapper(client),
+  });
+  await act(async () => {
+    await result.current.mutateAsync({
+      id: "source",
+      body: { name: "Preprod" },
+    });
+  });
   keys.forEach((key) =>
     expect(client.getQueryState(key)?.isInvalidated).toBe(true),
   );

@@ -55,9 +55,14 @@ type Grants = AppaGithubAppPermissions | null;
 
 /** A pull request setup waits on, by what it carries. */
 export type SetupPull = {
-  kind: "setup" | "files" | "include";
+  kind: "setup" | "files" | "include" | "folders" | "move" | "change";
   number: number;
   url: string;
+  /**
+   * Why a pull request the App merges by itself has not merged. Only such a
+   * pull request carries it: one that merges by itself waits on nobody.
+   */
+  held?: string;
 };
 
 /**
@@ -143,12 +148,48 @@ export function finishSetupPieces(
     });
   // Kept through a failed check too: it still waits for its merge.
   if (files?.pull) pulls.push({ kind: "files", ...files.pull });
+  // A pull request the App merges by itself waits on nobody, so it is no
+  // step of the setup: only one that something keeps from merging is, and
+  // one a person merges.
+  const waiting = (
+    kind: SetupPull["kind"],
+    found:
+      | {
+          state: string;
+          pull?: { number: number; url: string };
+          autoMerge?: boolean;
+          mergeHeld?: string;
+        }
+      | undefined,
+  ) => {
+    if (found?.state !== "pull_open" || !found.pull) return;
+    if (found.autoMerge && !found.mergeHeld) return;
+    pulls.push({
+      kind,
+      ...found.pull,
+      ...(found.autoMerge && found.mergeHeld ? { held: found.mergeHeld } : {}),
+    });
+  };
+  // The environments' folders brought in line with the environments here.
+  waiting("folders", status.environmentFolders);
+  // The servers' rules files moved into the environments' folders.
+  waiting("move", status.environmentsMove);
   if (
     protection?.include.state === "pull_open" &&
     protection.include.pull &&
     protection.include.pull.number !== source.setupPullRequestNumber
   )
     pulls.push({ kind: "include", ...protection.include.pull });
+  // Any other pull request the App merges by itself that something keeps
+  // from merging: a moved server's rules, a change a person asked for.
+  for (const held of status.heldMerges ?? [])
+    if (!pulls.some((pull) => pull.number === held.number))
+      pulls.push({
+        kind: "change",
+        number: held.number,
+        url: urls.changeRequest(held.number),
+        held: held.reason,
+      });
   const includeMissing =
     status.selfService?.enabled === true &&
     protection?.include.state === "missing";
@@ -176,6 +217,26 @@ export function finishSetupPieces(
     pulls,
     includeMissing,
   };
+}
+
+/**
+ * The open pull requests the App merges by itself with nothing in their
+ * way: no step of the setup, and not merged yet either.
+ */
+function selfMergingPulls(status: Status | undefined): SetupPull[] {
+  const pulls: SetupPull[] = [];
+  for (const [kind, found] of [
+    ["folders", status?.environmentFolders],
+    ["move", status?.environmentsMove],
+  ] as const)
+    if (
+      found?.state === "pull_open" &&
+      found.pull &&
+      found.autoMerge &&
+      !found.mergeHeld
+    )
+      pulls.push({ kind, ...found.pull });
+  return pulls;
 }
 
 /**
@@ -382,6 +443,9 @@ const PULL_TITLES: Record<SetupPull["kind"], string> = {
   setup: "Initial policy",
   files: "Repository files update",
   include: "Servers' folder include",
+  folders: "Environment folders update",
+  move: "Server rules move into environments",
+  change: "Guardrails rules change",
 };
 
 type Step = "app" | "pulls" | "finish";
@@ -746,16 +810,25 @@ function PullRequestsStep({
   }, [settled, onSettled]);
   // A pull request that no longer waits merged, unless a newer one of its
   // kind took its place (GitLab opens each update anew): that one goes.
+  // One that stopped waiting on a person can still be open: nothing keeps
+  // it from merging any more, and the App merges it within the minute.
+  const merging = selfMergingPulls(query.data);
   const rows = seen
     .filter(
       (pull) =>
         live.some((open) => samePull(open, pull)) ||
         !live.some((open) => open.kind === pull.kind),
     )
-    .map((pull) => ({
-      ...pull,
-      merged: !live.some((open) => samePull(open, pull)),
-    }));
+    .map((pull) => {
+      const open = live.find((entry) => samePull(entry, pull));
+      const selfMerging = merging.some((entry) => samePull(entry, pull));
+      return {
+        ...pull,
+        held: open?.held,
+        selfMerging,
+        merged: !open && !selfMerging,
+      };
+    });
   const checked = query.data?.source?.lastSyncedAt
     ? formatRelativeTimeFromNow(query.data.source.lastSyncedAt).toLowerCase()
     : null;
@@ -840,6 +913,15 @@ function PullRequestsStep({
               <p className="flex items-center gap-1 text-xs text-muted-foreground">
                 {pull.merged ? (
                   <span>Merged</span>
+                ) : pull.held ? (
+                  <span className="text-pretty">
+                    {`Did not merge by itself: ${pull.held}.`}
+                  </span>
+                ) : pull.selfMerging ? (
+                  <>
+                    <LoaderCircle className="size-3 animate-spin" aria-hidden />
+                    <span>Merges by itself once its checks pass</span>
+                  </>
                 ) : (
                   <>
                     <LoaderCircle
@@ -862,7 +944,7 @@ function PullRequestsStep({
                 <CheckCircle2 className="text-emerald-600 dark:text-emerald-400" />
                 <span>Merged</span>
               </Badge>
-            ) : (
+            ) : pull.selfMerging ? null : (
               <Button asChild size="sm" variant="outline">
                 <a href={pull.url} target="_blank" rel="noreferrer">
                   <span>Review and merge</span>

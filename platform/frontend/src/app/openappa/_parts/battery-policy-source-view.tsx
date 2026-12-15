@@ -27,7 +27,6 @@ export function BatteryPolicySourceView({
   focusLine?: number;
 }) {
   const source = useBatteryPolicySource(entry);
-  const sync = useAppaGithubSync();
   const onMount = useCallback<OnMount>(
     (editor) => {
       focusPolicyLine(editor, focusLine);
@@ -47,9 +46,64 @@ export function BatteryPolicySourceView({
     );
 
   const file = source.data.kind === "repository";
-  const name = file ? source.data.name : batteryDisplayName(source.data.name);
+  return (
+    <PolicyFileSource
+      file={file}
+      name={file ? source.data.name : batteryDisplayName(source.data.name)}
+      entry={source.data.entry}
+      content={source.data.content}
+      onMount={onMount}
+    />
+  );
+}
+
+/**
+ * Read-only source for one file another environment's own rules include
+ * from its folder of the policy repository, edited there.
+ */
+export function EnvironmentFileSourceView({
+  file,
+  focusLine,
+}: {
+  file: { path: string; name: string; content: string };
+  focusLine?: number;
+}) {
+  const onMount = useCallback<OnMount>(
+    (editor) => {
+      focusPolicyLine(editor, focusLine);
+    },
+    [focusLine],
+  );
+  return (
+    <PolicyFileSource
+      file
+      name={file.name}
+      entry={file.path}
+      content={file.content}
+      onMount={onMount}
+    />
+  );
+}
+
+/** One battery's or repository file's text, under where the file is changed. */
+function PolicyFileSource({
+  file,
+  name,
+  entry,
+  content,
+  onMount,
+}: {
+  /** A file of the policy repository, changed there; a battery when not. */
+  file: boolean;
+  name: string;
+  /** The file's path from the policy file's folder. */
+  entry: string;
+  content: string;
+  onMount: OnMount;
+}) {
+  const sync = useAppaGithubSync();
   const editUrl = file
-    ? githubRepositoryFileUrl(sync.data, source.data.entry, "edit")
+    ? githubRepositoryFileUrl(sync.data, entry, "edit")
     : null;
 
   return (
@@ -79,7 +133,7 @@ export function BatteryPolicySourceView({
       <Editor
         height="min(50vh, 560px)"
         language="ini"
-        value={source.data.content}
+        value={content}
         onMount={onMount}
         options={{
           ...POLICY_EDITOR_OPTIONS,

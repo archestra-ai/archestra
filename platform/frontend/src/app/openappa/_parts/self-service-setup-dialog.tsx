@@ -3,7 +3,6 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import {
   ArrowLeft,
-  Check,
   Download,
   ExternalLink,
   LoaderCircle,
@@ -15,6 +14,7 @@ import { ClickPath } from "@/components/github-app-setup/click-path";
 import { openGithubWindow } from "@/components/github-app-setup/github-app-window";
 import { ManifestRow } from "@/components/github-app-setup/manifest-row";
 import { GitHubConnectButton } from "@/components/github-connect-button";
+import { type Progress, ProgressRow } from "@/components/progress-row";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -541,8 +541,6 @@ function PermissionRows({
     </>
   );
 }
-
-type Progress = "waiting" | "running" | "done" | "failed";
 
 /**
  * The setup's Finish step, the last step of every Git sync wizard: what is in
@@ -1297,44 +1295,6 @@ function downloadRuleset(ruleset: object, checkName: string) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
-}
-
-function ProgressRow({
-  state,
-  children,
-}: {
-  state: Progress | "action";
-  children: React.ReactNode;
-}) {
-  return (
-    <li className="flex items-start gap-3 text-sm">
-      {state === "running" ? (
-        <LoaderCircle
-          className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground"
-          aria-label="In progress"
-        />
-      ) : state === "done" ? (
-        <Check
-          className="mt-0.5 size-4 shrink-0 text-emerald-600"
-          aria-label="Done"
-        />
-      ) : state === "failed" || state === "action" ? (
-        <span className="mt-1 flex size-4 shrink-0 items-center justify-center">
-          <span className="size-2 rounded-full bg-amber-500" />
-          <span className="sr-only">
-            {state === "failed" ? "Failed" : "Action needed"}
-          </span>
-        </span>
-      ) : (
-        <span className="mt-1 flex size-4 shrink-0 items-center justify-center">
-          <span className="size-1.5 rounded-full bg-muted-foreground/40" />
-        </span>
-      )}
-      <span className={cn(state === "waiting" && "text-muted-foreground")}>
-        {children}
-      </span>
-    </li>
-  );
 }
 
 /** Close, once the last step has settled; the dialog cannot be dismissed before. */

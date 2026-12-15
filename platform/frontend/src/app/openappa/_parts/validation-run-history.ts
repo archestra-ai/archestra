@@ -251,6 +251,43 @@ export function validationSummaryText(summary: ValidationSuiteSummary) {
   return `${summary.passed} of ${replayed} passed${summary.notRun ? ` · ${summary.notRun} not run` : ""}`;
 }
 
+/** The built-in environment's key, wherever a validation names its environment. */
+export const BUILT_IN_VALIDATION_ENVIRONMENT = "default";
+
+/** The environment one validation belongs to, as the collection lists it. */
+type ValidationPlacement = { path: string; environment: string; name: string };
+
+/**
+ * The environment a validation belongs to and runs in, as the collection
+ * says. Null for a file it places in none.
+ */
+export function validationEnvironment<Placement extends ValidationPlacement>(
+  path: string,
+  runsIn: readonly Placement[],
+): Placement | null {
+  return runsIn.find((item) => item.path === path) ?? null;
+}
+
+/**
+ * Whether the validation is kept where nobody opens it: without Git sync,
+ * the folder of an environment other than the built-in one is a storage key.
+ * Such a file is named by its file name, beside its environment's name.
+ */
+export function validationKeptOutOfSight(
+  path: string,
+  collection: {
+    source: "local" | "github";
+    runsIn: readonly ValidationPlacement[];
+  },
+): boolean {
+  const own = validationEnvironment(path, collection.runsIn);
+  return (
+    collection.source === "local" &&
+    own !== null &&
+    own.environment !== BUILT_IN_VALIDATION_ENVIRONMENT
+  );
+}
+
 /** The name the file's author gave it: its first `#` comment line, else its file name. */
 export function validationName(file: { path: string; content: string }) {
   for (const line of file.content.split("\n")) {

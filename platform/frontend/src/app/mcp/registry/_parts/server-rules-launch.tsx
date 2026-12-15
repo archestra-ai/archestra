@@ -9,7 +9,12 @@ import { resolveOpenAppaLaunchPrompt } from "@/lib/openappa-chat-prompts";
 import { useAppaSelfService } from "@/lib/openappa-github-sync.query";
 import { openAppaChatHref } from "@/lib/openappa-routes";
 
-export type ServerRulesCatalog = { id: string; name: string };
+export type ServerRulesCatalog = {
+  id: string;
+  name: string;
+  /** The server's environment; none for the built-in one. */
+  environmentId?: string | null;
+};
 
 export const SERVER_RULES_LABEL = "Edit Guardrails";
 
@@ -36,12 +41,18 @@ export function ServerRulesButton({
 
 /**
  * The chat href for a server's rules, or null while self-service is off for
- * the organization or the Keeper is out of reach.
+ * the organization, the Keeper is out of reach, or the server is in an
+ * environment the viewer has no access to, whose rules they could not open.
  */
 export function useServerRulesHref(catalog: ServerRulesCatalog): string | null {
   const openappaEnabled = useFeature("openappaEnabled") === true;
+  const availability = useAppaSelfService(openappaEnabled).data;
   const selfService =
-    useAppaSelfService(openappaEnabled).data?.enabled === true;
+    availability?.enabled === true &&
+    !(
+      catalog.environmentId &&
+      availability.closedEnvironments.includes(catalog.environmentId)
+    );
   const agents = useChatAgentBootstrap(openappaEnabled && selfService);
   const keeper = agents.data?.find(
     (agent) =>

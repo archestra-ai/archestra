@@ -315,6 +315,21 @@ export function AppaGithubSyncPanel() {
                   </GitSourceNotice>
                 ) : null}
                 {connected &&
+                query.data.environmentFolders?.state === "unavailable" ? (
+                  <GitSourceNotice>
+                    <InlineNotice variant="warning">
+                      <AlertTriangle aria-hidden />
+                      <span className="font-medium">
+                        Environment folders could not be updated
+                      </span>
+                      <InlineNoticeText className="flex-1">
+                        {query.data.environmentFolders.detail ??
+                          "Try again at the next sync."}
+                      </InlineNoticeText>
+                    </InlineNotice>
+                  </GitSourceNotice>
+                ) : null}
+                {connected &&
                 !source.setupPullRequestNumber &&
                 source.githubAppConfigId ? (
                   <GitSourceNotice>

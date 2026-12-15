@@ -27,7 +27,7 @@
  *      along. A desktop MCP server has no pod either — it runs on its
  *      user's computer — and follows the same rule.
  *
- * `renamed` rides along with the mode so the confirm bar can append the
+ * `renamed` rides along with the mode so the confirmation can append the
  * MCP-client tool-list reload warning even when a rename composes with
  * a breaking change (modes 2 and 4).
  *
@@ -35,7 +35,7 @@
  * frontend + backend sweeps will disagree. That's the contract — fix
  * either the code or the scenario, not the test. The one by-design
  * divergence is the remote auto path above: the backend still runs its
- * background cascade, but the form shows no bar. Scenarios encode it
+ * background cascade, but the form asks nothing. Scenarios encode it
  * via `frontendBar`.
  */
 
@@ -109,12 +109,12 @@ export type ComputeCascadeOutcomeOptions = {
 };
 
 /**
- * Decide what the cascade-confirm bar should do for an edit. The form
+ * Decide what the cascade confirmation should do for an edit. The form
  * uses the returned mode to either:
- *   • "skip"   — perform the save directly, no bar
- *   • "manual" — fire the bar in manual mode ("Save change")
- *   • "auto"   — fire the bar in auto mode ("Save and restart")
- *   • "rename" — fire the bar in rename mode ("Save and rename"):
+ *   • "skip"   — perform the save directly, no confirmation
+ *   • "manual" — ask in manual mode ("Save change")
+ *   • "auto"   — ask in auto mode ("Save and restart")
+ *   • "rename" — ask in rename mode ("Save and rename"):
  *                pure DB cascade, client-reload warning, no restarts
  */
 export function computeCascadeOutcome(
@@ -140,7 +140,7 @@ export function computeCascadeOutcome(
   // which returns before the forward-compat gate below ever runs. It
   // has to sit here for that reason: `dockerImage` and friends aren't
   // in `anyNonForwardCompatChange`'s projection, so an image bump would
-  // otherwise fall through as "skip" and the bar would never appear.
+  // otherwise fall through as "skip" and the confirmation would never appear.
   if (multitenantSharedPodChanged(prev, next)) {
     return { mode: "auto", renamed };
   }
@@ -171,7 +171,7 @@ export function computeCascadeOutcome(
   // backend will fire its setImmediate background cascade (which also
   // regenerates a placeholder-bearing YAML with the new name, so a
   // combined rename needs no extra flag here). For local servers that
-  // cascade restarts pods — a disruption worth a confirm bar. A remote
+  // cascade restarts pods — a disruption worth a confirmation. A remote
   // server has no pod: the backend only re-syncs tools and nothing
   // goes offline, so there is nothing to confirm — save directly,
   // unless a rename rides along (connected clients must still reload

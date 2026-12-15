@@ -50,7 +50,7 @@ import { IdentityFields } from "@/components/identity-fields";
 import { IdentityProviderSelect } from "@/components/identity-provider-select";
 import { InitialResourcePermissions } from "@/components/initial-resource-permissions";
 import Link from "@/components/link";
-import { ReinstallConfirmBar } from "@/components/reinstall-confirm-bar";
+import { ReinstallConfirmDialog } from "@/components/reinstall-confirm-dialog";
 import {
   SettingsSection,
   SettingsSectionGroup,
@@ -167,8 +167,8 @@ interface McpCatalogFormProps {
   wizardPanel?: boolean;
   /**
    * Number of installed servers that would be affected by a cascade
-   * reinstall. Drives the inline confirm bar copy in edit mode. Defaults
-   * to 0 (no confirm bar — used for create mode and standalone previews).
+   * reinstall. Drives the confirmation's copy in edit mode. Defaults
+   * to 0 (no confirmation — used for create mode and standalone previews).
    */
   affectedServerCount?: number;
   /**
@@ -605,7 +605,7 @@ export function McpCatalogForm({
   // OPTIONAL prompted env var leaves existing installs valid (they just
   // don't fill the new var). Mirror the backend's `promptedEnvVarsChanged`
   // schema-evolution rules in `backend/src/services/mcp-reinstall.ts` so
-  // the bar's prediction matches what the backend will actually do.
+  // the confirmation's prediction matches what the backend will actually do.
   const isEnvDirty =
     mode === "edit" &&
     isReallyDirty(dirtyFields.localConfig?.environment) &&
@@ -883,17 +883,17 @@ export function McpCatalogForm({
     }
   }, [mode, initialValues, form]);
 
-  // The bar's mode is captured at submit-time so the bar stays consistent
+  // The confirmation's mode is captured at submit-time so it stays consistent
   // even if the form state drifts during the confirm step. `null` means
-  // no bar.
+  // no confirmation.
   const [pendingSubmit, setPendingSubmit] = useState<{
     values: McpCatalogFormValues;
     mode: "manual" | "auto" | "rename";
     renamed: boolean;
   } | null>(null);
   // `form.formState.isSubmitting` clears the moment `handleSubmit`
-  // returns (which we do early to show the bar), so it can't drive the
-  // bar's spinner — track the bar→save phase ourselves.
+  // returns (which we do early to show the confirmation), so it can't drive its
+  // pending state — track the confirm→save phase ourselves.
   const [isConfirming, setIsConfirming] = useState(false);
   // A synchronous in-flight latch. The Save button's `disabled` reflects the
   // mutation's `isPending`, but that is React state and only takes effect on
@@ -965,10 +965,10 @@ export function McpCatalogForm({
         autoComplete={MCP_CONFIG_AUTOCOMPLETE}
         data-1p-ignore="true"
       >
-        {/* Lock fields while the confirm bar is up AND during the save
-            itself — keeps the snapshot the bar describes in sync with
+        {/* Lock fields while the confirmation is up AND during the save
+            itself — keeps the snapshot it describes in sync with
             what the user sees on screen, and prevents silent data loss
-            when a mid-bar edit gets dropped on confirm (the save uses
+            when a mid-confirm edit gets dropped on confirm (the save uses
             `pendingSubmit.values`, the snapshot taken at first-save
             time, not the current form state). Matches the same pattern
             in `preset-editor-dialog.tsx`.
@@ -2549,45 +2549,42 @@ export function McpCatalogForm({
           </div>
         </fieldset>
 
-        {pendingSubmit !== null ? (
-          <ReinstallConfirmBar
-            // Mode was captured at submit-time by `computeCascadeOutcome`;
-            // we honor that decision even if dirty state shifts while
-            // the bar is up (e.g., user tweaks labels mid-confirm).
-            mode={pendingSubmit.mode}
-            layout={wizardPanel ? "page" : "dialog"}
-            renamed={pendingSubmit.renamed}
-            newName={pendingSubmit.values.name}
-            isMultitenant={isMultitenant}
-            affectedServerCount={affectedServerCount}
-            isSubmitting={isConfirming}
-            onCancel={() => setPendingSubmit(null)}
-            onConfirm={async () => {
-              // Keep `pendingSubmit` set during the await so the bar
-              // stays visible (spinner + disabled buttons) until the
-              // mutation completes.
-              setIsConfirming(true);
-              try {
-                await performSubmit(pendingSubmit.values);
-              } finally {
-                setIsConfirming(false);
-                setPendingSubmit(null);
-              }
-            }}
-          />
-        ) : typeof footer === "function" ? (
-          footer({
-            isDirty,
-            onReset: () => {
-              form.reset();
-              setLabels(labelsBaseline);
-            },
-            hasBlockingErrors: hasEnvRuleViolations,
-          })
-        ) : (
-          footer
-        )}
+        {typeof footer === "function"
+          ? footer({
+              isDirty,
+              onReset: () => {
+                form.reset();
+                setLabels(labelsBaseline);
+              },
+              hasBlockingErrors: hasEnvRuleViolations,
+            })
+          : footer}
       </form>
+      {pendingSubmit !== null ? (
+        <ReinstallConfirmDialog
+          // Mode was captured at submit-time by `computeCascadeOutcome`;
+          // we honor that decision even if dirty state shifts while
+          // the dialog is up.
+          mode={pendingSubmit.mode}
+          renamed={pendingSubmit.renamed}
+          newName={pendingSubmit.values.name}
+          isMultitenant={isMultitenant}
+          affectedServerCount={affectedServerCount}
+          isSubmitting={isConfirming}
+          onCancel={() => setPendingSubmit(null)}
+          onConfirm={async () => {
+            // Keep `pendingSubmit` set during the await so the dialog
+            // stays open (disabled buttons) until the mutation completes.
+            setIsConfirming(true);
+            try {
+              await performSubmit(pendingSubmit.values);
+            } finally {
+              setIsConfirming(false);
+              setPendingSubmit(null);
+            }
+          }}
+        />
+      ) : null}
     </Form>
   );
 }
@@ -2672,7 +2669,7 @@ function envChangeRequiresReinstall(prev: unknown, next: unknown): boolean {
     // Runtime layout change: `mounted` flips the pod spec between env
     // var injection and a mounted secret file at `/secrets/<key>`.
     // Mirror of backend `promptedEnvVarsRuntimeChanged` — without
-    // this, the badge stays hidden while the cascade bar still
+    // this, the badge stays hidden while the cascade confirmation still
     // fires on save.
     if (prevVal.mounted !== nextVal.mounted) return true;
   }
@@ -2792,7 +2789,7 @@ function deriveAdditionalHeaders(userConfig: unknown): AdditionalHeader[] {
  *   - `description`, `title` — pure metadata
  *
  * Keep in sync with `backend/src/services/mcp-reinstall.ts` — a
- * mismatch silently disagrees with the cascade bar's behaviour and
+ * mismatch silently disagrees with the cascade confirmation's behaviour and
  * shows the user a misleading per-field hint badge.
  */
 function additionalHeadersChangeRequiresReinstall(

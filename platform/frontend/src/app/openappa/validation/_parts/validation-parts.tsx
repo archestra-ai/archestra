@@ -34,6 +34,7 @@ export function ValidationNotices({
   if (
     !github &&
     !collection.error &&
+    !collection.environmentsError &&
     !sourceChanged &&
     validPaths &&
     !loadError
@@ -62,6 +63,15 @@ export function ValidationNotices({
           <TriangleAlert />
           <span className="font-medium">Validation unavailable</span>
           <InlineNoticeText>{collection.error}</InlineNoticeText>
+        </InlineNotice>
+      )}
+      {collection.environmentsError && !awaitingSetupMerge && (
+        <InlineNotice>
+          <TriangleAlert />
+          <span className="font-medium">
+            Environments' validations unavailable
+          </span>
+          <InlineNoticeText>{collection.environmentsError}</InlineNoticeText>
         </InlineNotice>
       )}
       {sourceChanged && (

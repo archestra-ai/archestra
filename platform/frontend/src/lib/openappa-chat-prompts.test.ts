@@ -121,7 +121,7 @@ test("the changes a dialog saves together are asked for as one: a single change 
   expect(
     resolveOpenAppaBatteryChangesPrompt([detach], { serverEditor: true }),
   ).toMatch(
-    /I may edit this server in the MCP registry, but I may not update the organization's guardrails\. Propose it as a change to the server's batteries\.$/,
+    /I may edit this server in the MCP registry, but I may not update the Guardrails policy\. Propose it as a change to the server's batteries\.$/,
   );
   expect(
     resolveOpenAppaBatteryChangesPrompt(

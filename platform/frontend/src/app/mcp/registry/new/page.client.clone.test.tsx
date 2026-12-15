@@ -11,6 +11,7 @@ import {
   useInternalMcpCatalogItem,
 } from "@/lib/mcp/mcp-registry.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useServerRulesCarryOver } from "@/lib/openappa-github-sync.query";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -84,6 +85,12 @@ vi.mock("@/lib/mcp/mcp-registry.query", () => ({
   useMcpRegistryIssueIndex: () => ({
     data: { catalogItems: [], servers: [] },
   }),
+}));
+
+vi.mock("@/lib/openappa-github-sync.query", () => ({
+  useServerRulesCarryOver: vi.fn(() => ({
+    data: { carried: false, delivery: "policy" },
+  })),
 }));
 
 vi.mock("@/lib/secrets.query", () => ({
@@ -258,5 +265,50 @@ describe("NewMcpCatalogItemPage clone flow", () => {
     ).toBeInTheDocument();
     expect(toast.error).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("says before saving that the source's Guardrails rules are copied to the clone, and how, when the source has any", async () => {
+    vi.mocked(useFeature).mockImplementation((feature: string) => {
+      if (feature === "mcpServerBaseImage") return "";
+      if (feature === "orchestratorK8sRuntime") return true;
+      if (feature === "openappaEnabled") return true;
+      return undefined;
+    });
+    vi.mocked(useServerRulesCarryOver).mockImplementation(
+      (catalogId) =>
+        ({
+          data: {
+            carried: catalogId === "clone-source-id",
+            delivery: "pull_request",
+          },
+        }) as ReturnType<typeof useServerRulesCarryOver>,
+    );
+    const { unmount } = render(<NewMcpCatalogItemPage />);
+    expect(
+      await screen.findByText(
+        "Its Guardrails rules are copied to the clone when you save, through a pull request on the policy repository that merges by itself.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    // Without Git sync they are copied in the policy itself.
+    vi.mocked(useServerRulesCarryOver).mockReturnValue({
+      data: { carried: true, delivery: "policy" },
+    } as ReturnType<typeof useServerRulesCarryOver>);
+    render(<NewMcpCatalogItemPage />);
+    expect(
+      await screen.findByText(
+        "Its Guardrails rules are copied to the clone when you save.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing about Guardrails rules for a source without any", async () => {
+    vi.mocked(useServerRulesCarryOver).mockReturnValue({
+      data: { carried: false, delivery: "policy" },
+    } as ReturnType<typeof useServerRulesCarryOver>);
+    render(<NewMcpCatalogItemPage />);
+    await screen.findByDisplayValue("remote-src-copy");
+    expect(screen.queryByText(/Guardrails rules/)).toBeNull();
   });
 });

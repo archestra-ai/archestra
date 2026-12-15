@@ -26,6 +26,7 @@ import { filterSearchClass } from "@/components/filter-bar";
 import Link from "@/components/link";
 import { SearchInput } from "@/components/search-input";
 import { TableRowActions } from "@/components/table-row-actions";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import {
@@ -43,6 +44,7 @@ import { useRouter, useSearchParams } from "@/lib/navigation";
 import type { PolicyTestRun } from "@/lib/openappa-policy-tests.query";
 import { formatCompactRelativeTime, formatDate } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
+import { EnvironmentSelect } from "../../_parts/environment-select";
 import { useManagedValidationsLink } from "../../_parts/github-managed-policy-notice";
 import {
   OpenAppaChatButton,
@@ -50,7 +52,9 @@ import {
 } from "../../_parts/openappa-chat-button";
 import { OpenAppaPageAction } from "../../_parts/openappa-page-action";
 import {
+  validationEnvironment,
   validationFileStates,
+  validationKeptOutOfSight,
   validationName,
 } from "../../_parts/validation-run-history";
 import { useValidation, validationFileHref } from "./validation-context";
@@ -81,13 +85,29 @@ export function ValidationList({
 }) {
   const suite = useValidation();
   const router = useRouter();
-  const rows = useRows();
   // Filters live in the URL so returning from a file restores them.
   const params = useSearchParams();
+  const environments = suite.collection.environments;
+  const environment =
+    environments.find((item) => item.environment === params.get("environment"))
+      ?.environment ?? null;
+  const allRows = useRows();
+  // Every validation belongs to one environment: the filter keeps its own.
+  const rows = useMemo(
+    () =>
+      environment === null
+        ? allRows
+        : allRows.filter((row) => row.environment?.id === environment),
+    [allRows, environment],
+  );
   const filter: FileStatus | "all" =
     STRIP.find((item) => item.status === params.get("status"))?.status ?? "all";
   const [query, setQueryState] = useState(() => params.get("search") ?? "");
-  function updateQuery(next: { status?: string | null; search?: string }) {
+  function updateQuery(next: {
+    status?: string | null;
+    search?: string;
+    environment?: string | null;
+  }) {
     const search = new URLSearchParams(params.toString());
     for (const [key, value] of Object.entries(next)) {
       if (value) search.set(key, value);
@@ -134,7 +154,8 @@ export function ValidationList({
       (row) =>
         !needle ||
         row.name.toLowerCase().includes(needle) ||
-        row.path.toLowerCase().includes(needle),
+        row.path.toLowerCase().includes(needle) ||
+        row.environment?.name.toLowerCase().includes(needle),
     )
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
 
@@ -146,6 +167,8 @@ export function ValidationList({
         <NameCell
           row={row.original}
           running={suite.runningPath === row.original.path}
+          // With one environment there is nothing to tell apart.
+          placed={environments.length > 1}
         />
       ),
     },
@@ -239,7 +262,7 @@ export function ValidationList({
         </InlineNotice>
       )}
 
-      {rows.length === 0 ? (
+      {suite.files.length === 0 ? (
         <EmptySuite />
       ) : (
         <>
@@ -256,6 +279,23 @@ export function ValidationList({
               searchFields={["name", "path"]}
               className={filterSearchClass}
             />
+            {environments.length > 1 && (
+              <EnvironmentSelect
+                options={[
+                  { id: EVERY_ENVIRONMENT, name: "All environments" },
+                  ...environments.map((item) => ({
+                    id: item.environment,
+                    name: item.name,
+                  })),
+                ]}
+                value={environment ?? EVERY_ENVIRONMENT}
+                onChange={(next) =>
+                  updateQuery({
+                    environment: next === EVERY_ENVIRONMENT ? null : next,
+                  })
+                }
+              />
+            )}
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-0.5">
               {loading ? (
                 <Skeleton className="h-14 w-full sm:h-5 sm:w-64" />
@@ -350,17 +390,23 @@ export function ValidationList({
             tableClassName="min-w-[560px]"
             fixedWidthColumnIds={["lastRun", "actions"]}
             flexibleColumnIds={["name"]}
-            hasActiveFilters={Boolean(needle) || filter !== "all"}
+            hasActiveFilters={
+              Boolean(needle) || filter !== "all" || environment !== null
+            }
             onClearFilters={() => {
               setQueryState("");
-              updateQuery({ status: null, search: "" });
+              updateQuery({ status: null, search: "", environment: null });
             }}
             filteredEmptyMessage={
               needle
                 ? `No validations match “${query.trim()}”.`
-                : filter === "all"
-                  ? "No validations."
-                  : EMPTY_FILTER[filter]
+                : filter !== "all"
+                  ? EMPTY_FILTER[filter]
+                  : `No validations run in ${
+                      environments.find(
+                        (item) => item.environment === environment,
+                      )?.name ?? "this environment"
+                    }.`
             }
             emptyMessage="No validations yet."
           />
@@ -520,7 +566,16 @@ function EmptySuite() {
   );
 }
 
-function NameCell({ row, running }: { row: Row; running: boolean }) {
+function NameCell({
+  row,
+  running,
+  placed,
+}: {
+  row: Row;
+  running: boolean;
+  /** Whether the row names the environment its validation runs in. */
+  placed: boolean;
+}) {
   const tone = row.reason ? REASON_TONE[row.status] : null;
   return (
     <div className="flex min-w-0 items-start gap-2.5">
@@ -534,14 +589,24 @@ function NameCell({ row, running }: { row: Row; running: boolean }) {
         </span>
       </span>
       <div className="min-w-0">
-        <RowClickShield>
-          <Link
-            href={validationFileHref(row.path)}
-            className="block truncate font-medium hover:underline hover:underline-offset-4"
-          >
-            {row.name}
-          </Link>
-        </RowClickShield>
+        <div className="flex min-w-0 items-center gap-2">
+          <RowClickShield>
+            <Link
+              href={validationFileHref(row.path)}
+              className="block truncate font-medium hover:underline hover:underline-offset-4"
+            >
+              {row.name}
+            </Link>
+          </RowClickShield>
+          {placed && row.environment && (
+            <span className="flex shrink-0 items-center gap-1">
+              <span className="sr-only">Runs in</span>
+              <Badge variant="outline" className="font-normal">
+                {row.environment.name}
+              </Badge>
+            </span>
+          )}
+        </div>
         {row.reason && tone ? (
           <p
             className={cn("mt-0.5 truncate text-xs", tone)}
@@ -560,9 +625,9 @@ function NameCell({ row, running }: { row: Row; running: boolean }) {
         ) : (
           <p
             className="mt-0.5 truncate font-mono text-xs text-muted-foreground/80"
-            title={row.path}
+            title={row.place}
           >
-            {row.path}
+            {row.place}
           </p>
         )}
       </div>
@@ -606,8 +671,13 @@ type Row = {
   line: number | null;
   /** The newest run that included this file. */
   runId: string | null;
+  /** The environment it belongs to and runs in; null for a file the collection places in none. */
+  environment: { id: string; name: string } | null;
+  /** Where the file is kept, as the second line says it. */
+  place: string;
 };
 
+/** The validations as rows, each with its newest result and the environment it runs in. */
 function useRows(): Row[] {
   const suite = useValidation();
   const runs = suite.history.data;
@@ -615,6 +685,7 @@ function useRows(): Row[] {
     const states = runs ? validationFileStates(suite.files, runs) : null;
     return suite.files.map((file): Row => {
       const state = states?.get(file.path);
+      const own = validationEnvironment(file.path, suite.collection.runsIn);
       let runId: string | null = null;
       let failedStep: Step | null = null;
       for (const run of runs ?? []) {
@@ -646,6 +717,11 @@ function useRows(): Row[] {
       return {
         path: file.path,
         name: validationName(file),
+        environment: own ? { id: own.environment, name: own.name } : null,
+        // The environment is named beside a file whose folder nobody opens.
+        place: validationKeptOutOfSight(file.path, suite.collection)
+          ? file.path.slice(file.path.lastIndexOf("/") + 1)
+          : file.path,
         status,
         runAt: state?.runAt ?? null,
         reason,
@@ -656,7 +732,7 @@ function useRows(): Row[] {
         runId,
       };
     });
-  }, [suite.files, runs, suite.summaries]);
+  }, [suite.files, runs, suite.summaries, suite.collection]);
 }
 
 /**
@@ -693,6 +769,9 @@ function digest(raw: string) {
 function capitalize(s: string) {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
+
+/** The Environment filter's choice that leaves every validation in the list. */
+const EVERY_ENVIRONMENT = "all";
 
 const STATUS_ORDER: Record<FileStatus, number> = {
   failed: 0,

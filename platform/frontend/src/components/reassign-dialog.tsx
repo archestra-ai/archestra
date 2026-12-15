@@ -47,9 +47,11 @@ export function ReassignDialog({
   moving,
   deleted,
   empty,
+  details,
   footerNote,
   headerExtra,
   confirm,
+  progress,
 }: {
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -75,8 +77,15 @@ export function ReassignDialog({
   deleted?: { counts: ReassignDeletedCount[]; note: ReactNode };
   /** The ledger's only line when nothing moves and nothing is deleted. */
   empty?: ReactNode;
+  /** Shown under the ledger, such as what else the move changes. */
+  details?: ReactNode;
   /** Shown under the ledger, such as a failed attempt's message. */
   footerNote?: ReactNode;
+  /**
+   * Once confirmed, for a run the dialog follows step by step: the run takes
+   * the form's place, under its own title and with its own footer.
+   */
+  progress?: { title: string; body: ReactNode; footer: ReactNode };
   confirm: {
     label: string;
     disabled: boolean;
@@ -94,113 +103,132 @@ export function ReassignDialog({
     <FormDialog
       open
       onOpenChange={onOpenChange}
-      title={title}
-      description={description}
+      title={progress?.title ?? title}
+      description={progress ? undefined : description}
       headerExtra={headerExtra}
-      size={movingCount + blockedCount > 0 ? "medium" : "small"}
+      size={movingCount + blockedCount > 0 || progress ? "medium" : "small"}
     >
-      <DialogBody className="space-y-5">
-        {notice}
+      {progress ? (
+        <>
+          <DialogBody>{progress.body}</DialogBody>
+          <DialogStickyFooter className="mt-0">
+            {progress.footer}
+          </DialogStickyFooter>
+        </>
+      ) : (
+        <>
+          <DialogBody className="space-y-5">
+            {notice}
 
-        {picker && (
-          <div className="space-y-2">
-            <Label htmlFor={picker.htmlFor}>{picker.label}</Label>
-            {picker.control}
-            {picker.error ? (
-              <p className="text-destructive text-xs">{picker.error}</p>
-            ) : picker.hint ? (
-              <p className="text-muted-foreground text-xs">{picker.hint}</p>
-            ) : null}
-          </div>
-        )}
+            {picker && (
+              <div className="space-y-2">
+                <Label htmlFor={picker.htmlFor}>{picker.label}</Label>
+                {picker.control}
+                {picker.error ? (
+                  <p className="text-destructive text-xs">{picker.error}</p>
+                ) : picker.hint ? (
+                  <p className="text-muted-foreground text-xs">{picker.hint}</p>
+                ) : null}
+              </div>
+            )}
 
-        <div className="overflow-hidden rounded-md border">
-          {blocked && blockedCount > 0 && (
-            <section className="min-w-0 bg-destructive/[0.03]">
-              <ReassignLedgerHeader
-                icon={<Ban className="size-4" />}
-                title={blocked.title}
-                count={blockedCount}
-                destructive
-              />
-              <ReassignLedgerGroups
-                groups={blocked.groups}
-                className="max-h-56"
-              />
-            </section>
-          )}
-
-          {moving && movingCount > 0 && (
-            <section className={cn("min-w-0", blockedCount > 0 && "border-t")}>
-              <ReassignLedgerHeader
-                icon={<ArrowRight className="size-4" />}
-                title={moving.title}
-                count={movingCount}
-              />
-              <ReassignLedgerGroups
-                groups={moving.groups}
-                className="max-h-72"
-              />
-            </section>
-          )}
-
-          {deleted && deletedTotal > 0 && (
-            <section
-              className={cn(
-                "min-w-0 bg-destructive/[0.03]",
-                movingCount + blockedCount > 0 && "border-t",
+            <div className="overflow-hidden rounded-md border">
+              {blocked && blockedCount > 0 && (
+                // Told as plainly as what moves: it is a list to read, not an error.
+                <section className="min-w-0">
+                  <ReassignLedgerHeader
+                    icon={<Ban className="size-4" />}
+                    title={blocked.title}
+                    count={blockedCount}
+                  />
+                  <ReassignLedgerGroups
+                    groups={blocked.groups}
+                    className="max-h-56"
+                  />
+                </section>
               )}
+
+              {moving && movingCount > 0 && (
+                <section
+                  className={cn("min-w-0", blockedCount > 0 && "border-t")}
+                >
+                  <ReassignLedgerHeader
+                    icon={<ArrowRight className="size-4" />}
+                    title={moving.title}
+                    count={movingCount}
+                  />
+                  <ReassignLedgerGroups
+                    groups={moving.groups}
+                    className="max-h-72"
+                  />
+                </section>
+              )}
+
+              {deleted && deletedTotal > 0 && (
+                <section
+                  className={cn(
+                    "min-w-0 bg-destructive/[0.03]",
+                    movingCount + blockedCount > 0 && "border-t",
+                  )}
+                >
+                  <ReassignLedgerHeader
+                    icon={<Trash2 className="size-4" />}
+                    title={<span>Deleted</span>}
+                    count={deletedTotal}
+                    destructive
+                  />
+                  <ul className="space-y-1 px-3 py-2">
+                    {deleted.counts.map((item) => (
+                      <li
+                        key={item.key}
+                        className="flex items-center gap-2 py-1 text-sm"
+                      >
+                        <item.icon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="flex-1">{item.label}</span>
+                        <span className="font-medium text-destructive tabular-nums">
+                          {item.count}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="px-3 pb-3 text-muted-foreground text-xs">
+                    {deleted.note}
+                  </p>
+                </section>
+              )}
+
+              {movingCount + blockedCount === 0 &&
+                deletedTotal === 0 &&
+                empty && (
+                  <p className="px-3 py-3 text-muted-foreground text-sm">
+                    {empty}
+                  </p>
+                )}
+            </div>
+
+            {details}
+
+            {footerNote}
+          </DialogBody>
+          <DialogStickyFooter className="mt-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
             >
-              <ReassignLedgerHeader
-                icon={<Trash2 className="size-4" />}
-                title={<span>Deleted</span>}
-                count={deletedTotal}
-                destructive
-              />
-              <ul className="space-y-1 px-3 py-2">
-                {deleted.counts.map((item) => (
-                  <li
-                    key={item.key}
-                    className="flex items-center gap-2 py-1 text-sm"
-                  >
-                    <item.icon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="flex-1">{item.label}</span>
-                    <span className="font-medium text-destructive tabular-nums">
-                      {item.count}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="px-3 pb-3 text-muted-foreground text-xs">
-                {deleted.note}
-              </p>
-            </section>
-          )}
-
-          {movingCount + blockedCount === 0 && deletedTotal === 0 && empty && (
-            <p className="px-3 py-3 text-muted-foreground text-sm">{empty}</p>
-          )}
-        </div>
-
-        {footerNote}
-      </DialogBody>
-      <DialogStickyFooter className="mt-0">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => onOpenChange(false)}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={confirm.disabled}
-          onClick={confirm.onConfirm}
-        >
-          {confirm.label}
-        </Button>
-      </DialogStickyFooter>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={confirm.disabled}
+              onClick={confirm.onConfirm}
+            >
+              {confirm.label}
+            </Button>
+          </DialogStickyFooter>
+        </>
+      )}
     </FormDialog>
   );
 }

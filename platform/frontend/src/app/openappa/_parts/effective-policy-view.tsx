@@ -3,6 +3,7 @@
 import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { useGuardrailsEnvironmentEffectivePolicy } from "@/lib/guardrails-policy.query";
 import {
   useEffectivePolicy,
   usePolicyDeclarations,
@@ -13,18 +14,34 @@ import { compositionOf } from "./composition-view";
 import { PolicyPaneEditor, PolicyPaneSkeleton } from "./policy-source-pane";
 
 /**
- * The composed document the runtime actually enforces: the organization's text
+ * The composed document the runtime actually enforces: the policy's text
  * with every included battery's policy folded in. Read-only — the way to change
  * it is to change the text or the batteries it includes. A text the host
  * refused composes to nothing, so the document shown then is the earlier
  * composition the runtime keeps enforcing, or, when none ever opened, the
- * organization's text alone, which enforces nothing. Fills the height its
- * parent gives it.
+ * policy's own text alone, which enforces nothing. For an environment, the
+ * document is the policy as that environment follows it: the built-in
+ * environment's, with the environment's own rules applied. Fills the height
+ * its parent gives it.
  */
-export function EffectivePolicyView() {
+export function EffectivePolicyView({
+  environment = null,
+  environmentPending = false,
+}: {
+  /** The environment to show the policy for, by its id; null shows the one composed for none in particular. */
+  environment?: string | null;
+  /** True while the environment to show is not known yet: no document is shown meanwhile. */
+  environmentPending?: boolean;
+}) {
   const effective = useEffectivePolicy();
+  const environmentEffective =
+    useGuardrailsEnvironmentEffectivePolicy(environment);
   const declarations = usePolicyDeclarations();
-  if (effective.isPending)
+  if (
+    effective.isPending ||
+    environmentPending ||
+    (environment !== null && environmentEffective.isPending)
+  )
     return <PolicyPaneSkeleton className="min-h-0 flex-1" />;
   if (effective.isError || !effective.data)
     return (
@@ -36,7 +53,20 @@ export function EffectivePolicyView() {
         />
       </div>
     );
-  const { content, contentHash, rootRevision, lastError } = effective.data;
+  if (environmentEffective.isError)
+    return (
+      <div className="p-3">
+        <QueryLoadError
+          title="Could not load the effective policy"
+          error={environmentEffective.error}
+          onRetry={() => environmentEffective.refetch()}
+        />
+      </div>
+    );
+  const { contentHash, rootRevision, lastError } = effective.data;
+  // An environment has no document of its own until a policy has composed:
+  // the one composed for none in particular stands in.
+  const content = environmentEffective.data?.content ?? effective.data.content;
   const { served, refusal } = compositionOf(effective.data);
   const hash = contentHash.slice(0, 12);
   // A battery the host holds back folds in as the empty stub, which the
@@ -109,7 +139,7 @@ export function EffectivePolicyView() {
           >
             <span className="font-medium">
               {served.kind === "root_only"
-                ? `${refused(refusal?.rootRevision ?? null)} was refused and no composition opened before it. This is the organization's text alone, which the runtime cannot open, so governed calls are refused.`
+                ? `${refused(refusal?.rootRevision ?? null)} was refused and no composition opened before it. This is the policy's own text alone, which the runtime cannot open, so governed calls are refused.`
                 : served.kind === "previous" && served.rootRevision !== null
                   ? `${refused(refusal?.rootRevision ?? null)} was refused. The runtime still enforces this document, composed from revision ${served.rootRevision}.`
                   : `${refused(refusal?.rootRevision ?? null)} was refused. The runtime still enforces this document, the last one that opened.`}

@@ -28,7 +28,9 @@ import {
 import { POLICY_EDITOR_OPTIONS } from "../../_parts/policy-editor-options";
 import {
   latestFileResult,
+  validationEnvironment,
   validationFileStates,
+  validationKeptOutOfSight,
   validationName,
 } from "../../_parts/validation-run-history";
 import { useValidationHistoryGuard } from "../_parts/use-validation-history-guard";
@@ -72,6 +74,8 @@ function ValidationFileEditor({ path }: { path: string }) {
     defaultValues: restored?.values ?? baselineFile ?? { path, content: "" },
   });
   const file = baselineFile ? form.watch() : undefined;
+  // Whose it is goes by where it is saved, not by a path being typed.
+  const environment = validationEnvironment(path, suite.collection.runsIn);
   const fileDirty = Boolean(
     file && JSON.stringify(file) !== JSON.stringify(baselineFile),
   );
@@ -195,7 +199,8 @@ function ValidationFileEditor({ path }: { path: string }) {
       router.replace(validationFileHref(file.path), { scroll: false });
   }
   return (
-    <div className="space-y-4">
+    // The same distance under the header as the list of validations keeps.
+    <div className="-mt-2 space-y-4">
       <ValidationNotices sourceChanged={sourceChanged} />
       {summary?.error && (
         <InlineNotice variant="error">
@@ -236,6 +241,12 @@ function ValidationFileEditor({ path }: { path: string }) {
                 : null,
               dirty: fileDirty,
               github: suite.github,
+              // With one environment there is nothing to tell apart.
+              environment:
+                suite.collection.environments.length > 1
+                  ? (environment?.name ?? null)
+                  : null,
+              nameOnly: validationKeptOutOfSight(path, suite.collection),
               canWrite: suite.canWrite,
               run: {
                 label: fileDirty ? "Test draft" : "Run file",

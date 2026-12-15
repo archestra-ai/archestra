@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/card";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { WizardFooter } from "@/components/wizard-footer";
+import { useFeature } from "@/lib/config/config.query";
 import {
   CATALOG_NAME_CONFLICT_CODE,
   getCatalogMutationErrorCode,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useServerRulesCarryOver } from "@/lib/openappa-github-sync.query";
 import { useOrganization } from "@/lib/organization.query";
 import { ArchestraCatalogTab } from "../_parts/archestra-catalog-tab";
 import { useCanModifyCatalogItem } from "../_parts/catalog-edit-access";
@@ -56,6 +58,12 @@ export default function NewMcpCatalogItemPage() {
   const cloneSourceId = searchParams.get(MCP_CATALOG_CLONE_QUERY_PARAM);
   const { data: cloneItem } = useInternalMcpCatalogItem(cloneSourceId);
   const cloneSource = cloneItem ?? undefined;
+  // A source with Guardrails rules of its own: saving the clone copies them
+  // for it, whoever saves it.
+  const openappaEnabled = useFeature("openappaEnabled") === true;
+  const carryOver = useServerRulesCarryOver(
+    openappaEnabled && cloneSource ? cloneSource.id : null,
+  ).data;
   // The backend copies the source's stored secrets into the clone only for a
   // caller who may edit the source, the same rule as this check.
   const { canModify: inheritsSecrets } = useCanModifyCatalogItem(cloneSource);
@@ -218,6 +226,13 @@ export default function NewMcpCatalogItemPage() {
                           Adjust anything you like, then save to create a new
                           registry entry.
                         </AlertDescription>
+                        {carryOver?.carried ? (
+                          <AlertDescription>
+                            {carryOver.delivery === "pull_request"
+                              ? "Its Guardrails rules are copied to the clone when you save, through a pull request on the policy repository that merges by itself."
+                              : "Its Guardrails rules are copied to the clone when you save."}
+                          </AlertDescription>
+                        ) : null}
                       </Alert>
                     ) : undefined
                   }

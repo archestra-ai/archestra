@@ -73,7 +73,7 @@ describe("buildGuardrails", () => {
         "suspicious",
         "tool:read",
         "consult:c1",
-        "Organization policy, line 4",
+        "Policy, line 4",
         "/openappa/policy?line=4",
       ],
     ]);

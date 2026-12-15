@@ -48,7 +48,7 @@ export const batteryMatchesQueryKey = (catalogId: string) => [
 ];
 
 /**
- * What the organization's policy text declares and what came of it: every
+ * What the policy's text declares and what came of it: every
  * included battery with its status, servers and credential rows, the aliases
  * no battery declares, the composition's last error and a held GitHub pull.
  */
@@ -73,7 +73,7 @@ export const effectivePolicyQuery = queryOptions({
   },
 });
 
-/** The source TOML of one exact include in the current organization policy. */
+/** The source TOML of one exact include in the current policy. */
 export function useBatteryPolicySource(
   entry: string,
   /**

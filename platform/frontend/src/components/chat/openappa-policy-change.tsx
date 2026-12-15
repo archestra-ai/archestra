@@ -8,12 +8,18 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
 import { validationHref } from "@/lib/openappa-policy-views";
+import { useDefaultEnvironment } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 import {
   isPolicyPreviewTool,
   isPolicySaveTool,
   parsePolicyChange,
   parsePolicyDelivery,
+  type MovedPolicy,
+  type MovedValidations,
+  otherDocuments,
+  parseMovedValidations,
+  parsePolicyMove,
   parsePolicyOutput,
 } from "./openappa-policy-change.utils";
 import { PolicyDiff } from "./policy-diff";
@@ -52,7 +58,16 @@ export function OpenAppaPolicyChange({
   input?: unknown;
 }) {
   const change = parsePolicyChange(output, validationChange, input);
-  if (!change) return null;
+  if (!change) {
+    const moved = validationChange ? null : parsePolicyMove(output);
+    return moved ? (
+      <OpenAppaPolicyMove
+        documents={moved}
+        validations={parseMovedValidations(output)}
+      />
+    ) : null;
+  }
+  const validations = change.moved ? parseMovedValidations(output) : null;
   const path = change.path ?? "organization.appa.toml";
   // Previewing the unsaved starter changes no line.
   const unchanged = change.before === change.after;
@@ -89,11 +104,26 @@ export function OpenAppaPolicyChange({
             : change.diff || policyDiff(change.before, change.after, path),
         })}
       />
+      {change.moved ? (
+        <p className="text-xs text-muted-foreground">
+          {movedSentence(change.moved)}
+        </p>
+      ) : null}
+      {otherDocuments(change).map((document) => (
+        <PolicyDocument key={document.path} document={document} />
+      ))}
+      {validations && <ValidationsTakenAlong validations={validations} />}
+      {change.warnings?.map((warning) => (
+        <InlineNotice key={warning} variant="warning">
+          <TriangleAlert />
+          <InlineNoticeText>{warning}</InlineNoticeText>
+        </InlineNotice>
+      ))}
       {change.rootChange ? (
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">
             The pull request also adds the servers&apos; folder to the
-            organization policy&apos;s include list:
+            policy&apos;s include list:
           </p>
           <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs">
             {change.rootChange}
@@ -111,6 +141,137 @@ export function OpenAppaPolicyChange({
   );
 }
 
+/**
+ * A move of rules between the policies changes several files: each is named,
+ * with its own diff and the errors it would fail with.
+ */
+function OpenAppaPolicyMove({
+  documents,
+  validations,
+}: {
+  documents: MovedPolicy[];
+  validations: MovedValidations | null;
+}) {
+  return (
+    <div className="space-y-3 p-3">
+      {documents.map((document) => (
+        <PolicyDocument key={document.path} document={document} />
+      ))}
+      {validations && <ValidationsTakenAlong validations={validations} />}
+    </div>
+  );
+}
+
+/**
+ * The built-in environment's validations that go along with a move of
+ * servers' rules out of its policy: where each is copied, which leave it,
+ * and which stay and why.
+ */
+function ValidationsTakenAlong({
+  validations,
+}: {
+  validations: MovedValidations;
+}) {
+  const { name: builtIn } = useDefaultEnvironment();
+  if (validations.notCopied)
+    return (
+      <p className="text-xs text-muted-foreground">{validations.notCopied}</p>
+    );
+  const groups = [
+    {
+      title: "Validations copied into environments",
+      files: validations.copied.map(({ file, to }) => ({
+        file,
+        note: `into ${to}`,
+      })),
+    },
+    {
+      title: `Validations removed from ${builtIn}`,
+      files: validations.removed.map((file) => ({ file, note: null })),
+    },
+    {
+      title: `Validations that stay in ${builtIn}`,
+      files: validations.kept.map(({ file, reasons }) => ({
+        file,
+        note: reasons.join("; "),
+      })),
+    },
+  ].filter((group) => group.files.length > 0);
+  return (
+    <div className="space-y-2 text-xs">
+      {groups.map((group) => (
+        <div key={group.title} className="space-y-1">
+          <p className="font-medium">{group.title}</p>
+          <ul className="space-y-0.5 text-muted-foreground">
+            {group.files.map(({ file, note }) => (
+              <li key={file} className="break-words">
+                <span className="font-mono">{file}</span>
+                {note ? <span>{` ${note}`}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One file a change writes: its path, its diff, and the errors it would fail with. */
+export function PolicyDocument({ document }: { document: MovedPolicy }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="font-mono text-xs text-muted-foreground">
+        <span>{document.path}</span>
+        {document.change === "removed" ? (
+          <span> (removed)</span>
+        ) : document.change === "added" ? (
+          <span> (new)</span>
+        ) : null}
+      </p>
+      <PolicyDiff
+        before={document.before}
+        after={document.after}
+        path={document.path}
+        rows={getPolicyDiffRows({
+          before: document.before,
+          after: document.after,
+          diff:
+            document.diff ||
+            policyDiff(document.before, document.after, document.path),
+        })}
+      />
+      {document.errors?.map((error) => (
+        <InlineNotice key={error} variant="error">
+          <TriangleAlert />
+          <span className="font-medium">Policy error</span>
+          <InlineNoticeText>{policyErrorText(error)}</InlineNoticeText>
+        </InlineNotice>
+      ))}
+    </div>
+  );
+}
+
+/** What a change that takes over the policy's file for a server does with that file. */
+function movedSentence(moved: {
+  from: string;
+  removed: boolean;
+  copiedTo: string[];
+}): string {
+  const copies =
+    moved.copiedTo.length > 0
+      ? ` and copies them unchanged into ${moved.copiedTo.join(", ")}`
+      : "";
+  return moved.removed
+    ? `This moves the server's rules out of ${moved.from}${copies}. ${moved.from} is removed.`
+    : `This copies the server's rules out of ${moved.from}${copies}. ${moved.from} stays for now.`;
+}
+
+/** What a local save reports about the policy the runtime now enforces. */
+type SaveHealth = {
+  effective?: { error: string | null; batteries: { status: string }[] };
+  enforcement?: { enabled: boolean; reason?: string };
+};
+
 type SaveResult = {
   tone: "success" | "warning";
   title: string;
@@ -122,10 +283,22 @@ type SaveResult = {
 
 /**
  * What a saved policy change reports: an opened pull request, or a saved
- * revision and whether enforcement now uses it. Null for a preview or a
- * result that is neither.
+ * revision, or the policies a move of rules between them saved, and whether
+ * enforcement now uses it. Null for a preview or a result that is neither.
  */
 export function getPolicySaveResult(output: unknown): SaveResult | null {
+  const moved = parsePolicyOutput(output);
+  if (
+    moved?.stage === "moved" &&
+    Array.isArray(moved.documents) &&
+    moved.documents.length > 0
+  ) {
+    const count = moved.documents.length;
+    return localSaveResult(
+      moved as SaveHealth,
+      `Saved ${count} ${count === 1 ? "policy" : "policies"}`,
+    );
+  }
   const change = parsePolicyDelivery(output);
   const url =
     change?.stage !== "preview" && change?.delivery === "pull_request"
@@ -154,6 +327,14 @@ export function getPolicySaveResult(output: unknown): SaveResult | null {
     (change.revision ?? 0) < 1
   )
     return null;
+  return localSaveResult(change, `Saved revision ${change.revision}`);
+}
+
+/**
+ * A save of local revisions, as one line: whether enforcement now uses them,
+ * or why it does not.
+ */
+function localSaveResult(change: SaveHealth, title: string): SaveResult {
   const healthy =
     change.effective?.error === null &&
     Array.isArray(change.effective.batteries) &&
@@ -161,7 +342,7 @@ export function getPolicySaveResult(output: unknown): SaveResult | null {
   const active = healthy && change.enforcement?.enabled === true;
   return {
     tone: active ? "success" : "warning",
-    title: `Saved revision ${change.revision}`,
+    title,
     detail: active
       ? "enforcement on"
       : change.effective?.error ||
@@ -427,12 +608,16 @@ export function OpenAppaValidationCompletion({ output }: { output: unknown }) {
   return result ? <SaveResultLine result={result} /> : null;
 }
 
+/** Whether a result shows as a diff: one file's change, or each file a move of rules changes. */
 export function isOpenAppaPolicyChange(
   output: unknown,
   validationChange = false,
   input?: unknown,
 ): boolean {
-  return parsePolicyChange(output, validationChange, input) !== null;
+  return (
+    parsePolicyChange(output, validationChange, input) !== null ||
+    (!validationChange && parsePolicyMove(output) !== null)
+  );
 }
 
 /**

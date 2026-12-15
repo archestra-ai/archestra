@@ -27,6 +27,7 @@ import {
 import { useStoredFlag } from "@/components/file-workspace/use-stored-flag";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { useGuardrailsEnvironmentEffectivePolicy } from "@/lib/guardrails-policy.query";
 import {
   type PolicyDeclarations,
   useEffectivePolicy,
@@ -39,6 +40,7 @@ import { compositionOf } from "./_parts/composition-view";
 import { EffectivePolicyView } from "./_parts/effective-policy-view";
 import { GithubManagedPolicyNotice } from "./_parts/github-managed-policy-notice";
 import { OpenAppaChatButton } from "./_parts/openappa-chat-button";
+import { PolicyEnvironmentSelect } from "./_parts/policy-environment-select";
 import { PolicyExplorer } from "./_parts/policy-explorer";
 import {
   POLICY_FILE_KIND,
@@ -69,9 +71,12 @@ import {
 import { ValidationProvider } from "./_parts/validation-context";
 
 /**
- * The Policy page, laid out as an editor: the policy's files in an explorer,
- * the open one read-only beside it with its rules outlined, and one bar on
- * top. It takes the height its page gives it.
+ * The Policy page, laid out as an editor: the selected environment's files
+ * in an explorer, the open one read-only beside it with its rules outlined,
+ * and one bar on top. With more than one environment, the bar chooses the
+ * one whose files and effective policy are shown: the built-in one's are the
+ * policy itself, another's are its own rules. It takes the height its page
+ * gives it.
  */
 export function GuardrailsPolicyEditor() {
   return (
@@ -98,7 +103,19 @@ function PolicyEditor() {
     workspace.active.status !== "active"
       ? BATTERY_PROBLEM[workspace.active.status]
       : null;
-  const suite = workspace.validations;
+  // The problems are those of the validations the workspace lists: the
+  // selected environment's, never another's.
+  const { validations, files } = workspace;
+  const suite = useMemo(() => {
+    if (!validations) return null;
+    const listed = new Set(
+      files.flatMap((file) => (file.kind === "validation" ? [file.path] : [])),
+    );
+    return {
+      ...validations,
+      files: validations.files.filter((file) => listed.has(file.path)),
+    };
+  }, [validations, files]);
   const problems = useMemo(
     () => (suite ? validationProblems(suite) : []),
     [suite],
@@ -151,6 +168,18 @@ function PolicyEditor() {
   }, [hasValidations]);
 
   const isSource = workspace.view === "source";
+  // The policy an environment with no rules of its own follows, one click away.
+  const { builtIn: builtInEnvironment, setEnvironment } = workspace;
+  const builtIn = useMemo(
+    () =>
+      builtInEnvironment
+        ? {
+            name: builtInEnvironment.name,
+            onOpen: () => setEnvironment(builtInEnvironment.id),
+          }
+        : null,
+    [builtInEnvironment, setEnvironment],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -177,6 +206,17 @@ function PolicyEditor() {
           shortcutScope="window"
           quickOpenLabel="Open a policy file"
           quickOpen={policyQuickOpen(workspace)}
+          leading={
+            // One environment leaves nothing to choose.
+            workspace.environment && workspace.environments.length > 1 ? (
+              <PolicyEnvironmentSelect
+                environments={workspace.environments}
+                value={workspace.environment.id}
+                onChange={workspace.setEnvironment}
+                compact
+              />
+            ) : undefined
+          }
           title={<PolicyBarTitle workspace={workspace} />}
           download={download}
           actions={
@@ -258,6 +298,7 @@ function PolicyEditor() {
                       focusLine={workspace.focusLine}
                       onOpenEntry={workspace.open}
                       serverRules={workspace.scoped}
+                      builtIn={builtIn}
                     />
                   </PolicyReadOnlyMessage.Provider>
                 </div>
@@ -283,7 +324,10 @@ function PolicyEditor() {
             value="effective"
             className="flex min-h-0 flex-1 flex-col"
           >
-            <EffectivePolicyView />
+            <EffectivePolicyView
+              environment={workspace.environment?.id ?? null}
+              environmentPending={workspace.environmentsLoading}
+            />
           </TabsContent>
         </FileWorkspace>
       </Tabs>
@@ -302,22 +346,43 @@ function PolicyEditor() {
 function PolicyBarTitle({ workspace }: { workspace: PolicyWorkspace }) {
   const isSource = workspace.view === "source";
   const effective = useEffectivePolicy(!isSource);
+  // With several environments the view shows one's policy, and says whose.
+  const several = workspace.environments.length > 1;
+  const environmentEffective = useGuardrailsEnvironmentEffectivePolicy(
+    !isSource && several ? (workspace.environment?.id ?? null) : null,
+  );
   const { active } = workspace;
   const kind = POLICY_FILE_KIND[active.kind];
   const KindIcon = policyFileIcon(active);
-  if (!isSource)
+  if (!isSource) {
+    // Until a policy has composed, one document stands in for every
+    // environment's: it is nobody's in particular.
+    const environmentName =
+      several &&
+      (environmentEffective.isPending ||
+        typeof environmentEffective.data?.content === "string")
+        ? workspace.environment?.name
+        : undefined;
+    const heading =
+      effective.data && effective.data.lastError !== null
+        ? servedHeading(compositionOf(effective.data))
+        : null;
     return (
       <>
         <span className="shrink-0 font-medium text-foreground">
           Effective policy
         </span>
         <span className="min-w-0 truncate text-[11px] text-muted-foreground">
-          {effective.data && effective.data.lastError !== null
-            ? servedHeading(compositionOf(effective.data))
-            : "What the runtime enforces, batteries included."}
+          {environmentName
+            ? heading
+              ? `${environmentName} · ${heading}`
+              : `What the runtime enforces in ${environmentName} including batteries and self-service MCP guardrails.`
+            : (heading ??
+              "What the runtime enforces including batteries and self-service MCP guardrails.")}
         </span>
       </>
     );
+  }
   return (
     <>
       <KindIcon
@@ -326,7 +391,9 @@ function PolicyBarTitle({ workspace }: { workspace: PolicyWorkspace }) {
       />
       <FilePathLabel path={active.path} />
       <FileKindChip data-testid="policy-file-kind" className={kind.chipClass}>
-        {active.mcpServerRules ? "MCP server rules" : kind.label}
+        {active.mcpServerRules
+          ? "MCP server rules"
+          : POLICY_FILE_KIND[active.kind].label}
       </FileKindChip>
       {active.severity && (
         <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
@@ -457,7 +524,7 @@ function PolicyBarActions({
           <span className="sr-only xl:not-sr-only">Change in chat</span>
         </OpenAppaChatButton>
       )}
-      {/* The composed policy is the organization's: not a server reader's. */}
+      {/* The composed policy is not a server reader's to read. */}
       {!workspace.scoped && (
         <TabsList size="sm" aria-label="Policy view" className="mx-1 h-6">
           <TabsTrigger value="source" className="h-5 text-[11px]">

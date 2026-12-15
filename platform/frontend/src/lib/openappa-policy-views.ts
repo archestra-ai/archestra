@@ -1,13 +1,17 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 /**
- * The query keys of every read of the organization's policy: the text, what it
- * declares, what it composes to, the batteries, each catalog entry's matches,
- * the coverage it gives each tool, its trust and audience levels, its
- * remedies and the GitHub source that may own the text. A write to one moves
- * the rest.
+ * The query keys of every read of the policy: the text, each other
+ * environment's own rules and what it follows, what the text declares, what
+ * it composes to, the batteries, each catalog entry's matches, the coverage
+ * it gives each tool, its trust and audience levels, its remedies and the
+ * GitHub source that may own the text. A write to one moves the rest.
  */
 export const guardrailsPolicyQueryKey = ["guardrails-policy"];
+/** The environments the policy lists, and under it each one's own rules and effective policy. */
+export const guardrailsPolicyEnvironmentsQueryKey = [
+  "guardrails-policy-environments",
+];
 export const appaGithubSyncQueryKey = ["openappa-github-sync"];
 export const batteriesQueryKey = ["openappa-batteries"];
 export const policyDeclarationsQueryKey = ["openappa-policy-declarations"];
@@ -23,6 +27,9 @@ export function invalidatePolicyViews(client: QueryClient) {
     client.invalidateQueries({ queryKey: ["openappa-policy-tests"] }),
     client.invalidateQueries({ queryKey: ["openappa-policy-test-runs"] }),
     client.invalidateQueries({ queryKey: guardrailsPolicyQueryKey }),
+    client.invalidateQueries({
+      queryKey: guardrailsPolicyEnvironmentsQueryKey,
+    }),
     client.invalidateQueries({ queryKey: appaGithubSyncQueryKey }),
     client.invalidateQueries({ queryKey: batteriesQueryKey }),
     client.invalidateQueries({ queryKey: policyDeclarationsQueryKey }),

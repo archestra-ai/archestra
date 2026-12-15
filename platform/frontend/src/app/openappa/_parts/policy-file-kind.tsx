@@ -1,6 +1,7 @@
 import {
   FileCode2,
   FlaskConical,
+  Layers,
   Package,
   Server,
   ShieldCheck,
@@ -8,13 +9,24 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import type { PolicyFile } from "./policy-files";
 
-/** How each kind of policy file is named and coloured wherever it is listed. */
+/**
+ * How each kind of policy file is named and coloured wherever it is listed.
+ * The policy itself keeps one name whatever the built-in environment is
+ * called: it is the organization's, which every environment follows.
+ */
 export const POLICY_FILE_KIND = {
   root: {
     label: "Organization policy",
     section: "Organization policy",
     iconClass: "text-primary",
     chipClass: "border-primary/30 bg-primary/10 text-primary",
+  },
+  environment: {
+    label: "Environment rules",
+    section: "Environment rules",
+    iconClass: "text-pink-600 dark:text-pink-400",
+    chipClass:
+      "border-pink-500/30 bg-pink-500/10 text-pink-700 dark:text-pink-300",
   },
   battery: {
     label: "Battery",
@@ -38,8 +50,14 @@ export const POLICY_FILE_KIND = {
   },
 } as const;
 
+/**
+ * The kinds in the order they are listed. The policy itself and another
+ * environment's own rules are never listed together: each is the first file
+ * of its environment.
+ */
 export const POLICY_FILE_KINDS = [
   "root",
+  "environment",
   "battery",
   "repository",
   "validation",
@@ -49,8 +67,13 @@ export const POLICY_FILE_KINDS = [
 export const INCLUDED_FILES_HINT =
   "Other policy files in your connected repository that the organization policy pulls in with include, such as one rules file per MCP server.";
 
+/** The same of another environment's, which come from its own folder. */
+export const ENVIRONMENT_INCLUDED_FILES_HINT =
+  "Policy files in this environment's folder of your connected repository that its rules pull in with include, such as one rules file per MCP server.";
+
 export function policyFileIcon(file: PolicyFile) {
   if (file.kind === "root") return ShieldCheck;
+  if (file.kind === "environment") return Layers;
   if (file.kind === "battery") return Package;
   if (file.kind === "validation") return FlaskConical;
   return file.mcpServerRules ? Server : FileCode2;

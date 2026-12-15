@@ -14,10 +14,72 @@ type PolicyChange = {
   mcpServer?: { id: string; name: string };
   /** The diff of appa.toml when the change also adds the servers' folder to its include list. */
   rootChange?: string;
+  /**
+   * A server's environment's file that takes over the policy's file for
+   * the server: the file it comes from, whether that file leaves, and the
+   * other environments that get an unchanged copy, by name.
+   */
+  moved?: { from: string; removed: boolean; copiedTo: string[] };
+  /** Every other file the pull request writes, each with its own diff. */
+  documents?: MovedPolicy[];
+  /** What the change leaves in force elsewhere, in plain words. */
+  warnings?: string[];
   /** A pull request that merges by itself once its checks pass. */
   autoMerge?: boolean;
   effective?: { error: string | null; batteries: { status: string }[] };
 };
+
+/**
+ * The built-in environment's validations a move of servers' rules takes
+ * along, as its result tells it: those copied into other environments' own
+ * validations, those that leave the built-in environment's, and those that
+ * stay, with why.
+ */
+export type MovedValidations = {
+  copied: Array<{ file: string; to: string }>;
+  removed: string[];
+  kept: Array<{ file: string; reasons: string[] }>;
+  /** Why nothing is copied, when the copies would not fit. */
+  notCopied?: string;
+};
+
+/**
+ * The validations a result says its move takes along. Null for a result
+ * without any: a policy change's own `validations` are replay results, which
+ * are read elsewhere.
+ */
+export function parseMovedValidations(
+  output: unknown,
+): MovedValidations | null {
+  const validations = parsePolicyOutput(output)?.validations;
+  if (!validations || typeof validations !== "object") return null;
+  const { copied, removed, kept, notCopied } = validations as Record<
+    string,
+    unknown
+  >;
+  if (!Array.isArray(copied) || !Array.isArray(removed) || !Array.isArray(kept))
+    return null;
+  const text = (value: unknown): value is string => typeof value === "string";
+  const moved: MovedValidations = {
+    copied: copied.filter(
+      (item): item is MovedValidations["copied"][number] =>
+        !!item && text(item.file) && text(item.to),
+    ),
+    removed: removed.filter(text),
+    kept: kept.filter(
+      (item): item is MovedValidations["kept"][number] =>
+        !!item &&
+        text(item.file) &&
+        Array.isArray(item.reasons) &&
+        item.reasons.every(text),
+    ),
+    ...(text(notCopied) ? { notCopied } : {}),
+  };
+  return moved.copied.length + moved.removed.length + moved.kept.length > 0 ||
+    moved.notCopied
+    ? moved
+    : null;
+}
 
 /**
  * A policy file's change, from whatever the call left behind. A chat keeps a
@@ -51,6 +113,60 @@ export function parsePolicyChange(
         : null;
   if (before === null) return null;
   return { ...value, delivery, before, after } as PolicyChange;
+}
+
+/** One policy file a move of rules between the policies changes. */
+export type MovedPolicy = {
+  path: string;
+  /** Whether the file comes, changes or leaves; absent when the result does not say. */
+  change?: "added" | "changed" | "removed";
+  before: string;
+  after: string;
+  diff?: string;
+  errors?: string[];
+};
+
+/**
+ * The other files a change to one server's environment's file writes, with
+ * their texts: only those the result kept whole, as a move's are.
+ */
+export function otherDocuments(change: PolicyChange): MovedPolicy[] {
+  return (change.documents ?? []).filter(
+    (document) =>
+      !!document &&
+      typeof document === "object" &&
+      typeof document.path === "string" &&
+      document.path !== change.path &&
+      typeof document.before === "string" &&
+      typeof document.after === "string",
+  );
+}
+
+/**
+ * Each policy file a move of the policy's rules for MCP servers into other
+ * environments' own policies changes, previewed or made. Null for
+ * any other result, for a move that changes nothing, and for one whose texts
+ * the result did not keep: the model's copy has each file's diff alone, and
+ * no file the call sent can undo it.
+ */
+export function parsePolicyMove(output: unknown): MovedPolicy[] | null {
+  const value = parsePolicyOutput(output);
+  if (
+    !value ||
+    (value.stage !== "preview" && value.stage !== "moved") ||
+    !Array.isArray(value.documents) ||
+    value.documents.length === 0
+  )
+    return null;
+  const documents = value.documents.filter(
+    (document): document is MovedPolicy =>
+      !!document &&
+      typeof document === "object" &&
+      typeof document.path === "string" &&
+      typeof document.before === "string" &&
+      typeof document.after === "string",
+  );
+  return documents.length === value.documents.length ? documents : null;
 }
 
 /**
@@ -206,8 +322,8 @@ export function getPolicyOutputPayload(output: unknown): unknown {
 }
 
 /**
- * The tools whose result is a change to a policy file: the organization's
- * policy, or one MCP server's own rules file. A preview shows its diff; the
+ * The tools whose result is a change to a policy file: the policy itself,
+ * an environment's own rules, or one MCP server's own rules file. A preview shows its diff; the
  * call that saves or proposes it shows one result line.
  */
 export function isPolicyChangeTool(shortName: string | null): boolean {

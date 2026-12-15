@@ -13,8 +13,9 @@ import {
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { toBulkOutcome } from "@/lib/bulk-action";
+import { invalidatePolicyViews } from "@/lib/openappa-policy-views";
 import { resolveDefaultEnvironmentId } from "@/lib/resolve-default-environment";
-import { handleApiError, throwOnApiError } from "@/lib/utils/api";
+import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
 export const environmentKeys = {
   all: ["environments"] as const,
@@ -146,7 +147,7 @@ export function useCreateEnvironment() {
     },
     onSuccess: (environment) => {
       if (!environment) return;
-      queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
+      invalidateEnvironmentLists(queryClient);
       toast.success(`${environment.name} added`);
     },
   });
@@ -171,7 +172,7 @@ export function useUpdateEnvironment() {
     },
     onSuccess: (environment) => {
       if (!environment) return;
-      queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
+      invalidateEnvironmentLists(queryClient);
       toast.success(`${environment.name} updated`);
     },
   });
@@ -237,27 +238,36 @@ export function useDeleteEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (
-      params: string | { id: string; targetEnvironmentId?: string },
+      params:
+        | string
+        | {
+            id: string;
+            targetEnvironmentId?: string;
+            /** The caller's dialog says how it went: no toast says it over it. */
+            quiet?: boolean;
+          },
     ) => {
-      const { id, targetEnvironmentId } =
+      const { id, targetEnvironmentId, quiet } =
         typeof params === "string"
-          ? { id: params, targetEnvironmentId: undefined }
+          ? { id: params, targetEnvironmentId: undefined, quiet: false }
           : params;
       const { data, error } = await archestraApiSdk.deleteEnvironment({
         path: { id },
         query: { targetEnvironmentId },
       });
       if (error) {
+        if (quiet) throw toApiError(error);
         handleApiError(error);
         throwOnApiError(error);
       }
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
+    onSuccess: (_data, params) => {
+      invalidateEnvironmentLists(queryClient);
       // Everything that used the environment now lives somewhere else.
       invalidateMovedObjects(queryClient);
-      toast.success("Environment deleted");
+      if (typeof params === "string" || !params.quiet)
+        toast.success("Environment deleted");
     },
     onError: () => {
       queryClient.invalidateQueries({ queryKey: environmentKeys.all });
@@ -287,12 +297,23 @@ export function useBulkDeleteEnvironments() {
     // Resources in a deleted environment fall back to Default by FK, so the
     // catalog and agent lists are stale too.
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
+      invalidateEnvironmentLists(queryClient);
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["internal-mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["agents"] });
     },
   });
+}
+
+/**
+ * The environments' own list, and the Guardrails pages that name each
+ * environment: their selectors follow an added, renamed or deleted one at once.
+ */
+export function invalidateEnvironmentLists(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
+  void invalidatePolicyViews(queryClient);
 }
 
 // ===================================================================

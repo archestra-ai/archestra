@@ -278,6 +278,9 @@ test("no saved runs is distinguished from a history-loading failure", async () =
         directory: "traces",
         activeDirectory: "traces",
         error: null,
+        environments: [{ environment: "default", name: "Default", folder: "" }],
+        environmentsError: null,
+        runsIn: [],
       }),
     ),
   );

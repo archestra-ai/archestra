@@ -1,23 +1,10 @@
 "use client";
 
-import { AlertTriangle, Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { Button } from "@/components/ui/button";
-import { DialogStickyFooter } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
-import { WizardFooter } from "@/components/wizard-footer";
-import { cn } from "@/lib/utils/tailwind";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 
 /**
- * Confirm surface that replaces the host form's footer when a save would
- * cascade-reinstall installed servers — avoids modal stacking. It keeps the
- * host's own footer (`WizardFooter` on a page, `DialogStickyFooter` in a
- * dialog) and its button row, and states the consequence in the shared
- * warning notice above the buttons.
+ * The confirmation a save asks for when it would cascade to installed
+ * servers. It opens over the host form, which stays as it was underneath.
  *
  * `mode` mirrors the backend cascade path: "manual" sets
  * `reinstallRequired: true` (servers stay on old config until the user
@@ -25,8 +12,11 @@ import { cn } from "@/lib/utils/tailwind";
  * (pods briefly restart); "rename" is a pure DB cascade (tools renamed
  * in place, nothing restarts — but connected MCP clients must reload
  * their tool list). Title, body, and CTA all align to the path.
+ *
+ * Render it outside the host's `<form>`: a submit inside a portal still
+ * bubbles through the React tree, and would submit the host form again.
  */
-export function ReinstallConfirmBar({
+export function ReinstallConfirmDialog({
   mode,
   renamed = false,
   newName,
@@ -35,8 +25,6 @@ export function ReinstallConfirmBar({
   isSubmitting,
   onCancel,
   onConfirm,
-  layout = "dialog",
-  className,
 }: {
   mode: "manual" | "auto" | "rename";
   /** A name change rides along with a manual/auto cascade — append the
@@ -49,38 +37,7 @@ export function ReinstallConfirmBar({
   isSubmitting: boolean;
   onCancel: () => void;
   onConfirm: () => void | Promise<void>;
-  /** Which footer the host form uses: a full-page wizard or a dialog. */
-  layout?: "page" | "dialog";
-  className?: string;
 }) {
-  // If Save was clicked while scrolled mid-form, the new footer would
-  // sit off-screen — user would read it as "nothing happened".
-  const barRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    barRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, []);
-
-  // Esc cancels, Enter confirms. Listen on `window` in capture phase so
-  // we fire BEFORE Radix's document-level Esc handler — otherwise Esc
-  // would also close the host dialog (losing the user's form work).
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" && e.key !== "Enter") return;
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      // Block actions while saving — no double-fire, no late cancel.
-      if (isSubmitting) return;
-      if (e.key === "Escape") {
-        onCancel();
-      } else {
-        void onConfirm();
-      }
-    };
-    window.addEventListener("keydown", handler, { capture: true });
-    return () =>
-      window.removeEventListener("keydown", handler, { capture: true });
-  }, [isSubmitting, onCancel, onConfirm]);
-
   const isPlural = !isMultitenant && affectedServerCount > 1;
   const installNoun = `install${isPlural ? "s" : ""}`;
 
@@ -163,68 +120,25 @@ export function ReinstallConfirmBar({
       </>
     ) : null;
 
-  // The ref sits on the notice: it is the part of the bar that must be read
-  // before confirming, and `WizardFooter` does not forward a ref.
-  const notice = (
-    <InlineNotice ref={barRef} variant="warning">
-      <AlertTriangle />
-      <InlineNoticeBody>
-        <span className="font-medium">{title}</span>
-        <InlineNoticeText>
+  return (
+    <DeleteConfirmDialog
+      open
+      // Closing it any way is Cancel; a save under way is not interrupted.
+      onOpenChange={(open) => {
+        if (!open && !isSubmitting) onCancel();
+      }}
+      title={title}
+      description={
+        <>
           {body}
           {renameNote}
-        </InlineNoticeText>
-      </InlineNoticeBody>
-    </InlineNotice>
-  );
-
-  const cancelButton = (
-    <Button
-      type="button"
-      variant="outline"
-      size={layout === "page" ? "sm" : "default"}
-      onClick={onCancel}
-      disabled={isSubmitting}
-    >
-      Cancel
-    </Button>
-  );
-  const confirmButton = (
-    <Button
-      type="button"
-      size={layout === "page" ? "sm" : "default"}
-      onClick={() => onConfirm()}
-      disabled={isSubmitting}
-    >
-      {isSubmitting ? (
-        <>
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Saving…</span>
         </>
-      ) : (
-        <span>{confirmLabel}</span>
-      )}
-    </Button>
-  );
-
-  if (layout === "page") {
-    return (
-      <WizardFooter notice={notice} className={className}>
-        {cancelButton}
-        {confirmButton}
-      </WizardFooter>
-    );
-  }
-
-  return (
-    <DialogStickyFooter
-      className={cn("flex-col items-stretch gap-3 sm:flex-col", className)}
-    >
-      {notice}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        {cancelButton}
-        {confirmButton}
-      </div>
-    </DialogStickyFooter>
+      }
+      isPending={isSubmitting}
+      onConfirm={onConfirm}
+      confirmLabel={confirmLabel}
+      pendingLabel="Saving…"
+      confirmVariant="default"
+    />
   );
 }

@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils/tailwind";
 import { batteriesHref } from "./battery-status";
 import { useOpenAppaChatLaunch } from "./openappa-chat-button";
 import {
+  ENVIRONMENT_INCLUDED_FILES_HINT,
   INCLUDED_FILES_HINT,
   POLICY_FILE_KIND,
   POLICY_FILE_KINDS,
@@ -36,9 +37,10 @@ import { VALIDATION_STATUS_LOOK } from "./policy-validation-pane";
 import type { PolicyWorkspace } from "./use-policy-workspace";
 
 /**
- * The policy's files in the workspace explorer: one section per kind, so the
- * organization policy, the batteries and the repository's files never read
- * as one another, with the files' real folders inside.
+ * The selected environment's files in the workspace explorer: one section
+ * per kind, so the policy itself, the batteries and the repository's files
+ * never read as one another, with the files' real folders inside. Another
+ * environment than the built-in one has its own rules and validations alone.
  */
 export function PolicyExplorer({
   workspace,
@@ -70,9 +72,15 @@ export function PolicyExplorer({
               : POLICY_FILE_KIND[kind].section,
             titleHint:
               kind === "repository" && !workspace.scoped
-                ? INCLUDED_FILES_HINT
+                ? files.some((file) => file.ownerEnvironmentId)
+                  ? ENVIRONMENT_INCLUDED_FILES_HINT
+                  : INCLUDED_FILES_HINT
                 : undefined,
-            count: kind === "root" ? undefined : files.length,
+            // The policy itself and an environment's rules are one file each.
+            count:
+              kind === "root" || kind === "environment"
+                ? undefined
+                : files.length,
             files,
             empty:
               kind === "validation" ? (
@@ -180,7 +188,12 @@ export function PolicyExplorer({
       // sync settings arrive and turn a file into an MCP server's rules.
       fileTooltip={(file) =>
         file.kind === "root" ? (
-          <span>Organization policy</span>
+          <span>{file.label}</span>
+        ) : file.kind === "environment" ? (
+          <span className="flex items-center gap-1.5">
+            <span className="font-medium">{file.label}</span>
+            <span>Environment rules</span>
+          </span>
         ) : file.kind === "battery" ? (
           <span className="flex items-center gap-1.5">
             <span className="font-medium">{file.label}</span>

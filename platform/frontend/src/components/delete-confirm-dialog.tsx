@@ -83,6 +83,8 @@ export function DeleteConfirmDialog({
       title={title}
       description={description}
       size="small"
+      // Room for the close button: a title that wraps would run under it.
+      headerClassName="pr-10"
     >
       <DialogForm
         className="flex min-h-0 flex-1 flex-col"

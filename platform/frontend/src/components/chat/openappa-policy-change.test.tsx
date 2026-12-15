@@ -13,8 +13,9 @@ import {
   test,
   vi,
 } from "vitest";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import {
+  getOpenAppaSaveResult,
   getValidationSaveResult,
   isOpenAppaPreview,
   OpenAppaPolicyChange,
@@ -30,6 +31,11 @@ beforeEach(() => {
   archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
     typeof useHasPermissions
+  >);
+  // Signed out, the organization is not read: its built-in environment keeps
+  // the name it starts with.
+  vi.mocked(useSession).mockReturnValue({ data: null } as ReturnType<
+    typeof useSession
   >);
   sync = {
     enabled: true,
@@ -547,4 +553,166 @@ test("keeps a validation pull request reviewable in the completion card", () => 
     screen.getByRole("link", { name: "Review pull request" }),
   ).toHaveAttribute("href", "https://github.com/example/policies/pull/17");
   expect(screen.getByText(/merge it to apply/)).toBeInTheDocument();
+});
+
+const ROOT_BEFORE =
+  '[policy]\nversion = 2\n\n[[policy.tool]]\nname = "payments_api__refund_payment"\nrequires = { attention = ["blocked"] }\n';
+const LEVEL_AFTER =
+  '[[policy.tool]]\nname = "payments_api__refund_payment"\nrequires = { attention = ["blocked"] }\n';
+const movedDocuments = [
+  {
+    environment: { id: "launch", name: "Launch" },
+    path: "environments/launch/appa.toml",
+    revision: 0,
+    before: "",
+    after: LEVEL_AFTER,
+    valid: true,
+    errors: [],
+  },
+  {
+    environment: null,
+    path: "organization.appa.toml",
+    revision: 1,
+    before: ROOT_BEFORE,
+    after: "[policy]\nversion = 2\n",
+    valid: false,
+    errors: ["unsupported policy: the organization policy cannot be empty"],
+  },
+];
+
+test("a move of rules says which validations it takes along, which leave and which stay", () => {
+  const output = {
+    structuredContent: {
+      stage: "preview",
+      valid: true,
+      documents: movedDocuments,
+      moved: [{ rule: "payments_api__refund_payment", to: ["Launch"] }],
+      kept: [],
+      validations: {
+        version: "tests-v1",
+        copied: [{ file: "traces/refund.appa", to: "Explore and Launch" }],
+        removed: ["traces/refund.appa"],
+        kept: [
+          {
+            file: "traces/export.appa",
+            reasons: ["Staging has payments_api and holds no export.appa"],
+          },
+        ],
+      },
+    },
+  };
+  render(withQueries(<OpenAppaPolicyChange output={output} />));
+  const group = (title: string) =>
+    screen.getByText(title).parentElement as HTMLElement;
+  expect(group("Validations copied into environments")).toHaveTextContent(
+    "traces/refund.appa into Explore and Launch",
+  );
+  // The built-in environment is named as the organization names it.
+  expect(group("Validations removed from Default")).toHaveTextContent(
+    "traces/refund.appa",
+  );
+  expect(group("Validations that stay in Default")).toHaveTextContent(
+    "traces/export.appa Staging has payments_api and holds no export.appa",
+  );
+});
+
+test("a policy change's replayed validations are not read as validations a move takes along", () => {
+  const output = {
+    structuredContent: {
+      stage: "preview",
+      valid: true,
+      documents: movedDocuments,
+      moved: [],
+      kept: [],
+      validations: { status: "passed", files: [] },
+    },
+  };
+  render(<OpenAppaPolicyChange output={output} />);
+  expect(screen.getAllByLabelText("Policy diff")).toHaveLength(2);
+  expect(screen.queryByText(/^Validations /)).not.toBeInTheDocument();
+});
+
+test("a preview of moving rules between policies shows each file it changes as its own diff", () => {
+  const output = {
+    structuredContent: {
+      stage: "preview",
+      valid: false,
+      documents: movedDocuments,
+      moved: [{ rule: "payments_api__refund_payment", to: ["Launch"] }],
+      kept: [],
+    },
+  };
+  expect(
+    isOpenAppaPreview({
+      shortName: "preview_guardrails_policy_change",
+      output,
+    }),
+  ).toBe(true);
+  render(<OpenAppaPolicyChange output={output} />);
+
+  const [level, root] = screen.getAllByLabelText("Policy diff");
+  expect(screen.getByText("environments/launch/appa.toml")).toBeVisible();
+  expect(level).toHaveTextContent(
+    'Added: name = "payments_api__refund_payment"',
+  );
+  expect(level).not.toHaveTextContent("Removed:");
+  expect(screen.getByText("organization.appa.toml")).toBeVisible();
+  expect(root).toHaveTextContent(
+    'Removed: name = "payments_api__refund_payment"',
+  );
+  expect(root).not.toHaveTextContent("Added:");
+  // Each file's errors are shown, without the runtime's prefix.
+  expect(
+    screen.getByText("the organization policy cannot be empty"),
+  ).toBeVisible();
+});
+
+test.each([
+  [
+    "keeps each file's diff alone",
+    movedDocuments.map(({ before: _before, after: _after, ...document }) => ({
+      ...document,
+      diff: "@@ -0,0 +1 @@\n+x\n",
+    })),
+  ],
+  ["changes nothing", []],
+])(
+  "a move whose result %s is shown as the plain result",
+  (_name, documents) => {
+    const output = {
+      content: JSON.stringify({ stage: "preview", valid: true, documents }),
+    };
+    expect(
+      isOpenAppaPreview({
+        shortName: "preview_guardrails_policy_change",
+        output,
+      }),
+    ).toBe(false);
+    const { container } = render(<OpenAppaPolicyChange output={output} />);
+    expect(container).toBeEmptyDOMElement();
+  },
+);
+
+test("a move that saved several policies reports them in one line", () => {
+  const output = {
+    structuredContent: {
+      stage: "moved",
+      valid: true,
+      documents: movedDocuments.map((document) => ({
+        ...document,
+        revision: document.revision + 1,
+        previousRevision: document.revision,
+      })),
+      effective: { error: null, batteries: [{ status: "active" }] },
+      enforcement: { enabled: true, turnedOn: false },
+    },
+  };
+  expect(
+    getOpenAppaSaveResult({ shortName: "update_guardrails_policy", output }),
+  ).toBe("policy");
+  render(withQueries(<OpenAppaPolicyCompletion output={output} />));
+  expect(screen.getByText("Saved 2 policies")).toBeInTheDocument();
+  expect(screen.getByText(/enforcement on/)).toBeInTheDocument();
+  expect(screen.queryByText(/Saved revision/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
 });

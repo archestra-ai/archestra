@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { useFeature } from "@/lib/config/config.query";
 import {
   type EnvironmentDependent,
   type EnvironmentWithAssignedCount,
@@ -8,6 +9,12 @@ import {
   useEnvironmentDependents,
   useEnvironments,
 } from "@/lib/environment.query";
+import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
+import {
+  useAppaGithubSync,
+  useServerRulesMovePreviews,
+  useServerRulesMoveProgresses,
+} from "@/lib/openappa-github-sync.query";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
 
@@ -17,8 +24,33 @@ vi.mock("@/lib/environment.query", () => ({
   useEnvironments: vi.fn(),
 }));
 vi.mock("@/lib/organization.query");
+vi.mock("@/lib/config/config.query");
+vi.mock("@/lib/mcp/internal-mcp-catalog.query", () => ({
+  useUpdateInternalMcpCatalogItem: vi.fn(),
+}));
+vi.mock("@/lib/openappa-github-sync.query", () => ({
+  useAppaGithubSync: vi.fn(),
+  useServerRulesMovePreview: vi.fn(),
+  useServerRulesMovePreviews: vi.fn(),
+  useServerRulesMoveProgress: vi.fn(),
+  useServerRulesMoveProgresses: vi.fn(),
+}));
+
+type Preview = NonNullable<
+  ReturnType<typeof useServerRulesMovePreviews>[number]["data"]
+>;
+type Progress = NonNullable<
+  ReturnType<typeof useServerRulesMoveProgresses>[number]["data"]
+>;
+type Folders = NonNullable<
+  NonNullable<
+    ReturnType<typeof useAppaGithubSync>["data"]
+  >["environmentFolders"]
+>;
 
 const mutate = vi.fn();
+const remove = vi.fn();
+const move = vi.fn();
 const onClose = vi.fn();
 const target = {
   id: "source",
@@ -58,6 +90,70 @@ function setDependents(
   } as ReturnType<typeof useEnvironmentDependents>);
 }
 
+/** What each server's move was read to do, by its catalog id. */
+function setPreviews(byId: Record<string, Preview | Error>) {
+  vi.mocked(useServerRulesMovePreviews).mockImplementation(
+    ({ catalogIds }) =>
+      catalogIds.map((id) => {
+        const read = byId[id];
+        return read instanceof Error
+          ? { data: undefined, isError: true, error: read }
+          : { data: read, isError: false, error: null };
+      }) as ReturnType<typeof useServerRulesMovePreviews>,
+  );
+}
+
+/** Each server's pull request as last read, by its catalog id. */
+function setProgress(byId: Record<string, Progress | null>) {
+  vi.mocked(useServerRulesMoveProgresses).mockImplementation(
+    ({ servers }) =>
+      servers.map(({ catalogId }) => ({
+        data: byId[catalogId] ?? null,
+        refetch: async () => ({ data: byId[catalogId] ?? null }),
+      })) as unknown as ReturnType<typeof useServerRulesMoveProgresses>,
+  );
+}
+
+/** The repository's folders as Git sync's status says them. */
+function setFolders(folders?: Folders) {
+  const data = { environmentFolders: folders };
+  vi.mocked(useAppaGithubSync).mockReturnValue({
+    data,
+    refetch: async () => ({ data }),
+  } as unknown as ReturnType<typeof useAppaGithubSync>);
+}
+
+const PULL = { number: 7, url: "https://github.com/acme/policies/pull/7" };
+
+/** A move of `server` that takes one rule from Retiring's policy to Keep's. */
+function carried(server: string, delivery: Preview["delivery"]): Preview {
+  const rule = `[[policy.tool]]\nname = "${server}__read"\ndelta = {}\n`;
+  return {
+    from: "Retiring",
+    to: "Keep",
+    delivery,
+    outcome: "moves",
+    documents: [
+      {
+        path: "environments/keep/appa.toml",
+        change: "changed",
+        before: "",
+        after: rule,
+        diff: `--- a/environments/keep/appa.toml\n+++ b/environments/keep/appa.toml\n@@ -0,0 +1,3 @@\n+[[policy.tool]]\n+name = "${server}__read"\n+delta = {}\n`,
+        kind: "policy",
+        environment: "Keep",
+      },
+    ],
+  };
+}
+
+const NOTHING: Preview = {
+  from: "Retiring",
+  to: "Keep",
+  delivery: "policy",
+  outcome: "none",
+};
+
 async function pick(name: string) {
   const user = userEvent.setup();
   await user.click(screen.getByRole("combobox", { name: "Move to" }));
@@ -65,14 +161,45 @@ async function pick(name: string) {
   return user;
 }
 
+/** The footer's Close button: the dialog's corner has one of that name too. */
+function footerClose(dialog: HTMLElement) {
+  const button = within(dialog)
+    .getAllByRole("button", { name: "Close" })
+    .find((candidate) => !candidate.querySelector(".sr-only"));
+  if (!button) throw new Error("The dialog has no Close button in its footer");
+  return button;
+}
+
+/** A promise a test settles when it wants the request to answer. */
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("DeleteEnvironmentDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(useDeleteEnvironment).mockReturnValue({
       mutate,
+      mutateAsync: remove,
       isPending: false,
       isError: false,
     } as unknown as ReturnType<typeof useDeleteEnvironment>);
+    remove.mockReset().mockResolvedValue(undefined);
+    vi.mocked(useUpdateInternalMcpCatalogItem).mockReturnValue({
+      mutateAsync: move,
+    } as unknown as ReturnType<typeof useUpdateInternalMcpCatalogItem>);
+    move.mockReset().mockResolvedValue({});
+    // Without Guardrails, unless a test turns them on.
+    vi.mocked(useFeature).mockReturnValue(false);
+    setPreviews({});
+    setProgress({});
+    setFolders();
     vi.mocked(useDefaultEnvironment).mockReturnValue({
       name: "Default",
       namespace: null,
@@ -158,16 +285,24 @@ describe("DeleteEnvironmentDialog", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Move and delete" }),
     );
-    expect(mutate).toHaveBeenCalledWith(
-      { id: "source", targetEnvironmentId: "target" },
-      expect.any(Object),
-    );
+    // Everything moves with the delete, and the dialog stays to say so.
+    expect(remove).toHaveBeenCalledWith({
+      id: "source",
+      targetEnvironmentId: "target",
+      quiet: true,
+    });
+    expect(move).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", {
+      name: "Retiring deleted",
+    });
+    expect(dialog).toHaveTextContent("1 object moved to Keep");
+    expect(dialog).toHaveTextContent("Retiring deleted");
     expect(onClose).not.toHaveBeenCalled();
-    mutate.mock.calls[0][1].onSuccess();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  test("explains why the destination refuses objects and lists them first", async () => {
+  test("lists the objects the destination refuses first, each with its own reason", async () => {
     const reason =
       "Connects to example.com, but Keep blocks all outbound internet.";
     setDependents([
@@ -182,13 +317,28 @@ describe("DeleteEnvironmentDialog", () => {
     ]);
     render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
     await pick("Keep");
+    // Each object says why it can't move, once: no line sums them up again.
     expect(screen.getAllByText(reason)).toHaveLength(2);
-    expect(
-      screen.getByText(
-        /2 MCP servers connect to the internet, but Keep blocks all outbound internet\. They're listed under "Can't move" below/,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/listed under/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/2 MCP servers connect/)).not.toBeInTheDocument();
     expect(screen.getByText(/Can't move to/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Move and delete" }),
+    ).toBeDisabled();
+  });
+
+  test("says when an MCP server's Guardrails rules can't move with it", async () => {
+    const reason =
+      "Keep environment policy already defines guardrails for Example tools. Move Example tools there on its own first, to choose which rules it follows.";
+    setDependents([
+      dependent({ blockedCode: "guardrails", blockedReason: reason }),
+    ]);
+    render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+    await pick("Keep");
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Guardrails rules that can't move to Keep/),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Move and delete" }),
     ).toBeDisabled();
@@ -198,10 +348,11 @@ describe("DeleteEnvironmentDialog", () => {
     render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
     const user = await pick("Default");
     await user.click(screen.getByRole("button", { name: "Move and delete" }));
-    expect(mutate).toHaveBeenCalledWith(
-      { id: "source", targetEnvironmentId: "default" },
-      expect.any(Object),
-    );
+    expect(remove).toHaveBeenCalledWith({
+      id: "source",
+      targetEnvironmentId: "default",
+      quiet: true,
+    });
   });
 
   test("keeps the ordinary confirmation for unused environments", async () => {
@@ -237,14 +388,267 @@ describe("DeleteEnvironmentDialog", () => {
     },
   );
 
-  test("keeps the dialog open after a failed deletion", () => {
-    vi.mocked(useDeleteEnvironment).mockReturnValue({
-      mutate,
-      isPending: false,
-      isError: true,
-    } as unknown as ReturnType<typeof useDeleteEnvironment>);
+  test("a delete that fails says why on its row, and the dialog stays open", async () => {
+    remove.mockRejectedValue(new Error("Keep is out of room."));
     render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
-    expect(screen.getByText(/Retiring was not deleted/)).toBeInTheDocument();
+    const user = await pick("Keep");
+    await user.click(screen.getByRole("button", { name: "Move and delete" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Deleting Retiring",
+    });
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent("Retiring was not deleted"),
+    );
+    expect(dialog).toHaveTextContent(
+      "Keep is out of room. Anything already moved stays in its new environment; review what's left and try again.",
+    );
     expect(onClose).not.toHaveBeenCalled();
+    await user.click(footerClose(dialog));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  describe("with Guardrails", () => {
+    beforeEach(() => {
+      vi.mocked(useFeature).mockReturnValue(true);
+      setDependents([
+        dependent({ id: "crm", name: "crm" }),
+        dependent({ id: "notes", name: "notes" }),
+        dependent({ kind: "agent", id: "agent", name: "Triage" }),
+      ]);
+    });
+
+    test("shows what each server's move does with its rules before it is confirmed", async () => {
+      setPreviews({ crm: carried("crm", "policy"), notes: NOTHING });
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      // Nothing is read, or said, before a destination is picked.
+      expect(screen.queryByText(/Guardrails rules/)).not.toBeInTheDocument();
+      await pick("Keep");
+      expect(useServerRulesMovePreviews).toHaveBeenLastCalledWith({
+        catalogIds: ["crm", "notes"],
+        environmentId: "target",
+        enabled: true,
+      });
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveTextContent(
+        "The Guardrails rules related to crm will change accordingly. Review below.",
+      );
+      expect(
+        within(dialog).getByRole("heading", { name: "Policy of Keep" }),
+      ).toBeInTheDocument();
+      expect(dialog).toHaveTextContent("environments/keep/appa.toml");
+      expect(dialog).toHaveTextContent('name = "crm__read"');
+      expect(
+        screen.getByRole("button", { name: "Move and delete" }),
+      ).toBeEnabled();
+    });
+
+    test("says so when no server has rules to take", async () => {
+      setPreviews({ crm: NOTHING, notes: NOTHING });
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      await pick("Keep");
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        "No Guardrails rules will be moved with the MCP servers. They have no own Guardrails rules in Retiring environment.",
+      );
+    });
+
+    test("waits for every server's rules to be read before it can be confirmed", async () => {
+      setPreviews({ crm: carried("crm", "policy") });
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      await pick("Keep");
+      expect(
+        screen.getByText("Checking what happens to the Guardrails rules…"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Move and delete" }),
+      ).toBeDisabled();
+    });
+
+    test("says why when the rules could not be read, and is not confirmed", async () => {
+      setPreviews({
+        crm: new Error("The policy repository did not answer."),
+        notes: NOTHING,
+      });
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      await pick("Keep");
+      expect(
+        screen.getByText("Could not check the Guardrails rules"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("The policy repository did not answer."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Move and delete" }),
+      ).toBeDisabled();
+    });
+
+    test("moves each server in turn, then the rest with the delete, and follows it row by row", async () => {
+      setPreviews({ crm: carried("crm", "policy"), notes: NOTHING });
+      const first = pending<object>();
+      const second = pending<object>();
+      const removed = pending<undefined>();
+      move
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      remove.mockReturnValue(removed.promise);
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      const user = await pick("Keep");
+      await user.click(screen.getByRole("button", { name: "Move and delete" }));
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "Deleting Retiring",
+      });
+      // The first server moves; the others wait their turn.
+      expect(move).toHaveBeenCalledExactlyOnceWith({
+        id: "crm",
+        data: { environmentId: "target" },
+        environmentBefore: "source",
+        quietGuardrails: "always",
+      });
+      expect(dialog).toHaveTextContent("Moving crm to Keep…");
+      expect(dialog).toHaveTextContent("notes moves to Keep");
+      expect(dialog).toHaveTextContent("1 other object moves to Keep");
+      expect(dialog).toHaveTextContent(
+        "Retiring is deleted once everything has moved",
+      );
+      // A run under way is not closed.
+      expect(footerClose(dialog)).toBeDisabled();
+      await user.keyboard("{Escape}");
+      expect(onClose).not.toHaveBeenCalled();
+
+      first.resolve({ guardrailsRules: { state: "applied" } });
+      await waitFor(() => expect(move).toHaveBeenCalledTimes(2));
+      expect(move).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: "notes" }),
+      );
+      expect(dialog).toHaveTextContent("crm moved to Keep");
+      expect(dialog).toHaveTextContent(
+        "Guardrails rules moved to the policy of Keep",
+      );
+      expect(remove).not.toHaveBeenCalled();
+
+      second.resolve({});
+      await waitFor(() =>
+        expect(remove).toHaveBeenCalledWith({
+          id: "source",
+          targetEnvironmentId: "target",
+          quiet: true,
+        }),
+      );
+      expect(dialog).toHaveTextContent("notes moved to Keep");
+      // A server with no rules to take says so with no row of its own.
+      expect(dialog).not.toHaveTextContent("so nothing moved with it");
+      expect(dialog).toHaveTextContent("Moving 1 other object to Keep…");
+      expect(dialog).toHaveTextContent("Deleting Retiring…");
+
+      removed.resolve(undefined);
+      await screen.findByRole("dialog", { name: "Retiring deleted" });
+      expect(dialog).toHaveTextContent("1 other object moved to Keep");
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+
+    test("with Git sync, follows each server's pull request and the one for the environment's folder", async () => {
+      setPreviews({ crm: carried("crm", "pull_request"), notes: NOTHING });
+      // A pull request an earlier move of notes opened is not this run's.
+      setProgress({
+        notes: { state: "applied", pullRequest: { ...PULL, number: 3 } },
+      });
+      const looked = "2026-01-01T10:00:00.000Z";
+      setFolders({
+        state: "current",
+        changes: [],
+        autoMerge: true,
+        checkedAt: looked,
+      });
+      move.mockResolvedValueOnce({
+        guardrailsRules: { state: "pending", pullRequest: PULL, reason: "" },
+      });
+      const view = render(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      const user = await pick("Keep");
+      await user.click(screen.getByRole("button", { name: "Move and delete" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Retiring deleted",
+      });
+      expect(within(dialog).getByRole("link", { name: "#7" })).toHaveAttribute(
+        "href",
+        PULL.url,
+      );
+      expect(dialog).toHaveTextContent(
+        "Waiting for its checks, then it merges by itself",
+      );
+      expect(dialog).not.toHaveTextContent("#3");
+      // The folders were last looked at before the delete: nothing to say yet.
+      expect(dialog).toHaveTextContent(
+        "Checking its folder on the policy repository…",
+      );
+
+      // The server's pull request is held, and the folder's one opens.
+      setProgress({
+        crm: {
+          state: "opened",
+          pullRequest: PULL,
+          held: "a review is required",
+        },
+      });
+      setFolders({
+        state: "pull_open",
+        changes: ["Marks environments/retiring deleted."],
+        pull: { number: 8, url: "https://github.com/acme/policies/pull/8" },
+        autoMerge: true,
+        checkedAt: "2026-01-01T10:00:05.000Z",
+      });
+      view.rerender(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      expect(dialog).toHaveTextContent(
+        "The pull request did not merge by itself: a review is required.",
+      );
+      expect(within(dialog).getByRole("link", { name: "#8" })).toHaveAttribute(
+        "href",
+        "https://github.com/acme/policies/pull/8",
+      );
+      expect(dialog).toHaveTextContent(
+        "opened on the policy repository. Marks environments/retiring deleted.",
+      );
+
+      // Merged and applied, the folders match again.
+      setFolders({
+        state: "current",
+        changes: [],
+        autoMerge: true,
+        checkedAt: "2026-01-01T10:00:40.000Z",
+      });
+      view.rerender(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      expect(
+        within(dialog).getByRole("link", { name: "#8" }),
+      ).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent(
+        "Nothing is left to change on the policy repository",
+      );
+    });
+
+    test("a server that cannot move stops the run before the delete", async () => {
+      setPreviews({ crm: carried("crm", "policy"), notes: NOTHING });
+      move.mockRejectedValueOnce(new Error("Keep refuses crm."));
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      const user = await pick("Keep");
+      await user.click(screen.getByRole("button", { name: "Move and delete" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Deleting Retiring",
+      });
+      await waitFor(() =>
+        expect(dialog).toHaveTextContent("crm stays in Retiring"),
+      );
+      expect(dialog).toHaveTextContent("Keep refuses crm.");
+      expect(dialog).toHaveTextContent("Retiring was not deleted");
+      expect(move).toHaveBeenCalledOnce();
+      expect(remove).not.toHaveBeenCalled();
+      await user.click(footerClose(dialog));
+      expect(onClose).toHaveBeenCalledOnce();
+    });
   });
 });

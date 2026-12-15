@@ -24,7 +24,7 @@ export type ValidationSuite = ReturnType<typeof useSuite>;
 const ValidationContext = createContext<ValidationSuite | null>(null);
 
 /**
- * The organization's validation files with their runs, for the Policy page.
+ * The validation files with their runs, for the Policy page.
  * It never stands in the page's way: `useValidationSuite` is null for a
  * reader without the policy permission, while the files load, and when they
  * fail to load.

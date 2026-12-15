@@ -9,12 +9,13 @@ import {
 import { VALIDATION_STATUS_LOOK } from "./policy-validation-pane";
 import type { PolicyWorkspace } from "./use-policy-workspace";
 
-/** Every policy file for the workspace's palette, grouped by kind. */
+/** Every file the workspace lists for the selected environment, for its palette, grouped by kind. */
 export function policyQuickOpen(workspace: PolicyWorkspace): QuickOpenConfig {
   return {
     title: "Open a policy file",
-    description:
-      "Search the organization policy, batteries, included files and validations.",
+    description: workspace.files.some((file) => file.kind === "environment")
+      ? "Search the environment's rules, included files and validations."
+      : "Search the organization policy, batteries, included files and validations.",
     onSelect: (key) => {
       const file = workspace.files.find((candidate) => candidate.key === key);
       if (file) workspace.open(file.entry);

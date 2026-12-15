@@ -5,7 +5,10 @@ import type {
   ArchiveFile,
   WorkspaceDownload,
 } from "@/components/file-workspace/download-zip";
-import { guardrailsPolicyQuery } from "@/lib/guardrails-policy.query";
+import {
+  guardrailsEnvironmentPolicyQuery,
+  guardrailsPolicyQuery,
+} from "@/lib/guardrails-policy.query";
 import {
   batteryPolicySourceQuery,
   effectivePolicyQuery,
@@ -14,11 +17,13 @@ import type { PolicyFile } from "./policy-files";
 import type { PolicyWorkspace } from "./use-policy-workspace";
 
 /**
- * Every file of the policy for the bar's download button: the root at its
- * repository path, each battery and repository file it includes, the
- * validations, and the composed policy the runtime enforces. A reader of MCP
- * servers' rules gets their rules files and nothing else. Files are fetched
- * on click, from the same queries the editor reads them with.
+ * The files the workspace lists, for the bar's download button, with the
+ * composed policy the runtime enforces. For the built-in environment: the
+ * policy itself at its repository path, each battery and repository file it
+ * includes, and that environment's validations. For another: its own rules
+ * when it has any, and its validations. A reader of MCP servers' rules gets
+ * their rules files and nothing else. Files are fetched on click, from the
+ * same queries the editor reads them with.
  */
 export function usePolicyDownload(
   workspace: PolicyWorkspace,
@@ -31,12 +36,27 @@ export function usePolicyDownload(
     files: async () => {
       const sources = await Promise.all(
         files.map(async (file): Promise<ArchiveFile | null> => {
-          // An unavailable battery has no source to read; validations
-          // arrive with their content below.
-          if (file.disabled || file.kind === "validation") return null;
+          // An unavailable battery has no source to read.
+          if (file.disabled) return null;
+          if (file.kind === "validation") {
+            const content = validations?.files.find(
+              (item) => item.path === file.path,
+            )?.content;
+            return content === undefined ? null : { path: file.path, content };
+          }
           if (file.kind === "root") {
             const policy = await queryClient.fetchQuery(guardrailsPolicyQuery);
             return policy ? { path: file.path, content: policy.content } : null;
+          }
+          if (file.kind === "environment") {
+            if (!file.environmentId) return null;
+            const rules = await queryClient.fetchQuery(
+              guardrailsEnvironmentPolicyQuery(file.environmentId),
+            );
+            // An environment with no rules of its own has no file to give.
+            return rules && rules.content.trim() !== ""
+              ? { path: file.path, content: rules.content }
+              : null;
           }
           const source = await queryClient.fetchQuery(
             batteryPolicySourceQuery(file.entry ?? file.path, {
@@ -51,10 +71,6 @@ export function usePolicyDownload(
         : await queryClient.fetchQuery(effectivePolicyQuery);
       return [
         ...sources.filter((file): file is ArchiveFile => file !== null),
-        ...(validations?.files ?? []).map(({ path, content }) => ({
-          path,
-          content,
-        })),
         ...(effective?.content
           ? [{ path: EFFECTIVE_POLICY_PATH, content: effective.content }]
           : []),

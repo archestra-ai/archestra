@@ -967,6 +967,78 @@ test("without the permission to sync a server's tools, an unsynced server cannot
   expect(screen.getByRole("button", { name: "Attach" })).toBeDisabled();
 });
 
+test("servers that share a tool prefix across environments are listed apart, each beside its environment's name", async () => {
+  const production = "2f1e0d9c-8b7a-4f6e-9d5c-4b3a2f1e0d9c";
+  const restricted = "6e5d4c3b-2a19-4087-9f6e-5d4c3b2a1908";
+  type PolicyEnvironment =
+    archestraApiTypes.GetGuardrailsPolicyEnvironmentsResponses["200"][number];
+  const listed = (id: string, name: string): PolicyEnvironment => ({
+    id,
+    name,
+    isDefault: id === "default",
+    newServersDefault: id === "default",
+    hasOverrides: false,
+    revision: 0,
+    servers: 1,
+    canUpdate: true,
+  });
+  batteries = [
+    githubBattery([
+      install(),
+      install({ id: "install-2", catalogId: otherCatalogId }),
+    ]),
+  ];
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        servers: [
+          { target: "code", environment: "default", catalogId },
+          {
+            target: "code",
+            environment: production,
+            catalogId: otherCatalogId,
+          },
+          // In an environment the reader may not open.
+          {
+            target: "code",
+            environment: restricted,
+            catalogId: freshCatalogId,
+          },
+        ],
+      }),
+    ],
+  });
+  server.use(
+    http.get(`${baseUrl}/api/guardrails-policy/environments`, () =>
+      HttpResponse.json([
+        listed("default", "Default"),
+        listed(production, "Production"),
+      ]),
+    ),
+  );
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  show();
+  const dialog = await entry("github");
+  const serverRow = (name: string) => {
+    const row = within(dialog)
+      .getAllByRole("listitem")
+      .find((item) => within(item).queryByText(name, { exact: true }));
+    if (!row) throw new Error(`No server row for ${name}`);
+    return row;
+  };
+
+  expect(await within(serverRow("Code")).findByText("Default")).toBeVisible();
+  expect(within(serverRow("Docs")).getByText("Production")).toBeVisible();
+  // No name is shown rather than an id nobody can read.
+  const unnamed = serverRow("Fresh");
+  expect(unnamed).not.toHaveTextContent(restricted);
+  expect(within(unnamed).queryByText("Default")).not.toBeInTheDocument();
+  expect(within(unnamed).queryByText("Production")).not.toBeInTheDocument();
+  // The tool prefix alone does not tell the three apart.
+  expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+  errors.mockRestore();
+});
+
 test("detaching a server deletes that server's install alone", async () => {
   let deleted: string | null = null;
   batteries = [
@@ -1329,7 +1401,7 @@ test("with self-service on, a server's editor without the permission to update g
   server.use(
     githubSyncSource(),
     http.get(`${baseUrl}/api/openappa/github-sync/self-service`, () =>
-      HttpResponse.json({ enabled: true }),
+      HttpResponse.json({ enabled: true, closedEnvironments: [] }),
     ),
     // Code and Fresh are theirs to edit; Docs is not.
     http.get(`${baseUrl}/api/internal_mcp_catalog`, () =>
@@ -1388,7 +1460,7 @@ test("with self-service on, a server's editor without the permission to update g
                 server: { id: catalogId, name: "Code", toolPrefix: "code" },
               },
             ],
-            // They say they edit the servers, not the organization's policy.
+            // They say they edit the servers, not the policy.
             { serverEditor: true },
           ) ?? "",
       })}`,
@@ -1424,7 +1496,7 @@ test("a server's editor stages up to 21 server changes, as many as one save asks
   server.use(
     githubSyncSource(),
     http.get(`${baseUrl}/api/openappa/github-sync/self-service`, () =>
-      HttpResponse.json({ enabled: true }),
+      HttpResponse.json({ enabled: true, closedEnvironments: [] }),
     ),
     http.get(`${baseUrl}/api/internal_mcp_catalog`, () =>
       HttpResponse.json([
@@ -1515,7 +1587,7 @@ test("with self-service on, a server's editor changes no battery the policy incl
   server.use(
     githubSyncSource(),
     http.get(`${baseUrl}/api/openappa/github-sync/self-service`, () =>
-      HttpResponse.json({ enabled: true }),
+      HttpResponse.json({ enabled: true, closedEnvironments: [] }),
     ),
     http.get(`${baseUrl}/api/internal_mcp_catalog`, () =>
       HttpResponse.json([
@@ -1550,7 +1622,7 @@ test("with self-service off, a reader without the permission to update guardrail
   server.use(
     githubSyncSource(),
     http.get(`${baseUrl}/api/openappa/github-sync/self-service`, () =>
-      HttpResponse.json({ enabled: false }),
+      HttpResponse.json({ enabled: false, closedEnvironments: [] }),
     ),
     http.get(`${baseUrl}/api/internal_mcp_catalog`, () =>
       HttpResponse.json([

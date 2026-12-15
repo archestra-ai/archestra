@@ -21,6 +21,7 @@ import {
   vi,
 } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import type { PolicyEnvironment } from "@/lib/guardrails-policy.query";
 import { usePathname, useSearchParams } from "@/lib/navigation";
 import { invalidatePolicyViews } from "@/lib/openappa-policy-views";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
@@ -102,6 +103,44 @@ const effective = {
   lastErrorAt: null,
   composition: current,
 };
+const environmentsUrl = `${origin}/api/guardrails-policy/environments`;
+const PRODUCTION = "6a1f0c4e-2b3d-4e5f-8a9b-0c1d2e3f4a5b";
+const STAGING = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+/** An environment with rules of its own, as the policy lists it. */
+function environment(
+  fields: Partial<PolicyEnvironment> & Pick<PolicyEnvironment, "id" | "name">,
+): PolicyEnvironment {
+  return {
+    isDefault: false,
+    newServersDefault: false,
+    hasOverrides: true,
+    revision: 1,
+    servers: 1,
+    canUpdate: true,
+    ...fields,
+  };
+}
+/** The built-in environment of an organization that never added another. */
+const builtIn = environment({
+  id: "default",
+  name: "Default",
+  isDefault: true,
+  newServersDefault: true,
+  hasOverrides: false,
+  revision: 0,
+  servers: 0,
+});
+/** The environments the policy lists, in its order. */
+let environments: PolicyEnvironment[];
+/** Each environment's own rules, by its id; one left out has none. */
+let environmentRules: Record<string, string>;
+/** The files each environment's own rules include, by its id; none for one left out. */
+let environmentFiles: Record<
+  string,
+  { path: string; name: string; mcpServerRules: boolean; content: string }[]
+>;
+/** Each environment's effective policy, by its id; one left out has none composed. */
+let environmentEffective: Record<string, string>;
 let effectiveRequests = 0;
 let pushState: MockInstance<typeof window.history.pushState>;
 const server = setupServer();
@@ -109,6 +148,9 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });
   // The file palette scrolls its selected item into view; jsdom has no layout.
   Element.prototype.scrollIntoView = vi.fn();
+  // The environment select captures the pointer, which jsdom lacks.
+  Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
+  Element.prototype.releasePointerCapture = vi.fn();
 });
 beforeEach(() => {
   vi.mocked(authClient.getSession).mockResolvedValue({
@@ -123,7 +165,35 @@ beforeEach(() => {
     .mockImplementation(() => {});
   window.localStorage.clear();
   effectiveRequests = 0;
+  environments = [builtIn];
+  environmentRules = {};
+  environmentFiles = {};
+  environmentEffective = {};
   server.use(
+    http.get(environmentsUrl, () => HttpResponse.json(environments)),
+    http.get(`${environmentsUrl}/:environment/files`, ({ params }) =>
+      HttpResponse.json({
+        files: environmentFiles[String(params.environment)] ?? [],
+      }),
+    ),
+    http.get(`${environmentsUrl}/:environment`, ({ params }) => {
+      const id = String(params.environment);
+      const rules = environmentRules[id] ?? "";
+      return HttpResponse.json({
+        organizationId: "org",
+        environmentRef: id,
+        revision: rules ? 1 : 0,
+        content: rules,
+        contentHash: "hash",
+        updatedBy: null,
+        updatedAt: null,
+      });
+    }),
+    http.get(`${environmentsUrl}/:environment/effective`, ({ params }) =>
+      HttpResponse.json({
+        content: environmentEffective[String(params.environment)] ?? null,
+      }),
+    ),
     http.get(`${origin}/api/user/permissions`, () =>
       HttpResponse.json(makeUserPermissions()),
     ),
@@ -184,6 +254,13 @@ function validations(files: { path: string; content: string }[]) {
     directory: "tests",
     activeDirectory: "tests",
     error: null,
+    environments: [{ environment: "default", name: "Default", folder: "" }],
+    environmentsError: null,
+    runsIn: files.map((file) => ({
+      path: file.path,
+      environment: "default",
+      name: "Default",
+    })),
   };
 }
 
@@ -209,9 +286,7 @@ test("the policy source says how an editor can change it", async () => {
   mount();
 
   expect(
-    await screen.findByRole("textbox", {
-      name: "Organization guardrails policy",
-    }),
+    await screen.findByRole("textbox", { name: "Guardrails policy" }),
   ).toHaveAttribute("readonly");
   expect(
     await screen.findByRole("img", {
@@ -232,9 +307,7 @@ test("a reader sees the policy without a change action", async () => {
   mount();
 
   expect(
-    await screen.findByRole("textbox", {
-      name: "Organization guardrails policy",
-    }),
+    await screen.findByRole("textbox", { name: "Guardrails policy" }),
   ).toHaveAttribute("readonly");
   expect(
     screen.getByRole("img", {
@@ -267,9 +340,7 @@ test("a repository-owned policy points editors to its repository", async () => {
   mount();
 
   expect(
-    await screen.findByRole("textbox", {
-      name: "Organization guardrails policy",
-    }),
+    await screen.findByRole("textbox", { name: "Guardrails policy" }),
   ).toHaveAttribute("readonly");
   expect(
     await screen.findByRole("img", {
@@ -288,7 +359,7 @@ test("a repository-owned policy points editors to its repository", async () => {
     "href",
     "https://github.com/example/policies/blob/main/appa.toml",
   );
-  // The repository names the root file; the explorer shows it under that name.
+  // The repository names the policy's file; the explorer shows it under that name.
   expect(
     within(screen.getByRole("navigation", { name: "Policy files" })).getByRole(
       "button",
@@ -300,7 +371,7 @@ test("a repository-owned policy points editors to its repository", async () => {
   ).not.toBeInTheDocument();
 });
 
-test("the explorer separates the organization policy from its batteries, and a battery opens as one", async () => {
+test("the explorer separates the policy from its batteries, and a battery opens as one", async () => {
   const githubEntry = "batteries/github/appa.toml";
   server.use(
     http.get(declarationsUrl, () =>
@@ -329,9 +400,7 @@ test("the explorer separates the organization policy from its batteries, and a b
     }),
   ).toHaveValue('[[policy.tool]]\nname = "mcp/github/get_commit"\n');
   expect(
-    screen.queryByRole("textbox", {
-      name: "Organization guardrails policy",
-    }),
+    screen.queryByRole("textbox", { name: "Guardrails policy" }),
   ).not.toBeInTheDocument();
 
   const explorer = screen.getByRole("navigation", { name: "Policy files" });
@@ -350,7 +419,7 @@ test("the explorer separates the organization policy from its batteries, and a b
       name: /policy\.toml\s*Needs a credential/,
     }),
   ).not.toHaveAttribute("aria-current");
-  // The bar names what is open, so a battery never reads as the organization's text.
+  // The bar names what is open, so a battery never reads as the policy's own text.
   expect(screen.getByTestId("policy-file-kind")).toHaveTextContent("Battery");
 
   await userEvent.click(
@@ -372,9 +441,7 @@ test("the file palette searches batteries by their status and opens the chosen f
     ),
   );
   mount();
-  await screen.findByRole("textbox", {
-    name: "Organization guardrails policy",
-  });
+  await screen.findByRole("textbox", { name: "Guardrails policy" });
 
   await userEvent.click(
     screen.getByRole("button", { name: "Open a policy file" }),
@@ -644,9 +711,7 @@ test("the effective policy is fetched only once its view is selected", async () 
     }),
   );
   mount();
-  await screen.findByRole("textbox", {
-    name: "Organization guardrails policy",
-  });
+  await screen.findByRole("textbox", { name: "Guardrails policy" });
   expect(
     screen.queryByRole("textbox", { name: "Effective guardrails policy" }),
   ).not.toBeInTheDocument();
@@ -718,9 +783,7 @@ test("the composed view lists no stub while every battery is active", async () =
 test("the files and the rule outline show only in the Source view", async () => {
   mount();
   expect(
-    await screen.findByRole("textbox", {
-      name: "Organization guardrails policy",
-    }),
+    await screen.findByRole("textbox", { name: "Guardrails policy" }),
   ).toHaveAttribute("readonly");
   // A revision label beside a read-only source reads as unsaved edits.
   expect(screen.queryByText(/^Revision \d+$/)).not.toBeInTheDocument();
@@ -737,9 +800,7 @@ test("the files and the rule outline show only in the Source view", async () => 
 
   // The choice is remembered for the next visit.
   mount();
-  await screen.findByRole("textbox", {
-    name: "Organization guardrails policy",
-  });
+  await screen.findByRole("textbox", { name: "Guardrails policy" });
   await userEvent.click(
     await screen.findByRole("button", { name: "Show files" }),
   );
@@ -757,7 +818,9 @@ test("the files and the rule outline show only in the Source view", async () => 
     screen.queryByRole("complementary", { name: "Rule outline" }),
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText("What the runtime enforces, batteries included."),
+    screen.getByText(
+      "What the runtime enforces including batteries and self-service MCP guardrails.",
+    ),
   ).toBeVisible();
 });
 
@@ -786,6 +849,7 @@ test("a member with no Guardrails permission sees only their MCP servers' rules 
     http.get(declarationsUrl, refuse),
     http.get(effectiveUrl, refuse),
     http.get(url, refuse),
+    http.get(environmentsUrl, refuse),
     http.get(`${origin}/api/openappa/battery-policy-source`, refuse),
     http.get(`${origin}/api/openappa/server-rules/files`, () =>
       HttpResponse.json({
@@ -815,7 +879,7 @@ test("a member with no Guardrails permission sees only their MCP servers' rules 
   );
   mount();
 
-  // The first file opens: there is no organization policy to land on.
+  // The first file opens: the policy itself is not theirs to land on.
   expect(
     await screen.findByRole("textbox", { name: `${payments} TOML` }),
   ).toHaveValue(`# ${payments}\n${text}`);
@@ -828,7 +892,7 @@ test("a member with no Guardrails permission sees only their MCP servers' rules 
   expect(
     within(explorer).getByRole("button", { name: "payments_api.toml" }),
   ).toBeVisible();
-  // The composed policy is the organization's.
+  // The composed policy is not theirs to read.
   expect(
     screen.queryByRole("tab", { name: "Effective" }),
   ).not.toBeInTheDocument();
@@ -1193,4 +1257,453 @@ test("a battery whose rules are off says why in plain words, and its settings op
   expect(within(dialog).getByText("Notion rules")).toBeVisible();
   // The reader stays on the file they were reading.
   expect(pushState).not.toHaveBeenCalled();
+});
+
+/** The built-in environment beside one with rules of its own and one without. */
+function severalEnvironments() {
+  environments = [
+    builtIn,
+    environment({ id: PRODUCTION, name: "Production" }),
+    environment({ id: STAGING, name: "Staging", hasOverrides: false }),
+  ];
+}
+const environmentSelect = () =>
+  screen.findByRole("combobox", { name: "Environment" });
+const explorerSections = () =>
+  within(screen.getByRole("navigation", { name: "Policy files" }))
+    .getAllByRole("button", { expanded: true })
+    .map((button) => button.textContent);
+
+test("with several environments, the page opens on the built-in one, and the URL names any other", async () => {
+  severalEnvironments();
+  mount();
+
+  const select = await environmentSelect();
+  expect(select).toHaveTextContent("Default");
+  // Its value names an environment: no caption stands before it.
+  expect(screen.queryByText("Environment")).not.toBeInTheDocument();
+  await userEvent.click(select);
+  // As the API orders them: the built-in one first.
+  expect(
+    screen
+      .getAllByRole("option")
+      .map((option) => within(option).getByText(/^[A-Z][a-z]+$/).textContent),
+  ).toEqual(["Default", "Production", "Staging"]);
+  await userEvent.click(screen.getByRole("option", { name: /^Staging/ }));
+  expect(lastUrl()).toBe(`/openappa/policy?environment=${STAGING}`);
+  cleanup();
+
+  // The URL's environment is the one shown; the built-in one is left out of it.
+  mount(`environment=${STAGING}`);
+  expect(await environmentSelect()).toHaveTextContent("Staging");
+  await userEvent.click(await environmentSelect());
+  await userEvent.click(screen.getByRole("option", { name: /^Default/ }));
+  expect(lastUrl()).toBe("/openappa/policy");
+  cleanup();
+
+  // The open view stays where it was.
+  mount(`view=effective&environment=${STAGING}`);
+  await userEvent.click(await environmentSelect());
+  await userEvent.click(screen.getByRole("option", { name: /^Production/ }));
+  expect(lastUrl()).toBe(
+    `/openappa/policy?view=effective&environment=${PRODUCTION}`,
+  );
+});
+
+test("every environment's option says how it stands to the built-in one, and each can be chosen", async () => {
+  severalEnvironments();
+  mount();
+
+  await userEvent.click(await environmentSelect());
+  expect(
+    screen.getAllByRole("option").map((option) => option.textContent),
+  ).toEqual([
+    "DefaultEvery environment follows it",
+    "ProductionHas its own rules",
+    "StagingFollows Default",
+  ]);
+  // Read aloud, the name and its status are two sentences.
+  expect(
+    screen.getByRole("option", { name: "Production. Has its own rules" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: /^Staging/ })).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+
+test("a link to an environment the reader cannot open shows the built-in one", async () => {
+  severalEnvironments();
+  mount("environment=4d3c2b1a-0f9e-4d8c-8b7a-6f5e4d3c2b1a");
+
+  expect(await environmentSelect()).toHaveTextContent("Default");
+  expect(
+    await screen.findByRole("textbox", { name: "Guardrails policy" }),
+  ).toHaveValue(content);
+});
+
+test("one environment leaves nothing to choose, and the policy keeps its name", async () => {
+  mount();
+
+  await screen.findByRole("textbox", { name: "Guardrails policy" });
+  expect(explorerSections()[0]).toBe("Organization policy");
+  expect(screen.getByTestId("policy-file-kind")).toHaveTextContent(
+    "Organization policy",
+  );
+  expect(
+    screen.queryByRole("button", { name: "Environment rules" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("combobox", { name: "Environment" }),
+  ).not.toBeInTheDocument();
+});
+
+/** Default's battery and validation, beside a validation of Production's own. */
+function filesOfTwoEnvironments() {
+  const own = {
+    path: "environments/Production/merge.appa",
+    content: "# Merges need a review\n",
+  };
+  server.use(
+    http.get(declarationsUrl, () =>
+      HttpResponse.json({
+        ...declarations,
+        batteries: [battery("acme", "active", 3)],
+      }),
+    ),
+    http.get(`${origin}/api/openappa/policy-tests`, () =>
+      HttpResponse.json({
+        ...validations([smoke, own]),
+        environments: [
+          { environment: "default", name: "Default", folder: "" },
+          {
+            environment: PRODUCTION,
+            name: "Production",
+            folder: "environments/Production",
+          },
+        ],
+        runsIn: [
+          { path: smoke.path, environment: "default", name: "Default" },
+          { path: own.path, environment: PRODUCTION, name: "Production" },
+        ],
+      }),
+    ),
+    http.post(`${origin}/api/openappa/policy-tests/inspect`, () =>
+      HttpResponse.json({
+        files: [
+          { path: smoke.path, error: null },
+          { path: own.path, error: null },
+        ],
+      }),
+    ),
+  );
+}
+
+test("the built-in environment lists the policy's files, named after it, and nothing of another environment", async () => {
+  severalEnvironments();
+  filesOfTwoEnvironments();
+  mount();
+
+  const explorer = within(
+    screen.getByRole("navigation", { name: "Policy files" }),
+  );
+  await explorer.findByRole("button", { name: /^Batteries/ });
+  await explorer.findByRole("button", { name: /smoke\.appa/ });
+  expect(explorerSections()[0]).toBe("Organization policy");
+  expect(screen.getByTestId("policy-file-kind")).toHaveTextContent(
+    "Organization policy",
+  );
+  expect(
+    explorer.queryByRole("button", { name: "Environment rules" }),
+  ).not.toBeInTheDocument();
+  expect(
+    explorer.queryByRole("button", { name: /merge\.appa/ }),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Open a policy file" }),
+  );
+  await screen.findByPlaceholderText("Go to file");
+  expect(
+    screen.getByText(
+      "Search the organization policy, batteries, included files and validations.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: /acme/ })).toBeVisible();
+  expect(
+    screen.queryByRole("option", { name: /Merges need a review/ }),
+  ).not.toBeInTheDocument();
+});
+
+test("the problems panel lists the failures of the selected environment's validations alone", async () => {
+  severalEnvironments();
+  filesOfTwoEnvironments();
+  // Production's validation failed in the latest run; Default's passed.
+  const run = recordedRun("run-1", "2026-01-01T10:00:00.000Z", false);
+  server.use(
+    http.get(`${origin}/api/openappa/policy-tests/runs`, () =>
+      HttpResponse.json([
+        {
+          ...run,
+          files: [
+            ...run.files.filter((file) => file.path === smoke.path),
+            {
+              path: "environments/Production/merge.appa",
+              contentHash: "c",
+              assertionCount: 1,
+              status: "failed",
+              durationMs: 20,
+              steps: [
+                {
+                  line: 3,
+                  tool: "mcp/github/merge_pull_request",
+                  expected: "deny",
+                  actual: "allow",
+                  status: "failed",
+                  reasons: ["No rule of Production's asked for a review."],
+                },
+              ],
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  const failure = { name: /mcp\/github\/merge_pull_request.*expected deny/ };
+
+  mount();
+  await within(
+    screen.getByRole("navigation", { name: "Policy files" }),
+  ).findByRole("button", { name: /smoke\.appa/ });
+  expect(
+    within(
+      await screen.findByRole("region", { name: "Validation problems" }),
+    ).queryByRole("button", failure),
+  ).not.toBeInTheDocument();
+  cleanup();
+
+  mount(`environment=${PRODUCTION}`);
+  expect(
+    await within(
+      await screen.findByRole("region", { name: "Validation problems" }),
+    ).findByRole("button", failure),
+  ).toBeVisible();
+});
+
+test("another environment lists its own rules and validations alone, and a file the link names is ignored", async () => {
+  severalEnvironments();
+  filesOfTwoEnvironments();
+  const rules = '[[policy.tool]]\nname = "mcp/github/merge_pull_request"\n';
+  environmentRules = { [PRODUCTION]: rules };
+  // A link left over from the built-in environment's files.
+  mount(`${entryQuery("acme/policy.toml")}&environment=${PRODUCTION}`);
+
+  expect(
+    await screen.findByRole("textbox", {
+      name: "Production environment rules",
+    }),
+  ).toHaveValue(rules);
+  expect(
+    screen.getByRole("textbox", { name: "Production environment rules" }),
+  ).toHaveAttribute("readonly");
+  expect(screen.getByTestId("policy-file-kind")).toHaveTextContent(
+    "Environment rules",
+  );
+  expect(
+    screen.getByRole("button", { name: "Open a policy file" }),
+  ).toHaveTextContent("environments/Production/appa.toml");
+  const explorer = within(
+    screen.getByRole("navigation", { name: "Policy files" }),
+  );
+  await explorer.findByRole("button", { name: /merge\.appa/ });
+  expect(explorerSections().slice(0, 2)).toEqual([
+    "Environment rules",
+    "environments/Production",
+  ]);
+  expect(explorer.getByRole("button", { name: "appa.toml" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  // Nothing of the policy every environment follows is listed here.
+  expect(
+    explorer.queryByRole("button", { name: /^Batteries/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    explorer.queryByRole("button", { name: /smoke\.appa/ }),
+  ).not.toBeInTheDocument();
+
+  // Its rules are outlined like any file's, and one opens at its line.
+  await userEvent.click(
+    await within(
+      screen.getByRole("complementary", { name: "Rule outline" }),
+    ).findByRole("button", { name: /merge_pull_request/ }),
+  );
+  expect(lastUrl()).toBe(`/openappa/policy?line=2&environment=${PRODUCTION}`);
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Open a policy file" }),
+  );
+  await screen.findByPlaceholderText("Go to file");
+  expect(
+    screen.getByText(
+      "Search the environment's rules, included files and validations.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("option", { name: /Merges need a review/ }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("option", { name: /acme/ }),
+  ).not.toBeInTheDocument();
+});
+
+test("another environment lists the files its rules include from its own folder, and one opens with its text and its rules outlined", async () => {
+  severalEnvironments();
+  filesOfTwoEnvironments();
+  const path = "environments/production/mcp/payments_api.toml";
+  const text = '[[policy.tool]]\nname = "payments_api__refund_payment"\n';
+  environmentRules = { [PRODUCTION]: 'include = ["mcp/*.toml"]\n' };
+  environmentFiles = {
+    [PRODUCTION]: [
+      {
+        path,
+        name: "mcp/payments_api.toml",
+        mcpServerRules: true,
+        content: text,
+      },
+    ],
+  };
+  mount(`environment=${PRODUCTION}`);
+
+  const explorer = within(
+    screen.getByRole("navigation", { name: "Policy files" }),
+  );
+  await userEvent.click(
+    await explorer.findByRole("button", { name: /payments_api\.toml/ }),
+  );
+  expect(lastUrl()).toBe(
+    `/openappa/policy?entry=${encodeURIComponent(path)}&environment=${PRODUCTION}`,
+  );
+  cleanup();
+
+  // Read with the environment it belongs to, not as a file of the policy.
+  mount(`${entryQuery(path)}&environment=${PRODUCTION}`);
+  expect(
+    await screen.findByRole("textbox", { name: "mcp/payments_api.toml TOML" }),
+  ).toHaveValue(text);
+  expect(screen.getByTestId("policy-file-kind")).toHaveTextContent(
+    "MCP server rules",
+  );
+  // Listed under the heading the policy's own included files have.
+  expect(
+    explorerSections().some((section) => section?.startsWith("Included files")),
+  ).toBe(true);
+  expect(
+    await within(
+      screen.getByRole("complementary", { name: "Rule outline" }),
+    ).findByRole("button", { name: /refund_payment/ }),
+  ).toBeVisible();
+});
+
+test("a link to an environment's own rules opens the policy itself for the built-in environment", async () => {
+  severalEnvironments();
+  environmentRules = { [STAGING]: "# staging\n" };
+  const rulesEntry = entryQuery("environment:rules");
+  mount(rulesEntry);
+
+  expect(
+    await screen.findByRole("textbox", { name: "Guardrails policy" }),
+  ).toHaveValue(content);
+  expect(await environmentSelect()).toHaveTextContent("Default");
+  cleanup();
+
+  // The same link opens the rules of any other environment the URL names.
+  mount(`${rulesEntry}&environment=${STAGING}`);
+  expect(
+    await screen.findByRole("textbox", { name: "Staging environment rules" }),
+  ).toHaveValue("# staging\n");
+  expect(
+    screen.getByRole("button", { name: "Open a policy file" }),
+  ).toHaveTextContent("environments/Staging/appa.toml");
+});
+
+test("an environment with no rules of its own says whose policy it follows, one click from it", async () => {
+  severalEnvironments();
+  mount(`environment=${STAGING}`);
+
+  expect(
+    await screen.findByText(
+      "Staging has no rules of its own and follows Default's policy.",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("textbox", { name: "Staging environment rules" }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("button", { name: "View Default's policy" }),
+  );
+  expect(lastUrl()).toBe("/openappa/policy");
+});
+
+test("an environment's rules offer the chat only to a reader who may change that environment", async () => {
+  environments = [
+    builtIn,
+    environment({ id: PRODUCTION, name: "Production", canUpdate: false }),
+    environment({ id: STAGING, name: "Staging" }),
+  ];
+  environmentRules = {
+    [PRODUCTION]: "# production\n",
+    [STAGING]: "# staging\n",
+  };
+  mount(`environment=${STAGING}`);
+
+  await screen.findByRole("textbox", { name: "Staging environment rules" });
+  expect(
+    await screen.findByRole("img", {
+      name: "Read-only. Change this policy with the configuration agent in chat.",
+    }),
+  ).toBeVisible();
+  expect(
+    await screen.findByRole("link", { name: "Change in chat" }),
+  ).toHaveAttribute("href", "/chat?agentId=appa-agent");
+  cleanup();
+
+  mount(`environment=${PRODUCTION}`);
+  await screen.findByRole("textbox", { name: "Production environment rules" });
+  expect(
+    await screen.findByRole("img", {
+      name: "Read-only. Ask an administrator to change this policy.",
+    }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("link", { name: "Change in chat" }),
+  ).not.toBeInTheDocument();
+});
+
+test("the effective view shows the selected environment's policy and says whose it is", async () => {
+  severalEnvironments();
+  const production = `${effective.content}[production]\n`;
+  environmentEffective = { [PRODUCTION]: production };
+  mount(`view=effective&environment=${PRODUCTION}`);
+
+  expect(
+    await screen.findByRole("textbox", { name: "Effective guardrails policy" }),
+  ).toHaveValue(production);
+  expect(
+    screen.getByText(
+      "What the runtime enforces in Production including batteries and self-service MCP guardrails.",
+    ),
+  ).toBeVisible();
+  cleanup();
+
+  // Nothing has composed for Staging yet: one document stands in, as nobody's in particular.
+  mount(`view=effective&environment=${STAGING}`);
+  expect(
+    await screen.findByRole("textbox", { name: "Effective guardrails policy" }),
+  ).toHaveValue(effective.content);
+  expect(
+    await screen.findByText(
+      "What the runtime enforces including batteries and self-service MCP guardrails.",
+    ),
+  ).toBeVisible();
 });

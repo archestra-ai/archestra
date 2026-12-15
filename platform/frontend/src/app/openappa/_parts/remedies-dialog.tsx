@@ -120,7 +120,7 @@ function RemediesDialogContent({
         <div className="space-y-1">
           <DialogTitle>Authorities and sanitizers</DialogTitle>
           <DialogDescription>
-            {`Who can unblock a blocked call, and what each one may unblock. ${all.length} declared by the root policy${batteries > 0 ? ` and ${batteries} ${batteries === 1 ? "battery" : "batteries"}` : ""}.`}
+            {`Who can unblock a blocked call, and what each one may unblock. ${all.length} declared by the policy${batteries > 0 ? ` and ${batteries} ${batteries === 1 ? "battery" : "batteries"}` : ""}.`}
           </DialogDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -188,7 +188,7 @@ function RemediesDialogContent({
                         <span>
                           {group.battery
                             ? batteryDisplayName(group.battery)
-                            : "Root policy"}
+                            : "Policy"}
                         </span>
                         <span className="font-normal">{` · ${group.remedies.length}`}</span>
                       </TableCell>

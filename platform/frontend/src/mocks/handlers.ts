@@ -236,10 +236,44 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/openappa/credential-bindings", []),
   // Git sync's self-service reads: off, with no protection or App to show,
   // as a deployment that never set it up answers.
-  ...getJson("/api/openappa/github-sync/self-service", { enabled: false }),
+  ...getJson("/api/openappa/github-sync/self-service", {
+    enabled: false,
+    closedEnvironments: [],
+  }),
+  // A clone carries no Guardrails over unless a test says its source has some.
+  ...getJson("/api/openappa/server-rules/carry-over/:catalogId", {
+    carried: false,
+    delivery: "policy",
+  }),
   // A reader without the Guardrails permission asks which MCP servers' rules
   // files they may open: none, so the Policy page stays closed to them.
   ...getJson("/api/openappa/server-rules/files", { files: [] }),
+  // The policy's environments: the built-in one alone, whose policy is the
+  // policy itself, as a deployment that never added an environment answers.
+  ...getJson("/api/guardrails-policy/environments", [
+    {
+      id: "default",
+      name: "Default",
+      isDefault: true,
+      newServersDefault: true,
+      hasOverrides: false,
+      revision: 0,
+      servers: 0,
+      canUpdate: true,
+    },
+  ] satisfies archestraApiTypes.GetGuardrailsPolicyEnvironmentsResponses[200]),
+  ...getJson("/api/guardrails-policy/environments/:environment", {
+    organizationId: "org",
+    environmentRef: "default",
+    revision: 0,
+    content: "",
+    contentHash: "",
+    updatedBy: null,
+    updatedAt: null,
+  } satisfies archestraApiTypes.GetGuardrailsEnvironmentPolicyResponses[200]),
+  ...getJson("/api/guardrails-policy/environments/:environment/effective", {
+    content: null,
+  } satisfies archestraApiTypes.GetGuardrailsEnvironmentEffectivePolicyResponses[200]),
   ...getJson("/api/openappa/github-sync/protection", null),
   ...getJson("/api/openappa/github-sync/app-grants", null),
   ...getJson("/api/openappa/github-sync/app-permissions", null),
@@ -330,6 +364,9 @@ export const handlers: HttpHandler[] = [
     directory: "tests",
     activeDirectory: "tests",
     error: null,
+    environments: [{ environment: "default", name: "Default", folder: "" }],
+    environmentsError: null,
+    runsIn: [],
   }),
   ...getJson("/api/openappa/policy-tests/runs", []),
   // A session trace reads its guardrail checks and label history; none by default.

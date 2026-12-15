@@ -42,6 +42,19 @@ type McpCatalogLabelValuesQuery = NonNullable<
 type UpdateInternalMcpCatalogItemParams =
   archestraApiTypes.UpdateInternalMcpCatalogItemData["path"] & {
     data: archestraApiTypes.UpdateInternalMcpCatalogItemData["body"];
+    /**
+     * The environment the server is in before the save, null for the built-in
+     * one: a save that moves it says so when it reports what became of its
+     * Guardrails rules.
+     */
+    environmentBefore?: string | null;
+    /**
+     * The caller shows what became of the server's Guardrails rules, and
+     * why a save was refused, itself: no toast says it over its dialog.
+     * `always` for a caller that also shows rules saved at once, which are
+     * otherwise still worth a toast.
+     */
+    quietGuardrails?: boolean | "always";
   };
 
 /**
@@ -56,10 +69,20 @@ export const REMOTE_SERVER_URL_NOT_ALLOWED_CODE =
 /**
  * `internal_code` the backend sets when a name is already used by another
  * root catalog in the same environment (tool names embed the catalog name,
- * so duplicates would route tool calls to the wrong server). Shown inline
- * on the Name field. Keep in sync with the backend constant of the same value.
+ * so duplicates would route tool calls to the wrong server), or when a clone
+ * or a new name is one the server's Guardrails rules could not follow. Shown
+ * inline on the Name field. Keep in sync with the backend constant of the
+ * same value.
  */
 export const CATALOG_NAME_CONFLICT_CODE = "catalog_name_conflict";
+
+/**
+ * `internal_code` the backend sets when a server moves to an environment
+ * whose Guardrails policy already has rules for its name: the edit form asks
+ * which rules stand, then saves again with `guardrailsOnMove`. Keep in sync
+ * with the backend constant of the same value.
+ */
+export const GUARDRAILS_MOVE_CHOICE_CODE = "guardrails_move_choice";
 
 /** Read the backend `internal_code` off an error thrown by a catalog mutation. */
 export function getCatalogMutationErrorCode(
@@ -166,9 +189,10 @@ export function useCreateInternalMcpCatalogItem() {
       if (error) throw catalogMutationError(error.error);
       return created;
     },
-    onSuccess: () => {
+    onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+      announceCarriedGuardrails(created?.guardrailsRules, "clone");
     },
     onError: (error) => {
       // The network-policy error is shown inline on the Server URL field, and
@@ -186,6 +210,87 @@ export function useCreateInternalMcpCatalogItem() {
           : "Failed to create catalog item",
       );
     },
+  });
+}
+
+/**
+ * What became of a server's Guardrails rules when it was cloned, renamed,
+ * moved to another environment or deleted. The form or the dialog moves on, so a toast carries it, with the
+ * pull request on the policy repository one click away when there is one.
+ */
+function announceCarriedGuardrails(
+  outcome: archestraApiTypes.CreateInternalMcpCatalogItemResponses["200"]["guardrailsRules"],
+  kind: "clone" | "rename" | "move" | "moveKeeping" | "delete",
+) {
+  if (!outcome) return;
+  const titles = {
+    clone: {
+      failed: "Could not copy Guardrails rules to the clone",
+      applied: "Guardrails rules copied to the clone",
+      pending: "Copying Guardrails rules to the clone",
+    },
+    rename: {
+      failed: "Could not move Guardrails rules to the new name",
+      applied: "Guardrails rules follow the new name",
+      pending: "Moving Guardrails rules to the new name",
+    },
+    move: {
+      failed: "Could not move Guardrails rules to the new environment",
+      applied: "Guardrails rules moved with the server",
+      pending: "Moving Guardrails rules with the server",
+    },
+    // Asked to keep the rules the new environment already had for its name.
+    moveKeeping: {
+      failed: "Could not remove the server's own Guardrails rules",
+      applied: "The server follows the rules its new environment already had",
+      pending: "Removing the server's own Guardrails rules",
+    },
+    delete: {
+      failed: "Could not comment out the server's Guardrails rules",
+      applied: "The server's Guardrails rules are commented out",
+      pending: "Commenting out the server's Guardrails rules",
+    },
+  }[kind];
+  if (outcome.state === "failed") {
+    toast.error(titles.failed, {
+      description: outcome.reason,
+      duration: 15_000,
+    });
+    return;
+  }
+  const { pullRequest, note } = outcome;
+  const action = pullRequest
+    ? {
+        label: "View pull request",
+        onClick: () =>
+          window.open(pullRequest.url, "_blank", "noopener,noreferrer"),
+      }
+    : undefined;
+  if (outcome.state === "applied") {
+    const description = [
+      pullRequest
+        ? `Pull request #${pullRequest.number} merged and applied.`
+        : null,
+      note,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    toast.success(titles.applied, {
+      ...(description ? { description } : {}),
+      ...(action ? { action } : {}),
+      duration: 15_000,
+    });
+    return;
+  }
+  toast.info(titles.pending, {
+    description: [
+      `Pull request #${outcome.pullRequest.number}. ${outcome.reason ?? ""}`.trim(),
+      note,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    ...(action ? { action } : {}),
+    duration: 15_000,
   });
 }
 
@@ -222,7 +327,27 @@ export function useUpdateInternalMcpCatalogItem() {
       if (error) throw catalogMutationError(error.error);
       return updated;
     },
-    onSuccess: (updated, { id, data }) => {
+    onSuccess: (updated, { id, data, environmentBefore, quietGuardrails }) => {
+      const moved =
+        environmentBefore !== undefined &&
+        data.environmentId !== undefined &&
+        (data.environmentId ?? null) !== (environmentBefore ?? null);
+      // A pull request the caller's dialog follows, or a failure it shows,
+      // is said there; rules saved at once are still worth a toast.
+      const shownByCaller =
+        quietGuardrails === "always" ||
+        (quietGuardrails === true &&
+          (updated?.guardrailsRules?.state === "failed" ||
+            !!updated?.guardrailsRules?.pullRequest));
+      if (!shownByCaller)
+        announceCarriedGuardrails(
+          updated?.guardrailsRules,
+          moved
+            ? data.guardrailsOnMove === "keep"
+              ? "moveKeeping"
+              : "move"
+            : "rename",
+        );
       if (updated && data.oauthConfig !== undefined) {
         // The setup wizard may advance before the item refetch completes.
         // Use the saved OAuth settings, leaving list-only metadata untouched.
@@ -253,14 +378,18 @@ export function useUpdateInternalMcpCatalogItem() {
       queryClient.invalidateQueries({ queryKey: ["tools-with-assignments"] });
       queryClient.invalidateQueries({ queryKey: ["agent-tools"] });
     },
-    onError: (error) => {
+    onError: (error, { quietGuardrails }) => {
       // The network-policy error is shown inline on the Server URL field and
-      // the rename conflict inline on the Name field by the dialog; everything
-      // else falls back to a toast.
+      // the rename conflict inline on the Name field by the dialog, and a
+      // refused move in the dialog that confirmed it; everything else falls
+      // back to a toast.
       const code = getCatalogMutationErrorCode(error);
       if (
+        quietGuardrails === true ||
+        quietGuardrails === "always" ||
         code === REMOTE_SERVER_URL_NOT_ALLOWED_CODE ||
-        code === CATALOG_NAME_CONFLICT_CODE
+        code === CATALOG_NAME_CONFLICT_CODE ||
+        code === GUARDRAILS_MOVE_CHOICE_CODE
       ) {
         return;
       }
@@ -336,16 +465,22 @@ export function useDeleteInternalMcpCatalogItem() {
       throwOnApiError(response.error, { toastOnError: false });
       return response.data;
     },
-    onSuccess: (_data, catalogId) => {
+    onSuccess: (deleted, catalogId) => {
       removeExternalMcpSkillsForCatalog(queryClient, catalogId);
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
       queryClient.invalidateQueries({ queryKey: externalMcpSkillsQueryKey });
       toast.success("Catalog item deleted successfully");
+      announceCarriedGuardrails(deleted?.guardrailsRules, "delete");
     },
     onError: (error) => {
       console.error("Delete error:", error);
-      toast.error("Failed to delete catalog item");
+      // A deletion its Guardrails rules could not follow says why.
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : "Failed to delete catalog item",
+      );
     },
   });
 }

@@ -1,7 +1,9 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import {
+  queryOptions,
   useIsMutating,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -14,7 +16,10 @@ import {
 import { runtimeCredentialsQueryKey } from "@/lib/runtime-credentials.query";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
-export function useAppaGithubSync() {
+export function useAppaGithubSync(options?: {
+  /** Read again this often, for a dialog that follows a change it just made. */
+  refetchInterval?: number;
+}) {
   const { data: canRead } = useHasPermissions({
     organizationSettings: ["read"],
   });
@@ -26,7 +31,7 @@ export function useAppaGithubSync() {
       throwOnApiError(error, { toastOnError: false });
       return data;
     },
-    refetchInterval: 10000,
+    refetchInterval: options?.refetchInterval ?? 10000,
   });
 }
 /**
@@ -119,12 +124,144 @@ export function useAppaSelfService(enabled = true) {
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getAppaSelfService();
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { enabled: false };
+      return data ?? { enabled: false, closedEnvironments: [] };
     },
     staleTime: 60_000,
   });
 }
 export const appaSelfServiceQueryKey = ["openappa-github-sync", "self-service"];
+
+/**
+ * Whether a clone of the server carries its Guardrails over, and how: in the
+ * policy itself, or through a pull request on the policy repository.
+ */
+export function useServerRulesCarryOver(catalogId: string | null) {
+  const { data: canRead } = useHasPermissions({ mcpRegistry: ["read"] });
+  return useQuery({
+    enabled: !!catalogId && canRead === true,
+    queryKey: ["openappa", "server-rules", "carry-over", catalogId],
+    queryFn: async () => {
+      const { data, error } =
+        await archestraApiSdk.getOpenappaServerRulesCarryOver({
+          path: { catalogId: catalogId as string },
+        });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? { carried: false, delivery: "policy" as const };
+    },
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * What moving the MCP server to another environment does with its Guardrails
+ * rules, read fresh each time the move is about to be made.
+ */
+export function useServerRulesMovePreview(params: {
+  catalogId: string;
+  /** The environment it would go to; null for the built-in one. */
+  environmentId: string | null;
+  enabled: boolean;
+}) {
+  return useQuery(movePreviewOptions(params));
+}
+
+/**
+ * The same for several servers that move to one environment together, in
+ * the order of `catalogIds`: those of an environment being deleted.
+ */
+export function useServerRulesMovePreviews(params: {
+  catalogIds: readonly string[];
+  environmentId: string | null;
+  enabled: boolean;
+}) {
+  const { catalogIds, environmentId, enabled } = params;
+  return useQueries({
+    queries: catalogIds.map((catalogId) =>
+      movePreviewOptions({ catalogId, environmentId, enabled }),
+    ),
+  });
+}
+
+/**
+ * How far the pull request that carries a moved server's Guardrails rules
+ * has come, read again every few seconds while `follow` is on.
+ */
+export function useServerRulesMoveProgress(params: {
+  catalogId: string;
+  enabled: boolean;
+  follow: boolean;
+}) {
+  return useQuery(moveProgressOptions(params));
+}
+
+/**
+ * The same for several servers, in the order of `servers`, each followed on
+ * its own.
+ */
+export function useServerRulesMoveProgresses(params: {
+  servers: ReadonlyArray<{ catalogId: string; follow: boolean }>;
+  enabled: boolean;
+}) {
+  return useQueries({
+    queries: params.servers.map((server) =>
+      moveProgressOptions({ ...server, enabled: params.enabled }),
+    ),
+  });
+}
+
+function movePreviewOptions(params: {
+  catalogId: string;
+  environmentId: string | null;
+  enabled: boolean;
+}) {
+  const { catalogId, environmentId, enabled } = params;
+  return queryOptions({
+    enabled,
+    queryKey: [
+      "openappa",
+      "server-rules",
+      "move",
+      catalogId,
+      environmentId ?? "default",
+    ],
+    queryFn: async () => {
+      const { data, error } =
+        await archestraApiSdk.getOpenappaServerRulesMovePreview({
+          path: { catalogId },
+          query: environmentId ? { environmentId } : {},
+        });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+function moveProgressOptions(params: {
+  catalogId: string;
+  enabled: boolean;
+  follow: boolean;
+}) {
+  const { catalogId, enabled, follow } = params;
+  return queryOptions({
+    enabled,
+    queryKey: ["openappa", "server-rules", "move", catalogId, "progress"],
+    queryFn: async () => {
+      const { data, error } =
+        await archestraApiSdk.getOpenappaServerRulesMoveProgress({
+          path: { catalogId },
+        });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: follow ? 2500 : false,
+  });
+}
 
 /**
  * The MCP servers' rules files this reader may open with no Guardrails

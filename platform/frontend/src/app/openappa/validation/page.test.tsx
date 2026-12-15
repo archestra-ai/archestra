@@ -126,6 +126,9 @@ const collection = {
   directory: "traces",
   activeDirectory: "traces",
   error: null,
+  environments: [],
+  environmentsError: null,
+  runsIn: [],
 };
 const run = {
   id: "run-1",
@@ -1076,6 +1079,253 @@ test("the summary counts every file while search narrows only the table", async 
   expect(screen.getByRole("button", { name: "6 failing" })).toBeVisible();
 });
 
+test("every validation belongs to one environment: the list names it and filters by it, and its page is locked to it", async () => {
+  const LAUNCH = "4803e4de-936b-462c-b841-ae64bf683c12";
+  const EXPLORE = "d0486d6d-387c-4bef-9c27-5d131c97699f";
+  const launchs = {
+    path: `environments/${LAUNCH}/traces/refund.appa`,
+    content: `# Refunds in Launch wait\n${scenario.content}`,
+  };
+  const defaults = {
+    path: "traces/refund.appa",
+    content: `# Refunds wait\n${scenario.content}`,
+  };
+  // In a folder no environment keeps its validations in: nobody's.
+  const stray = {
+    path: "environments/gone/traces/old.appa",
+    content: `# Left behind\n${scenario.content}`,
+  };
+  const failedStep = {
+    ...run.files[0].steps[0],
+    line: 2,
+    expected: "deny",
+    status: "failed",
+  };
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...collection,
+        files: [launchs, defaults, stray],
+        // The built-in environment first; its folder is the collection's root.
+        environments: [
+          { environment: "default", name: "Default", folder: "" },
+          {
+            environment: EXPLORE,
+            name: "Explore",
+            folder: `environments/${EXPLORE}/traces`,
+          },
+          {
+            environment: LAUNCH,
+            name: "Launch",
+            folder: `environments/${LAUNCH}/traces`,
+          },
+        ],
+        runsIn: [
+          { path: launchs.path, environment: LAUNCH, name: "Launch" },
+          { path: defaults.path, environment: "default", name: "Default" },
+        ],
+      }),
+    ),
+    http.get(`${endpoint}/runs`, () =>
+      HttpResponse.json([
+        {
+          ...run,
+          files: [
+            { ...run.files[0], path: launchs.path },
+            {
+              ...run.files[0],
+              path: defaults.path,
+              status: "failed",
+              steps: [failedStep],
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  showPage();
+  // The filter says where a validation runs; the table has no column for it.
+  // Its value names what it filters by, so no caption stands before it.
+  expect(
+    await screen.findByRole("combobox", { name: "Environment" }),
+  ).toBeVisible();
+  expect(screen.queryByText("Environment")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("columnheader", { name: "Environment" }),
+  ).not.toBeInTheDocument();
+  // The rows are drawn again once the runs are in.
+  expect(
+    await screen.findByRole("button", { name: "1 failing" }),
+  ).toBeVisible();
+  const rowOf = (name: string) =>
+    screen.getByRole("link", { name }).closest("tr") as HTMLElement;
+  // Each row names the one environment its validation runs in. Another
+  // environment's storage folder is not shown.
+  expect(rowOf("Refunds in Launch wait")).toHaveTextContent("Runs inLaunch");
+  expect(
+    within(rowOf("Refunds in Launch wait")).getByText("refund.appa"),
+  ).toBeVisible();
+  expect(rowOf("Refunds in Launch wait")).not.toHaveTextContent(LAUNCH);
+  expect(rowOf("Refunds wait")).toHaveTextContent("Runs inDefault");
+  // The failure is the validation's own: no environment is named before it.
+  expect(rowOf("Refunds wait")).toHaveTextContent(/DefaultL2·Expected deny/);
+  expect(rowOf("Refunds wait")).not.toHaveTextContent("Failed in");
+  // A file the collection places in no environment names none.
+  expect(rowOf("Left behind")).not.toHaveTextContent("Runs in");
+  // The run's output names an environment beside its validation, never
+  // before a failure.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /^Refunds wait: last run .*\. Open run$/,
+    }),
+  );
+  const panel = await screen.findByRole("region", {
+    name: "Validation run panel",
+  });
+  await waitFor(() => expect(panel).toHaveTextContent("line 2mcp/files/read"));
+  expect(panel).not.toHaveTextContent("Defaultline 2");
+  expect(panel).toHaveTextContent("refund.appaLaunch");
+  expect(panel).not.toHaveTextContent(LAUNCH);
+  fireEvent.click(within(panel).getByRole("button", { name: /^Close/ }));
+  // Search finds a validation by its environment's name.
+  fireEvent.change(screen.getByPlaceholderText(/Search validations/), {
+    target: { value: "launch" },
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("link", { name: "Refunds wait" }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(
+    screen.getByRole("link", { name: "Refunds in Launch wait" }),
+  ).toBeVisible();
+  fireEvent.change(screen.getByPlaceholderText(/Search validations/), {
+    target: { value: "" },
+  });
+
+  // A validation's page says where it runs, with the list's selector locked
+  // to that environment: there is nothing to switch to.
+  const defaultsLink = await screen.findByRole("link", {
+    name: "Refunds wait",
+  });
+  expect(defaultsLink).toHaveAttribute(
+    "href",
+    validationFileHref(defaults.path),
+  );
+  fireEvent.click(defaultsLink);
+  await waitFor(() => expect(runOutput()).toHaveTextContent("FAIL"));
+  expect(runOutput()).toHaveTextContent("mcp/files/read › line 2");
+  expect(runOutput()).not.toHaveTextContent("Default");
+  expect(runOutput()).not.toHaveTextContent("Environments");
+  expect(screen.getByText("Runs in Default.")).toBeVisible();
+  const shownFor = screen.getByRole("combobox", { name: "Environment" });
+  expect(shownFor).toHaveTextContent("Default");
+  expect(shownFor).toBeDisabled();
+  clickBack();
+
+  // Filtered to an environment, the list is that environment's validations.
+  const filter = await screen.findByRole("combobox", { name: "Environment" });
+  expect(filter).toHaveTextContent("All environments");
+  await userEvent.click(filter);
+  // The built-in environment is offered first, after the choice of them all.
+  expect(
+    (await screen.findAllByRole("option")).map((option) => option.textContent),
+  ).toEqual(["All environments", "Default", "Explore", "Launch"]);
+  await userEvent.click(screen.getByRole("option", { name: "Launch" }));
+  expect(
+    new URLSearchParams(currentHref.split("?")[1]).get("environment"),
+  ).toBe(LAUNCH);
+  expect(
+    await screen.findByRole("button", { name: "1 passing" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "1 failing" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Refunds wait" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Left behind" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Refunds in Launch wait" }),
+  ).toHaveAttribute("href", validationFileHref(launchs.path));
+
+  // Explore has no validation.
+  await userEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Explore" }));
+  expect(
+    await screen.findByText("No validations run in Explore."),
+  ).toBeVisible();
+  await userEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  await userEvent.click(
+    await screen.findByRole("option", { name: "All environments" }),
+  );
+
+  // Another environment's validation is named by its file, not its folder.
+  fireEvent.click(
+    await screen.findByRole("link", { name: "Refunds in Launch wait" }),
+  );
+  await waitFor(() => expect(runOutput()).toHaveTextContent("PASS"));
+  expect(screen.getByText("Runs in Launch.")).toBeVisible();
+  expect(runOutput()).toHaveTextContent("PASSrefund.appa");
+  expect(runOutput()).not.toHaveTextContent(LAUNCH);
+  const locked = screen.getByRole("combobox", { name: "Environment" });
+  expect(locked).toHaveTextContent("Launch");
+  expect(locked).toBeDisabled();
+  clickBack();
+
+  // Nobody's validation has no environment to show.
+  fireEvent.click(await screen.findByRole("link", { name: "Left behind" }));
+  expect(
+    await screen.findByRole("textbox", {
+      name: `Policy validation ${stray.path}`,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("combobox", { name: "Environment" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Runs in/)).not.toBeInTheDocument();
+});
+
+test("with one environment there is nothing to tell apart, and folders that cannot be read say so", async () => {
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...collection,
+        environments: [{ environment: "default", name: "Default", folder: "" }],
+        environmentsError: "The environments' folders could not be read.",
+        runsIn: [
+          { path: scenario.path, environment: "default", name: "Default" },
+        ],
+      }),
+    ),
+  );
+  showPage();
+  expect(
+    await screen.findByText("Environments' validations unavailable"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("The environments' folders could not be read."),
+  ).toBeVisible();
+  await screen.findByRole("link", { name: scenario.path });
+  expect(
+    screen.queryByRole("combobox", { name: "Environment" }),
+  ).not.toBeInTheDocument();
+  expect(row(scenario.path)).not.toHaveTextContent("Runs in");
+  // Nor does the validation's page name the only environment there is.
+  fireEvent.click(screen.getByRole("link", { name: scenario.path }));
+  expect(
+    await screen.findByRole("textbox", {
+      name: `Policy validation ${scenario.path}`,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("combobox", { name: "Environment" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Runs in/)).not.toBeInTheDocument();
+});
+
 test("status filters keep failures, execution failures and unrun files apart and preserve the URL into detail navigation", async () => {
   const files = ["passed", "failed", "cannot_run", "not_run"].map((status) => ({
     ...scenario,
@@ -1598,6 +1848,158 @@ test("the new validation editor creates only after submission", async () => {
   expect(
     screen.queryByRole("button", { name: "Save" }),
   ).not.toBeInTheDocument();
+});
+
+test("a new validation is written for one environment, and saved where that environment's are kept", async () => {
+  const LAUNCH = "4803e4de-936b-462c-b841-ae64bf683c12";
+  const environments = [
+    { environment: "default", name: "Default", folder: "" },
+    {
+      environment: LAUNCH,
+      name: "Launch",
+      folder: `environments/${LAUNCH}/traces`,
+    },
+  ];
+  const placed = (files: typeof collection.files) => ({
+    ...collection,
+    environments,
+    files,
+    runsIn: files.map(({ path }) =>
+      path.startsWith(`environments/${LAUNCH}/`)
+        ? { path, environment: LAUNCH, name: "Launch" }
+        : { path, environment: "default", name: "Default" },
+    ),
+  });
+  let submitted: { files: typeof collection.files } | undefined;
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json(
+        submitted
+          ? { ...placed(submitted.files), version: "v2" }
+          : placed(collection.files),
+      ),
+    ),
+    http.put(endpoint, async ({ request }) => {
+      submitted = (await request.json()) as typeof submitted;
+      return HttpResponse.json({
+        ...placed(submitted?.files ?? []),
+        version: "v2",
+      });
+    }),
+  );
+  currentHref = "/openappa/validation/new";
+  showPage();
+  // The built-in environment is listed first and chosen until another is.
+  // The selector has no caption: its value names an environment.
+  const select = await screen.findByRole("combobox", { name: "Environment" });
+  expect(select).toHaveTextContent("Default");
+  expect(screen.queryByText("Environment")).not.toBeInTheDocument();
+  await userEvent.click(select);
+  expect(
+    (await screen.findAllByRole("option")).map((option) => option.textContent),
+  ).toEqual(["Default", "Launch"]);
+  await userEvent.click(screen.getByRole("option", { name: "Launch" }));
+  // Another environment's validations sit directly in its folder.
+  fireEvent.change(screen.getByRole("textbox", { name: "Filename" }), {
+    target: { value: "refunds/new.appa" },
+  });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "New validation content" }),
+    { target: { value: scenario.content } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Create validation" }));
+  expect(
+    await screen.findByText(
+      "Use a file name ending in .appa, without folders.",
+    ),
+  ).toBeVisible();
+  expect(submitted).toBeUndefined();
+  // The built-in environment's are the collection's own files, in any folder.
+  await userEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Default" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByText("Use a file name ending in .appa, without folders."),
+    ).not.toBeInTheDocument(),
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Launch" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Filename" }), {
+    target: { value: "new.appa" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create validation" }));
+  await waitFor(() =>
+    expect(submitted?.files).toEqual([
+      scenario,
+      {
+        path: `environments/${LAUNCH}/traces/new.appa`,
+        content: scenario.content,
+      },
+    ]),
+  );
+  expect(currentHref).toBe(
+    validationFileHref(`environments/${LAUNCH}/traces/new.appa`),
+  );
+  expect(await screen.findByText("Runs in Launch.")).toBeVisible();
+});
+
+test("a new validation for the built-in environment is saved as the collection's own file, and a filtered list chooses the environment", async () => {
+  const LAUNCH = "4803e4de-936b-462c-b841-ae64bf683c12";
+  const environments = [
+    { environment: "default", name: "Default", folder: "" },
+    {
+      environment: LAUNCH,
+      name: "Launch",
+      folder: `environments/${LAUNCH}/traces`,
+    },
+  ];
+  let submitted: { files: typeof collection.files } | undefined;
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({ ...collection, environments }),
+    ),
+    http.put(endpoint, async ({ request }) => {
+      submitted = (await request.json()) as typeof submitted;
+      return HttpResponse.json({
+        ...collection,
+        environments,
+        files: submitted?.files,
+        version: "v2",
+      });
+    }),
+  );
+  // Opened from the list filtered to Launch, the page starts on Launch.
+  currentHref = `/openappa/validation?environment=${LAUNCH}`;
+  showPage();
+  await screen.findByRole("combobox", { name: "Environment" });
+  act(() =>
+    vi
+      .mocked(useRouter)
+      .mock.results.at(-1)
+      ?.value.push("/openappa/validation/new"),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Launch"),
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Default" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Filename" }), {
+    target: { value: "refunds/new.appa" },
+  });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "New validation content" }),
+    { target: { value: scenario.content } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Create validation" }));
+  await waitFor(() =>
+    expect(submitted?.files).toEqual([
+      scenario,
+      { path: "refunds/new.appa", content: scenario.content },
+    ]),
+  );
+  expect(currentHref).toBe(validationFileHref("refunds/new.appa"));
 });
 
 test("canceling creation discards its form without adding or saving a file", async () => {

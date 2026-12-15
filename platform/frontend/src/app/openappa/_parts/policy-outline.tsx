@@ -3,7 +3,11 @@
 import { ListTree, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { useGuardrailsPolicy } from "@/lib/guardrails-policy.query";
+import {
+  useGuardrailsEnvironmentPolicy,
+  useGuardrailsEnvironmentPolicyFiles,
+  useGuardrailsPolicy,
+} from "@/lib/guardrails-policy.query";
 import { useBatteryPolicySource } from "@/lib/openappa-batteries.query";
 import { cn } from "@/lib/utils/tailwind";
 import { parsePolicyRules } from "./policy-files";
@@ -19,6 +23,19 @@ export function PolicyOutline({ workspace }: { workspace: PolicyWorkspace }) {
     >
       {workspace.isPending || !active.key ? null : active.kind === "root" ? (
         <RootOutline workspace={workspace} />
+      ) : active.kind === "environment" ? (
+        <EnvironmentOutline
+          key={active.key}
+          environment={active.environmentId ?? null}
+          workspace={workspace}
+        />
+      ) : active.ownerEnvironmentId ? (
+        <EnvironmentFileOutline
+          key={active.key}
+          environment={active.ownerEnvironmentId}
+          path={active.path}
+          workspace={workspace}
+        />
       ) : (
         <IncludeOutline
           key={active.key}
@@ -37,6 +54,46 @@ function RootOutline({ workspace }: { workspace: PolicyWorkspace }) {
       workspace={workspace}
       content={policy.data?.content ?? null}
       isLoading={policy.isLoading}
+    />
+  );
+}
+
+function EnvironmentOutline({
+  environment,
+  workspace,
+}: {
+  /** Null until the environments are read: whose rules these are is not known yet. */
+  environment: string | null;
+  workspace: PolicyWorkspace;
+}) {
+  const rules = useGuardrailsEnvironmentPolicy(environment);
+  return (
+    <OutlineList
+      workspace={workspace}
+      content={rules.data?.content ?? null}
+      isLoading={
+        environment === null ? workspace.environmentsLoading : rules.isPending
+      }
+    />
+  );
+}
+
+/** A file another environment's own rules include from its folder. */
+function EnvironmentFileOutline({
+  environment,
+  path,
+  workspace,
+}: {
+  environment: string;
+  path: string;
+  workspace: PolicyWorkspace;
+}) {
+  const files = useGuardrailsEnvironmentPolicyFiles(environment);
+  return (
+    <OutlineList
+      workspace={workspace}
+      content={files.data?.find((file) => file.path === path)?.content ?? null}
+      isLoading={files.isPending}
     />
   );
 }

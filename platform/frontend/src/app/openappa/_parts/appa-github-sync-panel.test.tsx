@@ -50,6 +50,8 @@ vi.mock("@/lib/navigation", () => {
 const url = "http://localhost:9000/api/openappa/github-sync";
 const server = setupServer();
 let state: archestraApiTypes.GetAppaGithubSyncResponses["200"];
+/** The organization's named environments; none unless a test adds some. */
+let environments: Array<{ id: string; name: string }> = [];
 const source = {
   organizationId: "org",
   repo: "example/policies",
@@ -94,7 +96,22 @@ beforeEach(() => {
     },
     autoMerge: { enabled: false, setting: false },
   };
-  server.use(http.get(url, () => HttpResponse.json(state)));
+  environments = [];
+  server.use(
+    http.get(url, () => HttpResponse.json(state)),
+    http.get("http://localhost:9000/api/environments", () =>
+      HttpResponse.json({
+        environments: environments.map((environment) => ({
+          ...environment,
+          description: null,
+          deployKinds: [],
+          canDeploy: true,
+        })),
+        defaultAssignedCatalogCount: 0,
+        resourceDefaults: {},
+      }),
+    ),
+  );
 });
 afterEach(() => {
   server.resetHandlers();
@@ -2063,6 +2080,8 @@ test("editing keeps the saved auto-merge choice on the Repository step, with sel
     selfService: false,
     selfServiceAutoMerge: false,
   });
+  // Off, the environments are not sent: the saved choice stands.
+  expect(saved).not.toHaveProperty("selfServiceEnvironments");
 });
 
 test("connecting an existing repository with self-service keeps the checklist open on the setup pull request, with the ruleset to import", async () => {

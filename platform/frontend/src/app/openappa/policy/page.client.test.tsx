@@ -23,7 +23,7 @@ beforeEach(() => {
   >);
 });
 
-test("a reader of the organization policy gets the policy source, at the file the URL names", () => {
+test("a reader of the policy gets the policy source, at the file the URL names", () => {
   vi.mocked(useServerRulesAccess).mockReturnValue({ scoped: false, files: [] });
   render(<PolicyPage sourceEntry="batteries/github/appa.toml" />);
 

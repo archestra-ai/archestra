@@ -1,5 +1,18 @@
 import { expect, test } from "vitest";
-import { parsePolicyRules, policyIncludeLinks } from "./policy-files";
+import {
+  noOwnRulesText,
+  parsePolicyRules,
+  policyIncludeLinks,
+} from "./policy-files";
+
+test("an environment with no rules of its own names whose policy it follows, once that is known", () => {
+  expect(noOwnRulesText("Staging", "Shared")).toBe(
+    "Staging has no rules of its own and follows Shared's policy.",
+  );
+  expect(noOwnRulesText("Staging")).toBe(
+    "Staging has no rules of its own and follows the policy.",
+  );
+});
 
 test("the outline lists tool rules by name and line, and nothing else that has a name", () => {
   const content = [

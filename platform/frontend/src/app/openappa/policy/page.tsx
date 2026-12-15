@@ -7,6 +7,7 @@ export default function OpenAppaPolicyPage() {
   return (
     <PolicyPage
       sourceEntry={searchParams.get("entry") ?? undefined}
+      environment={searchParams.get("environment") ?? undefined}
       focusLine={
         Number.isSafeInteger(focusLine) && focusLine > 0 ? focusLine : undefined
       }

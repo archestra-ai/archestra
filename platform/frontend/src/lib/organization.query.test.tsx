@@ -33,6 +33,7 @@ import {
   useOrganization,
   useUpdateAgentSettings,
   useUpdateAuthSettings,
+  useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
 
 vi.mock("@/lib/clients/auth/auth-client");
@@ -523,6 +524,33 @@ describe("useUpdateAgentSettings", () => {
         description: reason,
       },
     );
+    queryClient.clear();
+  });
+});
+
+describe("useUpdateDefaultEnvironment", () => {
+  it("refreshes the environment list and the Guardrails pages that name the built-in environment", async () => {
+    server.use(
+      http.patch(`${API_ORIGIN}/api/organization/default-environment`, () =>
+        HttpResponse.json({ id: "org-1", defaultEnvironmentName: "Main" }),
+      ),
+    );
+    const { result, queryClient } = renderWithClient(() =>
+      useUpdateDefaultEnvironment("saved", "failed"),
+    );
+    const keys = [
+      ["environments", "list"],
+      ["guardrails-policy-environments"],
+      ["openappa-policy-tests"],
+    ];
+    keys.forEach((key) => queryClient.setQueryData(key, []));
+
+    await act(() => result.current.mutateAsync({ name: "Main" }));
+
+    keys.forEach((key) =>
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true),
+    );
+    expect(toast.success).toHaveBeenCalledWith("saved");
     queryClient.clear();
   });
 });

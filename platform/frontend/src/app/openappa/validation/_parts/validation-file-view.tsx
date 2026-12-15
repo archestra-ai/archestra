@@ -47,6 +47,7 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type { PolicyTestRun } from "@/lib/openappa-policy-tests.query";
 import { formatDate } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
+import { EnvironmentSelect } from "../../_parts/environment-select";
 import {
   OpenAppaPageAction,
   OpenAppaPageHeader,
@@ -71,6 +72,16 @@ export type ValidationFileViewProps = {
   lastRun: { at: string; label: string; href: string } | null;
   dirty: boolean;
   github: boolean;
+  /**
+   * The environment the validation belongs to and runs in, by name. Null
+   * where there is one environment and so nothing to tell apart.
+   */
+  environment: string | null;
+  /**
+   * The file is named by its file name alone: its folder is a storage key of
+   * its environment, not a place anyone opens.
+   */
+  nameOnly: boolean;
   canWrite: boolean;
   run: {
     label: string;
@@ -122,6 +133,7 @@ export function ValidationFileView(props: ValidationFileViewProps) {
         <style>{`.appa-r27-editor [data-slot=card] section { height: ${editorHeight} !important; transition: height 200ms ease; }`}</style>
       )}
       <Header {...props} onRenameClick={() => setRenameOpen(true)} />
+      <ShownFor {...props} />
       <div
         className={cn(
           "appa-r27-editor overflow-hidden rounded-xl border bg-card shadow-xs",
@@ -130,7 +142,7 @@ export function ValidationFileView(props: ValidationFileViewProps) {
         )}
       >
         {props.editor}
-        <TerminalPane {...props} />
+        <TerminalPane {...props} filename={shownPath(props)} />
       </div>
       {props.onRename && (
         <RenameDialog
@@ -138,8 +150,34 @@ export function ValidationFileView(props: ValidationFileViewProps) {
           onOpenChange={setRenameOpen}
           filename={props.filename}
           onRename={props.onRename}
+          keptBy={props.nameOnly ? props.environment : null}
         />
       )}
+    </div>
+  );
+}
+
+// ===========================================================================
+// Environment
+// ===========================================================================
+
+/**
+ * The environment the validation runs in: the control the list of
+ * validations filters by, in the same place under the header, locked to the
+ * one environment a validation has.
+ */
+function ShownFor({
+  environment,
+}: Pick<ValidationFileViewProps, "environment">) {
+  if (!environment) return null;
+  return (
+    <div className="flex min-h-9 items-center">
+      <EnvironmentSelect
+        options={[{ id: environment, name: environment }]}
+        value={environment}
+        onChange={() => undefined}
+        disabled
+      />
     </div>
   );
 }
@@ -161,13 +199,19 @@ function Header({
   onRename,
   onRenameClick,
   lastRun,
+  environment,
 }: ValidationFileViewProps & { onRenameClick: () => void }) {
   const base = filename.slice(filename.lastIndexOf("/") + 1);
   const title = name && name !== base ? name : base;
   // The path is not repeated here: the title names the file, and renaming
   // lives in the "…" menu.
-  const notes = (github || dirty) && (
+  // One line of plain text, as every page's description is, so the header
+  // is as tall here as on the other detail pages. It says where the
+  // validation runs.
+  const runsIn = environment ? `Runs in ${environment}.` : null;
+  const notes = (runsIn || github || dirty) && (
     <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+      {runsIn && <span className="min-w-0 truncate">{runsIn}</span>}
       {github && (
         <span className="inline-flex shrink-0 items-center gap-1 text-xs">
           <LockKeyhole className="size-3" />
@@ -1066,6 +1110,17 @@ function Cursor() {
   );
 }
 
+/**
+ * The file as the output names it: where the header names the environment
+ * that keeps it, the file name alone says which file it is.
+ */
+function shownPath({
+  filename,
+  nameOnly,
+}: Pick<ValidationFileViewProps, "filename" | "nameOnly">) {
+  return nameOnly ? filename.slice(filename.lastIndexOf("/") + 1) : filename;
+}
+
 function SummaryLabel({ children }: { children: ReactNode }) {
   return <span className="text-right text-zinc-500">{children}</span>;
 }
@@ -1134,11 +1189,14 @@ function RenameDialog({
   onOpenChange,
   filename,
   onRename,
+  keptBy,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   filename: string;
   onRename: (next: string) => void;
+  /** The environment that keeps the file where its folder is no place anyone opens, by name. */
+  keptBy: string | null;
 }) {
   // Only the name is editable: the folder is where the suite reads
   // validations from, so moving a file out of it would drop it.
@@ -1189,9 +1247,13 @@ function RenameDialog({
               )}
             >
               {valid ? (
-                <span>
-                  Stays in <span className="font-mono">{dir || "/"}</span>
-                </span>
+                keptBy ? (
+                  <span>{`Stays a validation of ${keptBy}.`}</span>
+                ) : (
+                  <span>
+                    Stays in <span className="font-mono">{dir || "/"}</span>
+                  </span>
+                )
               ) : (
                 <span>Use letters, digits, “.”, “_” and “-”.</span>
               )}

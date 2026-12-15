@@ -138,7 +138,7 @@ export function resolveOpenAppaBatteryChangesPrompt(
       : [],
   );
   const editor = options.serverEditor
-    ? `\n\nI may edit ${servers.length > 1 ? "these servers" : "this server"} in the MCP registry, but I may not update the organization's guardrails. Propose it as a change to the ${servers.length > 1 ? "servers'" : "server's"} batteries.`
+    ? `\n\nI may edit ${servers.length > 1 ? "these servers" : "this server"} in the MCP registry, but I may not update the Guardrails policy. Propose it as a change to the ${servers.length > 1 ? "servers'" : "server's"} batteries.`
     : "";
   if (changes.length === 1)
     return `${resolveOpenAppaBatteryPrompt(first)}${editor}`;

@@ -93,7 +93,7 @@ export type LabelSegment = LabelState & {
     explanation: string;
     /** The policy rule that most likely applied (TOML), when known. */
     rule: string | null;
-    /** Where that rule lives, e.g. "Organization policy, line 12". */
+    /** Where that rule lives, e.g. "Policy, line 12". */
     ruleSource: string | null;
     /** Opens that line in the policy editor. */
     ruleHref: string | null;
@@ -493,8 +493,8 @@ function ruleSource(rule: NonNullable<LabelChangeRecord["rule"]>): string {
     rule.source === "battery"
       ? `Battery ${rule.battery ?? rule.batteryEntry ?? ""}`.trim()
       : rule.source === "catchall"
-        ? "Organization policy, catch-all rule"
-        : "Organization policy";
+        ? "Policy, catch-all rule"
+        : "Policy";
   return rule.line !== null ? `${where}, line ${rule.line}` : where;
 }
 

@@ -42,6 +42,10 @@ export type RunnerFileStatus =
 
 export type RunnerFile = {
   path: string;
+  /** The path as shown: the file name alone where its folder is a storage key nobody opens. */
+  place: string;
+  /** The environment that keeps it, by name, where the path shown leaves its folder out; else null. */
+  environment: string | null;
   /** Human name from the file's first comment line. */
   name: string;
   status: RunnerFileStatus;
@@ -768,9 +772,13 @@ function FileLine({
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
           <FilePath
             path={file.path}
+            place={file.place}
             onOpenFile={onOpenFile}
             className="text-foreground"
           />
+          {file.environment !== null && (
+            <span className="text-muted-foreground">{file.environment}</span>
+          )}
           <span className="text-muted-foreground">
             {running ? (
               // Replay reports a file only once it finishes, so a running
@@ -1175,25 +1183,29 @@ function Tag({ tone, children }: { tone: Tone | "run"; children: ReactNode }) {
 
 function FilePath({
   path,
+  place = path,
   onOpenFile,
   className,
 }: {
   path: string;
+  /** The path as shown, when that is not the path opened. */
+  place?: string;
   onOpenFile: (path: string) => void;
   className?: string;
 }) {
-  const slash = path.lastIndexOf("/");
+  const shown = place;
+  const slash = shown.lastIndexOf("/");
   return (
     <UnstyledButton
       onClick={() => onOpenFile(path)}
-      title={`Open ${path}`}
+      title={`Open ${shown}`}
       className={cn(
         "min-w-0 break-all text-left decoration-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:underline",
         className,
       )}
     >
-      <span className="text-muted-foreground">{path.slice(0, slash + 1)}</span>
-      <span>{path.slice(slash + 1)}</span>
+      <span className="text-muted-foreground">{shown.slice(0, slash + 1)}</span>
+      <span>{shown.slice(slash + 1)}</span>
     </UnstyledButton>
   );
 }
@@ -1295,8 +1307,11 @@ function buildProblems(run: RunInfo | null, files: SimFile[]): ProblemGroup[] {
       });
     groups.push({
       key: file.path,
-      title: file.name || file.path,
-      subtitle: file.path,
+      title: file.name || file.place,
+      subtitle:
+        file.environment !== null
+          ? `${file.place} · ${file.environment}`
+          : file.place,
       path: file.path,
       problems,
     });

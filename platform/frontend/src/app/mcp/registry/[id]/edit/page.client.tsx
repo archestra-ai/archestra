@@ -156,7 +156,7 @@ function SetupWizard({
   // The last step's Guardrails action is the one the server's page and the
   // registry row offer its editors: Edit Guardrails, the server's own rules
   // file through the APPA Keeper while MCP Guardrails Self-Service is on.
-  // A change through the whole policy would land in the root policy file
+  // A change through the whole policy would land in the policy's own file
   // instead, so there is no other launch here; the button shows nothing
   // while self-service is off or its state is not known yet.
   const { canModify } = useCanModifyCatalogItem(item);

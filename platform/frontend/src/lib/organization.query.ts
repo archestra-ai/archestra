@@ -24,7 +24,7 @@ import {
   PERSISTED_QUERY_META,
 } from "@/lib/query-persistence";
 import { isDocumentSeedFresh } from "@/lib/shell-deferral";
-import { environmentKeys } from "./environment.query";
+import { invalidateEnvironmentLists } from "./environment.query";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
 import {
   getApiErrorInternalCode,
@@ -833,7 +833,8 @@ export function useUpdateDefaultEnvironment(
     onSuccess: (updatedOrganization) => {
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
-      queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
+      // The Guardrails pages name the built-in environment too.
+      invalidateEnvironmentLists(queryClient);
       toast.success(onSuccessMessage);
     },
   });

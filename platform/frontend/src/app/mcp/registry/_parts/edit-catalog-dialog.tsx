@@ -1,11 +1,13 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { Check, Loader2, ShieldAlert, ShieldX } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { DialogFooter, DialogStickyFooter } from "@/components/ui/dialog";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useFeature } from "@/lib/config/config.query";
+import { useEnvironments } from "@/lib/environment.query";
 import {
   CATALOG_NAME_CONFLICT_CODE,
   getCatalogMutationErrorCode,
@@ -14,13 +16,21 @@ import {
   useUpdateInternalMcpCatalogItem,
 } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpServers } from "@/lib/mcp/mcp-server.query";
+import { useDefaultEnvironment } from "@/lib/organization.query";
 import {
   useCanChangeCatalogRuntime,
   useCanModifyCatalogItem,
 } from "./catalog-edit-access";
+import {
+  type GuardrailsMoveChoice,
+  GuardrailsMoveDialog,
+  type GuardrailsMoveRun,
+} from "./guardrails-move-dialog";
 import { McpCatalogForm } from "./mcp-catalog-form";
 import type { McpCatalogFormValues } from "./mcp-catalog-form.types";
 import { transformFormToApiData } from "./mcp-catalog-form.utils";
+
+type UpdateData = archestraApiTypes.UpdateInternalMcpCatalogItemData["body"];
 
 interface EditCatalogDialogProps {
   item: archestraApiTypes.GetInternalMcpCatalogResponses["200"][number] | null;
@@ -122,6 +132,28 @@ export function EditCatalogContent({
     (s) => s.catalogId === item.id,
   ).length;
 
+  // A save that moves the server to another environment waits for the
+  // dialog that says what the move does with its Guardrails rules: the save
+  // it holds, and how far the move has come once it is confirmed.
+  const guardrails = useFeature("openappaEnabled") === true;
+  const [move, setMove] = useState<{
+    data: UpdateData;
+    form: UseFormReturn<McpCatalogFormValues>;
+    run: GuardrailsMoveRun;
+  } | null>(null);
+  // The move as last shown: the dialog keeps saying it while it closes.
+  const lastMove = useRef(move);
+  if (move) lastMove.current = move;
+  const shownMove = move ?? lastMove.current;
+  const { data: environmentList } = useEnvironments();
+  const defaultEnvironment = useDefaultEnvironment();
+  const environmentName = (id: string | null | undefined) =>
+    id
+      ? (environmentList?.environments.find(
+          (environment) => environment.id === id,
+        )?.name ?? "its environment")
+      : defaultEnvironment.name;
+
   const onSubmit = (
     values: McpCatalogFormValues,
     form: UseFormReturn<McpCatalogFormValues>,
@@ -140,19 +172,72 @@ export function EditCatalogContent({
           labels: updateData.labels,
         }
       : updateData;
+    // Someone who edits the details alone cannot move it.
+    const goesTo = "environmentId" in data ? data.environmentId : undefined;
+    const moves =
+      goesTo !== undefined && (goesTo ?? null) !== (item.environmentId ?? null);
+    if (guardrails && moves) {
+      setMove({ data, form, run: { state: "idle" } });
+      return;
+    }
+    save(data, form);
+  };
 
+  /** The save is done: the form moves on. */
+  const finish = () => {
+    setMove(null);
+    onSaved?.();
+    if (!keepOpenOnSave) {
+      onClose();
+    }
+  };
+
+  const save = (
+    data: UpdateData,
+    form: UseFormReturn<McpCatalogFormValues>,
+    /** The move's dialog is open: it says what became of the rules, not a toast. */
+    inDialog = false,
+  ) => {
+    if (inDialog) setMove({ data, form, run: { state: "moving" } });
     // Callback form so the dialog only closes on success; on a validation
     // error it stays open for correction.
     updateMutation.mutate(
-      { id: item.id, data },
       {
-        onSuccess: () => {
-          onSaved?.();
-          if (!keepOpenOnSave) {
-            onClose();
+        id: item.id,
+        data,
+        environmentBefore: item.environmentId ?? null,
+        ...(inDialog ? { quietGuardrails: true } : {}),
+      },
+      {
+        onSuccess: (updated) => {
+          const carried = updated?.guardrailsRules ?? null;
+          // The dialog stays to follow a pull request, or to say what went
+          // wrong with the rules; with neither, the form moves on.
+          if (
+            inDialog &&
+            carried &&
+            (carried.state === "failed" || carried.pullRequest)
+          ) {
+            setMove({ data, form, run: { state: "moved", carried } });
+            return;
           }
+          finish();
         },
         onError: (error) => {
+          // Refused: the move's dialog says why, and the form is back as it
+          // was once it closes.
+          if (inDialog)
+            setMove({
+              data,
+              form,
+              run: {
+                state: "failed",
+                reason:
+                  error instanceof Error
+                    ? error.message
+                    : "Failed to update catalog item",
+              },
+            });
           // Network-policy rejections point at the Server URL — show them
           // inline on that field rather than as a toast.
           if (
@@ -218,6 +303,28 @@ export function EditCatalogContent({
           </InlineNotice>
         </div>
       )}
+      <GuardrailsMoveDialog
+        open={move !== null}
+        catalogId={item.id}
+        server={item.name}
+        environmentId={shownMove?.data.environmentId ?? null}
+        to={environmentName(shownMove?.data.environmentId)}
+        run={shownMove?.run ?? { state: "idle" }}
+        onCancel={() => setMove(null)}
+        onConfirm={(choice?: GuardrailsMoveChoice) => {
+          if (move)
+            save(
+              choice ? { ...move.data, guardrailsOnMove: choice } : move.data,
+              move.form,
+              true,
+            );
+        }}
+        onDone={() => {
+          // A move that was refused leaves the form as it was.
+          if (move?.run.state === "failed") setMove(null);
+          else finish();
+        }}
+      />
       <McpCatalogForm
         mode="edit"
         initialValues={item}

@@ -13,7 +13,11 @@ import {
 import { useRouter } from "@/lib/navigation";
 import type { PolicyTestRun } from "@/lib/openappa-policy-tests.query";
 import websocketService from "@/lib/websocket/websocket";
-import { validationName } from "../../_parts/validation-run-history";
+import {
+  validationEnvironment,
+  validationKeptOutOfSight,
+  validationName,
+} from "../../_parts/validation-run-history";
 import { useValidation, validationFileHref } from "./validation-context";
 import {
   type RunnerCounts,
@@ -60,6 +64,29 @@ export function ValidationRunnerProvider({
         suite.files.map((file) => [file.path, validationName(file)]),
       ),
     [suite.files],
+  );
+  // A validation kept in a folder nobody opens is shown by file name, beside
+  // its environment's name.
+  const places = useMemo(
+    () =>
+      Object.fromEntries(
+        suite.files.flatMap((file) =>
+          validationKeptOutOfSight(file.path, suite.collection)
+            ? [
+                [
+                  file.path,
+                  {
+                    place: file.path.slice(file.path.lastIndexOf("/") + 1),
+                    environment:
+                      validationEnvironment(file.path, suite.collection.runsIn)
+                        ?.name ?? null,
+                  },
+                ],
+              ]
+            : [],
+        ),
+      ),
+    [suite.files, suite.collection],
   );
 
   /** Starts a run of `paths` (every file when omitted) and follows it live. */
@@ -138,6 +165,7 @@ export function ValidationRunnerProvider({
           key={session.key}
           session={session}
           names={names}
+          places={places}
           open={open}
           canRunAgain={suite.runnable && suite.files.length > 0}
           onClose={() => {
@@ -313,6 +341,7 @@ function recordedSession(run: PolicyTestRun): Session {
 function RunnerHost({
   session,
   names,
+  places,
   open,
   canRunAgain,
   onClose,
@@ -322,6 +351,7 @@ function RunnerHost({
 }: {
   session: Session;
   names: Record<string, string>;
+  places: Record<string, { place: string; environment: string | null }>;
   open: boolean;
   canRunAgain: boolean;
   onClose: () => void;
@@ -348,6 +378,8 @@ function RunnerHost({
     if (result)
       return {
         path,
+        place: places[path]?.place ?? path,
+        environment: places[path]?.environment ?? null,
         name: names[path] ?? path,
         status: result.status,
         steps: result.steps,
@@ -361,6 +393,8 @@ function RunnerHost({
     const running = !done && session.running === path;
     return {
       path,
+      place: places[path]?.place ?? path,
+      environment: places[path]?.environment ?? null,
       name: names[path] ?? path,
       status: running ? "running" : "queued",
       steps: [],

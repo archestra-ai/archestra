@@ -1,9 +1,11 @@
 import {
+  AlertTriangle,
   AppWindow,
   BookOpen,
   Bot,
-  CircleAlert,
+  ExternalLink,
   Gauge,
+  LoaderCircle,
   Network,
   Server,
   Sparkles,
@@ -12,10 +14,12 @@ import {
 import { useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import Link from "@/components/link";
+import { ProgressRow } from "@/components/progress-row";
 import {
   ReassignDialog,
   type ReassignGroup,
 } from "@/components/reassign-dialog";
+import { Button } from "@/components/ui/button";
 import {
   InlineNotice,
   InlineNoticeBody,
@@ -28,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useFeature } from "@/lib/config/config.query";
 import {
   type EnvironmentDependent,
   type EnvironmentDependentKind,
@@ -36,7 +41,21 @@ import {
   useEnvironmentDependents,
   useEnvironments,
 } from "@/lib/environment.query";
+import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
+import {
+  useAppaGithubSync,
+  useServerRulesMovePreviews,
+  useServerRulesMoveProgresses,
+} from "@/lib/openappa-github-sync.query";
 import { useDefaultEnvironment } from "@/lib/organization.query";
+import { cn } from "@/lib/utils/tailwind";
+import {
+  type GuardrailsMovePreview,
+  type GuardrailsMoveProgress,
+  type GuardrailsMoveRun,
+  MovedDocuments,
+  MoveProgress,
+} from "./guardrails-move-dialog";
 
 type NetworkPolicy = EnvironmentWithAssignedCount["networkPolicy"];
 
@@ -51,7 +70,11 @@ type Destination = {
  * Confirms deleting an environment. Objects that use it move to the
  * environment the person picks; the notice says what that changes, and the
  * server's pre-check names any object the destination would refuse, so
- * nothing moves unless everything can.
+ * nothing moves unless everything can. With Guardrails, it shows what each
+ * MCP server's move does with its rules before it is confirmed, as a move of
+ * one server does. Once confirmed it stays open and follows the run step by
+ * step: each server's move with the pull request that carries its rules,
+ * then the other objects and the environment itself.
  */
 export function DeleteEnvironmentDialog({
   target,
@@ -61,9 +84,13 @@ export function DeleteEnvironmentDialog({
   onClose: () => void;
 }) {
   const deleteMutation = useDeleteEnvironment();
+  const updateCatalog = useUpdateInternalMcpCatalogItem();
+  const guardrails = useFeature("openappaEnabled") === true;
   const [destinationId, setDestinationId] = useState("");
+  const [run, setRun] = useState<Run | null>(null);
+  // Read no more once the run starts: the environment is on its way out.
   const { data, isPending, isError, isFetching } = useEnvironmentDependents(
-    target.id,
+    run ? undefined : target.id,
     destinationId || undefined,
   );
   const { data: environmentList } = useEnvironments();
@@ -76,6 +103,121 @@ export function DeleteEnvironmentDialog({
   const blocked = destinationId
     ? dependents.filter((item) => item.blockedReason)
     : [];
+
+  // With Guardrails, each MCP server moves in a request of its own, so the
+  // dialog can show what became of its rules; the rest move with the delete.
+  const servers =
+    guardrails && destinationId && !cannotReassign && blocked.length === 0
+      ? dependents.flatMap((item) =>
+          item.kind === "mcpServer" && item.id
+            ? [{ id: item.id, name: item.name }]
+            : [],
+        )
+      : [];
+  const previews = useServerRulesMovePreviews({
+    catalogIds: run ? [] : servers.map((server) => server.id),
+    environmentId: destinationId === "default" ? null : destinationId,
+    enabled: !run,
+  });
+  const checked = previews.every((preview) => !!preview.data);
+  const viaPull = run
+    ? run.servers.some((server) => server.found?.delivery === "pull_request")
+    : previews.some((preview) => preview.data?.delivery === "pull_request");
+  const progresses = useServerRulesMoveProgresses({
+    servers: run
+      ? run.servers.map((server) => ({
+          catalogId: server.id,
+          follow: following(server.run),
+        }))
+      : servers.map((server) => ({ catalogId: server.id, follow: false })),
+    enabled: viaPull,
+  });
+  const removed = run?.removal.state === "done";
+  const sync = useAppaGithubSync(
+    removed && viaPull ? { refetchInterval: 2500 } : undefined,
+  );
+  const busy =
+    run !== null &&
+    (run.removal.state === "waiting" || run.removal.state === "running");
+
+  const start = async () => {
+    const to = destination?.name ?? "";
+    // A pull request an earlier move of a server opened is not this run's.
+    const before = viaPull
+      ? await Promise.all(progresses.map((progress) => progress.refetch()))
+      : [];
+    const list: ServerRun[] = servers.map((server, index) => ({
+      ...server,
+      found: previews[index]?.data ?? null,
+      earlier: before[index]?.data?.pullRequest.number ?? null,
+      run: { state: "idle" },
+    }));
+    setRun({
+      to,
+      servers: list,
+      others: dependents.length - list.length,
+      removal: { state: "waiting" },
+      folders: null,
+    });
+    const went = (id: string, next: GuardrailsMoveRun) =>
+      setRun(
+        (current) =>
+          current && {
+            ...current,
+            servers: current.servers.map((server) =>
+              server.id === id ? { ...server, run: next } : server,
+            ),
+          },
+      );
+    const removal = (next: Run["removal"], folders?: string | null) =>
+      setRun(
+        (current) =>
+          current && {
+            ...current,
+            removal: next,
+            ...(folders === undefined ? {} : { folders }),
+          },
+      );
+    for (const server of list) {
+      went(server.id, { state: "moving" });
+      try {
+        const moved = await updateCatalog.mutateAsync({
+          id: server.id,
+          data: {
+            environmentId: destinationId === "default" ? null : destinationId,
+          },
+          environmentBefore: target.id,
+          quietGuardrails: "always",
+        });
+        went(server.id, {
+          state: "moved",
+          carried: moved?.guardrailsRules ?? null,
+        });
+      } catch (error) {
+        went(server.id, { state: "failed", reason: reasonOf(error) });
+        removal({ state: "stopped" });
+        return;
+      }
+    }
+    removal({ state: "running" });
+    try {
+      await deleteMutation.mutateAsync({
+        id: target.id,
+        targetEnvironmentId: destinationId,
+        quiet: true,
+      });
+    } catch (error) {
+      removal({ state: "failed", reason: reasonOf(error) });
+      return;
+    }
+    // The folders are looked at a moment after the delete: what the status
+    // says now is from before it.
+    const known = viaPull ? await sync.refetch() : null;
+    removal(
+      { state: "done" },
+      known?.data?.environmentFolders?.checkedAt ?? null,
+    );
+  };
 
   const destinations: Destination[] = [
     {
@@ -105,7 +247,7 @@ export function DeleteEnvironmentDialog({
   const kinds = new Set(dependents.map((item) => item.kind));
 
   // Nothing to move: the ordinary confirmation, as everywhere else.
-  if (!inUse) {
+  if (!inUse && !run) {
     return (
       <DeleteConfirmDialog
         open
@@ -136,7 +278,42 @@ export function DeleteEnvironmentDialog({
 
   return (
     <ReassignDialog
-      onOpenChange={(open) => !open && !deleteMutation.isPending && onClose()}
+      // A run under way is not interrupted.
+      onOpenChange={(open) => !open && !busy && onClose()}
+      progress={
+        run
+          ? {
+              title: removed
+                ? `${target.name} deleted`
+                : `Deleting ${target.name}`,
+              body: (
+                <DeletionProgress
+                  name={target.name}
+                  run={run}
+                  live={progresses.map((progress) => progress.data ?? null)}
+                  folders={sync.data?.environmentFolders}
+                />
+              ),
+              footer: (
+                <Button type="button" onClick={onClose} disabled={busy}>
+                  <span>{removed ? "Done" : "Close"}</span>
+                </Button>
+              ),
+            }
+          : undefined
+      }
+      details={
+        servers.length > 0 ? (
+          <GuardrailsChanges
+            from={target.name}
+            servers={servers.map((server, index) => ({
+              name: server.name,
+              found: previews[index]?.data ?? null,
+            }))}
+            failure={previews.find((preview) => preview.isError)?.error}
+          />
+        ) : null
+      }
       title={`Delete ${target.name}`}
       description="Existing objects already use this environment. Choose which environment to move them to before deleting it."
       notice={
@@ -171,7 +348,7 @@ export function DeleteEnvironmentDialog({
           <Select
             value={destinationId}
             onValueChange={setDestinationId}
-            disabled={cannotReassign || deleteMutation.isPending}
+            disabled={cannotReassign}
           >
             <SelectTrigger id="delete-environment-target" className="w-full">
               <SelectValue placeholder="Choose an environment" />
@@ -189,16 +366,6 @@ export function DeleteEnvironmentDialog({
           <span>
             You need permission to edit every object here before you can move
             them and delete {target.name}.
-          </span>
-        ) : blocked.length > 0 && !isFetching ? (
-          <span>
-            {explainBlocked({
-              blocked,
-              destinationName,
-              blocksAllEgress:
-                effectivePolicy(destination?.networkPolicy ?? null)
-                  ?.egressMode === "off",
-            })}
           </span>
         ) : undefined,
       }}
@@ -235,36 +402,18 @@ export function DeleteEnvironmentDialog({
             : [],
         note: <span>These belong to {target.name} and go away with it.</span>,
       }}
-      footerNote={
-        deleteMutation.isError ? (
-          <p className="text-destructive text-xs">
-            <span>
-              {target.name} was not deleted. Anything already moved stays in its
-              new environment; review what's left and try again.
-            </span>
-          </p>
-        ) : null
-      }
       confirm={{
-        label: deleteMutation.isPending
-          ? "Moving and deleting…"
-          : "Move and delete",
+        label: "Move and delete",
         disabled:
           isPending ||
           isError ||
           isFetching ||
-          deleteMutation.isPending ||
           cannotReassign ||
           !destinationId ||
-          blocked.length > 0,
-        onConfirm: () =>
-          deleteMutation.mutate(
-            {
-              id: target.id,
-              targetEnvironmentId: destinationId,
-            },
-            { onSuccess: () => onClose() },
-          ),
+          blocked.length > 0 ||
+          // What the move does with each server's rules is shown first.
+          !checked,
+        onConfirm: () => void start(),
       }}
     />
   );
@@ -273,6 +422,303 @@ export function DeleteEnvironmentDialog({
 // ===================================================================
 // Internal helpers
 // ===================================================================
+
+/** One MCP server of the run: what its move was read to do, and how it went. */
+type ServerRun = {
+  id: string;
+  name: string;
+  found: GuardrailsMovePreview | null;
+  /** The pull request an earlier move of it opened, if any. */
+  earlier: number | null;
+  /** `idle` until its turn. */
+  run: GuardrailsMoveRun;
+};
+
+/** The run a confirmed delete makes, as the dialog follows it. */
+type Run = {
+  /** The name of the environment everything moves to. */
+  to: string;
+  servers: ServerRun[];
+  /** How many objects move with the delete itself. */
+  others: number;
+  /** `stopped`: a server could not move, so nothing after it was tried. */
+  removal:
+    | { state: "waiting" | "running" | "done" | "stopped" }
+    | { state: "failed"; reason: string };
+  /** When the repository's folders were last looked at before the delete. */
+  folders: string | null;
+};
+
+type EnvironmentFolders = NonNullable<
+  ReturnType<typeof useAppaGithubSync>["data"]
+>["environmentFolders"];
+
+/** Whether a server's pull request is still to be followed. */
+function following(run: GuardrailsMoveRun): boolean {
+  if (run.state === "moving") return true;
+  return (
+    run.state === "moved" &&
+    !!run.carried &&
+    run.carried.state !== "failed" &&
+    run.carried.state !== "applied"
+  );
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Try again in a moment.";
+}
+
+/**
+ * What moving the environment's MCP servers does with their Guardrails
+ * rules, read before the delete is confirmed: each server's policy texts as
+ * diffs, or that none has rules to take.
+ */
+function GuardrailsChanges({
+  from,
+  servers,
+  failure,
+}: {
+  /** The environment being deleted. */
+  from: string;
+  servers: ReadonlyArray<{ name: string; found: GuardrailsMovePreview | null }>;
+  failure: unknown;
+}) {
+  if (failure)
+    return (
+      <InlineNotice variant="error">
+        <AlertTriangle aria-hidden />
+        <span className="font-medium">
+          Could not check the Guardrails rules
+        </span>
+        <InlineNoticeText className="flex-1">
+          {reasonOf(failure)}
+        </InlineNoticeText>
+      </InlineNotice>
+    );
+  if (servers.some((server) => !server.found))
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <LoaderCircle className="size-4 animate-spin" aria-hidden />
+        <span>Checking what happens to the Guardrails rules…</span>
+      </p>
+    );
+  const changed = servers.flatMap((server) =>
+    server.found?.outcome === "moves" && server.found.documents?.length
+      ? [{ name: server.name, documents: server.found.documents }]
+      : [],
+  );
+  if (changed.length === 0)
+    return (
+      <p className="text-sm">
+        {servers.length === 1
+          ? `No Guardrails rules will be moved with the server. ${servers[0].name} has no own Guardrails rules in ${from} environment.`
+          : `No Guardrails rules will be moved with the MCP servers. They have no own Guardrails rules in ${from} environment.`}
+      </p>
+    );
+  const named =
+    changed.length === 1
+      ? changed[0].name
+      : changed.length === 2
+        ? `${changed[0].name} and ${changed[1].name}`
+        : "these MCP servers";
+  return (
+    <div className="space-y-4">
+      <p className="text-sm">
+        {`The Guardrails rules related to ${named} will change accordingly. Review below.`}
+      </p>
+      {changed.map((server, index) => (
+        <div
+          key={server.name}
+          className={cn("space-y-3", index > 0 && "border-t pt-4")}
+        >
+          {changed.length > 1 ? (
+            <p className="font-semibold text-sm">{server.name}</p>
+          ) : null}
+          <MovedDocuments server={server.name} documents={server.documents} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The delete as it goes: each MCP server's move as a move of one shows it,
+ * then the other objects and the environment, and, with Git sync, the pull
+ * request that marks its folder deleted. What goes wrong shows on the row
+ * it stopped at.
+ */
+function DeletionProgress({
+  name,
+  run,
+  live,
+  folders,
+}: {
+  /** The environment being deleted. */
+  name: string;
+  run: Run;
+  /** Each server's pull request as last read, in the servers' order. */
+  live: ReadonlyArray<GuardrailsMoveProgress | null>;
+  folders: EnvironmentFolders;
+}) {
+  const { removal, others, to } = run;
+  const objects = `${others} ${run.servers.length > 0 ? "other " : ""}${others === 1 ? "object" : "objects"}`;
+  const removed = removal.state === "done";
+  // Looked at since the delete: only then do the folders say what it left.
+  const looked =
+    removed && folders !== undefined && folders.checkedAt !== run.folders;
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2.5">
+        {run.servers.map((server, index) => {
+          const read = live[index];
+          return (
+            <MoveProgress
+              key={server.id}
+              server={server.name}
+              found={server.found ?? { from: name, to, delivery: "policy" }}
+              carries={server.found?.outcome === "moves"}
+              keeping={false}
+              among
+              run={server.run}
+              live={
+                read && read.pullRequest.number !== server.earlier ? read : null
+              }
+            />
+          );
+        })}
+        <ul className="space-y-2.5" aria-live="polite">
+          {others > 0 ? (
+            <ProgressRow
+              state={
+                removed
+                  ? "done"
+                  : removal.state === "running"
+                    ? "running"
+                    : "waiting"
+              }
+            >
+              <span>
+                {removed
+                  ? `${objects} moved to ${to}`
+                  : removal.state === "running"
+                    ? `Moving ${objects} to ${to}…`
+                    : `${objects} ${others === 1 ? "moves" : "move"} to ${to}`}
+              </span>
+            </ProgressRow>
+          ) : null}
+          <ProgressRow
+            state={
+              removed
+                ? "done"
+                : removal.state === "failed"
+                  ? "failed"
+                  : removal.state === "running"
+                    ? "running"
+                    : "waiting"
+            }
+          >
+            <span>
+              {removed
+                ? `${name} deleted`
+                : removal.state === "failed" || removal.state === "stopped"
+                  ? `${name} was not deleted`
+                  : removal.state === "running"
+                    ? `Deleting ${name}…`
+                    : `${name} is deleted once everything has moved`}
+            </span>
+          </ProgressRow>
+          {removed && folders !== undefined ? (
+            <FolderRows folders={looked ? folders : null} />
+          ) : null}
+        </ul>
+      </div>
+      {removal.state === "failed" || removal.state === "stopped" ? (
+        <p className="text-destructive text-sm">
+          <span>
+            {`${removal.state === "failed" ? `${removal.reason} ` : ""}Anything already moved stays in its new environment; review what's left and try again.`}
+          </span>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * What the delete leaves to do on the policy repository: the pull request
+ * that marks the environment's folder deleted, its checks and its merge.
+ * `folders` is null until they were looked at after the delete.
+ */
+function FolderRows({ folders }: { folders: EnvironmentFolders | null }) {
+  // The pull request once seen: merged, the folders say no more of it.
+  const [seen, setSeen] = useState<{ number: number; url: string } | null>(
+    null,
+  );
+  const open = folders?.state === "pull_open" ? folders.pull : undefined;
+  if (open && open.number !== seen?.number) setSeen(open);
+  if (!folders)
+    return (
+      <ProgressRow state="running">
+        <span>Checking its folder on the policy repository…</span>
+      </ProgressRow>
+    );
+  if (folders.state === "unavailable")
+    return (
+      <ProgressRow state="failed">
+        <span>
+          {`Its folder on the policy repository could not be checked${folders.detail ? `: ${folders.detail}` : "."}`}
+        </span>
+      </ProgressRow>
+    );
+  const pull = open ?? seen;
+  if (!pull)
+    return (
+      <ProgressRow state="done">
+        <span>Nothing is left to change on the policy repository</span>
+      </ProgressRow>
+    );
+  return (
+    <>
+      <ProgressRow state="done">
+        <span>
+          Pull request{" "}
+          <a
+            className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
+            href={pull.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span>{`#${pull.number}`}</span>
+            <ExternalLink className="size-3" aria-hidden />
+          </a>{" "}
+          opened on the policy repository
+          {open && folders.changes.length > 0 ? (
+            <span>{`. ${folders.changes.join(" ")}`}</span>
+          ) : null}
+        </span>
+      </ProgressRow>
+      <ProgressRow
+        state={
+          !open
+            ? "done"
+            : folders.mergeHeld || !folders.autoMerge
+              ? "action"
+              : "running"
+        }
+      >
+        <span>
+          {!open
+            ? // The folders match again: it merged and Git sync applied it.
+              "Checks passed and the pull request merged"
+            : folders.mergeHeld
+              ? `The pull request did not merge by itself: ${folders.mergeHeld}.`
+              : folders.autoMerge
+                ? "Waiting for its checks, then it merges by itself"
+                : "It waits for someone to review and merge it"}
+        </span>
+      </ProgressRow>
+    </>
+  );
+}
 
 function ImpactNotice({
   kinds,
@@ -362,62 +808,6 @@ function ImpactNotice({
   );
 }
 
-/**
- * Why the destination refuses, in one sentence per cause, e.g. "5 MCP servers
- * connect to hosts on the internet, but Sandbox blocks all outbound internet."
- */
-function explainBlocked({
-  blocked,
-  destinationName: d,
-  blocksAllEgress,
-}: {
-  blocked: EnvironmentDependent[];
-  destinationName: string;
-  blocksAllEgress: boolean;
-}): string {
-  const byCode = new Map<string, EnvironmentDependent[]>();
-  for (const item of blocked) {
-    const code = item.blockedCode ?? "other";
-    byCode.set(code, [...(byCode.get(code) ?? []), item]);
-  }
-  const sentences = [...byCode.entries()].map(([code, items]) => {
-    const subject = countLabel(items);
-    const one = items.length === 1;
-    switch (code) {
-      case "egress":
-        return blocksAllEgress
-          ? `${subject} ${one ? "connects" : "connect"} to the internet, but ${d} blocks all outbound internet.`
-          : `${subject} ${one ? "connects to a host" : "connect to hosts"} ${d}'s egress allowlist doesn't include.`;
-      case "configRule":
-        return `${subject} ${one ? "has config values" : "have config values"} ${d}'s validation rule rejects.`;
-      case "nameTaken":
-        return `${subject} ${one ? "has" : "have"} the same name as an MCP server already in ${d}.`;
-      case "permission":
-        return `You don't have permission to deploy ${[...new Set(items.map((item) => inSentence(KINDS[item.kind].many)))].join(", ")} to ${d}.`;
-      default:
-        return `${d} can't take ${subject}.`;
-    }
-  });
-  return `${sentences.join(" ")} They're listed under "Can't move" below. Pick another environment, or fix them first.`;
-}
-
-function countLabel(items: EnvironmentDependent[]): string {
-  const kinds = new Set(items.map((item) => item.kind));
-  const n = items.length;
-  if (kinds.size === 1) {
-    const meta = KINDS[items[0].kind];
-    return `${n} ${inSentence(n === 1 ? meta.one : meta.many)}`;
-  }
-  return `${n} ${n === 1 ? "object" : "objects"}`;
-}
-
-/** "Agents" → "agents" mid-sentence; acronyms such as "MCP" stay. */
-function inSentence(label: string): string {
-  return /^[A-Z][a-z]/.test(label)
-    ? label[0].toLowerCase() + label.slice(1)
-    : label;
-}
-
 function groupDependents(dependents: EnvironmentDependent[]): ReassignGroup[] {
   return KIND_ORDER.flatMap((kind) => {
     const items = dependents.filter((item) => item.kind === kind);
@@ -438,10 +828,7 @@ function groupDependents(dependents: EnvironmentDependent[]): ReassignGroup[] {
             <span className="text-muted-foreground italic">{item.name}</span>
           ),
           note: item.blockedReason ? (
-            <span className="flex items-start gap-1 text-destructive">
-              <CircleAlert className="mt-0.5 size-3 shrink-0" />
-              <span>{item.blockedReason}</span>
-            </span>
+            <span className="text-destructive">{item.blockedReason}</span>
           ) : undefined,
         })),
       },

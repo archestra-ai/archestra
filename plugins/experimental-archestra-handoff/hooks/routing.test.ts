@@ -95,3 +95,32 @@ test('unknown explicit agent is never routed to the default', async ($, on) => {
   expect(spawned).toHaveLength(0)
   expect(prompts).toHaveLength(0)
 })
+
+test('refreshes local subscription windows for each automatic decision', async ($, on) => {
+  const { prompts, spawned } = setup($, on)
+  let percentUsed = 85.2
+  on('clock.now', () => ({ value: 1800000000000 }))
+  on('session.usage', () => ({ value: { rateLimits: [
+    { kind: 'five_hour', percentUsed, resetsAt: '2099-04-05T00:00:00Z' },
+    { kind: 'seven_day', percentUsed: 100 },
+  ] } }))
+  await $.tool.run(task)
+  percentUsed = 0
+  await $.tool.run({ ...task, tool_use_id: 'tool2' })
+  expect(prompts[0]).toContain('5-hour window: 14.8% remaining (85.2% used)')
+  expect(prompts[0]).toContain('resets at 2099-04-05T00:00:00.000Z')
+  expect(prompts[0]).toContain('7-day window: 0% remaining (100% used)')
+  expect(prompts[1]).toContain('5-hour window: 100% remaining (0% used)')
+  expect(spawned[0]!.prompt).not.toContain('remaining')
+})
+
+test('never presents invalid, expired or missing limits as available quota', async ($, on) => {
+  const { prompts } = setup($, on)
+  on('clock.now', () => ({ value: 1800000000000 }))
+  on('session.usage', () => ({ value: { rateLimits: [
+    { kind: 'five_hour', percentUsed: 15, resetsAt: '1970-01-01T00:00:00Z' },
+    { kind: 'seven_day', percentUsed: -1 },
+  ] } }))
+  await $.tool.run(task)
+  expect(prompts[0]).toContain('5-hour window: unknown. 7-day window: unknown')
+})

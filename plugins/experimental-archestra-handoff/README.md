@@ -52,6 +52,12 @@ At **New routing prompt**, press Enter to keep the English default or type your 
 
 > Send reviews of published code to review. Send explicitly authorized GitHub branch work to code. Keep everything else local.
 
+The router automatically receives the latest available **5-hour and 7-day Claude subscription limits** at each automatic decision. It sees the percentages used and remaining and any known reset times. Missing or expired data appears as `unknown`. You can refer to the limits in plain English, for example:
+
+> If less than 20% of my 5-hour Claude limit remains, send independent reviews to review. Keep the task local if usage is unknown or the work needs local files.
+
+The plugin keeps these numbers out of the remote task. Explicit `@name` requests bypass the router. If Claude has already hit its limit, the routing model itself may be unavailable.
+
 ### 5. Verify the first run
 
 After **Saved**, open a fresh Claude Code session in your project.

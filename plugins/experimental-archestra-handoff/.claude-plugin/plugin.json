@@ -17,7 +17,7 @@
     "prompt": {
       "type": "string",
       "title": "Routing prompt",
-      "description": "Tell Claude when to delegate and which agent names to use. Leave blank to restore the default.",
+      "description": "Choose agents by task and remaining 5-hour or 7-day Claude quota. Leave blank to restore the default.",
       "default": "Delegate independent research, reviews of published code and explicitly requested GitHub branches. Choose the agent whose name best matches the task. Keep local edits, debugging and tasks that need conversation history in Claude. If unsure, keep the task local."
     }
   }

@@ -116,6 +116,7 @@ async function main() {
     if (!selected.size) throw new Error("Select at least one agent. No changes saved.");
     const agentsValue = [...selected].map(([id, name]) => name + "=" + id).join(",");
     console.log("Selected: " + [...selected.values()].map(name => "@" + name).join(", "));
+    console.log("You can refer to remaining 5-hour and 7-day Claude limits. Missing usage is marked unknown.");
     console.log("Routing prompt: " + (inputs.prompt || schema.prompt.default));
     const prompt = await ask("New routing prompt (Enter to keep, /default to reset):");
     const options = { gateway: url, agents: agentsValue };

@@ -81,9 +81,6 @@ updates:
       - platform/docker_images/agent
       - platform/docker_images/mcp_server
       - platform/docker_images/p4_shim
-      # The benchmark's runner image compiles ai-labs with the same Rust image
-      # as platform, so the two pins move together.
-      - .github/bench
     schedule:
       interval: weekly
     groups:

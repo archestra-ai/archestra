@@ -425,7 +425,11 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
 
     let screen = Screen::default();
     let runs = world.click(&Action::Connect { app: "claude-code" }, &machine, &screen);
-    assert_eq!(runs, ["connect claude-code --yes --context lab --events"]);
+    assert_eq!(
+        runs,
+        ["connect claude-code --yes --context lab --events --cancel-on-stdin"]
+    );
+    assert!(screen.asked.borrow().is_empty(), "a connect asks nothing");
     assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
     let notice = &screen.notices.borrow()[0];
     assert!(!notice.failed);
@@ -465,7 +469,10 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         &machine,
         &screen,
     );
-    assert_eq!(runs, ["disconnect claude-code --yes --events"]);
+    assert_eq!(
+        runs,
+        ["disconnect claude-code --yes --events --cancel-on-stdin"]
+    );
     assert_eq!(
         screen.texts(),
         ["Claude Code is disconnected from Archestra."]
@@ -621,15 +628,17 @@ fn the_menu_switches_the_context_as_the_command_does() {
         ("lab", &world.mock.base_url),
         ("main", "https://main.example.com"),
     ]);
-    let (machine, screen) = (Machine::default(), Screen::default());
-    let runs = world.click(
-        &Action::UseContext {
-            name: "main".to_owned(),
-        },
-        &machine,
-        &screen,
-    );
-    assert_eq!(runs, ["context use main --events"]);
+    let use_main = Action::UseContext {
+        name: "main".to_owned(),
+    };
+    // A no in the dialog: nothing runs.
+    let (machine, screen) = (Machine::default(), Screen::answering(&[false]));
+    assert!(world.click(&use_main, &machine, &screen).is_empty());
+    assert_eq!(*screen.asked.borrow(), ["Connect to main?"]);
+
+    let screen = Screen::answering(&[true]);
+    let runs = world.click(&use_main, &machine, &screen);
+    assert_eq!(runs, ["context use main --events --cancel-on-stdin"]);
     assert_eq!(screen.texts(), ["Connected to main."]);
     let current = match contexts::load(&world.computer.home()) {
         contexts::Loaded::Ready(contexts) => contexts.current().map(|context| context.name.clone()),
@@ -686,7 +695,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         runs,
         [
             format!("context add {}", profile.display()),
-            format!("context use {second} --events"),
+            format!("context use {second} --events --cancel-on-stdin"),
         ]
     );
     assert_eq!(
@@ -803,7 +812,7 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
         [
             format!("context add {}", world.mock.base_url),
             format!(
-                "context use {} --events",
+                "context use {} --events --cancel-on-stdin",
                 context_name(&world.mock.base_url)
             ),
         ]
@@ -823,10 +832,10 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
     assert_eq!(program.runs.borrow().len(), 2);
 }
 
-/// A deployment that keeps setups, with Claude Code connected: its
-/// "Disconnect" takes it off with its client, the menu says so, its
-/// "Connect" connects it again with no approval, and "Remove…" ends the
-/// setup for good and connects no other deployment.
+/// A deployment that keeps setups, with Claude Code connected: "Disconnect
+/// all" takes it off with its client after a yes, the menu says so, the
+/// deployment's "Connect" connects it again with no approval, and
+/// "Remove…" ends the setup for good and connects no other deployment.
 #[test]
 fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_them_back() {
     let world = World::new();
@@ -837,7 +846,10 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     let name = context_name(&world.mock.base_url);
     let shown = world.mock.base_url.trim_start_matches("http://").to_owned();
     let machine = Machine::default();
-    let first_line = || {
+    // The line of the connection, the "Connect" of the deployment (`None`:
+    // it has none), the action of "Disconnect all" (`None`: greyed), and
+    // the state.
+    let lines = || {
         let env = world.computer.env(false);
         let state = snapshot::read(&Sources {
             env: &env,
@@ -854,7 +866,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             panic!("the line of the connection");
         };
         // The deployment opens its lines: its address, then the line that
-        // connects it or disconnects it.
+        // connects it, if it is not connected.
         let Some(Entry::Submenu {
             detail,
             entries: lines,
@@ -867,36 +879,65 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             lines[..2],
             [Entry::Note(world.mock.base_url.clone()), Entry::Separator]
         );
-        let Some(Entry::Item { action, .. }) = lines.get(2) else {
-            panic!("the first line of the deployment");
-        };
+        let connect = lines.iter().find_map(|line| match line {
+            Entry::Item { label, action, .. } if label == "Connect" => {
+                Some(action.clone().expect("a click"))
+            }
+            _ => None,
+        });
+        let disconnect_all = menu
+            .iter()
+            .find_map(|line| match line {
+                Entry::Item { label, action, .. } if label == "Disconnect all" => {
+                    Some(action.clone())
+                }
+                Entry::Note(label) if label == "Disconnect all" => Some(None),
+                _ => None,
+            })
+            .expect("the line \"Disconnect all\"");
         (
             label.clone(),
-            action.clone(),
+            connect,
+            disconnect_all,
             detail.as_deref() == Some("Connected"),
             model::health(&state),
         )
     };
-    let (label, action, connected, _) = first_line();
+    let (label, connect, disconnect_all, connected, _) = lines();
     assert_eq!(label, format!("Connecting to {shown}…"));
     assert!(connected);
+    assert_eq!(connect, None, "a connected deployment has no Connect");
     let disconnect = Action::DisconnectContext { name: name.clone() };
-    assert_eq!(action, Some(disconnect.clone()));
+    assert_eq!(disconnect_all, Some(disconnect.clone()));
 
-    // The click: one run, no question, and the client is remembered.
-    let screen = Screen::default();
+    // A no in the dialog: nothing runs.
+    let screen = Screen::answering(&[false]);
+    assert!(world.click(&disconnect, &machine, &screen).is_empty());
+    assert_eq!(
+        *screen.asked.borrow(),
+        ["Disconnect all your clients from Archestra?"]
+    );
+    assert!(world.receipt().is_some());
+
+    // A yes: one run, and the client is remembered.
+    let screen = Screen::answering(&[true]);
     let runs = world.click(&disconnect, &machine, &screen);
-    assert_eq!(runs, [format!("context disconnect {name} --events")]);
-    assert!(screen.asked.borrow().is_empty());
+    assert_eq!(
+        runs,
+        [format!(
+            "context disconnect {name} --events --cancel-on-stdin"
+        )]
+    );
     assert_eq!(screen.texts(), [format!("Disconnected from {shown}.")]);
     assert!(world.receipt().is_none());
     assert!(world.mock.revokes().is_empty());
-    let (label, action, connected, health) = first_line();
+    let (label, connect, disconnect_all, connected, health) = lines();
     assert_eq!(label, format!("Disconnected from {shown}"));
     assert!(!connected);
     assert_eq!(health, model::Health::NotConnected);
-    let connect = Action::ConnectContext { name: name.clone() };
-    assert_eq!(action, Some(connect.clone()));
+    let connect = connect.expect("the Connect of the deployment");
+    assert_eq!(connect, Action::ConnectContext { name: name.clone() });
+    assert_eq!(disconnect_all, None, "greyed: nothing is connected");
     assert_eq!(
         world.app_lines(&machine)[0],
         ("claude-code", AppStatus::Remembered)
@@ -906,13 +947,18 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ["Claude Code | Disconnected", "[Connect]"]
     );
 
-    // The second click: connected again, with no approval, in one window.
+    // The deployment's "Connect": connected again after a yes, with no
+    // approval, in one window.
     let screen = Screen {
         keeps_windows: true,
-        ..Screen::default()
+        ..Screen::answering(&[true])
     };
     let runs = world.click(&connect, &machine, &screen);
-    assert_eq!(runs, [format!("context use {name} --events")]);
+    assert_eq!(*screen.asked.borrow(), [format!("Connect to {shown}?")]);
+    assert_eq!(
+        runs,
+        [format!("context use {name} --events --cancel-on-stdin")]
+    );
     assert!(screen.notices.borrow().is_empty(), "the window says it");
     let last = screen.drawn.borrow().last().cloned().expect("the end");
     assert_eq!(last.title, format!("Connected to {shown}"));
@@ -939,17 +985,26 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ("claude-code", AppStatus::Connected)
     );
 
-    // "Disconnect" again, then "Connect all": the same client, in one
-    // window each, with no approval.
-    let screen = Screen::default();
+    // "Disconnect all" again, then "Connect all" and "Reconnect all": the
+    // same client, after a yes, in one window each, with no approval.
+    let screen = Screen::answering(&[true]);
     let runs = world.click(&disconnect, &machine, &screen);
-    assert_eq!(runs, [format!("context disconnect {name} --events")]);
+    assert_eq!(
+        runs,
+        [format!(
+            "context disconnect {name} --events --cancel-on-stdin"
+        )]
+    );
     assert_eq!(
         world.app_lines(&machine)[0],
         ("claude-code", AppStatus::Remembered)
     );
-    let screen = Screen::default();
+    let screen = Screen::answering(&[true]);
     let runs = world.click(&Action::ConnectAll, &machine, &screen);
+    assert_eq!(
+        *screen.asked.borrow(),
+        ["Connect all your clients to Archestra?"]
+    );
     assert_eq!(
         runs,
         [format!(
@@ -962,11 +1017,17 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             "Claude Code is connected to Archestra. Left out: Cursor (it is set up on the Connect page only)."
         ]
     );
-    let screen = Screen::default();
+    let screen = Screen::answering(&[true]);
     let runs = world.click(&Action::ReconnectAll, &machine, &screen);
     assert_eq!(
+        *screen.asked.borrow(),
+        ["Reconnect all your clients to Archestra?"]
+    );
+    assert_eq!(
         runs,
-        [format!("connect --again --yes --context {name} --events")]
+        [format!(
+            "connect --again --yes --context {name} --events --cancel-on-stdin"
+        )]
     );
     assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
     assert_eq!(world.mock.starts().len(), 1, "no approval");
@@ -997,7 +1058,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     assert_eq!(
         runs,
         [
-            "disconnect claude-code --forget --yes --events".to_owned(),
+            "disconnect claude-code --forget --yes --events --cancel-on-stdin".to_owned(),
             format!("context remove {name}"),
         ]
     );
@@ -1063,7 +1124,7 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
     );
     assert_eq!(
         *program.runs.borrow(),
-        ["connect claude-code --yes --context lab --events"]
+        ["connect claude-code --yes --context lab --events --cancel-on-stdin"]
     );
     assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
     assert!(screen.asked.borrow().is_empty());
@@ -1095,7 +1156,9 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
     );
     assert_eq!(
         *program.runs.borrow(),
-        [format!("connect --yes --context lab --run {RUN} --events")]
+        [format!(
+            "connect --yes --context lab --run {RUN} --events --cancel-on-stdin"
+        )]
     );
     assert_eq!(world.mock.takes(), [RUN]);
     assert_eq!(

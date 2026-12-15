@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::model::{Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
 use super::status::{Board, End, Found, Kind, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
+use crate::connect::cancel::CANCEL_OPTION;
 use crate::connect::command::CommandRunner;
 use crate::connect::commands::{LEFT_OUT, NOT_PUT_BACK, PUT_BACK};
 use crate::connect::paths::Environment;
@@ -299,11 +300,8 @@ enum Job {
     /// A deployment connects or disconnects, with its clients and its MCP
     /// bridge.
     Switch,
-    /// "Connect all", or "Reconnect" of a deployment. `stoppable`: Cancel
-    /// asks it to take itself back.
-    Clients {
-        stoppable: bool,
-    },
+    /// "Connect all", or "Reconnect all".
+    Clients,
     /// A change of the contexts themselves: a rename, a removal.
     Contexts,
     Update,
@@ -325,7 +323,7 @@ impl Job {
         let alone = |job: Self| {
             matches!(
                 job,
-                Self::Update | Self::Check | Self::Contexts | Self::Switch | Self::Clients { .. }
+                Self::Update | Self::Check | Self::Contexts | Self::Switch | Self::Clients
             )
         };
         if alone(self) || alone(other) {
@@ -347,14 +345,24 @@ pub struct Runs {
 }
 
 impl Runs {
-    /// What a run in work does to the line of an app.
+    /// What a run in work does to the line of an app. A run that the
+    /// person cancelled takes back what it did: its line has no Cancel.
     pub fn app(&self, id: &str) -> Option<AppStatus> {
-        self.lock().iter().find_map(|(job, _)| match *job {
-            Job::Connect(None) => Some(AppStatus::Connecting),
-            Job::Connect(Some(app)) if app == id => Some(AppStatus::Connecting),
-            Job::Disconnect(app) if app == id => Some(AppStatus::Disconnecting),
-            Job::SignIn(app) if app == id => Some(AppStatus::SigningIn),
+        let (status, key) = self.lock().iter().find_map(|(job, _)| match *job {
+            Job::Connect(None) => Some((AppStatus::Connecting, NO_APP)),
+            Job::Connect(Some(app)) if app == id => Some((AppStatus::Connecting, app)),
+            Job::Disconnect(app) if app == id => Some((AppStatus::Disconnecting, app)),
+            Job::SignIn(app) if app == id => Some((AppStatus::SigningIn, app)),
             _ => None,
+        })?;
+        let cancelling = self
+            .statuses
+            .running(key)
+            .is_some_and(|tracked| tracked.status().cancelling());
+        Some(if cancelling {
+            AppStatus::Cancelling
+        } else {
+            status
         })
     }
 
@@ -400,25 +408,27 @@ impl Runs {
         Some(Running { runs: self, job })
     }
 
-    /// Stops the connect or the sign-in of the app `id` (of each app with
-    /// [`NO_APP`]), a connect of the apps that the run picks, and "Connect
-    /// all".
+    /// Stops the connect, the sign-in or the disconnect of the app `id`,
+    /// and a run over the clients of a deployment, or over the apps that
+    /// the run picks: each line of its clients offers Cancel, and its
+    /// window ([`NO_APP`]).
     pub fn cancel(&self, id: &str) {
         for (job, cancel) in self.lock().iter() {
-            let of_app = match *job {
-                Job::Connect(None) | Job::Clients { stoppable: true } => true,
-                Job::Connect(Some(app)) | Job::SignIn(app) => app == id,
-                _ => false,
-            };
-            if of_app {
-                cancel.cancel();
-                // A run that takes itself back goes on for a while: its
-                // window says so, and offers no second Cancel.
-                if cancel.asks_first()
-                    && let Some(tracked) = self.statuses.running(NO_APP)
-                {
-                    tracked.update(RunStatus::cancel_requested);
+            // The key of the run's window.
+            let key = match *job {
+                Job::Connect(None) | Job::Switch | Job::Clients => NO_APP,
+                Job::Connect(Some(app)) | Job::SignIn(app) | Job::Disconnect(app) if app == id => {
+                    app
                 }
+                _ => continue,
+            };
+            cancel.cancel();
+            // A run that takes itself back goes on for a while: its window
+            // says so, and offers no second Cancel.
+            if cancel.asks_first()
+                && let Some(tracked) = self.statuses.running(key)
+            {
+                tracked.update(RunStatus::cancel_requested);
             }
         }
     }
@@ -546,12 +556,12 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::UseContext { name } | Action::ConnectContext { name } => {
             if let Some(context) = known(home, name) {
-                operate(&Operation::Connect(&context), None, seams);
+                confirmed(&Operation::Connect(&context), seams);
             }
         }
         Action::DisconnectContext { name } => {
             if let Some(context) = known(home, name) {
-                operate(&Operation::Disconnect(&context), None, seams);
+                confirmed(&Operation::Disconnect(&context), seams);
             }
         }
         Action::ConnectAll | Action::ReconnectAll => match current(home) {
@@ -560,7 +570,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                     Action::ConnectAll => Operation::ConnectAll(&context),
                     _ => Operation::ReconnectAll(&context),
                 };
-                operate(&operation, None, seams);
+                confirmed(&operation, seams);
             }
             None => seams.desktop.notify(no_current(home)),
         },
@@ -774,7 +784,8 @@ fn connect_run(
     let home = seams.env.home();
     let product = product_of(context);
     let key = app.map_or(NO_APP, |app| app.id);
-    let cancel = Cancel::default();
+    // Cancel asks the run to take itself back, and waits for it.
+    let cancel = Cancel::asking();
     let Some(_running) = seams
         .runs
         .begin(Job::Connect(app.map(|app| app.id)), cancel.clone())
@@ -798,7 +809,7 @@ fn connect_run(
     if let Some(link_run) = link_run {
         arguments.extend(["--run", link_run]);
     }
-    arguments.push("--events");
+    arguments.extend(["--events", CANCEL_OPTION]);
     let ran = watched(seams, &arguments, &cancel, &tracked);
     let after = setups(home);
     // An app with a new setup is connected, or waits for its sign-in: the
@@ -838,10 +849,11 @@ fn connect_run(
                 .find(|app| app.label == *label)
                 .is_some_and(|app| before.iter().any(|(id, _)| *id == app.id))
         });
-    let outcome = if !connected.is_empty() || !sign_in_needed.is_empty() {
+    // A cancelled run took back what it did: its last lines say how far.
+    let outcome = if ran.cancelled {
+        End::connect_cancelled(&labels, again, not_put_back(&tracked.status()))
+    } else if !connected.is_empty() || !sign_in_needed.is_empty() {
         End::connect(&product, &connected, &sign_in_needed)
-    } else if ran.cancelled {
-        End::connect_cancelled(&labels, again, tracked.status().setup_started())
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
@@ -1005,6 +1017,8 @@ enum Disconnected {
     Yes,
     /// The app is still connected: why, as the run said it.
     No(Option<String>),
+    /// The person cancelled the run: its window says what came of it.
+    Cancelled,
 }
 
 /// `archestra disconnect <app> --yes`, after the person said yes.
@@ -1013,7 +1027,9 @@ enum Disconnected {
 fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnected {
     let home = seams.env.home();
     let product = product_of_app(home, app);
-    let Some(_running) = seams.runs.begin(Job::Disconnect(app.id), Cancel::default()) else {
+    // Cancel asks the run to take itself back, and waits for it.
+    let cancel = Cancel::asking();
+    let Some(_running) = seams.runs.begin(Job::Disconnect(app.id), cancel.clone()) else {
         busy(app.id, seams);
         return Disconnected::No(Some(BUSY.to_owned()));
     };
@@ -1024,10 +1040,16 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
     seams.desktop.run_started(&tracked);
     let mut arguments = vec!["disconnect", app.id];
     arguments.extend(for_good.then_some("--forget"));
-    arguments.extend(["--yes", "--events"]);
-    let ran = watched(seams, &arguments, &Cancel::default(), &tracked);
+    arguments.extend(["--yes", "--events", CANCEL_OPTION]);
+    let ran = watched(seams, &arguments, &cancel, &tracked);
     let gone = matches!(receipt::load(home, app.id), Ok(None));
-    let (outcome, disconnected) = if ran.succeeded() && gone {
+    let (outcome, disconnected) = if ran.cancelled {
+        let left = not_put_back(&tracked.status());
+        (
+            End::disconnect_cancelled(app.label, left),
+            Disconnected::Cancelled,
+        )
+    } else if ran.succeeded() && gone {
         (End::disconnected(app.label, &product), Disconnected::Yes)
     } else {
         let reason = failure(&tracked);
@@ -1036,7 +1058,7 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
             Disconnected::No(reason),
         )
     };
-    end(seams, &tracked, outcome, false);
+    end(seams, &tracked, outcome, ran.cancelled);
     disconnected
 }
 
@@ -1065,39 +1087,73 @@ impl Operation<'_> {
         }
     }
 
-    /// Cancel stops it: only the one that can wait for an approval. It
-    /// then takes back what it did. The others end by themselves, and put
-    /// back what they changed when they fail.
-    fn stoppable(&self) -> bool {
-        matches!(self, Self::ConnectAll(_))
-    }
-
     fn job(&self) -> Job {
         match self {
             Self::Connect(_) | Self::Disconnect(_) => Job::Switch,
-            _ => Job::Clients {
-                stoppable: self.stoppable(),
-            },
+            _ => Job::Clients,
         }
     }
 
+    /// The command. Each one hears Cancel on its stdin, and then takes
+    /// back what it did.
     fn arguments(&self) -> Vec<&str> {
         let name = self.context().name.as_str();
-        match self {
-            Self::Connect(_) => vec!["context", "use", name, "--events"],
-            Self::Disconnect(_) => vec!["context", "disconnect", name, "--events"],
-            Self::ConnectAll(_) => vec![
-                "connect",
-                "--all",
-                "--yes",
-                "--context",
-                name,
-                "--events",
-                crate::connect::cancel::CANCEL_OPTION,
-            ],
-            Self::ReconnectAll(_) => {
-                vec!["connect", "--again", "--yes", "--context", name, "--events"]
+        let mut arguments = match self {
+            Self::Connect(_) => vec!["context", "use", name],
+            Self::Disconnect(_) => vec!["context", "disconnect", name],
+            Self::ConnectAll(_) => vec!["connect", "--all", "--yes", "--context", name],
+            Self::ReconnectAll(_) => vec!["connect", "--again", "--yes", "--context", name],
+        };
+        arguments.extend(["--events", CANCEL_OPTION]);
+        arguments
+    }
+
+    /// The question before the run: each one moves several clients, and a
+    /// click by mistake must not.
+    fn question(&self, home: &Path) -> Question {
+        let context = self.context();
+        let (name, product) = (shown(context), product_of(context));
+        let (text, yes) = match self {
+            Self::Connect(_) => {
+                // The clients of the connected deployment come off it: the
+                // question says so when a client is connected to it.
+                let leaving = contexts::load(home).ready().ok().and_then(|contexts| {
+                    let connected = contexts.connected()?;
+                    let has_clients = APPS.iter().any(|app| {
+                        receipt::load(home, app.id)
+                            .ok()
+                            .flatten()
+                            .and_then(|receipt| contexts.by_address(&receipt.base_url))
+                            .is_some_and(|of| of.id == connected.id)
+                    });
+                    (has_clients && connected.id != context.id).then(|| connected.clone())
+                });
+                let text = match leaving {
+                    Some(leaving) => format!(
+                        "Connect to {name}? This disconnects your clients from {}.",
+                        shown(&leaving)
+                    ),
+                    None => format!("Connect to {name}?"),
+                };
+                (text, "Connect")
             }
+            Self::Disconnect(_) => (
+                format!("Disconnect all your clients from {product}?"),
+                "Disconnect all",
+            ),
+            Self::ConnectAll(_) => (
+                format!("Connect all your clients to {product}?"),
+                "Connect all",
+            ),
+            Self::ReconnectAll(_) => (
+                format!("Reconnect all your clients to {product}?"),
+                "Reconnect all",
+            ),
+        };
+        Question {
+            text,
+            yes: yes.to_owned(),
+            no: "Cancel".to_owned(),
         }
     }
 
@@ -1157,6 +1213,13 @@ struct Said {
     body: Option<String>,
 }
 
+/// Runs an operation of the menu after the person said yes to it.
+fn confirmed(operation: &Operation<'_>, seams: &Seams<'_>) {
+    if seams.desktop.ask(&operation.question(seams.env.home())) {
+        operate(operation, None, seams);
+    }
+}
+
 /// Runs an operation in its window: a row for each client, then the rows
 /// of the client's parts. `true`: it went well.
 fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> bool {
@@ -1164,22 +1227,14 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     let context = operation.context();
     let (name, product) = (shown(context), product_of(context));
     // Cancel asks the run to take itself back, and waits for it.
-    let cancel = if operation.stoppable() {
-        Cancel::asking()
-    } else {
-        Cancel::default()
-    };
+    let cancel = Cancel::asking();
     let Some(_running) = seams.runs.begin(operation.job(), cancel.clone()) else {
         busy(NO_APP, seams);
         return false;
     };
     let tracked = seams.runs.statuses().put(
         NO_APP,
-        RunStatus::operation(
-            &operation.doing(&name, &product),
-            &product,
-            operation.stoppable(),
-        ),
+        RunStatus::operation(&operation.doing(&name, &product), &product),
     );
     seams.desktop.run_started(&tracked);
     let before = setups(home);
@@ -1208,20 +1263,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             ),
         }
     } else if ran.cancelled {
-        // The run took itself back, and one of its last lines says how
-        // far: every client is as before, or which are not. A run that
-        // said neither was ended before it finished.
-        let lines: Vec<String> = status.lines().iter().map(|line| plain(line)).collect();
-        let left = if lines.iter().any(|line| line.starts_with(PUT_BACK)) {
-            None
-        } else {
-            let from = lines.iter().position(|line| line.starts_with(NOT_PUT_BACK));
-            Some(match from {
-                Some(from) => lines[from..].join(" "),
-                None => NOT_FINISHED.to_owned(),
-            })
-        };
-        End::operation_cancelled(operation.not_done(&name, false), left)
+        End::operation_cancelled(operation.not_done(&name, false), not_put_back(&status))
     } else {
         let some = setups(home).iter().any(|setup| !before.contains(setup));
         End::operation_failed(
@@ -1231,6 +1273,21 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     };
     end(seams, &tracked, outcome, ran.cancelled);
     ran.succeeded()
+}
+
+/// What a cancelled run could not put back, from its last lines. `None`:
+/// it said that every client is as it was before. A run that said neither
+/// was ended before it finished.
+fn not_put_back(status: &RunStatus) -> Option<String> {
+    let lines: Vec<String> = status.lines().iter().map(|line| plain(line)).collect();
+    if lines.iter().any(|line| line.starts_with(PUT_BACK)) {
+        return None;
+    }
+    let from = lines.iter().position(|line| line.starts_with(NOT_PUT_BACK));
+    Some(match from {
+        Some(from) => lines[from..].join(" "),
+        None => NOT_FINISHED.to_owned(),
+    })
 }
 
 /// The deployment of `context` keeps the setup of the app: a connect of
@@ -1643,14 +1700,20 @@ fn remove(name: &str, seams: &Seams<'_>) {
         return;
     }
     for app in &target.apps {
-        if let Disconnected::No(reason) = disconnect(app, true, seams) {
-            let why = reason
-                .map(|reason| format!(" {reason}"))
-                .unwrap_or_default();
-            return seams.desktop.tell(&format!(
-                "{} could not be disconnected, so {shown} was not removed.{why}",
-                app.label
-            ));
+        match disconnect(app, true, seams) {
+            Disconnected::Yes => {}
+            // The window of the disconnect says what came of the cancel:
+            // the deployment stays.
+            Disconnected::Cancelled => return,
+            Disconnected::No(reason) => {
+                let why = reason
+                    .map(|reason| format!(" {reason}"))
+                    .unwrap_or_default();
+                return seams.desktop.tell(&format!(
+                    "{} could not be disconnected, so {shown} was not removed.{why}",
+                    app.label
+                ));
+            }
         }
     }
     let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
@@ -2069,7 +2132,7 @@ mod tests {
         );
         assert_eq!(
             program.runs(),
-            ["connect claude-code --yes --context acme --events"]
+            ["connect claude-code --yes --context acme --events --cancel-on-stdin"]
         );
         assert_eq!(
             person.notices(),
@@ -2128,17 +2191,26 @@ mod tests {
         let home = home();
         let test = Test::new(home.path());
         let (started, wait) = std::sync::mpsc::channel();
+        let (asked, taken_back) = std::sync::mpsc::channel::<()>();
         let program = Scripted::new(home.path()).then(move |_, cancel: &Cancel| {
+            assert!(cancel.asks_first(), "the run is asked, not ended");
             started.send(()).expect("started");
             while !cancel.is_cancelled() {
                 std::thread::sleep(Duration::from_millis(5));
             }
+            // The run takes itself back, and says so in its last lines.
+            taken_back.recv().expect("the test goes on");
+            let say = |text: &str| Line {
+                text: format!(r#"{{"event":"line","level":"say","text":"{text}"}}"#),
+                error: false,
+            };
             Ran {
-                code: None,
-                lines: vec![Line {
-                    text: "Waiting for the approval...".to_owned(),
-                    error: false,
-                }],
+                code: Some(1),
+                lines: vec![
+                    say("Waiting for approval..."),
+                    say("Cancelled."),
+                    say("archestra put back what this run changed: every client is as it was before."),
+                ],
                 cancelled: true,
             }
         });
@@ -2173,10 +2245,13 @@ mod tests {
                 &Action::Cancel { app: "claude-code" },
                 &test.seams(&program, &person),
             );
+            // The run takes back what it did: its line offers no second
+            // Cancel.
+            assert_eq!(test.runs.app("claude-code"), Some(AppStatus::Cancelling));
+            asked.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        // Cancelled before the setup began: nothing changed, whether or not
-        // the app was set up before.
+        // The run put everything back.
         assert_eq!(person.texts(), ["Cancelled. Nothing was changed."]);
         assert_eq!(test.runs.app("claude-code"), None);
     }
@@ -2240,9 +2315,10 @@ mod tests {
                 lines: events(&["Cancelled.", "Putting back what this run changed."]),
                 cancelled: true,
             });
+        // "Connect all" asks first, each time.
         let person = Person {
             keeps_windows: true,
-            ..Person::default()
+            ..Person::answering(&[true, true, true])
         };
         std::thread::scope(|scope| {
             let worker =
@@ -2286,24 +2362,221 @@ mod tests {
         );
     }
 
-    /// A cancel after the setup began may leave a setup to finish.
+    /// The lines that a run prints with `--events`, as they come.
+    fn event_lines(lines: &[&str]) -> Vec<Line> {
+        lines
+            .iter()
+            .map(|text| Line {
+                text: format!(r#"{{"event":"line","level":"say","text":"{text}"}}"#),
+                error: false,
+            })
+            .collect()
+    }
+
+    /// Cancel of a disconnect asks the run to put the app back, and waits:
+    /// meanwhile the line of the app offers no second Cancel. A removal of
+    /// a deployment whose disconnect was cancelled stops there, with no
+    /// message: the window of the disconnect says what came of it.
     #[test]
-    fn a_cancel_during_the_setup_says_to_connect_again() {
+    fn a_cancelled_disconnect_puts_the_app_back_and_stops_a_removal() {
         let home = home();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
         let test = Test::new(home.path());
-        let program = Scripted::new(home.path()).then(|_, _: &Cancel| Ran {
-            cancelled: true,
-            code: None,
-            ..said(0, &SIGN_IN_FAILED_EVENTS[..5])
+        let (started, wait) = std::sync::mpsc::channel();
+        let (asked, taken_back) = std::sync::mpsc::channel::<()>();
+        let put_back = event_lines(&[
+            "Cancelled.",
+            "archestra put back what this run changed: every client is as it was before.",
+        ]);
+        let ended_for_good = event_lines(&[
+            "Cancelled.",
+            "archestra could not put everything back. Codex is disconnected: its setup was ended, so it needs a new approval.",
+        ]);
+        let program = Scripted::new(home.path())
+            .then(move |_, cancel: &Cancel| {
+                assert!(cancel.asks_first(), "the run is asked, not ended");
+                started.send(()).expect("started");
+                while !cancel.is_cancelled() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                taken_back.recv().expect("the test goes on");
+                Ran {
+                    code: Some(1),
+                    lines: put_back,
+                    cancelled: true,
+                }
+            })
+            .then(move |_, _| Ran {
+                code: Some(1),
+                lines: ended_for_good,
+                cancelled: true,
+            });
+        let person = Person::answering(&[true, true]);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::Disconnect { app: "codex" },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("codex"), Some(AppStatus::Disconnecting));
+            perform(
+                &Action::Cancel { app: "codex" },
+                &test.seams(&program, &person),
+            );
+            assert_eq!(test.runs.app("codex"), Some(AppStatus::Cancelling));
+            asked.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        let person = Person::default();
+        assert_eq!(person.texts(), ["Cancelled. Codex stays connected."]);
+        assert!(!person.notices()[0].failed);
+
+        // The removal disconnects for good; this one was cancelled.
         perform(
-            &Action::Connect { app: "claude-code" },
+            &Action::RemoveContext {
+                name: "acme".to_owned(),
+            },
             &test.seams(&program, &person),
         );
         assert_eq!(
-            person.texts(),
-            ["Cancelled. Connect Claude Code again to finish its setup."]
+            program.runs(),
+            [
+                "disconnect codex --yes --events --cancel-on-stdin",
+                "disconnect codex --forget --yes --events --cancel-on-stdin",
+            ]
+        );
+        assert!(person.told().is_empty(), "{:?}", person.told());
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some(
+                "Cancelled. archestra could not put everything back. Codex is disconnected: its setup was ended, so it needs a new approval."
+            )
+        );
+        assert!(known(home.path(), "acme").is_some(), "the deployment stays");
+    }
+
+    /// Every run over the clients of a deployment stops by Cancel: in its
+    /// window, and in the line of each of its clients, where the menu shows
+    /// the run (the menu of a desktop with no window).
+    #[test]
+    fn a_switch_stops_by_the_cancel_of_a_client_line() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (asked, taken_back) = std::sync::mpsc::channel::<()>();
+        let put_back = event_lines(&[
+            "Cancelled.",
+            "archestra put back what this run changed: every client is as it was before.",
+        ]);
+        let program = Scripted::new(home.path()).then(move |_, cancel: &Cancel| {
+            assert!(cancel.asks_first(), "the run is asked, not ended");
+            started.send(()).expect("started");
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            taken_back.recv().expect("the test goes on");
+            Ran {
+                code: Some(1),
+                lines: put_back,
+                cancelled: true,
+            }
+        });
+        let person = Person {
+            keeps_windows: true,
+            ..Person::answering(&[true])
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::UseContext {
+                        name: "staging".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            let running = test.runs.statuses().running(NO_APP).expect("the run");
+            assert!(running.status().view().can_cancel);
+            perform(
+                &Action::Cancel { app: "claude-code" },
+                &test.seams(&program, &person),
+            );
+            let view = running.status().view();
+            assert_eq!(view.title, "Putting back what was changed");
+            assert!(!view.can_cancel, "no second Cancel");
+            asked.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        let last = person.drawn.lock().unwrap().last().cloned().expect("end");
+        assert_eq!(
+            (last.title.as_str(), last.body.as_deref()),
+            (
+                "staging is not connected",
+                Some("Cancelled. Every client is as it was before.")
+            )
+        );
+        assert!(test.runs.idle());
+    }
+
+    /// A cancel after the setup began: the run takes the setup back, and
+    /// its last lines say how far. The end says what is left, if anything.
+    #[test]
+    fn a_cancel_during_the_setup_ends_with_what_the_run_put_back() {
+        let home = home();
+        let test = Test::new(home.path());
+        let cancelled = |last: &[&str]| {
+            let mut events: Vec<String> = SIGN_IN_FAILED_EVENTS[..5]
+                .iter()
+                .map(|event| (*event).to_owned())
+                .collect();
+            events.extend(
+                last.iter()
+                    .map(|text| format!(r#"{{"event":"line","level":"say","text":"{text}"}}"#)),
+            );
+            let events: Vec<&str> = events.iter().map(String::as_str).collect();
+            Ran {
+                cancelled: true,
+                ..said(1, &events)
+            }
+        };
+        let left = [
+            "Cancelled.",
+            "archestra could not put everything back. Claude Code is connected: its setup could not be ended.",
+        ];
+        let put_back = cancelled(&[
+            "Cancelled.",
+            "archestra put back what this run changed: every client is as it was before.",
+        ]);
+        let not_put_back = cancelled(&left);
+        let program = Scripted::new(home.path())
+            .then(move |_, _: &Cancel| put_back)
+            .then(move |_, _: &Cancel| not_put_back)
+            // Ended before it said how far it got.
+            .then(|_, _: &Cancel| Ran {
+                cancelled: true,
+                code: None,
+                ..said(0, &SIGN_IN_FAILED_EVENTS[..5])
+            });
+        let person = Person::default();
+        for _ in 0..3 {
+            perform(
+                &Action::Connect { app: "claude-code" },
+                &test.seams(&program, &person),
+            );
+        }
+        let ends: Vec<(String, bool)> = person
+            .notices()
+            .into_iter()
+            .map(|notice| (notice.text, notice.failed))
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                ("Cancelled. Nothing was changed.".to_owned(), false),
+                (format!("Cancelled. {}", left[1]), true),
+                (format!("Cancelled. {NOT_FINISHED}"), true),
+            ]
         );
     }
 
@@ -2337,7 +2610,10 @@ mod tests {
         });
         let person = Person::answering(&[true]);
         perform(&action, &test.seams(&program, &person));
-        assert_eq!(program.runs(), ["disconnect codex --yes --events"]);
+        assert_eq!(
+            program.runs(),
+            ["disconnect codex --yes --events --cancel-on-stdin"]
+        );
         assert_eq!(person.texts(), ["Codex is disconnected from Archestra."]);
 
         // A disconnect that leaves the receipt failed.
@@ -2386,33 +2662,52 @@ mod tests {
         r#"{"event":"end","code":0}"#,
     ];
 
-    /// A click on a deployment is one run of the program in one window: a
-    /// row for each client, then the rows of its parts. It asks nothing.
+    /// A click on a deployment asks first: it moves every client. Then it
+    /// is one run of the program in one window, which Cancel stops: a row
+    /// for each client, then the rows of its parts.
     #[test]
     fn a_click_on_a_deployment_moves_it_with_its_clients_in_one_window() {
         let home = home();
         let test = Test::new(home.path());
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        // No: nothing runs. With no client connected to the deployment
+        // in use, the question names no deployment that is left.
+        let program = Scripted::new(home.path());
+        let person = Person::answering(&[false]);
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(person.asked(), ["Connect to staging? [Connect / Cancel]"]);
+        assert!(program.runs().is_empty() && person.notices().is_empty());
+        // A client connected to it comes off it: the question says so.
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
+        let person = Person::answering(&[false]);
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(
+            person.asked(),
+            ["Connect to staging? This disconnects your clients from acme. [Connect / Cancel]"]
+        );
+        assert!(program.runs().is_empty() && person.notices().is_empty());
+        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("remove");
+
         let program = Scripted::new(home.path()).then(|home, _| {
             used(home, "staging");
             said(0, SWITCH_EVENTS)
         });
         let person = Person {
             keeps_windows: true,
-            ..Person::default()
+            ..Person::answering(&[true])
         };
-        perform(
-            &Action::UseContext {
-                name: "staging".to_owned(),
-            },
-            &test.seams(&program, &person),
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(
+            program.runs(),
+            ["context use staging --events --cancel-on-stdin"]
         );
-        assert_eq!(program.runs(), ["context use staging --events"]);
-        assert!(person.asked().is_empty());
         assert_eq!(*person.windows.lock().unwrap(), [NO_APP]);
         assert!(person.notices().is_empty(), "the window shows the end");
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(drawn[0].title, "Connecting to staging");
-        assert!(!drawn[0].can_cancel);
+        assert!(drawn[0].can_cancel);
         // A part of a client that comes off says so, in the same window
         // as one that connects.
         assert_eq!(
@@ -2452,7 +2747,7 @@ mod tests {
         // command; the connected one disconnects. With the window closed,
         // the end is a notification.
         let program = Scripted::new(home.path());
-        let person = Person::default();
+        let person = Person::answering(&[true, true]);
         let test = Test::new(home.path());
         let seams = test.seams(&program, &person);
         perform(
@@ -2470,15 +2765,21 @@ mod tests {
         assert_eq!(
             program.runs(),
             [
-                "context use staging --events",
-                "context disconnect staging --events"
+                "context use staging --events --cancel-on-stdin",
+                "context disconnect staging --events --cancel-on-stdin"
             ]
         );
         assert_eq!(
             person.texts(),
             ["Connected to staging.", "Disconnected from staging."]
         );
-        assert!(person.asked().is_empty());
+        assert_eq!(
+            person.asked(),
+            [
+                "Connect to staging? [Connect / Cancel]",
+                "Disconnect all your clients from Archestra? [Disconnect all / Cancel]",
+            ]
+        );
     }
 
     /// An operation that fails says why, and what it put back.
@@ -2507,7 +2808,7 @@ mod tests {
         });
         let person = Person {
             keeps_windows: true,
-            ..Person::default()
+            ..Person::answering(&[true])
         };
         perform(
             &Action::UseContext {
@@ -2536,7 +2837,7 @@ mod tests {
         // With the window closed, the notification says the same.
         let program = Scripted::new(home.path())
             .then(|_, _| said(1, &[r#"{"event":"line","level":"warn","text":"`staging` did not answer. Nothing was changed."}"#]));
-        let person = Person::default();
+        let person = Person::answering(&[true]);
         let test = Test::new(home.path());
         perform(
             &Action::DisconnectContext {
@@ -2562,8 +2863,8 @@ mod tests {
         assert_eq!(view.title, "acme is still connected");
     }
 
-    /// "Connect all" and "Reconnect": each is one run for the current
-    /// deployment, in one window.
+    /// "Connect all" and "Reconnect all": each asks first, then is one run
+    /// for the current deployment, in one window.
     #[test]
     fn the_items_for_all_the_clients_run_one_command_each() {
         let home = home();
@@ -2609,9 +2910,10 @@ mod tests {
                     ],
                 )
             });
+        // Each asks first.
         let person = Person {
             keeps_windows: true,
-            ..Person::default()
+            ..Person::answering(&[true, true])
         };
         let seams = test.seams(&program, &person);
         perform(&Action::ConnectAll, &seams);
@@ -2665,11 +2967,25 @@ mod tests {
             program.runs(),
             [
                 "connect --all --yes --context acme --events --cancel-on-stdin",
-                "connect --again --yes --context acme --events",
+                "connect --again --yes --context acme --events --cancel-on-stdin",
             ]
         );
-        assert!(person.asked().is_empty());
+        assert_eq!(
+            person.asked(),
+            [
+                "Connect all your clients to Acme AI? [Connect all / Cancel]",
+                "Reconnect all your clients to Acme AI? [Reconnect all / Cancel]",
+            ]
+        );
         assert!(test.runs.idle());
+        // No: nothing runs.
+        let program = Scripted::new(home.path());
+        let person = Person::answering(&[false, false]);
+        let seams = test.seams(&program, &person);
+        perform(&Action::ConnectAll, &seams);
+        perform(&Action::ReconnectAll, &seams);
+        assert_eq!(person.asked().len(), 2);
+        assert!(program.runs().is_empty() && person.notices().is_empty());
     }
 
     #[test]
@@ -2923,7 +3239,10 @@ mod tests {
         );
         assert_eq!(
             program.runs(),
-            [run.as_str(), "context use new.example.com --events"]
+            [
+                run.as_str(),
+                "context use new.example.com --events --cancel-on-stdin"
+            ]
         );
         assert_eq!(*person.windows.lock().unwrap(), [NO_APP]);
         assert_eq!(
@@ -3230,8 +3549,8 @@ mod tests {
         assert_eq!(
             program.runs(),
             [
-                "disconnect claude-code --forget --yes --events",
-                "disconnect codex --forget --yes --events",
+                "disconnect claude-code --forget --yes --events --cancel-on-stdin",
+                "disconnect codex --forget --yes --events --cancel-on-stdin",
                 "context remove acme",
             ]
         );
@@ -3286,7 +3605,7 @@ mod tests {
         // The first disconnect failed: nothing after it runs.
         assert_eq!(
             program.runs(),
-            ["disconnect cursor --forget --yes --events"]
+            ["disconnect cursor --forget --yes --events --cancel-on-stdin"]
         );
         assert_eq!(
             person.told(),
@@ -3398,7 +3717,7 @@ mod tests {
             program.runs(),
             [
                 "context add https://new.example.com",
-                "context use new.example.com --events"
+                "context use new.example.com --events --cancel-on-stdin"
             ]
         );
         assert_eq!(
@@ -3418,7 +3737,10 @@ mod tests {
             &test.seams(&program, &person),
         );
         assert!(person.asked().is_empty());
-        assert_eq!(program.runs(), ["context use staging --events"]);
+        assert_eq!(
+            program.runs(),
+            ["context use staging --events --cancel-on-stdin"]
+        );
         assert_eq!(person.texts(), ["Archestra now uses staging."]);
 
         // An address that does not answer: a message, and nothing changes.
@@ -3504,9 +3826,14 @@ mod tests {
             });
         let downloads = tempfile::tempdir().expect("downloads");
         let profile = profile(downloads.path(), NEW_PROFILE);
-        // No to every question but the removal; no name typed.
+        // No to every question but the switch and the removal; no name
+        // typed.
         let person = Person {
-            answers: Mutex::new([false, false, false, false, true].into_iter().collect()),
+            answers: Mutex::new(
+                [false, false, false, false, true, true]
+                    .into_iter()
+                    .collect(),
+            ),
             typed: Mutex::new([None].into_iter().collect()),
             chosen: Mutex::new([None, Some(profile)].into_iter().collect()),
             keeps_windows: true,
@@ -3578,7 +3905,7 @@ mod tests {
         // Each kind of text was drawn, and the name of the product is in
         // them.
         assert_eq!(program.runs().len(), 6, "{:?}", program.runs());
-        assert_eq!(person.asked.lock().unwrap().len(), 5, "{drawn:#?}");
+        assert_eq!(person.asked.lock().unwrap().len(), 6, "{drawn:#?}");
         assert_eq!(person.text_questions.lock().unwrap().len(), 1);
         assert_eq!(person.file_questions.lock().unwrap().len(), 2);
         assert!(!person.told.lock().unwrap().is_empty(), "{drawn:#?}");
@@ -3863,7 +4190,7 @@ mod tests {
         assert!(person.asked().is_empty());
         assert_eq!(
             program.runs(),
-            ["connect codex --yes --context staging --events"]
+            ["connect codex --yes --context staging --events --cancel-on-stdin"]
         );
         assert_eq!(person.texts(), ["Codex is connected to Archestra."]);
 
@@ -3891,7 +4218,7 @@ mod tests {
             program.runs(),
             [
                 "context add https://new.example.com",
-                "connect --yes --context new.example.com --events"
+                "connect --yes --context new.example.com --events --cancel-on-stdin"
             ]
         );
         assert_eq!(person.texts(), ["The approval was denied."]);
@@ -3918,7 +4245,7 @@ mod tests {
             program.runs(),
             [
                 "context add https://new.example.com",
-                "connect --yes --context new.example.com --events"
+                "connect --yes --context new.example.com --events --cancel-on-stdin"
             ]
         );
 
@@ -3987,7 +4314,7 @@ mod tests {
         assert!(Job::Connect(None).conflicts(connect("cursor")));
         assert!(Job::Bridge.conflicts(Job::Switch));
         // A run over the clients of a deployment runs alone.
-        let all = Job::Clients { stoppable: true };
+        let all = Job::Clients;
         for other in [connect("codex"), Job::SignIn("codex"), Job::Bridge, all] {
             assert!(Job::Switch.conflicts(other) && other.conflicts(Job::Switch));
             assert!(all.conflicts(other) && other.conflicts(all));

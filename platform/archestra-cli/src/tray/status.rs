@@ -36,6 +36,10 @@ const APPROVE_TITLE: &str = "Approve in your browser";
 const SIGN_IN_TITLE: &str = "Sign in to the MCP gateway";
 /// The title of a run that takes itself back after Cancel.
 const CANCELLING: &str = "Putting back what was changed";
+/// The end of a cancelled run that put everything back.
+const NOTHING_CHANGED: &str = "Nothing was changed.";
+/// The title of a cancelled run that could not put everything back.
+const NOT_EVERYTHING_PUT_BACK: &str = "Not everything was put back";
 /// What the program says when it could not open the browser
 /// (`connect::commands::connecting`): the person then opens the approval
 /// address by hand, and the window shows it.
@@ -339,26 +343,15 @@ impl End {
         }
     }
 
-    /// A connect that the person cancelled. `setup_started`: the setup of
-    /// an app began, and may be half done.
-    pub fn connect_cancelled(apps: &[&str], again: bool, setup_started: bool) -> Self {
-        let (text, body) = match apps {
-            _ if !setup_started => (
-                "Cancelled. Nothing was changed.".to_owned(),
-                "Nothing was changed.".to_owned(),
-            ),
-            [app] => (
-                format!("Cancelled. Connect {app} again to finish its setup."),
-                "Connect it again to finish its setup.".to_owned(),
-            ),
-            _ => (
-                "Cancelled. Connect again to finish the setup.".to_owned(),
-                "Connect again to finish the setup.".to_owned(),
-            ),
-        };
+    /// A connect that the person cancelled: the run took back what it did.
+    /// `left`: what it could not put back, as it said it. `None`: every
+    /// client is as it was before.
+    pub fn connect_cancelled(apps: &[&str], again: bool, left: Option<String>) -> Self {
+        let failed = left.is_some();
+        let body = left.unwrap_or_else(|| NOTHING_CHANGED.to_owned());
         Self {
-            text,
-            failed: false,
+            text: format!("Cancelled. {body}"),
+            failed,
             title: not_connected_title(apps, again),
             body: Some(body),
         }
@@ -398,6 +391,26 @@ impl End {
             failed: false,
             title: format!("{app} is disconnected from {product}"),
             body: None,
+        }
+    }
+
+    /// A disconnect that the person cancelled: the run took back what it
+    /// did. `left`: what it could not put back, as it said it. `None`: the
+    /// app is connected as before.
+    pub fn disconnect_cancelled(app: &str, left: Option<String>) -> Self {
+        match left {
+            None => Self {
+                text: format!("Cancelled. {app} stays connected."),
+                failed: false,
+                title: format!("{app} is still connected"),
+                body: Some(NOTHING_CHANGED.to_owned()),
+            },
+            Some(left) => Self {
+                text: format!("Cancelled. {left}"),
+                failed: true,
+                title: NOT_EVERYTHING_PUT_BACK.to_owned(),
+                body: Some(left),
+            },
         }
     }
 
@@ -583,8 +596,6 @@ pub struct RunStatus {
     cancelled: bool,
     /// What an operation does, the title of its window while it runs.
     doing: Option<String>,
-    /// Cancel stops an operation.
-    stoppable: bool,
     /// The person pressed Cancel, and the run takes back what it did.
     cancelling: bool,
     /// The last paragraph that the run printed: its lines since the last
@@ -742,12 +753,11 @@ impl RunStatus {
     }
 
     /// A run over the clients of a deployment. `doing`: what it does, the
-    /// title of its window while it runs. `stoppable`: Cancel stops it.
-    /// The approval shows only when the run asks for one.
-    pub fn operation(doing: &str, product: &str, stoppable: bool) -> Self {
+    /// title of its window while it runs. The approval shows only when the
+    /// run asks for one.
+    pub fn operation(doing: &str, product: &str) -> Self {
         Self {
             doing: Some(doing.to_owned()),
-            stoppable,
             ..Self::new(Kind::Operation, None, product)
         }
     }
@@ -825,7 +835,6 @@ impl RunStatus {
             end: None,
             cancelled: false,
             doing: None,
-            stoppable: false,
             cancelling: false,
             closing: Vec::new(),
             update: None,
@@ -898,10 +907,10 @@ impl RunStatus {
         self.cancelling = true;
     }
 
-    /// The setup of an app began: the approval is behind the run, and a
-    /// cancel may leave a setup to finish.
-    pub fn setup_started(&self) -> bool {
-        !self.apps.is_empty()
+    /// The person pressed Cancel, and the run takes back what it did: no
+    /// second Cancel.
+    pub fn cancelling(&self) -> bool {
+        self.cancelling && self.is_running()
     }
 
     /// The names of the apps that the run started, in their order.
@@ -1424,7 +1433,10 @@ impl RunStatus {
             rows,
             running,
             can_cancel: !self.cancelling
-                && (matches!(self.kind, Kind::Connect | Kind::SignIn) || self.stoppable),
+                && matches!(
+                    self.kind,
+                    Kind::Connect | Kind::SignIn | Kind::Disconnect | Kind::Operation
+                ),
             has_details: !self.lines.is_empty(),
         }
     }
@@ -2337,7 +2349,7 @@ mod tests {
             (
                 finished(
                     applied(connect(), &[WAITING]),
-                    End::connect_cancelled(&["Claude Code"], false, false),
+                    End::connect_cancelled(&["Claude Code"], false, None),
                     true,
                 ),
                 (
@@ -2459,24 +2471,47 @@ mod tests {
                 "Tools did not work."
             )
         );
-        let cancelled = End::connect_cancelled(&["Claude Code"], false, true);
+        // A cancelled run took back what it did: every client is as before,
+        // or the end says what is not.
+        let of = |end: End| (end.title, end.body, end.text, end.failed);
+        let owned = |text: &str| text.to_owned();
         assert_eq!(
+            of(End::connect_cancelled(&["Claude Code"], false, None)),
             (
-                cancelled.title.as_str(),
-                cancelled.body.as_deref(),
-                cancelled.text.as_str()
-            ),
+                owned("Claude Code is not connected"),
+                Some(owned("Nothing was changed.")),
+                owned("Cancelled. Nothing was changed."),
+                false
+            )
+        );
+        let left = "archestra could not put everything back. Codex is connected to Acme AI: its setup could not be ended.";
+        assert_eq!(
+            of(End::connect_cancelled(&["Codex"], false, Some(owned(left)))),
             (
-                "Claude Code is not connected",
-                Some("Connect it again to finish its setup."),
-                "Cancelled. Connect Claude Code again to finish its setup."
+                owned("Codex is not connected"),
+                Some(owned(left)),
+                format!("Cancelled. {left}"),
+                true
             )
         );
         assert_eq!(
-            End::connect_cancelled(&["Codex", "Cursor"], false, true)
-                .body
-                .as_deref(),
-            Some("Connect again to finish the setup.")
+            of(End::disconnect_cancelled("Claude Code", None)),
+            (
+                owned("Claude Code is still connected"),
+                Some(owned("Nothing was changed.")),
+                owned("Cancelled. Claude Code stays connected."),
+                false
+            )
+        );
+        let left = "archestra could not put everything back. Claude Code is disconnected: its setup was ended, so it needs a new approval.";
+        assert_eq!(
+            of(End::disconnect_cancelled("Claude Code", Some(owned(left)))),
+            (
+                owned("Not everything was put back"),
+                Some(owned(left)),
+                format!("Cancelled. {left}"),
+                true
+            )
         );
         // The end of a sign-in run.
         let signed_in = End::signed_in("Claude Code", "Acme AI");
@@ -2673,7 +2708,7 @@ mod tests {
                     .to_owned(),
             })
         );
-        status.finish(End::connect_cancelled(&["Claude Code"], false, true), true);
+        status.finish(End::connect_cancelled(&["Claude Code"], false, None), true);
         assert_eq!(status.prompt(), None);
     }
 
@@ -2772,7 +2807,7 @@ mod tests {
                 r#"{"event":"part","app":"claude-code","part":"tools","state":"working"}"#,
             ],
         );
-        status.finish(End::connect_cancelled(&["Claude Code"], false, true), true);
+        status.finish(End::connect_cancelled(&["Claude Code"], false, None), true);
         let view = status.view();
         assert_eq!(
             rows(&view),
@@ -2782,10 +2817,7 @@ mod tests {
                 "LLM proxy | Not started"
             ]
         );
-        assert_eq!(
-            view.body.as_deref(),
-            Some("Connect it again to finish its setup.")
-        );
+        assert_eq!(view.body.as_deref(), Some("Nothing was changed."));
         // A cancel that no row shows: the body says it.
         let mut idle = applied(
             RunStatus::connect(Some(CLAUDE), "Archestra"),
@@ -2794,10 +2826,10 @@ mod tests {
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
             ],
         );
-        idle.finish(End::connect_cancelled(&["Claude Code"], false, true), true);
+        idle.finish(End::connect_cancelled(&["Claude Code"], false, None), true);
         assert_eq!(
             idle.view().body.as_deref(),
-            Some("Cancelled. Connect it again to finish its setup.")
+            Some("Cancelled. Nothing was changed.")
         );
         // A run that ended before the approval has no approval row.
         let mut early = RunStatus::connect(Some(CLAUDE), "Archestra");
@@ -2942,8 +2974,9 @@ mod tests {
                 "LLM proxy | Waiting"
             ]
         );
-        assert!(!view.can_cancel);
-        assert_eq!(view.buttons(), [Button::Close]);
+        // Cancel stops a disconnect too: the run puts the app back.
+        assert!(view.can_cancel);
+        assert_eq!(view.buttons(), [Button::Cancel]);
         status = applied(
             status,
             &[
@@ -3066,7 +3099,7 @@ mod tests {
                 r#"{"event":"part","app":"claude-code","part":"tools","state":"working"}"#,
             ],
         );
-        stopped.finish(End::connect_cancelled(&["Claude Code"], false, true), true);
+        stopped.finish(End::connect_cancelled(&["Claude Code"], false, None), true);
         assert_eq!(
             rows(&stopped.view())[2],
             "Sign-in to the MCP gateway | Not started"
@@ -3117,11 +3150,16 @@ mod tests {
     /// row only when the run asks for one.
     #[test]
     fn an_operation_has_a_row_for_each_client_and_an_approval_only_when_asked() {
-        let start = RunStatus::operation("Connecting to staging", "Acme AI", false);
+        let start = RunStatus::operation("Connecting to staging", "Acme AI");
         let view = start.view();
         assert_eq!(words(&view), owned("Connecting to staging", None, None));
-        assert!(view.rows.is_empty() && !view.can_cancel);
-        assert_eq!(view.buttons(), [Button::Close]);
+        // Every operation stops by Cancel, once.
+        assert!(view.rows.is_empty() && view.can_cancel);
+        assert_eq!(view.buttons(), [Button::Cancel]);
+        let mut cancelling = start.clone();
+        cancelling.cancel_requested();
+        assert!(cancelling.cancelling() && !cancelling.view().can_cancel);
+        assert_eq!(cancelling.view().title, "Putting back what was changed");
         // Claude Code comes off one deployment, then connects to the
         // other: one row for it, with what the run does to it now.
         let off = applied(
@@ -3241,7 +3279,7 @@ mod tests {
     #[test]
     fn the_end_of_an_operation_names_the_clients_that_need_the_person() {
         let status = applied(
-            RunStatus::operation("Connecting your clients to Acme AI", "Acme AI", true),
+            RunStatus::operation("Connecting your clients to Acme AI", "Acme AI"),
             &[
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[]}"#,
                 r#"{"event":"signIn","app":"claude-code","state":"skipped","detail":"Sign in when you first use it."}"#,
@@ -3266,7 +3304,7 @@ mod tests {
         let plain = End::operation(
             "Connected to staging".to_owned(),
             None,
-            &RunStatus::operation("", "Acme AI", false),
+            &RunStatus::operation("", "Acme AI"),
         );
         assert_eq!(
             (plain.text.as_str(), plain.body),
@@ -3426,7 +3464,10 @@ mod tests {
     fn cancel_while_it_runs_details_and_close_at_the_end() {
         let mut status = RunStatus::connect(Some(CLAUDE), "Archestra");
         assert_eq!(status.view().buttons(), [Button::Cancel]);
-        let disconnect = RunStatus::disconnect(CLAUDE, "Archestra");
+        let mut disconnect = RunStatus::disconnect(CLAUDE, "Archestra");
+        assert_eq!(disconnect.view().buttons(), [Button::Cancel]);
+        // After Cancel the run puts back what it did: no second Cancel.
+        disconnect.cancel_requested();
         assert_eq!(disconnect.view().buttons(), [Button::Close]);
         status.apply("a line");
         status.finish(End::connect("Archestra", &["Claude Code"], &[]), false);

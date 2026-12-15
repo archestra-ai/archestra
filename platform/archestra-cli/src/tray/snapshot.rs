@@ -404,12 +404,12 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
             let in_operation = operation.as_ref().and_then(|tracked| {
                 let status = tracked.status();
                 let leaving = status.in_work_of(app.id)?;
-                Some(if leaving {
+                Some(if status.cancelling() {
+                    AppStatus::Cancelling
+                } else if leaving {
                     AppStatus::Disconnecting
-                } else if status.view().can_cancel {
-                    AppStatus::Connecting
                 } else {
-                    AppStatus::Reconnecting
+                    AppStatus::Connecting
                 })
             });
             let status = match sources.runs.app(app.id).or(in_operation) {
@@ -978,7 +978,7 @@ mod tests {
         // works on says so, the others say what they are.
         let tracked = runs.statuses().put(
             NO_APP,
-            RunStatus::operation("Connecting to acme", "Acme AI", false),
+            RunStatus::operation("Connecting to acme", "Acme AI"),
         );
         tracked.update(|status| {
             status.apply(
@@ -986,8 +986,18 @@ mod tests {
             );
         });
         let state = read_with(home.path(), RUNNING, None, &runs);
-        assert_eq!(status(&state, "claude-code"), AppStatus::Reconnecting);
+        assert_eq!(status(&state, "claude-code"), AppStatus::Connecting);
         assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
+        // After Cancel, the run takes back what it did: no second Cancel.
+        tracked.update(RunStatus::cancel_requested);
+        let state = read_with(home.path(), RUNNING, None, &runs);
+        assert_eq!(status(&state, "claude-code"), AppStatus::Cancelling);
+        tracked.update(|status| *status = RunStatus::operation("Connecting to acme", "Acme AI"));
+        tracked.update(|status| {
+            status.apply(
+                r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
+            );
+        });
         tracked.update(|status| {
             status.apply(r#"{"event":"app","app":"claude-code","state":"connected"}"#);
             status.apply(

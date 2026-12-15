@@ -216,9 +216,9 @@ pub enum AppStatus {
     EarlierVersion,
     /// A connect from the tray is in work.
     Connecting,
-    /// A connect by a run over the clients of the deployment that Cancel
-    /// does not stop.
-    Reconnecting,
+    /// The person cancelled the run, and it takes back what it did: Cancel
+    /// is not offered again.
+    Cancelling,
     /// A sign-in from the tray is in work.
     SigningIn,
     /// A disconnect from the tray is in work.
@@ -596,8 +596,8 @@ fn connected_sign(app: &AppLine) -> Sign {
 ///   remembers ([`reconnects`]), and "Disconnect all" disconnects the
 ///   deployment with its clients and its MCP bridge.
 /// - The deployment is disconnected: "Connect all" connects it with every
-///   client, and "Reconnect all" connects it with the clients that it had,
-///   while it had one.
+///   client. "Connect" in the line of the deployment connects it with the
+///   clients that it had: no line here repeats it.
 fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
     let waits = in_work(state);
     let line = |label: &str, action: Option<Action>| match action.filter(|_| !waits) {
@@ -612,11 +612,7 @@ fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
             Some(Action::DisconnectContext { name: name() }),
         )
     } else {
-        (
-            Some(Action::ConnectAll),
-            remembers(state).then(|| Action::ConnectContext { name: name() }),
-            None,
-        )
+        (Some(Action::ConnectAll), None, None)
     };
     let mut entries = vec![line("Connect all", connect)];
     if let Some(reconnect) = reconnect {
@@ -651,15 +647,6 @@ fn reconnects(state: &State) -> bool {
             .any(|app| app.status == AppStatus::Remembered || repairs(app))
 }
 
-/// The deployment remembers a client that it had: there is one to bring
-/// back.
-fn remembers(state: &State) -> bool {
-    state
-        .apps
-        .iter()
-        .any(|app| app.status == AppStatus::Remembered)
-}
-
 /// A connected client has a reason to be set up again: a step of its setup
 /// needs the person or failed, or its last run failed.
 fn repairs(app: &AppLine) -> bool {
@@ -678,7 +665,7 @@ fn any_in_work(apps: &[AppLine]) -> bool {
         matches!(
             app.status,
             AppStatus::Connecting
-                | AppStatus::Reconnecting
+                | AppStatus::Cancelling
                 | AppStatus::SigningIn
                 | AppStatus::Disconnecting
         )
@@ -801,16 +788,15 @@ fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
             entries.extend([show(), cancel()]);
             (Sign::Working, "Signing in…")
         }
-        AppStatus::Reconnecting => {
-            entries.extend(run_entries(&app.run, signs));
-            entries.push(show());
-            (Sign::Working, "Connecting…")
-        }
-        // A disconnect has no cancel: it puts back what the setup changed.
         AppStatus::Disconnecting => {
             entries.extend(run_entries(&app.run, signs));
-            entries.push(show());
+            entries.extend([show(), cancel()]);
             (Sign::Working, "Disconnecting…")
+        }
+        AppStatus::Cancelling => {
+            entries.extend(run_entries(&app.run, signs));
+            entries.push(show());
+            (Sign::Working, "Cancelling…")
         }
     };
     Some(Entry::Submenu {
@@ -857,8 +843,9 @@ fn run_entries(steps: &[Step], signs: bool) -> Vec<Entry> {
 /// lines behind it; then what adds one. A click on a context only opens
 /// its lines: nothing connects or disconnects by it.
 ///
-/// - The connected one: "Disconnect", and "Reconnect" while it has clients
-///   to connect again.
+/// - The connected one: no line to connect or disconnect it. It is the
+///   current one: "Disconnect all" and "Reconnect all" at the top do it,
+///   and no line here repeats them.
 /// - Another one, and the current one that is disconnected: "Connect".
 /// - Each: "Rename…" and "Remove…".
 ///
@@ -879,20 +866,15 @@ fn context_entries(contexts: &[ContextLine], state: &State) -> Vec<Entry> {
             // The address first: a name that the person gave does not say
             // which Archestra it is.
             let mut lines = vec![Entry::Note(context.base_url.clone()), Entry::Separator];
-            if context.connected {
-                lines.push(line(
-                    "Disconnect",
-                    Action::DisconnectContext { name: name() },
-                ));
-                if reconnects(state) {
-                    lines.push(line("Reconnect", Action::ReconnectAll));
-                }
-            } else if context.current {
-                lines.push(line("Connect", Action::ConnectContext { name: name() }));
-            } else {
-                lines.push(line("Connect", Action::UseContext { name: name() }));
+            if !context.connected {
+                let connect = if context.current {
+                    Action::ConnectContext { name: name() }
+                } else {
+                    Action::UseContext { name: name() }
+                };
+                lines.push(line("Connect", connect));
+                lines.push(Entry::Separator);
             }
-            lines.push(Entry::Separator);
             lines.push(line("Rename…", Action::RenameContext { name: name() }));
             lines.push(line("Remove…", Action::RemoveContext { name: name() }));
             let (sign, words) = if context.connected {
@@ -1253,8 +1235,6 @@ mod tests {
                 "    acme.example.com | Connected >",
                 "        https://acme.example.com",
                 "        ---",
-                "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
-                "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
                 "    ---",
@@ -1325,13 +1305,11 @@ mod tests {
         let lines = drawn(&menu(&state));
         // The first line says the connection, and opens the contexts.
         assert_eq!(
-            lines[..18],
+            lines[..16],
             [
                 "Connected to acme.example.com >",
                 "    acme.example.com | Connected >",
                 "        https://acme.example.com",
-                "        ---",
-                "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
@@ -1370,14 +1348,7 @@ mod tests {
         for waits in [switching, busy, connecting] {
             assert_eq!(
                 deployment(&waits, "acme.example.com"),
-                [
-                    "https://acme.example.com",
-                    "---",
-                    "Disconnect",
-                    "---",
-                    "Rename…",
-                    "Remove…"
-                ]
+                ["https://acme.example.com", "---", "Rename…", "Remove…"]
             );
             assert_eq!(
                 deployment(&waits, "staging"),
@@ -1445,7 +1416,7 @@ mod tests {
             AppStatus::ConnectedElsewhere("staging".to_owned()),
             AppStatus::EarlierVersion,
             AppStatus::Connecting,
-            AppStatus::Reconnecting,
+            AppStatus::Cancelling,
             AppStatus::SigningIn,
             AppStatus::Disconnecting,
         ];
@@ -1599,14 +1570,14 @@ mod tests {
             ]
         );
         // The lines for all its clients: "Connect all" connects it with
-        // every client, "Reconnect all" with the clients that it had, and
-        // there is nothing to disconnect. Its MCP bridge stopped with it,
-        // and has nothing to start: it starts when the deployment connects.
+        // every client, and there is nothing to disconnect. "Connect" in
+        // its own line connects it with the clients that it had: no line
+        // here repeats it. Its MCP bridge stopped with it, and has nothing
+        // to start: it starts when the deployment connects.
         assert_eq!(
-            top(&disconnected)[2..8],
+            top(&disconnected)[2..7],
             [
                 "Connect all -> ConnectAll",
-                "Reconnect all -> ConnectContext { name: \"acme.example.com\" }",
                 "Disconnect all",
                 "---",
                 "Clients · None connected >",
@@ -1682,14 +1653,17 @@ mod tests {
             lines.len() == 3 && lines[1] == "Reconnect all -> ReconnectAll"
         };
         let disconnect_all = "Disconnect all -> DisconnectContext { name: \"acme.example.com\" }";
-        let reconnect = |state: &State| {
-            deployment(state, "acme.example.com").contains(&"Reconnect -> ReconnectAll".to_owned())
+        // The line of the connected deployment repeats none of them.
+        let repeats = |state: &State| {
+            deployment(state, "acme.example.com")
+                .iter()
+                .any(|line| line.starts_with("Reconnect") || line.starts_with("Disconnect"))
         };
         // Every client is connected and its setup is whole: nothing to
         // connect, and nothing to connect again.
         let state = with(vec![connected()]);
         assert_eq!(all(&state), ["Connect all", disconnect_all]);
-        assert!(!reconnect_all(&state) && !reconnect(&state));
+        assert!(!reconnect_all(&state) && !repeats(&state));
         // A connected client with a reason to be set up again: a step of
         // its setup needs the person or failed, or its last run failed.
         let unfinished = with(vec![AppLine {
@@ -1701,7 +1675,7 @@ mod tests {
             ..connected()
         }]);
         for state in [&unfinished, &failed] {
-            assert!(!connect_all(state) && reconnect_all(state) && reconnect(state));
+            assert!(!connect_all(state) && reconnect_all(state) && !repeats(state));
         }
         // A setup with every step done is no reason.
         let whole = with(vec![AppLine {
@@ -1712,30 +1686,30 @@ mod tests {
             }),
             ..connected()
         }]);
-        assert!(!reconnect_all(&whole) && !reconnect(&whole));
+        assert!(!reconnect_all(&whole) && !repeats(&whole));
         // None is connected, and the deployment remembers none: the
         // deployment itself is there to disconnect.
         let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
         assert_eq!(all(&state), ["Connect all -> ConnectAll", disconnect_all]);
-        assert!(!reconnect(&state));
+        assert!(!repeats(&state));
         // One that the deployment remembers connects with the others, or
         // again alone.
         let state = with(vec![app("codex", "Codex", AppStatus::Remembered)]);
-        assert!(connect_all(&state) && reconnect_all(&state) && reconnect(&state));
+        assert!(connect_all(&state) && reconnect_all(&state) && !repeats(&state));
         // A deployment that keeps no setup connects none again.
         let keeps_none = State {
             keeps_setups: false,
             ..failed.clone()
         };
         assert_eq!(all(&keeps_none), ["Connect all", disconnect_all]);
-        assert!(!reconnect(&keeps_none));
+        assert!(!repeats(&keeps_none));
         // Nothing to connect for any.
         let nothing = with(vec![
             app("cursor", "Cursor", AppStatus::NotInstalled),
             app("pi", "Pi", AppStatus::Disabled),
             app("goose", "Goose", AppStatus::PageOnly),
         ]);
-        assert!(!connect_all(&nothing) && !reconnect_all(&nothing) && !reconnect(&nothing));
+        assert!(!connect_all(&nothing) && !reconnect_all(&nothing) && !repeats(&nothing));
         // A greyed "Connect all" stands over no client that it could not
         // connect: the menu lists none of those.
         let page_only = with(vec![
@@ -1771,19 +1745,19 @@ mod tests {
             },
             with(vec![
                 app("claude-code", "Claude Code", AppStatus::NotConnected),
-                app("codex", "Codex", AppStatus::Reconnecting),
+                app("codex", "Codex", AppStatus::Cancelling),
             ]),
         ] {
             assert_eq!(all(&in_work), ["Connect all", "Disconnect all"]);
         }
     }
 
-    /// A client that a run over the deployment connects has no Cancel: the
-    /// run ends by itself.
+    /// A client of a run that the person cancelled has no second Cancel:
+    /// the run takes back what it did, and ends by itself.
     #[test]
-    fn a_client_of_a_run_over_the_deployment_has_no_cancel() {
+    fn a_client_of_a_cancelled_run_has_no_second_cancel() {
         let state = State {
-            apps: vec![app("codex", "Codex", AppStatus::Reconnecting)],
+            apps: vec![app("codex", "Codex", AppStatus::Cancelling)],
             ..state()
         };
         let (detail, lines) = clients(&state);
@@ -1791,7 +1765,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[codex] Codex | Connecting… >",
+                "[codex] Codex | Cancelling… >",
                 "    Show status… -> ShowStatus { app: \"codex\" }",
             ]
         );
@@ -1844,12 +1818,10 @@ mod tests {
             ..state()
         };
         assert_eq!(
-            drawn(&menu(&busy))[1..10],
+            drawn(&menu(&busy))[1..8],
             [
                 "    acme.example.com | Connected >",
                 "        https://acme.example.com",
-                "        ---",
-                "        Disconnect",
                 "        ---",
                 "        Rename…",
                 "        Remove…",
@@ -1889,6 +1861,7 @@ mod tests {
                 "    Cancel -> Cancel { app: \"codex\" }",
                 "[cursor] Cursor | Disconnecting… >",
                 "    Show status… -> ShowStatus { app: \"cursor\" }",
+                "    Cancel -> Cancel { app: \"cursor\" }",
                 "[pi] Pi | Set up by an earlier version >",
                 "    Connect -> Connect { app: \"pi\" }",
                 "    Disconnect -> Disconnect { app: \"pi\" }",
@@ -1969,7 +1942,7 @@ mod tests {
                 "    My company | Connected >",
                 "        http://127.0.0.1:3611",
                 "        ---",
-                "        Disconnect -> DisconnectContext { name: \"My company\" }"
+                "        Rename… -> RenameContext { name: \"My company\" }"
             ]
         );
         let state = State {
@@ -1996,8 +1969,6 @@ mod tests {
                 "[On] acme.example.com >",
                 "    [On] acme.example.com >",
                 "        https://acme.example.com",
-                "        ---",
-                "        Disconnect -> DisconnectContext { name: \"acme.example.com\" }",
                 "        ---",
                 "        Rename… -> RenameContext { name: \"acme.example.com\" }",
                 "        Remove… -> RemoveContext { name: \"acme.example.com\" }",
@@ -2104,7 +2075,7 @@ mod tests {
         );
         for status in [
             AppStatus::Connecting,
-            AppStatus::Reconnecting,
+            AppStatus::Cancelling,
             AppStatus::SigningIn,
             AppStatus::Disconnecting,
         ] {

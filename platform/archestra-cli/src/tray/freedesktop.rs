@@ -878,50 +878,48 @@ mod tests {
                 "    2 prod\tConnected [children-display=submenu]",
                 "      3 https://prod [enabled=false]",
                 "      4  [type=separator]",
-                "      5 Disconnect [enabled=false]",
-                "      6  [type=separator]",
-                "      7 Rename… [enabled=false]",
-                "      8 Remove… [enabled=false]",
-                "    9 my__staging\tDisconnected [children-display=submenu]",
-                "      10 https://my__staging [enabled=false]",
+                "      5 Rename… [enabled=false]",
+                "      6 Remove… [enabled=false]",
+                "    7 my__staging\tDisconnected [children-display=submenu]",
+                "      8 https://my__staging [enabled=false]",
+                "      9  [type=separator]",
+                "      10 Connect [enabled=false]",
                 "      11  [type=separator]",
-                "      12 Connect [enabled=false]",
-                "      13  [type=separator]",
-                "      14 Rename… [enabled=false]",
-                "      15 Remove… [enabled=false]",
-                "    16  [type=separator]",
-                "    17 Load new profile… []",
-                "  18  [type=separator]",
-                "  19 Connect all [enabled=false]",
-                "  20 Disconnect all [enabled=false]",
-                "  21  [type=separator]",
-                "  22 Clients · Working… [children-display=submenu]",
-                "    23 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      24 Approval in the browser\tWorking… [enabled=false]",
-                "      25 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "      26  [type=separator]",
-                "      27 Show status… []",
-                "      28 Cancel []",
-                "    29 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      30 Connect []",
-                "    31  [type=separator]",
-                "    32 More clients… []",
-                "  33 Local MCP bridge [children-display=submenu]",
-                "    34 Stopped [enabled=false]",
-                "    35 Start []",
-                "  36  [type=separator]",
-                "  37 Check for updates []",
-                "  38 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  39 Quit []",
+                "      12 Rename… [enabled=false]",
+                "      13 Remove… [enabled=false]",
+                "    14  [type=separator]",
+                "    15 Load new profile… []",
+                "  16  [type=separator]",
+                "  17 Connect all [enabled=false]",
+                "  18 Disconnect all [enabled=false]",
+                "  19  [type=separator]",
+                "  20 Clients · Working… [children-display=submenu]",
+                "    21 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
+                "      22 Approval in the browser\tWorking… [enabled=false]",
+                "      23 Check that the page shows the code ABCD-1234. [enabled=false]",
+                "      24  [type=separator]",
+                "      25 Show status… []",
+                "      26 Cancel []",
+                "    27 Codex\tNot connected [icon-data=codex children-display=submenu]",
+                "      28 Connect []",
+                "    29  [type=separator]",
+                "    30 More clients… []",
+                "  31 Local MCP bridge [children-display=submenu]",
+                "    32 Stopped [enabled=false]",
+                "    33 Start []",
+                "  34  [type=separator]",
+                "  35 Check for updates []",
+                "  36 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  37 Quit []",
             ]
         );
         assert_eq!(
-            tree.find(30).and_then(|node| node.action.clone()),
+            tree.find(28).and_then(|node| node.action.clone()),
             Some(Action::Connect { app: "codex" })
         );
         // A deployment opens its lines, and does nothing by itself; while
         // a run is in work, its lines and the notes do nothing either.
-        for id in [2, 3, 5, 9, 12, 19, 20, 34] {
+        for id in [2, 3, 5, 7, 10, 17, 18, 32] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
 
@@ -944,10 +942,6 @@ mod tests {
             node.action.clone()
         };
         let name = |name: &str| name.to_owned();
-        assert_eq!(
-            action_at(&["Connected to prod", "prod", "Disconnect"]),
-            Some(Action::DisconnectContext { name: name("prod") })
-        );
         assert_eq!(
             action_at(&["Connected to prod", "prod", "Remove…"]),
             Some(Action::RemoveContext { name: name("prod") })
@@ -992,7 +986,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(29).expect("the line of Codex");
+        let codex = before.find(27).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1008,7 +1002,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(29).expect("the same line").icon,
+            after.find(27).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1298,12 +1292,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let connect_codex = before
-            .find(30)
+            .find(28)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 39;
+        let quit = 37;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1318,17 +1312,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(30));
+        assert_eq!(find(&connect_codex), Some(28));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(28).is_none());
+        assert!(after.find(26).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(38).expect("the start at login");
+        let switch = after.find(36).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1358,7 +1352,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(38, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(36, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1384,7 +1378,7 @@ mod tests {
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
         // The apps are one level down, behind the line of the clients; so
         // are the deployments, behind the connection.
-        assert_eq!(unread_submenus(&tree, 2), [2, 9, 23, 29]);
+        assert_eq!(unread_submenus(&tree, 2), [2, 7, 21, 27]);
         assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
     }
 

@@ -94,7 +94,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
-use super::actions::sessions::ReviewWindow;
+use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -114,7 +114,6 @@ use crate::bridge::win32::wide;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::contexts::{self, OsBridge};
-use crate::sessions::Review;
 
 const CLASS_NAME: &str = "ArchestraTray";
 const DIALOG_CLASS_NAME: &str = "ArchestraTrayDialog";
@@ -1122,8 +1121,8 @@ impl Desktop for WinDesktop {
         status_window::changed(&self.shared, tracked);
     }
 
-    fn review_sessions(&self, window: ReviewWindow) -> Option<Review> {
-        review_window::run(window)
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        review_window::open(window)
     }
 }
 

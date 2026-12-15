@@ -1,6 +1,6 @@
-//! The Claude Code sessions in the tray icon: the review window, the upload
-//! as a run of `archestra sessions upload` in a status window, and the
-//! state of the upload on request. What goes and what stays is the work of
+//! The Claude Code sessions in the tray icon: the review wizard, the upload
+//! as a run of `archestra sessions upload` in its last step or in a status
+//! window, and the state of the upload on request. What goes and what stays is the work of
 //! [`crate::sessions`]; the tray icon only shows it.
 
 use super::{
@@ -19,20 +19,43 @@ pub const SESSIONS_KEY: &str = "claude-code-sessions";
 /// (`archestra sessions upload`): its window shows the last one.
 const UPLOADING: &str = "Uploading ";
 
-/// What the review window of the sessions needs.
+/// What the review window of the sessions needs: a wizard in three steps,
+/// the projects, the sessions of those selected, and the upload.
 pub struct ReviewWindow {
     /// The title of the window: the product.
     pub title: String,
-    /// What the person does in it.
-    pub heading: String,
+    /// The Archestra the sessions go to: the product.
+    pub target: String,
     /// Reads the sessions. The window calls it off its own thread, once:
     /// the first read hashes every file of the sessions. `Err`: why it
     /// could not, for a person.
     pub load: Box<dyn FnOnce() -> Result<Review, String> + Send>,
+    /// How far the upload is now ([`sessions::current_progress`]), for its
+    /// step.
+    pub progress: Box<dyn Fn() -> Option<Progress> + Send>,
 }
 
-/// "Review…": the window of the sessions; what the person confirms there
-/// is kept, and the sessions that it approved go at once.
+/// The review as the person confirmed it, and the window, whose last step
+/// shows the upload.
+pub struct Confirmed {
+    pub review: Review,
+    pub view: Box<dyn UploadView>,
+}
+
+/// The last step of the review window: the upload, as it goes.
+pub trait UploadView: Send {
+    /// The Stop button of the window stops the upload with this.
+    fn watch(&self, cancel: &Cancel);
+    /// A line that the upload printed.
+    fn line(&self, text: &str);
+    /// The upload ended, or did not start.
+    fn ended(&self, end: &End);
+    /// The person has not closed the window.
+    fn is_open(&self) -> bool;
+}
+
+/// "Review…": the wizard of the sessions. What the person confirms there
+/// is kept, and the sessions that it approved go at once, in its last step.
 pub fn review(seams: &Seams<'_>) {
     let home = seams.env.home();
     let Some(context) = current(home) else {
@@ -42,33 +65,64 @@ pub fn review(seams: &Seams<'_>) {
     let read_home = home.to_owned();
     let window = ReviewWindow {
         title: product.clone(),
-        heading: format!("Choose the Claude Code sessions to upload to {product}"),
+        target: product.clone(),
         load: Box::new(move || {
             sessions::load_review(&read_home).map_err(|error| plain(&error.to_string()))
         }),
+        progress: {
+            let home = home.to_owned();
+            Box::new(move || sessions::current_progress(&home))
+        },
     };
-    let Some(review) = seams.desktop.review_sessions(window) else {
+    let Some(Confirmed { review, view }) = seams.desktop.review_sessions(window) else {
         return;
     };
+    let view = view.as_ref();
     if let Err(error) = sessions::apply_review(home, &review) {
-        return seams
-            .desktop
-            .notify(Notice::warning(plain(&error.to_string())));
+        let end = End::operation_failed(
+            "Your choice was not kept".to_owned(),
+            Some(plain(&error.to_string())),
+        );
+        return show_end(seams, view, &end);
     }
-    if review.to_upload() > 0 {
-        upload(seams);
+    if review.to_upload() == 0 {
+        let title = "Your choice is kept".to_owned();
+        let body = "No session waits for the upload.".to_owned();
+        let end = End {
+            text: format!("{title}. {body}"),
+            failed: false,
+            title,
+            body: Some(body),
+        };
+        return show_end(seams, view, &end);
     }
+    upload_in(seams, Some(view));
 }
 
-/// "Upload now", and the end of a review that approved sessions: the
-/// upload runs as `archestra sessions upload` and its status window shows
-/// how far it is. Cancel ends it where it is: what went stays, and the
-/// next upload sends the rest.
+/// "Upload now": the upload runs as `archestra sessions upload` and its
+/// status window shows how far it is. Cancel ends it where it is: what went
+/// stays, and the next upload sends the rest.
 pub fn upload(seams: &Seams<'_>) {
+    upload_in(seams, None);
+}
+
+/// The upload, in the last step of the review window when there is one,
+/// else in a status window. Its status is kept for "Upload status" either
+/// way. With the review window closed, a notification tells the end.
+fn upload_in(seams: &Seams<'_>, view: Option<&dyn UploadView>) {
     let home = seams.env.home();
     let cancel = Cancel::default();
+    if let Some(view) = view {
+        view.watch(&cancel);
+    }
     let Some(_running) = seams.runs.begin(Job::Sessions, cancel.clone()) else {
-        return busy(SESSIONS_KEY, seams);
+        return match view {
+            Some(view) => view.ended(&End::operation_failed(
+                "Another upload runs".to_owned(),
+                Some(format!("Its status is under {SESSIONS} in the menu.")),
+            )),
+            None => busy(SESSIONS_KEY, seams),
+        };
     };
     let product = product(home);
     let tracked = seams.runs.statuses().put(
@@ -78,7 +132,9 @@ pub fn upload(seams: &Seams<'_>) {
             &product,
         ),
     );
-    seams.desktop.run_started(&tracked);
+    if view.is_none() {
+        seams.desktop.run_started(&tracked);
+    }
     let arguments: Vec<String> = UPLOAD_ARGS.iter().map(|word| (*word).to_owned()).collect();
     let ran = seams.program.run_watched(&arguments, &cancel, &mut |line| {
         tracked.update(|status| {
@@ -87,11 +143,38 @@ pub fn upload(seams: &Seams<'_>) {
                 status.set_progress(line.text.trim());
             }
         });
+        if let Some(view) = view {
+            view.line(&line.text);
+        }
         seams.desktop.status_changed(&tracked);
     });
     let progress = sessions::current_progress(home);
     let outcome = upload_end(&ran, progress.as_ref(), &tracked.status(), &product);
-    end(seams, &tracked, outcome, ran.cancelled);
+    match view {
+        Some(view) if view.is_open() => {
+            view.ended(&outcome);
+            tracked.update(|status| status.finish(outcome, ran.cancelled));
+            seams.desktop.status_changed(&tracked);
+        }
+        _ => {
+            if let Some(view) = view {
+                view.ended(&outcome);
+            }
+            end(seams, &tracked, outcome, ran.cancelled);
+        }
+    }
+}
+
+/// The end in the review window, or in a notification when it is closed.
+fn show_end(seams: &Seams<'_>, view: &dyn UploadView, end: &End) {
+    view.ended(end);
+    if !view.is_open() {
+        seams.desktop.notify(Notice {
+            text: end.text.clone(),
+            details: Vec::new(),
+            failed: end.failed,
+        });
+    }
 }
 
 /// What the window of an upload says at its end.
@@ -173,8 +256,8 @@ fn sessions_word(count: usize) -> String {
     }
 }
 
-/// At the first start of the tray icon with a context whose client is
-/// connected, and once for each context: the question whether to choose
+/// At the first start of the tray icon with a context, and once for each
+/// context: the question whether to choose
 /// the sessions to upload now ([`sessions::take_offer`] says when).
 pub fn offer(seams: &Seams<'_>) {
     let product = product(seams.env.home());

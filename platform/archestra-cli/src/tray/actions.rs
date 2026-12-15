@@ -176,11 +176,11 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.show_status(tracked);
     }
-    /// The window that lists the Claude Code sessions, to choose the ones
-    /// to upload ([`sessions::ReviewWindow`]). It gives the review as the
-    /// person confirmed it. `None`: they closed the window, or this desktop
-    /// has none.
-    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<crate::sessions::Review> {
+    /// The wizard that reviews the Claude Code sessions to upload
+    /// ([`sessions::ReviewWindow`]). It gives the review as the person
+    /// confirmed it, with the window, which stays open for the upload.
+    /// `None`: they closed the window, or this desktop has none.
+    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
         let _ = window;
         None
     }
@@ -1983,6 +1983,43 @@ mod tests {
         drawn: Mutex<Vec<View>>,
         /// The windows stay open: the person does not close them.
         keeps_windows: bool,
+        /// The review window of the sessions: the person confirms the
+        /// review after this change of it. `None`: they close the window.
+        review: Mutex<Option<ReviewChange>>,
+        /// What the last step of the review window showed of the upload.
+        upload_seen: Arc<Mutex<Vec<String>>>,
+        /// The person closes the review window as the upload starts.
+        closes_review: bool,
+    }
+
+    /// What the person changes in the review window before they confirm.
+    type ReviewChange = Box<dyn FnOnce(&mut crate::sessions::Review) + Send>;
+
+    /// The last step of the review window, which keeps what it shows.
+    struct SeenUpload {
+        seen: Arc<Mutex<Vec<String>>>,
+        open: bool,
+    }
+
+    impl sessions::UploadView for SeenUpload {
+        fn watch(&self, _: &Cancel) {
+            self.seen.lock().unwrap().push("watch".to_owned());
+        }
+
+        fn line(&self, text: &str) {
+            self.seen.lock().unwrap().push(format!("line: {text}"));
+        }
+
+        fn ended(&self, end: &crate::tray::status::End) {
+            self.seen
+                .lock()
+                .unwrap()
+                .push(format!("end: {}", end.title));
+        }
+
+        fn is_open(&self) -> bool {
+            self.open
+        }
     }
 
     impl Person {
@@ -2093,6 +2130,32 @@ mod tests {
         fn status_changed(&self, tracked: &Arc<Tracked>) {
             self.drawn.lock().unwrap().push(tracked.status().view());
         }
+
+        fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
+            let change = self.review.lock().unwrap().take()?;
+            let mut review = (window.load)().expect("the sessions");
+            change(&mut review);
+            Some(sessions::Confirmed {
+                review,
+                view: Box::new(SeenUpload {
+                    seen: Arc::clone(&self.upload_seen),
+                    open: !self.closes_review,
+                }),
+            })
+        }
+    }
+
+    /// A Claude Code session in the home folder, in a folder that is no
+    /// repo.
+    fn write_session(home: &Path, id: &str, prompt: &str) {
+        let folder = home.join(".claude/projects/-work");
+        std::fs::create_dir_all(&folder).expect("the folder of the sessions");
+        let cwd = home.join("work").to_string_lossy().into_owned();
+        let text = serde_json::json!({
+            "type": "user", "cwd": cwd, "timestamp": "2026-12-14T10:00:00Z",
+            "message": {"role": "user", "content": prompt},
+        });
+        std::fs::write(folder.join(format!("{id}.jsonl")), format!("{text}\n")).expect("a session");
     }
 
     /// A run that ended with `code` and printed `lines` (`!` first: on the
@@ -2175,6 +2238,80 @@ mod tests {
                 runs: &self.runs,
             }
         }
+    }
+
+    #[test]
+    fn a_review_keeps_the_choice_and_shows_the_upload_in_its_window() {
+        let home = home();
+        write_session(home.path(), "s1", "Fix the login");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                0,
+                &[
+                    "Sign this computer in to https://acme.example.com to upload the sessions.",
+                    "Uploading 1 of 1: Fix the login",
+                ],
+            )
+        });
+        let person = Person {
+            review: Mutex::new(Some(Box::new(|_| {}))),
+            ..Person::default()
+        };
+        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        assert_eq!(program.runs(), ["sessions upload"]);
+        assert_eq!(
+            *person.upload_seen.lock().unwrap(),
+            [
+                "watch",
+                "line: Sign this computer in to https://acme.example.com to upload the sessions.",
+                "line: Uploading 1 of 1: Fix the login",
+                // The scripted upload wrote no progress.
+                "end: Nothing waited for the upload",
+            ]
+        );
+        // The review window shows the upload: no other window, and no
+        // notification while it is open.
+        assert!(person.windows.lock().unwrap().is_empty());
+        assert!(person.notices().is_empty());
+        assert_eq!(crate::sessions::overview(home.path()).unwrap().waiting, 1);
+        assert!(test.runs.idle());
+
+        // Closed during the upload: a notification tells the end.
+        let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
+        let person = Person {
+            review: Mutex::new(Some(Box::new(|_| {}))),
+            closes_review: true,
+            ..Person::default()
+        };
+        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        assert_eq!(person.texts(), ["no network"]);
+    }
+
+    #[test]
+    fn a_review_that_approves_nothing_keeps_it_and_uploads_nothing() {
+        let home = home();
+        write_session(home.path(), "s1", "Fix the login");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person {
+            review: Mutex::new(Some(Box::new(|review| review.select_projects(false)))),
+            ..Person::default()
+        };
+        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        assert!(program.runs().is_empty());
+        assert_eq!(
+            *person.upload_seen.lock().unwrap(),
+            ["end: Your choice is kept"]
+        );
+        let overview = crate::sessions::overview(home.path()).unwrap();
+        assert_eq!((overview.excluded, overview.reviewed), (1, true));
+
+        // Closed before the second step: nothing changes, nothing runs.
+        let person = Person::default();
+        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
     }
 
     #[test]

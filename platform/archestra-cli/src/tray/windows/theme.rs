@@ -348,6 +348,33 @@ pub(super) fn control(control: HWND, dark: bool) {
     themed(control, dark, "DarkMode_Explorer");
 }
 
+/// The theme of a box with a list that drops down: in the dark look the
+/// one of the dialogs that open files.
+pub(super) fn combo_box(control: HWND, dark: bool) {
+    if !control.is_null() {
+        themed(control, dark, "DarkMode_CFD");
+    }
+}
+
+/// A bar of progress in the dark look: no theme, so that it takes the
+/// colours its owner gives it; else the theme of the system.
+pub(super) fn progress_bar(control: HWND, dark: bool) {
+    let Some(set) = system().set_window_theme else {
+        return;
+    };
+    if control.is_null() {
+        return;
+    }
+    let none = wide(" ");
+    let name = if dark {
+        none.as_ptr()
+    } else {
+        std::ptr::null()
+    };
+    // SAFETY: a control of ours; the names are NUL-terminated or null.
+    unsafe { set(control, name, name) };
+}
+
 /// The theme of a list and of its header: in the dark look the one of the
 /// item views of Explorer.
 pub(super) fn items_view(control: HWND, dark: bool) {

@@ -271,7 +271,7 @@ pub fn dialog_layout(
 /// and its text on the left and the right, and the radius of its corners:
 /// a text field of Windows 11 for the font of a dialog.
 const FIELD_HEIGHT: i32 = 28;
-const FIELD_TEXT_INSET: i32 = 10;
+pub const FIELD_TEXT_INSET: i32 = 10;
 const FIELD_RADIUS: i32 = 4;
 
 /// The frame of the field at `dpi`, in pixels: how wide and how high the
@@ -641,27 +641,51 @@ pub const REVIEW_SIZE: (i32, i32) = (820, 560);
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const REVIEW_MIN_SIZE: (i32, i32) = (560, 380);
 
-/// A text of the review window of the sessions, to measure.
+/// A text of the review window of the sessions, to measure. A text with
+/// nothing to say measures 0 and takes no room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewPiece {
     Heading,
-    /// What the list is, or what the window waits for.
+    /// What the step is, or what the window waits for.
     Text,
-    /// The rule files and skills that go along.
-    Setup,
+    /// Under the bar of the upload: how far it is.
+    Status,
+    /// What the search found in the session of the list that is selected.
+    Found,
+    /// What goes: the totals, and the rule files and skills.
+    Totals,
+}
+
+/// The rows of controls of a step of the review window, between its text
+/// and its list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReviewRows {
+    /// The search field, with the state of the search after it.
+    pub search: bool,
+    /// The choice of the limit: `Some` with the width of its label.
+    pub limit: Option<i32>,
+    /// The bar of the upload, and its status under it.
+    pub progress: bool,
 }
 
 /// Where everything of the review window of the sessions goes: the heading
-/// and the text at the top, the list in all the room that is left, the
-/// line of the rule files and skills under it, then the strip with "Select
-/// all" and "Select none" on the left and the confirm and Cancel buttons on
-/// the right.
+/// and the text at the top, the rows of the step, the list in all the room
+/// that is left, the lines of what the search found and of what goes under
+/// it, then the strip with buttons on the left and on the right. A row the
+/// step has not is an empty area.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewLayout {
     pub heading: Area,
     pub text: Area,
+    pub search: Area,
+    pub search_state: Area,
+    pub limit_label: Area,
+    pub limit: Area,
+    pub progress: Area,
+    pub status: Area,
     pub list: Area,
-    pub setup: Area,
+    pub found: Area,
+    pub totals: Area,
     pub footer_top: i32,
     /// The buttons on the left of the strip, then those on the right.
     pub buttons: Vec<Area>,
@@ -674,6 +698,7 @@ pub struct ReviewLayout {
 pub fn review_layout(
     dpi: u32,
     size: (i32, i32),
+    rows: ReviewRows,
     left: &[i32],
     right: &[i32],
     measure: impl Fn(ReviewPiece, i32) -> i32,
@@ -682,17 +707,77 @@ pub fn review_layout(
     let (width, height) = size;
     let padding = px(PADDING);
     let inner = (width - 2 * padding).max(1);
-    let heading_bottom = padding + measure(ReviewPiece::Heading, inner);
-    let text_top = heading_bottom + px(BODY_GAP);
-    let text_bottom = text_top + measure(ReviewPiece::Text, inner);
+    let line = |top: i32, bottom: i32| Area {
+        left: padding,
+        top,
+        right: padding + inner,
+        bottom,
+    };
+    let none = |top: i32| line(top, top);
+    let heading = line(padding, padding + measure(ReviewPiece::Heading, inner));
+    let text_top = heading.bottom + px(BODY_GAP);
+    let text = line(text_top, text_top + measure(ReviewPiece::Text, inner));
+    let mut at = text.bottom + px(16);
+
+    let field_height = px(24);
+    let (mut search, mut search_state) = (none(at), none(at));
+    if rows.search {
+        // A text field as the dialogs have it: its frame. The text goes
+        // inside it, `FIELD_TEXT_INSET` from its sides.
+        let frame_height = px(FIELD_HEIGHT);
+        let field = (inner * 45 / 100).clamp(px(200).min(inner), px(360).max(1));
+        search = Area {
+            right: padding + field,
+            ..line(at, at + frame_height)
+        };
+        // The state of the search: one line, its middle on the field's.
+        let state_top = at + (frame_height - px(16)) / 2;
+        search_state = Area {
+            left: search.right + px(12),
+            ..line(state_top, state_top + px(16))
+        };
+        at = search.bottom + px(BODY_GAP);
+    }
+    let (mut limit_label, mut limit) = (none(at), none(at));
+    if let Some(label) = rows.limit {
+        let label_top = at + (field_height - px(16)) / 2;
+        limit_label = Area {
+            right: padding + label,
+            ..line(label_top, label_top + px(16))
+        };
+        limit = Area {
+            left: limit_label.right + px(8),
+            right: (limit_label.right + px(8) + px(200)).min(padding + inner),
+            ..line(at, at + field_height)
+        };
+        at = limit.bottom + px(BODY_GAP);
+    }
+    let (mut progress, mut status) = (none(at), none(at));
+    if rows.progress {
+        progress = line(at, at + px(16));
+        let status_top = progress.bottom + px(BODY_GAP);
+        status = line(status_top, status_top + measure(ReviewPiece::Status, inner));
+        at = status.bottom + px(BODY_GAP);
+    }
+    let list_top = at + px(8);
+
     // The strip ends the window; the room left above it is the list's.
     let button_height = px(26);
     let strip = px(12);
     let footer_top = height - (strip + button_height + strip);
-    let setup_bottom = footer_top - px(16);
-    let setup_top = setup_bottom - measure(ReviewPiece::Setup, inner);
-    let list_top = text_bottom + px(16);
-    let list_bottom = (setup_top - px(BODY_GAP)).max(list_top);
+    let mut bottom = footer_top - px(16);
+    let mut under = |piece: ReviewPiece| {
+        let tall = measure(piece, inner);
+        let area = line(bottom - tall, bottom);
+        if tall > 0 {
+            bottom = area.top - px(BODY_GAP);
+        }
+        area
+    };
+    let totals = under(ReviewPiece::Totals);
+    let found = under(ReviewPiece::Found);
+    let list = line(list_top, bottom.max(list_top));
+
     let (mut buttons, _) = footer(dpi, width, footer_top, right, padding);
     let mut at = padding;
     let mut on_left: Vec<Area> = left
@@ -710,17 +795,18 @@ pub fn review_layout(
         })
         .collect();
     on_left.append(&mut buttons);
-    let line = |top: i32, bottom: i32| Area {
-        left: padding,
-        top,
-        right: padding + inner,
-        bottom,
-    };
     ReviewLayout {
-        heading: line(padding, heading_bottom),
-        text: line(text_top, text_bottom),
-        list: line(list_top, list_bottom),
-        setup: line(setup_top, setup_bottom),
+        heading,
+        text,
+        search,
+        search_state,
+        limit_label,
+        limit,
+        progress,
+        status,
+        list,
+        found,
+        totals,
         footer_top,
         buttons: on_left,
     }
@@ -731,18 +817,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_review_list_takes_the_room_between_the_texts_and_the_strip() {
-        let layout = review_layout(
-            96,
-            (820, 560),
-            &[60, 70],
-            &[120, 40],
-            |piece, _| match piece {
-                ReviewPiece::Heading => 24,
-                ReviewPiece::Text => 40,
-                ReviewPiece::Setup => 16,
-            },
-        );
+    fn the_review_list_takes_the_room_between_the_rows_and_the_lines_under_it() {
+        let measure = |piece, _| match piece {
+            ReviewPiece::Heading => 24,
+            ReviewPiece::Text => 40,
+            ReviewPiece::Status => 16,
+            ReviewPiece::Found => 0,
+            ReviewPiece::Totals => 16,
+        };
+        let rows = ReviewRows {
+            search: true,
+            limit: Some(60),
+            progress: false,
+        };
+        let layout = review_layout(96, (820, 560), rows, &[60, 70], &[120, 40], measure);
         assert_eq!(
             layout.heading,
             Area {
@@ -753,11 +841,21 @@ mod tests {
             }
         );
         assert_eq!(layout.text.top, 56);
-        assert_eq!(layout.list.top, 112);
+        // The search field takes 45% of the width, its state the rest.
+        assert_eq!((layout.search.top, layout.search.bottom), (112, 140));
+        assert_eq!(layout.search.right - layout.search.left, 347);
+        assert_eq!(layout.search_state.left, layout.search.right + 12);
+        assert_eq!(layout.search_state.right, 796);
+        assert_eq!((layout.limit.top, layout.limit_label.right), (148, 84));
+        assert_eq!(layout.limit.left, 92);
+        assert_eq!(layout.list.top, layout.limit.bottom + 16);
+        // No progress on this step; nothing found takes no room.
+        assert_eq!(layout.progress.top, layout.progress.bottom);
+        assert_eq!(layout.found.top, layout.found.bottom);
         // The strip: 12 + 26 + 12 at the bottom.
         assert_eq!(layout.footer_top, 510);
-        assert_eq!(layout.setup.bottom, 494);
-        assert_eq!(layout.list.bottom, layout.setup.top - 8);
+        assert_eq!(layout.totals.bottom, 494);
+        assert_eq!(layout.list.bottom, layout.totals.top - 8);
         // Two on the left from the padding, two on the right to it.
         assert_eq!(layout.buttons.len(), 4);
         assert_eq!(layout.buttons[0].left, 24);
@@ -766,11 +864,26 @@ mod tests {
         assert!(layout.buttons[2].right < layout.buttons[3].left);
         // A short text keeps the smallest width of a button.
         assert_eq!(layout.buttons[3].right - layout.buttons[3].left, 88);
+
+        // The upload: the bar and its status above the list of its lines.
+        let upload = ReviewRows {
+            progress: true,
+            ..ReviewRows::default()
+        };
+        let layout = review_layout(96, (820, 560), upload, &[], &[60], measure);
+        assert_eq!(layout.search.top, layout.search.bottom);
+        assert_eq!((layout.progress.top, layout.progress.bottom), (112, 128));
+        assert_eq!((layout.status.top, layout.status.bottom), (136, 152));
+        assert_eq!(layout.list.top, 168);
     }
 
     #[test]
     fn a_review_window_too_small_for_its_texts_keeps_an_empty_list_in_place() {
-        let layout = review_layout(96, (560, 120), &[], &[80], |_, _| 30);
+        let rows = ReviewRows {
+            search: true,
+            ..ReviewRows::default()
+        };
+        let layout = review_layout(96, (560, 120), rows, &[], &[80], |_, _| 30);
         assert_eq!(layout.list.bottom, layout.list.top);
     }
 

@@ -1131,7 +1131,12 @@ describe("mcpAppProxyRoutes POST /api/mcp/app/:appId", () => {
     );
     expect(executions?._meta?.ui?.visibility).toEqual(["app"]);
     // The usage reports are for the app's own code, not the host's model.
-    for (const shortName of ["get_team_statistics", "get_llm_usage"] as const) {
+    for (const shortName of [
+      "get_team_statistics",
+      "get_llm_usage",
+      "get_app_usage",
+      "get_mcp_tool_call_usage",
+    ] as const) {
       const report = tools.find(
         (t) => t.name === getArchestraToolFullName(shortName),
       );

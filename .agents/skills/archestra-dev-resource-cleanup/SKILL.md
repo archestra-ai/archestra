@@ -32,7 +32,12 @@ created it, or the user created the worktree for the task:
 1. **Dev stack.** In the worktree's `platform/`: `pnpm dev:stack:down` for a
    parallel stack on the Mac. With the dev VM (`IS_DEV_VM_USED=1`, see
    `dev-vm/`), `dev-vm run tilt down`, then `dev-vm run ../dev-vm/cleanup.sh`
-   and `dev-vm sync stop`, all before the worktree's folder is removed.
+   and `dev-vm sync stop`, all before the worktree's folder is removed. The
+   sync's end leaves the worktree's copy in the VM: note its name from
+   `dev-vm status` first (`~/code/<folder>-<6 characters>`), and after
+   `dev-vm sync stop` delete the copy and its git state:
+   `echo 'rm -rf ~/code/<name> ~/git/<name>' | dev-vm ssh`. Never delete in a
+   copy whose sync still runs: the sync is two-way and deletes on the Mac too.
 2. **Worktree.** Check `git status` in it first. Uncommitted or unpushed work
    that is not in the merged PR stops the teardown: report it instead. Then
    `git worktree remove ../<folder>` from another checkout. For the main
@@ -46,3 +51,33 @@ other sessions use, and any stack whose Tilt is running for another checkout.
 With the dev VM, leave the VM itself running: other worktrees use it.
 Report what you removed and what
 you kept.
+
+## The dev VM is one machine for every worktree
+
+Every worktree's stack, and every check a session runs, share the dev VM's
+memory (16 GB by default, no swap). Out of memory it does not fail: it stalls
+for every session at once, and the Mac shows the VM at several hundred percent
+CPU. A stack holds about 3 GiB while its Tilt runs, and its namespace and
+database stay until `cleanup.sh`.
+
+- Before `dev-vm run tilt up` or a full check run, look:
+  `echo 'free -m; uptime; cat ~/.archestra-dev-vm/stacks' | dev-vm ssh`. Under
+  about 4 GiB available, free a finished stack first. `start.sh` refuses a new
+  stack below that, and on main a check that no longer fits is refused with
+  what it needs (`scripts/heavy-lane.ts`).
+- Run `tilt down` as soon as you stop using a stack, not only at teardown. A
+  merged PR's stack is the first to go.
+- A release branch without `platform/scripts/heavy-lane.ts` (`release/1.4`)
+  runs every package's type check, knip and linter at once, about 9 GiB
+  together, in its commit hook and in `pnpm preflight`. Run those checks one
+  at a time first (`pnpm exec turbo check:commit --concurrency=1`), and start
+  the preflight only with 9 GiB available.
+- A check or stack that was killed for memory is not retried as it was: find
+  what holds the memory first.
+
+To sweep what earlier work left in the VM: a line in
+`~/.archestra-dev-vm/stacks`, an `archestra-dev-*` namespace
+(`kubectl --context kind-archestra get ns`), or a folder in `~/code` or
+`~/git` whose worktree is gone from `git worktree list` and from
+`dev-vm status`. Check that no process runs in it (`pgrep -f code/<name>/`)
+before you remove it.

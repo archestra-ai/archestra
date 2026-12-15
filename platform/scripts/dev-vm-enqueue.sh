@@ -120,7 +120,10 @@ require_merge_queue "$base"
 printf 'Checking %s at %s before queue entry, in the dev VM.\n' "$pr_url" "$head"
 # The VM copy must be the PR head, unchanged, or the preflight would check
 # other files. dev-vm sends the VM this checkout's git state before the command.
-preflight="[ \"\$(git rev-parse HEAD)\" = $head ] && git diff --quiet HEAD -- || { echo \"The dev VM copy is not $head unchanged yet: dev-vm status\" >&2; exit 1; }; pnpm preflight $head"
+# One preflight at a time in the VM: every worktree shares its memory, and two
+# test suites side by side take it from the stacks. The lock is the shell's
+# descriptor 8, so the kernel frees it however the preflight ends.
+preflight="[ \"\$(git rev-parse HEAD)\" = $head ] && git diff --quiet HEAD -- || { echo \"The dev VM copy is not $head unchanged yet: dev-vm status\" >&2; exit 1; }; mkdir -p \"\$HOME/.archestra-dev-vm\" && exec 8> \"\$HOME/.archestra-dev-vm/preflight.lock\" && { flock -n 8 || { echo \"Another checkout has a preflight running in the dev VM: waiting for it.\" >&2; flock 8; }; } || exit 1; pnpm preflight $head"
 status=0
 dev-vm run "$preflight" || status=$?
 [ "$status" -ne 127 ] || refuse "Cannot run dev-vm; nothing was queued."

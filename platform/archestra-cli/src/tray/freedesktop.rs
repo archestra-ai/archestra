@@ -878,7 +878,8 @@ mod tests {
     use super::*;
     use crate::connect::apps::listed_ids;
     use crate::tray::model::{
-        self, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State, Step,
+        self, Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State,
+        Step,
     };
 
     fn state() -> State {
@@ -925,6 +926,7 @@ mod tests {
             at_login: true,
             keeps_setups: false,
             upload: false,
+            account: Account::NotOffered,
             signs: false,
         }
     }

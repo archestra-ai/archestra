@@ -755,9 +755,49 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 )));
             }
         }
+        Action::SignInAccount => match current(home) {
+            // Its window shows the approval and then each client.
+            Some(context) => confirmed(&Operation::SignIn(&context), seams),
+            None => seams.desktop.notify(no_current(home)),
+        },
+        Action::SignOutAccount => match current(home) {
+            Some(context) => sign_out(&context, seams),
+            None => seams.desktop.notify(no_current(home)),
+        },
         Action::Quit => return After::Quit,
     }
     After::Nothing
+}
+
+/// "Sign out…": after a yes, `archestra logout`. The clients of the
+/// sign-in come off, and the sign-in ends in the deployment too.
+fn sign_out(context: &Context, seams: &Seams<'_>) {
+    let product = product_of(context);
+    let question = Question {
+        text: format!(
+            "Sign out of {product}? The clients that this sign-in connected are disconnected."
+        ),
+        yes: "Sign out".to_owned(),
+        no: "Cancel".to_owned(),
+    };
+    if !seams.desktop.ask(&question) {
+        return;
+    }
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+    };
+    let ran = run(seams, &["logout", "--context", &context.name], &cancel);
+    if ran.succeeded() {
+        seams
+            .desktop
+            .notify(Notice::done(format!("Signed out of {product}."), &ran));
+    } else {
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("The sign-out of {product} did not finish."),
+        ));
+    }
 }
 
 /// Follows an `archestra://` link that `archestra link` handed over, as
@@ -1249,6 +1289,9 @@ enum Operation<'a> {
     ConnectAll(&'a Context),
     /// `archestra connect --again`.
     ReconnectAll(&'a Context),
+    /// `archestra login`: one approval that signs this computer in and
+    /// connects every client.
+    SignIn(&'a Context),
 }
 
 impl Operation<'_> {
@@ -1257,7 +1300,8 @@ impl Operation<'_> {
             Self::Connect(context)
             | Self::Disconnect(context)
             | Self::ConnectAll(context)
-            | Self::ReconnectAll(context) => context,
+            | Self::ReconnectAll(context)
+            | Self::SignIn(context) => context,
         }
     }
 
@@ -1277,6 +1321,7 @@ impl Operation<'_> {
             Self::Disconnect(_) => vec!["context", "disconnect", name],
             Self::ConnectAll(_) => vec!["connect", "--all", "--yes", "--context", name],
             Self::ReconnectAll(_) => vec!["connect", "--again", "--yes", "--context", name],
+            Self::SignIn(_) => vec!["login", "--context", name],
         };
         arguments.extend(["--events", CANCEL_OPTION]);
         arguments
@@ -1317,6 +1362,10 @@ impl Operation<'_> {
                 format!("Reconnect all your clients to {product}?"),
                 "Reconnect all",
             ),
+            Self::SignIn(_) => (
+                format!("Sign in to {product} and connect all your clients?"),
+                "Sign in",
+            ),
         };
         Question {
             text,
@@ -1332,6 +1381,7 @@ impl Operation<'_> {
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
             Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
             Self::ReconnectAll(_) => format!("Reconnecting your clients to {product}"),
+            Self::SignIn(_) => format!("Signing in to {product}"),
         }
     }
 
@@ -1348,6 +1398,7 @@ impl Operation<'_> {
             Self::Connect(_) => Some(format!("Connected to {name}")),
             Self::Disconnect(_) => Some(format!("Disconnected from {name}")),
             Self::ConnectAll(_) | Self::ReconnectAll(_) => of(status.connected(), "connected to"),
+            Self::SignIn(_) => Some(format!("Signed in to {product}")),
         }
     }
 
@@ -1377,6 +1428,7 @@ impl Operation<'_> {
             }
             Self::ConnectAll(_) => "Your clients are not connected".to_owned(),
             Self::ReconnectAll(_) => "Your clients were not reconnected".to_owned(),
+            Self::SignIn(_) => format!("You are not signed in to {name}"),
         }
     }
 }
@@ -3578,6 +3630,62 @@ mod tests {
             .status()
             .view();
         assert_eq!(view.title, "acme is still connected");
+    }
+
+    /// "Sign in…" asks first, then is one run of `archestra login` in its
+    /// window; "Sign out…" asks first, then runs `archestra logout`. A no
+    /// runs nothing.
+    #[test]
+    fn sign_in_and_sign_out_ask_then_run_the_program() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .then(|_, _| {
+                said(
+                    0,
+                    &[
+                        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#,
+                        r#"{"event":"approval","state":"approved"}"#,
+                        r#"{"event":"line","level":"say","text":"Signed in as ada@example.com."}"#,
+                        r#"{"event":"end","code":0}"#,
+                    ],
+                )
+            })
+            .then(|_, _| said(0, &["archestra is signed out of acme.example.com."]));
+        let person = Person::answering(&[false, true, false, true]);
+        let seams = test.seams(&program, &person);
+        perform(&Action::SignInAccount, &seams);
+        perform(&Action::SignInAccount, &seams);
+        perform(&Action::SignOutAccount, &seams);
+        perform(&Action::SignOutAccount, &seams);
+        assert_eq!(
+            person.asked(),
+            [
+                "Sign in to Acme AI and connect all your clients? [Sign in / Cancel]",
+                "Sign in to Acme AI and connect all your clients? [Sign in / Cancel]",
+                "Sign out of Acme AI? The clients that this sign-in connected are disconnected. [Sign out / Cancel]",
+                "Sign out of Acme AI? The clients that this sign-in connected are disconnected. [Sign out / Cancel]",
+            ]
+        );
+        assert_eq!(
+            program.runs(),
+            [
+                format!("login --context acme --events {CANCEL_OPTION}"),
+                "logout --context acme".to_owned(),
+            ]
+        );
+        let view = test
+            .runs
+            .statuses()
+            .get(NO_APP)
+            .expect("kept")
+            .status()
+            .view();
+        assert_eq!(view.title, "Signed in to Acme AI");
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Signed out of Acme AI.")
+        );
     }
 
     /// "Connect all" and "Reconnect all": each asks first, then is one run

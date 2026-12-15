@@ -619,6 +619,27 @@ fn lock(home: &Path, origin: &str) -> Result<DirLock, LockError> {
     DirLock::acquire(&path, LOCK_WAIT, LOCK_STALE, None)
 }
 
+/// Writes a sign-in of `email` to `origin`, as an approval would, for the
+/// tests of what reads it.
+#[cfg(test)]
+pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
+    GrantFile {
+        format: FORMAT,
+        origin: origin.to_owned(),
+        account: Account {
+            email: email.to_owned(),
+            name: "Ada".to_owned(),
+            organization_name: None,
+        },
+        signed_in_at: now(),
+        store: Store::File,
+        refresh_token: Some("cli_rt_test".to_owned()),
+        tokens: BTreeMap::new(),
+    }
+    .write(home)
+    .expect("the grant file");
+}
+
 fn grants_dir(home: &Path) -> PathBuf {
     crate::layout::archestra_dir(home).join("grants")
 }

@@ -22,6 +22,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use super::matching::Matcher;
 use super::preview::{Preview, PreviewJob};
 use super::progress::{self, plural};
 use super::scan::Found;
@@ -385,11 +386,13 @@ impl Review {
     }
 
     /// The proposed sessions that the list shows: with a search, those it
-    /// found.
+    /// found, the ones that matched best first ([`Hit::rank`]), else the
+    /// newest first.
     pub fn shown(&self) -> Vec<usize> {
         let mut shown = self.proposed();
         if self.search.is_some() {
             shown.retain(|index| self.hits.contains_key(index));
+            shown.sort_by_key(|index| self.hits.get(index).map_or(u8::MAX, |hit| hit.rank));
         }
         shown
     }
@@ -432,6 +435,12 @@ impl Review {
         let row = self.rows.get(index)?;
         let query = self.search().map_or("", |search| search.query.as_str());
         Some(PreviewJob::new(index, query, row.paths.clone()))
+    }
+
+    /// What the full view of a row reads: the whole session, with the words
+    /// of the search that the review shows marked.
+    pub fn whole_job(&self, index: usize) -> Option<PreviewJob> {
+        Some(self.preview_job(index)?.whole())
     }
 
     /// Shows what a search found; none ends the search.
@@ -536,8 +545,8 @@ impl Review {
     /// found when it has every word. The files are small and already read,
     /// so it runs at once. A query with no words ends the search.
     pub fn search_setup(&mut self, query: &str) {
-        let terms = terms(query);
-        if terms.is_empty() {
+        let matcher = Matcher::new(&terms(query));
+        if matcher.is_empty() {
             self.setup_search = None;
             return;
         }
@@ -545,15 +554,16 @@ impl Review {
             .setup_going()
             .into_iter()
             .filter_map(|index| {
-                let text = self.setup[index].text.to_lowercase();
-                if !terms.iter().all(|term| text.contains(term.as_str())) {
-                    return None;
+                let mut has = vec![false; matcher.len()];
+                let mut lines = 0;
+                for line in self.setup[index].text.lines() {
+                    let found = matcher.matches(line);
+                    for place in &found {
+                        has[place.term] = true;
+                    }
+                    lines += usize::from(!found.is_empty());
                 }
-                let lines = text
-                    .lines()
-                    .filter(|line| terms.iter().any(|term| line.contains(term.as_str())))
-                    .count();
-                Some((index, lines))
+                has.iter().all(|has| *has).then_some((index, lines))
             })
             .collect();
         self.setup_search = Some(SetupSearch {
@@ -592,6 +602,17 @@ impl Review {
             .as_ref()
             .map_or("", |search| search.query.as_str());
         Some(Preview::of_file(query, &row.text))
+    }
+
+    /// The whole of a rule file or skill, for its full view, with the words
+    /// of the search marked.
+    pub fn setup_whole(&self, index: usize) -> Option<Preview> {
+        let row = self.setup.get(index)?;
+        let query = self
+            .setup_search
+            .as_ref()
+            .map_or("", |search| search.query.as_str());
+        Some(Preview::whole_file(query, &row.text))
     }
 
     /// The rule files and skills that go along, of those the third step
@@ -931,6 +952,7 @@ pub(crate) mod tests {
         let hit = Hit {
             lines: 2,
             excerpt: "a secret".to_owned(),
+            rank: 0,
         };
         review.set_search(Some(SearchResult {
             query: "secret".to_owned(),

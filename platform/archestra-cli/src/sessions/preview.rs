@@ -4,6 +4,11 @@
 //! search it shows the start of the conversation. A rule file or a skill
 //! shows the same way: its lines with the words, or its start.
 //!
+//! The whole session ([`PreviewJob::whole`]) is every message of the person
+//! and of Claude, in order and in full, with the words of the search
+//! marked: what the full view of a session shows. The whole file
+//! ([`Preview::whole_file`]) is the same for a rule file or a skill.
+//!
 //! It reads every file of the session, so the window runs it off its
 //! thread, as the search.
 
@@ -16,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use super::content::{self, CLAUDE, YOU};
+use super::matching::Matcher;
 use super::progress;
 use super::search::terms;
 
@@ -29,6 +35,10 @@ const START_CHARS: usize = 600;
 const CONTEXT_CHARS: usize = 160;
 /// The characters of the start of a rule file or a skill that it shows.
 const FILE_START_CHARS: usize = 6000;
+/// The most messages, and characters, that a whole session shows; it
+/// counts the messages after them.
+const WHOLE_MESSAGES: usize = 20_000;
+const WHOLE_CHARS: usize = 8_000_000;
 
 /// A part of the text of a preview, and how to show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +79,9 @@ pub struct Preview {
     pub places: Vec<Place>,
     /// Places it found and does not list.
     pub more: usize,
+    /// It shows the whole session or file, not only the places of the
+    /// search.
+    pub whole: bool,
 }
 
 /// A preview that the window runs on another thread.
@@ -77,8 +90,9 @@ pub struct PreviewJob {
     /// The row of the review it is for.
     pub index: usize,
     query: String,
-    terms: Vec<String>,
+    matcher: Matcher,
     paths: Vec<PathBuf>,
+    whole: bool,
 }
 
 impl PreviewJob {
@@ -86,25 +100,39 @@ impl PreviewJob {
         Self {
             index,
             query: query.trim().to_owned(),
-            terms: terms(query),
+            matcher: Matcher::new(&terms(query)),
             paths,
+            whole: false,
+        }
+    }
+
+    /// The same job for the whole session: every message in full, with the
+    /// words of the search marked.
+    pub(crate) fn whole(self) -> Self {
+        Self {
+            whole: true,
+            ..self
         }
     }
 
     /// Reads the files of the session. `None`: `cancel` stopped it. A file
     /// that cannot be read shows nothing.
     pub fn run(self, cancel: &AtomicBool) -> Option<Preview> {
-        let mut found = Found::new(self.terms.is_empty());
+        let mut found = if self.whole {
+            Found::whole()
+        } else {
+            Found::new(self.matcher.is_empty())
+        };
         for path in &self.paths {
             // A file that cannot be read shows nothing.
-            if let Ok(None) = read_file(path, &self.terms, cancel, &mut found) {
+            if let Ok(None) = read_file(path, &self.matcher, cancel, &mut found) {
                 return None;
             }
             if found.is_full_start() {
                 break;
             }
         }
-        let query = if self.terms.is_empty() {
+        let query = if self.matcher.is_empty() {
             String::new()
         } else {
             self.query
@@ -117,8 +145,8 @@ impl Preview {
     /// What a rule file or a skill says: each line with a word of `query`,
     /// or with none, the start of the file as it is.
     pub(crate) fn of_file(query: &str, text: &str) -> Self {
-        let terms = terms(query);
-        if terms.is_empty() {
+        let matcher = Matcher::new(&terms(query));
+        if matcher.is_empty() {
             let mut start: String = text.chars().take(FILE_START_CHARS).collect();
             if start.len() < text.len() {
                 start.push('…');
@@ -138,14 +166,18 @@ impl Preview {
                 subject: "file",
                 places,
                 more: 0,
+                whole: false,
             };
         }
         let mut found = Found::new(false);
         for (number, line) in text.lines().enumerate() {
             found.line = number + 1;
-            if let Some(place) =
-                place_of(format!("Line {}", number + 1), String::new(), line, &terms)
-            {
+            if let Some(place) = place_of(
+                format!("Line {}", number + 1),
+                String::new(),
+                line,
+                &matcher,
+            ) {
                 found.add(place);
             }
         }
@@ -155,13 +187,61 @@ impl Preview {
         }
     }
 
+    /// The whole of a rule file or a skill, with the words of `query`
+    /// marked.
+    pub(crate) fn whole_file(query: &str, text: &str) -> Self {
+        let matcher = Matcher::new(&terms(query));
+        let marks = marks_in(text, &matcher);
+        let places = (!text.trim().is_empty())
+            .then(|| Place {
+                kind: "The file".to_owned(),
+                time: String::new(),
+                text: text.to_owned(),
+                marks,
+                times: 1,
+            })
+            .into_iter()
+            .collect();
+        Self {
+            query: if matcher.is_empty() {
+                String::new()
+            } else {
+                query.trim().to_owned()
+            },
+            subject: "file",
+            places,
+            more: 0,
+            whole: true,
+        }
+    }
+
+    /// How many words of the search it marks.
+    pub fn marks(&self) -> usize {
+        self.places.iter().map(|place| place.marks.len()).sum()
+    }
+
     /// The preview as parts of text to draw one after another, with a line
     /// break as "\n".
     pub fn parts(&self) -> Vec<(String, Look)> {
         let mut parts = Vec::new();
         let total = self.places.len() + self.more;
         let subject = self.subject;
-        let head = if self.query.is_empty() {
+        let head = if self.whole {
+            let size = if subject == "file" {
+                "The whole file".to_owned()
+            } else {
+                format!("The whole session: {}", progress::plural(total, "message"))
+            };
+            match (self.query.is_empty(), self.marks()) {
+                (true, _) => format!("{size}."),
+                (false, 0) => format!("{size}. “{}” is not in its text.", self.query),
+                (false, marks) => format!(
+                    "{size}. “{}” is marked in {}.",
+                    self.query,
+                    progress::plural(marks, "place")
+                ),
+            }
+        } else if self.query.is_empty() {
             format!("The start of the {subject}. Search to see where it has the words.")
         } else if total == 0 {
             format!("“{}” is not in the text of this {subject}.", self.query)
@@ -199,7 +279,12 @@ impl Preview {
             parts.push(("\n".to_owned(), Look::Text));
         }
         if self.more > 0 {
-            let noun = if self.more == 1 { "place" } else { "places" };
+            let noun = match (self.whole, self.more) {
+                (true, 1) => "message, too long to show here",
+                (true, _) => "messages, too long to show here",
+                (false, 1) => "place",
+                (false, _) => "places",
+            };
             parts.push((format!("\nAnd {} more {noun}.\n", self.more), Look::Note));
         }
         parts
@@ -209,6 +294,10 @@ impl Preview {
 /// The places a read found so far.
 struct Found {
     start: bool,
+    /// Every message, in full ([`PreviewJob::whole`]).
+    whole: bool,
+    /// The characters of the places so far.
+    chars: usize,
     places: Vec<Place>,
     /// Each place listed, by what it is and its text, with the last line
     /// it was on: a repeat on another line counts there.
@@ -222,10 +311,19 @@ impl Found {
     fn new(start: bool) -> Self {
         Self {
             start,
+            whole: false,
+            chars: 0,
             places: Vec::new(),
             seen: HashMap::new(),
             line: 0,
             more: 0,
+        }
+    }
+
+    fn whole() -> Self {
+        Self {
+            whole: true,
+            ..Self::new(false)
         }
     }
 
@@ -234,6 +332,9 @@ impl Found {
     }
 
     fn add(&mut self, place: Place) {
+        if self.whole {
+            return self.add_whole(place);
+        }
         let key = (place.kind.clone(), place.text.clone());
         if let Some((index, line)) = self.seen.get_mut(&key) {
             // The same text twice on one line (a tool result is in the
@@ -250,12 +351,33 @@ impl Found {
         }
     }
 
+    /// A message of the whole session: every one in order. The same text
+    /// twice on one line is one.
+    fn add_whole(&mut self, place: Place) {
+        let key = (place.kind.clone(), place.text.clone());
+        if self
+            .seen
+            .get(&key)
+            .is_some_and(|(_, line)| *line == self.line)
+        {
+            return;
+        }
+        if self.places.len() >= WHOLE_MESSAGES || self.chars >= WHOLE_CHARS {
+            self.more += 1;
+            return;
+        }
+        self.chars += place.text.len();
+        self.seen.insert(key, (self.places.len(), self.line));
+        self.places.push(place);
+    }
+
     fn into_preview(self, query: String) -> Preview {
         Preview {
             query,
             subject: "session",
             places: self.places,
             more: self.more,
+            whole: self.whole,
         }
     }
 }
@@ -263,7 +385,7 @@ impl Found {
 /// `Ok(None)`: canceled.
 fn read_file(
     path: &Path,
-    terms: &[String],
+    matcher: &Matcher,
     cancel: &AtomicBool,
     found: &mut Found,
 ) -> io::Result<Option<()>> {
@@ -282,25 +404,19 @@ fn read_file(
         }
         found.line += 1;
         let text = String::from_utf8_lossy(&line);
-        if !terms.is_empty() && !contains_any(&text, terms) {
+        // A quick look first, before the line is read as JSON.
+        if !found.whole && !matcher.is_empty() && !matcher.may_match(&text.to_lowercase()) {
             continue;
         }
         let texts = content::texts(&text);
         if !texts.is_empty() {
-            read_line(&text, texts, terms, found);
+            read_line(&text, texts, matcher, found);
         }
     }
 }
 
-/// The line has a word of the search somewhere, maybe only in its record:
-/// a quick look before it is read as JSON.
-fn contains_any(text: &str, terms: &[String]) -> bool {
-    let lower: String = lower(text).into_iter().collect();
-    terms.iter().any(|term| lower.contains(term.as_str()))
-}
-
 /// The places of one line of a transcript.
-fn read_line(line: &str, texts: Vec<(String, String)>, terms: &[String], found: &mut Found) {
+fn read_line(line: &str, texts: Vec<(String, String)>, matcher: &Matcher, found: &mut Found) {
     let time = serde_json::from_str::<Value>(line.trim())
         .ok()
         .and_then(|value| {
@@ -311,13 +427,24 @@ fn read_line(line: &str, texts: Vec<(String, String)>, terms: &[String], found: 
         })
         .unwrap_or_default();
     for (kind, text) in texts {
-        if found.start && !(kind == YOU || kind == CLAUDE) {
+        if (found.start || found.whole) && !(kind == YOU || kind == CLAUDE) {
             continue;
         }
         if found.is_full_start() {
             return;
         }
-        if let Some(place) = place_of(kind, time.clone(), &text, terms) {
+        if found.whole {
+            if !text.trim().is_empty() {
+                let marks = marks_in(&text, matcher);
+                found.add(Place {
+                    kind,
+                    time: time.clone(),
+                    text: text.trim_end().to_owned(),
+                    marks,
+                    times: 1,
+                });
+            }
+        } else if let Some(place) = place_of(kind, time.clone(), &text, matcher) {
             found.add(place);
         }
     }
@@ -325,9 +452,9 @@ fn read_line(line: &str, texts: Vec<(String, String)>, terms: &[String], found: 
 
 /// A place for a text: with a search, the parts around its words, or none
 /// when it has none of them; with none, its start.
-fn place_of(kind: String, time: String, text: &str, terms: &[String]) -> Option<Place> {
+fn place_of(kind: String, time: String, text: &str, matcher: &Matcher) -> Option<Place> {
     let characters: Vec<char> = text.chars().collect();
-    if terms.is_empty() {
+    if matcher.is_empty() {
         let shown: String = characters.iter().take(START_CHARS).collect();
         let mut shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
         if shown.is_empty() {
@@ -344,7 +471,7 @@ fn place_of(kind: String, time: String, text: &str, terms: &[String]) -> Option<
             times: 1,
         });
     }
-    let marks = marks_in(&characters, terms);
+    let marks = marks_in(text, matcher);
     if marks.is_empty() {
         return None;
     }
@@ -358,50 +485,17 @@ fn place_of(kind: String, time: String, text: &str, terms: &[String]) -> Option<
     })
 }
 
-/// Each character in lower case, one for one: the ranges it finds are
-/// ranges of the text.
-fn lower(text: &str) -> Vec<char> {
-    text.chars()
-        .map(|character| character.to_lowercase().next().unwrap_or(character))
-        .collect()
-}
-
 /// Every place of a word of the search, in order, the ones that overlap
-/// joined.
-fn marks_in(characters: &[char], terms: &[String]) -> Vec<(usize, usize)> {
-    let lower: Vec<char> = characters
-        .iter()
-        .map(|character| character.to_lowercase().next().unwrap_or(*character))
-        .collect();
-    let mut marks = Vec::new();
-    for term in terms {
-        let term = lower_of(term);
-        if term.is_empty() || term.len() > lower.len() {
-            continue;
-        }
-        let mut at = 0;
-        while at + term.len() <= lower.len() {
-            if lower[at..at + term.len()] == term[..] {
-                marks.push((at, at + term.len()));
-                at += term.len();
-            } else {
-                at += 1;
-            }
-        }
-    }
-    marks.sort_unstable();
+/// joined: ranges of the characters of `text`.
+fn marks_in(text: &str, matcher: &Matcher) -> Vec<(usize, usize)> {
     let mut joined: Vec<(usize, usize)> = Vec::new();
-    for (start, end) in marks {
+    for found in matcher.matches(text) {
         match joined.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => joined.push((start, end)),
+            Some(last) if found.start <= last.1 => last.1 = last.1.max(found.end),
+            _ => joined.push((found.start, found.end)),
         }
     }
     joined
-}
-
-fn lower_of(term: &str) -> Vec<char> {
-    lower(term)
 }
 
 /// The text around the marks, on one line, with "…" where it leaves text
@@ -481,6 +575,57 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_session_has_every_message_in_full_with_the_words_marked() {
+        let long = "word ".repeat(400);
+        let lines = [
+            serde_json::json!({"type": "user", "timestamp": "2026-12-11T10:00:00Z",
+                "message": {"role": "user", "content": format!("Start {long} and the token here")}}),
+            serde_json::json!({"type": "assistant",
+            "message": {"role": "assistant", "content": [
+                {"type": "text", "text": "No match in this one."},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "echo token"}},
+            ]}}),
+            serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": "ok"}}),
+            serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": "ok"}}),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(&path, text).unwrap();
+        let preview = PreviewJob::new(0, "tokn", vec![path])
+            .whole()
+            .run(&AtomicBool::new(false))
+            .unwrap();
+        assert!(preview.whole);
+        let texts: Vec<&str> = preview.places.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts.len(), 4, "{texts:?}");
+        assert!(texts[0].starts_with("Start word") && texts[0].ends_with("the token here"));
+        assert_eq!(texts[1], "No match in this one.");
+        assert_eq!(marked(&preview.places[0]), ["token"]);
+        assert!(preview.places[1].marks.is_empty());
+        assert_eq!(preview.marks(), 1);
+        let head = &preview.parts()[0].0;
+        assert_eq!(
+            head,
+            "The whole session: 4 messages. “tokn” is marked in 1 place.\n"
+        );
+    }
+
+    #[test]
+    fn the_whole_file_is_one_place_with_the_words_marked() {
+        let preview = Preview::whole_file("skill", "# A skill\n\nThe skill does this.");
+        assert!(preview.whole);
+        assert_eq!(preview.places.len(), 1);
+        assert_eq!(marked(&preview.places[0]), ["skill", "skill"]);
+        assert_eq!(
+            preview.parts()[0].0,
+            "The whole file. “skill” is marked in 2 places.\n"
+        );
+    }
+
+    #[test]
     fn a_search_shows_each_place_with_what_it_is_and_the_words_marked() {
         let lines = [
             serde_json::json!({"type": "user", "cwd": "C:\\w", "timestamp": "2026-12-11T10:00:00Z",
@@ -533,10 +678,10 @@ mod tests {
     #[test]
     fn a_long_text_shows_the_parts_around_the_words_on_one_line() {
         let text = format!(
-            "{}needle\n{}needle{}",
-            "a".repeat(500),
-            "b".repeat(500),
-            "c".repeat(500)
+            "{} needle\n{} needle {}",
+            "a ".repeat(250),
+            "b ".repeat(250),
+            "c ".repeat(250)
         );
         let line =
             serde_json::json!({"type": "user", "message": {"role": "user", "content": text}});

@@ -741,9 +741,7 @@ impl Help {
         if enabled.dreamer {
             lines += &format!("{MAIN_HELP_DREAMER}\n");
         }
-        if !cfg!(target_os = "linux") {
-            lines += &format!("{MAIN_HELP_SESSIONS}\n");
-        }
+        lines += &format!("{MAIN_HELP_SESSIONS}\n");
         let mut text = MAIN_HELP.to_owned();
         if archestra_cli::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -3146,11 +3144,10 @@ mod tests {
                 .shown(Enabled::default())
                 .contains("upload-again <id>...")
         );
-        assert_eq!(
+        assert!(
             Help::Main
                 .shown(Enabled::default())
-                .contains("sessions <action>"),
-            !cfg!(target_os = "linux")
+                .contains("sessions <action>")
         );
     }
 

@@ -1,7 +1,9 @@
 //! The search of the review: words in what the person typed and what Claude
 //! answered, so that the person finds the sessions with private or
 //! sensitive content and leaves them out. A session matches when every word
-//! of the search is in its messages ([`content`]), in any case. Nothing
+//! of the search is in its messages ([`content`]), as [`super::matching`]
+//! matches words: whole words and their starts, in any case, with room for
+//! a typo or two. Nothing
 //! else is searched: not the record of each line (its folder, ids), not
 //! what Claude Code wrote into a turn, not tool calls and their results.
 //! Words in quotes are one phrase.
@@ -15,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::content;
+use super::matching::{FUZZY, Matcher};
 
 /// The most characters an excerpt shows.
 const EXCERPT_CHARS: usize = 120;
@@ -26,13 +29,17 @@ pub struct Hit {
     pub lines: usize,
     /// The text around the first word found, on one line.
     pub excerpt: String,
+    /// How well the session matched: of each word of the search, its best
+    /// place; of those, the worst ([`super::matching`]). The list shows the
+    /// sessions that matched best first.
+    pub rank: u8,
 }
 
 /// A search that the window runs on another thread.
 #[derive(Debug, Clone)]
 pub struct SearchJob {
     query: String,
-    terms: Vec<String>,
+    matcher: Matcher,
     /// Each session: its index among the rows of the review, and its files.
     sessions: Vec<(usize, Vec<PathBuf>)>,
 }
@@ -74,10 +81,10 @@ fn push_term(terms: &mut Vec<String>, word: &mut String) {
 
 impl SearchJob {
     pub(crate) fn new(query: &str, sessions: Vec<(usize, Vec<PathBuf>)>) -> Option<Self> {
-        let terms = terms(query);
-        (!terms.is_empty()).then(|| Self {
+        let matcher = Matcher::new(&terms(query));
+        (!matcher.is_empty()).then(|| Self {
             query: query.trim().to_owned(),
-            terms,
+            matcher,
             sessions,
         })
     }
@@ -91,7 +98,7 @@ impl SearchJob {
     pub fn run(self, cancel: &AtomicBool) -> Option<SearchResult> {
         let mut hits = Vec::new();
         for (index, paths) in &self.sessions {
-            if let Some(hit) = search_session(paths, &self.terms, cancel)? {
+            if let Some(hit) = search_session(paths, &self.matcher, cancel)? {
                 hits.push((*index, hit));
             }
         }
@@ -103,20 +110,27 @@ impl SearchJob {
 }
 
 /// `Some(None)`: no match. `None`: canceled.
-fn search_session(paths: &[PathBuf], terms: &[String], cancel: &AtomicBool) -> Option<Option<Hit>> {
-    let mut found = vec![false; terms.len()];
+fn search_session(
+    paths: &[PathBuf],
+    matcher: &Matcher,
+    cancel: &AtomicBool,
+) -> Option<Option<Hit>> {
+    // The best place of each word of the search; none past `FUZZY`.
+    let mut best = vec![FUZZY + 1; matcher.len()];
     let mut lines = 0;
     let mut excerpt = None;
     for path in paths {
-        let file = match search_file(path, terms, cancel, &mut found, &mut excerpt) {
+        let file = match search_file(path, matcher, cancel, &mut best, &mut excerpt) {
             Ok(file) => file?,
             Err(_) => 0,
         };
         lines += file;
     }
-    let hit = found.iter().all(|found| *found).then(|| Hit {
+    let rank = best.iter().copied().max().unwrap_or(FUZZY + 1);
+    let hit = (rank <= FUZZY).then(|| Hit {
         lines,
         excerpt: excerpt.unwrap_or_default(),
+        rank,
     });
     Some(hit)
 }
@@ -124,9 +138,9 @@ fn search_session(paths: &[PathBuf], terms: &[String], cancel: &AtomicBool) -> O
 /// The lines of one file with a word. `Ok(None)`: canceled.
 fn search_file(
     path: &PathBuf,
-    terms: &[String],
+    matcher: &Matcher,
     cancel: &AtomicBool,
-    found: &mut [bool],
+    best: &mut [u8],
     excerpt: &mut Option<String>,
 ) -> io::Result<Option<usize>> {
     let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
@@ -142,26 +156,21 @@ fn search_file(
         }
         let text = String::from_utf8_lossy(&line);
         // A quick look first: most lines have none of the words.
-        let raw = text.to_lowercase();
-        if !terms.iter().any(|term| raw.contains(term.as_str())) {
+        if !matcher.may_match(&text.to_lowercase()) {
             continue;
         }
         // Then what the person typed and what Claude answered only
         // ([`content::texts`]).
-        let texts: Vec<String> = content::texts(&text)
-            .into_iter()
-            .map(|(_, text)| text)
-            .collect();
         let mut any = false;
-        for text in &texts {
-            let lower = text.to_lowercase();
-            for (term, found) in terms.iter().zip(found.iter_mut()) {
-                if let Some(at) = lower.find(term.as_str()) {
-                    any = true;
-                    *found = true;
-                    if excerpt.is_none() {
-                        *excerpt = Some(excerpt_of(&lower, text, at));
-                    }
+        for (_, text) in content::texts(&text) {
+            let found = matcher.matches(&text);
+            for place in &found {
+                best[place.term] = best[place.term].min(place.quality);
+            }
+            if let Some(first) = found.first() {
+                any = true;
+                if excerpt.is_none() {
+                    *excerpt = Some(excerpt_of(&text, first.start));
                 }
             }
         }
@@ -171,11 +180,8 @@ fn search_file(
     }
 }
 
-/// The text around byte `at` of `lower`, as `text` has it, on one line.
-fn excerpt_of(lower: &str, text: &str, at: usize) -> String {
-    // Lower case can change the length of a character: the excerpt is
-    // taken by characters, which stay in the same order.
-    let position = lower[..at].chars().count();
+/// The text around the character `position` of `text`, on one line.
+fn excerpt_of(text: &str, position: usize) -> String {
     let characters: Vec<char> = text.chars().collect();
     let start = position.saturating_sub(EXCERPT_CHARS / 3);
     let end = (start + EXCERPT_CHARS).min(characters.len());
@@ -283,7 +289,7 @@ mod tests {
     #[test]
     fn a_long_line_gives_a_short_excerpt_around_the_word() {
         let text = format!("{}needle{}", "a".repeat(300), "b".repeat(300));
-        let excerpt = excerpt_of(&text.to_lowercase(), &text, 300);
+        let excerpt = excerpt_of(&text, 300);
         assert!(excerpt.starts_with('…') && excerpt.ends_with('…'));
         assert!(excerpt.contains("needle"));
         assert!(excerpt.chars().count() <= EXCERPT_CHARS + 2);

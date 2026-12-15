@@ -16,6 +16,7 @@
 mod api;
 mod content;
 mod device;
+mod matching;
 mod preview;
 mod progress;
 mod review;
@@ -37,7 +38,6 @@ use crate::startup_check::screen::{Palette, Tty};
 
 pub use self::api::ApiError;
 pub use self::preview::{Look, Place, Preview, PreviewJob};
-#[cfg(windows)]
 pub(crate) use self::progress::size as shown_size;
 pub use self::progress::{Outcome, Progress};
 #[cfg(test)]
@@ -70,8 +70,6 @@ pub enum SessionsCommand {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionsError {
-    #[error("`archestra sessions` is not available on Linux yet.")]
-    NotOnLinux,
     #[error("archestra cannot find the home folder.")]
     NoHome,
     #[error(transparent)]
@@ -115,9 +113,6 @@ impl Overview {
 
 /// Runs a command of `archestra sessions`.
 pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
-    if cfg!(target_os = "linux") {
-        return Err(SessionsError::NotOnLinux);
-    }
     let home = std::env::home_dir().ok_or(SessionsError::NoHome)?;
     let context = current_context(&home)?;
     let store = Store::of(&home, &context);
@@ -388,8 +383,7 @@ fn upload_here(home: &Path, context: &Context) -> Result<ExitCode, SessionsError
 /// sessions. `true` keeps that it was
 /// offered, so neither the terminal nor the tray icon offers it again.
 pub fn take_offer(home: &Path) -> bool {
-    !cfg!(target_os = "linux")
-        && current_context(home).is_ok_and(|context| take_offer_of(home, &context))
+    current_context(home).is_ok_and(|context| take_offer_of(home, &context))
 }
 
 fn take_offer_of(home: &Path, context: &Context) -> bool {
@@ -412,7 +406,7 @@ fn take_offer_of(home: &Path, context: &Context) -> bool {
 /// After the first `archestra connect` in a terminal that connected an app:
 /// asks once per context whether to review the sessions now.
 pub fn offer_after_connect() {
-    if cfg!(target_os = "linux") || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
     }
     let Some(home) = std::env::home_dir() else {

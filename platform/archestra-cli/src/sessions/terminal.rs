@@ -851,7 +851,8 @@ mod tests {
             "{screen}"
         );
         assert!(screen.contains("You"), "{screen}");
-        assert!(screen.contains("a [secr]et here"), "{screen}");
+        // The word that starts with the search is marked whole.
+        assert!(screen.contains("a [secret] here"), "{screen}");
         assert!(screen.contains("Esc back to the sessions"), "{screen}");
     }
 

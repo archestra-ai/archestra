@@ -5,7 +5,7 @@ import { userHasPermission } from "@/auth/utils";
 import TeamModel from "@/models/team";
 import { ApiError } from "@/types";
 
-type CostAccess = { teamIds: string[] | undefined; teamAdmin: boolean };
+export type CostAccess = { teamIds: string[] | undefined; teamAdmin: boolean };
 
 /**
  * The teams whose costs the caller may read: `teamIds` is undefined for the

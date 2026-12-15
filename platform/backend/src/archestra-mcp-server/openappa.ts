@@ -1388,10 +1388,10 @@ const registry = defineArchestraTools([
             return unansweredReviewResult(
               remedy.offer_id,
               previousOutcome,
-              previousOutcome === "review_unavailable" &&
-                (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
-                  reviewSession,
-                )),
+              await isUnavailableToBackgroundChild(
+                reviewSession,
+                previousOutcome,
+              ),
             );
           }
         }
@@ -1413,7 +1413,6 @@ const registry = defineArchestraTools([
       let ruling: "approve" | "deny" | undefined;
       let reviewOutcome: ClosedHitlReviewOutcome | undefined;
       let precheckRefusal: string | undefined;
-      let backgroundChild = false;
       if (review) {
         // Check that the reviewed call can run before prompting the user.
         // A refusal is recorded as this remedy's result.
@@ -1443,7 +1442,6 @@ const registry = defineArchestraTools([
             await OpenAppaSpawnCorrelationModel.isBackgroundChild(reviewSession)
           ) {
             // Nobody can answer a review shown to a background subagent.
-            backgroundChild = true;
             reviewOutcome = "review_unavailable";
           } else if (context.mrtr || context.elicitation) {
             const toolDescription = await reviewedToolDescription({
@@ -1594,7 +1592,10 @@ const registry = defineArchestraTools([
             return unansweredReviewResult(
               remedy.offer_id,
               reviewOutcome,
-              backgroundChild,
+              await isUnavailableToBackgroundChild(
+                reviewSession,
+                reviewOutcome,
+              ),
             );
           }
         } else {
@@ -1608,7 +1609,7 @@ const registry = defineArchestraTools([
           return unansweredReviewResult(
             remedy.offer_id,
             reviewOutcome,
-            backgroundChild,
+            await isUnavailableToBackgroundChild(reviewSession, reviewOutcome),
           );
         }
       }
@@ -2096,6 +2097,21 @@ async function claimStagedRuling(params: {
     return { ok: true, ruling: spent };
   }
   return { ok: false, outcome: "review_invalid" };
+}
+
+/**
+ * Whether an unavailable review belongs to a background subagent, read from
+ * the session whatever path closed it: a retry under a new call id reaches the
+ * sealed closure, not the branch that sealed it.
+ */
+async function isUnavailableToBackgroundChild(
+  session: OpenAppaSession,
+  outcome: ClosedHitlReviewOutcome,
+): Promise<boolean> {
+  return (
+    outcome === "review_unavailable" &&
+    (await OpenAppaSpawnCorrelationModel.isBackgroundChild(session))
+  );
 }
 
 function unansweredReviewResult(

@@ -75,11 +75,12 @@ export async function describeToolsForCaller<
   if (!installByToolName) {
     // Dynamic import: mcp-client reaches the built-in tools that call this.
     const { default: mcpClient } = await import("@/clients/mcp-client");
-    installByToolName = await mcpClient.resolveToolInstallsForCaller({
+    const resolved = await mcpClient.resolveToolInstallsForCaller({
       agentId,
       tokenAuth,
       tools: divergentTools,
     });
+    installByToolName = resolved.installByToolName;
   }
   const pairs = divergentTools.flatMap((tool) => {
     const mcpServerId = installByToolName.get(tool.name);

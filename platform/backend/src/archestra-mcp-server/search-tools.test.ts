@@ -2,6 +2,7 @@
 import {
   AGENT_TOOL_PREFIX,
   ARCHESTRA_MCP_CATALOG_ID,
+  PLAYWRIGHT_MCP_CATALOG_ID,
   slugify,
   TOOL_CREATE_SKILL_FULL_NAME,
   TOOL_DOWNLOAD_FILE_FULL_NAME,
@@ -875,6 +876,63 @@ describe("search_tools", () => {
       available: true,
       unavailableReason: null,
     });
+  });
+
+  test("explains why a connection cannot be resolved for an organization token", async ({
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeOrganization,
+    makeTool,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const agent = await makeAgent({ organizationId, agentType: "mcp_gateway" });
+    for (const [name, id] of [
+      ["weather", undefined],
+      ["browser", PLAYWRIGHT_MCP_CATALOG_ID],
+    ] as const) {
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        name,
+        id,
+      });
+      const tool = await makeTool({
+        name: `${name}__forecast`,
+        catalogId: catalog.id,
+      });
+      await makeAgentTool(agent.id, tool.id, {
+        credentialResolutionMode: "dynamic",
+      });
+    }
+
+    const result = await executeArchestraTool(
+      TOOL_SEARCH_TOOLS_FULL_NAME,
+      { query: "forecast" },
+      {
+        agent: { id: agent.id, name: agent.name },
+        agentId: agent.id,
+        organizationId,
+        tokenAuth: {
+          tokenId: "test-token",
+          organizationId,
+          teamId: null,
+          isOrganizationToken: true,
+        },
+      },
+    );
+    const { tools } = result.structuredContent as SearchToolsStructuredContent;
+    expect(tools).toMatchObject([
+      {
+        toolName: "browser__forecast",
+        available: false,
+        unavailableReason: expect.stringMatching(/browser runtime/i),
+      },
+      {
+        toolName: "weather__forecast",
+        available: false,
+        unavailableReason: expect.stringMatching(/personal or team token/i),
+      },
+    ]);
   });
 
   test("a pinned connection makes only its assigned tool available", async ({

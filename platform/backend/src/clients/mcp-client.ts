@@ -479,7 +479,7 @@ type TargetInstall = {
 };
 
 /** Why no installation can serve a tool call for this caller. */
-type TargetInstallRefusal =
+export type TargetInstallRefusal =
   | "browser_runtime_unavailable"
   | "reconnect_required"
   | "no_enterprise_install"
@@ -5912,8 +5912,8 @@ class McpClient {
    * mode overriding a static pin, the catalog's service-account pin, then the
    * caller's own, team, and org connections) without connecting upstream or
    * recording anything. Listing surfaces use it to describe a tool the way the
-   * installation that will run it describes it. Keyed by tool name; tools
-   * whose call would be refused are absent.
+   * installation that will run it describes it. Keep refusals separate so
+   * search can explain how to recover without disclosing installation IDs.
    */
   async resolveToolInstallsForCaller(params: {
     agentId: string;
@@ -5931,14 +5931,15 @@ class McpClient {
       parameters?: unknown;
       meta?: Record<string, unknown> | null;
     }>;
-  }): Promise<Map<string, string>> {
+  }) {
     const { agentId, tokenAuth } = params;
-    const resolved = new Map<string, string>();
+    const installByToolName = new Map<string, string>();
+    const refusalByToolName = new Map<string, TargetInstallRefusal>();
     const tools = params.tools.filter(
       (tool) => tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID,
     );
     if (tools.length === 0) {
-      return resolved;
+      return { installByToolName, refusalByToolName };
     }
 
     const [assigned, accessAllTools] = await Promise.all([
@@ -6015,7 +6016,10 @@ class McpClient {
     // Search lists whole catalogs. Resolve each distinct connection policy
     // once per listing, including refusals, so a managed browser lookup or
     // connection log does not repeat for every tool on the same server.
-    const installs = new Map<string, string | null>();
+    const installs = new Map<
+      string,
+      TargetInstall | { refusal: TargetInstallRefusal }
+    >();
     for (const assignment of assignments) {
       if (
         search &&
@@ -6037,9 +6041,9 @@ class McpClient {
         assignment.credentialResolutionMode,
         assignment.mcpServerId,
       ]);
-      let installId = installs.get(key);
-      if (installId === undefined) {
-        const target = await this.resolveTargetInstall({
+      let target = installs.get(key);
+      if (!target) {
+        target = await this.resolveTargetInstall({
           tool: assignment,
           toolName: assignment.toolName,
           owner: agentOwner(agentId),
@@ -6047,12 +6051,15 @@ class McpClient {
           catalogItem,
           serverLookup,
         });
-        installId = "refusal" in target ? null : target.targetMcpServerId;
-        installs.set(key, installId);
+        installs.set(key, target);
       }
-      if (installId) resolved.set(assignment.toolName, installId);
+      if ("refusal" in target) {
+        refusalByToolName.set(assignment.toolName, target.refusal);
+      } else {
+        installByToolName.set(assignment.toolName, target.targetMcpServerId);
+      }
     }
-    return resolved;
+    return { installByToolName, refusalByToolName };
   }
 
   /**

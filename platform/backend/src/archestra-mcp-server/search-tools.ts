@@ -25,7 +25,10 @@ import {
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import safeRegex from "safe-regex2";
 import { z } from "zod";
-import type { TokenAuthContext } from "@/clients/mcp-client";
+import type {
+  TargetInstallRefusal,
+  TokenAuthContext,
+} from "@/clients/mcp-client";
 import {
   schemaDeclaresFileInput,
   withoutFileArguments,
@@ -537,11 +540,11 @@ async function getSearchableTools(params: {
     return tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID;
   });
   const listing = { agentId, tokenAuth: params.tokenAuth };
-  let installByToolName = new Map<string, string>();
+  let installs;
   if (mcpTools.length) {
     // Dynamic import: mcp-client reaches the built-in tools that call it.
     const { default: mcpClient } = await import("@/clients/mcp-client");
-    installByToolName = await mcpClient.resolveToolInstallsForCaller({
+    installs = await mcpClient.resolveToolInstallsForCaller({
       ...listing,
       tools: mcpTools,
       search: {
@@ -554,7 +557,7 @@ async function getSearchableTools(params: {
   const describedTools = await describeToolsForCaller({
     ...listing,
     tools,
-    installByToolName,
+    installByToolName: installs?.installByToolName,
   });
   // OpenAPPA runtime and policy read tools are reachable on every agent when
   // the feature is on, except single-agent-scoped Agent Runtime OAuth tokens
@@ -732,7 +735,8 @@ async function getSearchableTools(params: {
           tool.catalogId != null
             ? (catalogsById.get(tool.catalogId) ?? null)
             : null,
-        hasInstall: installByToolName.has(tool.name),
+        hasInstall: installs?.installByToolName.has(tool.name) ?? false,
+        refusal: installs?.refusalByToolName.get(tool.name),
         includeFileArguments: params.includeFileArguments,
       }),
     );
@@ -755,6 +759,31 @@ async function getSearchableTools(params: {
   );
 }
 
+function connectionGuidance(
+  refusal: TargetInstallRefusal | undefined,
+  catalog: SearchCatalogMeta | null,
+): string {
+  switch (refusal) {
+    case "organization_token":
+      return "This tool requires a personal or team token. Switch tokens to use it.";
+    case "browser_runtime_unavailable":
+      return "The browser runtime is unavailable in this environment. Ask an administrator to check the browser settings.";
+    case "no_enterprise_install":
+      return "Ask an administrator to install the enterprise-managed MCP server.";
+    case "missing_token_auth":
+      return "Authenticate with a gateway token to use this tool.";
+    case "reconnect_required":
+      return "Reconnect the MCP server to use this tool.";
+    case "no_install":
+      return catalog?.serverType === "desktop_mcp"
+        ? `${catalog.name} runs on the user's own computer, and the user has not added it to their computer yet. Ask them to add it from the MCP registry.`
+        : "No MCP connection is available for this account. Ask the user to connect the server in the MCP registry.";
+    case "missing_catalog_id":
+    case undefined:
+      return "This connection is unavailable. Ask an administrator to check access to the MCP server.";
+  }
+}
+
 function toAssignedToolCandidate(params: {
   tool: {
     name: string;
@@ -764,6 +793,7 @@ function toAssignedToolCandidate(params: {
   };
   catalog: SearchCatalogMeta | null;
   hasInstall: boolean;
+  refusal?: TargetInstallRefusal;
   includeFileArguments: boolean;
 }): SearchCandidate {
   const { catalog, hasInstall, tool } = params;
@@ -807,9 +837,7 @@ function toAssignedToolCandidate(params: {
     available,
     unavailableReason: available
       ? null
-      : catalog?.serverType === "desktop_mcp"
-        ? `${catalog.name} runs on the user's own computer, and the user has not added it to their computer yet. Ask them to add it from the MCP registry.`
-        : "No MCP connection is available for this account. Ask the user to connect the server in the MCP registry.",
+      : connectionGuidance(params.refusal, catalog),
     inputParameters,
     definitionHash:
       source === "mcp" && tool.catalogId != null

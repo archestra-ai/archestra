@@ -21,6 +21,7 @@ import {
   chatsNavItems,
   contentNavGroups,
   isNavItemPermitted,
+  isNavItemTurnedOn,
 } from "@/app/_parts/studio-nav";
 import { useNavPermissionMap } from "@/app/_parts/use-settings-area-access";
 import { useSettingsTabs } from "@/app/settings/settings-tabs";
@@ -168,9 +169,7 @@ function useNavigationDestinations(
         if (item.url === "/connection") {
           return showConnect;
         }
-        if (item.url === "/rooms") {
-          return readDocumentBoot().env.roomsEnabled === true;
-        }
+        if (!isNavItemTurnedOn(item, readDocumentBoot().env)) return false;
         if (item.url === "/openappa" && openappaEnabled !== true) return false;
         return isNavItemPermitted(item, permissionMap);
       })
@@ -856,8 +855,9 @@ export function ConversationSearchPalette({
           )}
           {isPending && (
             <Badge
+              size="xs"
               variant="destructive"
-              className="absolute right-3 top-2.5 text-[10px] shadow-sm animate-in fade-in zoom-in duration-200"
+              className="absolute right-3 top-2.5 shadow-sm animate-in fade-in zoom-in duration-200"
             >
               Press "{altKey} {SHORTCUT_DELETE.label}" to confirm
             </Badge>

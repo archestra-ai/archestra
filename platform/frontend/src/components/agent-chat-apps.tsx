@@ -873,17 +873,15 @@ function AssignedChannelRow({
         </span>
         {staged && (
           <Badge
+            size="xs"
             variant="outline"
-            className="max-w-full whitespace-normal break-words px-1.5 py-0 text-[10px] font-normal"
+            className="max-w-full whitespace-normal break-words font-normal"
           >
             {staged}
           </Badge>
         )}
         {hasPendingDetails && (
-          <Badge
-            variant="outline"
-            className="px-1.5 py-0 text-[10px] font-normal"
-          >
+          <Badge size="xs" variant="outline" className="font-normal">
             Changes pending
           </Badge>
         )}

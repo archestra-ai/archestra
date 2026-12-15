@@ -12,10 +12,7 @@ import type {
   UseFormSetValue,
   UseFormWatch,
 } from "react-hook-form";
-import {
-  AddListItemButton,
-  EmptyListState,
-} from "@/components/empty-list-state";
+import { AddListItemButton, EmptyState } from "@/components/empty-state";
 import {
   EnvFromDialog,
   type EnvFromDraft,
@@ -176,8 +173,9 @@ export function EnvironmentVariablesFormField<
           );
           if (envVarCount === 0) {
             return (
-              <EmptyListState
-                message="No environment variables yet."
+              <EmptyState
+                variant="inline"
+                title="No environment variables yet."
                 action={addVariableButton}
               />
             );
@@ -256,8 +254,9 @@ export function EnvironmentVariablesFormField<
           />
 
           {envFrom.fields.length === 0 ? (
-            <EmptyListState
-              message="No sources yet."
+            <EmptyState
+              variant="inline"
+              title="No sources yet."
               action={
                 <AddListItemButton
                   label="Add Source"
@@ -381,8 +380,9 @@ export function EnvironmentVariablesFormField<
 
           if (secretFileIndices.length === 0) {
             return (
-              <EmptyListState
-                message="No secret files yet."
+              <EmptyState
+                variant="inline"
+                title="No secret files yet."
                 action={addSecretFileButton}
               />
             );

@@ -38,6 +38,8 @@ export type FormDialogProps = {
    * and outside-click both still work).
    */
   headerAction?: React.ReactNode;
+  /** Leave out the corner close button; a footer button closes instead. */
+  hideCloseButton?: boolean;
   /** Metadata on the right of the title and description, before the close button. */
   headerExtra?: React.ReactNode;
   size?: DialogSize;
@@ -78,6 +80,7 @@ export function FormDialog({
   title,
   description,
   titleAdornment,
+  hideCloseButton = false,
   headerAction,
   headerExtra,
   size = "medium",
@@ -167,7 +170,7 @@ export function FormDialog({
       <Dialog open={open} onOpenChange={guard.handleOpenChange}>
         <DialogContent
           className={cn(sizeClasses[size], className)}
-          showCloseButton={!headerAction}
+          showCloseButton={!headerAction && !hideCloseButton}
           onClick={onClick}
           onInteractOutside={
             preventCloseOnInteractOutside

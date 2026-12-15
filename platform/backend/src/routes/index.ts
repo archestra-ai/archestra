@@ -30,6 +30,7 @@ export { default as defaultUserLimitRoutes } from "./default-user-limit";
 export { default as desktopDeviceRoutes } from "./desktop-device/desktop-device.routes";
 export { default as desktopTunnelRoutes } from "./desktop-tunnel/desktop-tunnel.routes";
 export { default as devFeedbackRoutes } from "./dev-feedback/dev-feedback.routes";
+export { default as dreamerRoutes } from "./dreamer/dreamer.routes";
 export { default as environmentRoutes } from "./environment";
 export { default as gitCredentialRoutes } from "./git-credential/git-credential.routes";
 export { default as githubActionsRoutes } from "./github-actions/github-actions.routes";

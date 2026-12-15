@@ -1,0 +1,498 @@
+import { pipelineVersion } from "@archestra/dreamer-rs";
+import { calculatePaginationMeta } from "@archestra/shared";
+import config from "@/config";
+import DreamerInsightModel from "@/models/dreamer-insight";
+import DreamerLabelModel from "@/models/dreamer-label";
+import DreamerLessonModel from "@/models/dreamer-lesson";
+import DreamerProposalModel from "@/models/dreamer-proposal";
+import DreamerRecordModel from "@/models/dreamer-record";
+import DreamerRunModel from "@/models/dreamer-run";
+import DreamerSetupModel from "@/models/dreamer-setup";
+import type { DreamerViewer } from "@/models/dreamer-visibility";
+import { taskQueueService } from "@/task-queue";
+import { ApiError } from "@/types";
+import type {
+  DreamerAgentSetup,
+  DreamerEntry,
+  DreamerInsight,
+  DreamerInsightDetail,
+  DreamerInsightSummary,
+  DreamerLabel,
+  DreamerLabelTarget,
+  DreamerLabelValue,
+  DreamerLesson,
+  DreamerProposal,
+  DreamerProposalDetail,
+  DreamerRecord,
+  DreamerRecordInput,
+  DreamerRun,
+} from "@/types/dreamer";
+
+/** Who is calling: every dreamer operation is scoped to both. */
+type DreamerCaller = { userId: string; organizationId: string };
+
+type RecordRow = Awaited<
+  ReturnType<typeof DreamerRecordModel.findEntrySources>
+>[number];
+type InsightRow = Awaited<
+  ReturnType<typeof DreamerInsightModel.findByIds>
+>[number];
+type EntryRef = { recordId: string; entryId: string };
+
+/**
+ * Dreamer: each person's CLI sends one record per coding session; a server
+ * job (not part of this service yet) groups their tasks and problems into
+ * insights, finds lessons in them and writes proposals. This service stores
+ * the records and serves the chain to the people allowed to see it; the
+ * visibility rule itself lives in `models/dreamer-visibility.ts`.
+ */
+class DreamerService {
+  /** Turned on per deployment. */
+  get isAvailable(): boolean {
+    return config.dreamer.enabled;
+  }
+
+  async saveRecords(params: {
+    caller: DreamerCaller;
+    records: DreamerRecordInput[];
+  }) {
+    return DreamerRecordModel.upsertMany({
+      ...params.caller,
+      records: params.records,
+    });
+  }
+
+  async listRecords(params: {
+    caller: DreamerCaller;
+    limit: number;
+    offset: number;
+  }) {
+    const { rows, total } = await DreamerRecordModel.findPage({
+      viewer: params.caller,
+      limit: params.limit,
+      offset: params.offset,
+    });
+    return {
+      data: rows,
+      pagination: calculatePaginationMeta(total, params),
+    };
+  }
+
+  async getRecord(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerRecord> {
+    const viewer = params.caller;
+    const record = await DreamerRecordModel.findById({ viewer, id: params.id });
+    if (!record) throw new ApiError(404, "Record not found");
+    const insights = await DreamerInsightModel.findForRecordEntries({
+      viewer,
+      recordId: record.id,
+    });
+    return {
+      ...record,
+      tasks: record.tasks.map((task) => ({
+        ...task,
+        insight: insights.get(task.id) ?? null,
+      })),
+      problems: record.problems.map((problem) => ({
+        ...problem,
+        insight: insights.get(problem.id) ?? null,
+      })),
+    };
+  }
+
+  /** Replace the caller's agent setup with the one their CLI sent. */
+  async saveSetup(params: { caller: DreamerCaller; setup: DreamerAgentSetup }) {
+    return DreamerSetupModel.replace({ ...params.caller, setup: params.setup });
+  }
+
+  /**
+   * Queue a run over every record of the organization. One run at a time:
+   * refused while another is queued or running.
+   */
+  async startRun(params: { caller: DreamerCaller }): Promise<DreamerRun> {
+    const { caller } = params;
+    const run = await DreamerRunModel.createIfIdle({
+      organizationId: caller.organizationId,
+      startedByUserId: caller.userId,
+      pipelineVersion: pipelineVersion(),
+      staleAfterMs: RUN_STALE_AFTER_MS,
+    });
+    if (!run) {
+      throw new ApiError(
+        409,
+        "A run is already in progress. Start another when it ends.",
+      );
+    }
+    try {
+      await taskQueueService.enqueue({
+        taskType: "dreamer_run",
+        payload: { runId: run.id },
+        maxAttempts: 3,
+      });
+    } catch (error) {
+      await DreamerRunModel.markFailed({
+        id: run.id,
+        error: "The run could not be queued",
+      });
+      throw error;
+    }
+    return this.getRun({ caller, id: run.id });
+  }
+
+  /**
+   * Delete the caller's own record. Only its person may; anyone else gets
+   * 404.
+   */
+  async deleteRecord(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<void> {
+    const deleted = await DreamerRecordModel.deleteForOwner({
+      ...params.caller,
+      id: params.id,
+    });
+    if (!deleted) throw new ApiError(404, "Record not found");
+  }
+
+  async listRuns(params: { caller: DreamerCaller }): Promise<DreamerRun[]> {
+    return DreamerRunModel.findAll({
+      organizationId: params.caller.organizationId,
+    });
+  }
+
+  async getRun(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerRun> {
+    const run = await DreamerRunModel.findById({
+      organizationId: params.caller.organizationId,
+      id: params.id,
+    });
+    if (!run) throw new ApiError(404, "Run not found");
+    return run;
+  }
+
+  async listInsights(params: {
+    caller: DreamerCaller;
+    runId?: string;
+  }): Promise<DreamerInsightSummary[]> {
+    const viewer = params.caller;
+    const rows = await DreamerInsightModel.findAll({
+      viewer,
+      runId: params.runId,
+    });
+    return this.insightsWithCounts(
+      viewer,
+      await this.insightsWithLabels(viewer.organizationId, rows),
+    );
+  }
+
+  async getInsight(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerInsightDetail> {
+    const viewer = params.caller;
+    const row = await DreamerInsightModel.findById({ viewer, id: params.id });
+    if (!row) throw new ApiError(404, "Insight not found");
+    const [[insight], proposalRows] = await Promise.all([
+      this.insightDetails({ viewer, rows: [row], team: row.repo !== null }),
+      DreamerProposalModel.findAll({ viewer, insightId: row.id }),
+    ]);
+    const [counted] = await this.insightsWithCounts(viewer, [insight]);
+    return {
+      ...counted,
+      proposals: await this.withLabels(
+        viewer.organizationId,
+        "proposal",
+        proposalRows,
+      ),
+    };
+  }
+
+  async listProposals(params: {
+    caller: DreamerCaller;
+    runId?: string;
+  }): Promise<DreamerProposal[]> {
+    const rows = await DreamerProposalModel.findAll({
+      viewer: params.caller,
+      runId: params.runId,
+    });
+    return this.withLabels(params.caller.organizationId, "proposal", rows);
+  }
+
+  /**
+   * A proposal with its chain, nested as it is read: each insight behind it,
+   * under it the proposal's lessons that came from it, and under each lesson
+   * its own cases. A lesson of several insights is under each of them.
+   */
+  async getProposal(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerProposalDetail> {
+    const viewer = params.caller;
+    const row = await DreamerProposalModel.findById({ viewer, id: params.id });
+    if (!row) throw new ApiError(404, "Proposal not found");
+    const [proposal] = await this.withLabels(
+      viewer.organizationId,
+      "proposal",
+      [row],
+    );
+    const lessonRows = await DreamerLessonModel.findByIds({
+      organizationId: viewer.organizationId,
+      ids: row.lessonIds,
+    });
+    const refs = await DreamerLessonModel.findEntryRefs(
+      lessonRows.map((lesson) => lesson.id),
+    );
+    const entries = await this.resolveEntries({
+      viewer,
+      refs,
+      team: row.scope === "team",
+    });
+    const lessons = lessonRows.map(({ insightIds, ...lesson }) => ({
+      insightIds,
+      lesson: {
+        ...lesson,
+        entries: pickEntries(
+          entries,
+          refs.filter((ref) => ref.lessonId === lesson.id),
+        ),
+      } satisfies DreamerLesson,
+    }));
+    const insights = await this.insightsWithLabels(
+      viewer.organizationId,
+      await DreamerInsightModel.findByIds({
+        organizationId: viewer.organizationId,
+        ids: [...new Set(lessonRows.flatMap((lesson) => lesson.insightIds))],
+      }),
+    );
+    return {
+      ...proposal,
+      insights: insights.map((insight) => ({
+        ...insight,
+        lessons: lessons
+          .filter((item) => item.insightIds.includes(insight.id))
+          .map((item) => item.lesson),
+      })),
+    };
+  }
+
+  /**
+   * Set an item's label for everyone. Bad needs feedback: what is wrong with
+   * the item. The caller must be able to see the item.
+   */
+  async setLabel(params: {
+    caller: DreamerCaller;
+    targetType: DreamerLabelTarget;
+    targetId: string;
+    label: DreamerLabelValue;
+    feedback: string;
+  }) {
+    if (params.label === "bad" && params.feedback.trim() === "") {
+      throw new ApiError(400, "Say what is wrong with it to mark it Bad");
+    }
+    await this.requireLabelTarget(params);
+    return DreamerLabelModel.upsert({
+      organizationId: params.caller.organizationId,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      label: params.label,
+      feedback: params.feedback.trim(),
+      userId: params.caller.userId,
+    });
+  }
+
+  async deleteLabel(params: {
+    caller: DreamerCaller;
+    targetType: DreamerLabelTarget;
+    targetId: string;
+  }): Promise<void> {
+    await this.requireLabelTarget(params);
+    await DreamerLabelModel.delete({
+      organizationId: params.caller.organizationId,
+      targetType: params.targetType,
+      targetId: params.targetId,
+    });
+  }
+
+  /** The item a label is set on, when the caller may see it. */
+  private async requireLabelTarget(params: {
+    caller: DreamerCaller;
+    targetType: DreamerLabelTarget;
+    targetId: string;
+  }): Promise<void> {
+    const viewer = params.caller;
+    const find = {
+      insight: DreamerInsightModel.findById,
+      proposal: DreamerProposalModel.findById,
+    }[params.targetType];
+    if (!(await find({ viewer, id: params.targetId }))) {
+      throw new ApiError(404, `The ${params.targetType} was not found`);
+    }
+  }
+
+  /**
+   * Insights with their entries. Entries are shown as an item of the given
+   * scope lets the viewer see them (the item the viewer opened).
+   */
+  private async insightDetails(params: {
+    viewer: DreamerViewer;
+    rows: InsightRow[];
+    team: boolean;
+  }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
+    const { viewer, rows, team } = params;
+    const insights = await this.insightsWithLabels(viewer.organizationId, rows);
+    const refs = await DreamerInsightModel.findEntryRefs(
+      rows.map((row) => row.id),
+    );
+    const entries = await this.resolveEntries({ viewer, refs, team });
+    return insights.map((insight) => ({
+      ...insight,
+      entries: pickEntries(
+        entries,
+        refs.filter((ref) => ref.insightId === insight.id),
+      ),
+    }));
+  }
+
+  /** The insights, each with what the insights list counts of it. */
+  private async insightsWithCounts<T extends DreamerInsight>(
+    viewer: DreamerViewer,
+    insights: T[],
+  ): Promise<Array<T & Omit<DreamerInsightSummary, keyof DreamerInsight>>> {
+    const counts = await DreamerInsightModel.findCounts({ viewer, insights });
+    return insights.map((insight) => {
+      const found = counts.get(insight.id);
+      if (!found) throw new Error(`No counts for insight ${insight.id}`);
+      return { ...insight, ...found };
+    });
+  }
+
+  private async insightsWithLabels(
+    organizationId: string,
+    rows: InsightRow[],
+  ): Promise<DreamerInsight[]> {
+    return this.withLabels(
+      organizationId,
+      "insight",
+      rows.map((row) => ({
+        ...row,
+        scope: row.repo === null ? ("personal" as const) : ("team" as const),
+      })),
+    );
+  }
+
+  /** The tasks and problems the refs name, from records the viewer may see. */
+  private async resolveEntries(params: {
+    viewer: DreamerViewer;
+    refs: EntryRef[];
+    team: boolean;
+  }): Promise<Map<string, DreamerEntry>> {
+    const records = await DreamerRecordModel.findEntrySources({
+      viewer: params.viewer,
+      ids: [...new Set(params.refs.map((ref) => ref.recordId))],
+      team: params.team,
+    });
+    const entries = new Map<string, DreamerEntry>();
+    for (const ref of params.refs) {
+      const record = records.find((row) => row.id === ref.recordId);
+      const entry = record ? toEntry(record, ref.entryId) : null;
+      if (entry) entries.set(entryKey(ref), entry);
+    }
+    return entries;
+  }
+
+  /** The items, each with its current label (one query). */
+  private async withLabels<T extends { id: string }>(
+    organizationId: string,
+    targetType: DreamerLabelTarget,
+    items: T[],
+  ): Promise<Array<T & { label: DreamerLabel | null }>> {
+    const labels = await DreamerLabelModel.findForTargets({
+      organizationId,
+      targetType,
+      targetIds: items.map((item) => item.id),
+    });
+    return items.map((item) => {
+      const found = labels.find((label) => label.targetId === item.id);
+      return {
+        ...item,
+        label: found
+          ? {
+              label: found.label,
+              feedback: found.feedback,
+              userId: found.userId,
+              userName: found.userName,
+              updatedAt: found.updatedAt,
+            }
+          : null,
+      };
+    });
+  }
+}
+
+export const dreamerService = new DreamerService();
+
+// === internal ===
+
+/**
+ * A queued or running run that has not moved for this long stopped without
+ * finishing: a running one saves its state after every model call.
+ */
+const RUN_STALE_AFTER_MS = 60 * 60_000;
+
+function entryKey(ref: EntryRef): string {
+  return `${ref.recordId}:${ref.entryId}`;
+}
+
+/** The refs' entries that resolved, in the refs' order. */
+function pickEntries(
+  entries: Map<string, DreamerEntry>,
+  refs: EntryRef[],
+): DreamerEntry[] {
+  return refs.flatMap((ref) => entries.get(entryKey(ref)) ?? []);
+}
+
+/**
+ * A record's task or problem as the API shows it. Null when the record no
+ * longer has it: a record sent again may name its entries differently.
+ */
+function toEntry(record: RecordRow, entryId: string): DreamerEntry | null {
+  const source = {
+    recordId: record.id,
+    entryId,
+    sessionId: record.sessionId,
+    title: record.title,
+    day: record.day,
+    repo: record.repo,
+    userId: record.userId,
+    userName: record.userName,
+  };
+  const task = record.tasks.find((item) => item.id === entryId);
+  if (task) {
+    return {
+      ...source,
+      kind: "task",
+      text: task.did,
+      quote: null,
+      skill: task.skill ?? null,
+      needed: null,
+      steps: task.steps,
+    };
+  }
+  const problem = record.problems.find((item) => item.id === entryId);
+  if (problem) {
+    return {
+      ...source,
+      kind: "problem",
+      text: problem.what,
+      quote: problem.quote ?? null,
+      skill: problem.skill ?? null,
+      needed: problem.needed ?? null,
+      steps: null,
+    };
+  }
+  return null;
+}

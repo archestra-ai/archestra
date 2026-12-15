@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import type { z } from "zod";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
 import ServiceAccountModel from "@/models/service-account";
@@ -73,6 +74,12 @@ export async function createServiceAccount(params: {
 }) {
   const { organizationId, userId } = params.caller;
   const { input } = params;
+  await assertLabelsWritable({
+    organizationId,
+    kind: "serviceAccount",
+    currentIds: [],
+    nextLabels: input.labels,
+  });
   await validateRoleOrThrow({ role: input.role, organizationId, userId });
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
@@ -121,6 +128,12 @@ export async function updateServiceAccount(params: {
     userId,
     id,
     action: "update",
+  });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "serviceAccount",
+    currentIds: [id],
+    nextLabels: input.labels,
   });
   const current = await ServiceAccountModel.findAccount(id, organizationId);
   if (input.role) {

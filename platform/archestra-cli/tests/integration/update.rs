@@ -1,19 +1,21 @@
 //! The update of the program, against the mock Archestra and a temp home
 //! folder. The install step is a test function: no test starts a downloaded
-//! program or replaces one.
+//! program or replaces one. No test signs in or runs an MCP bridge: the
+//! update needs neither.
 
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use archestra_cli::bridge::config::Config;
-use archestra_cli::bridge::update::{UpdateError, download_verified, downloaded_program_path};
-use archestra_cli::bridge::{
-    AutoUpdate, Bridge, RunOptions, StartOptions, SyncState, Timings, http_client, prepare,
-    served_program,
+use archestra_cli::bridge::{StartOptions, http_client, prepare};
+use archestra_cli::program;
+use archestra_cli::update::{
+    AutoUpdate, UpdateError, auto_update_loop, download_verified, downloaded_program_path,
+    save_archestra_url, served_program, tried_path,
 };
-use archestra_cli::{layout, program};
 
-use crate::harness::{TestDir, timings};
+use crate::harness::TestDir;
 use crate::mock_control_plane::MockControlPlane;
 
 const NEW_PROGRAM: &[u8] = b"the bytes of the new program";
@@ -25,59 +27,28 @@ fn serve_new_program(mock: &MockControlPlane, auto_update: bool) -> String {
 }
 
 /// The install step of the tests: it only leaves a note next to the
-/// downloaded program, with the config file that it got.
-fn note_the_install(program: &Path, config_path: &Path) -> std::io::Result<()> {
-    std::fs::write(
-        program.with_extension("installed"),
-        config_path.display().to_string(),
-    )
+/// downloaded program.
+fn note_the_install(program: &Path) -> std::io::Result<()> {
+    std::fs::write(program.with_extension("installed"), "")
 }
 
 fn installed_note(home: &Path) -> std::path::PathBuf {
     downloaded_program_path(home).with_extension("installed")
 }
 
-/// Runs the MCP bridge with the automatic update on, in a temp home folder.
-async fn run_with_auto_update(
-    mock: &MockControlPlane,
-    dir: &TestDir,
-    home: &Path,
-) -> tokio::task::JoinHandle<()> {
-    run_with_auto_update_and(mock, dir, home, timings()).await
-}
-
-async fn run_with_auto_update_and(
-    mock: &MockControlPlane,
-    dir: &TestDir,
-    home: &Path,
-    timings: Timings,
-) -> tokio::task::JoinHandle<()> {
-    std::fs::create_dir_all(layout::bridge_dir(home)).expect("mkdir");
-    // A computer that is signed in already: the start only syncs.
-    Config::new(mock.control_plane_config())
-        .save(&dir.config_path())
-        .expect("save");
-    let prepared = prepare(&StartOptions {
-        url: Some(mock.base_url.clone()),
-        config_path: dir.config_path(),
-        open_browser: false,
-        setup_code: None,
-    })
-    .await
-    .expect("prepare");
-    let mut bridge = Bridge::new(RunOptions {
-        config_path: dir.config_path(),
-        control_plane: prepared.config.control_plane,
-        timings,
-        sync: SyncState::default(),
-        update: prepared.update,
-        auto_update: Some(AutoUpdate {
-            home: home.to_owned(),
-            install: note_the_install,
-        }),
-    });
+/// Runs the automatic update in a temp home folder that knows only the
+/// address of the mock Archestra: no MCP bridge, no sign-in.
+fn run_auto_update(mock: &MockControlPlane, home: &Path) -> tokio::task::JoinHandle<()> {
+    save_archestra_url(home, &mock.base_url).expect("save the address");
+    let auto_update = AutoUpdate {
+        home: home.to_owned(),
+        install: note_the_install,
+        // Often: only the count of the tries stops the next one.
+        interval: Duration::from_millis(50),
+    };
     tokio::spawn(async move {
-        let _ = bridge.run().await;
+        let in_flight = AtomicUsize::new(0);
+        auto_update_loop(Some(&auto_update), &in_flight).await;
     })
 }
 
@@ -92,19 +63,40 @@ async fn wait_for(what: &str, check: impl Fn() -> bool) {
 }
 
 #[tokio::test]
-async fn a_sync_names_this_program_and_gets_the_served_one() {
+async fn archestra_says_which_program_it_serves_for_this_target_with_no_sign_in() {
     let mock = MockControlPlane::start().await;
     serve_new_program(&mock, true);
 
-    let served = served_program(&mock.control_plane_config())
+    let served = served_program(&http_client().expect("client"), &mock.base_url)
         .await
-        .expect("the sync works")
+        .expect("the question works")
         .expect("Archestra serves a program");
 
     assert_eq!(served.version.as_deref(), Some("0.2.0"));
     assert_eq!(served.sha256, program::sha256_hex(NEW_PROGRAM));
     assert!(served.auto_update);
-    // Archestra got the target and the checksum of the program that asked.
+    assert_eq!(mock.program_info_targets(), [program::target()]);
+}
+
+#[tokio::test]
+async fn the_sync_of_the_mcp_bridge_still_names_this_program_and_shows_the_update() {
+    let mock = MockControlPlane::start().await;
+    serve_new_program(&mock, true);
+    let dir = TestDir::new();
+    Config::new(mock.control_plane_config())
+        .save(&dir.config_path())
+        .expect("save");
+
+    let prepared = prepare(&StartOptions {
+        url: None,
+        config_path: dir.config_path(),
+        open_browser: false,
+        setup_code: None,
+    })
+    .await
+    .expect("prepare");
+
+    // Archestra shows the version of each device on the Device tab.
     assert_eq!(
         mock.metadata_program_headers(),
         Some((
@@ -112,14 +104,16 @@ async fn a_sync_names_this_program_and_gets_the_served_one() {
             program::own_sha256().expect("checksum").to_owned()
         ))
     );
+    let update = prepared.update.expect("an update");
+    assert_eq!(update.sha256, program::sha256_hex(NEW_PROGRAM));
 }
 
 #[tokio::test]
 async fn an_archestra_with_no_program_serves_none() {
     let mock = MockControlPlane::start().await;
-    let served = served_program(&mock.control_plane_config())
+    let served = served_program(&http_client().expect("client"), &mock.base_url)
         .await
-        .expect("the sync works");
+        .expect("the question works");
     assert_eq!(served, None);
 }
 
@@ -152,7 +146,7 @@ async fn a_download_with_the_right_checksum_is_written_as_a_program() {
 #[tokio::test]
 async fn a_download_with_another_checksum_changes_nothing() {
     let mock = MockControlPlane::start().await;
-    // The tunnel data name another checksum than the file has.
+    // Archestra names another checksum than the file has.
     let named = program::sha256_hex(b"another program");
     mock.serve_program(NEW_PROGRAM, &named, Some("0.2.0"), true);
     let home = tempfile::tempdir().expect("temp home");
@@ -168,102 +162,90 @@ async fn a_download_with_another_checksum_changes_nothing() {
             if expected == named && actual == program::sha256_hex(NEW_PROGRAM)
     ));
     assert!(!downloaded_program_path(home.path()).exists());
-    assert!(!layout::bin_dir(home.path()).exists());
 }
 
 #[tokio::test]
-async fn the_bridge_installs_an_update_when_archestra_allows_it() {
+async fn a_device_with_no_mcp_bridge_installs_an_update_when_archestra_allows_it() {
     let mock = MockControlPlane::start().await;
     serve_new_program(&mock, true);
-    let dir = TestDir::new();
     let home = tempfile::tempdir().expect("temp home");
 
-    let bridge = run_with_auto_update(&mock, &dir, home.path()).await;
+    let update = run_auto_update(&mock, home.path());
 
-    let note = installed_note(home.path());
-    wait_for("the install", || note.exists()).await;
-    // The new program got the config file of the MCP bridge.
-    assert_eq!(
-        std::fs::read_to_string(&note).expect("read"),
-        dir.config_path().display().to_string()
-    );
+    wait_for("the install", || installed_note(home.path()).exists()).await;
     assert_eq!(
         std::fs::read(downloaded_program_path(home.path())).expect("read"),
         NEW_PROGRAM
     );
-    bridge.abort();
+    // The question needed no device key: the mock has no device here.
+    assert_eq!(mock.metadata_calls(), 0);
+    update.abort();
 }
 
 #[tokio::test]
-async fn the_bridge_tries_a_program_one_time_in_a_run_and_one_more_time_after_a_new_start() {
+async fn a_program_is_tried_one_time_in_a_run_and_one_more_time_after_a_new_start() {
     let mock = MockControlPlane::start().await;
     serve_new_program(&mock, true);
-    let dir = TestDir::new();
     let home = tempfile::tempdir().expect("temp home");
     let note = installed_note(home.path());
 
     // Archestra still serves the program after each try: an install that
-    // did not work. The MCP bridge syncs often, and waits only a moment
-    // after a try: only the count of the tries stops the next one.
-    let often = || Timings {
-        sync_interval: Duration::from_millis(50),
-        ..timings()
-    };
-    let bridge = run_with_auto_update_and(&mock, &dir, home.path(), often()).await;
+    // did not work.
+    let update = run_auto_update(&mock, home.path());
     wait_for("the first try", || note.exists()).await;
     std::fs::remove_file(&note).expect("remove");
     // The same run does not try again, however long it runs.
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!note.exists());
     assert_eq!(mock.program_downloads().len(), 1);
-    bridge.abort();
+    update.abort();
 
     // A new start (the next login): one more try.
-    let bridge = run_with_auto_update_and(&mock, &dir, home.path(), often()).await;
+    let update = run_auto_update(&mock, home.path());
     wait_for("the second try", || note.exists()).await;
     std::fs::remove_file(&note).expect("remove");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!note.exists());
     assert_eq!(mock.program_downloads().len(), 2);
-    bridge.abort();
+    update.abort();
 
     // Each later start: no try.
-    let bridge = run_with_auto_update_and(&mock, &dir, home.path(), often()).await;
+    let update = run_auto_update(&mock, home.path());
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!note.exists());
     assert_eq!(mock.program_downloads().len(), 2);
-    bridge.abort();
+    update.abort();
 }
 
 #[tokio::test]
-async fn the_bridge_does_not_install_an_update_that_archestra_does_not_allow() {
+async fn an_update_that_archestra_does_not_allow_is_not_installed() {
     let mock = MockControlPlane::start().await;
     serve_new_program(&mock, false);
-    let dir = TestDir::new();
     let home = tempfile::tempdir().expect("temp home");
 
-    let bridge = run_with_auto_update(&mock, &dir, home.path()).await;
+    let update = run_auto_update(&mock, home.path());
 
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for("a question", || !mock.program_info_targets().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(mock.program_downloads().is_empty());
     assert!(!installed_note(home.path()).exists());
-    bridge.abort();
+    update.abort();
 }
 
 #[tokio::test]
-async fn the_bridge_does_not_install_the_program_that_it_runs() {
+async fn the_program_that_runs_is_not_installed_again() {
     let mock = MockControlPlane::start().await;
     // Archestra serves the program that runs: the same checksum.
     let own = program::own_sha256().expect("checksum");
     mock.serve_program(NEW_PROGRAM, own, Some("0.1.0"), true);
-    let dir = TestDir::new();
     let home = tempfile::tempdir().expect("temp home");
 
-    let bridge = run_with_auto_update(&mock, &dir, home.path()).await;
+    let update = run_auto_update(&mock, home.path());
 
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for("a question", || !mock.program_info_targets().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(mock.program_downloads().is_empty());
-    bridge.abort();
+    update.abort();
 }
 
 #[tokio::test]
@@ -271,20 +253,15 @@ async fn a_wrong_download_is_not_installed_and_not_remembered() {
     let mock = MockControlPlane::start().await;
     let named = program::sha256_hex(b"another program");
     mock.serve_program(NEW_PROGRAM, &named, Some("0.2.0"), true);
-    let dir = TestDir::new();
     let home = tempfile::tempdir().expect("temp home");
 
-    let bridge = run_with_auto_update(&mock, &dir, home.path()).await;
+    let update = run_auto_update(&mock, home.path());
 
     wait_for("the download", || !mock.program_downloads().is_empty()).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!installed_note(home.path()).exists());
     assert!(!downloaded_program_path(home.path()).exists());
     // Not remembered as tried: a later download that is right installs.
-    assert!(
-        !layout::bridge_dir(home.path())
-            .join("update-tried")
-            .exists()
-    );
-    bridge.abort();
+    assert!(!tried_path(home.path()).exists());
+    update.abort();
 }

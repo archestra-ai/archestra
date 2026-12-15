@@ -2163,16 +2163,22 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
 
     test("tool results the runtime never released are logged once per request", async () => {
+      const unreleasedBy: Record<string, string> = {
+        toolu_a: "other_trajectory",
+        toolu_b: "fork_origin",
+        toolu_c: "unknown",
+      };
       native.dispatchHook.mockImplementation(
         ((fallback) => async (raw: string) => {
           const event = JSON.parse(raw);
           if (event.event !== "tool_result") return fallback?.(raw);
           return JSON.stringify({
-            decision: "replace_output",
+            decision: "block",
             code: "unreleased_call",
+            unreleased: unreleasedBy[event.tool_call_id],
             output_source: "runtime",
-            approved_output:
-              "[appa] Tool output withheld: this result has no record of releasing a call.",
+            feedback: "withheld",
+            approved_output: "withheld",
           });
         })(native.dispatchHook.getMockImplementation()),
       );
@@ -2211,12 +2217,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       });
 
       expect(response.statusCode, response.body).toBe(200);
-      expect(infoWith("contiguous")).toEqual([
+      expect(infoWith("results")).toEqual([
         expect.objectContaining({
           count: 3,
-          minLaterResults: 0,
-          maxLaterResults: 2,
-          contiguous: true,
+          results: ids.map((callId, index) => ({
+            callId,
+            tool: "Read",
+            unreleased: unreleasedBy[callId],
+            laterResults: ids.length - 1 - index,
+          })),
         }),
       ]);
     });

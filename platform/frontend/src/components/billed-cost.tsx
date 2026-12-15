@@ -107,8 +107,8 @@ export function BilledCost({
         >
           {formatAmount(billed)}
           <Badge
+            size="xs"
             variant="secondary"
-            className="px-1.5 py-0 text-[10px]"
             aria-label="Subscription-covered usage"
           >
             {subscriptionBadge === "compact" ? "Sub" : "Subscription"}

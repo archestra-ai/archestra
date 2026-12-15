@@ -134,6 +134,31 @@ describe("EnvironmentSelector inside an initialized form", () => {
 });
 
 describe("EnvironmentSelector modes", () => {
+  test("a fourth restricted skill assignment can be removed without losing the others", async () => {
+    availableEnvironments = [1, 2, 3, 4].map((n) => ({
+      ...savedEnvironment,
+      id: `10000000-0000-4000-8000-00000000000${n}`,
+      name: `Restricted ${n}`,
+    }));
+    const ids = availableEnvironments.map(({ id }) => id);
+    const onChange = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <EnvironmentSelector
+          mode="multiple"
+          resource="skill"
+          value={ids}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Restricted 4");
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Remove selected item" })[3],
+    );
+    expect(onChange).toHaveBeenCalledWith(ids.slice(0, 3));
+  });
+
   test("skills retain saved restricted assignments, allow removal, and prevent assigning them again", async () => {
     render(
       <QueryClientProvider client={client}>
@@ -157,8 +182,9 @@ describe("EnvironmentSelector modes", () => {
       screen.getByRole("option", { name: "Other test environment" }),
     );
     expect(selector).toHaveTextContent(otherEnvironment.name);
+    await user.keyboard("{Escape}");
     await user.click(
-      screen.getAllByRole("button", { name: "Remove selected option" })[0],
+      screen.getAllByRole("button", { name: "Remove selected item" })[0],
     );
     expect(selector).not.toHaveTextContent(savedEnvironment.name);
     await user.click(selector);

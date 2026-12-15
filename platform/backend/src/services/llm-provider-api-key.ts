@@ -21,6 +21,10 @@ import {
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import {
@@ -441,6 +445,11 @@ export async function authorizeApiKeyAccess(params: {
     resource: "llmProviderApiKey",
     scope: params.apiKey.id,
     action: params.action ?? "update",
+  });
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "llmProviderApiKey",
+    ids: [params.apiKey.id],
   });
 }
 // SPDX-SnippetEnd
@@ -1019,6 +1028,27 @@ export async function updateLlmProviderApiKey(params: {
     userId,
     organizationId,
   });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "llmProviderApiKey",
+    currentIds: [apiKeyFromDB.id],
+    nextLabels: body.labels,
+  });
+  if (body.isPrimary) {
+    // Promoting this key demotes the current primary, which code may own.
+    await assertNotManaged({
+      organizationId,
+      kind: "llmProviderApiKey",
+      ids: await LlmProviderApiKeyModel.findPrimaryIds({
+        organizationId,
+        provider: apiKeyFromDB.provider as SupportedProvider,
+        userId: apiKeyFromDB.userId,
+        excludeId: apiKeyFromDB.id,
+      }),
+      refusedBecause: (label) =>
+        `The current primary key for this provider is managed as code (label ${label}), so only a service account can choose another primary.`,
+    });
+  }
 
   assertSystemKeyCredentialsUnchanged({ apiKey: apiKeyFromDB, body });
   assertAzureIdentityAllowed({

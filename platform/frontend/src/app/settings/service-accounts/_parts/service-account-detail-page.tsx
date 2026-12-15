@@ -20,6 +20,7 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { FederatedCredentialsTab } from "@/components/federated-credentials-section";
+import { KebabItem } from "@/components/kebab-item";
 import { OverviewSummary } from "@/components/overview-summary";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -35,13 +36,13 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getAccountHealth } from "@/lib/service-account-status";
 import {
@@ -88,6 +89,9 @@ export function ServiceAccountDetailPage({
     isLoadingError,
     refetch,
   } = useServiceAccount(serviceAccountId);
+  // An account managed as code, its keys and its federated credentials
+  // change only through that code.
+  const lockedReason = useIacManagedLockReason(account?.labels);
   const updateMutation = useUpdateServiceAccount();
   const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -146,6 +150,8 @@ export function ServiceAccountDetailPage({
           permissions={{ serviceAccount: ["update"] }}
           permissionScope={account.id}
           size="sm"
+          disabled={!!lockedReason}
+          tooltip={lockedReason}
           onClick={() => setCreateKeyOpen(true)}
         >
           <Plus className="size-4" />
@@ -157,6 +163,8 @@ export function ServiceAccountDetailPage({
             permissions={{ serviceAccount: ["update"] }}
             permissionScope={account.id}
             size="sm"
+            disabled={!!lockedReason}
+            tooltip={lockedReason}
             onClick={() => setAddCredentialOpen(true)}
           >
             <Plus className="size-4" />
@@ -168,6 +176,8 @@ export function ServiceAccountDetailPage({
           permissions={{ serviceAccount: ["update"] }}
           permissionScope={account.id}
           size="sm"
+          disabled={!!lockedReason}
+          tooltip={lockedReason}
           onClick={() => router.push(`${href}/edit`)}
         >
           <Pencil className="size-4" />
@@ -188,38 +198,44 @@ export function ServiceAccountDetailPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {editInMenu && (
-                <DropdownMenuItem onClick={() => router.push(`${href}/edit`)}>
-                  <Pencil className="size-4" />
-                  Edit service account
-                </DropdownMenuItem>
+                <KebabItem
+                  icon={<Pencil className="size-4" />}
+                  label="Edit service account"
+                  reason={lockedReason}
+                  onSelect={() => router.push(`${href}/edit`)}
+                />
               )}
               {canUpdate && (
-                <DropdownMenuItem
-                  onClick={() =>
+                <KebabItem
+                  icon={
+                    account.disabled ? (
+                      <Power className="size-4" />
+                    ) : (
+                      <PowerOff className="size-4" />
+                    )
+                  }
+                  label={
+                    account.disabled
+                      ? "Enable service account"
+                      : "Disable service account"
+                  }
+                  reason={lockedReason}
+                  onSelect={() =>
                     toggleDisabled({
                       id: account.id,
                       body: { disabled: !account.disabled },
                     })
                   }
-                >
-                  {account.disabled ? (
-                    <Power className="size-4" />
-                  ) : (
-                    <PowerOff className="size-4" />
-                  )}
-                  {account.disabled
-                    ? "Enable service account"
-                    : "Disable service account"}
-                </DropdownMenuItem>
+                />
               )}
               {canDelete && (
-                <DropdownMenuItem
+                <KebabItem
                   variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 className="size-4" />
-                  Delete service account
-                </DropdownMenuItem>
+                  icon={<Trash2 className="size-4" />}
+                  label="Delete service account"
+                  reason={lockedReason}
+                  onSelect={() => setDeleteOpen(true)}
+                />
               )}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -236,6 +252,7 @@ export function ServiceAccountDetailPage({
     toggleDisabled,
     activeTab,
     federationAvailable,
+    lockedReason,
   ]);
 
   if (!isCheckingPermissions && !canRead) {
@@ -273,7 +290,7 @@ export function ServiceAccountDetailPage({
       {activeTab === "api-keys" && (
         <ServiceAccountApiKeys
           serviceAccount={account}
-          canUpdate={!!canUpdate}
+          canUpdate={!!canUpdate && !lockedReason}
           createOpen={createKeyOpen}
           onCreateOpenChange={setCreateKeyOpen}
         />
@@ -284,7 +301,7 @@ export function ServiceAccountDetailPage({
       {activeTab === "federated-credentials" && (
         <FederatedCredentialsTab
           owner={{ kind: "serviceAccount", id: account.id }}
-          canUpdate={!!canUpdate}
+          canUpdate={!!canUpdate && !lockedReason}
           createOpen={addCredentialOpen}
           onCreateOpenChange={setAddCredentialOpen}
         />

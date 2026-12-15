@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import config from "@/config";
 import { extractText } from "@/knowledge-base/file-upload/extract";
 import {
@@ -36,6 +37,13 @@ export async function upsertKnowledgeFile(params: {
     (existing.uploadedBy !== params.userId || existing.storageProvider !== "db")
   ) {
     throw new ApiError(409, "This file cannot be replaced by this uploader");
+  }
+  if (existing) {
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "knowledgeFile",
+      ids: [existing.id],
+    });
   }
   const linked = await KbFileModel.findKnowledgeBasesForFiles(
     existing ? [existing.id] : [],

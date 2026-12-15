@@ -356,4 +356,10 @@ test("without member:read, agent and credential breakdowns cover only the caller
   ).not.toContain(theirKey.id);
   expect(byCredential.totals.billedCost).toBe(2);
   expect(credentialFiltered.data).toEqual([]);
+  // Nor by the agents a run was started or delegated by.
+  for (const dimension of ["rootAgentId", "parentAgentId"]) {
+    const byDelegation = await usage(`groupBy=${dimension}`);
+    expect(byDelegation.totals.billedCost).toBe(2);
+    expect(JSON.stringify(byDelegation.data)).not.toContain(theirAgent.id);
+  }
 });

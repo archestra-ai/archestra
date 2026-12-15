@@ -1,3 +1,9 @@
+import {
+  BrowserClient,
+  defaultStackParser,
+  linkedErrorsIntegration,
+  Scope,
+} from "@sentry/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +17,59 @@ vi.mock("@/lib/error-reporting", () => ({
 }));
 
 import { sessionConfirmation } from "@/lib/auth/session-confirmation";
-import { getApiErrorMessage, handleApiError, throwOnApiError } from "./api";
+import { getFrontendBrowserSentryOptions } from "@/lib/error-reporting-options";
+import {
+  getApiErrorMessage,
+  handleApiError,
+  reportApiError,
+  throwOnApiError,
+} from "./api";
+
+describe("reported API error delivery", () => {
+  it.each([
+    ["Failed to fetch (app.example.com)", 0],
+    ["Cannot read properties of undefined (reading 'id')", 1],
+  ])("toasts %j and sends %i error envelopes", async (message, envelopes) => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sentEvents: unknown[] = [];
+    const client = new BrowserClient({
+      ...getFrontendBrowserSentryOptions({
+        enabled: true,
+        dsn: "https://key@errors.example.com/1",
+        environment: "test",
+        errorsOnly: true,
+      }),
+      transport: () => ({
+        send: async (envelope) => {
+          for (const [header, payload] of envelope[1]) {
+            if (header.type === "event") sentEvents.push(payload);
+          }
+          return { statusCode: 200 };
+        },
+        flush: async () => true,
+      }),
+      stackParser: defaultStackParser,
+      integrations: [linkedErrorsIntegration()],
+    });
+    const scope = new Scope();
+    scope.setClient(client);
+    client.init();
+    try {
+      const error = reportApiError(new TypeError(message));
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(error).toMatchObject({
+        name: "ReportedApiError",
+        cause: expect.any(TypeError),
+      });
+      scope.captureException(error);
+      expect(await client.flush()).toBe(true);
+      expect(sentEvents).toHaveLength(envelopes);
+    } finally {
+      await client.close();
+    }
+  });
+});
 
 describe("throwOnApiError", () => {
   beforeEach(() => {

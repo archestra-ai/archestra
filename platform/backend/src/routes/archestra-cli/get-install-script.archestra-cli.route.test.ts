@@ -21,10 +21,11 @@ describe("GET /api/archestra-cli/install.sh and install.ps1", () => {
     );
     expect(response.body).toContain('target="$(uname -s)-$(uname -m)"');
     expect(response.body).toContain('"$url/api/archestra-cli/$target"');
-    expect(response.body).toContain('bridge start "$@"');
+    expect(response.body).toContain('install --url "$url"');
+    expect(response.body).not.toContain("bridge start");
   });
 
-  test("serves the PowerShell script, which reads the address and the setup code from the environment", async () => {
+  test("serves the PowerShell script, which reads the address from the environment", async () => {
     const response = await ctx.app.inject({
       url: "/api/archestra-cli/install.ps1",
     });
@@ -32,8 +33,8 @@ describe("GET /api/archestra-cli/install.sh and install.ps1", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-type"]).toBe("text/plain; charset=utf-8");
     expect(response.body).toContain("$env:ARCHESTRA_URL");
-    expect(response.body).toContain("$env:ARCHESTRA_SETUP_CODE");
     expect(response.body).toContain('"$url/api/archestra-cli/$target"');
-    expect(response.body).toContain("@('bridge', 'start', '--url', $url)");
+    expect(response.body).toContain("& $program install --url $url");
+    expect(response.body).not.toContain("bridge");
   });
 });

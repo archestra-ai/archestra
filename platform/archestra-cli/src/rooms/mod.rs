@@ -18,10 +18,12 @@
 //! ```
 
 mod agents;
-mod api;
+// The dreamer reuses the client, the reading of the key and the writing of a
+// private file.
+pub(crate) mod api;
 mod hook;
-mod key_input;
-mod state;
+pub(crate) mod key_input;
+pub(crate) mod state;
 mod text;
 
 use std::collections::BTreeSet;

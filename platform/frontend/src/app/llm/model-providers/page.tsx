@@ -42,12 +42,12 @@ import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { TableRowActions } from "@/components/table-row-actions";
+import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import { InlineTag } from "@/components/ui/inline-tag";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
   Select,
@@ -73,6 +73,7 @@ import {
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { iacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
   useBulkDeleteLlmProviderApiKeys,
@@ -520,9 +521,13 @@ export default function ApiKeysPage() {
               {row.original.name}
             </span>
             {row.original.isPrimary && (
-              <InlineTag className="shrink-0 text-amber-500 bg-amber-500/15 border border-amber-500/20">
+              <Badge
+                variant="ghost"
+                size="xs"
+                className="shrink-0 text-amber-500 bg-amber-500/15 border border-amber-500/20"
+              >
                 Primary
-              </InlineTag>
+              </Badge>
             )}
             <LabelTags labels={row.original.labels ?? []} />
           </div>
@@ -547,7 +552,9 @@ export default function ApiKeysPage() {
               />
               <span className="truncate">{label}</span>
               {providerCatalog.isKeyHidden(row.original) && (
-                <InlineTag className="shrink-0">Turned off</InlineTag>
+                <Badge variant="ghost" size="xs" className="shrink-0">
+                  Turned off
+                </Badge>
               )}
             </div>
           );
@@ -613,6 +620,10 @@ export default function ApiKeysPage() {
           const isSystem = credential.isSystem;
           const keyUsage = getKeyUsage(credential.id);
           const isInUse = !!keyUsage;
+          const lockedReason = iacManagedLockReason(
+            credential.labels,
+            organization?.iacManagedLabel,
+          );
           return (
             <TableRowActions
               itemName={credential.name}
@@ -624,6 +635,8 @@ export default function ApiKeysPage() {
                   permissions: {
                     llmProviderApiKey: ["update"],
                   },
+                  disabled: !!lockedReason,
+                  disabledTooltip: lockedReason,
                   onClick: () => openEditDialog(credential),
                   testId: `${E2eTestId.EditChatApiKeyButton}-${credential.name}`,
                 },
@@ -636,10 +649,12 @@ export default function ApiKeysPage() {
                   permissions: isOwnSubscriptionCredential(credential)
                     ? {}
                     : { llmProviderApiKey: ["delete"] },
-                  disabled: isSystem || isInUse,
-                  disabledTooltip: isInUse
-                    ? `${keyUsage}. Remove it from Settings > Knowledge before deleting.`
-                    : "System keys cannot be deleted",
+                  disabled: isSystem || isInUse || !!lockedReason,
+                  disabledTooltip:
+                    lockedReason ??
+                    (isInUse
+                      ? `${keyUsage}. Remove it from Settings > Knowledge before deleting.`
+                      : "System keys cannot be deleted"),
                   onClick: () => openDeleteDialog(credential),
                   testId: `${E2eTestId.DeleteChatApiKeyButton}-${credential.name}`,
                 },
@@ -658,6 +673,7 @@ export default function ApiKeysPage() {
       anthropicKeylessAuthEnabled,
       providerCatalog,
       isOwnSubscriptionCredential,
+      organization?.iacManagedLabel,
     ],
   );
 

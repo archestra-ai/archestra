@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-12T06:57:46Z",
-  "version": 680,
+  "timestamp": "2026-12-14T08:47:02Z",
+  "version": 704,
   "statements": [
     {
       "vulnerability": {
@@ -2034,6 +2034,836 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/cpp-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-base@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14-x86-64-linux-gnu@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-14-dev@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libgcc-s1@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libstdc%2B%2B6@14.2.0-19%2Bdeb13u0%2Bdhi9?upstream=gcc-14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-102010"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gcc-14@14.2.0-19%2Bdeb13u0%2Bdhi9"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:02Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "CVE-2026-102010 is in the header-only pb_ds binary-heap template (include/ext/pb_ds/detail/binary_heap_/erase_fn_imps.hpp), which Debian ships only in libstdc++-14-dev. This package's dpkg file list holds no ext/pb_ds header, and none of its ELF files or archives defines a pb_ds symbol (nm)."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-103484"
       },
       "products": [
@@ -2374,6 +3204,115 @@
       "timestamp": "2026-11-30T12:57:20Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The use-after-free needs an application that sets CURLOPT_STREAM_DEPENDS and then calls curl_easy_reset(), which libcurl never calls itself. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, do not import curl_easy_reset (nm -D)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-10536"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "status_notes": "curl 8.14.1-2+deb13u7+dhi2 backports the upstream fix for CVE-2026-10536: the package's changelog (/usr/share/doc/curl/changelog.Debian.gz and /usr/share/doc/libcurl4t64/changelog.Debian.gz in the image) lists it. Scanners match this build against Debian's tracker, which does not record the Docker Hardened Images backport."
     },
     {
       "vulnerability": {
@@ -2970,6 +3909,156 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-116375"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in Mbed TLS's TLS 1.3 server handshake (SNI callback with HelloRetryRequest), which lives in libmbedtls. These images ship only libmbedcrypto16 (libmbedcrypto.so.16, the crypto primitives, loaded by librist); libmbedcrypto exports no mbedtls_ssl_ function (nm -D), and neither libmbedtls nor libmbedx509 is in the image."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116462"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi1?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in Mbed TLS's X.509 CRL revocation check (issuer name comparison), which lives in libmbedx509. These images ship only libmbedcrypto16 (libmbedcrypto.so.16, the crypto primitives, loaded by librist); libmbedcrypto exports no mbedtls_x509_ function (nm -D), and neither libmbedx509 nor libmbedtls is in the image."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-11856"
       },
       "products": [
@@ -3120,6 +4209,89 @@
       "timestamp": "2026-11-30T08:31:37Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and, where present, the wcurl script that runs it); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that reuses one libcurl handle with Digest authentication across different origins."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-11856"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and the wcurl script that runs it); the library is the separate libcurl4t64 package. curl's advisory for CVE-2026-11856 states that the command-line tool is not affected."
     },
     {
       "vulnerability": {
@@ -14152,6 +15324,115 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-18924"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "status_notes": "curl 8.14.1-2+deb13u7+dhi2 backports the upstream fix for CVE-2026-18924: the package's changelog (/usr/share/doc/curl/changelog.Debian.gz and /usr/share/doc/libcurl4t64/changelog.Debian.gz in the image) lists it. Scanners match this build against Debian's tracker, which does not record the Docker Hardened Images backport."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-19445"
       },
       "products": [
@@ -14320,6 +15601,286 @@
       "timestamp": "2026-11-30T12:57:37Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The flaw needs a Python TLS server whose sni_callback assigns a different SSLContext to SSLSocket.context; TLS clients are not affected. No Python code shipped in these images sets sni_callback or calls set_servername_callback: among every .py file and bundled wheel, the only match is the definition in the standard library's ssl.py."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-19445"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/python3.13@3.13.5-2%2Bdeb13u5"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/python3.13-venv@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/dhi/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?upstream=python3.13"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw needs a Python TLS server whose sni_callback assigns a different SSLContext to SSLSocket.context; TLS clients are not affected. No program in these images runs such a server on Debian's Python 3.13: the only Python file that sets sni_callback or set_servername_callback is the standard library's own ssl.py, and the image's Python tools (shot-scraper and Playwright in /opt/agent-tools) are TLS clients."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-19931"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            },
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "status_notes": "curl 8.14.1-2+deb13u7+dhi2 backports the upstream fix for CVE-2026-19931: the package's changelog (/usr/share/doc/curl/changelog.Debian.gz and /usr/share/doc/libcurl4t64/changelog.Debian.gz in the image) lists it. Scanners match this build against Debian's tracker, which does not record the Docker Hardened Images backport."
     },
     {
       "vulnerability": {
@@ -14733,6 +16294,81 @@
       "timestamp": "2026-11-23T08:58:18Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The overflow is in the tiffcrop command-line tool's option parsing (process_command_opts() in tools/tiffcrop.c). These images install no libtiff-tools package and no tiffcrop binary; libtiff6 ships only /usr/lib/x86_64-linux-gnu/libtiff.so.6.1.0, which contains no tiffcrop code."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-52490"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtiff6@4.7.0-3%2Bdeb13u3%2Bdhi3?upstream=tiff"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in process_command_opts() of the tiffcrop command-line tool (tools/tiffcrop.c), which Debian ships in libtiff-tools. libtiff6 holds only the library libtiff.so.6, and no tiffcrop binary is in the image."
     },
     {
       "vulnerability": {
@@ -15287,6 +16923,25 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-84243"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/p4-shim",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libc6@2.41-12%2Bdeb13u5%2Bdhi1?upstream=glibc"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "gettext reads LANGUAGE only when LC_MESSAGES is not the C or POSIX locale. p4-shim ships no compiled locale (no /usr/lib/locale or locale-archive) and no .mo catalog; its image and pod set no LANG, LC_* or LANGUAGE, and server.mjs starts p4 with a fixed environment (PATH, HOME, P4TRUST, P4TICKETS, P4PASSWD), so no request can set LANGUAGE and every process runs in the C locale."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-84786"
       },
       "products": [
@@ -15761,6 +17416,89 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-9079"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and the wcurl script that runs it); the library is the separate libcurl4t64 package. curl's advisory for CVE-2026-9079 states that the command-line tool is not affected."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-92388"
       },
       "products": [
@@ -15985,6 +17723,172 @@
       "timestamp": "2026-11-30T12:57:21Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The crash and use-after-free follow a failed FTP wildcard LIST, which libcurl runs only for an application that sets CURLOPT_WILDCARDMATCH. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, never set it: neither the curl tool's nor git's sources contain CURLOPT_WILDCARDMATCH."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-92388"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/curl@8.14.1-2%2Bdeb13u7%2Bdhi2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and the wcurl script that runs it); the library is the separate libcurl4t64 package. curl's advisory for CVE-2026-92388 states that the command-line tool is not affected."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-92388"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi2?upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:45:54Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw needs an application that enables FTP wildcard matching (CURLOPT_WILDCARDMATCH). The only programs that load this libcurl are /usr/bin/curl (curl's advisory says the tool is not affected), git's http and imap-send helpers (git 2.47.3 never sets CURLOPT_WILDCARDMATCH or uses FTP), and, in the agent images, Chromium's chrome_crashpad_handler, which dlopens libcurl only for HTTP crash uploads and sets no FTP option."
     },
     {
       "vulnerability": {
@@ -17730,6 +19634,89 @@
     },
     {
       "vulnerability": {
+        "name": "GHSA-343g-5v7x-x325"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "tar 7.5.22 ships inside npm (and, in the agent images, inside pnpm 11.28.7, where only its bundled node-gyp loads it). The quadratic path reservation runs only when tar's unpacker handles a SymbolicLink or Link entry. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before the unpacker sees it, and its other uses of tar only list or create archives. node-gyp extracts only the Node.js headers archive, from nodejs.org, the dist-url the operator configures, or a file passed with --tarball, not from a package. A 1 KB package tarball holding a symlink with a 400,000-segment linkpath aborts tar.x() with a heap out-of-memory error, yet installs normally with these npm builds."
+    },
+    {
+      "vulnerability": {
         "name": "GHSA-3wwj-8j6r-q339"
       },
       "products": [
@@ -18145,6 +20132,89 @@
       "timestamp": "2026-12-07T08:21:07Z",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-5qxq-cgm8-6j7r"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-14T08:47:01Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "tar 7.5.22 ships inside npm (and, in the agent images, inside pnpm 11.28.7, where only its bundled node-gyp loads it). The quadratic path reservation runs only when tar's unpacker handles a SymbolicLink or Link entry. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before the unpacker sees it, and its other uses of tar only list or create archives. node-gyp extracts only the Node.js headers archive, from nodejs.org, the dist-url the operator configures, or a file passed with --tarball, not from a package. A 1 KB package tarball holding a symlink with a 400,000-segment linkpath aborts tar.x() with a heap out-of-memory error, yet installs normally with these npm builds."
     },
     {
       "vulnerability": {

@@ -272,7 +272,7 @@ function ScheduleRow({
             >
               {schedule.name}
             </span>
-            <Badge variant="outline" className="shrink-0 text-[10px]">
+            <Badge size="xs" variant="outline" className="shrink-0">
               {paused ? "Paused" : "Active"}
             </Badge>
           </div>

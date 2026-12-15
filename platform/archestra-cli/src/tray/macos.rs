@@ -679,6 +679,8 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        // The window of the upload of the sessions is on Windows only.
+        upload: false,
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });

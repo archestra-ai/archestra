@@ -126,7 +126,7 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
-/// The read of the sessions asks to offer their review.
+/// The watch of the sessions asks to offer their review.
 const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
@@ -188,7 +188,8 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// The last read of the Claude Code sessions.
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context.
     sessions: Arc<Watch>,
 }
 
@@ -720,7 +721,7 @@ fn show_menu(window: HWND) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
-        sessions: shared.sessions.line(),
+        upload: true,
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -755,8 +756,9 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup, the sessions or the context: the
-        // menu shows them as they are now.
+        // A run may have changed a setup or the context: the menu shows
+        // them as they are now, and a new context may offer the review of
+        // the sessions.
         shared.ask_apps();
         shared.sessions.wake();
         match after {

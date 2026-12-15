@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Sessions, Setup,
-    State, Step,
+    AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::control_plane::ServedProgram;
@@ -227,9 +226,9 @@ pub struct Sources<'a> {
     pub asked: &'a [Asked],
     /// The tray icon starts at login.
     pub at_login: bool,
-    /// The Claude Code sessions, as the tray icon read them last
-    /// ([`super::sessions::Watch`]).
-    pub sessions: Sessions,
+    /// This desktop has the window of the upload of the Claude Code
+    /// sessions ([`State::upload`]).
+    pub upload: bool,
     /// The menu of this desktop draws a picture before a line
     /// ([`State::signs`]).
     pub signs: bool,
@@ -255,7 +254,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 busy: runs.busy(),
                 at_login: sources.at_login,
                 keeps_setups: false,
-                sessions: Sessions::Hidden,
+                upload: false,
                 signs: sources.signs,
             };
         }
@@ -296,7 +295,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         busy: runs.busy(),
         at_login: sources.at_login,
         keeps_setups: current.is_some_and(|current| current.keeps_setups),
-        sessions: sources.sessions.clone(),
+        upload: sources.upload,
         signs: sources.signs,
     }
 }
@@ -378,7 +377,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         busy: false,
         at_login: false,
         keeps_setups: false,
-        sessions: Sessions::Hidden,
+        upload: false,
         signs: false,
     }
 }
@@ -645,7 +644,7 @@ mod tests {
             check,
             asked,
             at_login: true,
-            sessions: Sessions::Hidden,
+            upload: false,
             signs: false,
         })
     }

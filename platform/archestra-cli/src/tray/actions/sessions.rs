@@ -1,14 +1,14 @@
-//! The Claude Code sessions in the tray icon: the review wizard, the upload
-//! as a run of `archestra sessions upload` in its last step or in a status
-//! window, and the state of the upload on request. What goes and what stays is the work of
-//! [`crate::sessions`]; the tray icon only shows it.
+//! The Claude Code sessions in the tray icon: "Upload", under Claude Code,
+//! opens their window. Its wizard chooses the sessions, its last step runs
+//! the upload as `archestra sessions upload` and shows how it goes, and the
+//! window shows an upload that runs when it opens. What goes and what stays
+//! is the work of [`crate::sessions`]; the tray icon only shows it.
 
 use super::{
-    Cancel, Job, Notice, Question, Ran, Seams, busy, current, end, no_current, plain, product,
-    product_of,
+    Cancel, Job, Notice, Question, Ran, Seams, current, end, no_current, plain, product, product_of,
 };
-use crate::sessions::{self, Outcome, Overview, Progress, Review, UPLOAD_ARGS};
-use crate::tray::model::SESSIONS;
+use crate::sessions::{self, Outcome, Progress, Review, SessionState, UPLOAD_ARGS};
+use crate::tray::model::UPLOAD;
 use crate::tray::status::{End, RunStatus};
 
 /// The key of the status window of the upload among the windows of the
@@ -54,8 +54,10 @@ pub trait UploadView: Send {
     fn is_open(&self) -> bool;
 }
 
-/// "Review…": the wizard of the sessions. What the person confirms there
-/// is kept, and the sessions that it approved go at once, in its last step.
+/// "Upload": the window of the sessions. What the person confirms in its
+/// wizard is kept, and the sessions that it approved go at once, in its
+/// last step. The window itself shows an upload that runs when it opens,
+/// and comes to the front when it is open already.
 pub fn review(seams: &Seams<'_>) {
     let home = seams.env.home();
     let Some(context) = current(home) else {
@@ -96,33 +98,23 @@ pub fn review(seams: &Seams<'_>) {
         };
         return show_end(seams, view, &end);
     }
-    upload_in(seams, Some(view));
+    upload_in(seams, view);
 }
 
-/// "Upload now": the upload runs as `archestra sessions upload` and its
-/// status window shows how far it is. Cancel ends it where it is: what went
-/// stays, and the next upload sends the rest.
-pub fn upload(seams: &Seams<'_>) {
-    upload_in(seams, None);
-}
-
-/// The upload, in the last step of the review window when there is one,
-/// else in a status window. Its status is kept for "Upload status" either
-/// way. With the review window closed, a notification tells the end.
-fn upload_in(seams: &Seams<'_>, view: Option<&dyn UploadView>) {
+/// The upload, in the last step of the window: Stop ends it where it is,
+/// what went stays, and the next upload sends the rest. With the window
+/// closed, a notification tells the end.
+fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
     let home = seams.env.home();
     let cancel = Cancel::default();
-    if let Some(view) = view {
-        view.watch(&cancel);
-    }
+    view.watch(&cancel);
     let Some(_running) = seams.runs.begin(Job::Sessions, cancel.clone()) else {
-        return match view {
-            Some(view) => view.ended(&End::operation_failed(
-                "Another upload runs".to_owned(),
-                Some(format!("Its status is under {SESSIONS} in the menu.")),
+        return view.ended(&End::operation_failed(
+            "Another upload runs".to_owned(),
+            Some(format!(
+                "Close this window and choose {UPLOAD} again to see how far it is."
             )),
-            None => busy(SESSIONS_KEY, seams),
-        };
+        ));
     };
     let product = product(home);
     let tracked = seams.runs.statuses().put(
@@ -132,9 +124,6 @@ fn upload_in(seams: &Seams<'_>, view: Option<&dyn UploadView>) {
             &product,
         ),
     );
-    if view.is_none() {
-        seams.desktop.run_started(&tracked);
-    }
     let arguments: Vec<String> = UPLOAD_ARGS.iter().map(|word| (*word).to_owned()).collect();
     let ran = seams.program.run_watched(&arguments, &cancel, &mut |line| {
         tracked.update(|status| {
@@ -143,25 +132,17 @@ fn upload_in(seams: &Seams<'_>, view: Option<&dyn UploadView>) {
                 status.set_progress(line.text.trim());
             }
         });
-        if let Some(view) = view {
-            view.line(&line.text);
-        }
+        view.line(&line.text);
         seams.desktop.status_changed(&tracked);
     });
     let progress = sessions::current_progress(home);
     let outcome = upload_end(&ran, progress.as_ref(), &tracked.status(), &product);
-    match view {
-        Some(view) if view.is_open() => {
-            view.ended(&outcome);
-            tracked.update(|status| status.finish(outcome, ran.cancelled));
-            seams.desktop.status_changed(&tracked);
-        }
-        _ => {
-            if let Some(view) = view {
-                view.ended(&outcome);
-            }
-            end(seams, &tracked, outcome, ran.cancelled);
-        }
+    view.ended(&outcome);
+    if view.is_open() {
+        tracked.update(|status| status.finish(outcome, ran.cancelled));
+        seams.desktop.status_changed(&tracked);
+    } else {
+        end(seams, &tracked, outcome, ran.cancelled);
     }
 }
 
@@ -217,31 +198,51 @@ fn without_program(text: &str) -> String {
     plain(text.strip_prefix("archestra: ").unwrap_or(text))
 }
 
-/// "Upload status": the window of the upload of the tray icon while it
-/// runs or since it ended; with none, what the sessions and the last
-/// upload, from a terminal maybe, are now.
-pub fn show_status(seams: &Seams<'_>) {
-    if let Some(tracked) = seams.runs.statuses().get(SESSIONS_KEY) {
-        return seams.desktop.show_status(&tracked);
+/// How an upload ended that the window watched without running it: one
+/// from a terminal, as its progress says.
+pub fn watched_end(progress: Option<&Progress>, product: &str) -> End {
+    let sent = progress.map_or(0, |progress| progress.sessions_done);
+    let outcome = progress.and_then(|progress| progress.outcome);
+    if outcome == Some(Outcome::SomeFailed) {
+        return End::operation_failed(
+            "Not every session was uploaded".to_owned(),
+            Some(format!("{} went to {product}.", sessions_word(sent))),
+        );
     }
-    let home = seams.env.home();
-    let text = match sessions::overview(home) {
-        Ok(overview) => status_text(&overview, sessions::current_progress(home).as_ref()),
-        Err(error) => plain(&error.to_string()),
+    let (title, body) = match (outcome, sent) {
+        (Some(Outcome::Done), 0) => ("Nothing waited for the upload".to_owned(), None),
+        (Some(Outcome::Done), sent) => (
+            format!("{} uploaded to {product}", sessions_word(sent)),
+            None,
+        ),
+        _ => (
+            "The upload stopped".to_owned(),
+            Some(format!(
+                "{} went to {product}. The next upload sends the rest.",
+                sessions_word(sent)
+            )),
+        ),
     };
-    seams.desktop.tell(&text);
+    End::operation(title, body, &RunStatus::operation("", product))
 }
 
-/// The sessions by state, and the last upload.
-fn status_text(overview: &Overview, progress: Option<&Progress>) -> String {
+/// What the sessions of the review are now, and how the last upload
+/// ended: the first lines of the window.
+pub fn state_line(review: &Review, progress: Option<&Progress>) -> String {
+    let (mut uploaded, mut waiting, mut to_review, mut left_out) = (0, 0, 0, 0);
+    for row in &review.rows {
+        match row.state {
+            SessionState::New | SessionState::Changed => to_review += 1,
+            SessionState::Waiting | SessionState::Uploading => waiting += 1,
+            SessionState::Uploaded => uploaded += 1,
+            SessionState::Excluded => left_out += 1,
+            SessionState::Later => {}
+        }
+    }
     let mut text = format!(
-        "{} uploaded, {} waiting for the upload, {} to review, {} left out.",
-        sessions_word(overview.uploaded),
-        overview.waiting,
-        overview.new + overview.changed,
-        overview.excluded,
+        "Now: {uploaded} uploaded, {waiting} waiting for the upload, {to_review} to review, {left_out} left out."
     );
-    if let Some(progress) = progress {
+    if let Some(progress) = progress.filter(|progress| !progress.is_running()) {
         text.push(' ');
         text.push_str(&progress.line());
     }
@@ -263,7 +264,7 @@ pub fn offer(seams: &Seams<'_>) {
     let product = product(seams.env.home());
     let question = Question {
         text: format!(
-            "{product} can keep your Claude Code sessions, so that it learns from them. Nothing goes before you choose. Choose the sessions to upload now? Later, use {SESSIONS} in the menu."
+            "{product} can keep your Claude Code sessions, so that it learns from them. Nothing goes before you choose. Choose the sessions to upload now? Later, choose Clients → Claude Code → {UPLOAD} in the menu."
         ),
         yes: "Choose sessions".to_owned(),
         no: "Later".to_owned(),
@@ -369,25 +370,33 @@ mod tests {
     }
 
     #[test]
-    fn the_status_names_each_state_and_the_last_upload() {
-        let overview = Overview {
-            new: 2,
-            changed: 1,
-            waiting: 4,
-            uploaded: 1,
-            excluded: 3,
-            later: 0,
-            reviewed: true,
-            signed_in: true,
-        };
+    fn the_window_says_what_the_sessions_are_and_how_the_last_upload_ended() {
+        let review = crate::sessions::sample_review();
         assert_eq!(
-            status_text(&overview, None),
-            "1 session uploaded, 4 waiting for the upload, 3 to review, 3 left out."
+            state_line(&review, None),
+            "Now: 1 uploaded, 0 waiting for the upload, 3 to review, 1 left out."
         );
-        let text = status_text(&overview, Some(&progress(1, Some(Outcome::Done))));
+        let text = state_line(&review, Some(&progress(1, Some(Outcome::Done))));
         assert!(
-            text.ends_with("The last upload sent 1 session at 2026-12-15 10:00."),
+            text.ends_with("left out. The last upload sent 1 session at 2026-12-15 10:00."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn an_upload_from_a_terminal_ends_in_the_window_as_its_progress_says() {
+        let done = watched_end(Some(&progress(2, Some(Outcome::Done))), "Archestra");
+        assert_eq!(done.title, "2 sessions uploaded to Archestra");
+        assert!(!done.failed);
+        let some = watched_end(Some(&progress(1, Some(Outcome::SomeFailed))), "Archestra");
+        assert_eq!(some.title, "Not every session was uploaded");
+        assert!(some.failed);
+        let stopped = watched_end(Some(&progress(1, Some(Outcome::Stopped))), "Archestra");
+        assert_eq!(stopped.title, "The upload stopped");
+        assert_eq!(
+            stopped.body.as_deref(),
+            Some("1 session went to Archestra. The next upload sends the rest.")
+        );
+        assert!(!stopped.failed);
     }
 }

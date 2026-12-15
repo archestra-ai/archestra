@@ -348,7 +348,7 @@ impl World {
             check: None,
             asked: &[],
             at_login: false,
-            sessions: model::Sessions::Hidden,
+            upload: false,
             signs: false,
         });
         assert_eq!(
@@ -374,7 +374,7 @@ impl World {
             check: None,
             asked: &[],
             at_login: false,
-            sessions: model::Sessions::Hidden,
+            upload: false,
             signs: false,
         });
         // The apps are behind the line of the clients.
@@ -768,7 +768,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         check: None,
         asked: &[],
         at_login: false,
-        sessions: model::Sessions::Hidden,
+        upload: false,
         signs: false,
     });
     assert!(matches!(
@@ -862,7 +862,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             check: None,
             asked: &[],
             at_login: false,
-            sessions: model::Sessions::Hidden,
+            upload: false,
             signs: false,
         });
         let menu = model::menu(&state);
@@ -1086,7 +1086,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         check: None,
         asked: &[],
         at_login: false,
-        sessions: model::Sessions::Hidden,
+        upload: false,
         signs: false,
     });
     let menu = model::menu(&state);

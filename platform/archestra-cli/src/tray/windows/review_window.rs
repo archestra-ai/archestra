@@ -12,15 +12,21 @@
 //! person confirms the second step; [`crate::sessions::Review`] keeps what
 //! they choose.
 //!
+//! The first step says what the sessions are now: how many went, wait or
+//! were left out, and how the last upload ended.
+//!
 //! The window runs on a thread of its own: the tray action that opened it
 //! waits for the second step ([`open`]), then runs the upload and shows it
 //! here through [`UploadView`]. The person can close the window while the
-//! upload goes on. It looks as a dialog does, through the dialog state of
-//! its thread ([`DIALOG`]), and the person can make it larger.
+//! upload goes on. Opened again while an upload runs, from this window or
+//! from a terminal, it shows that upload in its last step. There is one
+//! window at most: opened again, it comes to the front. It looks as a
+//! dialog does, through the dialog state of its thread ([`DIALOG`]), and
+//! the person can make it larger.
 
 use std::cell::RefCell;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -53,13 +59,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
     ES_READONLY, GWLP_WNDPROC, GetClientRect, GetDlgItem, GetMessageW, GetWindowTextLengthW,
     GetWindowTextW, HMENU, IDC_ARROW, IDCANCEL, IDOK, IsDialogMessageW, KillTimer, LoadCursorW,
-    MINMAXINFO, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_NOTIFY,
-    WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER,
-    WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD, WS_MAXIMIZEBOX, WS_TABSTOP, WS_THICKFRAME,
-    WS_VISIBLE, WS_VSCROLL,
+    MINMAXINFO, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_DPICHANGED,
+    WM_GETMINMAXINFO, WM_NOTIFY, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE,
+    WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD, WS_MAXIMIZEBOX,
+    WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::{
@@ -73,9 +79,11 @@ use crate::sessions::{
     shown_size,
 };
 use crate::tray::actions::Cancel;
-use crate::tray::actions::sessions::{Confirmed, ReviewWindow, UploadView};
+use crate::tray::actions::sessions::{
+    Confirmed, ReviewWindow, UploadView, state_line, watched_end,
+};
 use crate::tray::look::{self, Area, ReviewPiece, ReviewRows, scaled};
-use crate::tray::model::SESSIONS;
+use crate::tray::model::UPLOAD;
 use crate::tray::status::End;
 
 const CLASS_NAME: &str = "ArchestraTraySessions";
@@ -174,7 +182,22 @@ struct UploadShared {
     cancel: Option<Cancel>,
     /// The person has not closed the window.
     open: bool,
+    /// The window that shows the upload now, as a number: a window opened
+    /// again takes the upload over.
+    window: usize,
+    /// An upload from a terminal: the window shows its progress only, and
+    /// cannot stop it.
+    watched: bool,
 }
+
+/// The window that is open, as a number. 0: none; [`OPENING`]: one is
+/// made.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+const OPENING: usize = 1;
+
+/// The upload that a window of this process started last. A window opened
+/// while it runs shows it.
+static LAST_UPLOAD: Mutex<Option<Arc<Mutex<UploadShared>>>> = Mutex::new(None);
 
 /// What the window of this thread shows. The handles are numbers.
 struct State {
@@ -206,6 +229,8 @@ struct State {
     upload: Arc<Mutex<UploadShared>>,
     /// The lines of the upload that the window shows.
     shown_lines: usize,
+    /// The window opened on an upload that ran: it has no wizard.
+    attached: bool,
 }
 
 thread_local! {
@@ -215,7 +240,19 @@ thread_local! {
 /// Opens the window on a thread of its own and waits for the second step.
 /// The review as the person confirmed it, with the window for the upload;
 /// `None` when they closed it, or it could not be shown.
+/// A window that is open already comes to the front, and the tray action
+/// has nothing to wait for.
 pub(super) fn open(window_of: ReviewWindow) -> Option<Confirmed> {
+    if let Err(open) = OPEN.compare_exchange(0, OPENING, Ordering::AcqRel, Ordering::Acquire) {
+        if open != OPENING {
+            // SAFETY: plain calls; a window that is gone makes them fail.
+            unsafe {
+                ShowWindow(open as HWND, SW_RESTORE);
+                SetForegroundWindow(open as HWND);
+            }
+        }
+        return None;
+    }
     let (send, receive) = mpsc::channel();
     let thread = std::thread::Builder::new().name("sessions-review".to_owned());
     let spawned = thread.spawn(move || {
@@ -223,9 +260,11 @@ pub(super) fn open(window_of: ReviewWindow) -> Option<Confirmed> {
             warn!(%error, "the review window of the sessions could not be shown");
             let _ = send.send(None);
         }
+        OPEN.store(0, Ordering::Release);
     });
     if let Err(error) = spawned {
         warn!(%error, "the review window of the sessions could not start");
+        OPEN.store(0, Ordering::Release);
         return None;
     }
     receive.recv().ok().flatten()
@@ -233,15 +272,18 @@ pub(super) fn open(window_of: ReviewWindow) -> Option<Confirmed> {
 
 /// The last step of the window, for the tray action.
 struct WindowView {
-    window: usize,
     shared: Arc<Mutex<UploadShared>>,
 }
 
 impl WindowView {
     fn change(&self, change: impl FnOnce(&mut UploadShared)) {
-        change(&mut self.shared.lock().unwrap_or_else(PoisonError::into_inner));
+        let window = {
+            let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            change(&mut shared);
+            shared.window
+        };
         // SAFETY: plain call; a window that is gone makes it fail.
-        unsafe { PostMessageW(self.window as HWND, UPLOAD_MESSAGE, 0, 0) };
+        unsafe { PostMessageW(window as HWND, UPLOAD_MESSAGE, 0, 0) };
     }
 }
 
@@ -295,6 +337,37 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     if window.is_null() {
         return Err(io::Error::last_os_error());
     }
+    OPEN.store(window as usize, Ordering::Release);
+    // An upload that runs: the window shows it, and has no wizard. One of
+    // an earlier window of this process, else one from a terminal.
+    let running = LAST_UPLOAD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .filter(|upload| {
+            upload
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .end
+                .is_none()
+        })
+        .or_else(|| {
+            (window_of.progress)()
+                .is_some_and(|progress| progress.is_running())
+                .then(|| {
+                    Arc::new(Mutex::new(UploadShared {
+                        watched: true,
+                        ..UploadShared::default()
+                    }))
+                })
+        });
+    let attached = running.is_some();
+    let upload = running.unwrap_or_default();
+    {
+        let mut upload = upload.lock().unwrap_or_else(PoisonError::into_inner);
+        upload.open = true;
+        upload.window = window as usize;
+    }
     let loaded: Loaded = Arc::default();
     DIALOG.with_borrow_mut(|state| {
         *state = DialogState::default();
@@ -303,12 +376,22 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     WIZARD.with_borrow_mut(|state| {
         *state = Some(State {
             target: window_of.target.clone(),
-            step: Step::Projects,
+            step: if attached {
+                Step::Upload
+            } else {
+                Step::Projects
+            },
             text: READING.to_owned(),
             review: None,
             loaded: Arc::clone(&loaded),
             shown: Vec::new(),
-            confirm: Some(confirm),
+            confirm: if attached {
+                // The tray action has nothing to wait for.
+                let _ = confirm.send(None);
+                None
+            } else {
+                Some(confirm)
+            },
             filling: false,
             heading_font: 0,
             search_number: 0,
@@ -318,11 +401,9 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
             preview_stop: None,
             previewed: Arc::default(),
             progress: window_of.progress,
-            upload: Arc::new(Mutex::new(UploadShared {
-                open: true,
-                ..UploadShared::default()
-            })),
+            upload,
             shown_lines: 0,
+            attached,
         });
     });
     child(window, "STATIC", "", SS_NOPREFIX, HEADING_ID);
@@ -396,15 +477,23 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     }
     show_step(window);
 
-    // The read, off this thread: the window answers meanwhile.
-    let target = window as usize;
-    let load = window_of.load;
-    std::thread::spawn(move || {
-        let read = load();
-        *loaded.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
-        // SAFETY: plain call; a window that is gone makes it fail.
-        unsafe { PostMessageW(target as HWND, LOADED_MESSAGE, 0, 0) };
-    });
+    if attached {
+        // The lines of the upload so far, and its bar from now on.
+        upload_changed(window);
+        // SAFETY: a window of ours.
+        unsafe { SetTimer(window, PROGRESS_TIMER, PROGRESS_POLL_MS, None) };
+        progress_tick(window);
+    } else {
+        // The read, off this thread: the window answers meanwhile.
+        let target = window as usize;
+        let load = window_of.load;
+        std::thread::spawn(move || {
+            let read = load();
+            *loaded.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
+            // SAFETY: plain call; a window that is gone makes it fail.
+            unsafe { PostMessageW(target as HWND, LOADED_MESSAGE, 0, 0) };
+        });
+    }
 
     let dpi = window_dpi(window);
     let size = outer_size(
@@ -769,10 +858,12 @@ fn step_view() -> Option<StepView> {
             Step::Projects => StepView {
                 step: state.step,
                 heading: format!("Step 1 of 3: Choose the projects to upload to {target}"),
-                text: if has_rows {
-                    "Leave out whole projects and folders here. In the next step you can leave out single sessions. The search finds private words in the files of the sessions.".to_owned()
-                } else {
-                    state.text.clone()
+                text: match review {
+                    Some(review) => format!(
+                        "{}\n\nLeave out whole projects and folders here. In the next step you can leave out single sessions. The search finds private words in the files of the sessions.",
+                        state_line(review, (state.progress)().as_ref())
+                    ),
+                    None => state.text.clone(),
                 },
                 search_state,
                 status: String::new(),
@@ -818,25 +909,34 @@ fn step_view() -> Option<StepView> {
                         "Close",
                     ),
                     None => (
-                        format!("Step 3 of 3: Upload to {target}"),
+                        if state.attached {
+                            format!("Uploading to {target}")
+                        } else {
+                            format!("Step 3 of 3: Upload to {target}")
+                        },
                         upload_status((state.progress)().as_ref(), &upload),
-                        if upload.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+                        if upload.watched {
+                            "Close"
+                        } else if upload.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
                             "Stopping…"
                         } else {
                             "Stop"
                         },
                     ),
                 };
+                let text = match () {
+                    _ if upload.end.is_some() => String::new(),
+                    _ if upload.watched => {
+                        "This upload started in a terminal. You can close this window: the upload goes on.".to_owned()
+                    }
+                    _ => format!(
+                        "You can close this window: the upload goes on. {UPLOAD} in the menu opens it again."
+                    ),
+                };
                 StepView {
                     step: state.step,
                     heading,
-                    text: if upload.end.is_some() {
-                        String::new()
-                    } else {
-                        format!(
-                            "You can close this window: the upload goes on. To see how far it is, open {SESSIONS} in the menu of the icon."
-                        )
-                    },
+                    text,
                     search_state: String::new(),
                     status,
                     preview: false,
@@ -1583,9 +1683,10 @@ fn confirm(window: HWND) {
             stop.store(true, Ordering::Relaxed);
         }
         let view = WindowView {
-            window: window as usize,
             shared: Arc::clone(&state.upload),
         };
+        *LAST_UPLOAD.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Arc::clone(&state.upload));
         state.step = Step::Upload;
         confirm
             .send(Some(Confirmed {
@@ -1681,9 +1782,24 @@ fn upload_changed(window: HWND) {
     show_step(window);
 }
 
-/// The bar and the status of the upload, from its progress now.
+/// The bar and the status of the upload, from its progress now. An upload
+/// from a terminal ends here: when its progress says it no longer runs.
 fn progress_tick(window: HWND) {
     let progress = WIZARD.with_borrow(|state| (state.as_ref()?.progress)());
+    let watched_ended = WIZARD.with_borrow(|state| {
+        let state = state.as_ref()?;
+        let mut upload = state.upload.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = upload.watched
+            && upload.end.is_none()
+            && !progress.as_ref().is_some_and(Progress::is_running);
+        if ended {
+            upload.end = Some(watched_end(progress.as_ref(), &state.target));
+        }
+        Some(ended)
+    });
+    if watched_ended == Some(true) {
+        return upload_changed(window);
+    }
     if let Some(progress) = progress.filter(|progress| progress.is_running()) {
         let total = progress.bytes_total.max(1);
         let at = (progress.bytes_done.min(total) as u128 * PROGRESS_RANGE as u128 / total as u128)
@@ -1950,6 +2066,12 @@ mod tests {
         let path = std::env::var_os("ARCHESTRA_LOOK_HOME")
             .map_or_else(|| home.path().to_owned(), std::path::PathBuf::from);
         let started = std::time::Instant::now();
+        // The upload runs once the person confirms. ARCHESTRA_LOOK_RUNNING:
+        // one from a terminal runs from the start, and the window shows it.
+        let uploading = Arc::new(AtomicBool::new(
+            std::env::var_os("ARCHESTRA_LOOK_RUNNING").is_some(),
+        ));
+        let runs = Arc::clone(&uploading);
         let confirmed = open(ReviewWindow {
             title: "Archestra".to_owned(),
             target: "Archestra".to_owned(),
@@ -1958,6 +2080,9 @@ mod tests {
                 crate::sessions::load_review(&path).map_err(|error| error.to_string())
             }),
             progress: Box::new(move || {
+                if !runs.load(Ordering::Relaxed) {
+                    return None;
+                }
                 let seconds = started.elapsed().as_secs();
                 Some(Progress {
                     pid: std::process::id(),
@@ -1971,9 +2096,14 @@ mod tests {
             }),
         });
         let Some(confirmed) = confirmed else {
+            // Shown on an upload from a terminal: until it is closed.
+            while OPEN.load(Ordering::Acquire) != 0 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
             println!("closed before the upload");
             return;
         };
+        uploading.store(true, Ordering::Relaxed);
         println!("confirmed: {}", confirmed.review.to_upload());
         let view = confirmed.view;
         view.watch(&Cancel::default());

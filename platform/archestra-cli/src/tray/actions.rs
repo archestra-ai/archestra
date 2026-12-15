@@ -635,9 +635,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
-        Action::ReviewSessions => sessions::review(seams),
-        Action::UploadSessions => sessions::upload(seams),
-        Action::ShowSessionsStatus => sessions::show_status(seams),
+        Action::UploadSessions => sessions::review(seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
                 let change = if *on { "on" } else { "off" };
@@ -2258,7 +2256,7 @@ mod tests {
             review: Mutex::new(Some(Box::new(|_| {}))),
             ..Person::default()
         };
-        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert_eq!(program.runs(), ["sessions upload"]);
         assert_eq!(
             *person.upload_seen.lock().unwrap(),
@@ -2284,7 +2282,7 @@ mod tests {
             closes_review: true,
             ..Person::default()
         };
-        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["no network"]);
     }
 
@@ -2298,7 +2296,7 @@ mod tests {
             review: Mutex::new(Some(Box::new(|review| review.select_projects(false)))),
             ..Person::default()
         };
-        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert!(program.runs().is_empty());
         assert_eq!(
             *person.upload_seen.lock().unwrap(),
@@ -2309,7 +2307,7 @@ mod tests {
 
         // Closed before the second step: nothing changes, nothing runs.
         let person = Person::default();
-        perform(&Action::ReviewSessions, &test.seams(&program, &person));
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert!(program.runs().is_empty());
         assert!(person.notices().is_empty());
     }

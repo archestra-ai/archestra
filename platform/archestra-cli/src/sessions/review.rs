@@ -542,7 +542,7 @@ pub(crate) fn setup_of(home: &Path) -> impl FnMut(&str, &str) -> Vec<(ItemKind, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
 
     use super::*;
@@ -595,6 +595,12 @@ mod tests {
             found("out", "other", Decision::Excluded, false),
             found("fresh", "other", Decision::None, false),
         ]
+    }
+
+    /// The review of [`sample`]: three sessions to review, one uploaded,
+    /// one left out.
+    pub(crate) fn sample_review() -> Review {
+        review_of(&sample(), &StoreState::default())
     }
 
     fn setup(cwd: &str, _: &str) -> Vec<(ItemKind, String)> {

@@ -270,7 +270,11 @@ async function makeTeam(
 async function makeTeamMember(
   teamId: string,
   userId: string,
-  overrides: { role?: "admin" | "member"; syncedFromSso?: boolean } = {},
+  overrides: {
+    /** Also gives the user edit access to the team ("Can edit"). */
+    manages?: boolean;
+    syncedFromSso?: boolean;
+  } = {},
 ): Promise<TeamMember> {
   // Team members are organization members in the product. Keep fixtures valid
   // now that grant resolution enforces that boundary for every principal.
@@ -279,12 +283,19 @@ async function makeTeamMember(
   if (!(await MemberModel.getByUserId(userId, team.organizationId))) {
     await makeMember(userId, team.organizationId);
   }
-  return await TeamModel.addMember(
-    teamId,
-    userId,
-    overrides.role ?? MEMBER_ROLE_NAME,
-    overrides.syncedFromSso ?? false,
-  );
+  const member = await TeamModel.addMember(teamId, userId, {
+    syncedFromSso: overrides.syncedFromSso ?? false,
+  });
+  if (overrides.manages) {
+    await ResourcePermissionPolicyModel.addSubjectGrant({
+      organizationId: team.organizationId,
+      resource: "team",
+      scope: teamId,
+      subject: { type: "user", id: userId },
+      actions: ["read", "update"],
+    });
+  }
+  return member;
 }
 
 type MakeAgentOverrides = Partial<

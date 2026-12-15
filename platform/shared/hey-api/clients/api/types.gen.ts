@@ -23439,6 +23439,34 @@ export type GetAgentSkillsResponses = {
          */
         skillIds: Array<string>;
         /**
+         * The upstream MCP skills the gateway republishes
+         */
+        mcpSkills: Array<{
+            /**
+             * The MCP installation serving the skill
+             */
+            mcpServerId: string;
+            /**
+             * The upstream server's URI of the skill's SKILL.md
+             */
+            uri: string;
+            /**
+             * Null while the upstream's synced listing no longer carries it
+             */
+            name: string | null;
+            description: string | null;
+            /**
+             * Null once the installation has been removed
+             */
+            serverName: string | null;
+            catalogId: string | null;
+            scope: 'personal' | 'team' | 'org';
+            /**
+             * Whether the gateway serves this skill right now
+             */
+            published: boolean;
+        }>;
+        /**
          * The assigned skills themselves, in `skillIds` order
          */
         skills: Array<{
@@ -23465,6 +23493,19 @@ export type UpdateAgentSkillsData = {
          * Skills explicitly assigned to the agent (Custom mode)
          */
         skillIds: Array<string>;
+        /**
+         * Upstream MCP skills the gateway republishes (full replace). Always an explicit opt-in: Auto mode never publishes an upstream skill. Omit to leave the stored selection unchanged.
+         */
+        mcpSkills?: Array<{
+            /**
+             * The MCP installation serving the skill
+             */
+            mcpServerId: string;
+            /**
+             * The upstream server's URI of the skill's SKILL.md
+             */
+            uri: string;
+        }>;
     };
     path: {
         id: string;
@@ -23554,6 +23595,34 @@ export type UpdateAgentSkillsResponses = {
          * Skills explicitly assigned to the agent (Custom mode)
          */
         skillIds: Array<string>;
+        /**
+         * The upstream MCP skills the gateway republishes
+         */
+        mcpSkills: Array<{
+            /**
+             * The MCP installation serving the skill
+             */
+            mcpServerId: string;
+            /**
+             * The upstream server's URI of the skill's SKILL.md
+             */
+            uri: string;
+            /**
+             * Null while the upstream's synced listing no longer carries it
+             */
+            name: string | null;
+            description: string | null;
+            /**
+             * Null once the installation has been removed
+             */
+            serverName: string | null;
+            catalogId: string | null;
+            scope: 'personal' | 'team' | 'org';
+            /**
+             * Whether the gateway serves this skill right now
+             */
+            published: boolean;
+        }>;
         /**
          * The assigned skills themselves, in `skillIds` order
          */
@@ -46169,7 +46238,7 @@ export type GetBootstrapResponses = {
         };
         scopedCapabilities: Array<{
             organizationId: string;
-            resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+            resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
             scope: '*' | string;
             action: 'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source';
         }>;
@@ -62084,7 +62153,10 @@ export type GetExternalMcpSkillsData = {
     body?: never;
     path?: never;
     query?: {
-        environmentId?: string;
+        /**
+         * Restrict to installations in this environment. Use `default` for the Default environment; omit for every environment.
+         */
+        environmentId?: string | 'default';
     };
     url: '/api/skills/external';
 };
@@ -156003,9 +156075,7 @@ export type GetTeamsResponses = {
                 id: string;
                 teamId: string;
                 userId: string;
-                role: string;
                 syncedFromSso: boolean;
-                roleSyncedFromSso: boolean;
                 createdAt: string;
             }>;
             labels?: Array<{
@@ -156014,7 +156084,6 @@ export type GetTeamsResponses = {
                 keyId?: string;
                 valueId?: string;
             }>;
-            myRole?: 'admin' | 'member';
             descendantTeams?: Array<{
                 id: string;
                 name: string;
@@ -156139,9 +156208,7 @@ export type CreateTeamResponses = {
             id: string;
             teamId: string;
             userId: string;
-            role: string;
             syncedFromSso: boolean;
-            roleSyncedFromSso: boolean;
             createdAt: string;
         }>;
         labels?: Array<{
@@ -156150,7 +156217,6 @@ export type CreateTeamResponses = {
             keyId?: string;
             valueId?: string;
         }>;
-        myRole?: 'admin' | 'member';
         descendantTeams?: Array<{
             id: string;
             name: string;
@@ -156349,9 +156415,7 @@ export type GetTeamResponses = {
             id: string;
             teamId: string;
             userId: string;
-            role: string;
             syncedFromSso: boolean;
-            roleSyncedFromSso: boolean;
             createdAt: string;
         }>;
         labels?: Array<{
@@ -156360,7 +156424,6 @@ export type GetTeamResponses = {
             keyId?: string;
             valueId?: string;
         }>;
-        myRole?: 'admin' | 'member';
         descendantTeams?: Array<{
             id: string;
             name: string;
@@ -156477,9 +156540,7 @@ export type UpdateTeamResponses = {
             id: string;
             teamId: string;
             userId: string;
-            role: string;
             syncedFromSso: boolean;
-            roleSyncedFromSso: boolean;
             createdAt: string;
         }>;
         labels?: Array<{
@@ -156488,7 +156549,6 @@ export type UpdateTeamResponses = {
             keyId?: string;
             valueId?: string;
         }>;
-        myRole?: 'admin' | 'member';
         descendantTeams?: Array<{
             id: string;
             name: string;
@@ -156683,9 +156743,7 @@ export type GetTeamMembersResponses = {
         id: string;
         teamId: string;
         userId: string;
-        role: string;
         syncedFromSso: boolean;
-        roleSyncedFromSso: boolean;
         createdAt: string;
         name: string | null;
         email: string;
@@ -156698,7 +156756,6 @@ export type GetTeamMembersResponse = GetTeamMembersResponses[keyof GetTeamMember
 export type AddTeamMemberData = {
     body: {
         userId: string;
-        role?: 'admin' | 'member';
     };
     path: {
         id: string;
@@ -156783,9 +156840,7 @@ export type AddTeamMemberResponses = {
         id: string;
         teamId: string;
         userId: string;
-        role: string;
         syncedFromSso: boolean;
-        roleSyncedFromSso: boolean;
         createdAt: string;
     };
 };
@@ -156808,10 +156863,6 @@ export type GetTeamMembersPageData = {
          * Return only these users (comma-separated, at most 100), to check which of them are members. With search, a user must match both.
          */
         userIds?: Array<string>;
-        /**
-         * Return only members with this team role.
-         */
-        role?: 'admin' | 'member';
     };
     url: '/api/teams/{id}/members/page';
 };
@@ -156893,9 +156944,7 @@ export type GetTeamMembersPageResponses = {
             id: string;
             teamId: string;
             userId: string;
-            role: string;
             syncedFromSso: boolean;
-            roleSyncedFromSso: boolean;
             createdAt: string;
             name: string | null;
             email: string;
@@ -157002,103 +157051,6 @@ export type RemoveTeamMemberResponses = {
 };
 
 export type RemoveTeamMemberResponse = RemoveTeamMemberResponses[keyof RemoveTeamMemberResponses];
-
-export type UpdateTeamMemberData = {
-    body: {
-        role: 'admin' | 'member';
-    };
-    path: {
-        id: string;
-        userId: string;
-    };
-    query?: never;
-    url: '/api/teams/{id}/members/{userId}';
-};
-
-export type UpdateTeamMemberErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type UpdateTeamMemberError = UpdateTeamMemberErrors[keyof UpdateTeamMemberErrors];
-
-export type UpdateTeamMemberResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        id: string;
-        teamId: string;
-        userId: string;
-        role: string;
-        syncedFromSso: boolean;
-        roleSyncedFromSso: boolean;
-        createdAt: string;
-    };
-};
-
-export type UpdateTeamMemberResponse = UpdateTeamMemberResponses[keyof UpdateTeamMemberResponses];
 
 export type GetTeamLabelKeysData = {
     body?: never;
@@ -157359,7 +157311,6 @@ export type GetTeamExternalGroupsResponses = {
         teamId: string;
         groupIdentifier: string;
         identityProviderId: string | null;
-        role: 'admin' | 'member';
         createdAt: string;
     }>;
 };
@@ -157373,10 +157324,6 @@ export type AddTeamExternalGroupData = {
          * Match the group only for sign-ins through this identity provider. Omit to match it from any provider.
          */
         identityProviderId?: string | null;
-        /**
-         * The team role members of this group receive.
-         */
-        role?: 'admin' | 'member';
     };
     path: {
         id: string;
@@ -157462,7 +157409,6 @@ export type AddTeamExternalGroupResponses = {
         teamId: string;
         groupIdentifier: string;
         identityProviderId: string | null;
-        role: 'admin' | 'member';
         createdAt: string;
     };
 };
@@ -164073,7 +164019,7 @@ export type UpdateOauthClientFederatedCredentialResponse = UpdateOauthClientFede
 export type SearchInitialPermissionSubjectsData = {
     body?: never;
     path: {
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
     };
     query?: {
         query?: string;
@@ -164265,7 +164211,7 @@ export type GetScopedCapabilitiesResponses = {
      */
     200: Array<{
         organizationId: string;
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
         scope: '*' | string;
         action: 'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source';
     }>;
@@ -164276,7 +164222,7 @@ export type GetScopedCapabilitiesResponse = GetScopedCapabilitiesResponses[keyof
 export type SearchResourcePermissionSubjectsData = {
     body?: never;
     path: {
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
         scope: '*' | string;
     };
     query?: {
@@ -164391,7 +164337,7 @@ export type SearchResourcePermissionSubjectsResponse = SearchResourcePermissionS
 export type GetResourcePermissionsData = {
     body?: never;
     path: {
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
         scope: '*' | string;
     };
     query?: never;
@@ -164471,7 +164417,7 @@ export type GetResourcePermissionsResponses = {
      * Default Response
      */
     200: {
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
         scope: '*' | string;
         name: string;
         ownerId: string | null;
@@ -164576,7 +164522,7 @@ export type UpdateResourcePermissionsData = {
         }>;
     };
     path: {
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
         scope: '*' | string;
     };
     query?: never;
@@ -164656,7 +164602,7 @@ export type UpdateResourcePermissionsResponses = {
      * Default Response
      */
     200: {
-        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential';
+        resource: 'agent' | 'mcpGateway' | 'mcpRegistry' | 'skill' | 'app' | 'llmModel' | 'project' | 'conversation' | 'agentRun' | 'plugin' | 'knowledgeBase' | 'knowledgeConnector' | 'knowledgeFile' | 'llmVirtualKey' | 'llmProviderApiKey' | 'externalAgent' | 'oauthClient' | 'environment' | 'agentRuntime' | 'serviceAccount' | 'credential' | 'team';
         scope: '*' | string;
         name: string;
         ownerId: string | null;

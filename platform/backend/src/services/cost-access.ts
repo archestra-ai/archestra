@@ -5,13 +5,13 @@ import { userHasPermission } from "@/auth/utils";
 import TeamModel from "@/models/team";
 import { ApiError } from "@/types";
 
-type CostAccess = { teamIds: string[] | undefined; teamAdmin: boolean };
+export type CostAccess = { teamIds: string[] | undefined; teamAdmin: boolean };
 
 /**
  * The teams whose costs the caller may read: `teamIds` is undefined for the
  * whole organization. `usage:read` opens everything; without it, a signed-in
- * team admin reads the teams they administer and their sub-teams — the same
- * teams whose limits they can read — and `teamAdmin` is true.
+ * person reads the teams they have edit access to and their sub-teams — the
+ * same teams whose limits they can read — and `teamAdmin` is true.
  *
  * `teamId` narrows the result to one team, which must be among them.
  */
@@ -77,16 +77,13 @@ async function resolveCostAccess(params: {
   if (!params.signedIn)
     throw new ApiError(
       403,
-      "Team cost reporting requires a signed-in team admin.",
+      "Team cost reporting requires a signed-in person who manages a team.",
     );
   const teamIds = await TeamModel.getAdministeredTeamIds(
     userId,
     organizationId,
   );
   if (!teamIds.length || (teamId && !teamIds.includes(teamId)))
-    throw new ApiError(
-      403,
-      "You can only view costs for teams you administer.",
-    );
+    throw new ApiError(403, "You can only view costs for teams you manage.");
   return { teamIds: teamId ? [teamId] : teamIds, teamAdmin: true };
 }

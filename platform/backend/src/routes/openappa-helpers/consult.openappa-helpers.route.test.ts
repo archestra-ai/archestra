@@ -441,7 +441,7 @@ describe("battery helper bridge", () => {
     const outsider = await makeUser({ email: "carol@example.com" });
     // A team row outliving its user's membership reaches no audience. The
     // fixture would make the user a member, so the row is written directly.
-    await TeamModel.addMember(parent.id, outsider.id, "member", false);
+    await TeamModel.addMember(parent.id, outsider.id);
 
     const ask = async (artifact: Record<string, string>) => {
       const response = await consult({

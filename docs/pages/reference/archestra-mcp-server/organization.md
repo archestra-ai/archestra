@@ -959,10 +959,6 @@ This tool takes no arguments.
 | [`get_llm_interaction`](#get_llm_interaction) | Fetch a single LLM request log, including its request and response content. | [`log:read`](/docs/reference/permissions#log:read) |
 | [`list_llm_sessions`](#list_llm_sessions) | List paginated gateway sessions with usage summaries and session IDs. | [`log:read`](/docs/reference/permissions#log:read) |
 | [`get_llm_session_logs`](#get_llm_session_logs) | Fetch paginated request and response logs for a gateway session. | [`log:read`](/docs/reference/permissions#log:read) |
-| [`get_team_statistics`](#get_team_statistics) | Get each team's LLM usage for a timeframe: requests, tokens, cost, member and agent counts, and a cost time series. | None † |
-| [`get_llm_usage`](#get_llm_usage) | Get LLM requests, failed requests, tokens and spend, one row per group. | [`usage:read`](/docs/reference/permissions#usage:read) † |
-
-† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### list_audit_logs
 
@@ -1087,120 +1083,6 @@ Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
 | `limit` | `integer` | No |  |
 | `offset` | `integer` | No |  |
 
-
-### get_team_statistics
-
-Required RBAC permission: None
-
-Additional access requirement: Requires a user or service account token. Reading every team requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the teams they administer and their sub-teams.
-
-#### Input
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `timeframe` | `"5m" \| "15m" \| "30m" \| "1h" \| "24h" \| "7d" \| "30d" \| "90d" \| "12m" \| "all" \| string` | No | A preset (5m, 15m, 30m, 1h, 24h, 7d, 30d, 90d, 12m, all) or `custom:<start>_<end>` with ISO 8601 bounds. Defaults to 24h. |
-| `teamId` | `string` | No | Only requests charged to this team: those billed to it or a sub-team, and those its members made through agents shared with it. |
-
-#### Output
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `teams` | `object[]` | Yes |  |
-| `teams[].teamId` | `string` | Yes |  |
-| `teams[].teamName` | `string` | Yes |  |
-| `teams[].members` | `number` | Yes |  |
-| `teams[].agents` | `number` | Yes |  |
-| `teams[].requests` | `number` | Yes |  |
-| `teams[].inputTokens` | `number` | Yes |  |
-| `teams[].outputTokens` | `number` | Yes |  |
-| `teams[].cacheReadTokens` | `number` | Yes |  |
-| `teams[].cacheWriteTokens` | `number` | Yes |  |
-| `teams[].totalTokens` | `number` | Yes |  |
-| `teams[].cost` | `number` | Yes |  |
-| `teams[].timeSeries` | `object[]` | Yes |  |
-| `teams[].timeSeries[].timestamp` | `string` | Yes |  |
-| `teams[].timeSeries[].value` | `number` | Yes |  |
-| `teams[].timeSeries[].requests` | `number` | No |  |
-| `teams[].timeSeries[].inputTokens` | `number` | No |  |
-| `teams[].timeSeries[].outputTokens` | `number` | No |  |
-| `teams[].timeSeries[].cacheReadTokens` | `number` | No |  |
-| `teams[].timeSeries[].cacheWriteTokens` | `number` | No |  |
-| `teams[].timeSeries[].totalTokens` | `number` | No |  |
-| `teams[].timeSeries[].billedCost` | `number` | No |  |
-| `teams[].timeSeries[].subscriptionCost` | `number` | No |  |
-
-### get_llm_usage
-
-Required RBAC permission: [`usage:read`](/docs/reference/permissions#usage:read)
-
-Additional access requirement: Requires a user or service account token. Grouped by agent, person or credential, or filtered by credential, a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.
-
-#### Input
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `timeframe` | `"5m" \| "15m" \| "30m" \| "1h" \| "24h" \| "7d" \| "30d" \| "90d" \| "12m" \| "all" \| string` | No | A preset (5m, 15m, 30m, 1h, 24h, 7d, 30d, 90d, 12m, all) or `custom:<start>_<end>` with ISO 8601 bounds. Defaults to 24h. |
-| `limit` | `integer` | No |  |
-| `offset` | `integer` | No |  |
-| `groupBy` | `string[]` | No | Dimensions to group by. Defaults to teamId, provider, model. |
-| `teamId` | `string` | No | Only this team's usage. |
-| `credentialId` | `string` | No | Only this virtual key, passthrough key or OAuth client. |
-| `provider` | `string` | No | Only this provider, e.g. anthropic. |
-| `model` | `string` | No | Only this billed model. |
-| `reasoningEffort` | `string` | No | Only this reasoning effort, e.g. high or `default`. `unrecorded` matches requests that did not record one. |
-| `invocation` | `"direct" \| "delegated"` | No | Only requests agents made as subagents (`delegated`), or only the rest (`direct`). |
-
-#### Output
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `data` | `object[]` | Yes |  |
-| `data[].day` | `string` | No | UTC calendar day (YYYY-MM-DD). Present when grouped by day. |
-| `data[].teamId` | `string` | No | Team the usage is attributed to: the credential's billing team, otherwise each team the agent is shared with (the same attribution as GET /api/statistics/teams). Present when grouped by teamId. |
-| `data[].teamName` | `string` | No |  |
-| `data[].agentId` | `string` | No | Agent, MCP gateway or LLM proxy that made the requests, as in GET /api/statistics/agents: legacy proxy rows count under the organization's LLM proxy. Present when grouped by agentId. |
-| `data[].agentName` | `string` | No |  |
-| `data[].userId` | `string \| null` | No | Who made the calls. Null for usage without a resolved user. Present when grouped by userId. |
-| `data[].userName` | `string \| null` | No |  |
-| `data[].authMethod` | `string` | No | How the request authenticated, e.g. virtual_key. Present when grouped by credentialId. |
-| `data[].credentialId` | `string \| null` | No | Virtual key, passthrough key or OAuth client that made the requests. Null when the access method has no individual credential. Present when grouped by credentialId. |
-| `data[].credentialName` | `string \| null` | No |  |
-| `data[].provider` | `string` | No | LLM provider, e.g. anthropic. Present when grouped by provider. |
-| `data[].model` | `string` | No | Billed model. A request that billed several models counts its tokens and spend under each one, and its request under the model it asked for. Present when grouped by model. |
-| `data[].source` | `string \| null` | No | What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source. |
-| `data[].reasoningEffort` | `string \| null` | No | Reasoning effort the requests asked for, as the provider names it (e.g. low, high, xhigh, max), after routing and overrides. `default` when the request set none and the provider's default applied. Null when not recorded: requests from before it was kept. Present when grouped by reasoningEffort. |
-| `data[].invocation` | `"direct" \| "delegated"` | No | `delegated` for requests an agent made while running as a subagent of another agent, `direct` for everything else. Present when grouped by invocation. |
-| `data[].parentAgentId` | `string \| null` | No | Agent that delegated to the one that made the requests: its immediate caller. An agent that forked itself is its own parent. Null for direct requests. Present when grouped by parentAgentId. |
-| `data[].parentAgentName` | `string \| null` | No | Null for direct requests, and when the agent no longer exists. |
-| `data[].rootAgentId` | `string` | No | Agent whose run the requests belong to: for delegated requests the agent at the start of the delegation chain, otherwise the same agent as `agentId`. Grouping by it rolls every subagent's usage up into the agent that started the run. Present when grouped by rootAgentId. |
-| `data[].rootAgentName` | `string \| null` | No | Null when the agent no longer exists. |
-| `data[].requests` | `number` | Yes |  |
-| `data[].failedRequests` | `number` | Yes | Requests whose response was an error. |
-| `data[].inputTokens` | `number` | Yes |  |
-| `data[].outputTokens` | `number` | Yes |  |
-| `data[].cacheReadTokens` | `number` | Yes |  |
-| `data[].cacheWriteTokens` | `number` | Yes |  |
-| `data[].totalTokens` | `number` | Yes | Newly processed input, cache writes and output. |
-| `data[].billedCost` | `number` | Yes | Spend on metered API keys. |
-| `data[].subscriptionCost` | `number` | Yes | Subscription usage valued at API rates; not a bill. |
-| `pagination` | `object` | Yes |  |
-| `pagination.currentPage` | `integer` | Yes |  |
-| `pagination.limit` | `integer` | Yes |  |
-| `pagination.total` | `integer` | Yes |  |
-| `pagination.totalPages` | `integer` | Yes |  |
-| `pagination.hasNext` | `boolean` | Yes |  |
-| `pagination.hasPrev` | `boolean` | Yes |  |
-| `totals` | `object` | Yes |  |
-| `totals.requests` | `number` | Yes |  |
-| `totals.failedRequests` | `number` | Yes | Requests whose response was an error. |
-| `totals.inputTokens` | `number` | Yes |  |
-| `totals.outputTokens` | `number` | Yes |  |
-| `totals.cacheReadTokens` | `number` | Yes |  |
-| `totals.cacheWriteTokens` | `number` | Yes |  |
-| `totals.totalTokens` | `number` | Yes | Newly processed input, cache writes and output. |
-| `totals.billedCost` | `number` | Yes | Spend on metered API keys. |
-| `totals.subscriptionCost` | `number` | Yes | Subscription usage valued at API rates; not a bill. |
-
 ## Teams
 
 | Tool | Description | Permission |
@@ -1209,13 +1091,12 @@ Additional access requirement: Requires a user or service account token. Grouped
 | [`get_team`](#get_team) | Retrieve a single team by its ID or name, including its current member count. | [`team:read`](/docs/reference/permissions#team:read) † |
 | [`list_teams`](#list_teams) | List all teams in the organization, optionally filtered by a name substring. | [`team:read`](/docs/reference/permissions#team:read) † |
 | [`edit_team`](#edit_team) | Update a team's name, description, parent, and/or labels. | None |
-| [`delete_team`](#delete_team) | Delete a team by ID. | [`team:delete`](/docs/reference/permissions#team:delete) |
-| [`list_team_members`](#list_team_members) | List all members of a team along with their roles. | [`team:read`](/docs/reference/permissions#team:read) † |
-| [`add_team_member`](#add_team_member) | Add an organization user to a team by user ID or email, optionally as an admin. | [`team:read`](/docs/reference/permissions#team:read) † |
-| [`update_team_member_role`](#update_team_member_role) | Change a team member's role between admin and member. | [`team:read`](/docs/reference/permissions#team:read) † |
+| [`delete_team`](#delete_team) | Delete a team by ID. | None |
+| [`list_team_members`](#list_team_members) | List all members of a team. | [`team:read`](/docs/reference/permissions#team:read) † |
+| [`add_team_member`](#add_team_member) | Add an organization user to a team by user ID or email. | [`team:read`](/docs/reference/permissions#team:read) † |
 | [`remove_team_member`](#remove_team_member) | Remove a member from a team. | [`team:read`](/docs/reference/permissions#team:read) † |
-| [`list_team_external_groups`](#list_team_external_groups) | List the identity provider groups linked to a team for Team Sync, with the team role each grants. | [`team:read`](/docs/reference/permissions#team:read) |
-| [`add_team_external_group`](#add_team_external_group) | Link an identity provider group to a team for Team Sync: on each sign-in, people in the group join the team with the link's team role, and leave it once they leave the group. | [`team:read`](/docs/reference/permissions#team:read) |
+| [`list_team_external_groups`](#list_team_external_groups) | List the identity provider groups linked to a team for Team Sync. | [`team:read`](/docs/reference/permissions#team:read) |
+| [`add_team_external_group`](#add_team_external_group) | Link an identity provider group to a team for Team Sync: on each sign-in, people in the group join the team, and leave it once they leave the group. | [`team:read`](/docs/reference/permissions#team:read) |
 | [`remove_team_external_group`](#remove_team_external_group) | Unlink an identity provider group from a team's Team Sync, by link ID or by group identifier. | [`team:read`](/docs/reference/permissions#team:read) |
 
 † This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
@@ -1356,7 +1237,7 @@ Required RBAC permission: None
 
 ### delete_team
 
-Required RBAC permission: [`team:delete`](/docs/reference/permissions#team:delete)
+Required RBAC permission: None
 
 #### Input
 
@@ -1391,7 +1272,6 @@ Additional access requirement: Callers without organization-level team managemen
 | `members[].id` | `string` | Yes | The team membership row ID. |
 | `members[].teamId` | `string` | Yes | The team the membership belongs to. |
 | `members[].userId` | `string` | Yes | The ID of the member user. |
-| `members[].role` | `"admin" \| "member"` | Yes | The member's role within the team (admin or member). |
 | `members[].syncedFromSso` | `boolean` | Yes | Whether this membership is managed by SSO group sync. |
 | `members[].name` | `string \| null` | No | The member's display name, when available. |
 | `members[].email` | `string` | No | The member's email, when available. |
@@ -1401,7 +1281,7 @@ Additional access requirement: Callers without organization-level team managemen
 
 Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 
-Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#team:read), the caller must be an organization-level team manager (a role granting [`team:update`](/docs/reference/permissions#team:update)) or an **admin** of the target team.
+Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#team:read), the caller must be an organization-level team manager (a role granting [`team:update`](/docs/reference/permissions#team:update)) or hold **Can edit** on the target team.
 
 #### Input
 
@@ -1409,7 +1289,6 @@ Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#
 |-----------|------|----------|-------------|
 | `team_id` | `string` | Yes | The ID of the team to add the member to. |
 | `user` | `string` | Yes | The user to add, identified by their user ID or email address. The user must already belong to the organization. |
-| `role` | `"admin" \| "member"` | No | The role to assign within the team. Defaults to 'member'. |
 
 #### Output
 
@@ -1419,35 +1298,6 @@ Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#
 | `member.id` | `string` | Yes | The team membership row ID. |
 | `member.teamId` | `string` | Yes | The team the membership belongs to. |
 | `member.userId` | `string` | Yes | The ID of the member user. |
-| `member.role` | `"admin" \| "member"` | Yes | The member's role within the team (admin or member). |
-| `member.syncedFromSso` | `boolean` | Yes | Whether this membership is managed by SSO group sync. |
-| `member.name` | `string \| null` | No | The member's display name, when available. |
-| `member.email` | `string` | No | The member's email, when available. |
-| `member.createdAt` | `string` | Yes | ISO timestamp when the membership was created. |
-
-### update_team_member_role
-
-Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
-
-Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#team:read), the caller must be an organization-level team manager (a role granting [`team:update`](/docs/reference/permissions#team:update)) or an **admin** of the target team.
-
-#### Input
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `team_id` | `string` | Yes | The ID of the team. |
-| `user_id` | `string` | Yes | The ID of the member user to update. |
-| `role` | `"admin" \| "member"` | Yes | The new role for the member (admin or member). |
-
-#### Output
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `member` | `object` | Yes |  |
-| `member.id` | `string` | Yes | The team membership row ID. |
-| `member.teamId` | `string` | Yes | The team the membership belongs to. |
-| `member.userId` | `string` | Yes | The ID of the member user. |
-| `member.role` | `"admin" \| "member"` | Yes | The member's role within the team (admin or member). |
 | `member.syncedFromSso` | `boolean` | Yes | Whether this membership is managed by SSO group sync. |
 | `member.name` | `string \| null` | No | The member's display name, when available. |
 | `member.email` | `string` | No | The member's email, when available. |
@@ -1457,7 +1307,7 @@ Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#
 
 Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 
-Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#team:read), the caller must be an organization-level team manager (a role granting [`team:update`](/docs/reference/permissions#team:update)) or an **admin** of the target team.
+Additional access requirement: Beyond [`team:read`](/docs/reference/permissions#team:read), the caller must be an organization-level team manager (a role granting [`team:update`](/docs/reference/permissions#team:update)) or hold **Can edit** on the target team.
 
 #### Input
 
@@ -1493,7 +1343,6 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | `externalGroups[].teamId` | `string` | Yes | The team the mapping belongs to. |
 | `externalGroups[].groupIdentifier` | `string` | Yes | The external identity provider group identifier. |
 | `externalGroups[].identityProviderId` | `string \| null` | Yes | The identity provider the group is matched for, or null to match it from any provider. |
-| `externalGroups[].role` | `"admin" \| "member"` | Yes | The team role members of this group receive. |
 | `externalGroups[].createdAt` | `string` | Yes | ISO timestamp when the mapping was created. |
 
 ### add_team_external_group
@@ -1507,7 +1356,6 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | `team_id` | `string` | Yes | The ID of the team to link the group to. |
 | `group_identifier` | `string` | Yes | The external identity provider group identifier. Format varies by provider: LDAP Distinguished Name (e.g. cn=admins,ou=groups,dc=example,dc=com), OAuth/OIDC group name from the groups claim, SAML group attribute value, or Azure AD group object ID (GUID). Matched case-insensitively. |
 | `identity_provider_id` | `string` | No | The ID of the identity provider to match the group for. Omit to match the group from any provider. |
-| `role` | `"admin" \| "member"` | No | The team role members of this group receive: member (default) or admin. |
 
 #### Output
 
@@ -1518,7 +1366,6 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | `externalGroup.teamId` | `string` | Yes | The team the mapping belongs to. |
 | `externalGroup.groupIdentifier` | `string` | Yes | The external identity provider group identifier. |
 | `externalGroup.identityProviderId` | `string \| null` | Yes | The identity provider the group is matched for, or null to match it from any provider. |
-| `externalGroup.role` | `"admin" \| "member"` | Yes | The team role members of this group receive. |
 | `externalGroup.createdAt` | `string` | Yes | ISO timestamp when the mapping was created. |
 
 ### remove_team_external_group
@@ -1570,14 +1417,14 @@ Additional access requirement: Requires a user or service account token. Reading
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes | The type of object the grants are for, for example agent, skill or project. |
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential" \| "team"` | Yes | The type of object the grants are for, for example agent, skill or project. |
 | `scope` | `"*" \| string` | No | One object's ID, or "*" for the grants that reach every object of this type (the organization default). |
 
 #### Output
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes |  |
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential" \| "team"` | Yes |  |
 | `scope` | `"*" \| string` | Yes |  |
 | `name` | `string` | Yes |  |
 | `ownerId` | `string \| null` | Yes |  |
@@ -1611,7 +1458,7 @@ Additional access requirement: Requires a user or service account token. Changin
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes | The type of object the grants are for, for example agent, skill or project. |
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential" \| "team"` | Yes | The type of object the grants are for, for example agent, skill or project. |
 | `scope` | `"*" \| string` | Yes | One object's ID, or "*" for the grants that reach every object of this type (the organization default). |
 | `revision` | `integer` | Yes | The revision get_resource_permissions returned. The update is refused when the grants changed since. |
 | `grants` | `object[]` | Yes | The complete list of direct grants. It replaces the current list: a recipient left out loses its direct grant. Each grant names one subject (a user, team, service account or role by ID, or the whole organization as { type: "organization", id: "*" }) and its actions. |
@@ -1624,7 +1471,7 @@ Additional access requirement: Requires a user or service account token. Changin
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes |  |
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential" \| "team"` | Yes |  |
 | `scope` | `"*" \| string` | Yes |  |
 | `name` | `string` | Yes |  |
 | `ownerId` | `string \| null` | Yes |  |

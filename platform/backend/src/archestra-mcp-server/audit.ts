@@ -898,12 +898,6 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (a) => str(a.team_id),
     fetchById: teamFetch,
   },
-  update_team_member_role: {
-    resourceType: "team",
-    action: "team.updated",
-    idFromArgs: (a) => str(a.team_id),
-    fetchById: teamFetch,
-  },
   remove_team_member: {
     resourceType: "team",
     action: "team.updated",

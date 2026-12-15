@@ -110,7 +110,7 @@ describe("bootstrap route", () => {
     });
     const owner = await makeUser();
     await makeMember(owner.id, organizationId);
-    await makeTeamMember(parent.id, user.id, { role: "admin" });
+    await makeTeamMember(parent.id, user.id, { manages: true });
     await makeTeamMember(child.id, owner.id);
     const { virtualKey } = await VirtualApiKeyModel.create({
       organizationId,

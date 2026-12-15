@@ -22,7 +22,6 @@ import {
   removeTeamExternalGroup,
   removeTeamMember,
   updateTeam,
-  updateTeamMemberRole,
 } from "@/services/team";
 import {
   AddTeamExternalGroupBodySchema,
@@ -36,9 +35,7 @@ import {
   SelectTeamMemberListItemSchema,
   SelectTeamMemberSchema,
   SelectTeamSchema,
-  TeamMemberRoleSchema,
   UpdateTeamBodySchema,
-  UpdateTeamMemberBodySchema,
 } from "@/types";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 
@@ -116,8 +113,7 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.GetTeam,
-        description:
-          "Get a team by ID, with the caller's role in it as myRole when they are a member",
+        description: "Get a team by ID",
         tags: ["Teams"],
         params: z.object({
           id: z.string(),
@@ -294,9 +290,6 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .describe(
               "Return only these users (comma-separated, at most 100), to check which of them are members. With search, a user must match both.",
             ),
-          role: TeamMemberRoleSchema.optional().describe(
-            "Return only members with this team role.",
-          ),
         }),
         response: constructResponseSchema(
           createPaginatedResponseSchema(SelectTeamMemberListItemSchema),
@@ -306,7 +299,7 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (
       {
         params: { id },
-        query: { limit, offset, search, userIds, role },
+        query: { limit, offset, search, userIds },
         organizationId,
         user,
       },
@@ -321,7 +314,6 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
           offset,
           search: search || undefined,
           userIds,
-          role,
         }),
       );
     },
@@ -342,7 +334,7 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (
-      { params: { id }, body: { userId, role }, organizationId, user },
+      { params: { id }, body: { userId }, organizationId, user },
       reply,
     ) => {
       const { member } = await addTeamMember({
@@ -350,37 +342,6 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         id,
         member: { userId },
-        role,
-      });
-      return reply.send(member);
-    },
-  );
-
-  fastify.put(
-    "/api/teams/:id/members/:userId",
-    {
-      schema: {
-        operationId: RouteId.UpdateTeamMember,
-        description: "Update a team member role",
-        tags: ["Teams"],
-        params: z.object({
-          id: z.string(),
-          userId: z.string(),
-        }),
-        body: UpdateTeamMemberBodySchema,
-        response: constructResponseSchema(SelectTeamMemberSchema),
-      },
-    },
-    async (
-      { params: { id, userId }, body: { role }, organizationId, user },
-      reply,
-    ) => {
-      const { member } = await updateTeamMemberRole({
-        userId: user.id,
-        organizationId,
-        id,
-        memberUserId: userId,
-        role,
       });
       return reply.send(member);
     },

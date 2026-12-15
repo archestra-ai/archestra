@@ -1,5 +1,4 @@
 import { pgTable, text, timestamp, unique } from "drizzle-orm/pg-core";
-import type { TeamMemberRole } from "@/types/team-role";
 import identityProvidersTable from "./identity-provider";
 import { team } from "./team";
 
@@ -35,8 +34,12 @@ const teamExternalGroupsTable = pgTable(
       () => identityProvidersTable.id,
       { onDelete: "cascade" },
     ),
-    /** The team role synced members of this group receive. */
-    role: text("role").$type<TeamMemberRole>().default("member").notNull(),
+    /**
+     * @deprecated Unused. Synced members join the team and nothing more; who
+     * may manage it is a permission grant on the team. The column stays, with
+     * its default, until the release after the one that stopped writing it.
+     */
+    deprecatedRole: text("role").default("member").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [

@@ -66,6 +66,7 @@ export { default as agentExcludedToolsTable } from "./agent-excluded-tool";
 export { default as agentIdentityBindingsTable } from "./agent-identity-binding";
 export { default as agentKnowledgeBasesTable } from "./agent-knowledge-base";
 export { default as agentLabelsTable } from "./agent-label";
+export { default as agentMcpSkillsTable } from "./agent-mcp-skill";
 export { default as agentPinsTable } from "./agent-pin";
 export { default as agentRunsTable } from "./agent-run";
 export { default as agentRunAttentionNoticesTable } from "./agent-run-attention-notice";

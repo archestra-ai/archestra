@@ -73,6 +73,10 @@ def validate_tree(docs_dir: Path) -> list[str]:
     return errors
 
 
+# A release line's docs (`/docs/vX.Y/...`) are served from its release branch, not this tree.
+VERSIONED_URL = re.compile(r"^/docs/v\d+\.\d+(/|$)")
+
+
 def page_exists(pages_dir: Path, url: str) -> bool:
     slug = url.split("#", 1)[0].removeprefix("/docs/").strip("/")
     return bool(slug) and ((pages_dir / f"{slug}.md").is_file() or (pages_dir / slug / "index.md").is_file())
@@ -92,6 +96,8 @@ def validate_redirects(docs_dir: Path) -> list[str]:
         source, destination = entry.get("source", ""), entry.get("destination", "")
         if source.startswith("/docs/") and page_exists(pages_dir, source):
             errors.append(f"Redirect source shadows a page: {source}")
+        if VERSIONED_URL.match(destination):
+            continue
         if destination.startswith("/docs/") and not page_exists(pages_dir, destination):
             errors.append(f"Redirect destination has no page: {source} -> {destination}")
     return errors

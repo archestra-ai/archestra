@@ -1112,6 +1112,28 @@ describe("GET /api/connection-setups/script/:token", () => {
     });
   });
 
+  test("a pending setup follows changes to the member's skill grants", async () => {
+    const skill = await seedSkill({ organizationId, name: "shared-guide" });
+    const { rawToken } = await createSetup({
+      clientId: "chatgpt",
+      baseUrl: "http://localhost:9000/v1",
+      skills: { skillIds: [skill.id], ttlDays: null },
+    });
+
+    const key = { organizationId, resource: "skill" as const, scope: skill.id };
+    const policy = await ResourcePermissionPolicyModel.find(key);
+    if (!policy) throw new Error("Missing skill policy");
+    await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: policy.revision,
+      grants: [],
+    });
+    expect((await fetchScript(rawToken)).statusCode).toBe(410);
+    expect(
+      await SkillShareLinkModel.listByOrganization({ organizationId }),
+    ).toHaveLength(0);
+  });
+
   test("a caller who cannot read skills at all is refused up front", async ({
     makeAgent,
   }) => {

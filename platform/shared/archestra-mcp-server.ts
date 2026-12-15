@@ -65,8 +65,6 @@ export const TOOL_EDIT_TEAM_SHORT_NAME = "edit_team";
 export const TOOL_DELETE_TEAM_SHORT_NAME = "delete_team";
 export const TOOL_LIST_TEAM_MEMBERS_SHORT_NAME = "list_team_members";
 export const TOOL_ADD_TEAM_MEMBER_SHORT_NAME = "add_team_member";
-export const TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME =
-  "update_team_member_role";
 export const TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME = "remove_team_member";
 export const TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME =
   "list_team_external_groups";
@@ -153,6 +151,27 @@ export const TOOL_GET_LLM_INTERACTION_SHORT_NAME = "get_llm_interaction";
 export const TOOL_LIST_LLM_SESSIONS_SHORT_NAME = "list_llm_sessions";
 export const TOOL_GET_TEAM_STATISTICS_SHORT_NAME = "get_team_statistics";
 export const TOOL_GET_LLM_USAGE_SHORT_NAME = "get_llm_usage";
+export const TOOL_GET_LLM_PROXY_STATISTICS_SHORT_NAME =
+  "get_llm_proxy_statistics";
+export const TOOL_GET_AGENT_STATISTICS_SHORT_NAME = "get_agent_statistics";
+export const TOOL_GET_MODEL_STATISTICS_SHORT_NAME = "get_model_statistics";
+export const TOOL_GET_USER_STATISTICS_SHORT_NAME = "get_user_statistics";
+export const TOOL_GET_MY_STATISTICS_SHORT_NAME = "get_my_statistics";
+export const TOOL_GET_MY_USAGE_BREAKDOWN_SHORT_NAME = "get_my_usage_breakdown";
+export const TOOL_GET_APP_STATISTICS_SHORT_NAME = "get_app_statistics";
+export const TOOL_GET_SKILL_STATISTICS_SHORT_NAME = "get_skill_statistics";
+export const TOOL_GET_OVERVIEW_STATISTICS_SHORT_NAME =
+  "get_overview_statistics";
+export const TOOL_GET_COST_STATISTICS_SHORT_NAME = "get_cost_statistics";
+export const TOOL_GET_COST_SAVINGS_STATISTICS_SHORT_NAME =
+  "get_cost_savings_statistics";
+export const TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME =
+  "get_mcp_tool_call_usage";
+export const TOOL_GET_AGENT_USAGE_SHORT_NAME = "get_agent_usage";
+export const TOOL_GET_APP_USAGE_SHORT_NAME = "get_app_usage";
+export const TOOL_GET_SKILL_USAGE_SHORT_NAME = "get_skill_usage";
+export const TOOL_GET_MODEL_USAGE_SHORT_NAME = "get_model_usage";
+export const TOOL_GET_MY_MODEL_USAGE_SHORT_NAME = "get_my_model_usage";
 export const TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME = "get_llm_session_logs";
 export const TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME =
   "bulk_assign_tools_to_agents";
@@ -388,7 +407,6 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_DELETE_TEAM_SHORT_NAME,
   TOOL_LIST_TEAM_MEMBERS_SHORT_NAME,
   TOOL_ADD_TEAM_MEMBER_SHORT_NAME,
-  TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME,
   TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME,
   TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME,
   TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME,
@@ -459,6 +477,23 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
   TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
   TOOL_GET_LLM_USAGE_SHORT_NAME,
+  TOOL_GET_LLM_PROXY_STATISTICS_SHORT_NAME,
+  TOOL_GET_AGENT_STATISTICS_SHORT_NAME,
+  TOOL_GET_MODEL_STATISTICS_SHORT_NAME,
+  TOOL_GET_USER_STATISTICS_SHORT_NAME,
+  TOOL_GET_MY_STATISTICS_SHORT_NAME,
+  TOOL_GET_MY_USAGE_BREAKDOWN_SHORT_NAME,
+  TOOL_GET_APP_STATISTICS_SHORT_NAME,
+  TOOL_GET_SKILL_STATISTICS_SHORT_NAME,
+  TOOL_GET_OVERVIEW_STATISTICS_SHORT_NAME,
+  TOOL_GET_COST_STATISTICS_SHORT_NAME,
+  TOOL_GET_COST_SAVINGS_STATISTICS_SHORT_NAME,
+  TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME,
+  TOOL_GET_AGENT_USAGE_SHORT_NAME,
+  TOOL_GET_APP_USAGE_SHORT_NAME,
+  TOOL_GET_SKILL_USAGE_SHORT_NAME,
+  TOOL_GET_MODEL_USAGE_SHORT_NAME,
+  TOOL_GET_MY_MODEL_USAGE_SHORT_NAME,
   TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME,
   TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME,
   TOOL_BULK_REMOVE_TOOLS_FROM_AGENTS_SHORT_NAME,
@@ -585,6 +620,8 @@ export const ARCHESTRA_TOOL_GROUPS = [
   { id: "llm", label: "LLM Configuration" },
   { id: "limits", label: "Limits" },
   { id: "logs", label: "Logs" },
+  // Aggregated usage and cost reports, apart from the per-request logs.
+  { id: "usage", label: "Usage" },
   { id: "tool_assignment", label: "Tool Assignment" },
   { id: "knowledge_management", label: "Knowledge Management" },
   { id: "chat", label: "Chat" },
@@ -690,7 +727,6 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   delete_team: "teams",
   list_team_members: "teams",
   add_team_member: "teams",
-  update_team_member_role: "teams",
   remove_team_member: "teams",
   list_team_external_groups: "teams",
   add_team_external_group: "teams",
@@ -760,8 +796,25 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   list_llm_interactions: "logs",
   get_llm_interaction: "logs",
   list_llm_sessions: "logs",
-  get_team_statistics: "logs",
-  get_llm_usage: "logs",
+  get_team_statistics: "usage",
+  get_llm_usage: "usage",
+  get_llm_proxy_statistics: "usage",
+  get_agent_statistics: "usage",
+  get_model_statistics: "usage",
+  get_user_statistics: "usage",
+  get_my_statistics: "usage",
+  get_my_usage_breakdown: "usage",
+  get_app_statistics: "usage",
+  get_skill_statistics: "usage",
+  get_overview_statistics: "usage",
+  get_cost_statistics: "usage",
+  get_cost_savings_statistics: "usage",
+  get_mcp_tool_call_usage: "usage",
+  get_agent_usage: "usage",
+  get_app_usage: "usage",
+  get_skill_usage: "usage",
+  get_model_usage: "usage",
+  get_my_model_usage: "usage",
   get_llm_session_logs: "logs",
 
   bulk_assign_tools_to_agents: "tool_assignment",

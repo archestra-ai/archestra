@@ -401,6 +401,9 @@ impl World {
                         Entry::Item { label, .. } => format!("[{label}]"),
                         Entry::Submenu { label, .. } => format!("{label} >"),
                         Entry::Stated { label, .. } => label,
+                        Entry::Switch { label, on, .. } => {
+                            format!("[{}] {label}", if on { "x" } else { " " })
+                        }
                     }));
                     Some(lines)
                 }

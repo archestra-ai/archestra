@@ -128780,6 +128780,15 @@
                         ]
                       }
                     },
+                    "startFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "exclude"
+                        ]
+                      }
+                    },
                     "setupRefresh": {
                       "type": "boolean"
                     },
@@ -129016,6 +129025,7 @@
                     "minProgramVersion",
                     "mcpToolPrefix",
                     "resultFields",
+                    "startFields",
                     "setupRefresh",
                     "icon",
                     "apps"
@@ -211309,6 +211319,19 @@
                               "type": "string",
                               "format": "uuid",
                               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "exclude": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "tools",
+                                  "skills",
+                                  "proxy",
+                                  "plugins"
+                                ]
+                              },
+                              "maxItems": 4
                             }
                           },
                           "required": [
@@ -215566,6 +215589,27 @@
                               "exclude",
                               "gateway",
                               "plugins"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "fromProgram": {
+                            "type": "object",
+                            "properties": {
+                              "exclude": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "skills",
+                                    "proxy",
+                                    "plugins"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "exclude"
                             ],
                             "additionalProperties": false
                           },

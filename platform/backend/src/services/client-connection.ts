@@ -379,11 +379,15 @@ class ClientConnectionService {
           deviceName: pending.deviceName ?? null,
           ...viewer(),
         })
-      ).map((client) =>
-        pending.fromPage?.clientId === client.clientId
-          ? { ...client, fromPage: pending.fromPage.choices }
-          : client,
-      ),
+      ).map((client) => {
+        if (pending.fromPage?.clientId === client.clientId) {
+          return { ...client, fromPage: pending.fromPage.choices };
+        }
+        const exclude = pending.clients.find(
+          (asked) => asked.clientId === client.clientId,
+        )?.exclude;
+        return exclude ? { ...client, fromProgram: { exclude } } : client;
+      }),
     };
   }
 }
@@ -428,6 +432,8 @@ interface BatchPending {
     clientId: ConnectionSetupClientId;
     mode: ConnectClientMode;
     previousSetupId?: string;
+    /** The parts the program asked the row to start without. */
+    exclude?: ConnectSetupPart[];
   }>;
   platform: ConnectionSetupPlatform;
   deviceName?: string;

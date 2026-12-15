@@ -116,6 +116,7 @@ impl Setup {
             revoke_token: "revoke".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         };
         receipt.save(setup.home()).expect("receipt");
         setup

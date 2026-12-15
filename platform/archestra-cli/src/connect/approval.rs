@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::plan::{PROGRAM_VERSION, Plan, PlanError};
+use super::plan::{PROGRAM_VERSION, Part, Plan, PlanError};
 use super::remote::{Remote, RemoteError};
 
 /// The time between two polls is what Archestra asks for, inside these
@@ -25,6 +25,9 @@ pub struct RequestedApp {
     pub mode: Mode,
     /// The setup of the receipt, when it is of this deployment.
     pub previous_setup_id: Option<String>,
+    /// The parts the approval starts the app without. Sent only where the
+    /// manifest's `startFields` lists `exclude`: the body is strict.
+    pub exclude: Option<Vec<Part>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +135,10 @@ pub async fn start(
             let mut client = json!({ "clientId": app.client_id, "mode": app.mode.name() });
             if let Some(setup_id) = &app.previous_setup_id {
                 client["previousSetupId"] = json!(setup_id);
+            }
+            if let Some(exclude) = &app.exclude {
+                let names: Vec<&str> = exclude.iter().map(|part| part.name()).collect();
+                client["exclude"] = json!(names);
             }
             client
         })

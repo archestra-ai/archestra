@@ -378,6 +378,7 @@ fn request() -> ConnectRequest {
     ConnectRequest {
         base_url: BASE_URL.to_owned(),
         adopted: Vec::new(),
+        off: Vec::new(),
     }
 }
 
@@ -606,6 +607,42 @@ fn full_plan() -> Plan {
         {"id": "check", "type": "fileWrite", "part": "launch", "path": file("archestraDir", "startup/claude-code.json"), "content": "{\"v\": 1}\n"},
         profile_block("claude() { command claude \"$@\"; }\n")
     ]))
+}
+
+/// A part turned off on this computer leaves the plan with its steps; with
+/// the tools goes the sign-in to the MCP gateway.
+#[test]
+fn a_plan_without_parts_has_none_of_their_steps() {
+    let full = full_plan();
+    assert!(full.shown_parts().contains(&Part::Proxy));
+    assert_eq!(full.without_parts(&[]), full);
+
+    let no_proxy = full.without_parts(&[Part::Proxy]);
+    assert!(!no_proxy.shown_parts().contains(&Part::Proxy));
+    assert!(
+        no_proxy
+            .steps
+            .iter()
+            .all(|step| step.part != Some(Part::Proxy))
+    );
+    assert_eq!(
+        no_proxy.steps.len(),
+        full.steps
+            .iter()
+            .filter(|step| step.part != Some(Part::Proxy))
+            .count()
+    );
+    assert_eq!(no_proxy.ending.sign_in, full.ending.sign_in);
+
+    let no_tools = full.without_parts(&[Part::Tools, Part::Launch]);
+    assert_eq!(
+        no_tools.shown_parts(),
+        full.shown_parts()
+            .into_iter()
+            .filter(|part| !matches!(part, Part::Tools | Part::Launch))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(no_tools.ending.sign_in, None);
 }
 
 #[test]
@@ -1501,6 +1538,7 @@ fn adopted_entries_count_as_the_old_receipt() {
             &ConnectRequest {
                 base_url: BASE_URL.to_owned(),
                 adopted,
+                off: Vec::new(),
             },
         )
         .expect("connect");
@@ -1681,6 +1719,7 @@ fn a_profile_file_an_earlier_setup_made_goes_with_the_block_that_replaced_its_ow
             &ConnectRequest {
                 base_url: BASE_URL.to_owned(),
                 adopted,
+                off: Vec::new(),
             },
         )
         .expect("connect");

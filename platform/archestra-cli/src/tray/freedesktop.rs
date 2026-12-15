@@ -290,6 +290,21 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.children = children(entries, &name, ids);
                 node
             }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // By its action's app and part: the id stays when the part
+                // turns on or off.
+                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                node.label = label_text(label);
+                node.icon = Some(Icon::sign(*sign));
+                node.action = Some(action.clone());
+                node.toggle = Some(Toggle::Check(*on));
+                node
+            }
             Entry::Stated { label, sign } => {
                 // By its label: its sign changes with the state.
                 let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
@@ -309,6 +324,7 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 fn action_key(action: &Action) -> String {
     match action {
         Action::AtLogin { .. } => "AtLogin".to_owned(),
+        Action::TogglePart { app, part, .. } => format!("TogglePart {app} {part}"),
         action => format!("{action:?}"),
     }
 }
@@ -809,6 +825,7 @@ mod tests {
                         state: "Working…".to_owned(),
                         sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        part: None,
                     }],
                 },
                 AppLine {
@@ -1597,6 +1614,7 @@ mod tests {
                     attention: false,
                     note: None,
                     indent: false,
+                    part: None,
                 },
                 crate::tray::status::Row {
                     label: "Plugins".to_owned(),
@@ -1605,6 +1623,7 @@ mod tests {
                     attention: true,
                     note: Some("Install the plugin.".to_owned()),
                     indent: false,
+                    part: None,
                 },
                 crate::tray::status::Row {
                     label: "Sign-in to the MCP gateway".to_owned(),
@@ -1613,6 +1632,7 @@ mod tests {
                     attention: true,
                     note: None,
                     indent: false,
+                    part: None,
                 },
             ],
             running: false,

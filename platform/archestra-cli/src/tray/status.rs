@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::Value;
 
 use super::model::{SIGN_IN_ITEM, Sign, Step as MenuStep, branded};
-use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, SIGN_IN_FAILED};
+use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, PART_OFF, SIGN_IN_FAILED};
 use crate::connect::status::{AppStatus as Setup, SIGN_IN_LABEL};
 use crate::contexts::sentence;
 
@@ -116,6 +116,8 @@ pub enum StepState {
     SigningOut,
     /// The sign-in: the earlier sign-in of the app is cleared.
     SignedOut,
+    /// A part that the person turned off on this computer.
+    Off,
 }
 
 impl StepState {
@@ -134,6 +136,7 @@ impl StepState {
             Self::NeedsStep(_) if step == Step::SignIn => "Needed",
             Self::NeedsStep(_) => "Needs a step",
             Self::SignedOut => "Signed out",
+            Self::Off => "Off",
             Self::Done => match (step, kind) {
                 (Step::Approval, _) => "Approved",
                 (Step::Part, Kind::Disconnect) => "Disconnected",
@@ -160,7 +163,7 @@ impl StepState {
     /// The state as the picture of a line of the menu.
     pub fn sign(&self) -> Sign {
         match self {
-            Self::Waiting | Self::Cancelled => Sign::Off,
+            Self::Waiting | Self::Cancelled | Self::Off => Sign::Off,
             Self::Working | Self::SigningOut => Sign::Working,
             Self::Done | Self::SignedOut => Sign::On,
             Self::NeedsStep(_) => Sign::Needs,
@@ -414,6 +417,44 @@ impl End {
         }
     }
 
+    /// A part of an app's setup that turned on or off.
+    pub fn part_switched(app: &str, part: &str, on: bool) -> Self {
+        let state = if on { "on" } else { "off" };
+        Self {
+            text: format!("{part} of {app} is {state}."),
+            failed: false,
+            title: format!("{part} of {app} is {state}"),
+            body: None,
+        }
+    }
+
+    /// A switch of a part that the person cancelled.
+    pub fn part_cancelled(app: &str, part: &str, on: bool) -> Self {
+        let state = if on { "off" } else { "on" };
+        Self {
+            text: format!("Cancelled. {part} of {app} stays {state}."),
+            failed: false,
+            title: format!("{part} of {app} stays {state}"),
+            body: Some(NOTHING_CHANGED.to_owned()),
+        }
+    }
+
+    /// A switch of a part that did not happen: `reason`, as the run said
+    /// it. Turning on a part the setup lacks waits for an approval that
+    /// was not given.
+    pub fn part_not_switched(app: &str, part: &str, on: bool, reason: Option<String>) -> Self {
+        let title = format!(
+            "{part} of {app} could not be turned {}",
+            if on { "on" } else { "off" }
+        );
+        Self {
+            body: reason.as_deref().and_then(|reason| without(reason, &title)),
+            text: reason.unwrap_or_else(|| format!("{title}.")),
+            failed: true,
+            title,
+        }
+    }
+
     /// A disconnect that failed: `reason`, as the run said it.
     pub fn still_connected(app: &str, reason: Option<String>) -> Self {
         let title = format!("{app} is still connected");
@@ -620,6 +661,9 @@ pub struct Row {
     pub note: Option<String>,
     /// A step of one app among several.
     pub indent: bool,
+    /// The part of the setup the row is (`tools`, `proxy`, …). `None`: the
+    /// row of the approval, the sign-in, an app or an update.
+    pub part: Option<String>,
 }
 
 /// The window, ready to draw.
@@ -789,6 +833,7 @@ impl RunStatus {
                 label: part.label.clone(),
                 state: match part.state.as_str() {
                     PART_DONE => StepState::Done,
+                    PART_OFF => StepState::Off,
                     PART_NEEDS_STEP => {
                         StepState::NeedsStep(part.detail.clone().unwrap_or_default())
                     }
@@ -1468,6 +1513,7 @@ impl RunStatus {
             (!note.is_empty() && !in_body).then(|| note.to_owned())
         };
         let row = |step: Step, label: &str, state: &StepState, kind: Kind, indent: bool| Row {
+            part: None,
             label: label.to_owned(),
             state: state.words(step, kind, running).to_owned(),
             sign: state.sign(),
@@ -1534,6 +1580,7 @@ impl RunStatus {
                     attention: reason.is_some(),
                     note: said(reason),
                     indent: false,
+                    part: None,
                 });
             }
             // The words of a part say which way its client goes.
@@ -1546,10 +1593,10 @@ impl RunStatus {
                 .sign_in
                 .as_ref()
                 .map(|state| row(Step::SignIn, SIGN_IN_LABEL, state, kind, several));
-            let parts = steps
-                .parts
-                .iter()
-                .map(|part| row(Step::Part, &part.label, &part.state, kind, several));
+            let parts = steps.parts.iter().map(|part| Row {
+                part: Some(part.part.clone()),
+                ..row(Step::Part, &part.label, &part.state, kind, several)
+            });
             // The rows in the order of the run: a disconnect clears the
             // sign-in first.
             if kind == Kind::Disconnect {
@@ -1695,6 +1742,7 @@ pub fn setup_steps(setup: &Setup) -> Vec<MenuStep> {
             state: row.state,
             sign: row.sign,
             note: None,
+            part: row.part,
         })
         .collect()
 }
@@ -3420,8 +3468,8 @@ mod tests {
         assert_eq!(
             setup_steps(&setup(Some(SIGN_IN_NEEDED))),
             [
-                MenuStep::of("Tools", "Connected", Sign::On),
-                MenuStep::of("Plugins", "Needs a step", Sign::Needs),
+                MenuStep::of("Tools", "Connected", Sign::On).for_part("tools"),
+                MenuStep::of("Plugins", "Needs a step", Sign::Needs).for_part("plugins"),
                 MenuStep::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ]
         );

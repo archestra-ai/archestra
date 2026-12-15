@@ -50,10 +50,16 @@ second body shape, and redeems a plan instead of a script.
    (public): the apps, how to find each one, the paths each setup may change,
    each app's setup revision, and the served program's version and hash.
 2. `POST /api/client-connections` with `{ clients: [{ clientId, mode,
-   previousSetupId? }], platform, deviceName?, programVersion? }`
+   previousSetupId?, exclude? }], platform, deviceName?, programVersion? }`
    starts a batch request. Every app must have a plan builder
    (`services/agent-connection-setup/plans`); the shown-apps setting is not
-   checked.
+   checked. `exclude` is the parts an app's row starts without: the program
+   sends it when the person turns on a part that the app's setup does not
+   have (`archestra connect <app> --part <part>`, or a click in the tray
+   menu), with the parts the app has on that computer plus the new one. The
+   review reports it as `fromProgram`; the Connect page's choices
+   (`fromPage`) win over it. The manifest lists `exclude` in `startFields`;
+   a program sends it nowhere else, since the body is strict.
 3. The program opens the verification path in a browser tab, as the installer
    does. `GET /api/client-connections/:id` returns `kind: "batch"` and, per app, the
    earlier choices to start from: the receipt's setup when it is the caller's

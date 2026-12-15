@@ -21,12 +21,13 @@ archestra bridge status
 archestra bridge enable-auto-start
 archestra bridge disable-auto-start
 archestra setup
+archestra status
 archestra tray
 archestra update
 archestra uninstall
 ```
 
-The commands of a component are `archestra <component> <action>`. `connect`, `disconnect`, `context`, `setup`, `tray`, `update` and `uninstall` are commands of the program: there is no update or uninstall of the MCP bridge alone. `archestra --version` shows the version.
+The commands of a component are `archestra <component> <action>`. `connect`, `disconnect`, `context`, `setup`, `status`, `tray`, `update` and `uninstall` are commands of the program: there is no update or uninstall of the MCP bridge alone. `archestra --version` shows the version.
 
 No command needs an address: each one uses the Archestra of the current context. See [Contexts](#contexts).
 
@@ -41,6 +42,7 @@ No command needs an address: each one uses the Archestra of the current context.
 | `bridge enable-auto-start` | Turns auto-start on: the MCP bridge starts at each login. | What runs now. |
 | `bridge disable-auto-start` | Turns auto-start off. | What runs now. |
 | `setup` | Does what a first `connect` does before the apps: takes the download's Archestra, installs the program, and makes `archestra://` links open it. On Windows a double-click on the downloaded program runs it. See [Setup and the double-click](#setup-and-the-double-click). | The apps: it connects none. |
+| `status` | Prints what the menu of the tray icon shows: the current deployment, each app that the program connects with the state of each part of its setup and its sign-in, and the local MCP bridge, each with the sign and the words of its line in the menu (`tray::model::overview`). `--json` prints the same tree for scripts: `deployment`, `clients` and `bridge`, each a line with `label`, `state`, `sign` (`on`, `off`, `working`, `needs`, `failed`, `missing`) and its `lines`; a client line has its `id`, and a step that turns on and off has its `part`. Like the tray icon, it checks the deployment and asks each connected app whether it is signed in. | Everything: it only reads. A run that the tray icon has in work does not show. |
 | `tray` | Windows, macOS, and Linux desktops with a tray: shows the Archestra icon in the notification area (the menu bar on macOS, the system tray on Linux), with a menu that runs these commands. See [The tray icon](#the-tray-icon). | What it does not run. Quit leaves the MCP bridge and the apps as they are. |
 | `update` | Gets the program that Archestra serves now, and starts the MCP bridge again with it. | Auto-start, the config file and the device key. The setups of the apps. |
 | `uninstall` | Disconnects the apps, then removes the program with the MCP bridge from the computer. | MCP servers and other programs on the computer. |
@@ -254,8 +256,10 @@ With no `~/.archestra/contexts.json`, the program works from the files of before
 archestra connect [--host <host> | --context <name> | --url <url>] [--yes | --all | --again] [--no-sign-in] [--list [--json]] [--no-open]
 archestra connect <app> [--host <host> | --context <name> | --url <url>] [--yes] [--no-sign-in] [--no-open]
 archestra connect <app> --sign-in [--yes]
+archestra connect <app> --part <part> [--part <part>…] [--yes] [--no-open]
 archestra disconnect [--yes | --all] [--forget] [--list [--json]]
 archestra disconnect <app> [--forget] [--yes]
+archestra disconnect <app> --part <part> [--part <part>…] [--yes]
 ```
 
 `<app>` is an id of `src/connect/apps.rs`, for example `claude-code`. `archestra connect --help` lists the ids.
@@ -299,6 +303,15 @@ archestra disconnect <app> [--forget] [--yes]
 - `--list` shows the statuses and changes nothing, also in `~/.archestra/contexts.json`. `--json` prints them as JSON.
 - With no person at the terminal, a run needs `--yes`, `--list` or an `<app>`.
 - Exit codes: 0 when every chosen app succeeded or there was nothing to do, 1 when an app failed, 2 when the command line asks for something the run cannot do.
+
+### One part of an app
+
+`<part>` is `tools` (the MCP gateway; also `gateway`, `mcp`), `proxy` (the LLM proxy; also `llm-proxy`), `skills`, `plugins` or `launch` (the launch check). The tray icon runs the same commands for a click on a part of a connected app (see [The tray icon](#the-tray-icon)).
+
+- `disconnect <app> --part <part>` takes only the steps of that part off the computer (`removal::disconnect_parts`, as the launch check does part by part) and keeps the rest connected. The receipt drops the part from `parts`, keeps it in `off`, and drops the sign-in with the tools. With no resource part left (the launch check alone serves the others), the app is disconnected as a whole, as `disconnect <app>` does. Archestra is not told: the setup there is the same.
+- `connect <app> --part <part>` turns the part on again. A part that the setup gives connects again with no approval: the program gets the setup's fresh plan (`POST /api/client-connections/refresh`) and sets the app up with every part but the ones still kept off. A part that the setup does not give needs the approval in the browser: the row of the app starts from the parts that are on here, plus the new one (`exclude` of the app in `POST /api/client-connections`, which the deployment takes where its manifest lists `exclude` in `startFields`; the review names it `fromProgram`). The parts kept off here stay off in the new setup.
+- A connect of the whole app (`connect <app>`, "Reconnect") keeps the parts that are off. `--part` goes with one `<app>`, and not with `--list`, `--all`, `--again`, `--sign-in`, `--run` or `--forget`.
+- `--list`, `status` and the menu show a part that is off as "Off" (`off` in `--list --json`).
 
 ### One app, all or nothing
 
@@ -481,6 +494,7 @@ In the sketch `●` is a green dot, `○` a grey ring, `!` an amber dot with an 
 - A connect, a disconnect and a sign-in, from the menu or from a link, show a status window that follows the `--events` of the run, on one left edge and in three styles of text. The title says what the person does now or what happened ("Approve in your browser", "Connecting Claude Code", "Claude Code is disconnected from Acme AI"); a body under it only when it adds a reason or a next step; while the approval waits, the code to compare alone on its line, twice the size of the text, in a font of fixed pitch. Then one row per step with its state on the right: the approval in the browser, each part of the setup with the labels of the program, and the sign-in to the MCP gateway. The states say what happened to each step: Waiting, Working…, Waiting for you (the approval and the sign-in, which the person does in the browser), Approved, Connected, Disconnected, Needs a step, Signed in, Signed out, Needed, Failed, Cancelled, and Not started for a step that a run that ended did not reach. A note under a step only says what it needs or why it failed. When the browser did not open, the address shows under the code, with "Copy address" beside Cancel. Cancel of a connect or a disconnect asks the run to take back what it did (`--cancel-on-stdin`): the title says "Putting back what was changed" and there is no second Cancel until the run ends; Cancel of a sign-in ends it at once. A desktop with no status window shows the run in the menu: the line of each client of the run has Cancel, and says "Cancelling…" after it. Close and Details (every line, with Copy) come at the end. Closing the window does not cancel the run. One window per app: a second connect of the app brings its window to the front. `src/tray/status.rs` turns the events into the rows; `src/tray/windows/status_window.rs` draws them.
 - The end is a notification only when the window is closed; a failure has its first line there, and a click on it shows every line of the run with Copy.
 - A connect is done when the app's receipt has a new setup: the app then reads "Connected", or "Sign-in needed" when its receipt says that the sign-in did not happen. A denied approval changes nothing, and the window says so. A cancelled connect or disconnect takes back what it did, and its end says what its last lines say: "Cancelled. Nothing was changed." (a disconnect: "Cancelled. `<app>` stays connected."), or "Cancelled." with what the run could not put back. A run that the tray icon ended after 5 minutes, before it said either, ends "Cancelled. The run ended before it put everything back. Check your clients in the menu."
+- Each part in the submenu of a connected app is a switch, with a check mark while it is on: a click on a part that is on asks "Turn off `<part>` for `<app>`?" and runs `disconnect <app> --part <part> --yes --events --cancel-on-stdin`; a click on a part that is off runs `connect <app> --part <part> --yes --context <current> --events --cancel-on-stdin`, which opens the approval only for a part that the setup does not give (see [One part of an app](#one-part-of-an-app)). The sign-in to the MCP gateway is no switch: its own line signs in. A part that the setup never had has no line yet; `connect <app> --part <part>` adds it.
 - The submenu of a connected app lists its parts and the sign-in with their states (a sign before each; in words the state at the right edge), as the receipt and the app say them (`connect::status`; the app is asked at the start, every 10 minutes and after each run). "Show status…" is there only when its window says more than these lines: during a run (the window has the details and Cancel), after a run that failed (why), and for a setup with a step that needs the person or failed (what to do). A setup with every step done has none. "Reconnect" (`connect <app> --yes --context <current> --events`, which sets the client up again) is there on the same condition: it finishes or repairs a setup, and a whole one has nothing to repair.
 - One tray icon runs for each user: it holds `~/.archestra/tray/tray.lock`. A second start ends at once.
 - The first start puts it in the start at login: on Windows the `Run` value `ArchestraTray` = `"<program>" tray --foreground`. "Start at login" in the menu turns it off and on, and it is the one switch for all that starts at login: the MCP bridge of the connected deployment follows it. At its start and after each run the tray icon turns the start at login of the MCP bridge on or off to match (`actions::keep_bridge_login`, the same change as `bridge enable-auto-start` and `bridge disable-auto-start`), on a computer that is linked to the connected deployment. The MCP bridge keeps its own `Run` value, which the tray icon sets.

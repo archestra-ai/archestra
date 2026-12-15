@@ -54,13 +54,14 @@ export interface RowStart {
  * The row starts from the choices the person made on the Connect page when
  * its click started the request: they just made them. Else from the app's
  * earlier setup when the request has one, else from the Connect page
- * defaults. How models authenticate and the base URL are not carried over:
+ * defaults; with the parts the program asked for when the person turned a
+ * part on in the terminal or the tray icon. How models authenticate and the base URL are not carried over:
  * an admin decides the first, and the page the second.
  */
 export function rowStart(app: RequestedApp): RowStart {
   const earlier = earlierStart(app);
   const page = app.fromPage;
-  if (!page) return earlier;
+  if (!page) return withProgramParts(earlier, app.fromProgram);
   return {
     exclude: OPTIONAL_PARTS.filter((part) => page.exclude.includes(part)),
     // The page picks no skills one by one, nor a model: those stay the
@@ -69,6 +70,29 @@ export function rowStart(app: RequestedApp): RowStart {
     gatewayId: page.gateway ?? earlier.gatewayId,
     provider: earlier.provider,
     pluginSlugs: page.plugins,
+  };
+}
+
+/**
+ * The earlier start with the parts the program asked for. A part that the
+ * earlier setup left out starts from the defaults of that part: nothing of
+ * it was picked before.
+ */
+function withProgramParts(
+  earlier: RowStart,
+  program: RequestedApp["fromProgram"],
+): RowStart {
+  if (!program) return earlier;
+  const turnedOn = (part: ConnectSetupPart) =>
+    earlier.exclude.includes(part) && !program.exclude.includes(part);
+  return {
+    ...earlier,
+    exclude: OPTIONAL_PARTS.filter((part) => program.exclude.includes(part)),
+    preset: {
+      model: turnedOn("proxy") ? null : earlier.preset.model,
+      skillIds: turnedOn("skills") ? null : earlier.preset.skillIds,
+      pluginIds: turnedOn("plugins") ? null : earlier.preset.pluginIds,
+    },
   };
 }
 
@@ -129,6 +153,8 @@ export function rowStartsFrom(params: {
       : `You revoked its access in ${appName}. Approving connects it again.`;
   if (app.mode !== "update") return null;
   if (app.fromPage) return "Starts from your choices on the Connect page.";
+  if (app.fromProgram)
+    return "Starts from its current setup, with the parts you turned on.";
   if (!app.previous) return "Starts from the default choices.";
   return app.previous.source === "receipt"
     ? "Starts from the choices of its current setup."

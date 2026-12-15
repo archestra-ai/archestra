@@ -12,7 +12,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use super::paths::Paths;
-use super::plan::{PROGRAM_VERSION, SignInCheck};
+use super::plan::{PROGRAM_VERSION, Part, SignInCheck};
 use super::undo::UndoEntry;
 
 /// The `format` of the receipts that this program writes and reads.
@@ -44,6 +44,13 @@ pub struct Receipt {
     /// Optional both ways, as `parts`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInStatus>,
+    /// The parts the person turned off on this computer
+    /// (`archestra disconnect <app> --part`). The setup in Archestra still
+    /// has them: each fresh plan of the setup is applied without them, until
+    /// `archestra connect <app> --part` turns them on again. Optional both
+    /// ways, as `parts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<Part>,
 }
 
 /// A part of a setup as it was left. The names and states are texts, so
@@ -65,6 +72,10 @@ pub struct PartStatus {
 /// The states of a part in a receipt.
 pub const PART_DONE: &str = "done";
 pub const PART_NEEDS_STEP: &str = "needs_step";
+/// A part that the person turned off on this computer: the setup has it,
+/// and it is not in place here. Only a status says it; a receipt keeps it
+/// in `off`.
+pub const PART_OFF: &str = "off";
 
 /// The sign-in of an app to the MCP gateway, as it was left, and how to do
 /// it again (`archestra connect <app> --sign-in`).
@@ -111,6 +122,60 @@ impl SignInStatus {
 }
 
 impl Receipt {
+    /// Each part this setup gives on this computer, or kept off here, with
+    /// whether it is on: the parts of the setup in the order shown.
+    pub fn part_switches(&self) -> Vec<(Part, bool)> {
+        Part::ALL
+            .into_iter()
+            .filter_map(|part| {
+                if self.off.contains(&part) {
+                    Some((part, false))
+                } else {
+                    self.parts
+                        .iter()
+                        .any(|status| status.part == part.name())
+                        .then_some((part, true))
+                }
+            })
+            .collect()
+    }
+
+    /// The parts of the setup with the ones turned off, in the order shown:
+    /// a turned-off part says [`PART_OFF`].
+    pub fn parts_with_off(&self) -> Vec<PartStatus> {
+        let mut parts = self.parts.clone();
+        parts.extend(self.off.iter().map(|part| PartStatus {
+            part: part.name().to_owned(),
+            label: part.label().to_owned(),
+            state: PART_OFF.to_owned(),
+            detail: None,
+        }));
+        parts.sort_by_key(|status| {
+            Part::from_name(&status.part)
+                .and_then(|part| Part::ALL.iter().position(|all| *all == part))
+                .unwrap_or(Part::ALL.len())
+        });
+        parts
+    }
+
+    /// Records parts as turned off on this computer: they leave the parts
+    /// of the setup and join `off`.
+    pub fn turn_off(&mut self, parts: &[Part]) {
+        self.parts.retain(|status| {
+            Part::from_name(&status.part).is_none_or(|part| !parts.contains(&part))
+        });
+        for part in parts {
+            if !self.off.contains(part) {
+                self.off.push(*part);
+            }
+        }
+        self.off.sort();
+        // The sign-in is the MCP gateway's: it goes with the Tools part.
+        if parts.contains(&Part::Tools) {
+            self.sign_in = None;
+        }
+    }
+
     /// The parts and the sign-in as the result route takes them.
     pub fn result_details(&self) -> Value {
         let parts: Vec<Value> = self
@@ -230,6 +295,7 @@ mod tests {
             revoke_token: "t".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         }
     }
 
@@ -246,6 +312,49 @@ mod tests {
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         fs::write(&path, text).expect("write");
         load(home.path(), "claude-code")
+    }
+
+    /// A part turned off leaves the parts and joins `off`; the status shows
+    /// it as off, in its place. With the tools goes the sign-in. `off` is
+    /// kept through a save and a load, and a receipt with none writes none.
+    #[test]
+    fn a_part_turned_off_is_kept_as_off() {
+        let mut receipt = load_text(&fixture("claude-code-with-status.json"))
+            .expect("load")
+            .expect("a receipt");
+        assert!(!receipt.to_text().contains("\"off\""));
+        assert!(receipt.part_switches().iter().all(|(_, on)| *on));
+
+        receipt.turn_off(&[Part::Proxy]);
+        assert!(receipt.parts.iter().all(|part| part.part != "proxy"));
+        assert_eq!(receipt.off, [Part::Proxy]);
+        assert!(receipt.sign_in.is_some());
+        assert_eq!(
+            receipt.part_switches(),
+            [
+                (Part::Tools, true),
+                (Part::Proxy, false),
+                (Part::Skills, true),
+                (Part::Plugins, true),
+                (Part::Launch, true),
+            ]
+        );
+        let shown: Vec<(String, String)> = receipt
+            .parts_with_off()
+            .into_iter()
+            .map(|part| (part.part, part.state))
+            .collect();
+        assert_eq!(shown[1], ("proxy".to_owned(), PART_OFF.to_owned()));
+        assert_eq!(shown.len(), 5);
+
+        receipt.turn_off(&[Part::Tools, Part::Proxy]);
+        assert_eq!(receipt.off, [Part::Tools, Part::Proxy]);
+        assert_eq!(receipt.sign_in, None);
+
+        let again = load_text(&receipt.to_text())
+            .expect("load")
+            .expect("a receipt");
+        assert_eq!(again.off, [Part::Tools, Part::Proxy]);
     }
 
     /// A receipt as the program wrote it before parts and sign-in were

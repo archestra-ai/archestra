@@ -50,6 +50,11 @@ pub struct ConnectRequest {
     /// The entries of a setup from before receipts, in the shape of a
     /// receipt's. They count as the old receipt when the app has none.
     pub adopted: Vec<UndoEntry>,
+    /// The parts of the setup that the person keeps off on this computer.
+    /// The plan comes without their steps ([`Plan::without_parts`]); the
+    /// receipt records them, so that the next fresh plan leaves them out
+    /// too.
+    pub off: Vec<Part>,
 }
 
 /// A connect that committed.
@@ -767,6 +772,7 @@ impl AppSession<'_, '_> {
             undo: leftovers.iter().chain(&entries).cloned().collect(),
             revoke_token: plan.revoke_token.clone(),
             parts: part_statuses(plan, &warned),
+            off: request.off.clone(),
             // The command runs the sign-in after the commit, and records
             // how it ended.
             sign_in: plan.ending.sign_in.as_ref().map(|sign_in| SignInStatus {
@@ -945,6 +951,7 @@ impl AppSession<'_, '_> {
                     revoke_token: String::new(),
                     parts: Vec::new(),
                     sign_in: None,
+                    off: Vec::new(),
                 };
                 (receipt, false)
             }
@@ -1044,6 +1051,13 @@ impl AppSession<'_, '_> {
             rest[index] = None;
         }
         let mut reduced = receipt.clone();
+        // The parts that come off leave the parts of the setup: the list
+        // and the tray icon show what stays.
+        if let Some(parts) = parts {
+            reduced.parts.retain(|status| {
+                Part::from_name(&status.part).is_none_or(|part| !parts.contains(&part))
+            });
+        }
         let save = |reduced: &mut Receipt, rest: &[Option<UndoEntry>]| {
             reduced.undo = rest.iter().flatten().cloned().collect();
             if from_file && !reduced.undo.is_empty() {

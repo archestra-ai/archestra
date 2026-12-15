@@ -554,6 +554,13 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 }
             }
         }
+        Action::TogglePart { app, part, on } => {
+            if let (Some(app), Some(part)) =
+                (apps::find(app), crate::connect::plan::Part::from_name(part))
+            {
+                toggle_part(app, part, *on, seams);
+            }
+        }
         Action::UseContext { name } | Action::ConnectContext { name } => {
             if let Some(context) = known(home, name) {
                 confirmed(&Operation::Connect(&context), seams);
@@ -1060,6 +1067,69 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
     };
     end(seams, &tracked, outcome, ran.cancelled);
     disconnected
+}
+
+/// Turns one part of an app's setup on (`connect <app> --part <part>`) or
+/// off (`disconnect <app> --part <part>`). Turning off asks first; turning on
+/// a part that the setup does not have opens the approval in the browser.
+fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
+    let home = seams.env.home();
+    let Some(context) = current(home) else {
+        return seams.desktop.notify(no_current(home));
+    };
+    let product = product_of(&context);
+    if !on {
+        let question = Question {
+            text: format!("Turn off {} for {}?", part.label(), app.label),
+            yes: "Turn off".to_owned(),
+            no: "Cancel".to_owned(),
+        };
+        if !seams.desktop.ask(&question) {
+            return;
+        }
+    }
+    let cancel = Cancel::asking();
+    let job = if on {
+        Job::Connect(Some(app.id))
+    } else {
+        Job::Disconnect(app.id)
+    };
+    let Some(_running) = seams.runs.begin(job, cancel.clone()) else {
+        return busy(app.id, seams);
+    };
+    let start = if on {
+        RunStatus::connect_again((app.id, app.label), &product)
+    } else {
+        RunStatus::disconnect((app.id, app.label), &product)
+    };
+    let tracked = seams.runs.statuses().put(app.id, start);
+    seams.desktop.run_started(&tracked);
+    let mut arguments = vec![
+        if on { "connect" } else { "disconnect" },
+        app.id,
+        "--part",
+        part.name(),
+        "--yes",
+    ];
+    if on {
+        arguments.extend(["--context", &context.name]);
+    }
+    arguments.extend(["--events", CANCEL_OPTION]);
+    let ran = watched(seams, &arguments, &cancel, &tracked);
+    let switched = receipt::load(home, app.id)
+        .ok()
+        .flatten()
+        .map(|receipt| receipt.part_switches().contains(&(part, on)))
+        // Off with no receipt: the last part took the app off.
+        .unwrap_or(!on);
+    let outcome = if ran.cancelled {
+        End::part_cancelled(app.label, part.label(), on)
+    } else if ran.succeeded() && switched {
+        End::part_switched(app.label, part.label(), on)
+    } else {
+        End::part_not_switched(app.label, part.label(), on, failure(&tracked))
+    };
+    end(seams, &tracked, outcome, ran.cancelled);
 }
 
 /// A run over the clients of a deployment: one run of the program, with
@@ -2070,6 +2140,7 @@ mod tests {
             revoke_token: "token".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         }
         .save(home)
         .expect("a receipt");

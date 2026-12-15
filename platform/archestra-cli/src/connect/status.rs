@@ -10,7 +10,7 @@ use super::command::{CommandRunner, Limited, run_limited};
 use super::paths::{Environment, Paths};
 use super::plan::SignInCheck;
 use super::receipt::{
-    self, PART_DONE, PART_NEEDS_STEP, PartStatus, Receipt, ReceiptError, SIGN_IN_FAILED,
+    self, PART_DONE, PART_NEEDS_STEP, PART_OFF, PartStatus, Receipt, ReceiptError, SIGN_IN_FAILED,
     SIGN_IN_NEEDED, SIGNED_IN, SignInStatus,
 };
 use super::transaction::command_env;
@@ -81,7 +81,7 @@ pub fn status_of(env: &Environment, runner: &dyn CommandRunner, receipt: &Receip
         }
     });
     AppStatus {
-        parts: receipt.parts.clone(),
+        parts: receipt.parts_with_off(),
         sign_in,
     }
 }
@@ -89,7 +89,7 @@ pub fn status_of(env: &Environment, runner: &dyn CommandRunner, receipt: &Receip
 /// The status as the receipt recorded it, without asking the app.
 pub fn recorded(receipt: &Receipt) -> AppStatus {
     AppStatus {
-        parts: receipt.parts.clone(),
+        parts: receipt.parts_with_off(),
         sign_in: receipt.sign_in.as_ref().map(|status| SignInNow {
             status: status.clone(),
             asked: false,
@@ -132,6 +132,7 @@ pub fn part_line(part: &PartStatus) -> String {
     match part.state.as_str() {
         PART_DONE if detail.is_empty() => format!("{label}: Connected"),
         PART_DONE => format!("{label}: {detail}"),
+        PART_OFF => format!("{label}: Off"),
         PART_NEEDS_STEP => format!("{label}: Needs a manual step. {detail}")
             .trim_end()
             .to_owned(),

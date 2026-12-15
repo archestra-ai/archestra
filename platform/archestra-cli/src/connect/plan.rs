@@ -632,6 +632,26 @@ impl Plan {
             .collect()
     }
 
+    /// The plan without the steps of `off`: the parts the person turned
+    /// off on this computer. With Tools off, the sign-in to the MCP gateway
+    /// goes too. The ending keeps the lines of the parts that stay.
+    pub fn without_parts(&self, off: &[Part]) -> Self {
+        let mut plan = self.clone();
+        if off.is_empty() {
+            return plan;
+        }
+        plan.steps
+            .retain(|step| step.part.is_none_or(|part| !off.contains(&part)));
+        if off.contains(&Part::Tools) {
+            plan.ending.sign_in = None;
+        }
+        plan.ending.parts.retain(|line| {
+            let named = parts_named(&line.name);
+            named.is_empty() || named.iter().any(|part| !off.contains(part))
+        });
+        plan
+    }
+
     /// What the ending says of a part (for example `Added as "archestra"`).
     pub fn detail_of(&self, part: Part) -> Option<String> {
         self.ending

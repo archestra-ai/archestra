@@ -1026,6 +1026,7 @@ export const handlers: HttpHandler[] = [
     minProgramVersion: "0.2.0",
     mcpToolPrefix: "archestra__",
     resultFields: ["parts", "signIn"],
+    startFields: ["exclude"],
     setupRefresh: true,
     platformVersion: "1.6.0",
     icon: null,

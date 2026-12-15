@@ -82,6 +82,8 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     // The program sends the parts and the sign-in with a result only when
     // this lists both.
     expect(manifest.resultFields).toEqual(["parts", "signIn"]);
+    // The program sends the parts an app leaves out only when this lists it.
+    expect(manifest.startFields).toEqual(["exclude"]);
     // A setup of this deployment connects again with its token.
     expect(manifest.setupRefresh).toBe(true);
     // No icon logo and no favicon: the program keeps its own icon.

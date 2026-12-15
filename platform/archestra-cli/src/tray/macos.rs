@@ -760,6 +760,32 @@ fn add_entries(
                 item.setEnabled(true);
                 item
             }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // A part of a setup: its sign, and a check mark while it is
+                // on. A click turns it the other way.
+                let item = titled(mtm, label);
+                if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                    item.setImage(Some(&picture));
+                }
+                actions.push(action.clone());
+                item.setTag(actions.len() as isize);
+                // SAFETY: as for an item above: the controller lives for the
+                // life of the process.
+                unsafe {
+                    item.setTarget(Some(controller));
+                    item.setAction(Some(sel!(picked:)));
+                }
+                item.setEnabled(true);
+                if *on {
+                    item.setState(objc2_app_kit::NSControlStateValueOn);
+                }
+                item
+            }
             Entry::Stated { label, sign } => {
                 // Not disabled, which would make the sign faint: a line
                 // with no action, its text in the secondary colour.

@@ -852,6 +852,20 @@ fn build_menu(
                     icons.set_on_last(menu, *icon);
                 }
             }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // The sign stands in the check-mark column of Windows: the
+                // state says on or off at the right edge.
+                actions.push(action.clone());
+                let state = if *on { "On" } else { "Off" };
+                let text = format!("{}\t{state}", menu_text(label));
+                append(MF_STRING, actions.len(), Some(&text));
+                icons.set_on_last(menu, Icon::sign(*sign));
+            }
             Entry::Stated { label, sign } => {
                 // Not greyed and not disabled: Windows 11 draws the
                 // bitmap and the text of both in grey, and the sign is its

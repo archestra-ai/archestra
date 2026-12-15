@@ -36,6 +36,17 @@ export const BatchClientConnectionStartSchema = z.strictObject({
         mode: ConnectClientModeSchema,
         /** The receipt's setup id. Ignored unless it is the signed-in user's own. */
         previousSetupId: z.string().uuid().optional(),
+        /**
+         * The parts the person wants left out: the app's row starts without
+         * them. The program sends it when the person turned a part on that
+         * the setup does not have, with the parts the app has on this
+         * computer and that one. Sent only where the manifest's
+         * `startFields` lists it.
+         */
+        exclude: z
+          .array(z.enum(CONNECT_SETUP_PARTS))
+          .max(CONNECT_SETUP_PARTS.length)
+          .optional(),
       }),
     )
     .min(1)
@@ -111,6 +122,14 @@ export const ConnectionRequestClientSchema = z.object({
    * app. They win over `previous`: the person just made them.
    */
   fromPage: ConnectPageChoicesSchema.nullable(),
+  /**
+   * The parts the program asked for, when the person turned a part on in
+   * the terminal or the tray icon: the row starts from `previous` with
+   * these parts left out. `fromPage` wins over it.
+   */
+  fromProgram: z
+    .object({ exclude: z.array(z.enum(CONNECT_SETUP_PARTS)) })
+    .optional(),
   /**
    * A `current` app whose setup the user revoked in Manage: the page shows it
    * as disconnected, ticked. A `current` app that is not revoked is not shown.

@@ -259,6 +259,60 @@ describe("connect runs: the page follows the approval and the result", () => {
     ]);
   });
 
+  test("an app the program names parts for starts from them; the page's choices win", async () => {
+    const request = await startApproval({
+      clients: [
+        { clientId: "claude-code", mode: "update", exclude: ["skills"] },
+        { clientId: "codex", mode: "new" },
+      ],
+    });
+    const review = await app.inject({
+      url: `/api/client-connections/${request.id}`,
+    });
+    expect(review.statusCode, review.body).toBe(200);
+    const [claude, codex] = review.json().clients;
+    expect(claude).toEqual(
+      expect.objectContaining({
+        clientId: "claude-code",
+        fromPage: null,
+        fromProgram: { exclude: ["skills"] },
+      }),
+    );
+    expect(codex.fromProgram).toBeUndefined();
+
+    // The run of the Connect page names the app: its choices win.
+    const run = await takenRun("claude-code", { exclude: ["proxy"] });
+    const fromPage = await startApproval({
+      run,
+      clients: [
+        { clientId: "claude-code", mode: "update", exclude: ["skills"] },
+      ],
+    });
+    const pageReview = await app.inject({
+      url: `/api/client-connections/${fromPage.id}`,
+    });
+    const [onlyPage] = pageReview.json().clients;
+    expect(onlyPage.fromPage).toEqual({
+      exclude: ["proxy"],
+      gateway: null,
+      plugins: null,
+    });
+    expect(onlyPage.fromProgram).toBeUndefined();
+
+    // An unknown part is refused: the body is strict.
+    const unknown = await app.inject({
+      method: "POST",
+      url: "/api/client-connections",
+      payload: {
+        clients: [
+          { clientId: "claude-code", mode: "new", exclude: ["launch"] },
+        ],
+        platform: "windows",
+      },
+    });
+    expect(unknown.statusCode).toBe(400);
+  });
+
   test("a failed setup fails the run; a program of before reports no parts", async () => {
     const run = await takenRun();
     const request = await startApproval({ run });

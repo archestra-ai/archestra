@@ -69,6 +69,36 @@ describe("rowStart", () => {
       pluginSlugs: null,
     });
   });
+
+  test("the parts the program asks for start from the earlier setup", () => {
+    // The person turned the LLM proxy on in the terminal; skills stay off.
+    const start = rowStart({
+      ...app("claude-code", {
+        provider: null,
+        model: null,
+        includeSkills: false,
+        skillIds: null,
+        pluginIds: ["plugin-1"],
+      }),
+      fromProgram: { exclude: ["skills"] },
+    });
+    expect(start).toEqual({
+      exclude: ["skills"],
+      // The proxy was off: nothing of it was picked before.
+      preset: { model: null, skillIds: null, pluginIds: ["plugin-1"] },
+      gatewayId: "gw-earlier",
+      provider: null,
+      pluginSlugs: null,
+    });
+    // The Connect page's choices win.
+    expect(
+      rowStart({
+        ...app("claude-code", { includeSkills: false }),
+        fromPage: { exclude: [], gateway: null, plugins: null },
+        fromProgram: { exclude: ["skills", "proxy"] },
+      }).exclude,
+    ).toEqual([]);
+  });
 });
 
 test("a current app shows only when its setup was revoked", () => {

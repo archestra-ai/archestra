@@ -218,7 +218,10 @@ describe("NewMcpCatalogItemPage clone flow", () => {
     });
     // Read over the network, so after the form's own post-submit reset.
     const check = vi.fn(
-      () => new Promise((resolve) => setTimeout(() => resolve(checked), 0)),
+      () =>
+        new Promise<typeof checked>((resolve) =>
+          setTimeout(() => resolve(checked), 0),
+        ),
     );
     vi.mocked(useCheckServerRulesChange).mockReturnValue(check);
     return check;

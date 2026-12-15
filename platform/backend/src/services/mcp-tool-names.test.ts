@@ -1,9 +1,12 @@
+import { catalogToolPrefix } from "@archestra/shared";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import LimitModel from "@/models/limit";
 import ToolModel from "@/models/tool";
 import { describe, expect, test } from "@/test";
 import {
+  catalogToolPrefixAfterRename,
   mintCatalogToolNames,
+  reallocateCatalogToolPrefix,
   reconcileCatalogToolPrefixes,
 } from "./mcp-tool-names";
 
@@ -180,5 +183,48 @@ describe("reconcileCatalogToolPrefixes", () => {
     expect((await ToolModel.findById(tool.id))?.name).toBe(
       "github__list_issues",
     );
+  });
+});
+
+describe("catalogToolPrefixAfterRename", () => {
+  test("names the prefix a rename gives, a cut one where the new name leaves a tool no room, and changes nothing", async ({
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({ name: "Docs" });
+    const tool = await makeTool({
+      name: ToolModel.slugifyName("Docs", VALIDATE),
+      rawName: VALIDATE,
+      catalogId: catalog.id,
+    });
+
+    expect(
+      await catalogToolPrefixAfterRename({
+        catalogId: catalog.id,
+        name: "GitHub Issues",
+      }),
+    ).toBe("github_issues");
+    // The slug of the long name would leave VALIDATE no room.
+    const planned = await catalogToolPrefixAfterRename({
+      catalogId: catalog.id,
+      name: LONG_NAME,
+    });
+    expect(planned).toBe("acme_planning_board_description");
+    // Nothing is renamed by asking.
+    const stored = await InternalMcpCatalogModel.findById(catalog.id);
+    expect([stored?.name, stored?.toolPrefix]).toEqual(["Docs", null]);
+    expect((await ToolModel.findById(tool.id))?.name).toBe(
+      "docs__validate-description-review",
+    );
+
+    await InternalMcpCatalogModel.renameCascade({
+      id: catalog.id,
+      newName: LONG_NAME,
+      flagReinstallRequired: false,
+      freezeDeploymentNames: false,
+    });
+    await reallocateCatalogToolPrefix(catalog.id);
+    const renamed = await InternalMcpCatalogModel.findById(catalog.id);
+    expect(renamed && catalogToolPrefix(renamed)).toBe(planned);
   });
 });

@@ -60,7 +60,10 @@ import {
   reinstallMultitenantCatalog,
   requiresNewUserInputForReinstall,
 } from "@/services/mcp-reinstall";
-import { reallocateCatalogToolPrefix } from "@/services/mcp-tool-names";
+import {
+  catalogToolPrefixAfterRename,
+  reallocateCatalogToolPrefix,
+} from "@/services/mcp-tool-names";
 import {
   assertServerGuardrailsCanFollow,
   assertServerGuardrailsCanMove,
@@ -870,7 +873,12 @@ export async function updateMcpCatalogItem(params: {
         environmentId: originalCatalogItem.environmentId,
       },
       to: {
-        prefix: catalogToolPrefix({ name: newCatalogName }),
+        // The prefix the rename gives it, which is the new name's slug only
+        // while that leaves every tool room.
+        prefix: await catalogToolPrefixAfterRename({
+          catalogId: id,
+          name: newCatalogName,
+        }),
         name: newCatalogName,
         environmentId: originalCatalogItem.environmentId,
       },

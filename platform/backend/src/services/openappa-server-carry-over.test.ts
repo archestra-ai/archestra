@@ -307,6 +307,68 @@ delta = {}
     }
   });
 
+  test("a rename is checked under the tool prefix it gives the server, which is cut where the new name's slug leaves a tool no room: rules the policy holds for the cut prefix refuse it before anything changes", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const admin = await makeUser({ email: "admin@example.com" });
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const team = await makeTeam(org.id, admin.id, { name: "Docs" });
+    await makeTeamMember(team.id, admin.id);
+    const docs = await makeTeamServer({
+      organizationId: org.id,
+      teamId: team.id,
+      name: "docs",
+      environmentId: null,
+      tool: "validate-description-review",
+    });
+    // 45 characters: with this tool, its slug is cut to
+    // acme_planning_board_description, which the policy already rules.
+    const longName = "Acme Planning Board Description Review Server";
+    const written = `${ROOT}
+[[policy.tool]]
+name = "docs__validate-description-review"
+delta = {}
+
+[[policy.tool]]
+name = "acme_planning_board_description__validate-description-review"
+delta = {}
+`;
+    await guardrailsPolicyService.update({
+      organizationId: org.id,
+      userId: admin.id,
+      content: written,
+      expectedRevision: 0,
+    });
+
+    const app = await registryAs(admin, org.id);
+    try {
+      const renamed = await app.inject({
+        method: "PUT",
+        url: `/api/internal_mcp_catalog/${docs.id}`,
+        payload: { name: longName },
+      });
+      expect(renamed.statusCode).toBe(409);
+      expect(renamed.json().error).toMatchObject({
+        message: `Guardrails policy rules exist for server name ${longName} and would collide. Choose another name.`,
+        internal_code: "catalog_name_conflict",
+      });
+      expect(
+        await InternalMcpCatalogModel.findById(docs.id, {
+          expandSecrets: false,
+        }),
+      ).toMatchObject({ name: "docs", toolPrefix: null });
+      expect((await guardrailsPolicyService.get(org.id)).content).toBe(written);
+    } finally {
+      await app.close();
+    }
+  });
+
   test("a clone into another environment takes what its source's environment's policy holds for it, its annotator and confined results with the rules, and shares the root's rules by its name; under another name it gets a copy of the root's too; an environment whose policy already has rules for the name refuses the clone", async ({
     makeOrganization,
     makeUser,

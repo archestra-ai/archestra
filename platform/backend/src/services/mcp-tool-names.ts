@@ -45,6 +45,31 @@ export async function reallocateCatalogToolPrefix(
 }
 
 /**
+ * The tool prefix a catalog item would carry under another name, without
+ * renaming it: the one `reallocateCatalogToolPrefix` gives it after the
+ * rename clears its allocated prefix. Not always the new name's slug: the
+ * slug is cut when it leaves a tool no room, and an item that joins others of
+ * its slug takes the prefix they carry.
+ */
+export async function catalogToolPrefixAfterRename(params: {
+  catalogId: string;
+  name: string;
+}): Promise<string> {
+  const catalogs = (await InternalMcpCatalogModel.listToolPrefixInputs()).map(
+    (item) =>
+      item.id === params.catalogId
+        ? { ...item, name: params.name, toolPrefix: null }
+        : item,
+  );
+  const { prefix } = await planCatalogToolPrefix({
+    catalogs,
+    catalogId: params.catalogId,
+    rawToolNames: [],
+  });
+  return prefix;
+}
+
+/**
  * Startup: move every catalog item whose tool names were cut and hashed to
  * fit the limit, and every app without a prefix of its own, to its allocated
  * prefix. Idempotent: once an item is allocated it is no longer selected.
@@ -101,14 +126,35 @@ async function ensureCatalogToolPrefix(params: {
   prefix: string;
   renamedTools: Array<{ oldName: string; newName: string }>;
 }> {
-  const catalogs = await InternalMcpCatalogModel.listToolPrefixInputs();
+  const { prefix, allocateFor } = await planCatalogToolPrefix({
+    ...params,
+    catalogs: await InternalMcpCatalogModel.listToolPrefixInputs(),
+  });
+  if (allocateFor.length === 0) return { prefix, renamedTools: [] };
+  const renamedTools = await InternalMcpCatalogModel.applyToolPrefix({
+    catalogIds: allocateFor,
+    toolPrefix: prefix,
+  });
+  return { prefix, renamedTools };
+}
+
+/**
+ * The prefix a catalog item carries among these items, and the items to move
+ * to it when it is not the one they carry now. Reads, writes nothing.
+ */
+async function planCatalogToolPrefix(params: {
+  catalogs: readonly CatalogPrefixInput[];
+  catalogId: string;
+  rawToolNames: readonly string[];
+}): Promise<{ prefix: string; allocateFor: string[] }> {
+  const { catalogs } = params;
   const catalog = catalogs.find((item) => item.id === params.catalogId);
   if (!catalog) throw new Error(`Catalog item ${params.catalogId} not found`);
   const current = catalogToolPrefix(catalog);
   // The built-in servers' tools carry their branded prefix, whatever their
   // catalog item is called.
   if (isBuiltInCatalogId(catalog.id))
-    return { prefix: current, renamedTools: [] };
+    return { prefix: current, allocateFor: [] };
 
   const group = prefixSharers(catalog, catalogs);
   const groupIds = new Set(group.map((item) => item.id));
@@ -119,7 +165,7 @@ async function ensureCatalogToolPrefix(params: {
     current.length > budget ||
     groupPrefixes.size > 1 ||
     (catalog.serverType === "app" && catalog.toolPrefix === null);
-  if (!needsAllocation) return { prefix: current, renamedTools: [] };
+  if (!needsAllocation) return { prefix: current, allocateFor: [] };
 
   const taken = new Set<string>(archestraMcpBranding.allowedServerNames);
   for (const item of catalogs) {
@@ -145,11 +191,7 @@ async function ensureCatalogToolPrefix(params: {
       budget,
       taken,
     });
-  const renamedTools = await InternalMcpCatalogModel.applyToolPrefix({
-    catalogIds: [...groupIds],
-    toolPrefix: prefix,
-  });
-  return { prefix, renamedTools };
+  return { prefix, allocateFor: [...groupIds] };
 }
 
 /**

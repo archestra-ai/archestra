@@ -64,6 +64,7 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 
 - `archestra.orchestrator.kubernetes.daggerRuntimeNamespace`: rename it to `codeRuntimeNamespace`.
 - `archestra.codeRuntime.dagger.runnerHost`: delete it.
+- `archestra.terminationGracePeriodSeconds`: if you set it, add 30 seconds. A stopping web pod now keeps serving for `archestra.shutdown.preStopSeconds` (default `30`) so load balancers stop routing to it first, and the chart refuses a value that does not cover the delay. Leave it `null` and the chart sizes it for you. See [Let Active Requests Finish](/docs/admin/deployment/helm#let-active-requests-finish).
 
 ## Environment Variables
 

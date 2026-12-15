@@ -1618,6 +1618,7 @@ mod tests {
             running: false,
             can_cancel: false,
             has_details: false,
+            page: None,
         };
         assert_eq!(
             status_text(&view),

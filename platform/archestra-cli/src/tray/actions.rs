@@ -17,11 +17,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::model::{Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
-use super::status::{Board, End, Found, Kind, NO_APP, RunStatus, Tracked};
+use super::status::{self, Board, End, Found, Kind, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::cancel::CANCEL_OPTION;
 use crate::connect::command::CommandRunner;
-use crate::connect::commands::{LEFT_OUT, NOT_PUT_BACK, PUT_BACK};
+use crate::connect::commands::{LeftOut, NOT_PUT_BACK, PUT_BACK};
 use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
@@ -1010,6 +1010,23 @@ fn setups(home: &Path) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+/// The clients that are connected to the deployment of `context`, as their
+/// receipts say.
+fn connected_to(home: &Path, context: &Context) -> Vec<&'static App> {
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return Vec::new();
+    };
+    APPS.iter()
+        .filter(|app| {
+            receipt::load(home, app.id)
+                .ok()
+                .flatten()
+                .and_then(|receipt| contexts.by_address(&receipt.base_url))
+                .is_some_and(|of| of.id == context.id)
+        })
+        .collect()
+}
+
 /// How a disconnect from the tray ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Disconnected {
@@ -1119,14 +1136,8 @@ impl Operation<'_> {
                 // question says so when a client is connected to it.
                 let leaving = contexts::load(home).ready().ok().and_then(|contexts| {
                     let connected = contexts.connected()?;
-                    let has_clients = APPS.iter().any(|app| {
-                        receipt::load(home, app.id)
-                            .ok()
-                            .flatten()
-                            .and_then(|receipt| contexts.by_address(&receipt.base_url))
-                            .is_some_and(|of| of.id == connected.id)
-                    });
-                    (has_clients && connected.id != context.id).then(|| connected.clone())
+                    (connected.id != context.id && !connected_to(home, connected).is_empty())
+                        .then(|| connected.clone())
                 });
                 let text = match leaving {
                     Some(leaving) => format!(
@@ -1163,7 +1174,7 @@ impl Operation<'_> {
             Self::Connect(_) => format!("Connecting to {name}"),
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
             Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
-            Self::ReconnectAll(_) => format!("Connecting your clients to {product} again"),
+            Self::ReconnectAll(_) => format!("Reconnecting your clients to {product}"),
         }
     }
 
@@ -1174,7 +1185,7 @@ impl Operation<'_> {
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             let verb = if labels.len() == 1 { "is" } else { "are" };
             (!labels.is_empty())
-                .then(|| format!("{} {verb} {what} {product}", contexts::sentence(&labels)))
+                .then(|| format!("{} {verb} {what} {product}", status::clients(&labels)))
         };
         match self {
             Self::Connect(_) => Some(format!("Connected to {name}")),
@@ -1183,11 +1194,18 @@ impl Operation<'_> {
         }
     }
 
-    /// The title of a run that found nothing to do.
-    fn nothing(&self) -> &'static str {
-        match self {
-            Self::Disconnect(_) => "Nothing to disconnect",
-            _ => "Nothing to connect",
+    /// The title of a run that found nothing to do. `connected`: the
+    /// clients that are connected to the deployment of the run.
+    fn nothing(&self, product: &str, connected: &[&str]) -> String {
+        match (self, connected) {
+            (Self::Disconnect(_), _) => "Nothing to disconnect".to_owned(),
+            (Self::ReconnectAll(_), _) => "Nothing to reconnect".to_owned(),
+            (_, []) => "Nothing to connect".to_owned(),
+            (_, connected) => format!(
+                "{} {} already connected to {product}",
+                status::clients(connected),
+                if connected.len() == 1 { "is" } else { "are" },
+            ),
         }
     }
 
@@ -1201,7 +1219,7 @@ impl Operation<'_> {
                 "Not every client is connected".to_owned()
             }
             Self::ConnectAll(_) => "Your clients are not connected".to_owned(),
-            Self::ReconnectAll(_) => "Your clients were not connected again".to_owned(),
+            Self::ReconnectAll(_) => "Your clients were not reconnected".to_owned(),
         }
     }
 }
@@ -1239,16 +1257,22 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     seams.desktop.run_started(&tracked);
     let before = setups(home);
     let ran = watched(seams, &operation.arguments(), &cancel, &tracked);
-    let status = tracked.status();
+    let mut status = tracked.status();
+    // The clients that "Connect all" left out: one sentence for each
+    // reason. The window opens the Connect page that sets some of them up.
+    let (reasons, left_out): (Vec<LeftOut>, Vec<String>) = status
+        .lines()
+        .iter()
+        .filter_map(|line| Some((LeftOut::said_in(line)?, plain(line))))
+        .unzip();
+    if reasons.contains(&LeftOut::ConnectPage) {
+        let page = format!("{}/connection", context.base_url.trim_end_matches('/'));
+        tracked.update(|status| status.offer_page(page));
+        status = tracked.status();
+    }
     let outcome = if ran.succeeded() {
         match operation.done(&name, &product, &status) {
             Some(title) => {
-                // The clients that "Connect all" left out, each with why.
-                let left_out = status
-                    .lines()
-                    .iter()
-                    .find(|line| line.starts_with(LEFT_OUT))
-                    .map(|line| plain(line));
                 let (title, body) = match said {
                     Some(said) => (said.title, said.body),
                     None => (title, None),
@@ -1256,11 +1280,19 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
                 let body: Vec<String> = body.into_iter().chain(left_out).collect();
                 End::operation(title, (!body.is_empty()).then(|| body.join(" ")), &status)
             }
-            None => End::operation(
-                operation.nothing().to_owned(),
-                status.closing().map(|text| plain(&text)),
-                &status,
-            ),
+            None => {
+                // The title names what is connected, so the body only says
+                // what is left: no sentence of the run twice.
+                let connected = connected_to(home, context);
+                let connected: Vec<&str> = connected.iter().map(|app| app.label).collect();
+                let body = if connected.is_empty() || !matches!(operation, Operation::ConnectAll(_))
+                {
+                    status.closing().map(|text| plain(&text))
+                } else {
+                    (!left_out.is_empty()).then(|| left_out.join(" "))
+                };
+                End::operation(operation.nothing(&product, &connected), body, &status)
+            }
         }
     } else if ran.cancelled {
         End::operation_cancelled(operation.not_done(&name, false), not_put_back(&status))
@@ -2708,14 +2740,13 @@ mod tests {
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(drawn[0].title, "Connecting to staging");
         assert!(drawn[0].can_cancel);
-        // A part of a client that comes off says so, in the same window
-        // as one that connects.
+        // A client that came off says so in one row, in the same window
+        // as one that connects; only the one in work shows its parts.
         assert_eq!(
             rows_of(&drawn[4]),
             [
                 "Claude Code | Disconnected",
-                "  Tools | Disconnected",
-                "Codex | ",
+                "Codex | Working…",
                 "  Tools | Connected",
                 "  Sign-in to the MCP gateway | Waiting",
             ]
@@ -2726,18 +2757,16 @@ mod tests {
         assert_eq!(
             last.body.as_deref(),
             Some(
-                "Cursor needs your approval again: connect it from Clients. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
+                "Cursor needs your approval again: connect it from Clients. Codex asks you to sign in when you first use it."
             )
         );
         // No approval was asked for: the window has no row for one.
+        // One row for each client: the body says the sign-in.
         assert_eq!(
             rows_of(last),
             [
                 "Claude Code | Disconnected",
-                "  Tools | Disconnected",
                 "Codex | Connected",
-                "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Needed (Use Sign in to the MCP gateway in the menu.)",
                 "Cursor | Not changed",
             ]
         );
@@ -2824,14 +2853,14 @@ mod tests {
                 "Codex was not connected: the file is locked. Codex could not be connected to staging. archestra put back what this run changed: every client is as it was before."
             )
         );
-        // The client that the run put back says what it is now.
+        // The client that the run put back says what it is now; only the
+        // part that failed has a row of its own.
         assert_eq!(
             rows_of(&last),
             [
                 "Claude Code | Connected",
-                "  Tools | Connected",
                 "Codex | Failed",
-                "  Tools | Failed (The file is locked.)",
+                "  Tools | Failed",
             ]
         );
         // With the window closed, the notification says the same.
@@ -2890,7 +2919,7 @@ mod tests {
             connected("codex", "Codex"),
             vec![
                 r#"{"event":"line","level":"say","text":""}"#.to_owned(),
-                r#"{"event":"line","level":"say","text":"Left out: Cursor (it is set up on the Connect page only)."}"#.to_owned(),
+                r#"{"event":"line","level":"say","text":"Connect Cursor on the Connect page."}"#.to_owned(),
                 r#"{"event":"end","code":0}"#.to_owned(),
             ],
         ]
@@ -2935,20 +2964,27 @@ mod tests {
         assert_eq!(
             last.body.as_deref(),
             Some(
-                "Left out: Cursor (it is set up on the Connect page only). Claude Code and Codex need a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use them."
+                "Connect Cursor on the Connect page. Claude Code and Codex ask you to sign in when you first use them."
             )
         );
+        // Cursor is set up on the Connect page: the window opens it.
+        assert_eq!(
+            last.page.as_deref(),
+            Some("https://acme.example.com/connection")
+        );
+        assert_eq!(
+            last.buttons(),
+            [
+                crate::tray::status::Button::Details,
+                crate::tray::status::Button::OpenPage,
+                crate::tray::status::Button::Close,
+            ]
+        );
+        // One row for each client: the approval is over, and the body says
+        // the sign-in once for both.
         assert_eq!(
             rows_of(last),
-            [
-                "Approval in the browser | Approved",
-                "Claude Code | Connected",
-                "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Needed (Sign in when you first use it.)",
-                "Codex | Connected",
-                "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Needed (Sign in when you first use it.)",
-            ]
+            ["Claude Code | Connected", "Codex | Connected"]
         );
         perform(&Action::ReconnectAll, &seams);
         let last = person.drawn.lock().unwrap().last().cloned().expect("end");
@@ -2956,13 +2992,7 @@ mod tests {
             (last.title.as_str(), last.body.as_deref()),
             ("Codex is connected to Acme AI", None)
         );
-        assert_eq!(
-            rows_of(&last),
-            [
-                "Codex | Connected",
-                "  Sign-in to the MCP gateway | Signed in"
-            ]
-        );
+        assert_eq!(rows_of(&last), ["Codex | Connected"]);
         assert_eq!(
             program.runs(),
             [

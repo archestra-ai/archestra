@@ -527,11 +527,16 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         moving::say_undone(terminal, &undone);
         return Ok(Exit::Failed);
     }
-    if args.all
-        && let Some(line) = left_out_line(&rows)
-    {
+    let left_out = if args.all {
+        left_out_lines(&rows)
+    } else {
+        Vec::new()
+    };
+    if !left_out.is_empty() {
         terminal.say("");
-        terminal.say(&line);
+        for line in &left_out {
+            terminal.say(line);
+        }
     }
     for (row, ended) in &ended {
         if let Ended::Connected(connected) = ended {
@@ -597,10 +602,20 @@ fn every_unconnected(
         .map(|row| row.app.id.clone())
         .collect();
     if ids.is_empty() {
-        terminal.say(&format!(
-            "Every client that archestra can connect to {deployment} is connected already."
-        ));
-        if let Some(line) = left_out_line(rows) {
+        // A paragraph of its own: the tray icon shows the last one, and the
+        // line of the search before it is no part of it.
+        terminal.say("");
+        let connected: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.status.is_own())
+            .map(|row| row.app.label.as_str())
+            .collect();
+        terminal.say(&match connected.as_slice() {
+            [] => format!("No client on this computer can connect to {deployment}."),
+            [one] => format!("{one} is already connected to {deployment}."),
+            many => format!("{} are already connected to {deployment}.", names(many)),
+        });
+        for line in left_out_lines(rows) {
             terminal.say(&line);
         }
         return None;
@@ -628,38 +643,72 @@ fn every_kept(
         .map(|row| row.app.id.clone())
         .collect();
     if ids.is_empty() {
-        terminal.say(&format!(
-            "No client is connected to {deployment}, and it remembers none. There is nothing to connect again."
-        ));
+        // A paragraph of its own, as in `every_unconnected`.
+        terminal.say("");
+        terminal.say(&format!("There is no client to reconnect to {deployment}."));
         return Ok(None);
     }
     Ok(Some(ids))
 }
 
-/// How the sentence of [`left_out_line`] begins: the tray icon finds it by
-/// this.
-pub const LEFT_OUT: &str = "Left out: ";
+/// Why `archestra connect --all` leaves an installed client out, as the
+/// start and the end of a sentence with the clients between them. One
+/// sentence for each reason, so a long list names its reason once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// The deployment sets the client up on its Connect page only.
+    ConnectPage,
+    /// This program is too old for the client's setup.
+    Update,
+    /// The setup on this computer cannot be read.
+    Unreadable,
+}
 
-/// One sentence for `archestra connect --all`: the installed clients that
-/// it left out, each with why.
-fn left_out_line(rows: &[Row<'_>]) -> Option<String> {
-    let left: Vec<String> = rows
-        .iter()
-        .filter_map(|row| {
-            let why = match &row.status {
-                Status::ConnectPageOnly => "it is set up on the Connect page only",
-                Status::NeedsNewerProgram => "its setup needs a newer archestra",
-                Status::Unreadable { .. } => "its connection file cannot be read",
-                _ => return None,
-            };
-            Some(format!("{} ({why})", row.app.label))
-        })
-        .collect();
-    if left.is_empty() {
-        return None;
+impl LeftOut {
+    const ALL: [Self; 3] = [Self::ConnectPage, Self::Update, Self::Unreadable];
+
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ConnectPage => ("Connect ", " on the Connect page."),
+            Self::Update => ("Update archestra to connect ", "."),
+            Self::Unreadable => ("Can't read the setup of ", "."),
+        }
     }
-    let left: Vec<&str> = left.iter().map(String::as_str).collect();
-    Some(format!("{LEFT_OUT}{}.", names(&left)))
+
+    fn of(status: &Status) -> Option<Self> {
+        match status {
+            Status::ConnectPageOnly => Some(Self::ConnectPage),
+            Status::NeedsNewerProgram => Some(Self::Update),
+            Status::Unreadable { .. } => Some(Self::Unreadable),
+            _ => None,
+        }
+    }
+
+    /// The reason of a sentence of [`left_out_lines`], as the tray icon
+    /// reads it in the lines of a run. `None`: another sentence.
+    pub fn said_in(line: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| {
+            let (start, end) = reason.words();
+            line.len() > start.len() + end.len() && line.starts_with(start) && line.ends_with(end)
+        })
+    }
+}
+
+/// The sentences of `archestra connect --all` for the installed clients
+/// that it left out: one for each reason, in the order of [`LeftOut`].
+fn left_out_lines(rows: &[Row<'_>]) -> Vec<String> {
+    LeftOut::ALL
+        .into_iter()
+        .filter_map(|reason| {
+            let labels: Vec<&str> = rows
+                .iter()
+                .filter(|row| LeftOut::of(&row.status) == Some(reason))
+                .map(|row| row.app.label.as_str())
+                .collect();
+            let (start, end) = reason.words();
+            (!labels.is_empty()).then(|| format!("{start}{}{end}", names(&labels)))
+        })
+        .collect()
 }
 
 /// Connects one app for the context `name`, and asks nothing: what the

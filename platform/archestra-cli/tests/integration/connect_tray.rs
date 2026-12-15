@@ -18,7 +18,7 @@ use archestra_cli::tray::actions::{
 };
 use archestra_cli::tray::model::{self, Action, AppStatus, Entry};
 use archestra_cli::tray::snapshot::{self, Sources};
-use archestra_cli::tray::status::{Tracked, View};
+use archestra_cli::tray::status::{Button, Tracked, View};
 
 use super::*;
 
@@ -968,15 +968,9 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         .iter()
         .map(|row| format!("{} | {}", row.label, row.state))
         .collect();
-    assert_eq!(rows[0], "Claude Code | Connected");
-    assert!(
-        rows.contains(&"Sign-in to the MCP gateway | Signed in".to_owned()),
-        "the app kept its sign-in: {rows:?}"
-    );
-    assert!(
-        !rows.iter().any(|row| row.starts_with("Approval")),
-        "{rows:?}"
-    );
+    // One row for the client, and no approval. The app kept its sign-in:
+    // the body would ask for one otherwise.
+    assert_eq!(rows, ["Claude Code | Connected"]);
     assert_eq!(world.mock.starts().len(), 1, "no approval");
     assert!(machine.opened.borrow().is_empty());
     assert!(machine.sign_ins.borrow().is_empty() && machine.captured.borrow().is_empty());
@@ -1013,9 +1007,32 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     );
     assert_eq!(
         screen.texts(),
-        [
-            "Claude Code is connected to Archestra. Left out: Cursor (it is set up on the Connect page only)."
-        ]
+        ["Claude Code is connected to Archestra. Connect Cursor on the Connect page."]
+    );
+
+    // "Connect all" again: nothing is left to connect. The title says what
+    // is connected, the body only what is left (and not the search before
+    // it), and the window opens the Connect page.
+    let screen = Screen {
+        keeps_windows: true,
+        ..Screen::answering(&[true])
+    };
+    world.click(&Action::ConnectAll, &machine, &screen);
+    let last = screen.drawn.borrow().last().cloned().expect("the end");
+    assert_eq!(
+        (last.title.as_str(), last.body.as_deref()),
+        (
+            "Claude Code is already connected to Archestra",
+            Some("Connect Cursor on the Connect page.")
+        )
+    );
+    assert_eq!(
+        last.page,
+        Some(format!("{}/connection", world.mock.base_url))
+    );
+    assert_eq!(
+        last.buttons(),
+        [Button::Details, Button::OpenPage, Button::Close]
     );
     let screen = Screen::answering(&[true]);
     let runs = world.click(&Action::ReconnectAll, &machine, &screen);

@@ -18,7 +18,7 @@ use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBackingStoreType, NSButton, NSColor, NSFont, NSImageView, NSLayoutAttribute,
-    NSLayoutConstraintOrientation, NSStackView, NSStackViewGravity, NSTextField,
+    NSLayoutConstraintOrientation, NSScrollView, NSStackView, NSStackViewGravity, NSTextField,
     NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
@@ -26,13 +26,16 @@ use objc2_foundation::{
 };
 
 use super::{Shared, copy_text, details_alert, line_picture, to_front};
-use crate::tray::model::Icon;
+use crate::tray::model::{Icon, Sign};
 use crate::tray::status::{Button, Row, Tracked, View};
 
 /// The width of the text of the window, in points.
 const WIDTH: f64 = 380.0;
 /// The space around it.
 const MARGIN: f64 = 20.0;
+/// The most height of the rows, in points: more rows scroll, so that the
+/// buttons stay on the screen.
+const MOST_ROWS_HEIGHT: f64 = 360.0;
 /// How many buttons a window has at most: the tag of a button is the id of
 /// its window times this, plus its place.
 const BUTTONS: isize = 8;
@@ -241,31 +244,107 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     if let Some(last) = stack.arrangedSubviews().lastObject() {
         stack.setCustomSpacing_afterView(14.0, &last);
     }
-    for row in &view.rows {
-        stack.addArrangedSubview(&row_view(mtm, row));
+    if !view.rows.is_empty() {
+        stack.addArrangedSubview(&rows_view(mtm, &view.rows));
+    }
+    if let Some(last) = stack.arrangedSubviews().lastObject() {
+        stack.setCustomSpacing_afterView(18.0, &last);
+    }
+    stack.addArrangedSubview(&button_row(mtm, id, view));
+    // Each part has the width of the text: the window is as wide as that
+    // and its margins, whatever its rows say.
+    for part in stack.arrangedSubviews().iter() {
+        part.setTranslatesAutoresizingMaskIntoConstraints(false);
+        part.widthAnchor()
+            .constraintEqualToConstant(WIDTH)
+            .setActive(true);
+    }
+    Retained::into_super(stack)
+}
+
+/// The rows with the notes under them. Taller than [`MOST_ROWS_HEIGHT`],
+/// they scroll, and show first the row that needs the person: the client
+/// in work, or the first one that failed.
+fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> Retained<NSView> {
+    let stack = NSStackView::new(mtm);
+    stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    stack.setAlignment(NSLayoutAttribute::Leading);
+    stack.setSpacing(8.0);
+    // The row that the scroll shows first: the client in work, else the
+    // first row that needs the person.
+    let target = rows
+        .iter()
+        .position(|row| !row.indent && row.sign == Sign::Working)
+        .or_else(|| rows.iter().position(|row| row.attention));
+    let mut first: Option<Retained<NSView>> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let line = row_view(mtm, row);
+        if Some(index) == target {
+            first = Some(Retained::clone(&line));
+        }
+        stack.addArrangedSubview(&line);
         if let Some(note) = &row.note {
+            let inset = 24.0 + if row.indent { 16.0 } else { 0.0 };
             let note = text(
                 mtm,
                 note,
                 &NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
                 Some(&NSColor::secondaryLabelColor()),
             );
+            // The note breaks into lines within the width of the rows.
+            note.setPreferredMaxLayoutWidth(WIDTH - inset);
             let note: &NSView = &note;
             let indented = NSStackView::stackViewWithViews(&NSArray::from_slice(&[note]), mtm);
             indented.setEdgeInsets(NSEdgeInsets {
                 top: 0.0,
-                left: 24.0 + if row.indent { 16.0 } else { 0.0 },
+                left: inset,
                 bottom: 0.0,
                 right: 0.0,
             });
             stack.addArrangedSubview(&indented);
         }
     }
-    if let Some(last) = stack.arrangedSubviews().lastObject() {
-        stack.setCustomSpacing_afterView(18.0, &last);
+    let height = stack.fittingSize().height;
+    if height <= MOST_ROWS_HEIGHT {
+        return Retained::into_super(stack);
     }
-    stack.addArrangedSubview(&button_row(mtm, id, view));
-    Retained::into_super(stack)
+    stack.setFrame(NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(WIDTH, height),
+    ));
+    stack.layoutSubtreeIfNeeded();
+    let scroll = NSScrollView::new(mtm);
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(false);
+    scroll.setFrameSize(NSSize::new(WIDTH, MOST_ROWS_HEIGHT));
+    scroll.setDocumentView(Some(&stack));
+    scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
+    scroll
+        .heightAnchor()
+        .constraintEqualToConstant(MOST_ROWS_HEIGHT)
+        .setActive(true);
+    // How far under the top of the rows the first row that needs the
+    // person is: the scroll shows it on top.
+    let flipped = stack.isFlipped();
+    let below_top = first.map_or(0.0, |line| {
+        let frame = line.frame();
+        if flipped {
+            frame.origin.y
+        } else {
+            height - frame.origin.y - frame.size.height
+        }
+    });
+    let below_top = below_top.clamp(0.0, height - MOST_ROWS_HEIGHT);
+    let y = if flipped {
+        below_top
+    } else {
+        height - MOST_ROWS_HEIGHT - below_top
+    };
+    let clip = scroll.contentView();
+    clip.scrollToPoint(NSPoint::new(0.0, y));
+    scroll.reflectScrolledClipView(&clip);
+    Retained::into_super(scroll)
 }
 
 fn system_font() -> Retained<NSFont> {
@@ -288,18 +367,20 @@ fn text(
     field
 }
 
-/// A row of a step: its sign, its name, and its state in words, in the
-/// secondary colour unless it needs the person.
+/// A row of a step: its sign and its name on the left, and its state in
+/// words on the right edge, in the secondary colour unless it needs the
+/// person: the states of the rows make one column.
 fn row_view(mtm: MainThreadMarker, row: &Row) -> Retained<NSView> {
-    let mut views: Vec<Retained<NSView>> = Vec::new();
+    let stack = NSStackView::new(mtm);
+    stack.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+    stack.setSpacing(8.0);
     if let Some(picture) = line_picture(Icon::sign(row.sign)) {
-        views.push(Retained::into_super(Retained::into_super(
-            NSImageView::imageViewWithImage(&picture, mtm),
-        )));
+        let picture = NSImageView::imageViewWithImage(&picture, mtm);
+        stack.addView_inGravity(&picture, NSStackViewGravity::Leading);
     }
     let label = NSTextField::labelWithString(&NSString::from_str(&row.label), mtm);
     label.setFont(Some(&system_font()));
-    views.push(Retained::into_super(Retained::into_super(label)));
+    stack.addView_inGravity(&label, NSStackViewGravity::Leading);
     if !row.state.is_empty() {
         let state = NSTextField::labelWithString(&NSString::from_str(&row.state), mtm);
         state.setFont(Some(&system_font()));
@@ -309,12 +390,13 @@ fn row_view(mtm: MainThreadMarker, row: &Row) -> Retained<NSView> {
             NSColor::secondaryLabelColor()
         };
         state.setTextColor(Some(&colour));
-        views.push(Retained::into_super(Retained::into_super(state)));
+        stack.addView_inGravity(&state, NSStackViewGravity::Trailing);
     }
-    let refs: Vec<&NSView> = views.iter().map(|view| &**view).collect();
-    let stack = NSStackView::stackViewWithViews(&NSArray::from_slice(&refs), mtm);
-    stack.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    stack.setSpacing(8.0);
+    stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+    stack
+        .widthAnchor()
+        .constraintEqualToConstant(WIDTH)
+        .setActive(true);
     if row.indent {
         stack.setEdgeInsets(NSEdgeInsets {
             top: 0.0,
@@ -352,10 +434,6 @@ fn button_row(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView>
         }
         row.addView_inGravity(&control, NSStackViewGravity::Trailing);
     }
-    row.setTranslatesAutoresizingMaskIntoConstraints(false);
-    row.widthAnchor()
-        .constraintEqualToConstant(WIDTH)
-        .setActive(true);
     row.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
     Retained::into_super(row)
 }
@@ -389,6 +467,11 @@ fn pressed(mtm: MainThreadMarker, sender: &NSButton) {
         Button::CopyAddress => {
             if let Some(address) = tracked.status().view().address {
                 copy_text(&address);
+            }
+        }
+        Button::OpenPage => {
+            if let Some(page) = tracked.status().view().page {
+                crate::bridge::open_url::open_url(&page);
             }
         }
         Button::Details => {

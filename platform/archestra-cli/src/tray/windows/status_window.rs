@@ -703,6 +703,11 @@ fn command(window: HWND, id: usize) {
                 warn!(%error, "the address could not be copied");
             }
         }
+        Some((_, Button::OpenPage)) => {
+            if let Some(page) = tracked.status().view().page {
+                crate::bridge::open_url::open_url(&page);
+            }
+        }
         Some((_, Button::Details)) => {
             let status = tracked.status();
             let text = match status.end_text() {

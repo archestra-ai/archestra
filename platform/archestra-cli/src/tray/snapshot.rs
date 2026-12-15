@@ -34,17 +34,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// directions.
 ///
 /// The wait is from 75% to 125% of that, by `chance` (from 0 to 1, a new
-/// one for each wait): the tray icons of many computers ask one Archestra,
-/// and they start together, at the start of a work day or when the
-/// Archestra answers again after a restart. With one fixed wait they would
-/// all ask in the same second of every minute. With this one they are
-/// spread over the minute after a few waits, and stay so.
+/// one for each wait), as the checks of the update spread theirs
+/// ([`update::jittered`]).
 pub fn check_wait(last: Option<&Check>, chance: f64) -> Duration {
     let wait = match last {
         Some(check) if !check.reachable => CHECK_AFTER_NO_ANSWER,
         _ => CHECK_EVERY,
     };
-    wait.mul_f64(1.0 - CHECK_JITTER + 2.0 * CHECK_JITTER * chance.clamp(0.0, 1.0))
+    update::jittered(wait, chance)
 }
 
 /// The wait between two asks of an Archestra that answers, before the
@@ -52,8 +49,6 @@ pub fn check_wait(last: Option<&Check>, chance: f64) -> Duration {
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// The wait after no answer, before the jitter.
 const CHECK_AFTER_NO_ANSWER: Duration = Duration::from_secs(15);
-/// How far a wait goes from its length, each way, as a part of it.
-const CHECK_JITTER: f64 = 0.25;
 
 /// How often the tray icon asks the connected apps whether they are signed
 /// in: it runs a command of each.

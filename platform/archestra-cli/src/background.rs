@@ -6,9 +6,10 @@
 //! It runs two parts side by side, until the OS stops it:
 //!
 //! - The update of the program ([`crate::update::auto_update_loop`]): it
-//!   asks Archestra for its program at the start and then every 15 minutes,
-//!   and installs a new one when Archestra allows it. It needs no MCP bridge
-//!   and no sign-in: a device with rooms only gets updates too.
+//!   asks Archestra for its program at the start and then about every
+//!   three minutes ([`crate::update::CHECK_INTERVAL`], with jitter), and
+//!   installs a new one when Archestra allows it. It needs no MCP bridge and
+//!   no sign-in: a device with rooms only gets updates too.
 //! - The MCP bridge, while it is on ([`crate::bridge::is_on`]): the device
 //!   is signed in and `archestra bridge stop` did not turn it off. It looks
 //!   every 2 seconds, so `archestra bridge stop` and `archestra bridge start`

@@ -139,14 +139,13 @@ export function ConsultsTable() {
               kind: "consult",
               id: event.consult.id,
               view: toConsultView(event.consult),
+              agent: event.agent,
             }
           : { kind: "yell", id: event.yell.id, yell: event.yell },
       ),
     [response],
   );
   const { mutate: resolveYell, isPending: resolving } = resolve;
-  // Only yells name an agent, so a consults-only list has no agent column.
-  const showAgent = type !== "consult";
   const columns = useMemo(
     () =>
       buildGuardrailLogColumns({
@@ -160,9 +159,8 @@ export function ConsultsTable() {
         resolving,
         onResolve: (yell) =>
           resolveYell({ id: yell.id, resolved: !yell.resolvedAt }),
-        showAgent,
       }),
-    [rows, canResolve, resolving, resolveYell, showAgent],
+    [rows, canResolve, resolving, resolveYell],
   );
   const paginationMeta = response?.pagination;
 

@@ -129584,6 +129584,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 organizationId: string;
                 sessionId: string | null;
                 callerId: string | null;
+                agentId: string | null;
                 createdAt: string;
                 startedAt: string;
                 durationMs: number;
@@ -129603,6 +129604,14 @@ export type GetOpenappaGuardrailEventsResponses = {
                 offerId: string | null;
                 callDigest: string | null;
             };
+            /**
+             * The agent the consult's request came through, when one was recorded and still exists
+             */
+            agent: {
+                id: string;
+                name: string;
+                agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
+            } | null;
         } | {
             type: 'yell';
             yell: {
@@ -129859,6 +129868,7 @@ export type GetOpenappaExternalConsultsResponses = {
             organizationId: string;
             sessionId: string | null;
             callerId: string | null;
+            agentId: string | null;
             createdAt: string;
             startedAt: string;
             durationMs: number;
@@ -129975,6 +129985,7 @@ export type GetOpenappaExternalConsultResponses = {
             organizationId: string;
             sessionId: string | null;
             callerId: string | null;
+            agentId: string | null;
             createdAt: string;
             startedAt: string;
             durationMs: number;

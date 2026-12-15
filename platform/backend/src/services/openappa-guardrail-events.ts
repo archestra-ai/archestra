@@ -1,4 +1,5 @@
 import { encodeCursor } from "@/database/utils/pagination";
+import AgentModel from "@/models/agent";
 import {
   externalConsultAccess,
   listExternalConsults,
@@ -11,8 +12,15 @@ import type {
 
 type Yell = Awaited<ReturnType<typeof listOpenAppaYells>>["data"][number];
 
+type GuardrailLogAgent = NonNullable<Yell["agent"]>;
+
 export type GuardrailEvent =
-  | { type: "consult"; consult: ExternalConsult }
+  | {
+      type: "consult";
+      consult: ExternalConsult;
+      /** The agent the consult's request came through, when recorded and not deleted. */
+      agent: GuardrailLogAgent | null;
+    }
   | { type: "yell"; yell: Yell };
 
 /**
@@ -87,12 +95,19 @@ export async function listGuardrailEvents(params: {
       : null,
   ]);
 
+  const consultAgents = await consultAgentsById(
+    organizationId,
+    consults?.data ?? [],
+  );
   // Each list holds its newest `limit` rows after the cursor, so the newest
   // `limit` of both together are among them.
   const merged = [
     ...(consults?.data ?? []).map((consult): GuardrailEvent => ({
       type: "consult",
       consult,
+      agent: consult.agentId
+        ? (consultAgents.get(consult.agentId) ?? null)
+        : null,
     })),
     ...(yells?.data ?? []).map((yell): GuardrailEvent => ({
       type: "yell",
@@ -125,6 +140,22 @@ export async function listGuardrailEvents(params: {
           : null,
     },
   };
+}
+
+/** The agents a page of consults names, loaded in one query. */
+async function consultAgentsById(
+  organizationId: string,
+  consults: ExternalConsult[],
+): Promise<Map<string, GuardrailLogAgent>> {
+  const agents = await AgentModel.findBasicByOrganizationIdAndIds({
+    organizationId,
+    agentIds: [
+      ...new Set(consults.flatMap((row) => (row.agentId ? [row.agentId] : []))),
+    ],
+  });
+  return new Map(
+    agents.map(({ id, name, agentType }) => [id, { id, name, agentType }]),
+  );
 }
 
 function position(event: GuardrailEvent): { time: number; id: string } {

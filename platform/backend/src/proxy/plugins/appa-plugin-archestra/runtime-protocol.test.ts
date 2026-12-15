@@ -1083,7 +1083,11 @@ describe("protected runtime protocol", () => {
     const { session } = runtime.resources.get(
       APPA_PLUGIN_TRUSTED_CONTEXT,
     ) as AppaTrustedContext;
-    expect(drain).toHaveBeenCalledExactlyOnceWith(session);
+    // The binding files its dispatches under the request's agent.
+    expect(drain).toHaveBeenCalledExactlyOnceWith({
+      ...session,
+      agent_id: "profile",
+    });
 
     const root = request(org.id);
     await plugin.onSessionInit(root);

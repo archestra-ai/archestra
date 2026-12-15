@@ -30,7 +30,7 @@ const events = (...consults: object[]) =>
     data: consults.map((consult) =>
       "message" in consult
         ? { type: "yell", yell: consult }
-        : { type: "consult", consult },
+        : { type: "consult", consult, agent: null },
     ),
     pagination: { limit: 20, nextCursor: null, hasNext: false },
   });
@@ -377,26 +377,41 @@ it("shows the agent that raised a yell and still renders older yells", async () 
   expect(screen.getAllByText("Blocked reading the ledger")).toHaveLength(2);
 });
 
-it.each([
-  "type=consult",
-  "type=consult&externalName=github",
-  "type=consult&outcome=timeout",
-])(
-  "leaves the agent column out when only consults are listed (%s)",
-  async (query) => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(query) as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    renderTable();
-    const table = await screen.findByRole("table");
-    await within(table).findByText("fetch");
-    expect(
-      within(table).queryByRole("columnheader", { name: "Agent" }),
-    ).toBeNull();
-  },
-);
+it("shows the agent a consult's request came through, and a dash without one", async () => {
+  const agent = {
+    id: "0a000000-0000-4000-8000-000000000001",
+    name: "Support Agent",
+    agentType: "agent",
+  };
+  server.use(
+    http.get(eventsUrl, () =>
+      HttpResponse.json({
+        data: [
+          {
+            type: "consult",
+            consult: { ...CONSULT, agentId: agent.id },
+            agent,
+          },
+          {
+            type: "consult",
+            consult: { ...CONSULT, id: "01999999-0000-7000-8000-000000000002" },
+            agent: null,
+          },
+        ],
+        pagination: { limit: 20, nextCursor: null, hasNext: false },
+      }),
+    ),
+  );
+  renderTable();
+  const table = await screen.findByRole("table");
+  expect(
+    within(table).getByRole("columnheader", { name: "Agent" }),
+  ).toBeInTheDocument();
+  expect(await within(table).findByText("Support Agent")).toBeInTheDocument();
+  expect(
+    within(table).getByTitle("No agent was recorded for this consult"),
+  ).toBeInTheDocument();
+});
 
 it("sends agent and user filters from the URL and Clear removes both and the cursor", async () => {
   vi.mocked(useSearchParams).mockReturnValue(
@@ -562,6 +577,7 @@ const CONSULT = {
   organizationId: "org",
   sessionId: "ses-1",
   callerId: "user:u1",
+  agentId: null,
   createdAt: "2026-09-25T10:00:00.000Z",
   startedAt: "2026-09-25T10:00:00.000Z",
   durationMs: 812,

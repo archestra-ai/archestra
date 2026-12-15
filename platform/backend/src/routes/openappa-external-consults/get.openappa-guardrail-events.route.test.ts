@@ -235,6 +235,42 @@ describe("GET /api/openappa/guardrail-events", () => {
     ]);
   });
 
+  test("a consult names the agent its request came through, and none when it recorded none or the agent is gone", async ({
+    makeUser,
+    makeMember,
+    makeAgent,
+  }) => {
+    caller = await makeUser();
+    await makeMember(caller.id, organizationId, { role: ADMIN_ROLE_NAME });
+    const agent = await makeAgent({ organizationId, name: "Support Agent" });
+    const named = await seedConsult({
+      organizationId,
+      secondsAgo: 10,
+      agentId: agent.id,
+    });
+    const unnamed = await seedConsult({ organizationId, secondsAgo: 20 });
+    const gone = await seedConsult({
+      organizationId,
+      secondsAgo: 30,
+      agentId: randomUUID(),
+    });
+
+    const body = await list();
+    expect(
+      body.data.map((row: { consult: { id: string }; agent: unknown }) => [
+        row.consult.id,
+        row.agent,
+      ]),
+    ).toEqual([
+      [
+        named,
+        { id: agent.id, name: "Support Agent", agentType: agent.agentType },
+      ],
+      [unnamed, null],
+      [gone, null],
+    ]);
+  });
+
   test("guardrailsLog alone opens both kinds, and log no longer opens consults", async ({
     makeUser,
     makeMember,
@@ -274,6 +310,7 @@ async function seedConsult(params: {
   externalName?: string;
   outcome?: "answered" | "timeout";
   callerId?: string;
+  agentId?: string;
 }): Promise<string> {
   const id = randomUUID();
   const createdAt = new Date(Date.now() - params.secondsAgo * 1000);
@@ -282,6 +319,7 @@ async function seedConsult(params: {
     organizationId: params.organizationId,
     sessionId: "session",
     callerId: params.callerId ?? "user:someone-else",
+    agentId: params.agentId,
     createdAt,
     startedAt: createdAt,
     durationMs: 12,

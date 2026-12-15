@@ -222,7 +222,8 @@ const SearchToolsOutputSchema = z.object({
       available: z
         .boolean()
         .describe(
-          "False when the caller has no usable MCP connection for this tool. It stays discoverable and ranks after available tools.",
+          "False when the tool's MCP connection is not installed; it stays " +
+            "discoverable but cannot run until reconnected.",
         ),
       unavailableReason: z
         .string()

@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { uuid } from "./gateway.mjs";
 
 const exec = promisify(execFile);
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const repository = /^[a-z0-9][a-z0-9-]*\/(?!\.{1,2}$)[a-z0-9_.-]+$/i;
 
 async function rpc(method, params) {
@@ -36,7 +36,7 @@ async function rpc(method, params) {
   return result;
 }
 
-export async function delegate({ task, mode = "answer", repo, contextId, instructions }) {
+export async function delegate({ task, mode = "answer", repo, contextId, instructions, mcp, id: agentId }) {
   if (typeof task !== "string" || !task.trim()) throw new Error("Provide a task.");
   if (!["answer", "branch"].includes(mode)) throw new Error("Use answer or branch mode.");
   if (contextId && !uuid.test(contextId)) throw new Error("Invalid Archestra context.");
@@ -58,14 +58,25 @@ export async function delegate({ task, mode = "answer", repo, contextId, instruc
     task,
   ].filter(line => typeof line === "string").join("\n");
 
-  const result = await rpc("SendMessage", {
-    message: { messageId, contextId, role: "ROLE_USER", parts: [{ text }] },
-    configuration: { returnImmediately: true },
-  });
-  const id = result?.task?.id;
+  if (mcp && contextId) {
+    await steer({ mcp, ticket: contextId, task: text });
+    return { ticket: contextId, contextId };
+  }
+  const result = mcp
+    ? await mcp("start_agent_run", { agent_id: agentId, message: text })
+    : await rpc("SendMessage", {
+        message: { messageId, contextId, role: "ROLE_USER", parts: [{ text }] },
+        configuration: { returnImmediately: true },
+      });
+  const id = mcp ? result.run?.run_id : result?.task?.id;
   if (!uuid.test(id)) throw new Error("Archestra did not return a task ID. Check the run before retrying.");
+  if (mcp && result.run.agent_id !== agentId) {
+    // A gateway with load balancing can override an explicit target.
+    const stopped = await cancel({ ticket: id, mcp }).then(() => true, () => false);
+    throw new Error(`Gateway routed run ${id} to ${result.run.agent_id} instead of ${agentId}. ${stopped ? "Canceled." : "Cancellation unconfirmed."} Check gateway load balancing.`);
+  }
   // Keep the expected destination across Claude restarts, independent of the worker's reply.
-  return { ticket: branch ? `${id}:${repo}:${messageId}` : id, branch, contextId: result.task.contextId };
+  return { ticket: branch ? `${id}:${repo}:${messageId}` : id, branch, contextId: mcp ? id : result.task.contextId };
 }
 
 async function verifyBranch(repo, branch) {
@@ -83,15 +94,30 @@ async function verifyBranch(repo, branch) {
   return { verified: false, branch, error: "Push unconfirmed. Check the branch and local gh access, then resume this ticket." };
 }
 
-export async function cancel({ ticket }) {
+export async function steer({ ticket, task, mcp }) {
+  const run_id = ticket.split(":")[0];
+  if (!uuid.test(run_id) || !task?.trim()) throw new Error("Provide a run ID and a message.");
+  const reply = await mcp("steer_agent_run", { run_id, message: task });
+  if (reply.run_id !== run_id || !["steered", "continued"].includes(reply.status)) {
+    throw new Error("Archestra did not confirm the message.");
+  }
+  return { ticket, status: reply.status };
+}
+
+export async function cancel({ ticket, mcp }) {
   const id = ticket.split(":")[0];
   if (!uuid.test(id)) throw new Error("Invalid Archestra task ID.");
-  const task = await rpc("CancelTask", { id });
-  if (task?.status?.state !== "TASK_STATE_CANCELED") throw new Error("Cancellation unconfirmed.");
+  if (mcp) {
+    const { run } = await mcp("cancel_agent_run", { run_id: id });
+    if (run?.run_id !== id || run.state !== "canceled") throw new Error("Cancellation unconfirmed.");
+  } else {
+    const task = await rpc("CancelTask", { id });
+    if (task?.status?.state !== "TASK_STATE_CANCELED") throw new Error("Cancellation unconfirmed.");
+  }
   return { ticket, state: "CANCELED" };
 }
 
-export async function wait({ ticket }) {
+export async function wait({ ticket, mcp, id: agentId }) {
   const [id, repo, nonce, extra] = String(ticket).split(":");
   if (!uuid.test(id) || extra !== undefined ||
       (repo !== undefined && (!repository.test(repo) || !uuid.test(nonce)))) {
@@ -101,6 +127,23 @@ export async function wait({ ticket }) {
   // Keep individual polls short enough to allow cancellation between calls.
   const deadline = Date.now() + 5000;
   while (true) {
+    if (mcp) {
+      const { run, output, output_truncated, run_url } = await mcp("get_agent_run", { run_id: id });
+      if (run?.run_id !== id || run.agent_id !== agentId || !run.state) {
+        throw new Error("Run does not match the selected Archestra agent.");
+      }
+      const state = run.state.toUpperCase().replace("-", "_");
+      if (state === "SUBMITTED" || state === "WORKING") {
+        if (Date.now() + 2500 > deadline) return { ticket, state };
+        await sleep(2500);
+        continue;
+      }
+      const result = { ticket, state, contextId: id, runUrl: run_url, answer: output };
+      if (output_truncated) result.truncated = true;
+      if (state !== "COMPLETED") result.reason = run.status_reason || state;
+      else if (repo) result.github = await verifyBranch(repo, `archestra/${nonce}`);
+      return result;
+    }
     const task = await rpc("GetTask", { id, historyLength: 0 });
     if (task?.id !== id || !task.status?.state) throw new Error("Unexpected Archestra task response.");
     const state = task.status.state.replace(/^TASK_STATE_/, "");

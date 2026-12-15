@@ -42,10 +42,21 @@ async function stop($, job) {
   if (!job.ticket || job.canceling) return
   job.canceling = true
   try {
-    await client($, 'cancel', { url: job.url, ticket: job.ticket })
+    await client($, 'cancel', { url: job.url, id: job.id, ticket: job.ticket })
   } catch {
     $.ui.log('Archestra cancellation unconfirmed. Check ticket ' + job.ticket)
   }
+}
+
+function sendLive($, job, task) {
+  const args = { url: job.url, id: job.id, ticket: job.ticket, task }
+  job.delivery = (job.delivery || Promise.resolve())
+    .then(() => client($, 'steer', args))
+    .then(() => true, error => {
+      $.ui.log('Archestra message unconfirmed: ' + error.message)
+      return false
+    })
+  return job.delivery
 }
 
 async function execute($, job, signal) {
@@ -57,7 +68,7 @@ async function execute($, job, signal) {
       if (job.stopping || signal.aborted) break
       if (!job.ticket) {
         const start = await client($, 'start', {
-          url: job.url, ...job.request, contextId: job.contextId
+          url: job.url, id: job.id, ...job.request, contextId: job.contextId
         })
         job.ticket = start.ticket
         job.contextId = start.contextId
@@ -69,16 +80,24 @@ async function execute($, job, signal) {
           await stop($, job)
           return 'Archestra cancellation requested. Ticket ' + job.ticket
         }
-        result = await client($, 'wait', { url: job.url, ticket: job.ticket })
+        if (job.id && job.queue.length && !await sendLive($, job, job.queue.splice(0).join('\n\n'))) {
+          reports.push('Archestra did not confirm the queued follow-up.')
+        }
+        // A steer may start another turn just as a poll returns the previous
+        // answer. Poll again after delivery before reporting completion.
+        const previous = job.delivery
+        if (previous) await previous
+        result = await client($, 'wait', { url: job.url, id: job.id, ticket: job.ticket })
+        if (job.delivery !== previous) result = { state: 'WORKING' }
       } while (['WORKING', 'SUBMITTED'].includes(result.state))
 
       result.agent = job.agent
-      result.runUrl = job.url.replace(/\/v2\/a2a\/[^/]+$/, '/chat/runs/' + job.ticket.split(':')[0])
+      result.runUrl ||= job.url.replace(/\/(v2\/a2a|v1\/mcp)\/[^/]+$/, '/chat/runs/' + job.ticket.split(':')[0])
       reports.push(JSON.stringify(result))
       job.ticket = undefined
       job.contextId = result.contextId || job.contextId
       if (result.state !== 'COMPLETED' || !job.contextId) break
-      await $.store.set(job.key, { url: job.url, agent: job.agent, contextId: job.contextId })
+      await $.store.set(job.key, { url: job.url, id: job.id, agent: job.agent, contextId: job.contextId })
         .catch(() => reports.push('Could not save the context for future messages.'))
       if (!job.queue.length) break
       // A2A rejects writes to a running task. A queued message starts a new
@@ -124,7 +143,7 @@ export function register(on) {
       return next(e)
     }
     if (next.signal.aborted) return { deny: 'Archestra delegation interrupted.' }
-    pending.set(e.tool_use_id, { url: target.url, agent: target.name, request: input, ticket: input.ticket })
+    pending.set(e.tool_use_id, { url: target.url, id: target.id, agent: target.name, request: input, ticket: input.ticket })
     try {
       return await next(e)
     } finally {
@@ -170,6 +189,7 @@ export function register(on) {
       if (matches.length === 1) job = matches[0]
     }
     if (!job || job.finished || job.stopping) return next(e)
+    if (job.id && job.ticket) return { isDelivered: await sendLive($, job, e.text) }
     job.queue ??= []
     job.queue.push(e.text)
     return { isDelivered: true }

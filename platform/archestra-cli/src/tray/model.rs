@@ -65,6 +65,20 @@ pub struct State {
     /// its state with its [`Sign`], and not with words. The renderer sets
     /// it; the words are for a menu that draws no picture.
     pub signs: bool,
+    /// The sign-in of this computer to the current deployment
+    /// (`archestra login`).
+    pub account: Account,
+}
+
+/// The sign-in of this computer to the current deployment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Account {
+    /// The deployment offers no sign-in, or the tray icon does not know
+    /// yet: the menu has no line for it.
+    NotOffered,
+    SignedOut,
+    /// The email of who is signed in.
+    SignedIn(String),
 }
 
 /// What the last check of the current context's Archestra said.
@@ -309,6 +323,11 @@ pub enum Action {
     AtLogin {
         on: bool,
     },
+    /// "Sign in…": `archestra login`, one approval in the browser that
+    /// signs this computer in and connects every client.
+    SignInAccount,
+    /// "Sign out…": `archestra logout`, after a yes.
+    SignOutAccount,
     Quit,
 }
 
@@ -417,6 +436,9 @@ pub fn menu(state: &State) -> Vec<Entry> {
         },
         Entry::Separator,
     ];
+    if current.is_some() {
+        entries.extend(account_entries(state));
+    }
     if let Some(current) = current {
         // What goes for every client of the deployment stands at the top,
         // beside the line of the clients and not behind it: it is there so
@@ -620,6 +642,29 @@ fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
     }
     entries.push(line("Disconnect all", disconnect));
     entries
+}
+
+/// The sign-in: who is signed in and "Sign out…", or "Sign in…". None
+/// where the deployment offers no sign-in. While a run is in work the line
+/// only says so.
+fn account_entries(state: &State) -> Vec<Entry> {
+    let waits = in_work(state);
+    let line = |label: &str, action: Action| {
+        if waits {
+            Entry::Note(label.to_owned())
+        } else {
+            item(label.to_owned(), action, Mark::None)
+        }
+    };
+    match &state.account {
+        Account::NotOffered => Vec::new(),
+        Account::SignedOut => vec![line("Sign in…", Action::SignInAccount), Entry::Separator],
+        Account::SignedIn(who) => vec![
+            Entry::Note(format!("Signed in as {who}")),
+            line("Sign out…", Action::SignOutAccount),
+            Entry::Separator,
+        ],
+    }
 }
 
 /// A client is there to connect.
@@ -1091,6 +1136,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: true,
+            account: Account::NotOffered,
             signs: false,
         }
     }
@@ -1224,6 +1270,49 @@ mod tests {
                 _ => None,
             })
             .expect("the clients")
+    }
+
+    #[test]
+    fn the_sign_in_stands_under_the_connection() {
+        // The lines between the connection and "Connect all".
+        let account = |account: Account, busy: bool| {
+            let lines = drawn(&menu(&State {
+                account,
+                busy,
+                ..state()
+            }));
+            let top = lines.iter().position(|line| line == "---").unwrap();
+            let all = lines
+                .iter()
+                .position(|line| line.starts_with("Connect all"))
+                .unwrap();
+            lines[top + 1..all].to_vec()
+        };
+        assert!(account(Account::NotOffered, false).is_empty());
+        assert_eq!(
+            account(Account::SignedOut, false),
+            ["Sign in… -> SignInAccount", "---"]
+        );
+        assert_eq!(
+            account(Account::SignedIn("ada@example.com".to_owned()), false),
+            [
+                "Signed in as ada@example.com",
+                "Sign out… -> SignOutAccount",
+                "---"
+            ]
+        );
+        // While a run is in work, the line only says so.
+        assert_eq!(account(Account::SignedOut, true), ["Sign in…", "---"]);
+        // With no context there is nothing to sign in to.
+        let lines = drawn(&menu(&State {
+            contexts: Contexts::Ready(Vec::new()),
+            account: Account::SignedOut,
+            ..state()
+        }));
+        assert!(
+            !lines.iter().any(|line| line.starts_with("Sign")),
+            "{lines:?}"
+        );
     }
 
     #[test]
@@ -1699,6 +1788,7 @@ mod tests {
         // A deployment that keeps no setup connects none again.
         let keeps_none = State {
             keeps_setups: false,
+            account: Account::NotOffered,
             ..failed.clone()
         };
         assert_eq!(all(&keeps_none), ["Connect all", disconnect_all]);
